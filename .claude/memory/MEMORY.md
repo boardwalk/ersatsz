@@ -1,0 +1,4 @@
+# Memory index
+
+- [Project overview](project-overview.md) — ersatsz: 3D platformer prototype in Godot 4.7 (Forward+, Jolt), learn-as-we-go
+- [User background](user-background.md) — knows game dev well, new to Godot; wants step-by-step pacing
