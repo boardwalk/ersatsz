@@ -1,9 +1,20 @@
 extends CharacterBody3D
 
+# Distances are in world units, and one grid cell is one unit.
 @export_group("Movement")
+## Run speed in cells per second.
 @export var move_speed := 6.0
 @export var acceleration := 40.0
-@export var jump_velocity := 7.0
+
+# The jump is described by its shape; launch speed and gravity are derived from it.
+# A full-speed jump carries move_speed * (time_to_peak + time_to_fall) cells.
+@export_group("Jump")
+## Height of the peak above the takeoff point, in cells.
+@export var jump_height := 2.5
+## Seconds from takeoff to the peak.
+@export var jump_time_to_peak := 0.7
+## Seconds from the peak back down to takeoff height.
+@export var jump_time_to_fall := 0.7
 
 @export_group("Camera")
 @export var mouse_sensitivity := 0.003
@@ -11,8 +22,6 @@ extends CharacterBody3D
 @export var stick_sensitivity := 3.0
 @export var min_pitch := -1.2
 @export var max_pitch := 0.4
-
-var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 @onready var camera_pivot: Node3D = $CameraPivot
 @onready var spring_arm: SpringArm3D = $CameraPivot/SpringArm3D
@@ -37,11 +46,13 @@ func _physics_process(delta: float) -> void:
 	var look := Input.get_vector("look_left", "look_right", "look_up", "look_down")
 	_turn_camera(-look.x * stick_sensitivity * delta, -look.y * stick_sensitivity * delta)
 
-	# Gravity and jump.
+	# Gravity and jump. Rising and falling use separate gravity so each half of
+	# the arc can be timed on its own.
 	if not is_on_floor():
-		velocity.y -= gravity * delta
+		var time := jump_time_to_peak if velocity.y > 0.0 else jump_time_to_fall
+		velocity.y -= 2.0 * jump_height / (time * time) * delta
 	if Input.is_action_just_pressed("jump") and is_on_floor():
-		velocity.y = jump_velocity
+		velocity.y = 2.0 * jump_height / jump_time_to_peak
 
 	# Move relative to where the camera is facing. Godot's forward is -Z.
 	var input := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
