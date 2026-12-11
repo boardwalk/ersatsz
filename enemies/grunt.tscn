@@ -1,0 +1,69 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://enemies/grunt.gd" id="1_script"]
+[ext_resource type="Script" path="res://combat/attack.gd" id="2_attack"]
+[ext_resource type="Script" path="res://combat/strike_box.gd" id="3_strike_box"]
+
+[sub_resource type="Resource" id="Resource_lunge"]
+script = ExtResource("2_attack")
+windup_time = 0.6
+active_time = 0.25
+recover_time = 0.9
+damage = 1
+stagger_time = 0.0
+lunge_speed = 12.0
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
+radius = 0.5
+height = 1.6
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_body"]
+radius = 0.5
+height = 1.6
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_snout"]
+albedo_color = Color(0.12, 0.1, 0.12, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_snout"]
+material = SubResource("StandardMaterial3D_snout")
+size = Vector3(0.4, 0.2, 0.4)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_strike"]
+size = Vector3(1.2, 1.4, 1.2)
+
+[node name="Grunt" type="CharacterBody3D"]
+collision_layer = 4
+collision_mask = 7
+script = ExtResource("1_script")
+attack = SubResource("Resource_lunge")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
+shape = SubResource("CapsuleShape3D_body")
+
+[node name="Visual" type="Node3D" parent="."]
+
+[node name="Body" type="MeshInstance3D" parent="Visual"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
+mesh = SubResource("CapsuleMesh_body")
+
+[node name="Snout" type="MeshInstance3D" parent="Visual"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.1, -0.5)
+mesh = SubResource("BoxMesh_snout")
+
+[node name="StrikeBox" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, -0.9)
+collision_layer = 0
+collision_mask = 2
+script = ExtResource("3_strike_box")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="StrikeBox"]
+shape = SubResource("BoxShape3D_strike")
+
+[node name="Health" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.1, 0)
+pixel_size = 0.01
+billboard = 1
+text = "3"
+font_size = 64
+outline_size = 16

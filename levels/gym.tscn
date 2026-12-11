@@ -3,6 +3,7 @@
 [ext_resource type="Shader" path="res://blocks/checker.gdshader" id="1_me8f7"]
 [ext_resource type="MeshLibrary" path="res://blocks/block_kit.tres" id="2_hi2e5"]
 [ext_resource type="PackedScene" path="res://player/player.tscn" id="3_ka3fq"]
+[ext_resource type="PackedScene" path="res://enemies/grunt.tscn" id="4_grunt"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_tsvk5"]
 
@@ -233,3 +234,26 @@ outline_size = 24
 
 [node name="Player" parent="." instance=ExtResource("3_ka3fq")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.1, 2)
+
+[node name="Enemies" type="Node3D" parent="."]
+
+[node name="GruntPlaza" parent="Enemies" instance=ExtResource("4_grunt")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12, 0.1, 2)
+
+[node name="GruntBank" parent="Enemies" instance=ExtResource("4_grunt")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 1.1, -9)
+
+[node name="Grunt1" parent="Enemies" instance=ExtResource("4_grunt")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 0.1, -12)
+
+[node name="Grunt2" parent="Enemies" instance=ExtResource("4_grunt")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 17, 0.1, -13)
+
+[node name="Grunt3" parent="Enemies" instance=ExtResource("4_grunt")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15, 0.1, -16)
+
+[node name="Grunt4" parent="Enemies" instance=ExtResource("4_grunt")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 18, 0.1, -16)
+
+[node name="Grunt5" parent="Enemies" instance=ExtResource("4_grunt")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 0.1, 4)
