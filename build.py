@@ -4,14 +4,15 @@
     uv run build.py --config release     debug, release, asan or tsan
     uv run build.py run client           build, then run a program
     uv run build.py run headless -- 600  arguments after "--" go to the program
-    uv run build.py check                build, then verify the simulation's checksum
+    uv run build.py check                build, then verify the recorded checksums
     uv run build.py package              build release and archive it into build/dist/
     uv run build.py lint                 clang-tidy over src/
     uv run build.py format               clang-format src/ in place (--check only reports)
     uv run build.py clean                delete build/
 
 Each build finds the pinned LLVM, builds SDL from vendor/SDL through SDL's own
-CMake build, writes a Ninja file covering everything under src/, and runs Ninja.
+CMake build, writes a Ninja file covering everything under src/ and the parts
+of Luau we use from vendor/Luau, and runs Ninja.
 uv supplies Python, Ninja and CMake at the versions in uv.lock; LLVM is the one
 tool that has to be installed on the machine.
 """
@@ -50,12 +51,25 @@ SDL_VERSION = "3.4.22"
 SDL_SHA256 = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
 SDL_DIR = ROOT / "vendor" / "SDL"
 
+# The scripting language, fetched into vendor/Luau under the same rules as SDL.
+LUAU_VERSION = "0.749"
+LUAU_SHA256 = "ba0305786382ea428a79cf6db3a89fef7ae56e129e188cd7d0d791949c21f031"
+LUAU_DIR = ROOT / "vendor" / "Luau"
+# The parts of Luau that compile and run scripts. Its type checker, native code
+# generator and command-line tools are left out.
+LUAU_PARTS = ["Common", "Ast", "Bytecode", "Compiler", "VM"]
+
 # The simulation's checksum after CHECK_TICKS ticks, as `build.py check` expects
 # it. Every machine and every configuration has to print this value: it was
 # recorded on an ARM Mac, and CI checks it on x86 Linux. When the simulation is
 # changed on purpose, run the check and copy the new value here.
 CHECK_TICKS = 100_000
 CHECK_CHECKSUM = "3989e5e298947377"
+
+# What src/scriptcheck prints: a checksum of the results of number arithmetic
+# done by a Luau script. The same rule applies: one value for every machine and
+# configuration. It was recorded on x86-64 Linux.
+SCRIPT_CHECKSUM = "c3095fc16ff337c7"
 
 # --- What gets built ----------------------------------------------------------
 
@@ -71,12 +85,17 @@ class Module:
     uses: tuple[str, ...] = ()
     # Only modules that ask for SDL can see its headers. The simulation must never ask.
     sdl: bool = False
+    # Likewise for Luau's headers; a program that asks is also linked with Luau.
+    luau: bool = False
+    # Whether `build.py package` puts the program in the archive players get.
+    shipped: bool = True
 
 
 MODULES = [
     Module("sim"),
     Module("headless", program="ersatsz-headless", uses=("sim",)),
     Module("client", program="ersatsz", uses=("sim",), sdl=True),
+    Module("scriptcheck", program="ersatsz-scriptcheck", luau=True, shipped=False),
 ]
 
 # --- Flags --------------------------------------------------------------------
@@ -218,11 +237,12 @@ class Sdl:
     link_args: list[str]
 
 
-def fetch_sdl() -> None:
-    if (SDL_DIR / "CMakeLists.txt").exists():
+def fetch(name: str, url: str, sha256: str, dest: Path, marker: str) -> None:
+    """Download and unpack a source archive into dest, unless dest is already there.
+
+    name is the archive's top-level directory; marker is a file that shows dest is populated."""
+    if (dest / marker).exists():
         return
-    name = f"SDL3-{SDL_VERSION}"
-    url = f"https://github.com/libsdl-org/SDL/releases/download/release-{SDL_VERSION}/{name}.tar.gz"
     downloads = BUILD / "downloads"
     downloads.mkdir(parents=True, exist_ok=True)
     archive = downloads / f"{name}.tar.gz"
@@ -230,16 +250,28 @@ def fetch_sdl() -> None:
         print(f"Fetching {url}")
         urllib.request.urlretrieve(url, archive)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    if digest != SDL_SHA256:
+    if digest != sha256:
         archive.unlink()
-        fail(f"{name}.tar.gz has SHA-256 {digest}, expected {SDL_SHA256}")
+        fail(f"{name}.tar.gz has SHA-256 {digest}, expected {sha256}")
     unpacked = downloads / "unpacked"
     shutil.rmtree(unpacked, ignore_errors=True)
     with tarfile.open(archive) as tar:
         tar.extractall(unpacked, filter="data")
-    SDL_DIR.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(unpacked / name, SDL_DIR)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(unpacked / name, dest)
     shutil.rmtree(unpacked)
+
+
+def fetch_sdl() -> None:
+    name = f"SDL3-{SDL_VERSION}"
+    url = f"https://github.com/libsdl-org/SDL/releases/download/release-{SDL_VERSION}/{name}.tar.gz"
+    fetch(name, url, SDL_SHA256, SDL_DIR, "CMakeLists.txt")
+
+
+def fetch_luau() -> None:
+    # GitHub makes this archive from the tag on request; Luau publishes no source archive of its own.
+    url = f"https://github.com/luau-lang/luau/archive/refs/tags/{LUAU_VERSION}.tar.gz"
+    fetch(f"luau-{LUAU_VERSION}", url, LUAU_SHA256, LUAU_DIR, "Sources.cmake")
 
 
 def build_sdl(toolchain: Toolchain, target: Target) -> Sdl:
@@ -365,6 +397,17 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         link_flags.append("-Wl,-dead_strip")
     link_flags += standard_library_link_args(toolchain, target)
 
+    # Luau is compiled here, not by its own build, so that it gets the same
+    # determinism flags as our code: a script's arithmetic is the simulation's.
+    # It is optimised even in debug builds, where its assertions stay on,
+    # because an unoptimised interpreter is too slow to play with.
+    fetch_luau()
+    luau_flags = ["-std=c++17", "-fdiagnostics-color=always", "-w", "-fno-math-errno"]
+    luau_flags += [f"-I{(LUAU_DIR / part / 'include').relative_to(ROOT)}" for part in LUAU_PARTS]
+    luau_flags += DETERMINISM + (["-O2", "-g"] if config == "debug" else config_flags)
+    if target.os == "linux":
+        luau_flags.append("-stdlib=libc++")
+
     lines = [
         "# Generated by build.py. Do not edit; run `uv run build.py` instead.",
         "ninja_required_version = 1.11",
@@ -383,6 +426,21 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         "",
     ]
 
+    def compile_line(source: Path, base: Path, flags: list[str]) -> Path:
+        obj = (out_dir / "obj" / source.relative_to(base)).with_suffix(".o")
+        lines.extend([
+            f"build {ninja_path(obj)}: cxx {ninja_path(source)}",
+            f"  flags = {shell_join(flags)}",
+        ])  # fmt: skip
+        return obj
+
+    luau_objects = []
+    for part in LUAU_PARTS:
+        sources = sorted((LUAU_DIR / part / "src").glob("*.cpp"))
+        if not sources:
+            fail(f"vendor/Luau/{part}/src has no .cpp files")
+        luau_objects += [compile_line(source, ROOT, luau_flags) for source in sources]
+
     objects: dict[str, list[Path]] = {}
     for module in MODULES:
         sources = sorted((SRC / module.name).rglob("*.cpp"))
@@ -391,14 +449,10 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         flags = list(compile_flags)
         if module.sdl:
             flags += ["-isystem", str(sdl.include_dir)]
-        objects[module.name] = []
-        for source in sources:
-            obj = (out_dir / "obj" / source.relative_to(SRC)).with_suffix(".o")
-            objects[module.name].append(obj)
-            lines += [
-                f"build {ninja_path(obj)}: cxx {ninja_path(source)}",
-                f"  flags = {shell_join(flags)}",
-            ]
+        if module.luau:
+            for part in ("VM", "Compiler"):
+                flags += ["-isystem", str((LUAU_DIR / part / "include").relative_to(ROOT))]
+        objects[module.name] = [compile_line(source, SRC, flags) for source in sources]
     lines.append("")
 
     programs: dict[str, Path] = {}
@@ -408,6 +462,8 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         exe = out_dir / "bin" / (module.program + target.exe_suffix)
         programs[module.name] = exe
         inputs = [obj for name in (module.name, *module.uses) for obj in objects[name]]
+        if module.luau:
+            inputs += luau_objects
         libs = list(link_flags)
         line = f"build {ninja_path(exe)}: link {' '.join(map(ninja_path, inputs))}"
         if module.sdl:
@@ -453,19 +509,26 @@ def command_run(args: argparse.Namespace) -> None:
 
 def command_check(args: argparse.Namespace) -> None:
     plan = command_build(args)
-    result = subprocess.run(
-        [plan.programs["headless"], str(CHECK_TICKS)], capture_output=True, text=True
-    )
-    print(result.stdout + result.stderr, end="")
-    match = re.search(r"checksum ([0-9a-f]{16})", result.stdout)
-    if result.returncode != 0 or match is None:
-        fail(f"the headless program failed (exit code {result.returncode})")
-    if match.group(1) != CHECK_CHECKSUM:
-        fail(
-            f"checksum is {match.group(1)}, expected {CHECK_CHECKSUM}. This machine's "
-            f"simulation disagrees with the recorded one; see CHECK_CHECKSUM in build.py."
-        )
-    print(f"checksum matches ({args.config})")
+    checks = [
+        ("simulation", "CHECK_CHECKSUM", CHECK_CHECKSUM, [plan.programs["headless"], str(CHECK_TICKS)]),
+        ("script", "SCRIPT_CHECKSUM", SCRIPT_CHECKSUM, [plan.programs["scriptcheck"]]),
+    ]  # fmt: skip
+    wrong = 0
+    for what, constant, expected, command in checks:
+        result = subprocess.run(command, capture_output=True, text=True)
+        print(result.stdout + result.stderr, end="")
+        match = re.search(r"checksum ([0-9a-f]{16})", result.stdout)
+        if result.returncode != 0 or match is None:
+            fail(f"{Path(command[0]).name} failed (exit code {result.returncode})")
+        if match.group(1) != expected:
+            wrong += 1
+            print(
+                f"build.py: the {what} checksum is {match.group(1)}, expected {expected}. This "
+                f"machine disagrees with the recorded value; see {constant} in build.py."
+            )
+    if wrong:
+        sys.exit(1)
+    print(f"checksums match ({args.config})")
 
 
 def command_package(args: argparse.Namespace) -> None:
@@ -476,8 +539,10 @@ def command_package(args: argparse.Namespace) -> None:
     archive = BUILD / "dist" / f"{name}.tar.gz"
     archive.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive, "w:gz") as tar:
-        for program in plan.programs.values():
-            tar.add(program, arcname=f"{name}/{program.name}")
+        for module in MODULES:
+            if module.program and module.shipped:
+                program = plan.programs[module.name]
+                tar.add(program, arcname=f"{name}/{program.name}")
     print(f"wrote {archive.relative_to(ROOT)}")
 
 
@@ -558,7 +623,7 @@ def main() -> None:
     run_parser = commands.add_parser("run", help="build, then run a program")
     run_parser.add_argument("program", choices=[m.name for m in MODULES if m.program])
     run_parser.add_argument("args", nargs=argparse.REMAINDER)
-    commands.add_parser("check", help="build, then verify the simulation's checksum")
+    commands.add_parser("check", help="build, then verify the recorded checksums")
     commands.add_parser("package", help="build release and archive it into build/dist/")
     commands.add_parser("lint", help="run clang-tidy over src/")
     format_parser = commands.add_parser("format", help="run clang-format over src/")

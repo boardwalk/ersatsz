@@ -50,13 +50,13 @@ jobs:
       - name: Lint
         run: uv run build.py lint
 
-      - name: Simulation checksum (debug)
+      - name: Checksums (debug)
         run: uv run build.py check
 
-      - name: Simulation checksum (release)
+      - name: Checksums (release)
         run: uv run build.py --config release check
 
-      - name: Simulation checksum (address and undefined-behaviour sanitizers)
+      - name: Checksums (address and undefined-behaviour sanitizers)
         run: uv run build.py --config asan check
 
       - name: Package

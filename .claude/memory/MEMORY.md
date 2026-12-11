@@ -1,7 +1,7 @@
 # Memory index
 
 - [Project overview](project-overview.md) — ersatsz: custom C++ engine skeleton with CI; Godot prototype in git history only; per-machine memory setting
-- [Engine direction](engine-direction.md) — decided 2026-12-11: bottom-up C++ engine, shared-input rollback, partitioned deterministic sim; uv + Ninja, pinned Clang, SDL3 from source; scripting still open
+- [Engine direction](engine-direction.md) — decided 2026-12-11: bottom-up C++ engine, shared-input rollback, partitioned deterministic sim; uv + Ninja, pinned Clang, SDL3 from source; scripting is Luau
 - [Simulation architecture](sim-architecture.md) — agreed in outline: partitions as deterministic state machines, next-tick messages, inputs as the journal; not built yet
 - [Design direction](design-direction.md) — grid-aligned SM3DL-style platforming + forgiving hack-and-slash, seamless world, dungeon descents; readability is a priority
 - [User background](user-background.md) — experienced game dev, Rust and C++; wants code-first, bottom-up, step-by-step

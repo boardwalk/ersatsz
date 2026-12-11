@@ -10,6 +10,7 @@ As of 2026-12-11.
 **Commands** (the docstring at the top of `build.py` is the reference)
 - `uv run build.py` builds everything; `--config debug|release|asan|tsan` picks a configuration.
 - `uv run build.py check` runs the headless program and compares its state checksum with `CHECK_CHECKSUM` in `build.py`. Every machine and configuration must agree. Update the constant whenever the simulation changes on purpose.
+- `check` also runs `ersatsz-scriptcheck` (src/scriptcheck: a Luau script doing double and vector arithmetic) against `SCRIPT_CHECKSUM`. `ersatsz-scriptcheck --dump` prints every value, for diffing two machines. The value was recorded on x86-64 Linux on 2026-12-11 and matched debug, release and asan there; I also checked every value once against exact rational arithmetic with a throwaway Python script (not in the repository). It has not been run on ARM or Windows.
 - `uv run build.py lint`, `uv run build.py format --check`, `uv run build.py package`.
 
 **Looking at the client unattended**
