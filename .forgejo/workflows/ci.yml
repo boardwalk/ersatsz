@@ -1,0 +1,66 @@
+# Checks every push and pull request on x86-64 Linux, and publishes each good
+# build of main as the release tagged "latest".
+#
+# Jobs run in the Steam Runtime 4 SDK image, so the programs run wherever that
+# runtime does, the Steam Deck included. The image has no Node.js, which most
+# ready-made actions need, so every step here is a plain command.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    # Must match a label of the runner; see Settings > Actions > Runners.
+    runs-on: docker
+    container:
+      # The build Steam currently ships to players, pinned by date. The tag
+      # "latest" in the same repository names the newest such build.
+      image: registry.gitlab.steamos.cloud/steamrt/steamrt4/sdk:4.0.20261110.268882
+    env:
+      # Fail instead of quietly changing uv.lock if it is out of date.
+      UV_LOCKED: "1"
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet .
+          git config http.extraheader "Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 --wrap=0)"
+          git fetch --quiet --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+          git config --unset http.extraheader
+
+      - name: Install LLVM and uv
+        run: sh tools/linux-setup.sh
+
+      - name: Formatting
+        run: uv run build.py format --check
+
+      - name: Build (debug), including SDL
+        run: uv run build.py
+
+      - name: Lint
+        run: uv run build.py lint
+
+      - name: Simulation checksum (debug)
+        run: uv run build.py check
+
+      - name: Simulation checksum (release)
+        run: uv run build.py --config release check
+
+      - name: Simulation checksum (address and undefined-behaviour sanitizers)
+        run: uv run build.py --config asan check
+
+      - name: Package
+        run: uv run build.py package
+
+      - name: Publish as the latest release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          RELEASE_TOKEN: ${{ github.token }}
+        run: uv run tools/publish_release.py latest build/dist/*.tar.gz

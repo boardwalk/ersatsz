@@ -4,6 +4,8 @@
     uv run build.py --config release     debug, release, asan or tsan
     uv run build.py run client           build, then run a program
     uv run build.py run headless -- 600  arguments after "--" go to the program
+    uv run build.py check                build, then verify the simulation's checksum
+    uv run build.py package              build release and archive it into build/dist/
     uv run build.py lint                 clang-tidy over src/
     uv run build.py format               clang-format src/ in place (--check only reports)
     uv run build.py clean                delete build/
@@ -47,6 +49,13 @@ LLVM_MAJOR = 23
 SDL_VERSION = "3.4.22"
 SDL_SHA256 = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
 SDL_DIR = ROOT / "vendor" / "SDL"
+
+# The simulation's checksum after CHECK_TICKS ticks, as `build.py check` expects
+# it. Every machine and every configuration has to print this value: it was
+# recorded on an ARM Mac, and CI checks it on x86 Linux. When the simulation is
+# changed on purpose, run the check and copy the new value here.
+CHECK_TICKS = 100_000
+CHECK_CHECKSUM = "3989e5e298947377"
 
 # --- What gets built ----------------------------------------------------------
 
@@ -183,17 +192,20 @@ def find_toolchain() -> Toolchain:
 
 def standard_library_link_args(toolchain: Toolchain, target: Target) -> list[str]:
     """How programs get the C++ standard library."""
-    if target.os == "macos":
-        # Link LLVM's own libc++ statically. By default Clang would pair LLVM's
-        # headers with the system's older libc++, which is a mismatch waiting to
-        # surface; this way programs depend on nothing but the system libraries.
-        for lib_dir in (toolchain.root / "lib" / "c++", toolchain.root / "lib"):
-            if (lib_dir / "libc++.a").exists():
-                return ["-nostdlib++", str(lib_dir / "libc++.a"), str(lib_dir / "libc++abi.a")]
-        fail(f"libc++.a not found under {toolchain.root / 'lib'}")
-    if target.os == "linux":
-        return ["-stdlib=libc++", "-fuse-ld=lld"]
-    return ["-fuse-ld=lld"]
+    if target.os == "windows":
+        return ["-fuse-ld=lld"]
+    # Link LLVM's own libc++ statically. Left alone, Clang on macOS pairs LLVM's
+    # headers with the system's older libc++, and on Linux it produces programs
+    # that need a libc++ players do not have. This way a program depends only
+    # on the system's C library.
+    for lib_dir in (toolchain.root / "lib" / "c++", toolchain.root / "lib"):
+        if (lib_dir / "libc++.a").exists():
+            args = ["-nostdlib++", str(lib_dir / "libc++.a"), str(lib_dir / "libc++abi.a")]
+            if target.os == "linux":
+                # -nostdlib++ also drops the maths library, which libc++ needs.
+                args += ["-lm", "-fuse-ld=lld"]
+            return args
+    fail(f"libc++.a not found under {toolchain.root / 'lib'}")
 
 
 # --- SDL ----------------------------------------------------------------------
@@ -439,6 +451,36 @@ def command_run(args: argparse.Namespace) -> None:
     sys.exit(subprocess.run([plan.programs[args.program], *program_args]).returncode)
 
 
+def command_check(args: argparse.Namespace) -> None:
+    plan = command_build(args)
+    result = subprocess.run(
+        [plan.programs["headless"], str(CHECK_TICKS)], capture_output=True, text=True
+    )
+    print(result.stdout + result.stderr, end="")
+    match = re.search(r"checksum ([0-9a-f]{16})", result.stdout)
+    if result.returncode != 0 or match is None:
+        fail(f"the headless program failed (exit code {result.returncode})")
+    if match.group(1) != CHECK_CHECKSUM:
+        fail(
+            f"checksum is {match.group(1)}, expected {CHECK_CHECKSUM}. This machine's "
+            f"simulation disagrees with the recorded one; see CHECK_CHECKSUM in build.py."
+        )
+    print(f"checksum matches ({args.config})")
+
+
+def command_package(args: argparse.Namespace) -> None:
+    """Archive the release programs as build/dist/ersatsz-<target>.tar.gz."""
+    args.config = "release"
+    plan = command_build(args)
+    name = f"ersatsz-{host_target().name}"
+    archive = BUILD / "dist" / f"{name}.tar.gz"
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive, "w:gz") as tar:
+        for program in plan.programs.values():
+            tar.add(program, arcname=f"{name}/{program.name}")
+    print(f"wrote {archive.relative_to(ROOT)}")
+
+
 def source_files(*suffixes: str) -> list[Path]:
     return sorted(p for p in SRC.rglob("*") if p.suffix in suffixes)
 
@@ -513,6 +555,8 @@ def main() -> None:
     run_parser = commands.add_parser("run", help="build, then run a program")
     run_parser.add_argument("program", choices=[m.name for m in MODULES if m.program])
     run_parser.add_argument("args", nargs=argparse.REMAINDER)
+    commands.add_parser("check", help="build, then verify the simulation's checksum")
+    commands.add_parser("package", help="build release and archive it into build/dist/")
     commands.add_parser("lint", help="run clang-tidy over src/")
     format_parser = commands.add_parser("format", help="run clang-format over src/")
     format_parser.add_argument("--check", action="store_true", help="report, do not rewrite")
@@ -523,6 +567,8 @@ def main() -> None:
         None: command_build,
         "build": command_build,
         "run": command_run,
+        "check": command_check,
+        "package": command_package,
         "lint": command_lint,
         "format": command_format,
         "clean": command_clean,
