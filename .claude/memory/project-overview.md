@@ -1,6 +1,6 @@
 ---
 name: project-overview
-description: "What ersatsz is and where it stands: a Godot 4.7 gray-box prototype being retired in favour of a custom C++ engine"
+description: "What ersatsz is and where it stands: a custom C++ engine being started, after a Godot gray-box prototype that now lives only in git history"
 metadata:
   node_type: memory
   type: project
@@ -8,9 +8,9 @@ metadata:
   modified: 2026-12-08T01:43:42.820Z
 ---
 
-ersatsz is a 3D action/platformer project. From 2026-12-07 to 2026-12-11 it was a gray-box prototype in Godot 4.7.2 (Forward+ renderer, Jolt physics). On 2026-12-11 the user decided to retire that prototype and build a custom engine bottom up in C++; see [[engine-direction]].
+ersatsz is a 3D action/platformer project. From 2026-12-07 to 2026-12-11 it was a gray-box prototype in Godot 4.7.2. On 2026-12-11 the user decided to build a custom engine bottom up in C++ instead; see [[engine-direction]].
 
-What the Godot prototype contains, for reference while it is still in the repo or its history: a third-person player controller (`player/`), a shared attack model and a grunt enemy (`combat/`, `enemies/`), a metrics gym and a small dungeon "descent" level built from a grid block kit (`levels/`, `blocks/`), coin pickups and a banked-coins autoload (`pickups/`, `game/`). The user planned to commit it, then clean the repo up in a second commit. Check the repo before assuming any of these files still exist. What the prototype taught about the design is in [[design-direction]].
+The user removed the Godot project in commit 307e254 ("Remove Godot project"). Its last state is commit 29364f2: a third-person player controller, a shared attack model and grunt enemy, a metrics gym and a small dungeon "descent" level on a grid block kit, coin pickups and banked coins. Look there only for reference; nothing in it is a starting point for the engine. What the prototype taught about the design is in [[design-direction]].
 
 Auto memory is redirected into the repo at `.claude/memory/` via `autoMemoryDirectory` in `.claude/settings.local.json` (absolute path, so machine-specific; the setting is ignored in committed `.claude/settings.json`).
 

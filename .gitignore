@@ -1,2 +1,5 @@
-# Claude Code: per-machine settings (memory itself in .claude/memory is tracked)
 .claude/settings.local.json
+/build/
+/.venv/
+/compile_commands.json
+/vendor/SDL/

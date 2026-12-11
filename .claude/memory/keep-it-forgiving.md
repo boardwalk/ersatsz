@@ -13,4 +13,4 @@ Leave the user's tuning values alone and lean forgiving whenever I have to pick 
 - Never change a value the user set, including through a per-level override. If a new system seems to need a different value, say so and leave it.
 - Scale knobs I add to the user's existing values (for example the flask heals a share of max health) instead of assuming my own baseline.
 - Use scripted bots to prove that mechanics work (gates open, coins bank, death resets). Do not report their results as a difficulty reading, and do not recommend making things harder on that basis.
-- Difficulty is the user's call from playing. See [[design-direction]] and [[headless-test-harness]].
+- Difficulty is the user's call from playing. See [[design-direction]].
