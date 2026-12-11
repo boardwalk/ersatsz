@@ -44,7 +44,7 @@ jobs:
       - name: Formatting
         run: uv run build.py format --check
 
-      - name: Build (debug), including SDL
+      - name: Build (debug), including SDL, Luau and Jolt
         run: uv run build.py
 
       - name: Lint

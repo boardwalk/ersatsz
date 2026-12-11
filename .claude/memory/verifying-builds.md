@@ -11,6 +11,8 @@ As of 2026-12-11.
 - `uv run build.py` builds everything; `--config debug|release|asan|tsan` picks a configuration.
 - `uv run build.py check` runs the headless program and compares its state checksum with `CHECK_CHECKSUM` in `build.py`. Every machine and configuration must agree. Update the constant whenever the simulation changes on purpose.
 - `check` also runs `ersatsz-scriptcheck` (src/scriptcheck: a Luau script doing double and vector arithmetic) against `SCRIPT_CHECKSUM`. `ersatsz-scriptcheck --dump` prints every value, for diffing two machines. The value was recorded on x86-64 Linux on 2026-12-11 and matched debug, release and asan there; I also checked every value once against exact rational arithmetic with a throwaway Python script (not in the repository). It has not been run on ARM or Windows.
+- `check` also runs `ersatsz-physicscheck` (src/physicscheck: a Jolt scene stepped as a reference run, with rollback and restore-into-a-new-world runs compared against it tick by tick) against `PHYSICS_CHECKSUM`. Recorded on x86-64 Linux on 2026-12-11; matched debug, release, asan and tsan there. Not run on ARM or Windows.
+- `LIBRARIES` in `build.py` lists the third-party code our Ninja file compiles itself (Luau, Jolt). A library is only compiled when a program uses it.
 - `uv run build.py lint`, `uv run build.py format --check`, `uv run build.py package`.
 
 **Looking at the client unattended**

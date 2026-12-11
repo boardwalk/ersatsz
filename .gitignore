@@ -3,5 +3,4 @@
 /.venv/
 /compile_commands.json
 /ci.log
-/vendor/SDL/
-/vendor/Luau/
+/vendor

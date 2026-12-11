@@ -11,8 +11,8 @@
     uv run build.py clean                delete build/
 
 Each build finds the pinned LLVM, builds SDL from vendor/SDL through SDL's own
-CMake build, writes a Ninja file covering everything under src/ and the parts
-of Luau we use from vendor/Luau, and runs Ninja.
+CMake build, writes a Ninja file covering everything under src/ and the
+libraries we compile ourselves (Luau and Jolt, under vendor/), and runs Ninja.
 uv supplies Python, Ninja and CMake at the versions in uv.lock; LLVM is the one
 tool that has to be installed on the machine.
 """
@@ -51,13 +51,79 @@ SDL_VERSION = "3.4.22"
 SDL_SHA256 = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
 SDL_DIR = ROOT / "vendor" / "SDL"
 
-# The scripting language, fetched into vendor/Luau under the same rules as SDL.
-LUAU_VERSION = "0.749"
-LUAU_SHA256 = "ba0305786382ea428a79cf6db3a89fef7ae56e129e188cd7d0d791949c21f031"
-LUAU_DIR = ROOT / "vendor" / "Luau"
-# The parts of Luau that compile and run scripts. Its type checker, native code
-# generator and command-line tools are left out.
-LUAU_PARTS = ["Common", "Ast", "Bytecode", "Compiler", "VM"]
+
+
+@dataclass(frozen=True)
+class Library:
+    """Third-party source that our own Ninja file compiles, instead of the
+    library's build system, so that it gets the same determinism flags as our
+    code. Fetched into vendor/<name> under the same rules as SDL."""
+
+    name: str
+    version: str
+    sha256: str
+    url: str
+    # The archive's top-level directory, and a file that shows vendor/<name> is populated.
+    archive_dir: str
+    marker: str
+    # Which files to compile and where the library finds its own headers,
+    # relative to vendor/<name>.
+    sources: tuple[str, ...]
+    include_dirs: tuple[str, ...]
+    # Where a module that uses the library finds its headers.
+    public_include_dirs: tuple[str, ...]
+    # Defined both for the library and for every module that uses it, because
+    # they change what its headers declare.
+    defines: tuple[str, ...] = ()
+    # The same, in configurations that keep assertions on (no NDEBUG), and in
+    # configurations with a sanitizer.
+    assert_defines: tuple[str, ...] = ()
+    sanitizer_defines: tuple[str, ...] = ()
+    # Only for compiling the library itself.
+    flags: tuple[str, ...] = ()
+
+    @property
+    def dir(self) -> Path:
+        return ROOT / "vendor" / self.name
+
+
+LUAU_PARTS = ("Common", "Ast", "Bytecode", "Compiler", "VM")
+
+LIBRARIES = [
+    # The scripting language. Only the parts that compile and run scripts: its
+    # type checker, native code generator and command-line tools are left out.
+    Library(
+        name="Luau",
+        version="0.749",
+        sha256="ba0305786382ea428a79cf6db3a89fef7ae56e129e188cd7d0d791949c21f031",
+        # GitHub makes this archive from the tag on request; Luau publishes no other.
+        url="https://github.com/luau-lang/luau/archive/refs/tags/{version}.tar.gz",
+        archive_dir="luau-{version}",
+        marker="Sources.cmake",
+        sources=tuple(f"{part}/src/*.cpp" for part in LUAU_PARTS),
+        include_dirs=tuple(f"{part}/include" for part in LUAU_PARTS),
+        public_include_dirs=("VM/include", "Compiler/include"),
+        flags=("-fno-math-errno",),
+    ),
+    # Physics. JPH_CROSS_PLATFORM_DETERMINISTIC makes it give the same results
+    # on every compiler and processor, at a small cost in speed. No processor
+    # extensions are switched on, so it runs on any x86-64 or ARM64 machine.
+    Library(
+        name="Jolt",
+        version="5.7.0",
+        sha256="9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc",
+        url="https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v{version}.tar.gz",
+        archive_dir="JoltPhysics-{version}",
+        marker="Jolt/Jolt.h",
+        sources=("Jolt/**/*.cpp",),
+        include_dirs=(".",),
+        public_include_dirs=(".",),
+        defines=("JPH_CROSS_PLATFORM_DETERMINISTIC",),
+        assert_defines=("JPH_ENABLE_ASSERTS",),
+        # Jolt's own allocators would hide its memory from the sanitizers.
+        sanitizer_defines=("JPH_DISABLE_TEMP_ALLOCATOR", "JPH_DISABLE_CUSTOM_ALLOCATOR"),
+    ),
+]
 
 # The simulation's checksum after CHECK_TICKS ticks, as `build.py check` expects
 # it. Every machine and every configuration has to print this value: it was
@@ -70,6 +136,10 @@ CHECK_CHECKSUM = "3989e5e298947377"
 # done by a Luau script. The same rule applies: one value for every machine and
 # configuration. It was recorded on x86-64 Linux.
 SCRIPT_CHECKSUM = "c3095fc16ff337c7"
+
+# What src/physicscheck prints: a checksum of every tick of a Jolt scene. The
+# same rule again, and also recorded on x86-64 Linux.
+PHYSICS_CHECKSUM = "c086281db64cff95"
 
 # --- What gets built ----------------------------------------------------------
 
@@ -85,8 +155,9 @@ class Module:
     uses: tuple[str, ...] = ()
     # Only modules that ask for SDL can see its headers. The simulation must never ask.
     sdl: bool = False
-    # Likewise for Luau's headers; a program that asks is also linked with Luau.
-    luau: bool = False
+    # Names of the LIBRARIES whose headers the module can see. A program is
+    # linked with the libraries that it and the modules it uses ask for.
+    libraries: tuple[str, ...] = ()
     # Whether `build.py package` puts the program in the archive players get.
     shipped: bool = True
 
@@ -95,7 +166,8 @@ MODULES = [
     Module("sim"),
     Module("headless", program="ersatsz-headless", uses=("sim",)),
     Module("client", program="ersatsz", uses=("sim",), sdl=True),
-    Module("scriptcheck", program="ersatsz-scriptcheck", luau=True, shipped=False),
+    Module("scriptcheck", program="ersatsz-scriptcheck", libraries=("Luau",), shipped=False),
+    Module("physicscheck", program="ersatsz-physicscheck", libraries=("Jolt",), shipped=False),
 ]
 
 # --- Flags --------------------------------------------------------------------
@@ -268,10 +340,14 @@ def fetch_sdl() -> None:
     fetch(name, url, SDL_SHA256, SDL_DIR, "CMakeLists.txt")
 
 
-def fetch_luau() -> None:
-    # GitHub makes this archive from the tag on request; Luau publishes no source archive of its own.
-    url = f"https://github.com/luau-lang/luau/archive/refs/tags/{LUAU_VERSION}.tar.gz"
-    fetch(f"luau-{LUAU_VERSION}", url, LUAU_SHA256, LUAU_DIR, "Sources.cmake")
+def fetch_library(library: Library) -> None:
+    fetch(
+        library.archive_dir.format(version=library.version),
+        library.url.format(version=library.version),
+        library.sha256,
+        library.dir,
+        library.marker,
+    )
 
 
 def build_sdl(toolchain: Toolchain, target: Target) -> Sdl:
@@ -396,17 +472,21 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
     if target.os == "macos":
         link_flags.append("-Wl,-dead_strip")
     link_flags += standard_library_link_args(toolchain, target)
+    if target.os != "windows":
+        link_flags.append("-pthread")
 
-    # Luau is compiled here, not by its own build, so that it gets the same
-    # determinism flags as our code: a script's arithmetic is the simulation's.
-    # It is optimised even in debug builds, where its assertions stay on,
-    # because an unoptimised interpreter is too slow to play with.
-    fetch_luau()
-    luau_flags = ["-std=c++17", "-fdiagnostics-color=always", "-w", "-fno-math-errno"]
-    luau_flags += [f"-I{(LUAU_DIR / part / 'include').relative_to(ROOT)}" for part in LUAU_PARTS]
-    luau_flags += DETERMINISM + (["-O2", "-g"] if config == "debug" else config_flags)
-    if target.os == "linux":
-        luau_flags.append("-stdlib=libc++")
+    # Libraries are optimised even in debug builds, where their assertions stay
+    # on, because an unoptimised interpreter or physics step is too slow to play with.
+    library_config_flags = ["-O2", "-g"] if config == "debug" else config_flags
+    sanitized = any(flag.startswith(SANITIZER_PREFIX) for flag in config_flags)
+
+    def library_defines(library: Library) -> list[str]:
+        defines = list(library.defines)
+        if "-DNDEBUG" not in config_flags:
+            defines += library.assert_defines
+        if sanitized:
+            defines += library.sanitizer_defines
+        return [f"-D{define}" for define in defines]
 
     lines = [
         "# Generated by build.py. Do not edit; run `uv run build.py` instead.",
@@ -434,12 +514,19 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         ])  # fmt: skip
         return obj
 
-    luau_objects = []
-    for part in LUAU_PARTS:
-        sources = sorted((LUAU_DIR / part / "src").glob("*.cpp"))
+    library_objects: dict[str, list[Path]] = {}
+    for library in LIBRARIES:
+        fetch_library(library)
+        sources = sorted(s for pattern in library.sources for s in library.dir.glob(pattern))
         if not sources:
-            fail(f"vendor/Luau/{part}/src has no .cpp files")
-        luau_objects += [compile_line(source, ROOT, luau_flags) for source in sources]
+            fail(f"vendor/{library.name} has no source files")
+        flags = ["-std=c++17", "-fdiagnostics-color=always", "-w", *library.flags]
+        flags += [f"-I{(library.dir / d).relative_to(ROOT)}" for d in library.include_dirs]
+        flags += library_defines(library) + DETERMINISM + library_config_flags
+        if target.os == "linux":
+            flags.append("-stdlib=libc++")
+        library_objects[library.name] = [compile_line(source, ROOT, flags) for source in sources]
+    libraries = {library.name: library for library in LIBRARIES}
 
     objects: dict[str, list[Path]] = {}
     for module in MODULES:
@@ -449,9 +536,11 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         flags = list(compile_flags)
         if module.sdl:
             flags += ["-isystem", str(sdl.include_dir)]
-        if module.luau:
-            for part in ("VM", "Compiler"):
-                flags += ["-isystem", str((LUAU_DIR / part / "include").relative_to(ROOT))]
+        for name in module.libraries:
+            library = libraries[name]
+            for d in library.public_include_dirs:
+                flags += ["-isystem", str((library.dir / d).relative_to(ROOT))]
+            flags += library_defines(library)
         objects[module.name] = [compile_line(source, SRC, flags) for source in sources]
     lines.append("")
 
@@ -462,8 +551,11 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         exe = out_dir / "bin" / (module.program + target.exe_suffix)
         programs[module.name] = exe
         inputs = [obj for name in (module.name, *module.uses) for obj in objects[name]]
-        if module.luau:
-            inputs += luau_objects
+        by_name = {m.name: m for m in MODULES}
+        wanted = {lib for name in (module.name, *module.uses) for lib in by_name[name].libraries}
+        for library in LIBRARIES:
+            if library.name in wanted:
+                inputs += library_objects[library.name]
         libs = list(link_flags)
         line = f"build {ninja_path(exe)}: link {' '.join(map(ninja_path, inputs))}"
         if module.sdl:
@@ -512,6 +604,7 @@ def command_check(args: argparse.Namespace) -> None:
     checks = [
         ("simulation", "CHECK_CHECKSUM", CHECK_CHECKSUM, [plan.programs["headless"], str(CHECK_TICKS)]),
         ("script", "SCRIPT_CHECKSUM", SCRIPT_CHECKSUM, [plan.programs["scriptcheck"]]),
+        ("physics", "PHYSICS_CHECKSUM", PHYSICS_CHECKSUM, [plan.programs["physicscheck"]]),
     ]  # fmt: skip
     wrong = 0
     for what, constant, expected, command in checks:
