@@ -24,6 +24,9 @@ jobs:
     env:
       # Fail instead of quietly changing uv.lock if it is out of date.
       UV_LOCKED: "1"
+      # uv's cache and the workspace are on different filesystems here, so it
+      # cannot hard-link packages into place; say so instead of being warned.
+      UV_LINK_MODE: copy
     steps:
       - name: Check out
         env:

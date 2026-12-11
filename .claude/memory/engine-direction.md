@@ -14,14 +14,13 @@ Decided by the user on 2026-12-11, after two days of gray-boxing in Godot: stop 
 - **Linux target, stated 2026-12-11:** Linux builds should run on a Steam Deck, and the user suggested building in a Steam Runtime 4 ("steamrt4") image. CI therefore builds inside Valve's steamrt4 SDK image. The x86 Linux machine that runs CI is also one the user expects to develop on a lot.
 - **Scripting, raised 2026-12-11 and not yet discussed:** the user would "probably like to bring in some sort of scripting language" for game logic, so changing it does not need a build cycle and a new process. Putting all logic in C++ is "strictly speaking, an option". Whatever is chosen has to live inside the deterministic, rewindable simulation (my observation, not yet raised with the user).
 - **Still open:** other components and libraries, the numeric model (floating point under strict rules or fixed point), and the graphics API.
-- **Sequence the user stated:** commit the Godot work, clean the repo up in a second commit, then start building the engine from there.
+- **Where it stood at the end of 2026-12-11:** the Godot project is removed; the build skeleton and CI exist and pass. The user was moving development from an ARM Mac to the x86 Linux machine, and said the next step after that move is the scripting-language question.
 
-Further requirements the user stated on 2026-12-11 while discussing state architecture (requirements, not yet a chosen design):
+Requirements the user stated on 2026-12-11 for the simulation, which led to the design in [[sim-architecture]]:
 - The eventual goal is "something fairly large scale": thousands of entities spread across a larger world. State must be breakable into smaller pieces that are not causally linked, so independent pieces can run on different threads. Do not assume a single small world that is copied whole each tick.
-- There is a server as well as clients. The user's current view is that both may need to roll back their partitions when an input arrives late.
-- Not all client state is shared. Local state such as GUI layout sits outside the shared simulation, with a boundary where inputs are not shared. The user would still like to be able to replay an entire session, local inputs included, for testing.
+- There is a server as well as clients.
+- Not all client state is shared. Local state such as GUI layout sits outside the shared simulation. The user would still like to be able to replay an entire session, local inputs included, for testing.
 - Saving and loading state to storage must be designed in from the start, integrated with the same architecture.
-- ECS was discussed as one option among several; the user leaned toward a change journal for the partitioned case. I argued for partitions that interact only through next-tick messages, each small enough to snapshot by copy, with the input log as the journal. Nothing was decided.
 
 **Why:** the user found that gray-boxing cannot prove a design whose value is the whole (an amalgam of proven ideas with no single hook), that Godot's split between editor data and code made them uncomfortable, and that rollback cannot be bolted on later. They want to choose constraints step by step from the bottom up. See [[user-background]].
 

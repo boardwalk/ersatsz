@@ -2,4 +2,7 @@
 /build/
 /.venv/
 /compile_commands.json
+
+# A CI log saved locally for reading.
+/ci.log
 /vendor/SDL/

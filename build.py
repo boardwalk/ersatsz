@@ -548,6 +548,9 @@ def write_if_changed(path: Path, text: str) -> None:
 
 
 def main() -> None:
+    # When output goes to a file or a CI log, keep our messages in order with
+    # those of the tools we run instead of holding them back until exit.
+    sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description="Build ersatsz.")
     parser.add_argument("--config", choices=list(CONFIGS), default="debug")
     commands = parser.add_subparsers(dest="command")
