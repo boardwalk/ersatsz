@@ -109,11 +109,11 @@ margin = 0.2
 
 [node name="Hud" type="CanvasLayer" parent="."]
 
-[node name="Health" type="Label" parent="Hud"]
+[node name="Status" type="Label" parent="Hud"]
 offset_left = 24.0
 offset_top = 16.0
-offset_right = 264.0
-offset_bottom = 64.0
+offset_right = 424.0
+offset_bottom = 160.0
 theme_override_constants/outline_size = 8
 theme_override_font_sizes/font_size = 32
 text = "HP 5 / 5"

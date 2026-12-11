@@ -3,16 +3,26 @@ extends CharacterBody3D
 ## The behaviour lives in this script on purpose; other enemies can behave differently.
 ## What they share with the player is the Attack resource and take_damage().
 
+## Emitted once when the grunt is killed or falls out of the world.
+signal died
+
 enum State { IDLE, CHASE, WINDUP, STRIKE, RECOVER, STAGGER }
+
+const COIN := preload("res://pickups/coin.tscn")
 
 # Distances are in cells, times in seconds.
 @export var max_health := 3
+## Coins dropped when killed. Zero drops nothing.
+@export var coin_value := 1
 
 @export_group("Chase")
 @export var move_speed := 3.5
 @export var acceleration := 30.0
 ## Starts chasing when the player is closer than this.
 @export var notice_range := 10.0
+## The player must also be within this many cells above or below, so a grunt
+## ignores someone on another level of a dungeon.
+@export var notice_height := 2.5
 ## How fast it turns to face the player, in radians per second.
 @export var turn_speed := 8.0
 
@@ -55,6 +65,7 @@ func _ready() -> void:
 
 func _physics_process(delta: float) -> void:
 	if global_position.y < -20.0:
+		died.emit()
 		queue_free()
 		return
 	if not is_on_floor():
@@ -66,15 +77,16 @@ func _physics_process(delta: float) -> void:
 		to_player = _target.global_position - global_position
 	var flat := Vector3(to_player.x, 0.0, to_player.z)
 	var distance := flat.length() if is_instance_valid(_target) else INF
+	var noticed := distance < notice_range and absf(to_player.y) < notice_height
 	var wanted := Vector3.ZERO
 
 	match state:
 		State.IDLE:
-			if distance < notice_range:
+			if noticed:
 				_enter(State.CHASE)
 		State.CHASE:
 			_face(flat, delta)
-			if distance > notice_range:
+			if not noticed:
 				_enter(State.IDLE)
 			elif distance < strike_range and absf(to_player.y) < 1.5 and is_on_floor():
 				_enter(State.WINDUP)
@@ -117,6 +129,12 @@ func take_damage(hit: Attack) -> void:
 	health_label.text = str(maxi(health, 0))
 	_flash_left = HIT_FLASH_TIME
 	if health <= 0:
+		if coin_value > 0:
+			var coin := COIN.instantiate()
+			coin.value = coin_value
+			coin.position = position
+			get_parent().add_child(coin)
+		died.emit()
 		queue_free()
 		return
 	# Only a hit that staggers interrupts what the grunt was doing.

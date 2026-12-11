@@ -21,6 +21,12 @@ extends CharacterBody3D
 ## Seconds after a hit during which further hits are ignored. The body blinks meanwhile.
 @export var invulnerable_time := 1.0
 
+# Heals carried into a dungeon. Resting at a camp refills them.
+@export_group("Flask")
+@export var flask_uses := 3
+## Share of full health restored by one use, so it keeps pace with max_health.
+@export_range(0.0, 1.0) var flask_heal := 0.4
+
 # Light, medium and heavy trade a longer wind-up for more damage. Each one is an
 # Attack resource, the same kind enemies use. One button picks between them:
 # holding it is the wind-up, and releasing swings the strongest attack whose
@@ -42,6 +48,9 @@ extends CharacterBody3D
 enum AttackPhase {NONE, CHARGE, WINDUP, ACTIVE, RECOVER}
 
 var health := 0
+## Coins carried. They are lost on death and banked by resting at a camp.
+var coins := 0
+var flask_left := 0
 var _attack: Attack
 var _attack_phase := AttackPhase.NONE
 var _attack_time := 0.0
@@ -54,7 +63,7 @@ var _dead := false
 @onready var camera_pivot: Node3D = $CameraPivot
 @onready var spring_arm: SpringArm3D = $CameraPivot/SpringArm3D
 @onready var visual: Node3D = $Visual
-@onready var health_label: Label = $Hud/Health
+@onready var status_label: Label = $Hud/Status
 @onready var sword_pivot: Node3D = $Visual/SwordPivot
 @onready var strike_box: StrikeBox = $Visual/StrikeBox
 
@@ -62,7 +71,8 @@ var _dead := false
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	health = max_health
-	_show_health()
+	flask_left = flask_uses
+	_show_status()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -91,6 +101,11 @@ func _physics_process(delta: float) -> void:
 	var direction := Vector3(input.x, 0.0, input.y).rotated(Vector3.UP, camera_pivot.rotation.y)
 	var moving := direction.length_squared() > 0.01
 
+	if Input.is_action_just_pressed("heal") and flask_left > 0 and health < max_health and not _dead:
+		flask_left -= 1
+		health = mini(health + ceili(max_health * flask_heal), max_health)
+		_show_status()
+
 	# Moving or jumping calls off a repeating swing, unless the blade is mid-cut.
 	if _repeating and _attack_phase != AttackPhase.ACTIVE \
 			and (moving or Input.is_action_just_pressed("jump")):
@@ -101,6 +116,9 @@ func _physics_process(delta: float) -> void:
 			or (_repeating and _attack_phase == AttackPhase.WINDUP)
 	if Input.is_action_just_pressed("attack") and can_charge and not staggered and is_on_floor():
 		_begin_charge()
+		# A tap swings where the stick points, even if the player was facing elsewhere.
+		if moving:
+			visual.rotation.y = atan2(-direction.x, -direction.z)
 
 	var attacking := _attack_phase != AttackPhase.NONE
 	if Input.is_action_just_pressed("jump") and is_on_floor() and not staggered and not attacking:
@@ -217,7 +235,7 @@ func take_damage(hit: Attack) -> void:
 	if _invulnerable_left > 0.0 or _dead:
 		return
 	health -= hit.damage
-	_show_health()
+	_show_status()
 	if health <= 0:
 		_die()
 		return
@@ -228,7 +246,22 @@ func take_damage(hit: Attack) -> void:
 		_end_attack()
 
 
-## Death restarts the level, which also resets every enemy.
+func add_coins(amount: int) -> void:
+	coins += amount
+	_show_status()
+
+
+## Camps call this. Resting banks the carried coins and restarts the level, which
+## refills health and flask and brings every enemy back.
+func rest() -> void:
+	if _dead or (coins == 0 and health == max_health and flask_left == flask_uses):
+		return
+	Progress.banked_coins += coins
+	_dead = true
+	get_tree().reload_current_scene.call_deferred()
+
+
+## Death restarts the level too, but the carried coins are lost.
 func _die() -> void:
 	if _dead:
 		return
@@ -236,8 +269,9 @@ func _die() -> void:
 	get_tree().reload_current_scene.call_deferred()
 
 
-func _show_health() -> void:
-	health_label.text = "HP %d / %d" % [maxi(health, 0), max_health]
+func _show_status() -> void:
+	status_label.text = "HP %d / %d\nFlask %d\nCoins %d   Banked %d" % [
+		maxi(health, 0), max_health, flask_left, coins, Progress.banked_coins]
 
 func _turn_camera(yaw: float, pitch: float) -> void:
 	camera_pivot.rotation.y += yaw
