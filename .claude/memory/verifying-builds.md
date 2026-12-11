@@ -15,14 +15,15 @@ As of 2026-12-11.
 - `LIBRARIES` in `build.py` lists the third-party code our Ninja file compiles itself (Luau, Jolt). A library is only compiled when a program uses it.
 - `uv run build.py lint`, `uv run build.py format --check`, `uv run build.py package`.
 
-**Looking at the client unattended**
-- `ersatsz --frames N --screenshot FILE.bmp` exits after N frames and saves the last one.
-- With no display: `SDL_VIDEODRIVER=dummy SDL_RENDER_DRIVER=software` in the environment. Verified on the Mac only.
-- Convert to PNG on any machine: `uv run --no-project --with pillow python -c "from PIL import Image; Image.open('FILE.bmp').save('FILE.png')"`, then read the PNG.
+**Looking at the client unattended** (changed 2026-12-11 with the Vulkan renderer)
+- `ersatsz --headless --frames N --screenshot FILE.png` draws off screen, one tick per frame, and saves the last frame as a PNG that can be read directly. `--size WxH`, `--validate` (fail on any Vulkan validation message) and `--gpu NAME` (e.g. `llvmpipe` for Mesa's software device) are the other options. No window or display is needed.
+- `check` ends with a render check: 240 frames at 640x360 with validation on, compared by `tools/compare_images.py` with `tests/render/tumble.png` (a pixel differs if a channel is off by more than 24; fewer than 0.1% may differ). It needs a Vulkan 1.3 device and the validation layers; `ERSATSZ_SKIP_RENDER_CHECK=1` skips it. Under asan it runs with leak detection off, because the driver and loader leak at exit.
+- On the x86-64 Linux machine (AMD Radeon 8060S, RADV) the check passes in debug, release and asan, and the software device differs from the GPU in 1 pixel. A windowed run of 180 frames was validation-clean there. Running from my session prints harmless "Authorization required" lines from X.
 
 **What has run where**
 - ARM Mac, where the engine was started: everything above, with Homebrew LLVM 23. Rosetta is absent, so nothing x86 ran there.
 - x86-64 Linux: only in CI, as root inside the Steam Runtime 4 SDK container. The user was moving development to this machine on 2026-12-11. A build directly on that host, or as a normal user in a development container, had never been run, and the client had never been run on Linux at all. `build.py` needs LLVM 23 where `find_toolchain` looks (`/usr/lib/llvm-23`, `clang++-23` or `clang++` on the path, or `ERSATSZ_LLVM`), a `libc++.a` under that installation's `lib`, and uv. `tools/linux-setup.sh` installs LLVM and uv on Debian 13 or the SDK image; outside that image SDL also needs its usual X11 and Wayland development packages.
+- The renderer has never run on macOS (it would need MoltenVK) or Windows, and never in CI: `tools/linux-setup.sh` now installs `mesa-vulkan-drivers` and `vulkan-validationlayers` for it, which is untested as of 2026-12-11.
 - Windows: the code paths in `build.py` have never been executed.
 - Say which of these a result comes from; do not claim cross-platform results that were not run.
 

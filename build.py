@@ -4,7 +4,8 @@
     uv run build.py --config release     debug, release, asan or tsan
     uv run build.py run client           build, then run a program
     uv run build.py run headless -- 600  arguments after "--" go to the program
-    uv run build.py check                build, then verify the recorded checksums
+    uv run build.py check                build, then verify the recorded checksums and
+                                         compare a rendered frame with its reference
     uv run build.py package              build release and archive it into build/dist/
     uv run build.py lint                 clang-tidy over src/
     uv run build.py format               clang-format src/ in place (--check only reports)
@@ -12,7 +13,9 @@
 
 Each build finds the pinned LLVM, builds SDL from vendor/SDL through SDL's own
 CMake build, writes a Ninja file covering everything under src/ and the
-libraries we compile ourselves (Luau and Jolt, under vendor/), and runs Ninja.
+libraries we compile ourselves (under vendor/; see LIBRARIES), and runs Ninja.
+Shaders under src/ are compiled by a pinned Slang compiler that the build
+downloads into build/tools.
 uv supplies Python, Ninja and CMake at the versions in uv.lock; LLVM is the one
 tool that has to be installed on the machine.
 """
@@ -51,6 +54,27 @@ SDL_VERSION = "3.4.22"
 SDL_SHA256 = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
 SDL_DIR = ROOT / "vendor" / "SDL"
 
+# The shader compiler. The Slang project's own builds are downloaded into
+# build/tools; one entry for each machine we can build on.
+SLANG_VERSION = "2026.24"
+SLANG_BUILDS = {
+    "linux-x86_64": (
+        "linux-x86_64-glibc-2.28",
+        "8b3c87074254079f532c71e27fe3d1af5d085e790560f1e64b7cc609cdc2dc30",
+    ),
+    "linux-arm64": (
+        "linux-aarch64-glibc-2.28",
+        "a729cded86d5583a7a3d946078e6cc8f10d8dbdaca1c7b88f0b607fb781a8a1c",
+    ),
+    "macos-arm64": (
+        "macos-aarch64",
+        "6cff7c443e2e670bf166d300501c9061ce7627685046be6951aecd22098c284b",
+    ),
+    "windows-x86_64": (
+        "windows-x86_64",
+        "27d35e9fab8dff0c78b09c7f05fb43fa2351fb2232c0cefb6c48100c651d750d",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -66,8 +90,8 @@ class Library:
     # The archive's top-level directory, and a file that shows vendor/<name> is populated.
     archive_dir: str
     marker: str
-    # Which files to compile and where the library finds its own headers,
-    # relative to vendor/<name>.
+    # Which files to compile (none, if the library is only headers) and where
+    # the library finds its own headers, relative to vendor/<name>.
     sources: tuple[str, ...]
     include_dirs: tuple[str, ...]
     # Where a module that uses the library finds its headers.
@@ -81,6 +105,10 @@ class Library:
     sanitizer_defines: tuple[str, ...] = ()
     # Only for compiling the library itself.
     flags: tuple[str, ...] = ()
+    std: str = "c++17"
+    # Other libraries whose headers this one needs. A module that uses this
+    # library gets those too.
+    uses: tuple[str, ...] = ()
 
     @property
     def dir(self) -> Path:
@@ -123,6 +151,61 @@ LIBRARIES = [
         # Jolt's own allocators would hide its memory from the sanitizers.
         sanitizer_defines=("JPH_DISABLE_TEMP_ALLOCATOR", "JPH_DISABLE_CUSTOM_ALLOCATOR"),
     ),
+    # Vulkan. The headers, volk and vk-bootstrap are released together and
+    # share a version number. VK_NO_PROTOTYPES because every call goes through
+    # volk, which finds the machine's Vulkan library when the program starts;
+    # nothing is linked against it.
+    Library(
+        name="Vulkan-Headers",
+        version="1.4.363.0",
+        sha256="4a078be12bef21cfebc09d878b77a63cff9d68f899254a0b00d0e37ef73e7f7e",
+        url="https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-{version}.tar.gz",
+        archive_dir="Vulkan-Headers-vulkan-sdk-{version}",
+        marker="include/vulkan/vulkan_core.h",
+        sources=(),
+        include_dirs=(),
+        public_include_dirs=("include",),
+        defines=("VK_NO_PROTOTYPES",),
+    ),
+    Library(
+        name="volk",
+        version="1.4.363.0",
+        sha256="1547d8d74395d4048fb3f4a6313da56db626e89b55db238d0d7e8944c8a645f3",
+        url="https://github.com/zeux/volk/archive/refs/tags/vulkan-sdk-{version}.tar.gz",
+        archive_dir="volk-vulkan-sdk-{version}",
+        marker="volk.h",
+        sources=("volk.c",),
+        include_dirs=(".",),
+        public_include_dirs=(".",),
+        uses=("Vulkan-Headers",),
+    ),
+    # Picks a device and builds the instance, device and swapchain.
+    Library(
+        name="vk-bootstrap",
+        version="1.4.363",
+        sha256="11927b43a5c5d64646982b273d6436d2243acaa2da8834f7ba382060431155fe",
+        url="https://github.com/charles-lunarg/vk-bootstrap/archive/refs/tags/v{version}.tar.gz",
+        archive_dir="vk-bootstrap-{version}",
+        marker="src/VkBootstrap.h",
+        sources=("src/VkBootstrap.cpp",),
+        include_dirs=("src",),
+        public_include_dirs=("src",),
+        std="c++20",
+        uses=("Vulkan-Headers",),
+    ),
+    # Vulkan Memory Allocator: one header. src/render compiles its implementation.
+    Library(
+        name="VulkanMemoryAllocator",
+        version="3.5.0",
+        sha256="c5f3db848fca9cb9726b41f256cc3007773321fa92a86d1e0902e66474e8a9e3",
+        url="https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/refs/tags/v{version}.tar.gz",
+        archive_dir="VulkanMemoryAllocator-{version}",
+        marker="include/vk_mem_alloc.h",
+        sources=(),
+        include_dirs=(),
+        public_include_dirs=("include",),
+        uses=("Vulkan-Headers",),
+    ),
 ]
 
 # The simulation's checksum after CHECK_TICKS ticks, as `build.py check` expects
@@ -140,6 +223,14 @@ SCRIPT_CHECKSUM = "c3095fc16ff337c7"
 # What src/physicscheck prints: a checksum of every tick of a Jolt scene. The
 # same rule again, and also recorded on x86-64 Linux.
 PHYSICS_CHECKSUM = "c086281db64cff95"
+
+# The frame `build.py check` draws and the picture it has to match. After an
+# intended change, replace the picture with the frame the check left in the
+# build directory:
+#   uv run tools/compare_images.py --update build/.../render-check.png tests/render/tumble.png
+RENDER_CHECK_FRAMES = 240
+RENDER_CHECK_SIZE = "640x360"
+RENDER_CHECK_REFERENCE = ROOT / "tests" / "render" / "tumble.png"
 
 # --- What gets built ----------------------------------------------------------
 
@@ -165,9 +256,11 @@ class Module:
 MODULES = [
     Module("sim"),
     Module("headless", program="ersatsz-headless", uses=("sim",)),
-    Module("client", program="ersatsz", uses=("sim",), sdl=True),
+    Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
+    Module("tumble", libraries=("Jolt",)),
+    Module("client", program="ersatsz", uses=("render", "tumble"), sdl=True),
     Module("scriptcheck", program="ersatsz-scriptcheck", libraries=("Luau",), shipped=False),
-    Module("physicscheck", program="ersatsz-physicscheck", libraries=("Jolt",), shipped=False),
+    Module("physicscheck", program="ersatsz-physicscheck", uses=("tumble",), shipped=False),
 ]
 
 # --- Flags --------------------------------------------------------------------
@@ -309,10 +402,12 @@ class Sdl:
     link_args: list[str]
 
 
-def fetch(name: str, url: str, sha256: str, dest: Path, marker: str) -> None:
-    """Download and unpack a source archive into dest, unless dest is already there.
+def fetch(name: str, url: str, sha256: str, dest: Path, marker: str, bare: bool = False) -> None:
+    """Download and unpack an archive into dest, unless dest is already there.
 
-    name is the archive's top-level directory; marker is a file that shows dest is populated."""
+    name is the archive's top-level directory, or with bare just a name for the
+    download, the archive's files having no directory around them. marker is a
+    file that shows dest is populated."""
     if (dest / marker).exists():
         return
     downloads = BUILD / "downloads"
@@ -330,8 +425,8 @@ def fetch(name: str, url: str, sha256: str, dest: Path, marker: str) -> None:
     with tarfile.open(archive) as tar:
         tar.extractall(unpacked, filter="data")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(unpacked / name, dest)
-    shutil.rmtree(unpacked)
+    shutil.move(unpacked if bare else unpacked / name, dest)
+    shutil.rmtree(unpacked, ignore_errors=True)
 
 
 def fetch_sdl() -> None:
@@ -348,6 +443,19 @@ def fetch_library(library: Library) -> None:
         library.dir,
         library.marker,
     )
+
+
+def fetch_slang(host: Target) -> Path:
+    """The Slang compiler for the machine running the build."""
+    if host.name not in SLANG_BUILDS:
+        fail(f"no Slang compiler is listed for {host.name}; see SLANG_BUILDS in build.py")
+    build, sha256 = SLANG_BUILDS[host.name]
+    name = f"slang-{SLANG_VERSION}-{build}"
+    url = f"https://github.com/shader-slang/slang/releases/download/v{SLANG_VERSION}/{name}.tar.gz"
+    dest = BUILD / "tools" / name
+    slangc = dest / "bin" / ("slangc" + host.exe_suffix)
+    fetch(name, url, sha256, dest, str(slangc.relative_to(dest)), bare=True)
+    return slangc
 
 
 def build_sdl(toolchain: Toolchain, target: Target) -> Sdl:
@@ -500,33 +608,98 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         "  deps = gcc",
         "  description = CXX $in",
         "",
+        "rule cc",
+        f"  command = {shell_join([str(toolchain.tool('clang'))])} $flags -MD -MF $out.d -c $in -o $out",
+        "  depfile = $out.d",
+        "  deps = gcc",
+        "  description = CC $in",
+        "",
         "rule link",
         "  command = $cxx $in $libs -o $out",
         "  description = LINK $out",
         "",
+        # A .slang file becomes one SPIR-V module holding all of its entry
+        # points under their own names. Matrices are laid out column by column,
+        # as our C++ code stores them.
+        "rule slang",
+        f"  command = {shell_join([str(fetch_slang(host_target()))])} $in -target spirv "
+        "-fvk-use-entrypoint-name -matrix-layout-column-major -warnings-as-errors all "
+        "-depfile $out.d -o $out",
+        "  depfile = $out.d",
+        "  deps = gcc",
+        "  description = SLANG $in",
+        "",
+        "rule embed",
+        f"  command = {shell_join([sys.executable, 'tools/embed_spirv.py'])} $in $out",
+        "  description = EMBED $in",
+        "",
     ]
 
-    def compile_line(source: Path, base: Path, flags: list[str]) -> Path:
+    def compile_line(source: Path, base: Path, flags: list[str], after: str = "") -> Path:
         obj = (out_dir / "obj" / source.relative_to(base)).with_suffix(".o")
+        rule = "cc" if source.suffix == ".c" else "cxx"
         lines.extend([
-            f"build {ninja_path(obj)}: cxx {ninja_path(source)}",
+            f"build {ninja_path(obj)}: {rule} {ninja_path(source)}{after}",
             f"  flags = {shell_join(flags)}",
         ])  # fmt: skip
         return obj
+
+    libraries = {library.name: library for library in LIBRARIES}
+
+    def with_dependencies(names: tuple[str, ...]) -> list[Library]:
+        """The named libraries and the ones they use, in LIBRARIES order."""
+        wanted: set[str] = set()
+        pending = list(names)
+        while pending:
+            name = pending.pop()
+            if name not in wanted:
+                wanted.add(name)
+                pending += libraries[name].uses
+        return [library for library in LIBRARIES if library.name in wanted]
+
+    def use_flags(names: tuple[str, ...]) -> list[str]:
+        """What a file needs on its command line to include these libraries."""
+        flags = []
+        for library in with_dependencies(names):
+            for d in library.public_include_dirs:
+                flags += ["-isystem", str((library.dir / d).relative_to(ROOT))]
+            flags += library_defines(library)
+        return flags
 
     library_objects: dict[str, list[Path]] = {}
     for library in LIBRARIES:
         fetch_library(library)
         sources = sorted(s for pattern in library.sources for s in library.dir.glob(pattern))
-        if not sources:
+        if library.sources and not sources:
             fail(f"vendor/{library.name} has no source files")
-        flags = ["-std=c++17", "-fdiagnostics-color=always", "-w", *library.flags]
+        flags = ["-fdiagnostics-color=always", "-w", *library.flags]
         flags += [f"-I{(library.dir / d).relative_to(ROOT)}" for d in library.include_dirs]
-        flags += library_defines(library) + DETERMINISM + library_config_flags
+        flags += library_defines(library) + use_flags(library.uses)
+        flags += DETERMINISM + library_config_flags
+        cxx_flags = [f"-std={library.std}", *flags]
         if target.os == "linux":
-            flags.append("-stdlib=libc++")
-        library_objects[library.name] = [compile_line(source, ROOT, flags) for source in sources]
-    libraries = {library.name: library for library in LIBRARIES}
+            cxx_flags.append("-stdlib=libc++")
+        library_objects[library.name] = [
+            compile_line(source, ROOT, flags if source.suffix == ".c" else cxx_flags)
+            for source in sources
+        ]
+
+    # Shaders: src/<module>/<name>.slang becomes the header "shaders/<name>.h",
+    # which holds the compiled SPIR-V as an array.
+    generated = out_dir / "gen"
+    shader_headers = []
+    for source in sorted(SRC.rglob("*.slang")):
+        spirv = (out_dir / "obj" / source.relative_to(SRC)).with_suffix(".spv")
+        header = generated / "shaders" / (source.stem + ".h")
+        lines += [
+            f"build {ninja_path(spirv)}: slang {ninja_path(source)}",
+            f"build {ninja_path(header)}: embed {ninja_path(spirv)} | tools/embed_spirv.py",
+        ]
+        shader_headers.append(header)
+    after_shaders = ""
+    if shader_headers:
+        compile_flags.append(f"-I{generated.relative_to(ROOT)}")
+        after_shaders = " || " + " ".join(map(ninja_path, shader_headers))
 
     objects: dict[str, list[Path]] = {}
     for module in MODULES:
@@ -536,12 +709,10 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         flags = list(compile_flags)
         if module.sdl:
             flags += ["-isystem", str(sdl.include_dir)]
-        for name in module.libraries:
-            library = libraries[name]
-            for d in library.public_include_dirs:
-                flags += ["-isystem", str((library.dir / d).relative_to(ROOT))]
-            flags += library_defines(library)
-        objects[module.name] = [compile_line(source, SRC, flags) for source in sources]
+        flags += use_flags(module.libraries)
+        objects[module.name] = [
+            compile_line(source, SRC, flags, after_shaders) for source in sources
+        ]
     lines.append("")
 
     programs: dict[str, Path] = {}
@@ -552,10 +723,11 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         programs[module.name] = exe
         inputs = [obj for name in (module.name, *module.uses) for obj in objects[name]]
         by_name = {m.name: m for m in MODULES}
-        wanted = {lib for name in (module.name, *module.uses) for lib in by_name[name].libraries}
-        for library in LIBRARIES:
-            if library.name in wanted:
-                inputs += library_objects[library.name]
+        wanted = tuple(
+            lib for name in (module.name, *module.uses) for lib in by_name[name].libraries
+        )
+        for library in with_dependencies(wanted):
+            inputs += library_objects[library.name]
         libs = list(link_flags)
         line = f"build {ninja_path(exe)}: link {' '.join(map(ninja_path, inputs))}"
         if module.sdl:
@@ -569,7 +741,7 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
 
     # The compilation database is what clangd and clang-tidy read.
     database = subprocess.run(
-        [require_tool("ninja"), "-f", str(ninja_file), "-t", "compdb", "cxx"],
+        [require_tool("ninja"), "-f", str(ninja_file), "-t", "compdb", "cxx", "cc"],
         cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     write_if_changed(out_dir / "compile_commands.json", database)
@@ -622,6 +794,43 @@ def command_check(args: argparse.Namespace) -> None:
     if wrong:
         sys.exit(1)
     print(f"checksums match ({args.config})")
+    check_rendering(plan, args.config)
+
+
+def check_rendering(plan: Plan, config: str) -> None:
+    """Draw a frame of the physics scene off screen and compare it with the
+    reference picture, with Vulkan's validation layers watching.
+
+    This needs a Vulkan 1.3 device, which may be a software one such as Mesa's
+    lavapipe, and the validation layers. A machine without them can set
+    ERSATSZ_SKIP_RENDER_CHECK to say so; the check never skips itself."""
+    if os.environ.get("ERSATSZ_SKIP_RENDER_CHECK"):
+        print("rendering not checked: ERSATSZ_SKIP_RENDER_CHECK is set")
+        return
+    frame = plan.out_dir / "render-check.png"
+    frame.unlink(missing_ok=True)
+    command = [
+        plan.programs["client"], "--headless", "--validate",
+        "--frames", str(RENDER_CHECK_FRAMES), "--size", RENDER_CHECK_SIZE,
+        "--screenshot", str(frame),
+    ]  # fmt: skip
+    # Graphics drivers and the Vulkan loader keep memory they allocate once
+    # until the process ends, and unload themselves before the sanitizer looks,
+    # so it reports leaks it cannot attribute. Leak checking is off for this
+    # one program; every other sanitizer check stays on.
+    environment = dict(os.environ)
+    environment["ASAN_OPTIONS"] = ":".join(
+        filter(None, [environment.get("ASAN_OPTIONS"), "detect_leaks=0"])
+    )
+    result = subprocess.run(command, capture_output=True, text=True, env=environment)
+    print(result.stdout + result.stderr, end="")
+    if result.returncode != 0:
+        fail(
+            f"the client failed to draw (exit code {result.returncode}). If this machine has no "
+            f"Vulkan device or validation layers, set ERSATSZ_SKIP_RENDER_CHECK=1."
+        )
+    run([sys.executable, "tools/compare_images.py", str(frame), str(RENDER_CHECK_REFERENCE)])
+    print(f"rendering matches ({config})")
 
 
 def command_package(args: argparse.Namespace) -> None:

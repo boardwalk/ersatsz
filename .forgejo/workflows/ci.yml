@@ -38,25 +38,25 @@ jobs:
           git checkout --quiet FETCH_HEAD
           git config --unset http.extraheader
 
-      - name: Install LLVM and uv
+      - name: Install LLVM, uv and a software Vulkan device
         run: sh tools/linux-setup.sh
 
       - name: Formatting
         run: uv run build.py format --check
 
-      - name: Build (debug), including SDL, Luau and Jolt
+      - name: Build (debug), including the libraries it fetches
         run: uv run build.py
 
       - name: Lint
         run: uv run build.py lint
 
-      - name: Checksums (debug)
+      - name: Checksums and rendering (debug)
         run: uv run build.py check
 
-      - name: Checksums (release)
+      - name: Checksums and rendering (release)
         run: uv run build.py --config release check
 
-      - name: Checksums (address and undefined-behaviour sanitizers)
+      - name: Checksums and rendering (address and undefined-behaviour sanitizers)
         run: uv run build.py --config asan check
 
       - name: Package

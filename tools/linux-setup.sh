@@ -1,6 +1,7 @@
 #!/bin/sh
 # Adds what build.py needs on top of the Steam Runtime 4 SDK image, which is
-# based on Debian 13: LLVM at the major version pinned in build.py, and uv.
+# based on Debian 13: LLVM at the major version pinned in build.py, uv, and a
+# software Vulkan device for the rendering check.
 # CI runs this at the start of every job. It works the same in a development
 # container made from that image.
 set -eu
@@ -22,6 +23,11 @@ $sudo apt-get update
 $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     "clang-$llvm" "clang-tidy-$llvm" "clang-format-$llvm" "lld-$llvm" \
     "libc++-$llvm-dev" "libc++abi-$llvm-dev" "libclang-rt-$llvm-dev"
+
+# What `build.py check` needs to draw a frame with no graphics card: Mesa's
+# software Vulkan device, and the validation layers that watch every call.
+$sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    mesa-vulkan-drivers vulkan-validationlayers
 
 # uv, which then supplies Python, Ninja and CMake at the versions in uv.lock.
 curl -fsSL "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$(uname -m)-unknown-linux-gnu.tar.gz" |

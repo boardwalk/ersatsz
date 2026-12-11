@@ -25,6 +25,8 @@ The user and I worked this out in discussion on 2026-12-11. I proposed most of i
 
 **The budget the user accepted:** a client re-runs its own neighbourhood several ticks inside one frame. The user's view is that this is manageable because the simulation will be fairly simple and ticks do not render. It limits crowd density near a player, not world size.
 
+**Scale and stance, stated by the user on 2026-12-11:** roughly "a few dozen players in the area". After I listed reasons the design might not work (rollbacks from border messages, per-frame rollback cost, physics across borders), the user said not to worry: go "whole hog for a fully synchronized simulation", and where that does not work "find ways to fake it and make it close enough". Tricks they named: keep interaction at partition edges small, by game rules if necessary, and coalesce rollbacks on the client. They expect Jolt to be used mostly for collision detection with few or no dynamic bodies. So: do not re-raise feasibility doubts as blockers; note a concrete cost when it bears on a decision and carry on.
+
 **Still open:** the numeric model. The skeleton uses floats with contraction off, and CI showed x86 and ARM agree on a trivial case, but floats versus fixed point has not been decided. Partition shape and size are also undecided.
 
 See [[engine-direction]] for the decisions around this and [[design-direction]] for the game it serves.
