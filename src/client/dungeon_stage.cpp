@@ -1,5 +1,7 @@
 #include "bot/walker.h"
 #include "client/camera.h"
+#include "client/dungeon_view.h"
+#include "client/piece_mesh.h"
 #include "client/stage.h"
 #include "physics/runtime.h"
 #include "render/shapes.h"
@@ -7,13 +9,13 @@
 #include "world/dungeon.h"
 #include "world/pieces.h"
 #include "world/position.h"
+#include "world/spaces.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -24,10 +26,6 @@ namespace client {
 
 namespace {
 
-constexpr render::Color kStoneLight{0.36F, 0.38F, 0.42F};
-constexpr render::Color kStoneDark{0.30F, 0.32F, 0.36F};
-constexpr render::Color kStoneSide{0.44F, 0.38F, 0.32F};
-constexpr render::Color kGold{0.95F, 0.66F, 0.10F};
 constexpr render::Color kCharacter{0.22F, 0.72F, 0.30F};
 constexpr render::Color kNose{0.80F, 0.95F, 0.80F};
 constexpr render::Color kShadow{0.012F, 0.012F, 0.016F};
@@ -39,146 +37,10 @@ constexpr float kDeadZone = 0.2F;
 // The camera looks at a point this far above the character's feet.
 constexpr float kFocusHeight = 1.0F;
 
+constexpr render::Color kSky{0.035F, 0.05F, 0.08F};
+
 render::Vec3 to_render(world::Vec3 value) {
     return {value.x, value.y, value.z};
-}
-
-// The lowest and highest the pieces reach, in cells, to shade the ground by
-// height.
-struct Heights {
-    std::int32_t low = 0;
-    std::int32_t high = 1;
-};
-
-Heights heights_of(const std::vector<world::Piece>& pieces) {
-    Heights heights{
-        .low = std::numeric_limits<std::int32_t>::max(),
-        .high = std::numeric_limits<std::int32_t>::min(),
-    };
-    for (const world::Piece& piece : pieces) {
-        heights.low = std::min(heights.low, piece.low.y);
-        heights.high = std::max(heights.high, piece.low.y + piece.size.y);
-    }
-    return heights;
-}
-
-// The colour of a piece's top where it is `height` of the way from the lowest
-// ground to the highest. `light` picks one of the two shades of the
-// checkerboard that lets distances be read off the ground. Lower ground is
-// darker and bluer, so that a drop shows from above.
-render::Color top_color(world::Surface surface, bool light, float height) {
-    if (surface == world::Surface::Gold) {
-        return kGold;
-    }
-    const render::Color stone = light ? kStoneLight : kStoneDark;
-    const float shade = 0.5F + (0.75F * height);
-    return {stone.r * shade * (0.8F + (0.3F * height)), stone.g * shade,
-            stone.b * shade * (1.15F - (0.3F * height))};
-}
-
-// A flat face with these corners in order round its edge, either way round,
-// seen from the side that `out` points to.
-void add_face(render::MeshData& mesh, std::vector<render::Vec3> corners, render::Vec3 out,
-              render::Color color) {
-    if (corners.size() < 3) {
-        return;
-    }
-    render::Vec3 normal = render::normalize(
-        render::cross(corners.at(1) - corners.at(0), corners.at(2) - corners.at(0)));
-    if (render::dot(normal, out) < 0.0F) {
-        std::ranges::reverse(corners);
-        normal = normal * -1.0F;
-    }
-    const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
-    for (const render::Vec3 corner : corners) {
-        mesh.vertices.push_back({.position = corner, .normal = normal, .color = color});
-    }
-    for (std::uint32_t i = 2; i < corners.size(); ++i) {
-        mesh.indices.insert(mesh.indices.end(), {first, first + i - 1, first + i});
-    }
-}
-
-// Where to cut a run of cells so that every cut but the ends is on a whole
-// metre: the start, each whole metre inside, and the end.
-std::vector<std::int32_t> metre_cuts(std::int32_t low, std::int32_t size) {
-    std::vector<std::int32_t> cuts = {low};
-    for (std::int32_t cell = low + 1; cell < low + size; ++cell) {
-        if (cell % world::kCellsPerMetre == 0) {
-            cuts.push_back(cell);
-        }
-    }
-    cuts.push_back(low + size);
-    return cuts;
-}
-
-// What a piece looks like, measured from the lowest corner of its chunk. Made
-// from the same shape that it collides as.
-void add_piece(render::MeshData& mesh, const world::Piece& piece, world::Cell chunk,
-               Heights heights) {
-    const render::Vec3 at = to_render(world::to_metres(piece.low - chunk));
-    const world::Vec3 size = world::to_metres(piece.size);
-    const render::Color side = piece.surface == world::Surface::Gold ? kGold : kStoneSide;
-    // A point on the bottom of the piece, and the point of its top above it.
-    const auto bottom = [at](float x, float z) { return at + render::Vec3(x, 0.0F, z); };
-    const auto top = [at, &piece](float x, float z) {
-        return at + render::Vec3(x, world::top_at(piece, x, z), z);
-    };
-
-    // The top, in squares a metre on a side that line up across pieces.
-    const std::vector<std::int32_t> xs = metre_cuts(piece.low.x, piece.size.x);
-    const std::vector<std::int32_t> zs = metre_cuts(piece.low.z, piece.size.z);
-    for (std::size_t i = 0; i + 1 < xs.size(); ++i) {
-        for (std::size_t j = 0; j + 1 < zs.size(); ++j) {
-            const world::Vec3 low =
-                world::to_metres({xs.at(i) - piece.low.x, 0, zs.at(j) - piece.low.z});
-            const world::Vec3 high =
-                world::to_metres({xs.at(i + 1) - piece.low.x, 0, zs.at(j + 1) - piece.low.z});
-            const float middle =
-                world::top_at(piece, (low.x + high.x) * 0.5F, (low.z + high.z) * 0.5F);
-            const float height =
-                ((static_cast<float>(piece.low.y - heights.low) * world::kCellSize) + middle) /
-                (static_cast<float>(heights.high - heights.low) * world::kCellSize);
-            const bool light = (world::floor_divide(xs.at(i), world::kCellsPerMetre) +
-                                world::floor_divide(zs.at(j), world::kCellsPerMetre)) %
-                                   2 ==
-                               0;
-            add_face(
-                mesh,
-                {top(low.x, low.z), top(high.x, low.z), top(high.x, high.z), top(low.x, high.z)},
-                {0.0F, 1.0F, 0.0F}, top_color(piece.surface, light, height));
-        }
-    }
-
-    // The four sides, each from the bottom up to wherever the top is, and the
-    // bottom.
-    struct Wall {
-        float x0;
-        float z0;
-        float x1;
-        float z1;
-        render::Vec3 out;
-    };
-    const std::array walls = {
-        Wall{.x0 = 0.0F, .z0 = 0.0F, .x1 = size.x, .z1 = 0.0F, .out = {0.0F, 0.0F, -1.0F}},
-        Wall{.x0 = 0.0F, .z0 = size.z, .x1 = size.x, .z1 = size.z, .out = {0.0F, 0.0F, 1.0F}},
-        Wall{.x0 = 0.0F, .z0 = 0.0F, .x1 = 0.0F, .z1 = size.z, .out = {-1.0F, 0.0F, 0.0F}},
-        Wall{.x0 = size.x, .z0 = 0.0F, .x1 = size.x, .z1 = size.z, .out = {1.0F, 0.0F, 0.0F}},
-    };
-    for (const Wall& wall : walls) {
-        std::vector<render::Vec3> corners = {bottom(wall.x0, wall.z0)};
-        if (world::top_at(piece, wall.x0, wall.z0) > 0.0F) {
-            corners.push_back(top(wall.x0, wall.z0));
-        }
-        if (world::top_at(piece, wall.x1, wall.z1) > 0.0F) {
-            corners.push_back(top(wall.x1, wall.z1));
-        }
-        corners.push_back(bottom(wall.x1, wall.z1));
-        add_face(mesh, std::move(corners), wall.out, side);
-    }
-    add_face(
-        mesh,
-        {bottom(0.0F, 0.0F), bottom(size.x, 0.0F), bottom(size.x, size.z), bottom(0.0F, size.z)},
-        {0.0F, -1.0F, 0.0F}, side);
 }
 
 // Where the player is pushing: x to the right of the view and y away from it,
@@ -206,18 +68,12 @@ public:
           focus_(world::moved(dungeon_.start, {0.0F, kFocusHeight, 0.0F})),
           capsule_(
               renderer.add_mesh(render::capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight))),
-          cube_(renderer.add_mesh(render::cube())), sphere_(renderer.add_mesh(render::sphere())) {
-        const Heights heights = heights_of(dungeon_.pieces);
-        for (const auto& [chunk, pieces] : world::by_chunk(dungeon_.pieces)) {
-            render::MeshData mesh;
-            for (const world::Piece& piece : pieces) {
-                add_piece(mesh, piece, chunk, heights);
-            }
-            chunks_.push_back({.chunk = chunk, .mesh = renderer.add_mesh(mesh)});
-        }
+          cube_(renderer.add_mesh(render::cube())), sphere_(renderer.add_mesh(render::sphere())),
+          meshes_(add_meshes(renderer, dungeon_)) {
         if (bot) {
             walker_.emplace(dungeon_.circuit);
         }
+
         camera_.yaw = -0.35F;
         camera_.pitch = 0.8F;
         camera_.distance = 19.0F;
@@ -256,6 +112,12 @@ public:
         const world::Vec3 gap = world::from_to(focus_, above);
         const float ease = std::abs(gap.y) > 8.0F ? 1.0F : 0.1F;
         focus_ = world::moved(focus_, {gap.x, gap.y * ease, gap.z});
+
+        // Which place the camera is looking into now: the one that the point
+        // it looks at is in. Nothing about the picture depends on where the
+        // character is, only on the camera. When that point passes through a
+        // doorway, the picture changes to that of the next place at once.
+        here_ = place_of(focus_);
     }
 
     [[nodiscard]] render::Scene scene() const override {
@@ -268,47 +130,14 @@ public:
         OrbitCamera camera = camera_;
         camera.target = to_render(focus_.offset);
         scene.camera = camera.camera();
-        scene.background = {0.035F, 0.05F, 0.08F};
+        scene.background = kSky;
 
-        const render::Vec3 whole(1.0F, 1.0F, 1.0F);
-        for (const ChunkMesh& chunk : chunks_) {
-            const world::Vec3 corner = world::from_to(view, world::position_of(chunk.chunk));
-            scene.instances.push_back({
-                .mesh = chunk.mesh,
-                .transform = render::transform(to_render(corner), {}, whole),
-                .color = {},
-            });
-        }
-
-        const sim::CharacterView character = partition_.character();
-        const render::Vec3 feet = to_render(world::from_to(view, character.feet));
-        scene.instances.push_back({
-            .mesh = capsule_,
-            .transform = render::transform(
-                feet + render::Vec3(0.0F, sim::kCharacterHalfHeight + sim::kCharacterRadius, 0.0F),
-                {}, whole),
-            .color = kCharacter,
-        });
-        // A nose, to show which way the character faces.
-        scene.instances.push_back({
-            .mesh = cube_,
-            .transform = render::transform(feet + (to_render(character.facing) * 0.36F) +
-                                               render::Vec3(0.0F, 1.2F, 0.0F),
-                                           {}, whole * 0.11F),
-            .color = kNose,
-        });
-        // A shadow straight below, to show where a jump will come down.
-        constexpr float kFrom = 0.3F;
-        const world::Position knee = world::moved(character.feet, {0.0F, kFrom, 0.0F});
-        if (const std::optional<float> drop = partition_.ground_below(knee, 24.0F)) {
-            scene.instances.push_back({
-                .mesh = sphere_,
-                .transform =
-                    render::transform({feet.x, feet.y + kFrom - *drop + 0.03F, feet.z}, {},
-                                      {sim::kCharacterRadius, 0.012F, sim::kCharacterRadius}),
-                .color = kShadow,
-            });
-        }
+        // What the picture is, client/dungeon_view.h says.
+        const world::Position eye = world::moved(
+            view, {scene.camera.position.x, scene.camera.position.y, scene.camera.position.z});
+        // The character is what the camera is there to follow, so no cut
+        // takes anything away from it.
+        scene.view = view_into(dungeon_, meshes_, here_, eye, view, {}, character_instances(view));
         return scene;
     }
 
@@ -323,17 +152,66 @@ public:
     }
 
 private:
-    struct ChunkMesh {
-        world::Cell chunk;
-        render::MeshId mesh;
-    };
-
     // The partition measures from the sector below the one the dungeon's base
     // is in, so that the whole dungeon is above and beside its origin.
     static world::Sector origin() {
         world::Sector sector = world::sector_of(world::kFirstDungeonBase);
         sector.y -= 1;
         return sector;
+    }
+
+    // The place a point is in. A point in the side that two places share is
+    // in both, and counts as in the one looked into already. So does a point
+    // that is in no place at all, inside something solid, where the point the
+    // camera looks at can be for a moment.
+    [[nodiscard]] Place place_of(const world::Position& point) const {
+        if (here_ && world::inside(dungeon_.spaces[*here_], point)) {
+            return here_;
+        }
+        for (std::size_t i = 0; i < dungeon_.spaces.size(); ++i) {
+            if (world::inside(dungeon_.spaces[i], point)) {
+                return i;
+            }
+        }
+        return world::inside(dungeon_.sky, point) ? Place() : here_;
+    }
+
+    // The character: a capsule, a nose to show which way it faces, and a
+    // shadow straight below to show where a jump will come down. `view` is
+    // where the scene is measured from.
+    [[nodiscard]] std::vector<render::Instance>
+    character_instances(const world::Position& view) const {
+        const sim::CharacterView character = partition_.character();
+        const render::Vec3 feet = to_render(world::from_to(view, character.feet));
+        const render::Vec3 whole(1.0F, 1.0F, 1.0F);
+        const render::Vec3 middle =
+            feet + render::Vec3(0.0F, sim::kCharacterHalfHeight + sim::kCharacterRadius, 0.0F);
+        const render::Vec3 nose =
+            feet + (to_render(character.facing) * 0.36F) + render::Vec3(0.0F, 1.2F, 0.0F);
+        std::vector<render::Instance> instances = {
+            {
+                .mesh = capsule_,
+                .transform = render::transform(middle, {}, whole),
+                .color = kCharacter,
+            },
+            {
+                .mesh = cube_,
+                .transform = render::transform(nose, {}, whole * 0.11F),
+                .color = kNose,
+            },
+        };
+        constexpr float kFrom = 0.3F;
+        const world::Position knee = world::moved(character.feet, {0.0F, kFrom, 0.0F});
+        if (const std::optional<float> drop = partition_.ground_below(knee, 24.0F)) {
+            instances.push_back({
+                .mesh = sphere_,
+                .transform =
+                    render::transform({feet.x, feet.y + kFrom - *drop + 0.03F, feet.z}, {},
+                                      {sim::kCharacterRadius, 0.012F, sim::kCharacterRadius}),
+                .color = kShadow,
+            });
+        }
+        return instances;
     }
 
     // What the keyboard and the gamepad ask for, turned to the way the camera
@@ -377,10 +255,13 @@ private:
     OrbitCamera camera_;
     SDL_Gamepad* pad_ = nullptr;
 
+    // Which place the camera looks into.
+    Place here_;
+
     render::MeshId capsule_;
     render::MeshId cube_;
     render::MeshId sphere_;
-    std::vector<ChunkMesh> chunks_;
+    DungeonMeshes meshes_;
 };
 
 } // namespace

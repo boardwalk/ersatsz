@@ -1,5 +1,6 @@
 #include "render/renderer.h"
 
+#include "render/shapes.h"
 #include "render/vk.h"
 #include "shaders/mesh.h"
 
@@ -15,6 +16,7 @@
 #include <memory>
 #include <numeric>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -24,7 +26,18 @@ namespace {
 
 // Every frame is drawn into images of these formats, whatever the screen uses.
 constexpr VkFormat kColorFormat = VK_FORMAT_R8G8B8A8_SRGB;
-constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
+// Depth, and beside it a small number for each pixel, which is used to count
+// how many solid things a cut goes through there.
+constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT_S8_UINT;
+constexpr VkImageAspectFlags kDepthAspects =
+    VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+// Of the eight bits of that number, the top one marks the pixels where a
+// line of sight enters the place that a view is cut into, and the rest count.
+constexpr std::uint32_t kEntersBit = 0x80;
+constexpr std::uint32_t kCountBits = 0x7F;
+// The shader is given the boxes of a cut's place this much smaller on every
+// side than they are, in the scene's units: see mesh.slang.
+constexpr float kJustIn = 0.002F;
 // Each pixel is drawn at four points and averaged, which smooths edges.
 constexpr VkSampleCountFlagBits kSamples = VK_SAMPLE_COUNT_4_BIT;
 
@@ -34,15 +47,28 @@ constexpr std::size_t kFramesInFlight = 2;
 
 constexpr std::uint32_t kMaxInstances = 16384;
 
-// What the shader's Globals and Instance look like in memory.
+// The parts of the shader that read what holds for a whole draw.
+constexpr VkShaderStageFlags kDrawStages =
+    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+
+// What the shader's Globals, Instance and Draw look like in memory.
 struct Globals {
     Mat4 view_projection;
-    std::array<float, 4> light_direction{};
+    std::array<float, 4> light_direction{}; // the fourth is 1 to colour by position
+    std::array<float, 4> eye{};             // the fourth is how many boxes follow
+    // The boxes of the place a view is cut into.
+    std::array<std::array<float, 4>, kMaxCutBoxes> cut_low{};
+    std::array<std::array<float, 4>, kMaxCutBoxes> cut_high{};
 };
 
 struct InstanceData {
     Mat4 model;
     std::array<float, 4> color{};
+};
+
+struct DrawData {
+    std::uint32_t first_instance = 0;
+    float flat = 0.0F;
 };
 
 struct Buffer {
@@ -80,6 +106,18 @@ struct DrawCall {
     MeshRange mesh;
     std::uint32_t first_instance = 0;
     std::uint32_t instance_count = 0;
+};
+
+// A view, ready to draw.
+struct ViewCalls {
+    std::vector<DrawCall> solids;
+    std::vector<DrawCall> others;
+    std::vector<DrawCall> whole;
+    // The place cut into, if the view is cut into.
+    std::vector<DrawCall> into;
+    // The same boxes in the background's colour.
+    std::vector<DrawCall> through;
+    bool cut = false;
 };
 
 VKAPI_ATTR VkBool32 VKAPI_CALL on_validation_message(
@@ -157,6 +195,9 @@ public:
             vkDestroyCommandPool(device_.device, utility_pool_, nullptr);
             vkDestroyDescriptorPool(device_.device, descriptor_pool_, nullptr);
             vkDestroyPipeline(device_.device, pipeline_, nullptr);
+            vkDestroyPipeline(device_.device, cut_pipeline_, nullptr);
+            vkDestroyPipeline(device_.device, count_pipeline_, nullptr);
+            vkDestroyPipeline(device_.device, mark_pipeline_, nullptr);
             vkDestroyPipelineLayout(device_.device, pipeline_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_.device, set_layout_, nullptr);
             if (allocator_ != nullptr) {
@@ -176,8 +217,12 @@ public:
     Vulkan& operator=(const Vulkan&) = delete;
 
     bool start() {
-        return create_instance() && create_device() && create_pipeline() && create_frames() &&
-               resize(options_.window ? options_.window->size_in_pixels() : options_.size);
+        if (!create_instance() || !create_device() || !create_pipeline() || !create_frames() ||
+            !resize(options_.window ? options_.window->size_in_pixels() : options_.size)) {
+            return false;
+        }
+        cube_ = add_mesh(cube());
+        return true;
     }
 
     MeshId add_mesh(const MeshData& mesh) {
@@ -232,7 +277,7 @@ public:
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(frame.commands, &begin);
 
-        const std::vector<DrawCall> calls = write_frame_data(frame, scene);
+        const ViewCalls calls = write_frame_data(frame, scene);
         record_scene(frame, scene, calls);
         if (options_.window) {
             record_copy_to_screen(frame.commands, images_.at(screen_image));
@@ -381,8 +426,14 @@ private:
         features12.descriptorBindingPartiallyBound = VK_TRUE;
         features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
 
+        // Counting the solid things a cut goes through has to count the far
+        // sides of things that reach past the furthest the camera sees.
+        VkPhysicalDeviceFeatures features{};
+        features.depthClamp = VK_TRUE;
+
         vkb::PhysicalDeviceSelector selector(instance_);
         selector.set_minimum_version(1, 3)
+            .set_required_features(features)
             .set_required_features_11(features11)
             .set_required_features_12(features12)
             .set_required_features_13(features13)
@@ -417,6 +468,12 @@ private:
             return fail("could not open " + device_name_ + ": " + device.error().message());
         }
         device_ = device.value();
+        VkFormatProperties depth_format{};
+        vkGetPhysicalDeviceFormatProperties(device_.physical_device, kDepthFormat, &depth_format);
+        if ((depth_format.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) ==
+            0) {
+            return fail("this graphics device cannot keep depth and counts in one image");
+        }
         volkLoadDevice(device_.device);
         queue_ = device_.get_queue(vkb::QueueType::graphics).value();
         queue_family_ = device_.get_queue_index(vkb::QueueType::graphics).value();
@@ -465,11 +522,11 @@ private:
             return fail("vkCreateDescriptorSetLayout", result);
         }
 
-        // Where a draw's instances start.
+        // What holds for every instance of a draw.
         const VkPushConstantRange push{
-            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+            .stageFlags = kDrawStages,
             .offset = 0,
-            .size = sizeof(std::uint32_t),
+            .size = sizeof(DrawData),
         };
         VkPipelineLayoutCreateInfo layout_info{};
         layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -505,11 +562,6 @@ private:
                 .pSpecializationInfo = nullptr,
             };
         };
-        const std::array stages = {
-            stage(VK_SHADER_STAGE_VERTEX_BIT, "vertex_main"),
-            stage(VK_SHADER_STAGE_FRAGMENT_BIT, "fragment_main"),
-        };
-
         const VkVertexInputBindingDescription vertex_binding{
             .binding = 0,
             .stride = sizeof(Vertex),
@@ -552,7 +604,20 @@ private:
         viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
         viewport.viewportCount = 1;
         viewport.scissorCount = 1;
-        const std::array dynamic = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        // Which faces are drawn, how depth is used and what is done with the
+        // counts changes from draw to draw.
+        const std::array dynamic = {
+            VK_DYNAMIC_STATE_VIEWPORT,
+            VK_DYNAMIC_STATE_SCISSOR,
+            VK_DYNAMIC_STATE_CULL_MODE,
+            VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
+            VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
+            VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE,
+            VK_DYNAMIC_STATE_STENCIL_OP,
+            VK_DYNAMIC_STATE_STENCIL_REFERENCE,
+            VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
+            VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
+        };
         VkPipelineDynamicStateCreateInfo dynamic_state{};
         dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
         dynamic_state.dynamicStateCount = static_cast<std::uint32_t>(dynamic.size());
@@ -584,9 +649,11 @@ private:
         depth.depthTestEnable = VK_TRUE;
         depth.depthWriteEnable = VK_TRUE;
         depth.depthCompareOp = VK_COMPARE_OP_LESS;
+        depth.front.compareMask = 0xFFU;
+        depth.front.writeMask = 0xFFU;
+        depth.back = depth.front;
 
         VkPipelineColorBlendAttachmentState blend_attachment{};
-        blend_attachment.colorWriteMask = 0xFU; // red, green, blue and alpha
         VkPipelineColorBlendStateCreateInfo blend{};
         blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
         blend.attachmentCount = 1;
@@ -595,14 +662,10 @@ private:
         VkPipelineRenderingCreateInfo rendering{};
         rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
         rendering.colorAttachmentCount = 1;
-        rendering.pColorAttachmentFormats = &kColorFormat;
-        rendering.depthAttachmentFormat = kDepthFormat;
 
         VkGraphicsPipelineCreateInfo pipeline_info{};
         pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
         pipeline_info.pNext = &rendering;
-        pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
-        pipeline_info.pStages = stages.data();
         pipeline_info.pVertexInputState = &vertex_input;
         pipeline_info.pInputAssemblyState = &assembly;
         pipeline_info.pViewportState = &viewport;
@@ -612,8 +675,45 @@ private:
         pipeline_info.pColorBlendState = &blend;
         pipeline_info.pDynamicState = &dynamic_state;
         pipeline_info.layout = pipeline_layout_;
-        const VkResult result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1,
-                                                          &pipeline_info, nullptr, &pipeline_);
+
+        rendering.pColorAttachmentFormats = &kColorFormat;
+        rendering.depthAttachmentFormat = kDepthFormat;
+        rendering.stencilAttachmentFormat = kDepthFormat;
+
+        // The pipelines differ in which shaders they run and in what they
+        // write.
+        struct Kind {
+            VkPipeline* pipeline;
+            // Whether it runs the shaders for the world in a view that is
+            // cut into.
+            bool cut;
+            bool writes_colour;
+            // Whether it draws what is nearer or further than the camera
+            // sees as if it were at the nearest or the furthest it does see.
+            bool clamps;
+        };
+        const std::array kinds = {
+            Kind{.pipeline = &pipeline_, .cut = false, .writes_colour = true, .clamps = false},
+            Kind{.pipeline = &cut_pipeline_, .cut = true, .writes_colour = true, .clamps = false},
+            Kind{.pipeline = &count_pipeline_, .cut = true, .writes_colour = false, .clamps = true},
+            Kind{.pipeline = &mark_pipeline_, .cut = true, .writes_colour = true, .clamps = true},
+        };
+        VkResult result = VK_SUCCESS;
+        for (const Kind& kind : kinds) {
+            const std::array stages = {
+                stage(VK_SHADER_STAGE_VERTEX_BIT, kind.cut ? "vertex_cut" : "vertex_main"),
+                stage(VK_SHADER_STAGE_FRAGMENT_BIT, kind.cut ? "fragment_cut" : "fragment_main"),
+            };
+            pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
+            pipeline_info.pStages = stages.data();
+            raster.depthClampEnable = kind.clamps ? VK_TRUE : VK_FALSE;
+            blend_attachment.colorWriteMask = kind.writes_colour ? 0xFU : 0;
+            result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1, &pipeline_info,
+                                               nullptr, kind.pipeline);
+            if (result != VK_SUCCESS) {
+                break;
+            }
+        }
         vkDestroyShaderModule(device_.device, shader, nullptr);
         if (result != VK_SUCCESS) {
             return fail("vkCreateGraphicsPipelines", result);
@@ -851,7 +951,7 @@ private:
                create_target(depth_, kDepthFormat,
                              VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                                  VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
-                             kSamples, VK_IMAGE_ASPECT_DEPTH_BIT) &&
+                             kSamples, kDepthAspects) &&
                create_target(color_, kColorFormat,
                              VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                              VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -884,57 +984,132 @@ private:
         return true;
     }
 
-    // Copies the scene into this frame's buffers, instances of the same mesh
-    // side by side, and returns one draw call for each mesh in use.
-    std::vector<DrawCall> write_frame_data(Frame& frame, const Scene& scene) {
-        const float aspect = static_cast<float>(extent_.width) / static_cast<float>(extent_.height);
-        const Camera& camera = scene.camera;
-        const Vec3 light = scene.light_direction;
-        const Globals globals{
-            .view_projection = perspective(camera.fov_y_radians, aspect, camera.near, camera.far) *
-                               look_at(camera.position, camera.target, Vec3(0.0F, 1.0F, 0.0F)),
-            .light_direction = {light.x, light.y, light.z, 0.0F},
-        };
-        std::memcpy(frame.globals.mapped, &globals, sizeof(globals));
-        vmaFlushAllocation(allocator_, frame.globals.allocation, 0, VK_WHOLE_SIZE);
-
-        std::vector<std::uint32_t> order;
-        for (std::uint32_t i = 0; i < scene.instances.size(); ++i) {
-            if (scene.instances[i].mesh.value < meshes_.size() && order.size() < kMaxInstances) {
-                order.push_back(i);
+    // Copies instances into this frame's buffer from `slot` on, the same
+    // meshes side by side, and returns one draw call for each mesh in use.
+    std::vector<DrawCall> write_instances(Frame& frame, const std::vector<Instance>& instances,
+                                          std::uint32_t& slot) {
+        std::vector<const Instance*> order;
+        for (const Instance& instance : instances) {
+            if (instance.mesh.value < meshes_.size()) {
+                order.push_back(&instance);
             }
         }
-        std::ranges::stable_sort(
-            order, {}, [&scene](std::uint32_t i) { return scene.instances[i].mesh.value; });
-
+        std::ranges::stable_sort(order, {},
+                                 [](const Instance* instance) { return instance->mesh.value; });
         std::vector<DrawCall> calls;
         auto* out = static_cast<InstanceData*>(frame.instances.mapped);
-        for (std::uint32_t slot = 0; slot < order.size(); ++slot) {
-            const Instance& instance = scene.instances[order[slot]];
+        for (const Instance* instance : order) {
+            if (slot == kMaxInstances) {
+                break;
+            }
             const InstanceData data{
-                .model = instance.transform,
-                .color = {instance.color.r, instance.color.g, instance.color.b, 1.0F},
+                .model = instance->transform,
+                .color = {instance->color.r, instance->color.g, instance->color.b, 1.0F},
             };
             std::memcpy(&out[slot], &data, sizeof(data));
-            const MeshRange& mesh = meshes_[instance.mesh.value];
+            const MeshRange& mesh = meshes_[instance->mesh.value];
             if (calls.empty() || calls.back().mesh.first_index != mesh.first_index) {
                 calls.push_back({.mesh = mesh, .first_instance = slot, .instance_count = 0});
             }
             calls.back().instance_count += 1;
+            slot += 1;
         }
+        return calls;
+    }
+
+    // Copies the scene into this frame's buffers and returns what to draw.
+    ViewCalls write_frame_data(Frame& frame, const Scene& scene) {
+        const float aspect = static_cast<float>(extent_.width) / static_cast<float>(extent_.height);
+        const Camera& camera = scene.camera;
+        const Vec3 light = scene.light_direction;
+        const View& view = scene.view;
+        Globals globals;
+        globals.view_projection =
+            perspective(camera.fov_y_radians, aspect, camera.near, camera.far) *
+            look_at(camera.position, camera.target, Vec3(0.0F, 1.0F, 0.0F));
+        globals.light_direction = {light.x, light.y, light.z, scene.positions ? 1.0F : 0.0F};
+        // The boxes of the place cut into, for the shader, and as cubes to
+        // draw: once in the cut's colour, for the cut faces, and once in the
+        // background's, for what shows through the place.
+        std::vector<Instance> into;
+        std::vector<Instance> through;
+        if (view.cut) {
+            for (const Box& box : view.cut->into) {
+                if (into.size() == kMaxCutBoxes) {
+                    break;
+                }
+                globals.cut_low.at(into.size()) = {
+                    box.low.x + kJustIn,
+                    box.low.y + kJustIn,
+                    box.low.z + kJustIn,
+                    0.0F,
+                };
+                globals.cut_high.at(into.size()) = {
+                    box.high.x - kJustIn,
+                    box.high.y - kJustIn,
+                    box.high.z - kJustIn,
+                    0.0F,
+                };
+                const Vec3 half = (box.high - box.low) * 0.5F;
+                into.push_back({
+                    .mesh = cube_,
+                    .transform = transform(box.low + half, {}, half),
+                    .color = view.cut->face,
+                });
+                through.push_back(into.back());
+                through.back().color = scene.background;
+            }
+        }
+        globals.eye = {
+            camera.position.x,
+            camera.position.y,
+            camera.position.z,
+            static_cast<float>(into.size()),
+        };
+        std::memcpy(frame.globals.mapped, &globals, sizeof(globals));
+        vmaFlushAllocation(allocator_, frame.globals.allocation, 0, VK_WHOLE_SIZE);
+
+        ViewCalls calls;
+        std::uint32_t slot = 0;
+        calls.solids = write_instances(frame, view.solids, slot);
+        calls.others = write_instances(frame, view.others, slot);
+        calls.whole = write_instances(frame, view.whole, slot);
+        calls.cut = view.cut.has_value();
+        calls.into = write_instances(frame, into, slot);
+        calls.through = write_instances(frame, through, slot);
         vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
         return calls;
     }
 
-    void record_scene(const Frame& frame, const Scene& scene, const std::vector<DrawCall>& calls) {
+    void record_scene(const Frame& frame, const Scene& scene, const ViewCalls& view) {
         VkCommandBuffer commands = frame.commands;
+        const VkRect2D area{
+            .offset = {.x = 0, .y = 0},
+            .extent = {.width = extent_.width, .height = extent_.height},
+        };
+        const VkViewport viewport{
+            .x = 0.0F,
+            .y = 0.0F,
+            .width = static_cast<float>(extent_.width),
+            .height = static_cast<float>(extent_.height),
+            .minDepth = 0.0F,
+            .maxDepth = 1.0F,
+        };
+        vkCmdSetViewport(commands, 0, 1, &viewport);
+        vkCmdSetScissor(commands, 0, 1, &area);
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
+                                &frame.set, 0, nullptr);
+        const VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(commands, 0, 1, &vertices_.buffer, &offset);
+        vkCmdBindIndexBuffer(commands, indices_.buffer, 0, VK_INDEX_TYPE_UINT32);
+
         // Last frame's pixels are not needed, so every image starts undefined.
         change_layout(commands, samples_.image, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         change_layout(commands, color_.image, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         change_layout(commands, depth_.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
+                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kDepthAspects);
 
         // Draw into the multisampled image; its average lands in `color_`.
         VkRenderingAttachmentInfo color{};
@@ -946,58 +1121,151 @@ private:
         color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         color.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        color.clearValue.color.float32[0] = scene.background.r;
-        color.clearValue.color.float32[1] = scene.background.g;
-        color.clearValue.color.float32[2] = scene.background.b;
+        // A view that is cut into starts as the colour of what is left out.
+        const Color nothing = scene.view.cut ? scene.view.cut->face : scene.background;
+        color.clearValue.color.float32[0] = nothing.r;
+        color.clearValue.color.float32[1] = nothing.g;
+        color.clearValue.color.float32[2] = nothing.b;
         color.clearValue.color.float32[3] = 1.0F;
+        // Depth and the counts are two parts of one image.
         VkRenderingAttachmentInfo depth{};
         depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         depth.imageView = depth_.view;
-        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         depth.clearValue.depthStencil = {.depth = 1.0F, .stencil = 0};
         VkRenderingInfo rendering{};
         rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-        rendering.renderArea = {
-            .offset = {.x = 0, .y = 0},
-            .extent = {.width = extent_.width, .height = extent_.height},
-        };
+        rendering.renderArea = area;
         rendering.layerCount = 1;
         rendering.colorAttachmentCount = 1;
         rendering.pColorAttachments = &color;
         rendering.pDepthAttachment = &depth;
+        rendering.pStencilAttachment = &depth;
         vkCmdBeginRendering(commands, &rendering);
-
-        const VkViewport viewport{
-            .x = 0.0F,
-            .y = 0.0F,
-            .width = static_cast<float>(extent_.width),
-            .height = static_cast<float>(extent_.height),
-            .minDepth = 0.0F,
-            .maxDepth = 1.0F,
-        };
-        vkCmdSetViewport(commands, 0, 1, &viewport);
-        vkCmdSetScissor(commands, 0, 1, &rendering.renderArea);
-        if (!calls.empty()) {
-            vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-            vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0,
-                                    1, &frame.set, 0, nullptr);
-            const VkDeviceSize offset = 0;
-            vkCmdBindVertexBuffers(commands, 0, 1, &vertices_.buffer, &offset);
-            vkCmdBindIndexBuffer(commands, indices_.buffer, 0, VK_INDEX_TYPE_UINT32);
-        }
-        for (const DrawCall& call : calls) {
-            vkCmdPushConstants(commands, pipeline_layout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
-                               sizeof(call.first_instance), &call.first_instance);
-            vkCmdDrawIndexed(commands, call.mesh.index_count, call.instance_count,
-                             call.mesh.first_index, call.mesh.first_vertex, 0);
+        if (view.cut) {
+            record_cut_view(commands, view);
+        } else {
+            for (const std::vector<DrawCall>* calls : {&view.solids, &view.others, &view.whole}) {
+                draw_calls(commands, *calls, with(pipeline_));
+            }
         }
         vkCmdEndRendering(commands);
 
         // Ready to be copied from: to the screen, or by read_pixels.
         change_layout(commands, color_.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    }
+
+    // How a draw is coloured, numbered as mesh.slang's Draw has it: lit, or
+    // in the instances' own colours unlit, or that even in a picture that is
+    // coloured by position.
+    enum class Colours : std::uint8_t { Lit = 0, Flat = 1, Plain = 2 };
+
+    // How a draw is made.
+    struct How {
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        // Whether faces seen from behind are drawn too.
+        bool both_sides = false;
+        // Whether the nearer hides the further, and is remembered as nearer.
+        bool depth = true;
+        Colours colours = Colours::Lit;
+        // Drawn only where the pixel's number, taking the bits of `of`,
+        // compares this way with `with`: the test is of `with` against the
+        // number, as Vulkan has it.
+        VkCompareOp where = VK_COMPARE_OP_ALWAYS;
+        std::uint32_t with = 0;
+        std::uint32_t of = 0xFF;
+        // What it does to the bits `changes` of the number wherever it is
+        // drawn: to those of a face seen from in front, and from behind.
+        VkStencilOp front = VK_STENCIL_OP_KEEP;
+        VkStencilOp back = VK_STENCIL_OP_KEEP;
+        std::uint32_t changes = 0;
+    };
+
+    [[nodiscard]] static How with(VkPipeline pipeline) {
+        How how;
+        how.pipeline = pipeline;
+        return how;
+    }
+
+    void draw_calls(VkCommandBuffer commands, const std::vector<DrawCall>& calls,
+                    const How& how) const {
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, how.pipeline);
+        vkCmdSetCullMode(commands, how.both_sides ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
+        vkCmdSetDepthCompareOp(commands, how.depth ? VK_COMPARE_OP_LESS : VK_COMPARE_OP_ALWAYS);
+        vkCmdSetDepthWriteEnable(commands, how.depth ? VK_TRUE : VK_FALSE);
+        const bool numbers = how.where != VK_COMPARE_OP_ALWAYS || how.changes != 0;
+        vkCmdSetStencilTestEnable(commands, numbers ? VK_TRUE : VK_FALSE);
+        vkCmdSetStencilOp(commands, VK_STENCIL_FACE_FRONT_BIT, VK_STENCIL_OP_KEEP, how.front,
+                          VK_STENCIL_OP_KEEP, how.where);
+        vkCmdSetStencilOp(commands, VK_STENCIL_FACE_BACK_BIT, VK_STENCIL_OP_KEEP, how.back,
+                          VK_STENCIL_OP_KEEP, how.where);
+        vkCmdSetStencilReference(commands, VK_STENCIL_FACE_FRONT_AND_BACK, how.with);
+        vkCmdSetStencilCompareMask(commands, VK_STENCIL_FACE_FRONT_AND_BACK, how.of);
+        vkCmdSetStencilWriteMask(commands, VK_STENCIL_FACE_FRONT_AND_BACK, how.changes);
+        DrawData data;
+        data.flat = static_cast<float>(how.colours);
+        for (const DrawCall& call : calls) {
+            data.first_instance = call.first_instance;
+            vkCmdPushConstants(commands, pipeline_layout_, kDrawStages, 0, sizeof(data), &data);
+            vkCmdDrawIndexed(commands, call.mesh.index_count, call.instance_count,
+                             call.mesh.first_index, call.mesh.first_vertex, 0);
+        }
+    }
+
+    // A view that is cut into: see Cut in scene.h.
+    void record_cut_view(VkCommandBuffer commands, const ViewCalls& view) const {
+        // Mark the pixels where a line of sight enters the place at all.
+        // The boxes of the place are drawn with the shader that leaves out
+        // what comes before a line enters, which keeps their far sides just
+        // where a line does enter: so the marks and everything drawn after
+        // them agree to the last pixel about which lines those are. The
+        // pixels start as the background, which is what such a line shows if
+        // it comes to nothing more.
+        How mark = with(mark_pipeline_);
+        mark.both_sides = true;
+        mark.depth = false;
+        mark.colours = Colours::Plain;
+        mark.front = VK_STENCIL_OP_REPLACE;
+        mark.back = VK_STENCIL_OP_REPLACE;
+        mark.with = kEntersBit;
+        mark.changes = kEntersBit;
+        draw_calls(commands, view.through, mark);
+        // There, count for every line of sight how many solid things the
+        // place where it enters is inside. Following the line on from there
+        // to where nothing is left, it comes out of each of those once more
+        // than it goes in, and out of every other as often as it goes in.
+        // The shader leaves out what comes before the line enters.
+        How count = with(count_pipeline_);
+        count.both_sides = true;
+        count.depth = false;
+        count.where = VK_COMPARE_OP_EQUAL;
+        count.with = kEntersBit;
+        count.of = kEntersBit;
+        count.front = VK_STENCIL_OP_DECREMENT_AND_WRAP;
+        count.back = VK_STENCIL_OP_INCREMENT_AND_WRAP;
+        count.changes = kCountBits;
+        draw_calls(commands, view.solids, count);
+        // Where that is none, the line enters into the air: draw the world
+        // beyond there as usual.
+        How world = with(cut_pipeline_);
+        world.where = VK_COMPARE_OP_EQUAL;
+        world.with = kEntersBit;
+        for (const std::vector<DrawCall>* calls : {&view.solids, &view.others}) {
+            draw_calls(commands, *calls, world);
+        }
+        // Where it is not, the cut goes through something solid: draw the
+        // face of the place that the line enters by, in the cut's colour.
+        // The mark alone is less than the mark with a count beside it.
+        How faces = with(pipeline_);
+        faces.colours = Colours::Flat;
+        faces.where = VK_COMPARE_OP_LESS;
+        faces.with = kEntersBit;
+        draw_calls(commands, view.into, faces);
+        // What no cut takes anything away from.
+        draw_calls(commands, view.whole, with(pipeline_));
     }
 
     void record_copy_to_screen(VkCommandBuffer commands, VkImage screen) const {
@@ -1078,7 +1346,15 @@ private:
 
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
+    // For a view as it is; for the world in a view that is cut into; for
+    // counting the solid things a cut goes through; and for marking where
+    // lines of sight enter the place cut into.
     VkPipeline pipeline_ = VK_NULL_HANDLE;
+    VkPipeline cut_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline count_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline mark_pipeline_ = VK_NULL_HANDLE;
+    // A cube from -1 to 1 on every axis, for the boxes of a cut.
+    MeshId cube_;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
     VkCommandPool utility_pool_ = VK_NULL_HANDLE;
     std::array<Frame, kFramesInFlight> frames_;

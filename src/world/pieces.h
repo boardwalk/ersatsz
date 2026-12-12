@@ -22,7 +22,8 @@ enum class Shape : std::uint8_t {
 
 enum class Side : std::uint8_t { East, South, West, North };
 
-enum class Surface : std::uint8_t { Stone, Gold };
+// What the top of a piece is made of.
+enum class Surface : std::uint8_t { Stone, Gold, Grass };
 
 struct Piece {
     Shape shape = Shape::Box;

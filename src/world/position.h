@@ -87,6 +87,12 @@ constexpr Cell operator-(Cell a, Cell b) {
     return {a.x - b.x, a.y - b.y, a.z - b.z};
 }
 
+// A box of whole cells.
+struct Box {
+    Cell low;  // its lowest corner
+    Cell size; // how many cells it is along x, y and z
+};
+
 // A size or a step in cells, as metres. Exact.
 constexpr Vec3 to_metres(Cell cells) {
     return {static_cast<float>(cells.x) * kCellSize, static_cast<float>(cells.y) * kCellSize,

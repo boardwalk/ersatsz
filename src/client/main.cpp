@@ -16,25 +16,34 @@
 //   --validate      have Vulkan's validation layers check every call, and
 //                   fail if they report anything
 //   --gpu NAME      use the graphics device whose name contains NAME
+//   --viewcheck N   draw N pictures of each dungeon from cameras put anywhere,
+//                   check each against the rule for how dungeons are shown,
+//                   and exit: 0 if all were right
 //
 // In the dungeon, move with W, A, S and D or the arrow keys and jump with
 // space; or use a gamepad's left stick and its bottom face button, with the
 // right stick turning the camera. Drag with the left mouse button to turn the
-// camera; the wheel moves it in and out. Together the options let the client
-// be checked without anyone at the keyboard.
+// camera; the wheel moves it in and out. F12 saves what is on screen as the
+// next unused screenshots/ersatsz-NNNN.png under the folder the client was
+// started from. Together the options let the client be checked without anyone
+// at the keyboard.
 
 #include "client/png.h"
 #include "client/stage.h"
+#include "client/view_check.h"
 #include "render/renderer.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_vulkan.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -49,6 +58,9 @@ constexpr Uint64 kMaxCatchUpNanoseconds = kNanosecondsPerSecond / 4;
 struct Options {
     Uint64 frame_limit = 0; // zero means run until the window is closed
     const char* screenshot_path = nullptr;
+    // If not zero, check this many pictures of each dungeon against the rule
+    // for how dungeons are shown, and do nothing else.
+    std::uint64_t view_checks = 0;
     bool headless = false;
     bool validate = false;
     bool bot = false;
@@ -96,6 +108,10 @@ Options parse_options(int argc, char** argv) {
         } else if (name == "--screenshot" && value != nullptr) {
             options.screenshot_path = value;
             ++i;
+        } else if (name == "--viewcheck" && value != nullptr) {
+            options.view_checks = std::strtoull(value, nullptr, 10);
+            options.headless = true;
+            ++i;
         } else if (name == "--gpu" && value != nullptr) {
             options.gpu = value;
             ++i;
@@ -137,17 +153,49 @@ render::Window describe(SDL_Window* window) {
 }
 
 // False once the player has asked to quit.
-bool handle_events(client::Stage& stage) {
-    bool keep_running = true;
+// What the person at the window has asked for besides playing.
+struct Asked {
+    bool quit = false;
+    bool screenshot = false;
+};
+
+Asked handle_events(client::Stage& stage) {
+    Asked asked;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         if (event.type == SDL_EVENT_QUIT ||
             (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE)) {
-            keep_running = false;
+            asked.quit = true;
+        }
+        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12 && !event.key.repeat) {
+            asked.screenshot = true;
         }
         stage.handle(event);
     }
-    return keep_running;
+    return asked;
+}
+
+// Saves the frame just drawn as the next unused numbered file in the folder
+// screenshots, and says where.
+void save_screenshot(render::Renderer& renderer) {
+    const std::filesystem::path folder = "screenshots";
+    std::error_code failed;
+    std::filesystem::create_directories(folder, failed);
+    for (int number = 1; number < 10000; ++number) {
+        std::string digits = std::to_string(number);
+        digits.insert(0, 4 - std::min<std::size_t>(digits.size(), 4), '0');
+        const std::filesystem::path file = folder / ("ersatsz-" + digits + ".png");
+        if (std::filesystem::exists(file, failed)) {
+            continue;
+        }
+        const std::string path = std::filesystem::absolute(file, failed).string();
+        if (client::save_png(renderer.read_pixels(), path.c_str())) {
+            std::printf("ersatsz: saved %s\n", path.c_str());
+        } else {
+            std::fprintf(stderr, "ersatsz: could not save %s\n", path.c_str());
+        }
+        return;
+    }
 }
 
 // Times the world's ticks, to show how long one takes.
@@ -200,6 +248,24 @@ SDL_Window* open_window() {
                                 SDL_WINDOW_HIGH_PIXEL_DENSITY);
 }
 
+// When the last frame was, and how much time has passed that the world has
+// not yet been advanced through.
+struct Clock {
+    Uint64 previous = 0;
+    Uint64 unsimulated = 0;
+};
+
+// The world advances in fixed ticks however long a frame took.
+void catch_up(client::Stage& stage, TickTimer& timer, Clock& clock) {
+    const Uint64 now = SDL_GetTicksNS();
+    clock.unsimulated = SDL_min(clock.unsimulated + (now - clock.previous), kMaxCatchUpNanoseconds);
+    clock.previous = now;
+    while (clock.unsimulated >= kTickNanoseconds) {
+        tick(stage, timer);
+        clock.unsimulated -= kTickNanoseconds;
+    }
+}
+
 int run(const Options& options) {
     SDL_Window* window = nullptr;
     render::Options render_options;
@@ -222,6 +288,11 @@ int run(const Options& options) {
         std::fprintf(stderr, "ersatsz: %s\n", error.c_str());
         return 1;
     }
+    if (options.view_checks != 0) {
+        const bool right = client::check_views(*renderer, options.view_checks);
+        const bool clean = !options.validate || renderer->validation_messages() == 0;
+        return right && clean ? 0 : 1;
+    }
     const std::unique_ptr<client::Stage> stage = make_stage(options, *renderer);
     if (stage == nullptr) {
         std::fprintf(stderr, "ersatsz: there is no scene called %s\n", options.scene.c_str());
@@ -229,23 +300,16 @@ int run(const Options& options) {
     }
 
     TickTimer timer;
-    Uint64 previous = SDL_GetTicksNS();
-    Uint64 unsimulated = 0;
+    Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
     Uint64 frame = 0;
     bool running = true;
     while (running) {
+        Asked asked;
         if (options.headless) {
             tick(*stage, timer);
         } else {
-            running = handle_events(*stage);
-            // The world advances in fixed ticks however long a frame took.
-            const Uint64 now = SDL_GetTicksNS();
-            unsimulated = SDL_min(unsimulated + (now - previous), kMaxCatchUpNanoseconds);
-            previous = now;
-            while (unsimulated >= kTickNanoseconds) {
-                tick(*stage, timer);
-                unsimulated -= kTickNanoseconds;
-            }
+            asked = handle_events(*stage);
+            catch_up(*stage, timer, clock);
             show_status(window, *stage, timer, frame);
         }
 
@@ -253,10 +317,11 @@ int run(const Options& options) {
             std::fprintf(stderr, "ersatsz: %s\n", renderer->error().c_str());
             return 1;
         }
-        frame += 1;
-        if (options.frame_limit != 0 && frame >= options.frame_limit) {
-            running = false;
+        if (asked.screenshot) {
+            save_screenshot(*renderer);
         }
+        frame += 1;
+        running = !asked.quit && (options.frame_limit == 0 || frame < options.frame_limit);
     }
 
     if (options.screenshot_path != nullptr &&

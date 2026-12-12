@@ -1,15 +1,19 @@
-// Checks the arithmetic of world coordinates and the pieces placed on the
-// grid: the parts with exact answers that everything else leans on.
+// Checks the arithmetic of world coordinates, the pieces placed on the grid
+// and the spaces between them: the parts with exact answers that everything
+// else leans on.
 
 #include "world/dungeon.h"
 #include "world/pieces.h"
 #include "world/position.h"
+#include "world/spaces.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <optional>
 #include <set>
 #include <source_location>
 #include <vector>
@@ -177,6 +181,41 @@ void check_pieces() {
            "pieces are grouped by the chunk their lowest corner is in");
 }
 
+// How many of a dungeon's pieces a point is inside.
+std::ptrdiff_t solid_at(const world::Dungeon& dungeon, const world::Position& point) {
+    return std::ranges::count_if(dungeon.pieces, [&point](const world::Piece& piece) {
+        const world::Vec3 at = world::from_to(world::position_of(piece.low), point);
+        const world::Vec3 size = world::to_metres(piece.size);
+        return at.x > 0.0F && at.x < size.x && at.z > 0.0F && at.z < size.z && at.y > 0.0F &&
+               at.y < world::top_at(piece, at.x, at.z);
+    });
+}
+
+void check_spaces() {
+    // An L of two boxes: 4 m by 3 m by 2 m, and 2 m by 3 m by 6 m south of its
+    // west end.
+    const world::Space space = {
+        .boxes =
+            {
+                {.low = {10, 0, 10}, .size = {8, 6, 4}},
+                {.low = {10, 0, 14}, .size = {4, 6, 12}},
+            },
+    };
+    const auto at = [](float x, float y, float z) {
+        return world::moved(world::position_of(Cell(10, 0, 10)), {x, y, z});
+    };
+    expect(world::inside(space, at(3.5F, 1.0F, 1.5F)) && world::inside(space, at(1.0F, 1.0F, 7.5F)),
+           "a point in either box of a space is inside it");
+    expect(!world::inside(space, at(3.5F, 1.0F, 2.5F)) &&
+               !world::inside(space, at(1.0F, 3.5F, 1.0F)),
+           "a point in the corner the boxes leave, or above them, is not");
+    expect(world::inside(space, at(4.0F, 3.0F, 2.0F)), "the faces of a box count as inside");
+    expect(!world::inside(space, at(4.25F, 1.0F, 1.0F)) &&
+               world::inside(space, at(4.25F, 1.0F, 1.0F), 0.5F) &&
+               !world::inside(space, at(4.75F, 1.0F, 1.0F), 0.5F),
+           "a margin reaches that far out and no further");
+}
+
 void check_dungeon() {
     // The same dungeon in two places is the same pieces, moved.
     const Cell shift = world::first_cell(Sector(700'000, -5, 900'000));
@@ -214,6 +253,34 @@ void check_dungeon() {
     expect(sectors.contains(Sector(3, 0, -2)) && sectors.contains(Sector(4, 0, -2)) &&
                sectors.contains(Sector(3, -1, -2)) && sectors.contains(Sector(4, -1, -2)),
            "the first dungeon spans four sectors");
+
+    // Its spaces: the start is out on the field, in none of them, and every
+    // place on the circuit below the field is in one.
+    const auto spaces_at = [&here](const world::Position& feet) {
+        const world::Position middle = world::moved(feet, {0.0F, 0.8F, 0.0F});
+        return std::ranges::count_if(here.spaces, [&middle](const world::Space& space) {
+            return world::inside(space, middle);
+        });
+    };
+    expect(spaces_at(here.start) == 0, "the start is outside every space");
+    expect(here.spaces.size() == 7, "there are seven spaces");
+    const float field = here.start.offset.y;
+    bool placed = true;
+    for (const world::Position& place : here.circuit) {
+        const bool below = place.sector.y < here.start.sector.y || place.offset.y < field;
+        placed = placed && spaces_at(place) == (below ? 1 : 0);
+    }
+    expect(placed, "each place on the circuit is in one space, or out on the field");
+    bool hollow = true;
+    for (const world::Space& space : here.spaces) {
+        for (const world::Box& box : space.boxes) {
+            const world::Vec3 size = world::to_metres(box.size);
+            const world::Position top = world::moved(
+                world::position_of(box.low), {size.x * 0.5F, size.y - 0.25F, size.z * 0.5F});
+            hollow = hollow && solid_at(here, top) == 0;
+        }
+    }
+    expect(hollow, "the top of every box of every space is empty");
 }
 
 } // namespace
@@ -224,6 +291,7 @@ int main() {
         check_normalizing();
         check_cells_and_distances();
         check_pieces();
+        check_spaces();
         check_dungeon();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ersatsz-worldcheck: %s\n", error.what());

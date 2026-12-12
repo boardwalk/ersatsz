@@ -1,0 +1,62 @@
+#pragma once
+
+#include "render/renderer.h"
+#include "render/scene.h"
+#include "world/dungeon.h"
+#include "world/position.h"
+
+#include <cstddef>
+#include <optional>
+#include <vector>
+
+// How a dungeon is shown.
+//
+// The camera looks into one place: one of the dungeon's spaces, or the open
+// air. The picture is this:
+//
+//     Along every line of sight, whatever comes before the line first enters
+//     that place is left out. From there on, the world is drawn as any
+//     renderer would draw it. Where the line enters the place inside
+//     something solid, the solid thing is shown cut through, in the dark.
+//
+// So a camera can stand in solid rock, or on the far side of three other
+// rooms, and see the place it looks into as if nothing were in the way. What
+// is in that place hides what is behind it; its walls hide the rooms beyond
+// them; and through its doorways the rooms beyond show as far as there is a
+// clear line, and no further. A camera inside the place has entered it
+// already, so nothing is left out, and it sees what anyone standing there
+// would. The open air is a place like any other: a camera under the ground
+// sees into a trench through its side, as it sees into a room.
+//
+// The cut is made against the place, which is a few boxes that the dungeon
+// says outright, and not against anything the world is made of. So nothing
+// is asked of the world's meshes that an ordinary renderer would not ask:
+// they can be any shape, touch, overlap and bury one another's faces. The one
+// thing a solid mesh has to be is closed, and only so that a cut can tell
+// when it is going through one. Nothing here knows how big a cell is.
+namespace client {
+
+// Where the camera can look: into one of the dungeon's spaces, or into none
+// of them, which is the open air.
+using Place = std::optional<std::size_t>;
+
+// A dungeon's meshes, as the renderer named them.
+struct DungeonMeshes {
+    // Every piece. It is measured from this cell.
+    render::MeshId pieces;
+    world::Cell origin;
+};
+
+DungeonMeshes add_meshes(render::Renderer& renderer, const world::Dungeon& dungeon);
+
+// The picture of a dungeon for a camera at `eye` that looks into `place`.
+// The scene is measured from `measured_from`. `others` is whatever else is in
+// the world: it is cut like the world. `whole` is what must not be cut,
+// which is whatever the camera is there to follow.
+[[nodiscard]] render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshes,
+                                     Place place, const world::Position& eye,
+                                     const world::Position& measured_from,
+                                     const std::vector<render::Instance>& others,
+                                     const std::vector<render::Instance>& whole);
+
+} // namespace client

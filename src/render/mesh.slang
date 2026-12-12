@@ -2,12 +2,27 @@
 // lit by one sun and the sky.
 //
 // Nothing is bound for each draw. A frame binds one set holding every
-// instance's data, and a draw says only where its instances start.
+// instance's data, and a draw says where its instances start.
+//
+// A view can be cut into: see Cut in scene.h. The world is then drawn by a
+// fragment shader that works out, for the line of sight through each
+// fragment, how far away the line enters the place being looked into, and
+// keeps the fragment only if it is further away than that.
+
+// The most boxes a cut's place can be made of; the same as the renderer's.
+static const int kMaxCutBoxes = 16;
 
 struct Globals
 {
     float4x4 view_projection;
-    float4 light_direction; // the way the light travels
+    float4 light_direction; // xyz: the way the light travels; w: 1 to colour by position
+    float4 eye;             // xyz: where the camera is; w: how many boxes follow
+    // The boxes of the place a view is cut into, each a hair smaller than it
+    // is. So the walls of the place itself, which lie right in the sides of
+    // the boxes, and whatever lies flat against them, are plainly short of
+    // where a line of sight enters, from whatever angle.
+    float4 cut_low[kMaxCutBoxes];
+    float4 cut_high[kMaxCutBoxes];
 };
 
 struct Instance
@@ -19,7 +34,14 @@ struct Instance
 struct Draw
 {
     uint first_instance;
+    // 1 to draw in the instance's colour alone, unlit. 2 for the same even
+    // in a picture that is coloured by position.
+    float flat;
 };
+
+static const float kPositionWave = 8.0;
+// A line of sight that never enters the place has an entry this far away.
+static const float kNoEntry = 1.0e30;
 
 [[vk::binding(0, 0)]] ConstantBuffer<Globals> globals;
 [[vk::binding(1, 0)]] StructuredBuffer<Instance> instances;
@@ -38,6 +60,7 @@ struct VertexOutput
     float4 position : SV_Position;
     float3 normal;
     float3 color;
+    float3 world;
 };
 
 [shader("vertex")]
@@ -51,15 +74,167 @@ VertexOutput vertex_main(VertexInput input)
     // Good while a shape is scaled the same amount on every axis.
     output.normal = mul(instance.model, float4(input.normal, 0.0)).xyz;
     output.color = instance.color.rgb * input.color;
+    output.world = world.xyz;
     return output;
+}
+
+// The same, for the world in a view that is cut into.
+struct CutVertex
+{
+    float4 position : SV_Position;
+    float3 normal;
+    float3 color;
+    float3 world;
+};
+
+[shader("vertex")]
+CutVertex vertex_cut(VertexInput input)
+{
+    VertexOutput as_usual = vertex_main(input);
+    CutVertex output;
+    output.position = as_usual.position;
+    output.normal = as_usual.normal;
+    output.color = as_usual.color;
+    output.world = as_usual.world;
+    return output;
+}
+
+float4 shade(float3 normal, float3 color, float3 world)
+{
+    if (draw.flat > 1.5)
+    {
+        return float4(color, 1.0);
+    }
+    if (globals.light_direction.w > 0.5)
+    {
+        return float4(abs((frac(world / kPositionWave) * 2.0) - 1.0), 1.0);
+    }
+    if (draw.flat > 0.5)
+    {
+        return float4(color, 1.0);
+    }
+    float3 facing = normalize(normal);
+    float sun = max(dot(facing, -normalize(globals.light_direction.xyz)), 0.0);
+    // Light from the sky above and, weaker, bounced from the ground below.
+    float sky = lerp(0.10, 0.34, (facing.y * 0.5) + 0.5);
+    return float4(color * (sky + (sun * 0.72)), 1.0);
 }
 
 [shader("fragment")]
 float4 fragment_main(VertexOutput input) : SV_Target
 {
-    float3 normal = normalize(input.normal);
-    float sun = max(dot(normal, -normalize(globals.light_direction.xyz)), 0.0);
-    // Light from the sky above and, weaker, bounced from the ground below.
-    float sky = lerp(0.10, 0.34, (normal.y * 0.5) + 0.5);
-    return float4(input.color * (sky + (sun * 0.72)), 1.0);
+    return shade(input.normal, input.color, input.world);
+}
+
+// How far along the line of sight from the camera through `place` the line
+// first enters the place being looked into, in the scene's units, or
+// kNoEntry if it never does.
+float entry(float3 place)
+{
+    float3 from = globals.eye.xyz;
+    float3 along = normalize(place - from);
+    // Stops a line that runs exactly along a side from dividing by zero.
+    float3 safe = float3(abs(along.x) < 1.0e-8 ? 1.0e-8 : along.x,
+                         abs(along.y) < 1.0e-8 ? 1.0e-8 : along.y,
+                         abs(along.z) < 1.0e-8 ? 1.0e-8 : along.z);
+    float first = kNoEntry;
+    int boxes = min(int(globals.eye.w), kMaxCutBoxes);
+    for (int i = 0; i < boxes; ++i)
+    {
+        float3 a = (globals.cut_low[i].xyz - from) / safe;
+        float3 b = (globals.cut_high[i].xyz - from) / safe;
+        float3 nearer = min(a, b);
+        float3 further = max(a, b);
+        float enters = max(max(nearer.x, nearer.y), max(nearer.z, 0.0));
+        float leaves = min(min(further.x, further.y), further.z);
+        if (leaves > enters)
+        {
+            first = min(first, enters);
+        }
+    }
+    return first;
+}
+
+// How much further away a place is than where its line of sight enters the
+// place being looked into: more than nothing if it is beyond there.
+float beyond(float3 place)
+{
+    return distance(place, globals.eye.xyz) - entry(place);
+}
+
+// How many points of each pixel are drawn; the same as the renderer's.
+static const int kSamples = 4;
+// Where in a pixel those points are, from the middle of it, as Vulkan lays
+// them down. A graphics card that puts them elsewhere still gets every
+// fragment in a pixel cut at the same places as every other, which is what
+// matters; only the smoothing of the cut's edge would be a little off.
+static const float2 kPoints[kSamples] = {
+    float2(-0.125, -0.375),
+    float2(0.375, -0.125),
+    float2(-0.375, 0.125),
+    float2(0.125, 0.375),
+};
+
+struct Kept
+{
+    float4 color : SV_Target;
+    // Which of the pixel's drawn points the fragment is kept at.
+    uint points : SV_Coverage;
+};
+
+// The world in a view that is cut into: kept only where it is beyond the
+// place where its line of sight enters.
+[shader("fragment")]
+Kept fragment_cut(CutVertex input)
+{
+    // Most fragments are well clear of the cut, one way or the other, and
+    // the middle of the pixel answers for all of it. Where the cut runs
+    // through the pixel, each drawn point is looked at on its own. So the
+    // edge the cut makes is as smooth as the edge of a triangle, and the
+    // front and the back of a solid thing are cut at the very same points,
+    // which counting them depends on.
+    //
+    // Where the triangle is at a point of the pixel is worked out, not
+    // asked for. A fragment's position carries one over how far away it is,
+    // and across a flat triangle both that and the place divided by how far
+    // away it is change evenly over the screen. So both are known exactly
+    // anywhere in the pixel from how they change from pixel to pixel, even
+    // where the middle of the pixel is off the triangle's edge.
+    float near = input.position.w;
+    float3 scaled = input.world * near;
+    float2 near_slope = float2(ddx(near), ddy(near));
+    float3 scaled_across = ddx(scaled);
+    float3 scaled_down = ddy(scaled);
+    float clear = beyond(input.world);
+    float changes = fwidth(clear);
+
+    Kept kept;
+    kept.points = 0;
+    if (abs(clear) > 2.0 * changes)
+    {
+        if (clear <= 0.0)
+        {
+            discard;
+        }
+        kept.points = (1u << uint(kSamples)) - 1u;
+    }
+    else
+    {
+        for (int i = 0; i < kSamples; ++i)
+        {
+            float2 at = kPoints[i];
+            float3 place = (scaled + (scaled_across * at.x) + (scaled_down * at.y)) /
+                           (near + dot(near_slope, at));
+            if (beyond(place) > 0.0)
+            {
+                kept.points |= 1u << uint(i);
+            }
+        }
+        if (kept.points == 0)
+        {
+            discard;
+        }
+    }
+    kept.color = shade(input.normal, input.color, input.world);
+    return kept;
 }

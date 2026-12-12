@@ -215,7 +215,7 @@ LIBRARIES = [
 # x86-64 Linux. When the simulation, the dungeon or the bot is changed on
 # purpose, run the check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "d6e9e174e28f8f57"
+CHECK_CHECKSUM = "27da7df95c94f725"
 
 # What src/scriptcheck prints: a checksum of the results of number arithmetic
 # done by a Luau script. The same rule applies: one value for every machine and
@@ -233,7 +233,7 @@ PHYSICS_CHECKSUM = "c086281db64cff95"
 #   uv run tools/compare_images.py --update build/.../render-check-NAME.png tests/render/NAME.png
 RENDER_CHECK_SIZE = "640x360"
 RENDER_CHECKS = {
-    "dungeon": ["--scene", "dungeon", "--frames", "330"],
+    "dungeon": ["--scene", "dungeon", "--frames", "520"],
     "tumble": ["--scene", "tumble", "--frames", "240"],
 }
 RENDER_CHECK_REFERENCES = ROOT / "tests" / "render"
@@ -260,6 +260,7 @@ class Module:
 
 
 MODULES = [
+    Module("ease"),
     Module("world"),
     Module("physics", libraries=("Jolt",)),
     Module("sim", libraries=("Jolt",)),

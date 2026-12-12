@@ -2,7 +2,9 @@
 
 #include "render/math.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 // What to draw, as plain data. The renderer's whole input is a Scene, and a
@@ -39,12 +41,59 @@ struct MeshId {
     std::uint32_t value = 0;
 };
 
-// One mesh drawn once.
+// One mesh drawn once. A face seen from behind is not drawn.
 struct Instance {
     MeshId mesh;
     Mat4 transform;
     Color color;
 };
+
+// A box with its sides square to the axes.
+struct Box {
+    Vec3 low;
+    Vec3 high;
+};
+
+// The most boxes a cut's place can be made of; any more are ignored.
+constexpr std::size_t kMaxCutBoxes = 16;
+
+// A cut into a view: a place to look into, whatever is in the way.
+//
+// Along every line of sight, whatever comes before the line first enters the
+// place is left out, and from there on everything is drawn as usual: the
+// scene's background shows where the line comes to nothing after that. Where
+// a line enters the place inside something solid, the solid thing is shown
+// cut through, in one flat colour, as in a drawing of a building with a wall
+// taken off. A line that never enters the place shows that colour too.
+//
+// The camera must be outside the place: from inside it there is nothing to
+// cut.
+struct Cut {
+    // The boxes that between them make up the place. They may touch or
+    // overlap.
+    std::vector<Box> into;
+    // The colour of a solid thing where the cut goes through it, and of
+    // everything along a line of sight that never enters the place.
+    Color face;
+};
+
+// One picture of a world.
+struct View {
+    // Solid things. Each mesh must be closed, with no holes in its skin, for
+    // a cut to tell where it goes through one; they may touch and overlap
+    // one another freely.
+    std::vector<Instance> solids;
+    // Anything else: a mesh that is not closed, or that should not show a cut
+    // face. A cut takes away what is in front of it all the same.
+    std::vector<Instance> others;
+    // Things that no cut takes anything away from.
+    std::vector<Instance> whole;
+    // With no cut, a view is all of the above as any renderer would draw it.
+    std::optional<Cut> cut;
+};
+
+// How far apart the peaks are in a picture coloured by position.
+constexpr float kPositionWave = 8.0F;
 
 struct Camera {
     Vec3 position{0.0F, 0.0F, 10.0F};
@@ -56,10 +105,15 @@ struct Camera {
 
 struct Scene {
     Camera camera;
+    // What shows where a line of sight comes to nothing: the sky.
     Color background{0.02F, 0.025F, 0.035F};
     // The way the light travels, from one sun infinitely far away.
     Vec3 light_direction{-0.4F, -1.0F, -0.3F};
-    std::vector<Instance> instances;
+    View view;
+    // For checking pictures: colours every surface by where it is and by
+    // nothing else. Each of red, green and blue goes from 0 to 1 and back
+    // along one axis of the scene, every `kPositionWave` units.
+    bool positions = false;
 };
 
 } // namespace render

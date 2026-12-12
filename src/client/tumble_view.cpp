@@ -37,18 +37,19 @@ render::Scene tumble_scene(const tumble::World& world, const TumbleMeshes& meshe
                            const OrbitCamera& camera) {
     render::Scene scene;
     scene.camera = camera.camera();
+    std::vector<render::Instance>& instances = scene.view.solids;
     for (const tumble::BodyView& body : world.bodies()) {
         const render::Vec3 position(body.position[0], body.position[1], body.position[2]);
         const render::Quat rotation(body.rotation[0], body.rotation[1], body.rotation[2],
                                     body.rotation[3]);
-        scene.instances.push_back({
+        instances.push_back({
             .mesh = body.kind == tumble::Kind::LooseBall ? meshes.sphere : meshes.cube,
             .transform = render::transform(position, rotation, {body.size, body.size, body.size}),
             .color = color_of(body),
         });
     }
     const auto character = world.character_position();
-    scene.instances.push_back({
+    instances.push_back({
         .mesh = meshes.capsule,
         .transform =
             render::transform({character[0], character[1], character[2]}, {}, {1.0F, 1.0F, 1.0F}),
