@@ -4,6 +4,7 @@
 #include "world/position.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -63,9 +64,14 @@ constexpr float kStepUp = 0.55F; // metres
 constexpr float kStickDown = 0.3F; // metres
 // A fall ends this far below the lowest piece.
 constexpr float kFallDepth = 12.0F;
+// Ground that is made as it is wanted is kept for this many chunks each way
+// from the one the character is in: 16 m each.
+constexpr std::int32_t kGroundChunks = 2;
 
 // What the character controller remembers from tick to tick, beside what the
-// physics engine holds. Positions are measured from the partition's origin.
+// physics engine holds. Positions are measured from the partition's origin,
+// which is the lowest corner of the sector the character was in as the tick
+// began.
 struct Controller {
     std::uint8_t buttons = 0;             // held on the tick before
     std::uint8_t late_jump = 0;           // ticks left in which a jump is still allowed
@@ -77,12 +83,21 @@ struct Controller {
     world::Vec3 safe;                     // where the feet go after a fall
 };
 
+// Ground that is made as it is wanted: the pieces of the ground that stands
+// on one chunk's square of the grid, all the way down. `chunk` is the lowest
+// cell of that square, with nothing for its height. The same chunk always
+// gives the same pieces.
+using Ground = std::function<std::vector<world::Piece>(world::Cell chunk)>;
+
 // Everything that changes in a partition. The ground is not here: it follows
-// from the world's pieces.
+// from the world's pieces, and from which chunk the ground that is made as
+// wanted is gathered round.
 struct Snapshot {
     std::uint64_t tick = 0;
     Controller controller;
-    std::string physics; // the physics engine's state, then the character's
+    std::string physics;               // the physics engine's state, then the character's
+    world::Sector origin;              // the sector everything above is measured from
+    std::optional<world::Cell> ground; // the chunk the made ground is round, if any is made
 };
 
 // The character, for drawing and for tests.
@@ -95,12 +110,25 @@ struct CharacterView {
 
 class Partition {
 public:
-    // A partition whose arithmetic is measured from the lowest corner of
-    // `origin`, with ground made from `pieces` and a character standing at
-    // `spawn`. For now a partition takes every piece it is given; they should
-    // be within a few sectors of the origin.
-    Partition(const std::vector<world::Piece>& pieces, world::Sector origin,
-              const world::Position& spawn);
+    // A partition with ground made from `pieces` and a character standing at
+    // `spawn`. For now a partition takes every piece it is given.
+    //
+    // Its arithmetic is measured from the lowest corner of one sector, its
+    // origin, which is always the sector the character is in as a tick
+    // begins: when the character has gone into another, everything is
+    // measured again from there before the tick is taken. So nothing in a
+    // partition is ever far from its origin, wherever in the world it has
+    // got to, and where it is measured from depends on where the character
+    // is and on nothing that happened before. Measuring again from another
+    // sector is also what it will take to hand something from one partition
+    // to the next, when there is more than one.
+    //
+    // With `ground`, there is also ground wherever the character goes: at
+    // every tick, the ground of the chunks within two of the one the
+    // character is in, and no other. What ground there is depends on where
+    // the character is and on nothing that happened before.
+    Partition(const std::vector<world::Piece>& pieces, const world::Position& spawn,
+              Ground ground = {});
     ~Partition();
     Partition(const Partition&) = delete;
     Partition& operator=(const Partition&) = delete;
@@ -120,12 +148,13 @@ public:
     [[nodiscard]] Snapshot save() const;
 
     // Makes this partition equal to the snapshot, whatever it holds now. The
-    // partition must have been made from the same pieces, laid out the same
-    // way around its origin. False if the physics engine refuses the snapshot.
+    // partition must have been made from the same pieces. False if the
+    // physics engine refuses the snapshot.
     [[nodiscard]] bool restore(const Snapshot& snapshot);
 
-    // A hash of everything a snapshot holds. Two machines that agree on this
-    // agree on the partition.
+    // A hash of everything a snapshot holds but where in the world it is
+    // measured from. Two machines that agree on this agree on the partition,
+    // and so do two runs of the same thing in different parts of the world.
     [[nodiscard]] std::uint64_t hash() const;
 
 private:

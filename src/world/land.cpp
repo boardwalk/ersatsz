@@ -14,10 +14,25 @@ namespace {
 
 constexpr std::int32_t kWorldCells = kWorldSectors * kSectorCells;
 
-// The mound: where its middle is from the land's centre, how far it reaches
-// and how high it is, in cells and steps.
-constexpr std::int32_t kMoundEast = 60;
+// Somewhere in the land, from its centre: cells east and cells south.
+struct Spot {
+    std::int32_t east;
+    std::int32_t south;
+};
+
+// The mounds: where their middles are, how far each reaches and how high it
+// is, in cells and steps. The second is in the next sector east and south.
+constexpr std::array kMounds = {
+    Spot{.east = 60, .south = 0},
+    Spot{.east = 300, .south = 80},
+};
 constexpr std::int32_t kMoundReach = 48;
+// The arches: the first near the first mound, the second on the line between
+// two sectors, a little south of the centre.
+constexpr std::array kArches = {
+    Spot{.east = -50, .south = 0},
+    Spot{.east = 0, .south = 48},
+};
 constexpr std::int64_t kMoundHeight = std::int64_t{10} * kStepsPerMetre;
 
 // A number that looks random for each crossing of a lattice, and is the same
@@ -89,14 +104,19 @@ std::int64_t short_way(std::int32_t from, std::int32_t to) {
     return std::int64_t{east} - (round / 2);
 }
 
-// The mound, on top of the rolling ground.
-std::int64_t mound(Cell centre, std::int32_t x, std::int32_t z) {
+// The mounds, on top of the rolling ground.
+std::int64_t mounds(Cell centre, std::int32_t x, std::int32_t z) {
     const std::int64_t reach = kMoundReach;
-    const std::int64_t east =
-        std::max<std::int64_t>(0, reach - std::abs(short_way(centre.x + kMoundEast, x)));
-    const std::int64_t south = std::max<std::int64_t>(0, reach - std::abs(short_way(centre.z, z)));
     const std::int64_t whole = reach * reach * reach;
-    return (kMoundHeight * eased(east, reach) * eased(south, reach)) / (whole * whole);
+    std::int64_t height = 0;
+    for (const Spot& spot : kMounds) {
+        const std::int64_t east =
+            std::max<std::int64_t>(0, reach - std::abs(short_way(centre.x + spot.east, x)));
+        const std::int64_t south =
+            std::max<std::int64_t>(0, reach - std::abs(short_way(centre.z + spot.south, z)));
+        height += (kMoundHeight * eased(east, reach) * eased(south, reach)) / (whole * whole);
+    }
+    return height;
 }
 
 // The rise and fall of the land, biggest first: how far apart the crossings
@@ -114,15 +134,44 @@ constexpr std::array kSwells = {
     Swell{.bits = 4, .height = 1},
 };
 
-// The cave: a passage into the mound from its western foot, level with the
-// ground there, 4 m wide and 3 m high. It lies along the lines that blocks of
-// 4 m meet on, so that blocks of any size that goes into 4 m can leave it
-// hollow.
-Box cave_of(Cell centre) {
-    const std::int32_t mouth = centre.x + kMoundEast - 44;
+// The cave of a mound: a passage into it from its western foot, level with
+// the ground there, 4 m wide and 3 m high. It lies along the lines that
+// blocks of 4 m meet on, so that blocks of any size that goes into 4 m can
+// leave it hollow.
+Box cave_of(Cell centre, Spot mound) {
+    const std::int32_t mouth = centre.x + mound.east - 44;
+    const std::int32_t north = centre.z + mound.south;
     const std::int32_t floor =
-        floor_divide(land_height(centre, mouth, centre.z + 4, 1), kStepsPerCell);
-    return {.low = {mouth, floor, centre.z}, .size = {48, 6, 8}};
+        floor_divide(land_height(centre, mouth, north + 4, 1), kStepsPerCell);
+    return {.low = {mouth, floor, north}, .size = {48, 6, 8}};
+}
+
+// An arch: two pillars and a span across them that rises to its middle.
+// Placed pieces, standing in the ground.
+void add_arch(std::vector<Piece>& pieces, Cell centre, Spot arch) {
+    const std::int32_t x = centre.x + arch.east;
+    const std::int32_t z = centre.z + arch.south;
+    const auto cell_at = [centre](std::int32_t at_x, std::int32_t at_z) {
+        return floor_divide(land_height(centre, at_x, at_z, 1), kStepsPerCell);
+    };
+    const std::int32_t top = cell_at(x, z) + 10;
+    for (const std::int32_t pillar : {x - 14, x + 10}) {
+        const std::int32_t bottom = std::min(cell_at(pillar, z), cell_at(pillar + 4, z)) - 6;
+        pieces.push_back({.low = {pillar, bottom, z - 2}, .size = {4, top - bottom, 4}});
+    }
+    const auto span = [&](std::int32_t from, std::int32_t length, std::uint16_t west,
+                          std::uint16_t east) {
+        pieces.push_back({
+            .shape = Shape::Ground,
+            .surface = Surface::Stone,
+            .low = {x + from, top, z - 2},
+            .size = {length, 3, 4},
+            .tops = {west, east, west, east},
+        });
+    };
+    span(-16, 10, 64, 192);
+    span(-6, 12, 192, 192);
+    span(6, 10, 192, 64);
 }
 
 // A piece for a layer of a column, from `bottom`, in cells, if the layer
@@ -158,7 +207,7 @@ std::int32_t land_height(Cell centre, std::int32_t x, std::int32_t z, std::int32
         which += 1;
     }
     if (kMoundReach >= 2 * block) {
-        steps += mound(centre, x, z);
+        steps += mounds(centre, x, z);
     }
     return static_cast<std::int32_t>(steps);
 }
@@ -171,19 +220,33 @@ Column land_column(Cell centre, std::int32_t x, std::int32_t z, std::int32_t blo
         land_height(centre, x, z + block, block),
         land_height(centre, x + block, z + block, block),
     };
-    const Box cave = cave_of(centre);
-    const bool hollow = block <= 8 && x >= cave.low.x && x + block <= cave.low.x + cave.size.x &&
-                        z >= cave.low.z && z + block <= cave.low.z + cave.size.z;
+    // The cave that the whole of the column is in, if any.
+    Box cave;
+    bool hollow = false;
+    for (const Spot& mound : kMounds) {
+        const Box box = cave_of(centre, mound);
+        if (block <= 8 && x >= box.low.x && x + block <= box.low.x + box.size.x && z >= box.low.z &&
+            z + block <= box.low.z + box.size.z) {
+            cave = box;
+            hollow = true;
+        }
+    }
     if (!hollow) {
-        column.layers.push_back({.bottom = kDeep, .tops = ground, .surface = Surface::Grass});
+        column.layers.push_back(
+            {.bottom = kDeep, .tops = ground, .lid = Layer::kHigh, .surface = Surface::Grass});
         return column;
     }
     // Under the cave, up to its floor; and over it, from its roof, wherever
     // the ground is higher than that.
     const std::int32_t floor = cave.low.y * kStepsPerCell;
     const std::int32_t roof = (cave.low.y + cave.size.y) * kStepsPerCell;
-    Layer under{.bottom = kDeep, .tops = ground, .surface = Surface::Stone};
-    Layer over{.bottom = cave.low.y + cave.size.y, .tops = ground, .surface = Surface::Grass};
+    Layer under{.bottom = kDeep, .tops = ground, .lid = floor, .surface = Surface::Stone};
+    Layer over{
+        .bottom = cave.low.y + cave.size.y,
+        .tops = ground,
+        .lid = Layer::kHigh,
+        .surface = Surface::Grass,
+    };
     for (std::size_t corner = 0; corner < 4; ++corner) {
         under.tops.at(corner) = std::min(ground.at(corner), floor);
         over.tops.at(corner) = std::max(ground.at(corner), roof);
@@ -195,19 +258,44 @@ Column land_column(Cell centre, std::int32_t x, std::int32_t z, std::int32_t blo
     return column;
 }
 
-LandLevel land_level(const Land& land, std::int32_t level) {
+LandLevel land_level(const Land& land, std::int32_t level, Cell round) {
     const auto scale = static_cast<std::int32_t>(two_to(static_cast<unsigned>(level)));
     const std::int32_t block = land.block * scale;
     const std::int32_t reach = land.reach * scale;
-    const auto snapped = [block](std::int32_t cell) {
-        return floor_divide(cell, 2 * block) * 2 * block;
+    // A stretch of land on its own stays where it is: round the land's
+    // centre, where its pieces are.
+    const bool alone = land.levels == 1;
+    const auto snapped = [block, alone](std::int32_t cell) {
+        return alone ? cell : floor_divide(cell, 8 * block) * 8 * block;
     };
+    const Cell middle = alone ? land.centre : round;
     return {
-        .x = snapped(land.centre.x) - reach,
-        .z = snapped(land.centre.z) - reach,
+        .x = snapped(middle.x) - reach,
+        .z = snapped(middle.z) - reach,
         .blocks = (2 * reach) / block,
         .block = block,
     };
+}
+
+std::vector<Piece> land_ground(const Land& land, std::int32_t x, std::int32_t z,
+                               std::int32_t across_x, std::int32_t across_z) {
+    std::vector<Column> columns;
+    std::int32_t lowest = land_height(land.centre, x, z, land.block);
+    for (std::int32_t at_x = x; at_x < x + across_x; at_x += land.block) {
+        for (std::int32_t at_z = z; at_z < z + across_z; at_z += land.block) {
+            columns.push_back(land_column(land.centre, at_x, at_z, land.block));
+            lowest =
+                std::min(lowest, *std::ranges::min_element(columns.back().layers.front().tops));
+        }
+    }
+    const std::int32_t bottom = floor_divide(lowest, kStepsPerCell) - 8;
+    std::vector<Piece> pieces;
+    for (const Column& column : columns) {
+        for (const Layer& layer : column.layers) {
+            pieces.push_back(piece_of(column, layer, bottom));
+        }
+    }
+    return pieces;
 }
 
 Dungeon trial_land(Cell centre, std::int32_t reach, std::int32_t block, std::int32_t levels) {
@@ -218,66 +306,55 @@ Dungeon trial_land(Cell centre, std::int32_t reach, std::int32_t block, std::int
         .block = block,
         .levels = std::clamp(levels, 1, kMostLandLevels),
     };
-    const auto height = [centre](std::int32_t x, std::int32_t z) {
-        return land_height(centre, x, z, 1);
-    };
-    const auto cell_below = [](std::int32_t steps) { return floor_divide(steps, kStepsPerCell); };
-
-    // The pieces go down to a few metres under the lowest place there is to
-    // stand.
-    std::vector<Column> columns;
-    std::int32_t lowest = height(centre.x, centre.z);
-    for (std::int32_t x = centre.x - reach; x < centre.x + reach; x += block) {
-        for (std::int32_t z = centre.z - reach; z < centre.z + reach; z += block) {
-            columns.push_back(land_column(centre, x, z, block));
-            lowest =
-                std::min(lowest, *std::ranges::min_element(columns.back().layers.front().tops));
-        }
-    }
-    const std::int32_t bottom = cell_below(lowest) - 8;
-    for (const Column& column : columns) {
-        for (const Layer& layer : column.layers) {
-            land.pieces.push_back(piece_of(column, layer, bottom));
-        }
-    }
-    land.land->ground_pieces = land.pieces.size();
-    land.land->bottom = bottom;
-    land.spaces.push_back({.boxes = {cave_of(centre)}});
-
-    // The arch: two pillars west of the centre and a span across them that
-    // rises to its middle. Placed pieces, standing on the ground.
-    const std::int32_t arch = centre.x - 50;
-    const std::int32_t top = cell_below(height(arch, centre.z)) + 10;
-    for (const std::int32_t x : {arch - 14, arch + 10}) {
-        land.pieces.push_back({.low = {x, bottom, centre.z - 2}, .size = {4, top - bottom, 4}});
-    }
-    const auto span = [&](std::int32_t from, std::int32_t length, std::uint16_t west,
-                          std::uint16_t east) {
-        land.pieces.push_back({
-            .shape = Shape::Ground,
-            .surface = Surface::Stone,
-            .low = {arch + from, top, centre.z - 2},
-            .size = {length, 3, 4},
-            .tops = {west, east, west, east},
+    const bool alone = land.land->levels == 1;
+    // As far as anything is ever seen from: two thousand kilometres.
+    constexpr std::int32_t kFar = 4'194'304;
+    if (alone) {
+        // A stretch of land with nothing round it. The open air is all there
+        // is from its bottom up.
+        land.pieces =
+            land_ground(*land.land, centre.x - reach, centre.z - reach, 2 * reach, 2 * reach);
+        land.land->ground_pieces = land.pieces.size();
+        land.land->bottom = land.pieces.front().low.y;
+        land.sky.boxes.push_back(air_above({
+            .low = {centre.x - reach, land.land->bottom, centre.z - reach},
+            .size = {2 * reach, 0, 2 * reach},
+        }));
+    } else {
+        land.sky.boxes.push_back({
+            .low = {centre.x - kFar, centre.y - kFar, centre.z - kFar},
+            .size = {2 * kFar, 2 * kFar, 2 * kFar},
         });
-    };
-    span(-16, 10, 64, 192);
-    span(-6, 12, 192, 192);
-    span(6, 10, 192, 64);
+    }
+    // The open air over rolling ground is not a few boxes, as it is over a
+    // level field: so it is declared as everything, solid or not. A camera
+    // in the ground is in the place it looks into, and what it sees from
+    // there is for whoever draws the ground to say.
 
-    // The open air here is all there is from the bottom of the ground up,
-    // solid or not: over rolling ground it is not a few boxes, as it is over
-    // a level field. A camera in the ground is in the place it looks into,
-    // and what it sees from there is for whoever draws the ground to say.
-    land.sky.boxes.push_back(air_above({
-        .low = {centre.x - reach, bottom, centre.z - reach},
-        .size = {2 * reach, 0, 2 * reach},
-    }));
-    land.start = position_of({centre.x, cell_below(height(centre.x, centre.z)) + 1, centre.z});
+    // What is in the land: the caves, as spaces, and the arches. A stretch
+    // of land on its own has only those that are on it.
+    const auto there = [&](std::int32_t x, std::int32_t z) {
+        return !alone ||
+               (std::abs(x - centre.x) < reach - 16 && std::abs(z - centre.z) < reach - 16);
+    };
+    for (const Spot& mound : kMounds) {
+        const Box cave = cave_of(centre, mound);
+        if (there(cave.low.x, cave.low.z) && there(cave.low.x + cave.size.x, cave.low.z)) {
+            land.spaces.push_back({.boxes = {cave}});
+        }
+    }
+    for (const Spot& arch : kArches) {
+        if (there(centre.x + arch.east, centre.z + arch.south)) {
+            add_arch(land.pieces, centre, arch);
+        }
+    }
+    land.start = position_of(
+        {centre.x, floor_divide(land_height(centre, centre.x, centre.z, 1), kStepsPerCell) + 1,
+         centre.z});
     return land;
 }
 
-bool in_ground(const Land& land, const Position& point) {
+bool in_ground(const Land& land, Cell round, const Position& point) {
     const Cell cell = cell_of(point);
     // A level that is drawn at one size of block is all the land there is,
     // and it has a bottom.
@@ -290,7 +367,7 @@ bool in_ground(const Land& land, const Position& point) {
     // what the two sizes differ by, within one block of the edge.
     std::int32_t block = 0;
     for (std::int32_t level = 0; level < land.levels && block == 0; ++level) {
-        const LandLevel drawn = land_level(land, level);
+        const LandLevel drawn = land_level(land, level, round);
         const std::int32_t across = drawn.blocks * drawn.block;
         if (cell.x >= drawn.x && cell.x < drawn.x + across && cell.z >= drawn.z &&
             cell.z < drawn.z + across) {
@@ -303,18 +380,18 @@ bool in_ground(const Land& land, const Position& point) {
     const Cell corner(floor_divide(cell.x, block) * block, 0, floor_divide(cell.z, block) * block);
     const Column column = land_column(land.centre, corner.x, corner.z, block);
     const Vec3 within = from_to(position_of(corner), point);
+    const float across = static_cast<float>(block) * kCellSize;
     return std::ranges::any_of(column.layers, [&](const Layer& layer) {
         if (layer.bottom != kDeep && within.y < static_cast<float>(layer.bottom) * kCellSize) {
             return false;
         }
-        // The top is measured from a level a little under its lowest corner,
-        // so that its heights fit a piece's steps however deep the layer
-        // goes.
-        const std::int32_t lowest = *std::ranges::min_element(layer.tops);
-        const std::int32_t from = std::max(layer.bottom, floor_divide(lowest, kStepsPerCell) - 4);
-        const Piece piece = piece_of(column, layer, from);
-        return within.y - (static_cast<float>(from) * kCellSize) <
-               top_at(piece, within.x, within.z);
+        // The layer's own heights, which can be far apart in a big block.
+        std::array<float, 4> tops{};
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            tops.at(corner) =
+                static_cast<float>(layer.tops.at(corner)) / static_cast<float>(kStepsPerMetre);
+        }
+        return within.y < ridged_top(tops, within.x / across, within.z / across);
     });
 }
 

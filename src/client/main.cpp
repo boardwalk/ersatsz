@@ -256,7 +256,7 @@ std::unique_ptr<client::Stage> make_stage(const Options& options, render::Render
         return client::make_dungeon_stage(renderer, options.bot || options.headless);
     }
     if (options.scene == "land") {
-        return client::make_land_stage(renderer, options.block, options.levels);
+        return client::make_land_stage(renderer, options.block, options.levels, options.headless);
     }
     if (options.scene == "tumble") {
         return client::make_tumble_stage(renderer);

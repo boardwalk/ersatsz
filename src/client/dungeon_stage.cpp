@@ -70,8 +70,9 @@ Push stick(SDL_Gamepad* pad, SDL_GamepadAxis x_axis, SDL_GamepadAxis y_axis) {
 
 class DungeonStage final : public Stage {
 public:
-    DungeonStage(render::Renderer& renderer, world::Dungeon dungeon, bool bot)
-        : dungeon_(std::move(dungeon)), partition_(dungeon_.pieces, origin(), dungeon_.start),
+    DungeonStage(render::Renderer& renderer, world::Dungeon dungeon, bool bot, bool steady)
+        : renderer_(renderer), steady_(steady), dungeon_(std::move(dungeon)),
+          partition_(dungeon_.pieces, dungeon_.start, ground()),
           focus_(world::moved(dungeon_.start, {0.0F, kFocusHeight, 0.0F})),
           capsule_(
               renderer.add_mesh(render::capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight))),
@@ -129,6 +130,9 @@ public:
         // character is, only on the camera. When that point passes through a
         // doorway, the picture changes to that of the next place at once.
         here_ = place_of(focus_);
+
+        // The land that is drawn follows the point the camera looks at.
+        follow_land(renderer_, dungeon_, meshes_, world::cell_of(focus_), steady_);
     }
 
     [[nodiscard]] render::Scene scene() const override {
@@ -170,16 +174,15 @@ public:
     }
 
 private:
-    // The partition measures from the sector that the lowest corner of the
-    // dungeon is in, so that the whole dungeon is above and beside its
-    // origin.
-    [[nodiscard]] world::Sector origin() const {
-        world::Cell lowest = dungeon_.pieces.front().low;
-        for (const world::Piece& piece : dungeon_.pieces) {
-            lowest = {std::min(lowest.x, piece.low.x), std::min(lowest.y, piece.low.y),
-                      std::min(lowest.z, piece.low.z)};
+    // The ground of a land is made where the character is, chunk by chunk.
+    [[nodiscard]] sim::Ground ground() const {
+        if (!dungeon_.land || dungeon_.land->levels < 2) {
+            return {};
         }
-        return world::wrapped(world::sector_of(lowest));
+        return [land = *dungeon_.land](world::Cell chunk) {
+            return world::land_ground(land, chunk.x, chunk.z, world::kChunkCells,
+                                      world::kChunkCells);
+        };
     }
 
     // How far a land that is drawn reaches from its centre, in metres.
@@ -273,6 +276,9 @@ private:
         return input;
     }
 
+    render::Renderer& renderer_;
+    // Whether what is drawn keeps exactly in step with what happens.
+    bool steady_;
     world::Dungeon dungeon_;
     physics::Runtime runtime_;
     sim::Partition partition_;
@@ -296,14 +302,15 @@ private:
 
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot) {
     return std::make_unique<DungeonStage>(renderer, world::first_dungeon(world::kFirstDungeonBase),
-                                          bot);
+                                          bot, true);
 }
 
-std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, int levels) {
+std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, int levels,
+                                       bool steady) {
     // Three kilometres east of home and one south, for no reason but to be
     // somewhere.
     return std::make_unique<DungeonStage>(
-        renderer, world::trial_land(world::Cell(6000, 0, 2000), 192, block, levels), false);
+        renderer, world::trial_land(world::Cell(6000, 0, 2000), 192, block, levels), false, steady);
 }
 
 } // namespace client

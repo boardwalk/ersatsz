@@ -210,12 +210,13 @@ LIBRARIES = [
 ]
 
 # What src/headless prints after CHECK_TICKS ticks, as `build.py check` expects
-# it: a checksum of every tick of a bot walking the first dungeon. Every
-# machine and every configuration has to print this value. It was recorded on
-# x86-64 Linux. When the simulation, the dungeon or the bot is changed on
-# purpose, run the check and copy the new value here.
+# it: a checksum of every tick of a bot walking the first dungeon, and of every
+# tick of a walk across the made-up land. Every machine and every
+# configuration has to print this value. It was recorded on x86-64 Linux. When
+# the simulation, the dungeon, the land or the bot is changed on purpose, run
+# the check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "27da7df95c94f725"
+CHECK_CHECKSUM = "6ecda5852e926ce9"
 
 # What src/scriptcheck prints: a checksum of the results of number arithmetic
 # done by a Luau script. The same rule applies: one value for every machine and

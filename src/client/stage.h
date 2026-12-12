@@ -38,8 +38,12 @@ std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot);
 
 // A made-up stretch of land, with a character to run and jump around it. Its
 // ground is blocks `block` cells on a side, and it is drawn in `levels` sizes
-// of block, each reaching twice as far as the one before.
-std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, int levels);
+// of block, each reaching twice as far as the one before. The ground follows
+// the character and the camera; `steady` has the drawing of it keep exactly
+// in step, at the cost of a pause now and then, so that the same frame always
+// shows the same thing.
+std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, int levels,
+                                       bool steady);
 
 // The physics test scene from src/tumble.
 std::unique_ptr<Stage> make_tumble_stage(render::Renderer& renderer);

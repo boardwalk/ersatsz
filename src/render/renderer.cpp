@@ -101,6 +101,9 @@ struct MeshRange {
     std::uint32_t first_index = 0;
     std::uint32_t index_count = 0;
     std::int32_t first_vertex = 0;
+    // How many indices and vertices there is room for where it is.
+    std::uint32_t index_room = 0;
+    std::uint32_t vertex_room = 0;
 };
 
 // Instances of one mesh, drawn by one call.
@@ -236,11 +239,34 @@ public:
             .first_index = static_cast<std::uint32_t>(index_data_.size()),
             .index_count = static_cast<std::uint32_t>(mesh.indices.size()),
             .first_vertex = static_cast<std::int32_t>(vertex_data_.size()),
+            .index_room = static_cast<std::uint32_t>(mesh.indices.size()),
+            .vertex_room = static_cast<std::uint32_t>(mesh.vertices.size()),
         });
         vertex_data_.insert(vertex_data_.end(), mesh.vertices.begin(), mesh.vertices.end());
         index_data_.insert(index_data_.end(), mesh.indices.begin(), mesh.indices.end());
         meshes_changed_ = true;
         return {static_cast<std::uint32_t>(meshes_.size() - 1)};
+    }
+
+    void replace_mesh(MeshId id, const MeshData& mesh) {
+        MeshRange& range = meshes_.at(id.value);
+        if (mesh.vertices.size() > range.vertex_room || mesh.indices.size() > range.index_room) {
+            // It has outgrown its place: it goes at the end, with room to
+            // grow a little more, and its old place is left unused.
+            range.first_vertex = static_cast<std::int32_t>(vertex_data_.size());
+            range.first_index = static_cast<std::uint32_t>(index_data_.size());
+            range.vertex_room = static_cast<std::uint32_t>(mesh.vertices.size() * 5 / 4);
+            range.index_room = static_cast<std::uint32_t>(mesh.indices.size() * 5 / 4);
+            vertex_data_.resize(vertex_data_.size() + range.vertex_room);
+            index_data_.resize(index_data_.size() + range.index_room);
+            meshes_changed_ = true;
+        } else {
+            meshes_replaced_.push_back(id.value);
+        }
+        std::ranges::copy(mesh.vertices, vertex_data_.begin() + range.first_vertex);
+        std::ranges::copy(mesh.indices,
+                          index_data_.begin() + static_cast<std::ptrdiff_t>(range.first_index));
+        range.index_count = static_cast<std::uint32_t>(mesh.indices.size());
     }
 
     bool draw(const Scene& scene) {
@@ -258,6 +284,7 @@ public:
         if (meshes_changed_ && !upload_meshes()) {
             return false;
         }
+        refresh_meshes();
 
         Frame& frame = frames_.at(frame_index_);
         vkWaitForFences(device_.device, 1, &frame.drawn, VK_TRUE, UINT64_MAX);
@@ -987,7 +1014,33 @@ private:
         vmaFlushAllocation(allocator_, vertices_.allocation, 0, VK_WHOLE_SIZE);
         vmaFlushAllocation(allocator_, indices_.allocation, 0, VK_WHOLE_SIZE);
         meshes_changed_ = false;
+        meshes_replaced_.clear();
         return true;
+    }
+
+    // Copies the meshes that were replaced where they were into the buffers.
+    void refresh_meshes() {
+        if (meshes_replaced_.empty()) {
+            return;
+        }
+        // Nothing may be drawing from the buffers while they change.
+        vkDeviceWaitIdle(device_.device);
+        for (const std::uint32_t id : meshes_replaced_) {
+            const MeshRange& range = meshes_[id];
+            const std::size_t vertex_from =
+                static_cast<std::size_t>(range.first_vertex) * sizeof(Vertex);
+            const std::size_t index_from =
+                static_cast<std::size_t>(range.first_index) * sizeof(std::uint32_t);
+            std::memcpy(static_cast<std::byte*>(vertices_.mapped) + vertex_from,
+                        &vertex_data_[static_cast<std::size_t>(range.first_vertex)],
+                        static_cast<std::size_t>(range.vertex_room) * sizeof(Vertex));
+            std::memcpy(static_cast<std::byte*>(indices_.mapped) + index_from,
+                        &index_data_[range.first_index],
+                        static_cast<std::size_t>(range.index_room) * sizeof(std::uint32_t));
+        }
+        vmaFlushAllocation(allocator_, vertices_.allocation, 0, VK_WHOLE_SIZE);
+        vmaFlushAllocation(allocator_, indices_.allocation, 0, VK_WHOLE_SIZE);
+        meshes_replaced_.clear();
     }
 
     // Copies instances into this frame's buffer from `slot` on, the same
@@ -1440,6 +1493,8 @@ private:
     // One for each image: signalled when that image is ready to be shown.
     std::vector<VkSemaphore> presentable_;
 
+    // Meshes replaced where they were since the buffers were last filled.
+    std::vector<std::uint32_t> meshes_replaced_;
     bool meshes_changed_ = false;  // a mesh was added since the buffers were filled
     bool drawn_ = false;           // `color_` holds a finished frame
     bool swapchain_stale_ = false; // the screen changed; make a new swapchain
@@ -1459,6 +1514,10 @@ std::unique_ptr<Renderer> Renderer::create(Options options, std::string& error) 
 
 MeshId Renderer::add_mesh(const MeshData& mesh) {
     return vulkan_->add_mesh(mesh);
+}
+
+void Renderer::replace_mesh(MeshId id, const MeshData& mesh) {
+    vulkan_->replace_mesh(id, mesh);
 }
 
 bool Renderer::draw(const Scene& scene) {

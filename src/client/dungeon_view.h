@@ -3,9 +3,11 @@
 #include "render/renderer.h"
 #include "render/scene.h"
 #include "world/dungeon.h"
+#include "world/land.h"
 #include "world/position.h"
 
 #include <cstddef>
+#include <future>
 #include <optional>
 #include <vector>
 
@@ -46,18 +48,44 @@ struct DungeonMeshes {
     render::MeshId pieces;
     world::Cell origin;
 
-    // For a level that is part of a land: its blocks of ground, as closed
-    // shapes, measured from the same cell; and the surface of the land, one
-    // mesh for each size of block, each measured from a cell of its own.
+    // For a level that is part of a land: the blocks of its ground that a
+    // cut can go through, as closed shapes, measured from the same cell; and
+    // the surface of the land, one mesh for each size of block, each
+    // measured from a cell of its own.
     std::optional<render::MeshId> buried;
     struct Ground {
         render::MeshId mesh;
         world::Cell origin;
+        world::LandLevel drawn;
     };
     std::vector<Ground> ground;
+    // The cell that the surface is drawn round.
+    world::Cell round;
+
+    // The surface being made to be drawn round another cell, while the
+    // camera moves on: the meshes of the sizes of block that change.
+    struct Made {
+        std::size_t level = 0;
+        world::LandLevel drawn;
+        world::Cell origin;
+        render::MeshData mesh;
+    };
+    struct Making {
+        world::Cell round;
+        std::future<std::vector<Made>> rings;
+    };
+    std::optional<Making> making;
 };
 
 DungeonMeshes add_meshes(render::Renderer& renderer, const world::Dungeon& dungeon);
+
+// Has the surface of a level's land follow the camera: brings it round
+// `focus`, the cell the camera looks at, a few sizes of block at a time. The
+// making is done aside while the game goes on, and the meshes change
+// together when it is done. With `at_once`, it waits for the making instead,
+// so that the same frame always shows the same thing.
+void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, DungeonMeshes& meshes,
+                 world::Cell focus, bool at_once);
 
 // The picture of a dungeon for a camera at `eye` that looks into `place`.
 // The scene is measured from `measured_from`. `others` is whatever else is in

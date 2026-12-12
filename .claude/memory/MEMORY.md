@@ -2,7 +2,7 @@
 
 - [Project overview](project-overview.md) — ersatsz: custom C++ engine skeleton with CI; Godot prototype in git history only; per-machine memory setting
 - [Engine direction](engine-direction.md) — decided 2026-12-11: bottom-up C++ engine, shared-input rollback, partitioned deterministic sim; uv + Ninja, pinned Clang, SDL3 from source; scripting is Luau, physics is Jolt
-- [Simulation architecture](sim-architecture.md) — partitions as deterministic state machines, next-tick messages, inputs as the journal; one partition with a character controller exists, no messages yet
+- [Simulation architecture](sim-architecture.md) — partitions as deterministic state machines, next-tick messages, inputs as the journal; one partition with a character, its origin following the character and ground made around it; no hand-off or messages yet
 - [World coordinates](world-coordinates.md) — agreed and built 2026-12-11: 256 m sectors, 21 bits per axis in a 64-bit id, float offset, home at the midpoint, column partitions; half-metre grid of pieces (boxes, ramps), not blocks
 - [Design direction](design-direction.md) — grid-aligned SM3DL-style platforming + forgiving hack-and-slash, seamless world, dungeon descents; the grid orients pieces, it does not define shapes; readability is a priority
 - [Next directions](next-directions.md) — four directions floated 2026-12-11; enclosure done and committed 2026-12-12; user then leaned towards extreme render distance with LOD next, undecided when written
@@ -18,3 +18,4 @@
 - [Verifying builds](verifying-builds.md) — build.py commands, checksum and screenshot checks, what has run on which machine, how CI results reach me
 - [Frame capture](frame-capture.md) — noted for later 2026-12-12: record what went into a frame so it replays exactly; camera-only, full state, or both is undecided
 - [Landscape and far view](landscape-and-far-view.md) — 2026-12-12: terrain is full 3D, no heightfield; mild curve plus haze; planet size open; say "pieces", not "tiles"
+- [Pushing](pushing.md) — the user pushes themselves; do not ask or offer after a commit

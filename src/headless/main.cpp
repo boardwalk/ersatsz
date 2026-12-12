@@ -24,14 +24,18 @@
 #include "physics/runtime.h"
 #include "sim/sim.h"
 #include "world/dungeon.h"
+#include "world/land.h"
+#include "world/pieces.h"
 #include "world/position.h"
 
 #include <cinttypes>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -56,18 +60,51 @@ std::uint64_t hash_bytes(std::uint64_t hash, std::uint64_t value, unsigned byte_
     return hash;
 }
 
-// A dungeon and the origin its partition measures from: the sector below the
-// one the dungeon's base is in.
+// Somewhere to run: a dungeon, or a level in the land.
 struct Site {
     world::Dungeon dungeon;
-    world::Sector origin;
+    // What makes the ground where the character goes, if the site's ground
+    // is not all among its pieces.
+    sim::Ground ground;
 };
 
 Site site_at(world::Cell base) {
-    world::Sector origin = world::sector_of(base);
-    origin.y -= 1;
-    return {.dungeon = world::first_dungeon(base), .origin = origin};
+    return {.dungeon = world::first_dungeon(base), .ground = {}};
 }
+
+// The made-up land, whose ground is made where the character is.
+Site land_site() {
+    world::Dungeon level = world::trial_land(world::Cell(6000, 0, 2000), 192, 4, 13);
+    const world::Land land = level.land.value_or(world::Land{});
+    return {
+        .dungeon = std::move(level),
+        .ground =
+            [land](world::Cell chunk) {
+                return world::land_ground(land, chunk.x, chunk.z, world::kChunkCells,
+                                          world::kChunkCells);
+            },
+    };
+}
+
+// The walk across the land: east for 80 m, back west for 30 m, so that the
+// ground that was left is come back to, then south-east, with a jump now and
+// then.
+sim::Input land_walk(std::size_t tick) {
+    sim::Input input;
+    if (tick < 800) {
+        input.move_x = 127;
+    } else if (tick < 1100) {
+        input.move_x = -127;
+    } else {
+        input.move_x = 90;
+        input.move_z = 90;
+    }
+    if (tick % 97 < 4) {
+        input.buttons = sim::kJump;
+    }
+    return input;
+}
+constexpr std::size_t kLandTicks = 1800;
 
 // The reference run: what the bot did, and the state after each tick.
 struct Journal {
@@ -77,18 +114,51 @@ struct Journal {
     std::uint64_t laps = 0;
     std::size_t ticks_to_gold = 0; // zero if the bot never got there
     std::uint32_t falls = 0;
+    world::Vec3 walked; // from the start to where the run ended
+    // How many times the character went from one sector into another, which
+    // is how many times the partition began to measure from somewhere new.
+    std::uint32_t sectors_entered = 0;
 };
+
+// Counts a tick on which the character came to be in another sector.
+void count_sector(Journal& journal, world::Sector& in, const sim::Partition& partition) {
+    const world::Sector now = partition.character().feet.sector;
+    if (now != in) {
+        journal.sectors_entered += 1;
+        in = now;
+    }
+}
+
+// The run that the rest are held to, with these inputs and no bot.
+Journal walked_run(const Site& site, std::size_t ticks) {
+    Journal journal;
+    sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground);
+    world::Sector in = partition.character().feet.sector;
+    for (std::size_t tick = 0; tick < ticks; ++tick) {
+        const sim::Input input = land_walk(tick);
+        journal.inputs.push_back(input);
+        journal.snapshots.push_back(partition.save());
+        partition.step(input);
+        journal.hashes.push_back(partition.hash());
+        count_sector(journal, in, partition);
+    }
+    journal.falls = partition.falls();
+    journal.walked = world::from_to(site.dungeon.start, partition.character().feet);
+    return journal;
+}
 
 Journal reference_run(const Site& site, std::size_t ticks) {
     Journal journal;
-    sim::Partition partition(site.dungeon.pieces, site.origin, site.dungeon.start);
+    sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground);
     bot::Walker walker(site.dungeon.circuit);
+    world::Sector in = partition.character().feet.sector;
     for (std::size_t tick = 0; tick < ticks; ++tick) {
         const sim::Input input = walker.input(partition);
         journal.inputs.push_back(input);
         journal.snapshots.push_back(partition.save());
         partition.step(input);
         journal.hashes.push_back(partition.hash());
+        count_sector(journal, in, partition);
         if (journal.ticks_to_gold == 0 && walker.places_reached() >= site.dungeon.places_to_gold) {
             journal.ticks_to_gold = tick + 1;
         }
@@ -127,7 +197,7 @@ bool report(const char* what, const Mismatches& mismatches) {
 // The same inputs in the same dungeon somewhere else.
 Mismatches far_away_run(const Site& site, const Journal& journal) {
     Mismatches mismatches;
-    sim::Partition partition(site.dungeon.pieces, site.origin, site.dungeon.start);
+    sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground);
     for (std::size_t tick = 0; tick < journal.inputs.size(); ++tick) {
         partition.step(journal.inputs.at(tick));
         compare(mismatches, partition, journal, tick);
@@ -138,7 +208,7 @@ Mismatches far_away_run(const Site& site, const Journal& journal) {
 // Every few ticks, goes back and replays the last eight.
 Mismatches rollback_run(const Site& site, const Journal& journal) {
     Mismatches mismatches;
-    sim::Partition partition(site.dungeon.pieces, site.origin, site.dungeon.start);
+    sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground);
     for (std::size_t tick = 0; tick < journal.inputs.size(); ++tick) {
         partition.step(journal.inputs.at(tick));
         compare(mismatches, partition, journal, tick);
@@ -163,7 +233,7 @@ Mismatches new_partition_run(const Site& site, const Journal& journal) {
     Mismatches mismatches;
     for (std::size_t from = kNewPartitionEvery; from < journal.inputs.size();
          from += kNewPartitionEvery) {
-        sim::Partition partition(site.dungeon.pieces, site.origin, site.dungeon.start);
+        sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground);
         if (!partition.restore(journal.snapshots.at(from))) {
             mismatches.count += 1;
             continue;
@@ -187,13 +257,39 @@ int run(std::size_t ticks) {
     good = report("going back and replaying", rollback_run(here, journal)) && good;
     good = report("loading into a new partition", new_partition_run(here, journal)) && good;
 
+    // Across the land, the ground comes and goes as the character does. A
+    // run that goes back, or that starts from a snapshot, has to find the
+    // same ground under it as the run that walked straight there.
+    const Site land = land_site();
+    const Journal walk = walked_run(land, kLandTicks);
+    good = report("across the land, going back and replaying", rollback_run(land, walk)) && good;
+    good = report("across the land, loading into a new partition", new_partition_run(land, walk)) &&
+           good;
+
     std::uint64_t sum = kFnvOffset;
-    for (const std::uint64_t value : journal.hashes) {
-        sum = hash_bytes(sum, value, 8);
+    for (const Journal* run : {&journal, &walk}) {
+        for (const std::uint64_t value : run->hashes) {
+            sum = hash_bytes(sum, value, 8);
+        }
     }
+    const double across =
+        std::hypot(static_cast<double>(walk.walked.x), static_cast<double>(walk.walked.z));
     std::printf("ersatsz-headless: %zu ticks, the gold after %zu, %" PRIu64
-                " laps of the dungeon, %" PRIu32 " falls, checksum %016" PRIx64 "\n",
-                ticks, journal.ticks_to_gold, journal.laps, journal.falls, sum);
+                " laps of the dungeon, into another sector %" PRIu32 " times, %" PRIu32
+                " falls; %.0f m across the land, into another sector %" PRIu32 " times, %" PRIu32
+                " falls; checksum %016" PRIx64 "\n",
+                ticks, journal.ticks_to_gold, journal.laps, journal.sectors_entered, journal.falls,
+                across, walk.sectors_entered, walk.falls, sum);
+    // Both runs have to cross from sector to sector, or they would not show
+    // that a partition can measure from somewhere new.
+    if (journal.sectors_entered == 0 || walk.sectors_entered == 0) {
+        std::fprintf(stderr, "ersatsz-headless: a run stayed in one sector\n");
+        good = false;
+    }
+    if (walk.falls != 0 || across < 60.0) {
+        std::fprintf(stderr, "ersatsz-headless: the walk across the land went wrong\n");
+        good = false;
+    }
     if (journal.laps == 0) {
         std::fprintf(stderr, "ersatsz-headless: the bot did not get round the dungeon\n");
         good = false;

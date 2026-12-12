@@ -1,22 +1,16 @@
 #include "world/pieces.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 
 namespace world {
 
-namespace {
-
-// The top of a block of ground over a point `u` of the way east across it
-// and `v` of the way south.
-float ground_top(const Piece& piece, float u, float v) {
-    const auto metres = [&piece](std::size_t corner) {
-        return static_cast<float>(piece.tops.at(corner)) / static_cast<float>(kStepsPerMetre);
-    };
-    const float nw = metres(0);
-    const float ne = metres(1);
-    const float sw = metres(2);
-    const float se = metres(3);
+float ridged_top(const std::array<float, 4>& corners, float u, float v) {
+    const float nw = corners[0];
+    const float ne = corners[1];
+    const float sw = corners[2];
+    const float se = corners[3];
     // Each triangle's flat carried on over the whole block. Along a ridge,
     // the top is whichever of the two is lower.
     if (nw + se >= ne + sw) {
@@ -27,15 +21,18 @@ float ground_top(const Piece& piece, float u, float v) {
                     se + ((sw - se) * (1.0F - u)) + ((ne - se) * (1.0F - v)));
 }
 
-} // namespace
-
 float top_at(const Piece& piece, float x, float z) {
     const Vec3 size = to_metres(piece.size);
     if (piece.shape == Shape::Box) {
         return size.y;
     }
     if (piece.shape == Shape::Ground) {
-        return ground_top(piece, x / size.x, z / size.z);
+        std::array<float, 4> corners{};
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            corners.at(corner) =
+                static_cast<float>(piece.tops.at(corner)) / static_cast<float>(kStepsPerMetre);
+        }
+        return ridged_top(corners, x / size.x, z / size.z);
     }
     switch (piece.high) {
     case Side::East:

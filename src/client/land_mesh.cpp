@@ -151,13 +151,18 @@ private:
         return static_cast<float>(steps) / static_cast<float>(world::kStepsPerMetre);
     }
 
-    // How high the ground is at a corner on the patch's outer edge, as the
-    // blocks twice the size beyond it have it: their own height where they
-    // have a corner, and half way between their corners otherwise.
-    [[nodiscard]] float stitched(std::int32_t x, std::int32_t z) const {
+    // How high a layer's top is at a corner on the patch's outer edge, as
+    // the blocks twice the size beyond it have it: their own height where
+    // they have a corner, and half way between their corners otherwise. A
+    // layer that has air under it or over it is held to its bottom and to
+    // its lid at each of their corners, as theirs is.
+    [[nodiscard]] float stitched(const world::Layer& layer, std::int32_t x, std::int32_t z) const {
         const std::int32_t coarse = 2 * patch_.block;
+        const std::int32_t lowest =
+            layer.bottom == world::kDeep ? world::kDeep : layer.bottom * world::kStepsPerCell;
         const auto height = [&](std::int32_t at_x, std::int32_t at_z) {
-            return metres(world::land_height(patch_.land, at_x, at_z, coarse));
+            return metres(
+                std::clamp(world::land_height(patch_.land, at_x, at_z, coarse), lowest, layer.lid));
         };
         const bool on_x = world::floor_divide(x, coarse) * coarse == x;
         const bool on_z = world::floor_divide(z, coarse) * coarse == z;
@@ -191,7 +196,7 @@ private:
                 const std::int32_t at_z = z + (kCorner.at(corner)[1] * patch_.block);
                 const bool on_edge = at_x == patch_.x || at_x == patch_.x + far ||
                                      at_z == patch_.z || at_z == patch_.z + far;
-                solid.tops.at(corner) = patch_.stitched && on_edge ? stitched(at_x, at_z)
+                solid.tops.at(corner) = patch_.stitched && on_edge ? stitched(layer, at_x, at_z)
                                                                    : metres(layer.tops.at(corner));
             }
             stack.solids.push_back(solid);

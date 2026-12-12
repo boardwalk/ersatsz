@@ -298,9 +298,13 @@ void check_land() {
 void check_land_ground() {
     const Cell centre(6000, 0, 2000);
     for (const std::int32_t size : {2, 4, 8}) {
-        const world::Dungeon level = world::trial_land(centre, 192, size, 13);
-        const world::Land land = level.land.value_or(world::Land{});
-        const world::Box cave = level.spaces.at(0).boxes.at(0);
+        const world::Dungeon wide = world::trial_land(centre, 192, size, 13);
+        const world::Land land = wide.land.value_or(world::Land{});
+        const world::Box cave = wide.spaces.at(0).boxes.at(0);
+        // The ground round the cave, made as it would be for standing on.
+        world::Dungeon level;
+        level.pieces = world::land_ground(land, cave.low.x - 16, cave.low.z - 16, cave.size.x + 32,
+                                          cave.size.z + 32);
         const world::Vec3 extent = world::to_metres(cave.size);
         // Near its far end, and off the lines where blocks meet.
         const world::Position inside =
@@ -319,8 +323,8 @@ void check_land_ground() {
                         world::position_of(cave.low), {(static_cast<float>(i) * 1.5F) - 4.25F,
                                                        (static_cast<float>(k) * 0.5F) - 2.25F,
                                                        (static_cast<float>(j) * 1.5F) - 5.25F});
-                    same_answer = same_answer &&
-                                  world::in_ground(land, point) == (solid_at(level, point) > 0);
+                    same_answer = same_answer && world::in_ground(land, centre, point) ==
+                                                     (solid_at(level, point) > 0);
                 }
             }
         }
@@ -330,18 +334,46 @@ void check_land_ground() {
     // Far off, the ground is what is drawn there, in bigger blocks.
     const world::Dungeon wide = world::trial_land(centre, 192, 4, 13);
     const world::Land land = wide.land.value_or(world::Land{});
-    const world::LandLevel far = world::land_level(land, 9);
+    const world::LandLevel far = world::land_level(land, 9, centre);
     const Cell corner(far.x + far.block, 0, far.z + (5 * far.block));
     const float top =
         static_cast<float>(world::land_height(centre, corner.x, corner.z, far.block)) /
         static_cast<float>(world::kStepsPerMetre);
     const world::Position at_top = world::moved(world::position_of(corner), {0.5F, top, 0.5F});
-    expect(world::in_ground(land, world::moved(at_top, {0.0F, -3.0F, 0.0F})) &&
-               !world::in_ground(land, world::moved(at_top, {0.0F, 3.0F, 0.0F})),
+    expect(world::in_ground(land, centre, world::moved(at_top, {0.0F, -3.0F, 0.0F})) &&
+               !world::in_ground(land, centre, world::moved(at_top, {0.0F, 3.0F, 0.0F})),
            "far off, the ground is as high as the big blocks drawn there are");
-    const world::LandLevel last = world::land_level(land, 12);
-    expect(!world::in_ground(land, world::position_of({last.x - 100, -100'000, last.z - 100})),
-           "and beyond the last of them there is no ground");
+    // A big block on a mountainside, whose corners are hundreds of metres
+    // apart in height: just under its highest corner is in the ground.
+    const world::LandLevel steep = world::land_level(land, 10, centre);
+    bool found = false;
+    bool right = true;
+    for (std::int32_t i = 0; i < steep.blocks && !found; ++i) {
+        const Cell at(steep.x + (i * steep.block), 0, steep.z);
+        const world::Column column = world::land_column(centre, at.x, at.z, steep.block);
+        const std::array<std::int32_t, 4>& tops = column.layers.front().tops;
+        const auto [lowest, highest] = std::ranges::minmax(tops);
+        if (highest - lowest < 300 * world::kStepsPerMetre) {
+            continue;
+        }
+        found = true;
+        const auto high = static_cast<std::int32_t>(std::ranges::max_element(tops) - tops.begin());
+        // Ten metres in from that corner, where the top is still within
+        // twenty of it.
+        const float across = static_cast<float>(steep.block) * world::kCellSize;
+        const world::Position under =
+            world::moved(world::position_of(at),
+                         {high % 2 == 0 ? 10.0F : across - 10.0F,
+                          static_cast<float>(highest) / static_cast<float>(world::kStepsPerMetre),
+                          high < 2 ? 10.0F : across - 10.0F});
+        right = world::in_ground(land, centre, world::moved(under, {0.0F, -30.0F, 0.0F})) &&
+                !world::in_ground(land, centre, world::moved(under, {0.0F, 30.0F, 0.0F}));
+    }
+    expect(found && right, "a point under the high corner of a steep, big block is in the ground");
+    const world::LandLevel last = world::land_level(land, 12, centre);
+    expect(
+        !world::in_ground(land, centre, world::position_of({last.x - 100, -100'000, last.z - 100})),
+        "and beyond the last of them there is no ground");
 }
 
 void check_spaces() {

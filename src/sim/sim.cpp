@@ -24,10 +24,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace sim {
@@ -83,15 +85,18 @@ Speed approach(Speed from, Speed to, float most) {
 
 class Partition::State {
 public:
-    State(const std::vector<world::Piece>& pieces, world::Sector origin,
-          const world::Position& spawn)
-        : origin_(world::position_of(world::first_cell(origin))) {
+    State(const std::vector<world::Piece>& pieces, const world::Position& spawn, Ground ground)
+        : ground_(std::move(ground)),
+          origin_(world::position_of(world::first_cell(world::normalized(spawn).sector))) {
         const JPH::uint max_bodies = 4096;
         const JPH::uint max_body_pairs = 4096;
         const JPH::uint max_contacts = 4096;
         physics_.Init(max_bodies, 0, max_body_pairs, max_contacts, broad_phase_layers_,
                       layer_vs_broad_phase_, layer_vs_layer_);
         add_ground(pieces);
+        if (ground_) {
+            gather_ground(chunk_under(spawn));
+        }
 
         const JPH::Ref<JPH::CharacterVirtualSettings> settings = new JPH::CharacterVirtualSettings;
         // A capsule standing on its end, with the feet at its own origin.
@@ -112,6 +117,15 @@ public:
     }
 
     void step(const Input& input) {
+        // Where the character stands as the tick begins says where the tick
+        // is measured from, and what ground there is for it.
+        const world::Position feet = world::moved(origin_, from_jolt(character_->GetPosition()));
+        if (feet.sector != origin_.sector) {
+            measure_from(feet.sector);
+        }
+        if (ground_ && chunk_under(feet) != ground_round_) {
+            gather_ground(chunk_under(feet));
+        }
         move_character(input);
         physics_.Update(kTickSeconds, 1, &temp_, &jobs_);
         tick_ += 1;
@@ -147,10 +161,20 @@ public:
         physics_.SaveState(recorder);
         character_->SaveState(recorder);
         snapshot.physics = recorder.GetData();
+        snapshot.origin = origin_.sector;
+        snapshot.ground = ground_round_;
         return snapshot;
     }
 
     [[nodiscard]] bool restore(const Snapshot& snapshot) {
+        // The physics engine's state is of the bodies there were, measured
+        // from where they were, so the ground has to be what it was first.
+        if (snapshot.origin != origin_.sector) {
+            measure_from(snapshot.origin);
+        }
+        if (ground_ && snapshot.ground && snapshot.ground != ground_round_) {
+            gather_ground(*snapshot.ground);
+        }
         JPH::StateRecorderImpl recorder;
         recorder.WriteBytes(snapshot.physics.data(), snapshot.physics.size());
         if (!physics_.RestoreState(recorder)) {
@@ -177,6 +201,12 @@ public:
         hash = hash_vec3(hash, controller.safe);
         for (const char c : snapshot.physics) {
             hash = hash_bytes(hash, static_cast<unsigned char>(c), 1);
+        }
+        if (snapshot.ground) {
+            // Counted from the origin, like everything else.
+            const world::Cell round = *snapshot.ground - world::first_cell(snapshot.origin);
+            hash = hash_bytes(hash, static_cast<std::uint32_t>(round.x), 4);
+            hash = hash_bytes(hash, static_cast<std::uint32_t>(round.z), 4);
         }
         return hash;
     }
@@ -237,12 +267,113 @@ private:
             const JPH::Body* body = bodies.CreateBodyWithID(physics::body_id(id), settings);
             JPH_ASSERT(body != nullptr);
             bodies.AddBody(body->GetID(), JPH::EActivation::DontActivate);
+            still_.push_back({.body = body->GetID(), .chunk = chunk});
             id += 1;
         }
+        lowest_still_ = lowest;
+        settle_ground();
+    }
+
+    // What has to be done after any of the ground has changed or moved.
+    void settle_ground() {
         physics_.OptimizeBroadPhase();
-        if (id != 0) {
+        const std::int32_t lowest = std::min(lowest_still_, lowest_made_);
+        if (lowest != std::numeric_limits<std::int32_t>::max()) {
             fall_ends_ = corner({0, lowest, 0}).y - kFallDepth;
         }
+    }
+
+    // Measures everything from the lowest corner of another sector: the
+    // ground, the character, and what the controller remembers. Whole
+    // sectors are taken off or put on, which leaves a position near the new
+    // origin as exact as a float can hold it.
+    void measure_from(world::Sector sector) {
+        const world::Position to = world::position_of(world::first_cell(sector));
+        const world::Vec3 shift = world::from_to(to, origin_);
+        origin_ = to;
+        JPH::BodyInterface& bodies = physics_.GetBodyInterface();
+        for (const Still& still : still_) {
+            bodies.SetPosition(still.body, to_jolt(corner(still.chunk)),
+                               JPH::EActivation::DontActivate);
+        }
+        if (character_ != nullptr) {
+            character_->SetPosition(character_->GetPosition() + to_jolt(shift));
+        }
+        controller_.safe = controller_.safe + shift;
+        if (ground_ && ground_round_) {
+            gather_ground(*ground_round_);
+        } else {
+            settle_ground();
+        }
+    }
+
+    // The chunk whose square of the grid a position is over, with nothing
+    // for its height.
+    [[nodiscard]] static world::Cell chunk_under(const world::Position& position) {
+        const world::Cell chunk = world::chunk_of(world::cell_of(position));
+        return {chunk.x, 0, chunk.z};
+    }
+
+    // The ground of one chunk, as one shape, and the cell it is measured
+    // from: the chunk's corner, as low as its lowest piece.
+    struct MadeGround {
+        JPH::Ref<JPH::Shape> shape;
+        world::Cell from;
+    };
+
+    [[nodiscard]] MadeGround make_ground(world::Cell chunk) const {
+        const std::vector<world::Piece> pieces = ground_(chunk);
+        world::Cell from(chunk.x, std::numeric_limits<std::int32_t>::max(), chunk.z);
+        for (const world::Piece& piece : pieces) {
+            from.y = std::min(from.y, piece.low.y);
+        }
+        JPH::StaticCompoundShapeSettings shapes;
+        shapes.SetEmbedded();
+        for (const world::Piece& piece : pieces) {
+            add_shape(shapes, piece, world::to_metres(piece.low - from));
+        }
+        return {.shape = pieces.empty() ? nullptr : shapes.Create().Get(), .from = from};
+    }
+
+    // Makes the ground that is made as wanted be that of the chunks round
+    // one chunk, and no other. Every body of it is taken away and put back,
+    // in the same order and with the same IDs whatever was there before, so
+    // that the physics engine is left the same however it got here.
+    void gather_ground(world::Cell round) {
+        JPH::BodyInterface& bodies = physics_.GetBodyInterface();
+        for (const JPH::BodyID body : made_bodies_) {
+            bodies.RemoveBody(body);
+            bodies.DestroyBody(body);
+        }
+        made_bodies_.clear();
+        std::map<world::Cell, MadeGround> kept;
+        std::int32_t lowest = std::numeric_limits<std::int32_t>::max();
+        auto id = static_cast<std::uint32_t>(still_.size());
+        for (std::int32_t south = -kGroundChunks; south <= kGroundChunks; ++south) {
+            for (std::int32_t east = -kGroundChunks; east <= kGroundChunks; ++east) {
+                const world::Cell chunk =
+                    round + world::Cell(east * world::kChunkCells, 0, south * world::kChunkCells);
+                const auto made = made_.find(chunk);
+                const MadeGround& ground =
+                    kept.emplace(chunk, made == made_.end() ? make_ground(chunk) : made->second)
+                        .first->second;
+                if (ground.shape != nullptr) {
+                    const JPH::BodyCreationSettings settings(
+                        ground.shape, to_jolt(corner(ground.from)), JPH::Quat::sIdentity(),
+                        JPH::EMotionType::Static, physics::kLayerStill);
+                    const JPH::Body* body = bodies.CreateBodyWithID(physics::body_id(id), settings);
+                    JPH_ASSERT(body != nullptr);
+                    bodies.AddBody(body->GetID(), JPH::EActivation::DontActivate);
+                    made_bodies_.push_back(body->GetID());
+                    lowest = std::min(lowest, ground.from.y);
+                }
+                id += 1;
+            }
+        }
+        made_ = std::move(kept);
+        ground_round_ = round;
+        lowest_made_ = lowest;
+        settle_ground();
     }
 
     // Standing on something. The physics engine does not count ground that the
@@ -406,25 +537,47 @@ private:
         recover_or_remember(feet);
     }
 
-    world::Position origin_;
-
+    // The members are in an order that packs them closely. The physics
+    // engine is after what it is given to use and before the character,
+    // which lives in it.
+    JPH::JobSystemSingleThreaded jobs_{JPH::cMaxPhysicsJobs};
+    // What makes the ground that is made as wanted, if any is.
+    Ground ground_;
     physics::BroadPhaseLayers broad_phase_layers_;
     physics::LayerVsBroadPhase layer_vs_broad_phase_;
     physics::LayerVsLayer layer_vs_layer_;
     JPH::PhysicsSystem physics_;
-    JPH::TempAllocatorImpl temp_{kTempAllocatorBytes};
-    JPH::JobSystemSingleThreaded jobs_{JPH::cMaxPhysicsJobs};
     JPH::Ref<JPH::CharacterVirtual> character_;
-
     std::uint64_t tick_ = 0;
+
+    // The ground that is made as wanted: what is made of it now, and which
+    // chunk it is gathered round.
+    std::map<world::Cell, MadeGround> made_;
+    std::vector<JPH::BodyID> made_bodies_;
+    // The bodies that the pieces given at the start made, each with the
+    // chunk it is the ground of.
+    struct Still {
+        JPH::BodyID body;
+        world::Cell chunk;
+    };
+    std::vector<Still> still_;
+    JPH::TempAllocatorImpl temp_{kTempAllocatorBytes};
+    // How low the lowest piece of the made ground and of the ground given at
+    // the start is, in cells.
+    std::int32_t lowest_made_ = std::numeric_limits<std::int32_t>::max();
+    std::int32_t lowest_still_ = std::numeric_limits<std::int32_t>::max();
+    std::optional<world::Cell> ground_round_;
+
+    // Where everything is measured from: the lowest corner of a sector.
+    world::Position origin_;
     Controller controller_;
     // The height, measured from the origin, below which a fall ends.
     float fall_ends_ = -1.0e9F;
 };
 
-Partition::Partition(const std::vector<world::Piece>& pieces, world::Sector origin,
-                     const world::Position& spawn)
-    : state_(std::make_unique<State>(pieces, origin, spawn)) {}
+Partition::Partition(const std::vector<world::Piece>& pieces, const world::Position& spawn,
+                     Ground ground)
+    : state_(std::make_unique<State>(pieces, spawn, std::move(ground))) {}
 Partition::~Partition() = default;
 
 void Partition::step(const Input& input) {

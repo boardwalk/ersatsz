@@ -56,6 +56,11 @@ struct Piece {
 // way the block is the solid that its corners enclose, like every piece.
 [[nodiscard]] float top_at(const Piece& piece, float x, float z);
 
+// How high a top like a block of ground's is, given how high it is at each
+// corner: north-west, north-east, south-west, south-east. `u` is how much of
+// the way east across it the point is, and `v` how much of the way south.
+[[nodiscard]] float ridged_top(const std::array<float, 4>& corners, float u, float v);
+
 // The corners of a piece's shape, in metres from its lowest corner. The shape
 // is the solid these points enclose. What a piece looks like and what it
 // collides as are both made from these, so the two cannot disagree.

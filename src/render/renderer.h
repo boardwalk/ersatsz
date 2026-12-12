@@ -64,6 +64,9 @@ public:
     // Takes a copy of the mesh. The ID is good for as long as the renderer is.
     MeshId add_mesh(const MeshData& mesh);
 
+    // Makes a mesh that was added be this one from now on.
+    void replace_mesh(MeshId id, const MeshData& mesh);
+
     // Draws the scene and, with a window, shows it. False if drawing failed;
     // error() then says why.
     bool draw(const Scene& scene);
