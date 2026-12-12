@@ -17,6 +17,11 @@ struct Globals
     float4x4 view_projection;
     float4 light_direction; // xyz: the way the light travels; w: 1 to colour by position
     float4 eye;             // xyz: where the camera is; w: how many boxes follow
+    // x: the radius of the planet the world curves like, or 0 for flat; y:
+    // how far from the camera the curve starts; z: how far off haze has
+    // taken all but a third of a thing's colour, or 0 for none.
+    float4 distance;
+    float4 background;      // rgb: what shows where there is nothing
     // The boxes of the place a view is cut into, each a hair smaller than it
     // is. So the walls of the place itself, which lie right in the sides of
     // the boxes, and whatever lies flat against them, are plainly short of
@@ -35,7 +40,8 @@ struct Draw
 {
     uint first_instance;
     // 1 to draw in the instance's colour alone, unlit. 2 for the same even
-    // in a picture that is coloured by position.
+    // in a picture that is coloured by position. 3 for the background's
+    // colour.
     float flat;
 };
 
@@ -69,8 +75,17 @@ VertexOutput vertex_main(VertexInput input)
     Instance instance = instances[draw.first_instance + input.instance];
     float4 world = mul(instance.model, float4(input.position, 1.0));
 
+    // The curve of the world is in the picture only: everything is where it
+    // is, and is drawn lower the further from the camera it is.
+    float4 drawn = world;
+    if (globals.distance.x > 0.0)
+    {
+        float out = max(distance(world.xz, globals.eye.xz) - globals.distance.y, 0.0);
+        drawn.y -= (out * out) / (2.0 * globals.distance.x);
+    }
+
     VertexOutput output;
-    output.position = mul(globals.view_projection, world);
+    output.position = mul(globals.view_projection, drawn);
     // Good while a shape is scaled the same amount on every axis.
     output.normal = mul(instance.model, float4(input.normal, 0.0)).xyz;
     output.color = instance.color.rgb * input.color;
@@ -101,6 +116,10 @@ CutVertex vertex_cut(VertexInput input)
 
 float4 shade(float3 normal, float3 color, float3 world)
 {
+    if (draw.flat > 2.5)
+    {
+        return float4(globals.background.rgb, 1.0);
+    }
     if (draw.flat > 1.5)
     {
         return float4(color, 1.0);
@@ -117,7 +136,13 @@ float4 shade(float3 normal, float3 color, float3 world)
     float sun = max(dot(facing, -normalize(globals.light_direction.xyz)), 0.0);
     // Light from the sky above and, weaker, bounced from the ground below.
     float sky = lerp(0.10, 0.34, (facing.y * 0.5) + 0.5);
-    return float4(color * (sky + (sun * 0.72)), 1.0);
+    float3 lit = color * (sky + (sun * 0.72));
+    if (globals.distance.z > 0.0)
+    {
+        float left = exp(-distance(world, globals.eye.xyz) / globals.distance.z);
+        lit = lerp(globals.background.rgb, lit, left);
+    }
+    return float4(lit, 1.0);
 }
 
 [shader("fragment")]

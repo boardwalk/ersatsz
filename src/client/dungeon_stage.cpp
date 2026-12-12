@@ -7,6 +7,7 @@
 #include "render/shapes.h"
 #include "sim/sim.h"
 #include "world/dungeon.h"
+#include "world/land.h"
 #include "world/pieces.h"
 #include "world/position.h"
 #include "world/spaces.h"
@@ -39,6 +40,13 @@ constexpr float kFocusHeight = 1.0F;
 
 constexpr render::Color kSky{0.035F, 0.05F, 0.08F};
 
+// Over open land the world is drawn curving away as the ground of a planet
+// this big does, in metres, which is much bigger than the world really is
+// round; and things fade into the sky with distance, all but a third of them
+// by this far off.
+constexpr float kPlanetRadius = 1'000'000.0F;
+constexpr float kHaze = 40'000.0F;
+
 render::Vec3 to_render(world::Vec3 value) {
     return {value.x, value.y, value.z};
 }
@@ -62,21 +70,24 @@ Push stick(SDL_Gamepad* pad, SDL_GamepadAxis x_axis, SDL_GamepadAxis y_axis) {
 
 class DungeonStage final : public Stage {
 public:
-    DungeonStage(render::Renderer& renderer, bool bot)
-        : dungeon_(world::first_dungeon(world::kFirstDungeonBase)),
-          partition_(dungeon_.pieces, origin(), dungeon_.start),
+    DungeonStage(render::Renderer& renderer, world::Dungeon dungeon, bool bot)
+        : dungeon_(std::move(dungeon)), partition_(dungeon_.pieces, origin(), dungeon_.start),
           focus_(world::moved(dungeon_.start, {0.0F, kFocusHeight, 0.0F})),
           capsule_(
               renderer.add_mesh(render::capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight))),
           cube_(renderer.add_mesh(render::cube())), sphere_(renderer.add_mesh(render::sphere())),
           meshes_(add_meshes(renderer, dungeon_)) {
-        if (bot) {
+        if (bot && !dungeon_.circuit.empty()) {
             walker_.emplace(dungeon_.circuit);
         }
 
         camera_.yaw = -0.35F;
         camera_.pitch = 0.8F;
         camera_.distance = 19.0F;
+        if (dungeon_.land) {
+            // Out to where the whole of the land that is drawn can be seen.
+            camera_.farthest = reach_of(*dungeon_.land);
+        }
     }
 
     ~DungeonStage() override {
@@ -131,6 +142,13 @@ public:
         camera.target = to_render(focus_.offset);
         scene.camera = camera.camera();
         scene.background = kSky;
+        if (dungeon_.land) {
+            scene.curve_radius = kPlanetRadius;
+            scene.haze = kHaze;
+            // The camera sees as far as from one side of the land to the
+            // other.
+            scene.camera.far = std::max(scene.camera.far, 3.0F * reach_of(*dungeon_.land));
+        }
 
         // What the picture is, client/dungeon_view.h says.
         const world::Position eye = world::moved(
@@ -152,12 +170,22 @@ public:
     }
 
 private:
-    // The partition measures from the sector below the one the dungeon's base
-    // is in, so that the whole dungeon is above and beside its origin.
-    static world::Sector origin() {
-        world::Sector sector = world::sector_of(world::kFirstDungeonBase);
-        sector.y -= 1;
-        return sector;
+    // The partition measures from the sector that the lowest corner of the
+    // dungeon is in, so that the whole dungeon is above and beside its
+    // origin.
+    [[nodiscard]] world::Sector origin() const {
+        world::Cell lowest = dungeon_.pieces.front().low;
+        for (const world::Piece& piece : dungeon_.pieces) {
+            lowest = {std::min(lowest.x, piece.low.x), std::min(lowest.y, piece.low.y),
+                      std::min(lowest.z, piece.low.z)};
+        }
+        return world::wrapped(world::sector_of(lowest));
+    }
+
+    // How far a land that is drawn reaches from its centre, in metres.
+    [[nodiscard]] static float reach_of(const world::Land& land) {
+        return static_cast<float>(land.reach) * world::kCellSize *
+               static_cast<float>(1U << static_cast<unsigned>(land.levels - 1));
     }
 
     // The place a point is in. A point in the side that two places share is
@@ -267,7 +295,15 @@ private:
 } // namespace
 
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot) {
-    return std::make_unique<DungeonStage>(renderer, bot);
+    return std::make_unique<DungeonStage>(renderer, world::first_dungeon(world::kFirstDungeonBase),
+                                          bot);
+}
+
+std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, int levels) {
+    // Three kilometres east of home and one south, for no reason but to be
+    // somewhere.
+    return std::make_unique<DungeonStage>(
+        renderer, world::trial_land(world::Cell(6000, 0, 2000), 192, block, levels), false);
 }
 
 } // namespace client

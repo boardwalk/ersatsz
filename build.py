@@ -234,6 +234,7 @@ PHYSICS_CHECKSUM = "c086281db64cff95"
 RENDER_CHECK_SIZE = "640x360"
 RENDER_CHECKS = {
     "dungeon": ["--scene", "dungeon", "--frames", "520"],
+    "land": ["--scene", "land", "--frames", "30"],
     "tumble": ["--scene", "tumble", "--frames", "240"],
 }
 RENDER_CHECK_REFERENCES = ROOT / "tests" / "render"

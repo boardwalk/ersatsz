@@ -12,6 +12,8 @@ struct OrbitCamera {
     float yaw = 0.6F;   // radians around the vertical axis
     float pitch = 0.7F; // radians above the horizon
     float distance = 34.0F;
+    // The furthest out the wheel takes it.
+    float farthest = 120.0F;
 
     [[nodiscard]] render::Camera camera() const;
 

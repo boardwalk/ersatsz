@@ -56,6 +56,8 @@ struct Globals {
     Mat4 view_projection;
     std::array<float, 4> light_direction{}; // the fourth is 1 to colour by position
     std::array<float, 4> eye{};             // the fourth is how many boxes follow
+    std::array<float, 4> distance{};        // curve radius, where it starts, haze
+    std::array<float, 4> background{};
     // The boxes of the place a view is cut into.
     std::array<std::array<float, 4>, kMaxCutBoxes> cut_low{};
     std::array<std::array<float, 4>, kMaxCutBoxes> cut_high{};
@@ -113,6 +115,10 @@ struct ViewCalls {
     std::vector<DrawCall> solids;
     std::vector<DrawCall> others;
     std::vector<DrawCall> whole;
+    std::vector<DrawCall> ground;
+    std::vector<DrawCall> buried;
+    // Whether the camera is in the ground, with no cut.
+    bool inside = false;
     // The place cut into, if the view is cut into.
     std::vector<DrawCall> into;
     // The same boxes in the background's colour.
@@ -648,7 +654,7 @@ private:
         depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
         depth.depthTestEnable = VK_TRUE;
         depth.depthWriteEnable = VK_TRUE;
-        depth.depthCompareOp = VK_COMPARE_OP_LESS;
+        depth.depthCompareOp = VK_COMPARE_OP_GREATER;
         depth.front.compareMask = 0xFFU;
         depth.front.writeMask = 0xFFU;
         depth.back = depth.front;
@@ -1028,6 +1034,8 @@ private:
             perspective(camera.fov_y_radians, aspect, camera.near, camera.far) *
             look_at(camera.position, camera.target, Vec3(0.0F, 1.0F, 0.0F));
         globals.light_direction = {light.x, light.y, light.z, scene.positions ? 1.0F : 0.0F};
+        globals.distance = {scene.curve_radius, scene.curve_from, scene.haze, 0.0F};
+        globals.background = {scene.background.r, scene.background.g, scene.background.b, 1.0F};
         // The boxes of the place cut into, for the shader, and as cubes to
         // draw: once in the cut's colour, for the cut faces, and once in the
         // background's, for what shows through the place.
@@ -1074,6 +1082,9 @@ private:
         calls.solids = write_instances(frame, view.solids, slot);
         calls.others = write_instances(frame, view.others, slot);
         calls.whole = write_instances(frame, view.whole, slot);
+        calls.ground = write_instances(frame, view.ground, slot);
+        calls.buried = write_instances(frame, view.buried, slot);
+        calls.inside = view.inside.has_value() && !view.cut;
         calls.cut = view.cut.has_value();
         calls.into = write_instances(frame, into, slot);
         calls.through = write_instances(frame, through, slot);
@@ -1121,8 +1132,10 @@ private:
         color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         color.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        // A view that is cut into starts as the colour of what is left out.
-        const Color nothing = scene.view.cut ? scene.view.cut->face : scene.background;
+        // A view that is cut into starts as the colour of what is left out,
+        // and one from inside the ground as the colour of the ground.
+        const Color nothing =
+            scene.view.cut ? scene.view.cut->face : scene.view.inside.value_or(scene.background);
         color.clearValue.color.float32[0] = nothing.r;
         color.clearValue.color.float32[1] = nothing.g;
         color.clearValue.color.float32[2] = nothing.b;
@@ -1134,7 +1147,9 @@ private:
         depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        depth.clearValue.depthStencil = {.depth = 1.0F, .stencil = 0};
+        // Depth runs from 1 at the nearest the camera sees down to 0 at the
+        // furthest: see perspective() in math.h.
+        depth.clearValue.depthStencil = {.depth = 0.0F, .stencil = 0};
         VkRenderingInfo rendering{};
         rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
         rendering.renderArea = area;
@@ -1146,8 +1161,11 @@ private:
         vkCmdBeginRendering(commands, &rendering);
         if (view.cut) {
             record_cut_view(commands, view);
+        } else if (view.inside) {
+            record_view_from_inside(commands, view);
         } else {
-            for (const std::vector<DrawCall>* calls : {&view.solids, &view.others, &view.whole}) {
+            for (const std::vector<DrawCall>* calls :
+                 {&view.solids, &view.others, &view.ground, &view.whole}) {
                 draw_calls(commands, *calls, with(pipeline_));
             }
         }
@@ -1161,13 +1179,16 @@ private:
     // How a draw is coloured, numbered as mesh.slang's Draw has it: lit, or
     // in the instances' own colours unlit, or that even in a picture that is
     // coloured by position.
-    enum class Colours : std::uint8_t { Lit = 0, Flat = 1, Plain = 2 };
+    enum class Colours : std::uint8_t { Lit = 0, Flat = 1, Plain = 2, Background = 3 };
+
+    // Which faces of what it draws are drawn: those seen from in front, as
+    // usual, or from behind, or both.
+    enum class Faces : std::uint8_t { Front, Back, Both };
 
     // How a draw is made.
     struct How {
         VkPipeline pipeline = VK_NULL_HANDLE;
-        // Whether faces seen from behind are drawn too.
-        bool both_sides = false;
+        Faces faces = Faces::Front;
         // Whether the nearer hides the further, and is remembered as nearer.
         bool depth = true;
         Colours colours = Colours::Lit;
@@ -1184,6 +1205,19 @@ private:
         std::uint32_t changes = 0;
     };
 
+    // Which faces Vulkan is to leave out for those to be the ones drawn.
+    [[nodiscard]] static VkCullModeFlags left_out(Faces faces) {
+        switch (faces) {
+        case Faces::Both:
+            return VK_CULL_MODE_NONE;
+        case Faces::Back:
+            return VK_CULL_MODE_FRONT_BIT;
+        case Faces::Front:
+            break;
+        }
+        return VK_CULL_MODE_BACK_BIT;
+    }
+
     [[nodiscard]] static How with(VkPipeline pipeline) {
         How how;
         how.pipeline = pipeline;
@@ -1193,8 +1227,8 @@ private:
     void draw_calls(VkCommandBuffer commands, const std::vector<DrawCall>& calls,
                     const How& how) const {
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, how.pipeline);
-        vkCmdSetCullMode(commands, how.both_sides ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
-        vkCmdSetDepthCompareOp(commands, how.depth ? VK_COMPARE_OP_LESS : VK_COMPARE_OP_ALWAYS);
+        vkCmdSetCullMode(commands, left_out(how.faces));
+        vkCmdSetDepthCompareOp(commands, how.depth ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_ALWAYS);
         vkCmdSetDepthWriteEnable(commands, how.depth ? VK_TRUE : VK_FALSE);
         const bool numbers = how.where != VK_COMPARE_OP_ALWAYS || how.changes != 0;
         vkCmdSetStencilTestEnable(commands, numbers ? VK_TRUE : VK_FALSE);
@@ -1225,7 +1259,7 @@ private:
         // pixels start as the background, which is what such a line shows if
         // it comes to nothing more.
         How mark = with(mark_pipeline_);
-        mark.both_sides = true;
+        mark.faces = Faces::Both;
         mark.depth = false;
         mark.colours = Colours::Plain;
         mark.front = VK_STENCIL_OP_REPLACE;
@@ -1239,7 +1273,7 @@ private:
         // than it goes in, and out of every other as often as it goes in.
         // The shader leaves out what comes before the line enters.
         How count = with(count_pipeline_);
-        count.both_sides = true;
+        count.faces = Faces::Both;
         count.depth = false;
         count.where = VK_COMPARE_OP_EQUAL;
         count.with = kEntersBit;
@@ -1248,12 +1282,13 @@ private:
         count.back = VK_STENCIL_OP_INCREMENT_AND_WRAP;
         count.changes = kCountBits;
         draw_calls(commands, view.solids, count);
+        draw_calls(commands, view.buried, count);
         // Where that is none, the line enters into the air: draw the world
         // beyond there as usual.
         How world = with(cut_pipeline_);
         world.where = VK_COMPARE_OP_EQUAL;
         world.with = kEntersBit;
-        for (const std::vector<DrawCall>* calls : {&view.solids, &view.others}) {
+        for (const std::vector<DrawCall>* calls : {&view.solids, &view.others, &view.ground}) {
             draw_calls(commands, *calls, world);
         }
         // Where it is not, the cut goes through something solid: draw the
@@ -1265,6 +1300,30 @@ private:
         faces.with = kEntersBit;
         draw_calls(commands, view.into, faces);
         // What no cut takes anything away from.
+        draw_calls(commands, view.whole, with(pipeline_));
+    }
+
+    // A view from inside the ground: see View::inside in scene.h.
+    void record_view_from_inside(VkCommandBuffer commands, const ViewCalls& view) const {
+        // A line of sight comes out into the air where it passes through
+        // the ground's surface from behind. Mark those pixels, and start them
+        // as the background.
+        How mark = with(pipeline_);
+        mark.faces = Faces::Back;
+        mark.depth = false;
+        mark.colours = Colours::Background;
+        mark.back = VK_STENCIL_OP_REPLACE;
+        mark.with = kEntersBit;
+        mark.changes = kEntersBit;
+        draw_calls(commands, view.ground, mark);
+        // There, the world as usual: whatever is seen is seen through one of
+        // those.
+        How world = with(pipeline_);
+        world.where = VK_COMPARE_OP_EQUAL;
+        world.with = kEntersBit;
+        for (const std::vector<DrawCall>* calls : {&view.solids, &view.others, &view.ground}) {
+            draw_calls(commands, *calls, world);
+        }
         draw_calls(commands, view.whole, with(pipeline_));
     }
 

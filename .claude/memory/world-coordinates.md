@@ -22,3 +22,5 @@ Discussed 2026-12-11, before any code. The user's reference is an older game who
 **Why:** sim arithmetic stays in small local floats, so content behaves identically wherever it is placed, and the partition address is part of every position. See [[sim-architecture]] and [[engine-direction]].
 
 **How to apply:** simulation arithmetic stays in floats measured from a partition's origin; anything that crosses partitions or is stored uses `Position` or `Cell`. Place test content away from the home sector so offsets and sector crossings are exercised. Range is +/-268,435 km per axis, so the format is never the limit.
+
+Decided 2026-12-12: the world wraps at 2^17 sectors each way horizontally (33,554 km round, a torus; no wrap vertically). Not built when written: distances must be taken the short way round. See [[landscape-and-far-view]].

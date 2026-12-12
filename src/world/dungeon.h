@@ -5,6 +5,8 @@
 #include "world/spaces.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <vector>
 
 // The first place to explore, placed by hand: a field with a dungeon under it.
@@ -22,6 +24,21 @@
 // walls and a roof.
 namespace world {
 
+// The made-up land that a level is part of, if it is: see world/land.h.
+struct Land {
+    Cell centre;
+    // The level's own ground reaches this many cells each way from the
+    // centre, in blocks this many cells on a side.
+    std::int32_t reach = 0;
+    std::int32_t block = 0;
+    // How many sizes of block the land is drawn in.
+    std::int32_t levels = 0;
+    // How many of the level's pieces, the first of them, are its blocks of
+    // ground, and how far down those go, in cells.
+    std::size_t ground_pieces = 0;
+    std::int32_t bottom = 0;
+};
+
 struct Dungeon {
     std::vector<Piece> pieces;
     // The rooms and passages: every hollow with a roof over it. The trench
@@ -32,6 +49,10 @@ struct Dungeon {
     // open to it, which are the trench and the shaft. It is one more place
     // to be in, with the sky for a roof.
     Space sky;
+    // The land round about, for a level that is a part of one. Its blocks of
+    // ground are among the pieces, to be stood on; what is drawn of the
+    // ground is the land's surface.
+    std::optional<Land> land;
     // Where a player's feet start.
     Position start;
     // Places to stand, in order, that lead from the start to the gold and back

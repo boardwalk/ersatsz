@@ -88,8 +88,20 @@ struct View {
     std::vector<Instance> others;
     // Things that no cut takes anything away from.
     std::vector<Instance> whole;
+    // The surface of the ground: sheets with the ground on one side of them
+    // and air on the other, seen only from the air's side. A cut takes away
+    // what is in front of it, as it does of anything.
+    std::vector<Instance> ground;
+    // The ground that those are the surface of, as closed shapes. Never
+    // drawn: only there for a cut to tell when it goes through the ground.
+    std::vector<Instance> buried;
     // With no cut, a view is all of the above as any renderer would draw it.
     std::optional<Cut> cut;
+    // Set when the camera is in the ground, and there is no cut: the colour
+    // of the ground's inside. A line of sight shows the world only from
+    // where it comes out through the ground's surface into the air, and one
+    // that never does shows this.
+    std::optional<Color> inside;
 };
 
 // How far apart the peaks are in a picture coloured by position.
@@ -100,13 +112,23 @@ struct Camera {
     Vec3 target;
     float fov_y_radians = 0.8F;
     float near = 0.1F;
-    float far = 500.0F;
+    // A hundred kilometres.
+    float far = 100'000.0F;
 };
 
 struct Scene {
     Camera camera;
     // What shows where a line of sight comes to nothing: the sky.
     Color background{0.02F, 0.025F, 0.035F};
+    // The world is drawn curving down and away from the camera, as the
+    // ground of a planet with this radius does, in the scene's units; flat
+    // if it is nothing. The curve starts this far from the camera, so that
+    // what is near is drawn just where it is.
+    float curve_radius = 0.0F;
+    float curve_from = 500.0F;
+    // Things fade into the background with distance: all but a third of
+    // their own colour is gone this far off. Not at all if it is nothing.
+    float haze = 0.0F;
     // The way the light travels, from one sun infinitely far away.
     Vec3 light_direction{-0.4F, -1.0F, -0.3F};
     View view;

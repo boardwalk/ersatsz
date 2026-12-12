@@ -43,7 +43,7 @@ constexpr std::size_t kNewPartitionEvery = 300;
 constexpr std::size_t kNewPartitionTicks = 120;
 
 // The second dungeon is this many sectors east, up and south of the first.
-constexpr world::Sector kFarAway(700'000, -5, 900'000);
+constexpr world::Sector kFarAway(60'000, -5, -40'000);
 
 constexpr std::uint64_t kFnvOffset = 0xcbf29ce484222325ULL;
 constexpr std::uint64_t kFnvPrime = 0x100000001b3ULL;

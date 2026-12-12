@@ -115,15 +115,18 @@ inline Mat4 look_at(Vec3 eye, Vec3 target, Vec3 up) {
 }
 
 // Camera space to Vulkan's clip space: y points down the screen and depth runs
-// from 0 at the near plane to 1 at the far plane.
+// from 1 at the near plane down to 0 at the far plane. That way round, a
+// float keeps depths apart about equally well close by and many kilometres
+// off, where the usual way round spends nearly all it has on the first few
+// metres.
 inline Mat4 perspective(float fov_y_radians, float aspect, float near, float far) {
     const float focal = 1.0F / std::tan(fov_y_radians * 0.5F);
     Mat4 result;
     result.at(0, 0) = focal / aspect;
     result.at(1, 1) = -focal;
-    result.at(2, 2) = far / (near - far);
+    result.at(2, 2) = near / (far - near);
     result.at(2, 3) = -1.0F;
-    result.at(3, 2) = (near * far) / (near - far);
+    result.at(3, 2) = (near * far) / (far - near);
     return result;
 }
 

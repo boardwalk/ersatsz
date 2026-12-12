@@ -26,8 +26,8 @@ bool inside(const Space& space, const Position& point, float margin) {
 }
 
 Box air_above(const Box& ground) {
-    // Four kilometres each way.
-    constexpr std::int32_t kFar = 8192;
+    // Two thousand kilometres each way.
+    constexpr std::int32_t kFar = 4'194'304;
     return {
         .low = {ground.low.x - kFar, ground.low.y + ground.size.y, ground.low.z - kFar},
         .size = {ground.size.x + (2 * kFar), kFar, ground.size.z + (2 * kFar)},

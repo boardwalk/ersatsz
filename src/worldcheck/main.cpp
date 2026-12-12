@@ -3,16 +3,19 @@
 // else leans on.
 
 #include "world/dungeon.h"
+#include "world/land.h"
 #include "world/pieces.h"
 #include "world/position.h"
 #include "world/spaces.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <map>
 #include <optional>
 #include <set>
 #include <source_location>
@@ -45,6 +48,11 @@ static_assert(world::id_of(Sector(-world::kSectorReach, -world::kSectorReach, -w
                   .value == 0);
 static_assert(world::has_id(Sector(world::kSectorReach - 1, 0, -world::kSectorReach)));
 static_assert(!world::has_id(Sector(world::kSectorReach, 0, 0)));
+static_assert(world::wrapped(0) == 0 && world::wrapped(5) == 5 && world::wrapped(-5) == -5);
+static_assert(world::wrapped(world::kWorldSectors / 2) == -world::kWorldSectors / 2);
+static_assert(world::wrapped((world::kWorldSectors / 2) - 1) == (world::kWorldSectors / 2) - 1);
+static_assert(world::wrapped(world::kWorldSectors + 7) == 7);
+static_assert(world::wrapped(-world::kWorldSectors - 7) == -7);
 
 int failures = 0;
 int checks = 0;
@@ -137,13 +145,41 @@ void check_cells_and_distances() {
     expect(same(world::moved(west, {0.75F, 0.0F, 0.0F}), east), "moving across a sector line");
     expect(same(world::moved(east, {-0.75F, 0.0F, 0.0F}), west), "and back");
 
-    // The same holds at the edge of the world as in the middle of it.
-    const Sector far(world::kSectorReach - 2, -world::kSectorReach, world::kSectorReach - 1);
+    // The same holds as far from home as there is as in the middle.
+    const std::int32_t half = world::kWorldSectors / 2;
+    const Sector far(half - 2, -world::kSectorReach, half - 1);
     const Position a = {.sector = far, .offset = {255.5F, 0.125F, 3.0F}};
     const Position b = world::moved(a, {1.0F, -0.25F, 0.5F});
     expect(same(b, {.sector = {far.x + 1, far.y - 1, far.z}, .offset = {0.5F, 255.875F, 3.5F}}),
            "moving across sector lines far from home");
     expect(same(world::from_to(a, b), {1.0F, -0.25F, 0.5F}), "and measuring it");
+
+    // The world goes round, east to west and south to north, and not up and
+    // down.
+    const Position east_end = {.sector = {half - 1, 9, 0}, .offset = {255.5F, 1.0F, 2.0F}};
+    const Position west_end = {.sector = {-half, 9, 0}, .offset = {0.25F, 1.0F, 2.0F}};
+    expect(same(world::moved(east_end, {0.75F, 0.0F, 0.0F}), west_end),
+           "a step east from the furthest east is the furthest west");
+    expect(same(world::moved(west_end, {-0.75F, 0.0F, 0.0F}), east_end), "and back");
+    expect(same(world::from_to(east_end, west_end), {0.75F, 0.0F, 0.0F}) &&
+               same(world::from_to(west_end, east_end), {-0.75F, 0.0F, 0.0F}),
+           "the way between them is the short way round");
+    const Position south_end = {.sector = {0, 0, half - 1}, .offset = {0.0F, 0.0F, 255.0F}};
+    expect(same(world::moved(south_end, {0.0F, 0.0F, 2.0F}),
+                {.sector = {0, 0, -half}, .offset = {0.0F, 0.0F, 1.0F}}),
+           "a step south from the furthest south is the furthest north");
+    expect(same(world::normalized({.sector = {0, half, 0}, .offset = {}}),
+                {.sector = {0, half, 0}, .offset = {}}),
+           "up and down the world does not go round");
+    // A cell counted the long way round is the same place.
+    const Cell round(world::kWorldSectors * world::kSectorCells, 0, 0);
+    expect(same(world::position_of(cell + round), corner) &&
+               same(world::position_of(cell - round), corner),
+           "a cell once more round the world is the same place");
+    expect(same(world::from_to(world::position_of(Cell(-3, 0, 0) + round),
+                               world::position_of(Cell(5, 0, 0))),
+                {4.0F, 0.0F, 0.0F}),
+           "and distances from it are the same");
 }
 
 void check_pieces() {
@@ -191,6 +227,123 @@ std::ptrdiff_t solid_at(const world::Dungeon& dungeon, const world::Position& po
     });
 }
 
+void check_ground() {
+    // A block of ground 2 m square in a space 2 m high. Its corners are at
+    // 0.5 m, 1 m, 1 m and 2 m: north-west, north-east, south-west, south-east.
+    const world::Piece block = {
+        .shape = world::Shape::Ground,
+        .low = {0, 0, 0},
+        .size = {4, 4, 4},
+        .tops = {128, 256, 256, 512},
+    };
+    // Steps are whole parts of a metre that a float holds exactly, so these
+    // heights are exact.
+    const auto near = [](float height, float expected) { return height == expected; };
+    expect(near(world::top_at(block, 0.0F, 0.0F), 0.5F) &&
+               near(world::top_at(block, 2.0F, 0.0F), 1.0F) &&
+               near(world::top_at(block, 0.0F, 2.0F), 1.0F) &&
+               near(world::top_at(block, 2.0F, 2.0F), 2.0F),
+           "ground is as high at each corner as it says");
+    expect(near(world::top_at(block, 1.0F, 0.0F), 0.75F) &&
+               near(world::top_at(block, 2.0F, 1.0F), 1.5F),
+           "and runs straight along each edge between them");
+    // The corners here make a ridge from north-west to south-east, so the
+    // middle is half way between those two, above the other two.
+    expect(near(world::top_at(block, 1.0F, 1.0F), 1.25F), "the middle is on the ridge");
+    expect(world::corners(block).size() == 8, "its shape has a corner for each of its own");
+    world::Piece wedge = block;
+    wedge.tops = {0, 256, 0, 256};
+    expect(world::corners(wedge).size() == 6, "less the ones that are down at the bottom");
+}
+
+// The made-up land: neighbouring places are close in height, it is the same
+// again once round the world, and blocks agree where they meet.
+void check_land() {
+    const Cell centre(6000, 0, 2000);
+    const std::int32_t round = world::kWorldSectors * world::kSectorCells;
+    bool gentle = true;
+    bool same_round = true;
+    for (std::int32_t x = 5900; x < 6100; x += 7) {
+        for (std::int32_t z = 1900; z < 2100; z += 11) {
+            const std::int32_t here = world::land_height(centre, x, z, 1);
+            gentle = gentle && std::abs(world::land_height(centre, x + 1, z, 1) - here) < 128 &&
+                     std::abs(world::land_height(centre, x, z + 1, 1) - here) < 128;
+            same_round = same_round && world::land_height(centre, x + round, z - round, 1) == here;
+        }
+    }
+    expect(gentle, "the land has no step as high as a cell between neighbouring corners");
+    expect(same_round, "the land is the same again once round the world");
+    const world::Dungeon land = world::trial_land(centre, 32, 4, 1);
+    std::map<std::array<std::int32_t, 2>, std::set<std::int32_t>> tops;
+    for (const world::Piece& piece : land.pieces) {
+        // West of the cave, where nothing is hollowed out of the ground.
+        if (piece.shape != world::Shape::Ground || piece.low.x + piece.size.x > centre.x + 16) {
+            continue;
+        }
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const std::int32_t x = piece.low.x + (corner % 2 == 0 ? 0 : piece.size.x);
+            const std::int32_t z = piece.low.z + (corner < 2 ? 0 : piece.size.z);
+            tops[{x, z}].insert((piece.low.y * world::kStepsPerCell) + piece.tops.at(corner));
+        }
+    }
+    const bool agree =
+        std::ranges::all_of(tops, [](const auto& corner) { return corner.second.size() == 1; });
+    expect(!tops.empty() && agree,
+           "blocks of ground agree on the height of every corner they share");
+}
+
+// Whatever size of block the ground is made of, the cave is hollow, the mound
+// over it is solid, and asking the land whether a point is in the ground
+// gives the answer that the pieces give.
+void check_land_ground() {
+    const Cell centre(6000, 0, 2000);
+    for (const std::int32_t size : {2, 4, 8}) {
+        const world::Dungeon level = world::trial_land(centre, 192, size, 13);
+        const world::Land land = level.land.value_or(world::Land{});
+        const world::Box cave = level.spaces.at(0).boxes.at(0);
+        const world::Vec3 extent = world::to_metres(cave.size);
+        // Near its far end, and off the lines where blocks meet.
+        const world::Position inside =
+            world::moved(world::position_of(cave.low),
+                         {extent.x - 3.3F, extent.y * 0.5F, (extent.z * 0.5F) + 0.3F});
+        const world::Position over = world::moved(inside, {0.0F, extent.y, 0.0F});
+        expect(solid_at(level, inside) == 0 && solid_at(level, over) == 1,
+               "the cave is hollow under the mound, in blocks of any size");
+        // At points all through the cave and the ground round it: every
+        // metre and a half across, every half metre up.
+        bool same_answer = true;
+        for (std::int32_t i = 0; i < 24; ++i) {
+            for (std::int32_t j = 0; j < 10; ++j) {
+                for (std::int32_t k = 0; k < 32; ++k) {
+                    const world::Position point = world::moved(
+                        world::position_of(cave.low), {(static_cast<float>(i) * 1.5F) - 4.25F,
+                                                       (static_cast<float>(k) * 0.5F) - 2.25F,
+                                                       (static_cast<float>(j) * 1.5F) - 5.25F});
+                    same_answer = same_answer &&
+                                  world::in_ground(land, point) == (solid_at(level, point) > 0);
+                }
+            }
+        }
+        expect(same_answer, "the land and its pieces agree on what is in the ground");
+    }
+
+    // Far off, the ground is what is drawn there, in bigger blocks.
+    const world::Dungeon wide = world::trial_land(centre, 192, 4, 13);
+    const world::Land land = wide.land.value_or(world::Land{});
+    const world::LandLevel far = world::land_level(land, 9);
+    const Cell corner(far.x + far.block, 0, far.z + (5 * far.block));
+    const float top =
+        static_cast<float>(world::land_height(centre, corner.x, corner.z, far.block)) /
+        static_cast<float>(world::kStepsPerMetre);
+    const world::Position at_top = world::moved(world::position_of(corner), {0.5F, top, 0.5F});
+    expect(world::in_ground(land, world::moved(at_top, {0.0F, -3.0F, 0.0F})) &&
+               !world::in_ground(land, world::moved(at_top, {0.0F, 3.0F, 0.0F})),
+           "far off, the ground is as high as the big blocks drawn there are");
+    const world::LandLevel last = world::land_level(land, 12);
+    expect(!world::in_ground(land, world::position_of({last.x - 100, -100'000, last.z - 100})),
+           "and beyond the last of them there is no ground");
+}
+
 void check_spaces() {
     // An L of two boxes: 4 m by 3 m by 2 m, and 2 m by 3 m by 6 m south of its
     // west end.
@@ -218,7 +371,7 @@ void check_spaces() {
 
 void check_dungeon() {
     // The same dungeon in two places is the same pieces, moved.
-    const Cell shift = world::first_cell(Sector(700'000, -5, 900'000));
+    const Cell shift = world::first_cell(Sector(60'000, -5, -40'000));
     const world::Dungeon here = world::first_dungeon(world::kFirstDungeonBase);
     const world::Dungeon there = world::first_dungeon(world::kFirstDungeonBase + shift);
     bool same_pieces = here.pieces.size() == there.pieces.size();
@@ -291,6 +444,9 @@ int main() {
         check_normalizing();
         check_cells_and_distances();
         check_pieces();
+        check_ground();
+        check_land();
+        check_land_ground();
         check_spaces();
         check_dungeon();
     } catch (const std::exception& error) {

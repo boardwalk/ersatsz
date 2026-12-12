@@ -17,4 +17,6 @@ On 2026-12-11, after the piece-based dungeon was committed, the user listed four
 
 **Chosen 2026-12-11:** the user agreed with enclosure first ("I agree with the enclosed dungeon direction"). What they asked for and what I built is in [[seeing-into-spaces]]. The order of the other three is still open.
 
+**2026-12-12, after the enclosed dungeon was committed (f7e2aae):** the user played it with keyboard and gamepad ("it all seems to work fine"), is not concerned about the ramp's cut face hiding the character from under the ground, and considers the point proven "that this camera viewpoint can work". They asked what I think should come next and leaned towards extreme render distance, "just to get that out of the way": the goal is "to see as absolutely far as the eye can see"; their other project reached about 20 km and "that took a lot of work retrofitting the old renderer". They expect it to need an LOD system and to raise how far out data is pre-generated, which "may itself tie into the LOD system". No useful landscape or content is needed yet, but "the actual pixels should come from shapes we control". Not yet decided when I wrote this; check the conversation for their answer.
+
 **How to apply:** for the remaining three, check which the user picks before starting; do not treat my ordering as theirs. See [[design-direction]] and [[world-coordinates]].

@@ -36,6 +36,11 @@ public:
 // a bot plays instead of the player's devices.
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot);
 
+// A made-up stretch of land, with a character to run and jump around it. Its
+// ground is blocks `block` cells on a side, and it is drawn in `levels` sizes
+// of block, each reaching twice as far as the one before.
+std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, int levels);
+
 // The physics test scene from src/tumble.
 std::unique_ptr<Stage> make_tumble_stage(render::Renderer& renderer);
 

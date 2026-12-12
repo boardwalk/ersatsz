@@ -32,6 +32,9 @@ std::vector<Flat> flats_of(const Piece& piece) {
     if (piece.shape == Shape::Box) {
         return {faces.begin(), faces.end()};
     }
+    if (piece.shape == Shape::Ground) {
+        return {faces[2]};
+    }
     switch (piece.high) {
     case Side::East:
         return {faces[2], faces[1]};

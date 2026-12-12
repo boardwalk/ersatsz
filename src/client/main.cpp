@@ -2,10 +2,16 @@
 // fixed rate.
 //
 //   ersatsz [--scene NAME] [--bot] [--frames N] [--screenshot FILE.png]
-//           [--headless] [--size WxH] [--validate] [--gpu NAME]
+//           [--headless] [--size WxH] [--validate] [--gpu NAME] [--block N]
 //
-//   --scene NAME    what to run: dungeon (the default), or tumble, the physics
-//                   test scene
+//   --scene NAME    what to run: dungeon (the default); land, a made-up
+//                   stretch of ground to try its shapes on; or tumble, the
+//                   physics test scene
+//   --block N       in the land, make the ground of blocks N cells on a side:
+//                   2, 4 (the default) or 8
+//   --levels N      in the land, draw the ground in N sizes of block, each
+//                   reaching twice as far as the one before: 13 (the default)
+//                   reaches 393 km, and each one fewer half as far; 14 at most
 //   --bot           let a bot play the dungeon
 //   --frames N      exit after N frames
 //   --screenshot F  save the last frame as a PNG
@@ -32,6 +38,7 @@
 #include "client/stage.h"
 #include "client/view_check.h"
 #include "render/renderer.h"
+#include "world/land.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -65,6 +72,8 @@ struct Options {
     bool validate = false;
     bool bot = false;
     std::string scene = "dungeon";
+    int block = 4;
+    int levels = 13;
     std::string gpu;
     render::Extent size{.width = 1280, .height = 720};
 };
@@ -88,6 +97,35 @@ bool parse_size(const std::string& text, render::Extent& size) {
     return true;
 }
 
+// Takes an option that has a value, if `name` is one and the value will do.
+// Says whether it was.
+bool parse_valued(std::string_view name, const char* value, Options& options) {
+    if (name == "--scene") {
+        options.scene = value;
+    } else if (name == "--screenshot") {
+        options.screenshot_path = value;
+    } else if (name == "--gpu") {
+        options.gpu = value;
+    } else if (name == "--size") {
+        return parse_size(value, options.size);
+    } else if (name == "--block") {
+        // Sizes of block that go into 4 m.
+        const long cells = std::strtol(value, nullptr, 10);
+        options.block = cells == 2 || cells == 8 ? static_cast<int>(cells) : 4;
+    } else if (name == "--levels") {
+        options.levels = static_cast<int>(
+            std::clamp(std::strtol(value, nullptr, 10), 1L, long{world::kMostLandLevels}));
+    } else if (name == "--frames") {
+        options.frame_limit = std::strtoull(value, nullptr, 10);
+    } else if (name == "--viewcheck") {
+        options.view_checks = std::strtoull(value, nullptr, 10);
+        options.headless = true;
+    } else {
+        return false;
+    }
+    return true;
+}
+
 Options parse_options(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; ++i) {
@@ -99,23 +137,7 @@ Options parse_options(int argc, char** argv) {
             options.validate = true;
         } else if (name == "--bot") {
             options.bot = true;
-        } else if (name == "--scene" && value != nullptr) {
-            options.scene = value;
-            ++i;
-        } else if (name == "--frames" && value != nullptr) {
-            options.frame_limit = std::strtoull(value, nullptr, 10);
-            ++i;
-        } else if (name == "--screenshot" && value != nullptr) {
-            options.screenshot_path = value;
-            ++i;
-        } else if (name == "--viewcheck" && value != nullptr) {
-            options.view_checks = std::strtoull(value, nullptr, 10);
-            options.headless = true;
-            ++i;
-        } else if (name == "--gpu" && value != nullptr) {
-            options.gpu = value;
-            ++i;
-        } else if (name == "--size" && value != nullptr && parse_size(value, options.size)) {
+        } else if (value != nullptr && parse_valued(name, value, options)) {
             ++i;
         } else {
             std::fprintf(stderr, "ersatsz: unknown option %s\n", argv[i]);
@@ -232,6 +254,9 @@ void show_status(SDL_Window* window, const client::Stage& stage, const TickTimer
 std::unique_ptr<client::Stage> make_stage(const Options& options, render::Renderer& renderer) {
     if (options.scene == "dungeon") {
         return client::make_dungeon_stage(renderer, options.bot || options.headless);
+    }
+    if (options.scene == "land") {
+        return client::make_land_stage(renderer, options.block, options.levels);
     }
     if (options.scene == "tumble") {
         return client::make_tumble_stage(renderer);

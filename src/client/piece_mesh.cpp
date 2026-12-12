@@ -4,9 +4,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <utility>
 
 namespace client {
@@ -92,6 +94,28 @@ void add_face(render::MeshData& mesh, std::vector<render::Vec3> corners, render:
     }
     for (std::uint32_t i = 2; i < corners.size(); ++i) {
         mesh.indices.insert(mesh.indices.end(), {first, first + i - 1, first + i});
+    }
+}
+
+// Gives each of these vertices the one way up that all of them at the same
+// place share between them.
+void smooth(render::MeshData& mesh, const std::vector<std::size_t>& vertices) {
+    const auto place = [&mesh](std::size_t vertex) {
+        const render::Vec3 at = mesh.vertices[vertex].position;
+        const auto steps = static_cast<float>(world::kStepsPerMetre);
+        return std::array<std::int64_t, 3>{
+            std::llround(at.x * steps),
+            std::llround(at.y * steps),
+            std::llround(at.z * steps),
+        };
+    };
+    std::map<std::array<std::int64_t, 3>, render::Vec3> ways_up;
+    for (const std::size_t vertex : vertices) {
+        render::Vec3& sum = ways_up[place(vertex)];
+        sum = sum + mesh.vertices[vertex].normal;
+    }
+    for (const std::size_t vertex : vertices) {
+        mesh.vertices[vertex].normal = render::normalize(ways_up[place(vertex)]);
     }
 }
 
@@ -185,6 +209,71 @@ public:
         add_slope_sides(piece, along_x, along_x ? xs : zs);
     }
 
+    // A block of ground: its top, which is two triangles, and its four
+    // sides. Its bottom is a flat face. The top is shaded as part of one
+    // smooth surface with the blocks around it: see smooth().
+    void add_ground(const world::Piece& piece) {
+        const world::Cell end = piece.low + piece.size;
+        const auto bottom = [&](std::size_t corner) {
+            return point({corner % 2 == 0 ? piece.low.x : end.x, piece.low.y,
+                          corner < 2 ? piece.low.z : end.z});
+        };
+        const auto top = [&](std::size_t corner) {
+            return bottom(corner) + render::Vec3(0.0F,
+                                                 static_cast<float>(piece.tops.at(corner)) /
+                                                     static_cast<float>(world::kStepsPerMetre),
+                                                 0.0F);
+        };
+        // North-west, north-east, south-west, south-east: 0, 1, 2, 3. The
+        // top is divided along the diagonal that makes a ridge, as
+        // world::top_at has it.
+        const bool ridge_nw_se = piece.tops[0] + piece.tops[3] >= piece.tops[1] + piece.tops[2];
+        const std::array<std::array<std::size_t, 3>, 2> triangles =
+            ridge_nw_se ? std::array<std::array<std::size_t, 3>, 2>{{{0, 2, 3}, {0, 3, 1}}}
+                        : std::array<std::array<std::size_t, 3>, 2>{{{0, 2, 1}, {1, 2, 3}}};
+        const bool light = (world::floor_divide(piece.low.x, piece.size.x) +
+                            world::floor_divide(piece.low.z, piece.size.z)) %
+                               2 ==
+                           0;
+        const float base = static_cast<float>(piece.low.y - heights_.low) * world::kCellSize;
+        const render::Color color = top_color(piece.surface, light, height(base));
+        for (const std::array<std::size_t, 3>& triangle : triangles) {
+            const std::size_t before = mesh_.vertices.size();
+            add_face(mesh_, {top(triangle[0]), top(triangle[1]), top(triangle[2])},
+                     {0.0F, 1.0F, 0.0F}, color);
+            for (std::size_t i = before; i < mesh_.vertices.size(); ++i) {
+                smoothed_.push_back(i);
+            }
+        }
+        // West, east, north, south: each from one bottom corner to the next
+        // and back along the top, leaving out a top corner that is down at
+        // the bottom.
+        const std::array<std::array<std::size_t, 2>, 4> sides = {{{0, 2}, {1, 3}, {0, 1}, {2, 3}}};
+        const std::array out = {
+            render::Vec3(-1.0F, 0.0F, 0.0F),
+            render::Vec3(1.0F, 0.0F, 0.0F),
+            render::Vec3(0.0F, 0.0F, -1.0F),
+            render::Vec3(0.0F, 0.0F, 1.0F),
+        };
+        for (std::size_t side = 0; side < sides.size(); ++side) {
+            const std::size_t a = sides.at(side)[0];
+            const std::size_t b = sides.at(side)[1];
+            std::vector<render::Vec3> corners = {bottom(a), bottom(b)};
+            if (piece.tops.at(b) > 0) {
+                corners.push_back(top(b));
+            }
+            if (piece.tops.at(a) > 0) {
+                corners.push_back(top(a));
+            }
+            add_face(mesh_, std::move(corners), out.at(side), side_color(piece.surface));
+        }
+    }
+
+    // Shades the tops of the blocks of ground as one surface.
+    void smooth() {
+        client::smooth(mesh_, smoothed_);
+    }
+
 private:
     // One of the two lines along the bottom of a ramp's sides: the cells
     // along it, at a height.
@@ -276,9 +365,28 @@ private:
     world::Cell origin_;
     Heights heights_;
     const Lines& lines_;
+    // The vertices of the tops of blocks of ground.
+    std::vector<std::size_t> smoothed_;
 };
 
 } // namespace
+
+void add_mesh_face(render::MeshData& mesh, std::vector<render::Vec3> corners, render::Vec3 out,
+                   render::Color color) {
+    add_face(mesh, std::move(corners), out, color);
+}
+
+render::Color ground_color(world::Surface surface, bool light) {
+    return top_color(surface, light, 0.5F);
+}
+
+render::Color wall_color(world::Surface surface) {
+    return side_color(surface);
+}
+
+void smooth_normals(render::MeshData& mesh, const std::vector<std::size_t>& vertices) {
+    smooth(mesh, vertices);
+}
 
 render::MeshData pieces_mesh(const std::vector<world::Piece>& pieces, world::Cell origin) {
     render::MeshData mesh;
@@ -288,10 +396,14 @@ render::MeshData pieces_mesh(const std::vector<world::Piece>& pieces, world::Cel
         if (piece.shape == world::Shape::Ramp) {
             mesher.add_slope(piece);
         }
+        if (piece.shape == world::Shape::Ground) {
+            mesher.add_ground(piece);
+        }
         for (const world::Flat& flat : world::flats_of(piece)) {
             mesher.add_flat(piece.surface, flat);
         }
     }
+    mesher.smooth();
     return mesh;
 }
 

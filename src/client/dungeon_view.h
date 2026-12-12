@@ -42,9 +42,19 @@ using Place = std::optional<std::size_t>;
 
 // A dungeon's meshes, as the renderer named them.
 struct DungeonMeshes {
-    // Every piece. It is measured from this cell.
+    // Every piece that is drawn as itself. It is measured from this cell.
     render::MeshId pieces;
     world::Cell origin;
+
+    // For a level that is part of a land: its blocks of ground, as closed
+    // shapes, measured from the same cell; and the surface of the land, one
+    // mesh for each size of block, each measured from a cell of its own.
+    std::optional<render::MeshId> buried;
+    struct Ground {
+        render::MeshId mesh;
+        world::Cell origin;
+    };
+    std::vector<Ground> ground;
 };
 
 DungeonMeshes add_meshes(render::Renderer& renderer, const world::Dungeon& dungeon);

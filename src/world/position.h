@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bit>
 #include <cmath>
 #include <compare>
 #include <cstdint>
@@ -15,6 +16,11 @@
 // One unit is one metre. x runs east, y runs up and z runs south. The home
 // sector is (0, 0, 0), in the middle of the world, and the world grows from
 // there in every direction. Sea level is y = 0, the floor of the home sector.
+//
+// The world goes round: far enough east is the same place as far enough
+// west, and likewise south and north. Up and down it does not. A position
+// always names a place by the sector nearest home that is that place, and the
+// way from one position to another is always the short way round.
 //
 // The world also has a grid, of cells half a metre on a side. Cell (x, y, z)
 // is the space from its own corner up to the corner of cell
@@ -40,6 +46,20 @@ constexpr std::int32_t kSectorCells = kSectorSize * kCellsPerMetre;
 constexpr unsigned kSectorIdBits = 21; // for each axis
 constexpr std::int32_t kSectorReach = 1'048'576;
 static_assert(std::uint64_t{kSectorReach} * 2 == std::uint64_t{1} << kSectorIdBits);
+
+// How many sectors it is round the world, eastwards or southwards: 33,554 km,
+// a little less than round the Earth. A power of two.
+constexpr std::int32_t kWorldSectors = 131'072;
+static_assert(std::has_single_bit(static_cast<std::uint32_t>(kWorldSectors)));
+
+// A number of sectors east or south, as the same place counted the short way
+// round: at least minus half the way round and less than half the way round.
+constexpr std::int32_t wrapped(std::int32_t sectors) {
+    const auto round = static_cast<std::uint32_t>(kWorldSectors);
+    const std::uint32_t from_west =
+        (static_cast<std::uint32_t>(sectors) + (round / 2)) & (round - 1);
+    return static_cast<std::int32_t>(from_west) - (kWorldSectors / 2);
+}
 
 // The whole part of value / by, rounded down, not towards zero as / rounds.
 constexpr std::int32_t floor_divide(std::int32_t value, std::int32_t by) {
@@ -111,9 +131,16 @@ struct Sector {
     friend constexpr auto operator<=>(const Sector&, const Sector&) = default;
 };
 
+// The sector a cell is in, counted the way the cell is: a cell given as
+// further than half way round the world has a sector that far round too.
 constexpr Sector sector_of(Cell cell) {
     return {floor_divide(cell.x, kSectorCells), floor_divide(cell.y, kSectorCells),
             floor_divide(cell.z, kSectorCells)};
+}
+
+// The same sector, counted the short way round from home.
+constexpr Sector wrapped(Sector sector) {
+    return {wrapped(sector.x), sector.y, wrapped(sector.z)};
 }
 
 // The cell in the sector's lowest corner.
@@ -180,12 +207,14 @@ inline void carry(std::int32_t& sector, float& offset) {
 
 } // namespace detail
 
-// The same point with its offset inside its sector. Exact, except within a
-// hair below a sector's floor, where the point rounds on to the floor.
+// The same point with its offset inside its sector, and its sector counted
+// the short way round from home. Exact, except within a hair below a sector's
+// floor, where the point rounds on to the floor.
 inline Position normalized(Position position) {
     detail::carry(position.sector.x, position.offset.x);
     detail::carry(position.sector.y, position.offset.y);
     detail::carry(position.sector.z, position.offset.z);
+    position.sector = wrapped(position.sector);
     return position;
 }
 
@@ -199,7 +228,8 @@ inline Position position_of(Cell cell, Vec3 within = {}) {
     });
 }
 
-// The cell a normalized position is in.
+// The cell a normalized position is in, counted the short way round from
+// home.
 inline Cell cell_of(const Position& position) {
     const auto cells = [](float metres) {
         return static_cast<std::int32_t>(std::floor(metres * static_cast<float>(kCellsPerMetre)));
@@ -208,15 +238,16 @@ inline Cell cell_of(const Position& position) {
            Cell(cells(position.offset.x), cells(position.offset.y), cells(position.offset.z));
 }
 
-// The way from one position to another. The sectors are subtracted as
-// integers first, so this is as precise as the distance is short: between
-// points in the same or neighbouring sectors, about 0.03 mm.
+// The way from one position to another, the short way round the world. The
+// sectors are subtracted as integers first, so this is as precise as the
+// distance is short: between points in the same or neighbouring sectors,
+// about 0.03 mm.
 inline Vec3 from_to(const Position& from, const Position& to) {
     const auto across = [](std::int32_t sectors) {
         return static_cast<float>(sectors * kSectorSize);
     };
-    return Vec3(across(to.sector.x - from.sector.x), across(to.sector.y - from.sector.y),
-                across(to.sector.z - from.sector.z)) +
+    return Vec3(across(wrapped(to.sector.x - from.sector.x)), across(to.sector.y - from.sector.y),
+                across(wrapped(to.sector.z - from.sector.z))) +
            (to.offset - from.offset);
 }
 

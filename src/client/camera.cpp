@@ -20,7 +20,7 @@ void OrbitCamera::handle(const SDL_Event& event) {
     if (event.type == SDL_EVENT_MOUSE_MOTION && (event.motion.state & SDL_BUTTON_LMASK) != 0) {
         turn(-event.motion.xrel * 0.005F, event.motion.yrel * 0.005F);
     } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-        distance = std::clamp(distance * std::pow(0.9F, event.wheel.y), 3.0F, 120.0F);
+        distance = std::clamp(distance * std::pow(0.9F, event.wheel.y), 3.0F, farthest);
     }
 }
 

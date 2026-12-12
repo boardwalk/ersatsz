@@ -38,8 +38,8 @@ struct Flat {
 // The cell corner at (u, v) on a face.
 [[nodiscard]] Cell corner(const Flat& flat, std::int32_t u, std::int32_t v);
 
-// The flat faces of a piece. A box has six. A ramp has two: its bottom, and
-// its high side.
+// The flat faces of a piece that are whole rectangles. A box has six. A ramp
+// has two: its bottom, and its high side. A block of ground has its bottom.
 [[nodiscard]] std::vector<Flat> flats_of(const Piece& piece);
 
 } // namespace world

@@ -5,6 +5,7 @@
 #include "client/png.h"
 #include "world/awkward.h"
 #include "world/dungeon.h"
+#include "world/land.h"
 #include "world/pieces.h"
 #include "world/position.h"
 #include "world/spaces.h"
@@ -73,6 +74,12 @@ public:
             if (piece.shape == world::Shape::Box) {
                 fill(full_, box, 1);
             } else {
+                // A block of ground fills every cell below its lowest corner.
+                const std::int32_t filled =
+                    piece.shape == world::Shape::Ground
+                        ? *std::ranges::min_element(piece.tops) / world::kStepsPerCell
+                        : 0;
+                fill(full_, {.low = piece.low, .size = {piece.size.x, filled, piece.size.z}}, 1);
                 // Pieces may overlap, so a cell can have several ramps in it.
                 each_cell(box, [&](std::size_t cell) {
                     if (slopes_[cell] < 0) {
@@ -644,6 +651,8 @@ bool check_views(render::Renderer& renderer, std::uint64_t cases) {
     std::vector<world::Awkward> dungeons = world::awkward_dungeons(world::kFirstDungeonBase);
     dungeons.insert(dungeons.begin(),
                     {.name = "first", .dungeon = world::first_dungeon(world::kFirstDungeonBase)});
+    // Ground with a height at each corner, a cave under it and an arch on it.
+    dungeons.push_back({.name = "land", .dungeon = world::trial_land({6000, 0, 2000}, 96, 4, 1)});
     std::error_code failed;
     std::filesystem::create_directories("screenshots", failed);
     bool all_right = true;
