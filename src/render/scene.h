@@ -20,9 +20,12 @@ struct Color {
     constexpr Color(float r_, float g_, float b_) : r(r_), g(g_), b(b_) {}
 };
 
+// A mesh's own colours, one for each corner, are multiplied by the colour of
+// the instance that draws it. White leaves the instance's colour as it is.
 struct Vertex {
     Vec3 position;
     Vec3 normal;
+    Color color;
 };
 
 // Triangles, three indices each, counter-clockwise seen from outside.

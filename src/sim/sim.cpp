@@ -1,10 +1,41 @@
+// See sim.h.
+
 #include "sim/sim.h"
 
+#include "physics/layers.h"
+
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
+
+#include <algorithm>
 #include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace sim {
 
 namespace {
+
+// Memory the physics engine may use for scratch work within one step.
+constexpr std::size_t kTempAllocatorBytes = std::size_t{4} << 20U;
 
 constexpr std::uint64_t kFnvOffset = 0xcbf29ce484222325ULL;
 constexpr std::uint64_t kFnvPrime = 0x100000001b3ULL;
@@ -17,21 +48,415 @@ std::uint64_t hash_bytes(std::uint64_t hash, std::uint64_t value, unsigned byte_
     return hash;
 }
 
-} // namespace
-
-void step(World& world, const Input& input) {
-    // A multiply followed by an add is the pattern a compiler may fuse into one
-    // instruction, which rounds differently. The build forbids that, and this
-    // line is here so the checksum would show it if it ever happened.
-    world.phase = (world.phase * 1.0001F) + 0.37F + static_cast<float>(input.buttons);
-    world.tick += 1;
+std::uint64_t hash_vec3(std::uint64_t hash, world::Vec3 value) {
+    hash = hash_bytes(hash, std::bit_cast<std::uint32_t>(value.x), 4);
+    hash = hash_bytes(hash, std::bit_cast<std::uint32_t>(value.y), 4);
+    return hash_bytes(hash, std::bit_cast<std::uint32_t>(value.z), 4);
 }
 
-std::uint64_t checksum(const World& world) {
-    std::uint64_t hash = kFnvOffset;
-    hash = hash_bytes(hash, world.tick, 8);
-    hash = hash_bytes(hash, std::bit_cast<std::uint32_t>(world.phase), 4);
-    return hash;
+JPH::Vec3 to_jolt(world::Vec3 value) {
+    return {value.x, value.y, value.z};
+}
+
+world::Vec3 from_jolt(JPH::Vec3 value) {
+    return {value.GetX(), value.GetY(), value.GetZ()};
+}
+
+// Speed along the ground, east and south.
+struct Speed {
+    float x = 0.0F;
+    float z = 0.0F;
+};
+
+// `from`, changed by at most `most` towards `to`.
+Speed approach(Speed from, Speed to, float most) {
+    const float x = to.x - from.x;
+    const float z = to.z - from.z;
+    const float distance = std::sqrt((x * x) + (z * z));
+    if (distance <= most) {
+        return to;
+    }
+    return {.x = from.x + (x * (most / distance)), .z = from.z + (z * (most / distance))};
+}
+
+} // namespace
+
+class Partition::State {
+public:
+    State(const std::vector<world::Piece>& pieces, world::Sector origin,
+          const world::Position& spawn)
+        : origin_(world::position_of(world::first_cell(origin))) {
+        const JPH::uint max_bodies = 4096;
+        const JPH::uint max_body_pairs = 4096;
+        const JPH::uint max_contacts = 4096;
+        physics_.Init(max_bodies, 0, max_body_pairs, max_contacts, broad_phase_layers_,
+                      layer_vs_broad_phase_, layer_vs_layer_);
+        add_ground(pieces);
+
+        const JPH::Ref<JPH::CharacterVirtualSettings> settings = new JPH::CharacterVirtualSettings;
+        // A capsule standing on its end, with the feet at its own origin.
+        settings->mShape = JPH::RotatedTranslatedShapeSettings(
+                               JPH::Vec3(0.0F, kCharacterHalfHeight + kCharacterRadius, 0.0F),
+                               JPH::Quat::sIdentity(),
+                               new JPH::CapsuleShape(kCharacterHalfHeight, kCharacterRadius))
+                               .Create()
+                               .Get();
+        // Only what touches the rounded bottom of the capsule holds it up.
+        settings->mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -kCharacterRadius);
+        // Do not catch on the lines where two pieces of the ground meet.
+        settings->mEnhancedInternalEdgeRemoval = true;
+        const world::Vec3 feet = world::from_to(origin_, spawn);
+        character_ =
+            new JPH::CharacterVirtual(settings, to_jolt(feet), JPH::Quat::sIdentity(), &physics_);
+        controller_.safe = feet;
+    }
+
+    void step(const Input& input) {
+        move_character(input);
+        physics_.Update(kTickSeconds, 1, &temp_, &jobs_);
+        tick_ += 1;
+    }
+
+    [[nodiscard]] std::uint64_t tick() const {
+        return tick_;
+    }
+
+    [[nodiscard]] std::uint32_t falls() const {
+        return controller_.falls;
+    }
+
+    [[nodiscard]] CharacterView character() const {
+        return {
+            .feet = world::moved(origin_, from_jolt(character_->GetPosition())),
+            .velocity = from_jolt(character_->GetLinearVelocity()),
+            .facing = controller_.facing,
+            .on_ground = on_ground(),
+        };
+    }
+
+    [[nodiscard]] std::optional<float> ground_below(const world::Position& from,
+                                                    float reach) const {
+        return ground_below(world::from_to(origin_, from), reach);
+    }
+
+    [[nodiscard]] Snapshot save() const {
+        Snapshot snapshot;
+        snapshot.tick = tick_;
+        snapshot.controller = controller_;
+        JPH::StateRecorderImpl recorder;
+        physics_.SaveState(recorder);
+        character_->SaveState(recorder);
+        snapshot.physics = recorder.GetData();
+        return snapshot;
+    }
+
+    [[nodiscard]] bool restore(const Snapshot& snapshot) {
+        JPH::StateRecorderImpl recorder;
+        recorder.WriteBytes(snapshot.physics.data(), snapshot.physics.size());
+        if (!physics_.RestoreState(recorder)) {
+            return false;
+        }
+        character_->RestoreState(recorder);
+        tick_ = snapshot.tick;
+        controller_ = snapshot.controller;
+        return true;
+    }
+
+    [[nodiscard]] std::uint64_t hash() const {
+        const Snapshot snapshot = save();
+        const Controller& controller = snapshot.controller;
+        std::uint64_t hash = kFnvOffset;
+        hash = hash_bytes(hash, snapshot.tick, 8);
+        hash = hash_bytes(hash, controller.buttons, 1);
+        hash = hash_bytes(hash, controller.late_jump, 1);
+        hash = hash_bytes(hash, controller.early_jump, 1);
+        hash = hash_bytes(hash, controller.jumping ? 1 : 0, 1);
+        hash = hash_bytes(hash, controller.grounded, 2);
+        hash = hash_bytes(hash, controller.falls, 4);
+        hash = hash_vec3(hash, controller.facing);
+        hash = hash_vec3(hash, controller.safe);
+        for (const char c : snapshot.physics) {
+            hash = hash_bytes(hash, static_cast<unsigned char>(c), 1);
+        }
+        return hash;
+    }
+
+private:
+    // A cell's lowest corner, measured from the origin. Exact.
+    [[nodiscard]] world::Vec3 corner(world::Cell cell) const {
+        return world::from_to(origin_, world::position_of(cell));
+    }
+
+    // The same, for a point measured from the origin.
+    [[nodiscard]] std::optional<float> ground_below(world::Vec3 from, float reach) const {
+        const JPH::RRayCast ray(to_jolt(from), JPH::Vec3(0.0F, -reach, 0.0F));
+        JPH::RayCastResult hit;
+        if (!physics_.GetNarrowPhaseQuery().CastRay(ray, hit)) {
+            return std::nullopt;
+        }
+        return hit.mFraction * reach;
+    }
+
+    // What a piece collides as, with the piece's lowest corner at the shape's
+    // own origin.
+    static void add_shape(JPH::StaticCompoundShapeSettings& shapes, const world::Piece& piece,
+                          world::Vec3 at) {
+        if (piece.shape == world::Shape::Box) {
+            const JPH::Vec3 half = to_jolt(world::to_metres(piece.size) * 0.5F);
+            shapes.AddShape(to_jolt(at) + half, JPH::Quat::sIdentity(), new JPH::BoxShape(half));
+            return;
+        }
+        JPH::Array<JPH::Vec3> points;
+        for (const world::Vec3 point : world::corners(piece)) {
+            points.push_back(to_jolt(point));
+        }
+        const JPH::ShapeSettings::ShapeResult hull = JPH::ConvexHullShapeSettings(points).Create();
+        if (hull.HasError()) {
+            throw std::runtime_error("a piece has no solid shape: " +
+                                     std::string(std::string_view(hull.GetError())));
+        }
+        shapes.AddShape(to_jolt(at), JPH::Quat::sIdentity(), hull.Get());
+    }
+
+    // One still body for each chunk, made of the shapes of the chunk's pieces.
+    // The same pieces always give the same bodies with the same IDs.
+    void add_ground(const std::vector<world::Piece>& pieces) {
+        JPH::BodyInterface& bodies = physics_.GetBodyInterface();
+        std::int32_t lowest = std::numeric_limits<std::int32_t>::max();
+        std::uint32_t id = 0;
+        for (const auto& [chunk, chunk_pieces] : world::by_chunk(pieces)) {
+            JPH::StaticCompoundShapeSettings shapes;
+            shapes.SetEmbedded();
+            for (const world::Piece& piece : chunk_pieces) {
+                add_shape(shapes, piece, world::to_metres(piece.low - chunk));
+                lowest = std::min(lowest, piece.low.y);
+            }
+            const JPH::BodyCreationSettings settings(
+                shapes.Create().Get(), to_jolt(corner(chunk)), JPH::Quat::sIdentity(),
+                JPH::EMotionType::Static, physics::kLayerStill);
+            const JPH::Body* body = bodies.CreateBodyWithID(physics::body_id(id), settings);
+            JPH_ASSERT(body != nullptr);
+            bodies.AddBody(body->GetID(), JPH::EActivation::DontActivate);
+            id += 1;
+        }
+        physics_.OptimizeBroadPhase();
+        if (id != 0) {
+            fall_ends_ = corner({0, lowest, 0}).y - kFallDepth;
+        }
+    }
+
+    // Standing on something. The physics engine does not count ground that the
+    // character is moving away from, so this is false from the tick of a jump.
+    [[nodiscard]] bool on_ground() const {
+        return character_->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+    }
+
+    // The speed along the ground to have this tick: nearer to the speed asked
+    // for, quickly on the ground and less quickly in the air.
+    Speed run(const Input& input, bool grounded) {
+        float ask_x = static_cast<float>(input.move_x) / 127.0F;
+        float ask_z = static_cast<float>(input.move_z) / 127.0F;
+        const float ask = std::sqrt((ask_x * ask_x) + (ask_z * ask_z));
+        const bool asking = ask > 0.05F;
+        if (asking) {
+            controller_.facing = {ask_x / ask, 0.0F, ask_z / ask};
+        }
+        if (ask > 1.0F) {
+            ask_x /= ask;
+            ask_z /= ask;
+        }
+        float change = grounded ? kGroundBrake : kAirBrake;
+        if (asking) {
+            change = grounded ? kGroundPickUp : kAirPickUp;
+        }
+        const JPH::Vec3 velocity = character_->GetLinearVelocity();
+        return approach({.x = velocity.GetX(), .z = velocity.GetZ()},
+                        {.x = ask_x * kRunSpeed, .z = ask_z * kRunSpeed}, change * kTickSeconds);
+    }
+
+    // Whether a jump starts this tick. A press counts for a few ticks before
+    // landing, and the ground for a few ticks after leaving it.
+    bool jump_starts(const Input& input, bool grounded) {
+        Controller& c = controller_;
+        if (grounded) {
+            c.grounded = static_cast<std::uint16_t>(std::min(c.grounded + 1, 60000));
+            c.late_jump = kLateJumpTicks;
+        } else {
+            c.grounded = 0;
+            c.late_jump = static_cast<std::uint8_t>(std::max(c.late_jump - 1, 0));
+        }
+        const bool pressed = (input.buttons & kJump) != 0 && (c.buttons & kJump) == 0;
+        if (pressed) {
+            c.early_jump = kEarlyJumpTicks;
+        } else {
+            c.early_jump = static_cast<std::uint8_t>(std::max(c.early_jump - 1, 0));
+        }
+        c.buttons = input.buttons;
+        if (c.early_jump == 0 || c.late_jump == 0) {
+            return false;
+        }
+        c.early_jump = 0;
+        c.late_jump = 0;
+        c.grounded = 0;
+        c.jumping = true;
+        return true;
+    }
+
+    // The speed to walk at: along the slope of the ground, so that a ramp is
+    // run at the same speed as the flat. Ground that can be stood on is never
+    // near upright, so its normal always points well up.
+    [[nodiscard]] JPH::Vec3 along_ground(Speed along) const {
+        const JPH::Vec3 normal = character_->GetGroundNormal();
+        const float slope =
+            -((normal.GetX() * along.x) + (normal.GetZ() * along.z)) / normal.GetY();
+        return {along.x, slope, along.z};
+    }
+
+    // The speed to go up or down at when not walking. Only a jump goes up:
+    // running off the top of a ramp does not launch the character.
+    float rise_in_air(bool jump, bool stepped_off) {
+        Controller& c = controller_;
+        float rise = character_->GetLinearVelocity().GetY();
+        if (jump) {
+            rise = kJumpSpeed;
+        } else if (c.jumping && (c.buttons & kJump) == 0) {
+            rise = std::min(rise, kShortHopSpeed);
+            c.jumping = false;
+        } else if (stepped_off) {
+            rise = std::min(rise, 0.0F);
+        }
+        if (rise <= 0.0F) {
+            c.jumping = false;
+        }
+        const float gravity = rise > 0.0F ? kRiseGravity : kFallGravity;
+        return std::max(rise - (gravity * kTickSeconds), -kFallSpeedLimit);
+    }
+
+    // After a fall out of the world, goes back to where it was last safe to
+    // stand. Otherwise remembers this spot if it is one: stood on for a
+    // while, with ground under the middle of the feet.
+    void recover_or_remember(world::Vec3 feet) {
+        Controller& c = controller_;
+        if (feet.y < fall_ends_) {
+            character_->SetPosition(to_jolt(c.safe));
+            character_->SetLinearVelocity(JPH::Vec3::sZero());
+            c.falls += 1;
+            c.grounded = 0;
+            c.late_jump = 0;
+            c.early_jump = 0;
+            c.jumping = false;
+        } else if (c.grounded >= kSafeTicks &&
+                   ground_below(feet + world::Vec3(0.0F, 0.25F, 0.0F), 0.75F)) {
+            c.safe = feet;
+        }
+    }
+
+    void move_character(const Input& input) {
+        const bool grounded = on_ground();
+        // Off the ground since the last tick, and not by jumping.
+        const bool stepped_off = !grounded && controller_.grounded > 0;
+        const Speed along = run(input, grounded);
+        const bool jump = jump_starts(input, grounded);
+        const bool walking = grounded && !jump;
+
+        // The speed to keep, and the speed to move at this tick. Walking, the
+        // character is also pressed straight into the ground, which holds it
+        // there without sliding it down a slope.
+        JPH::Vec3 keep;
+        JPH::Vec3 move;
+        if (walking) {
+            keep = along_ground(along);
+            move = keep - (character_->GetGroundNormal() * (kFallGravity * kTickSeconds));
+            controller_.jumping = false;
+        } else {
+            keep = JPH::Vec3(along.x, rise_in_air(jump, stepped_off), along.z);
+            move = keep;
+        }
+
+        const float before = character_->GetPosition().GetY();
+        const JPH::DefaultBroadPhaseLayerFilter broad_phase =
+            physics_.GetDefaultBroadPhaseLayerFilter(physics::kLayerMoving);
+        const JPH::DefaultObjectLayerFilter layers =
+            physics_.GetDefaultLayerFilter(physics::kLayerMoving);
+        const float gravity = keep.GetY() > 0.0F ? kRiseGravity : kFallGravity;
+        character_->SetLinearVelocity(move);
+        JPH::CharacterVirtual::ExtendedUpdateSettings settings;
+        settings.mStickToFloorStepDown = JPH::Vec3::sZero(); // done below instead
+        settings.mWalkStairsStepUp = JPH::Vec3(0.0F, kStepUp, 0.0F);
+        character_->ExtendedUpdate(kTickSeconds, JPH::Vec3(0.0F, -gravity, 0.0F), settings,
+                                   broad_phase, layers, {}, {}, temp_);
+        // Running on to a ramp that leads down, the ground falls away under
+        // the character. Put it back on ground that is only a little lower,
+        // so that it runs down the ramp instead of dropping on to it. The
+        // physics engine's own version of this gives up if the character was
+        // nudged up at all on the way, which a join between two pieces can do.
+        if (walking && !on_ground()) {
+            character_->StickToFloor(JPH::Vec3(0.0F, -kStickDown, 0.0F), broad_phase, layers, {},
+                                     {}, temp_);
+        }
+        // The physics engine moves the character but leaves the speed as it
+        // was set. If something overhead stopped a jump, stop rising.
+        const world::Vec3 feet = from_jolt(character_->GetPosition());
+        if (!walking && keep.GetY() > 1.0F &&
+            feet.y - before < 0.25F * keep.GetY() * kTickSeconds) {
+            keep.SetY(0.0F);
+            controller_.jumping = false;
+        }
+        character_->SetLinearVelocity(keep);
+        recover_or_remember(feet);
+    }
+
+    world::Position origin_;
+
+    physics::BroadPhaseLayers broad_phase_layers_;
+    physics::LayerVsBroadPhase layer_vs_broad_phase_;
+    physics::LayerVsLayer layer_vs_layer_;
+    JPH::PhysicsSystem physics_;
+    JPH::TempAllocatorImpl temp_{kTempAllocatorBytes};
+    JPH::JobSystemSingleThreaded jobs_{JPH::cMaxPhysicsJobs};
+    JPH::Ref<JPH::CharacterVirtual> character_;
+
+    std::uint64_t tick_ = 0;
+    Controller controller_;
+    // The height, measured from the origin, below which a fall ends.
+    float fall_ends_ = -1.0e9F;
+};
+
+Partition::Partition(const std::vector<world::Piece>& pieces, world::Sector origin,
+                     const world::Position& spawn)
+    : state_(std::make_unique<State>(pieces, origin, spawn)) {}
+Partition::~Partition() = default;
+
+void Partition::step(const Input& input) {
+    state_->step(input);
+}
+
+std::uint64_t Partition::tick() const {
+    return state_->tick();
+}
+
+CharacterView Partition::character() const {
+    return state_->character();
+}
+
+std::uint32_t Partition::falls() const {
+    return state_->falls();
+}
+
+std::optional<float> Partition::ground_below(const world::Position& from, float reach) const {
+    return state_->ground_below(from, reach);
+}
+
+Snapshot Partition::save() const {
+    return state_->save();
+}
+
+bool Partition::restore(const Snapshot& snapshot) {
+    return state_->restore(snapshot);
+}
+
+std::uint64_t Partition::hash() const {
+    return state_->hash();
 }
 
 } // namespace sim

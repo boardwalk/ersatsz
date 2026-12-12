@@ -10,9 +10,11 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -misc-include-cleaner,
   -modernize-use-trailing-return-type,
+  -portability-avoid-pragma-once,
   -readability-identifier-length,
   -readability-magic-numbers
 WarningsAsErrors: '*'
-HeaderFilterRegex: '.*/src/.*'
+HeaderFilterRegex: '(^|/)src/[a-z_]+/[a-z_]+\.h$'
 CheckOptions:
+  misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
   misc-const-correctness.WarnPointersAsPointers: false

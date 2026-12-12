@@ -1,0 +1,42 @@
+#pragma once
+
+#include "render/renderer.h"
+#include "render/scene.h"
+
+#include <SDL3/SDL.h>
+
+#include <memory>
+#include <string>
+
+namespace client {
+
+// Something the client can run and show: a world, how it is drawn, and how
+// the player's devices reach it. The client's main loop only knows this.
+class Stage {
+public:
+    Stage() = default;
+    virtual ~Stage() = default;
+    Stage(const Stage&) = delete;
+    Stage& operator=(const Stage&) = delete;
+
+    // An event from the window or one of the player's devices.
+    virtual void handle(const SDL_Event& event) = 0;
+
+    // Advances the world by one tick.
+    virtual void tick() = 0;
+
+    // What to draw now.
+    [[nodiscard]] virtual render::Scene scene() const = 0;
+
+    // A few words for the window's title.
+    [[nodiscard]] virtual std::string status() const = 0;
+};
+
+// The first dungeon, with a character to run and jump around it. With `bot`,
+// a bot plays instead of the player's devices.
+std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot);
+
+// The physics test scene from src/tumble.
+std::unique_ptr<Stage> make_tumble_stage(render::Renderer& renderer);
+
+} // namespace client

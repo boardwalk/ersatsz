@@ -2,13 +2,13 @@
 
 #include "tumble/world.h"
 
+#include "physics/layers.h"
+
 // Jolt.h has to come before every other Jolt header.
 // clang-format off
 #include <Jolt/Jolt.h>
 // clang-format on
 
-#include <Jolt/Core/Factory.h>
-#include <Jolt/Core/IssueReporting.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -20,13 +20,10 @@
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
-#include <Jolt/RegisterTypes.h>
 
 #include <array>
-#include <cstdarg>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <map>
 #include <memory>
 #include <string>
@@ -35,6 +32,10 @@
 namespace tumble {
 
 namespace {
+
+using physics::body_id;
+using physics::kLayerMoving;
+using physics::kLayerStill;
 
 constexpr int kRoomHalfSize = 12;
 constexpr int kLooseBodies = 150;
@@ -52,64 +53,6 @@ std::uint64_t hash_bytes(std::uint64_t hash, std::uint64_t value, unsigned byte_
     }
     return hash;
 }
-
-// Jolt sorts bodies into layers to skip pairs that can never collide. Two are
-// enough here: things that never move, and things that do.
-constexpr JPH::ObjectLayer kLayerStill = 0;
-constexpr JPH::ObjectLayer kLayerMoving = 1;
-constexpr JPH::BroadPhaseLayer kBroadPhaseStill(0);
-constexpr JPH::BroadPhaseLayer kBroadPhaseMoving(1);
-
-class BroadPhaseLayers final : public JPH::BroadPhaseLayerInterface {
-public:
-    [[nodiscard]] JPH::uint GetNumBroadPhaseLayers() const override {
-        return 2;
-    }
-    [[nodiscard]] JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override {
-        return layer == kLayerMoving ? kBroadPhaseMoving : kBroadPhaseStill;
-    }
-#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
-    [[nodiscard]] const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override {
-        return layer == kBroadPhaseMoving ? "moving" : "still";
-    }
-#endif
-};
-
-class LayerVsBroadPhase final : public JPH::ObjectVsBroadPhaseLayerFilter {
-public:
-    [[nodiscard]] bool ShouldCollide(JPH::ObjectLayer a, JPH::BroadPhaseLayer b) const override {
-        return a == kLayerMoving || b == kBroadPhaseMoving;
-    }
-};
-
-class LayerVsLayer final : public JPH::ObjectLayerPairFilter {
-public:
-    [[nodiscard]] bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override {
-        return a == kLayerMoving || b == kLayerMoving;
-    }
-};
-
-JPH::BodyID body_id(std::uint32_t id) {
-    return JPH::BodyID(id, 1);
-}
-
-// Jolt reports problems through a function of this shape.
-// NOLINTNEXTLINE(modernize-avoid-variadic-functions)
-void trace(const char* format, ...) {
-    std::va_list arguments;
-    va_start(arguments, format);
-    std::vfprintf(stderr, format, arguments);
-    va_end(arguments);
-    std::fputc('\n', stderr);
-}
-
-#ifdef JPH_ENABLE_ASSERTS
-bool assert_failed(const char* expression, const char* message, const char* file, JPH::uint line) {
-    std::fprintf(stderr, "%s:%u: Jolt assertion failed: %s %s\n", file, line, expression,
-                 message != nullptr ? message : "");
-    return true; // stop here
-}
-#endif
 
 } // namespace
 
@@ -380,9 +323,9 @@ private:
                                    physics_.GetDefaultLayerFilter(kLayerMoving), {}, {}, temp_);
     }
 
-    BroadPhaseLayers broad_phase_layers_;
-    LayerVsBroadPhase layer_vs_broad_phase_;
-    LayerVsLayer layer_vs_layer_;
+    physics::BroadPhaseLayers broad_phase_layers_;
+    physics::LayerVsBroadPhase layer_vs_broad_phase_;
+    physics::LayerVsLayer layer_vs_layer_;
     JPH::PhysicsSystem physics_;
     JPH::TempAllocatorImpl temp_{kTempAllocatorBytes};
     std::unique_ptr<JPH::JobSystem> jobs_;
@@ -392,22 +335,6 @@ private:
     std::uint32_t next_id_ = 0;
     std::uint64_t random_ = 88172645463325252ULL;
 };
-
-Runtime::Runtime() {
-    JPH::RegisterDefaultAllocator();
-    JPH::Trace = trace;
-#ifdef JPH_ENABLE_ASSERTS
-    JPH::AssertFailed = assert_failed;
-#endif
-    JPH::Factory::sInstance = new JPH::Factory;
-    JPH::RegisterTypes();
-}
-
-Runtime::~Runtime() {
-    JPH::UnregisterTypes();
-    delete JPH::Factory::sInstance;
-    JPH::Factory::sInstance = nullptr;
-}
 
 World::World(int threads) : scene_(std::make_unique<Scene>(threads)) {}
 World::~World() = default;

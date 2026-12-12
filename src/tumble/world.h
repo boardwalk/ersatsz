@@ -1,5 +1,7 @@
 #pragma once
 
+#include "physics/runtime.h"
+
 #include <array>
 #include <cstdint>
 #include <map>
@@ -54,13 +56,7 @@ struct BodyView {
 };
 
 // Sets Jolt up for the process. Keep one alive around every World.
-class Runtime {
-public:
-    Runtime();
-    ~Runtime();
-    Runtime(const Runtime&) = delete;
-    Runtime& operator=(const Runtime&) = delete;
-};
+using physics::Runtime;
 
 class World {
 public:

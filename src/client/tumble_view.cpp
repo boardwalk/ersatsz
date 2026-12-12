@@ -33,12 +33,6 @@ render::Color color_of(const tumble::BodyView& body) {
 
 } // namespace
 
-render::Camera OrbitCamera::camera() const {
-    const render::Vec3 offset(std::cos(pitch) * std::sin(yaw), std::sin(pitch),
-                              std::cos(pitch) * std::cos(yaw));
-    return {.position = target + (offset * distance), .target = target};
-}
-
 render::Scene tumble_scene(const tumble::World& world, const TumbleMeshes& meshes,
                            const OrbitCamera& camera) {
     render::Scene scene;

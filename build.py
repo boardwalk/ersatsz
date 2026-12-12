@@ -4,8 +4,9 @@
     uv run build.py --config release     debug, release, asan or tsan
     uv run build.py run client           build, then run a program
     uv run build.py run headless -- 600  arguments after "--" go to the program
-    uv run build.py check                build, then verify the recorded checksums and
-                                         compare a rendered frame with its reference
+    uv run build.py check                build, then run the self-checks, verify the
+                                         recorded checksums and compare rendered frames
+                                         with their references
     uv run build.py package              build release and archive it into build/dist/
     uv run build.py lint                 clang-tidy over src/
     uv run build.py format               clang-format src/ in place (--check only reports)
@@ -208,12 +209,13 @@ LIBRARIES = [
     ),
 ]
 
-# The simulation's checksum after CHECK_TICKS ticks, as `build.py check` expects
-# it. Every machine and every configuration has to print this value: it was
-# recorded on an ARM Mac, and CI checks it on x86 Linux. When the simulation is
-# changed on purpose, run the check and copy the new value here.
-CHECK_TICKS = 100_000
-CHECK_CHECKSUM = "3989e5e298947377"
+# What src/headless prints after CHECK_TICKS ticks, as `build.py check` expects
+# it: a checksum of every tick of a bot walking the first dungeon. Every
+# machine and every configuration has to print this value. It was recorded on
+# x86-64 Linux. When the simulation, the dungeon or the bot is changed on
+# purpose, run the check and copy the new value here.
+CHECK_TICKS = 3600
+CHECK_CHECKSUM = "d6e9e174e28f8f57"
 
 # What src/scriptcheck prints: a checksum of the results of number arithmetic
 # done by a Luau script. The same rule applies: one value for every machine and
@@ -224,13 +226,17 @@ SCRIPT_CHECKSUM = "c3095fc16ff337c7"
 # same rule again, and also recorded on x86-64 Linux.
 PHYSICS_CHECKSUM = "c086281db64cff95"
 
-# The frame `build.py check` draws and the picture it has to match. After an
-# intended change, replace the picture with the frame the check left in the
+# The frames `build.py check` draws and the pictures they have to match: for
+# each, the client's arguments and the picture's name under tests/render. After
+# an intended change, replace a picture with the frame the check left in the
 # build directory:
-#   uv run tools/compare_images.py --update build/.../render-check.png tests/render/tumble.png
-RENDER_CHECK_FRAMES = 240
+#   uv run tools/compare_images.py --update build/.../render-check-NAME.png tests/render/NAME.png
 RENDER_CHECK_SIZE = "640x360"
-RENDER_CHECK_REFERENCE = ROOT / "tests" / "render" / "tumble.png"
+RENDER_CHECKS = {
+    "dungeon": ["--scene", "dungeon", "--frames", "330"],
+    "tumble": ["--scene", "tumble", "--frames", "240"],
+}
+RENDER_CHECK_REFERENCES = ROOT / "tests" / "render"
 
 # --- What gets built ----------------------------------------------------------
 
@@ -254,13 +260,27 @@ class Module:
 
 
 MODULES = [
-    Module("sim"),
-    Module("headless", program="ersatsz-headless", uses=("sim",)),
+    Module("world"),
+    Module("physics", libraries=("Jolt",)),
+    Module("sim", libraries=("Jolt",)),
+    Module("bot"),
+    Module("headless", program="ersatsz-headless", uses=("world", "physics", "sim", "bot")),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
     Module("tumble", libraries=("Jolt",)),
-    Module("client", program="ersatsz", uses=("render", "tumble"), sdl=True),
+    Module(
+        "client",
+        program="ersatsz",
+        uses=("render", "world", "physics", "sim", "bot", "tumble"),
+        sdl=True,
+    ),
+    Module("worldcheck", program="ersatsz-worldcheck", uses=("world",), shipped=False),
     Module("scriptcheck", program="ersatsz-scriptcheck", libraries=("Luau",), shipped=False),
-    Module("physicscheck", program="ersatsz-physicscheck", uses=("tumble",), shipped=False),
+    Module(
+        "physicscheck",
+        program="ersatsz-physicscheck",
+        uses=("tumble", "physics"),
+        shipped=False,
+    ),
 ]
 
 # --- Flags --------------------------------------------------------------------
@@ -773,6 +793,12 @@ def command_run(args: argparse.Namespace) -> None:
 
 def command_check(args: argparse.Namespace) -> None:
     plan = command_build(args)
+    # Programs that check themselves and only have to succeed.
+    for name in ("worldcheck",):
+        result = subprocess.run([plan.programs[name]], capture_output=True, text=True)
+        print(result.stdout + result.stderr, end="")
+        if result.returncode != 0:
+            fail(f"{plan.programs[name].name} failed (exit code {result.returncode})")
     checks = [
         ("simulation", "CHECK_CHECKSUM", CHECK_CHECKSUM, [plan.programs["headless"], str(CHECK_TICKS)]),
         ("script", "SCRIPT_CHECKSUM", SCRIPT_CHECKSUM, [plan.programs["scriptcheck"]]),
@@ -798,8 +824,8 @@ def command_check(args: argparse.Namespace) -> None:
 
 
 def check_rendering(plan: Plan, config: str) -> None:
-    """Draw a frame of the physics scene off screen and compare it with the
-    reference picture, with Vulkan's validation layers watching.
+    """Draw a frame of each scene off screen and compare it with its reference
+    picture, with Vulkan's validation layers watching.
 
     This needs a Vulkan 1.3 device, which may be a software one such as Mesa's
     lavapipe, and the validation layers. A machine without them can set
@@ -807,13 +833,6 @@ def check_rendering(plan: Plan, config: str) -> None:
     if os.environ.get("ERSATSZ_SKIP_RENDER_CHECK"):
         print("rendering not checked: ERSATSZ_SKIP_RENDER_CHECK is set")
         return
-    frame = plan.out_dir / "render-check.png"
-    frame.unlink(missing_ok=True)
-    command = [
-        plan.programs["client"], "--headless", "--validate",
-        "--frames", str(RENDER_CHECK_FRAMES), "--size", RENDER_CHECK_SIZE,
-        "--screenshot", str(frame),
-    ]  # fmt: skip
     # Graphics drivers and the Vulkan loader keep memory they allocate once
     # until the process ends, and unload themselves before the sanitizer looks,
     # so it reports leaks it cannot attribute. Leak checking is off for this
@@ -822,14 +841,22 @@ def check_rendering(plan: Plan, config: str) -> None:
     environment["ASAN_OPTIONS"] = ":".join(
         filter(None, [environment.get("ASAN_OPTIONS"), "detect_leaks=0"])
     )
-    result = subprocess.run(command, capture_output=True, text=True, env=environment)
-    print(result.stdout + result.stderr, end="")
-    if result.returncode != 0:
-        fail(
-            f"the client failed to draw (exit code {result.returncode}). If this machine has no "
-            f"Vulkan device or validation layers, set ERSATSZ_SKIP_RENDER_CHECK=1."
-        )
-    run([sys.executable, "tools/compare_images.py", str(frame), str(RENDER_CHECK_REFERENCE)])
+    for name, arguments in RENDER_CHECKS.items():
+        frame = plan.out_dir / f"render-check-{name}.png"
+        frame.unlink(missing_ok=True)
+        command = [
+            plan.programs["client"], "--headless", "--validate", *arguments,
+            "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
+        ]  # fmt: skip
+        result = subprocess.run(command, capture_output=True, text=True, env=environment)
+        print(result.stdout + result.stderr, end="")
+        if result.returncode != 0:
+            fail(
+                f"the client failed to draw (exit code {result.returncode}). If this machine has "
+                f"no Vulkan device or validation layers, set ERSATSZ_SKIP_RENDER_CHECK=1."
+            )
+        reference = RENDER_CHECK_REFERENCES / f"{name}.png"
+        run([sys.executable, "tools/compare_images.py", str(frame), str(reference)])
     print(f"rendering matches ({config})")
 
 

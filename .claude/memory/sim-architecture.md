@@ -1,11 +1,11 @@
 ---
 name: sim-architecture
-description: "The simulation architecture agreed in outline on 2026-12-11: partitions as deterministic state machines that interact only by next-tick messages, with inputs as the journal. Nothing of it is built yet."
+description: "The simulation architecture agreed in outline on 2026-12-11: partitions as deterministic state machines that interact only by next-tick messages, with inputs as the journal. One partition with a character controller is built; messages and borders are not."
 metadata:
   type: project
 ---
 
-The user and I worked this out in discussion on 2026-12-11. I proposed most of it; the user replied "pretty much everything you describe is what I'm thinking" and, after the follow-up on border latency, "this sounds good". No point was confirmed one by one, and none of it is implemented: `src/sim` is a placeholder. Treat it as the agreed starting design, and re-confirm a point with the user before building heavily on it.
+The user and I worked this out in discussion on 2026-12-11. I proposed most of it; the user replied "pretty much everything you describe is what I'm thinking" and, after the follow-up on border latency, "this sounds good". No point was confirmed one by one, and only the first piece below is implemented. Treat it as the agreed starting design, and re-confirm a point with the user before building heavily on it.
 
 **The design**
 - The world is split into partitions. Each is a deterministic state machine: its state, plus this tick's inputs and inbox, produces the next state and an outbox.
@@ -27,6 +27,8 @@ The user and I worked this out in discussion on 2026-12-11. I proposed most of i
 
 **Scale and stance, stated by the user on 2026-12-11:** roughly "a few dozen players in the area". After I listed reasons the design might not work (rollbacks from border messages, per-frame rollback cost, physics across borders), the user said not to worry: go "whole hog for a fully synchronized simulation", and where that does not work "find ways to fake it and make it close enough". Tricks they named: keep interaction at partition edges small, by game rules if necessary, and coalesce rollbacks on the client. They expect Jolt to be used mostly for collision detection with few or no dynamic bodies. So: do not re-raise feasibility doubts as blockers; note a concrete cost when it bears on a decision and carry on.
 
-**Still open:** the numeric model. The skeleton uses floats with contraction off, and CI showed x86 and ARM agree on a trivial case, but floats versus fixed point has not been decided. Partition shape and size are also undecided.
+**First piece built 2026-12-11 (`src/sim`):** `sim::Partition` holds ground made from `world::Piece`s (one static Jolt body per 16 m chunk; a box piece is a box shape, a ramp a convex hull of the piece's corners) and one character (Jolt `CharacterVirtual`), stepped by `step(Input)`. `ground_below` (a ray cast) is the only way to ask where the ground is; there is no grid to look up. `Input` is three bytes: `move_x`, `move_z` as int8 in world directions, and a buttons byte; the client turns stick and camera angle into it. All arithmetic is in floats measured from the partition's origin sector, so the same dungeon placed whole sectors away gives identical hashes; `src/headless` checks that, plus rollback and restore into a new partition, with a bot (`src/bot`) supplying inputs. No messages, no second partition, one player. The movement numbers in `sim.h` (run 6 m/s, jump about 2.5 m, 6 ticks of late jump, 8 of early jump, return to the last safe spot after a fall) are my first guesses, untested by a person; see [[keep-it-forgiving]] and leave them to the user once they tune. Slope behaviour, also my choice: ramps are run at the same ground speed up and down, the character stays on the ground going down them and over their tops (no launch off a crest), does not creep when standing on one, a ledge up to 0.55 m (`kStepUp`, one cell) is walked up without a jump, and hitting a ceiling ends the rise of a jump. Jolt facts behind that code: `CharacterVirtual` keeps whatever velocity was set (it does not reflect collisions), counts ground only if the set velocity is not moving away from it, and its built-in stick-to-floor gives up if the character was nudged upward during the move, so the sim calls `StickToFloor` itself.
+
+**Still open:** the numeric model. The skeleton uses floats with contraction off, and CI showed x86 and ARM agree on a trivial case, but floats versus fixed point has not been decided. Partition shape and size were settled on 2026-12-11: see [[world-coordinates]].
 
 See [[engine-direction]] for the decisions around this and [[design-direction]] for the game it serves.

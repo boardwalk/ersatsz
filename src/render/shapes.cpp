@@ -25,7 +25,7 @@ MeshData rounded(float radius, float half_height) {
             const Vec3 out(std::sin(polar) * std::cos(around), std::cos(polar),
                            std::sin(polar) * std::sin(around));
             mesh.vertices.push_back(
-                {.position = (out * radius) + Vec3(0.0F, lift, 0.0F), .normal = out});
+                {.position = (out * radius) + Vec3(0.0F, lift, 0.0F), .normal = out, .color = {}});
         }
     };
     int rows = 0;
@@ -71,13 +71,13 @@ MeshData cube() {
     for (const Face& face : kFaces) {
         const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
         mesh.vertices.push_back(
-            {.position = face.normal - face.right - face.up, .normal = face.normal});
+            {.position = face.normal - face.right - face.up, .normal = face.normal, .color = {}});
         mesh.vertices.push_back(
-            {.position = face.normal + face.right - face.up, .normal = face.normal});
+            {.position = face.normal + face.right - face.up, .normal = face.normal, .color = {}});
         mesh.vertices.push_back(
-            {.position = face.normal + face.right + face.up, .normal = face.normal});
+            {.position = face.normal + face.right + face.up, .normal = face.normal, .color = {}});
         mesh.vertices.push_back(
-            {.position = face.normal - face.right + face.up, .normal = face.normal});
+            {.position = face.normal - face.right + face.up, .normal = face.normal, .color = {}});
         mesh.indices.insert(mesh.indices.end(),
                             {first, first + 1, first + 2, first, first + 2, first + 3});
     }

@@ -52,10 +52,10 @@ struct Mat4 {
     std::array<float, 16> m{};
 
     [[nodiscard]] constexpr float at(int column, int row) const {
-        return m.at(static_cast<std::size_t>((column * 4) + row));
+        return m.at((static_cast<std::size_t>(column) * 4) + static_cast<std::size_t>(row));
     }
     constexpr float& at(int column, int row) {
-        return m.at(static_cast<std::size_t>((column * 4) + row));
+        return m.at((static_cast<std::size_t>(column) * 4) + static_cast<std::size_t>(row));
     }
 };
 

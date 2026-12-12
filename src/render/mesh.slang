@@ -1,4 +1,5 @@
-// Draws every mesh: one colour for each instance, lit by one sun and the sky.
+// Draws every mesh: the mesh's own colours times one colour for each instance,
+// lit by one sun and the sky.
 //
 // Nothing is bound for each draw. A frame binds one set holding every
 // instance's data, and a draw says only where its instances start.
@@ -28,6 +29,7 @@ struct VertexInput
 {
     float3 position : POSITION;
     float3 normal : NORMAL;
+    float3 color : COLOR;
     uint instance : SV_InstanceID;
 };
 
@@ -48,7 +50,7 @@ VertexOutput vertex_main(VertexInput input)
     output.position = mul(globals.view_projection, world);
     // Good while a shape is scaled the same amount on every axis.
     output.normal = mul(instance.model, float4(input.normal, 0.0)).xyz;
-    output.color = instance.color.rgb;
+    output.color = instance.color.rgb * input.color;
     return output;
 }
 

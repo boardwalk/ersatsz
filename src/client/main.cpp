@@ -1,34 +1,36 @@
 // The game as a player runs it: a window, input, and a world ticking at a
-// fixed rate. For now the world is the physics test scene from src/tumble.
+// fixed rate.
 //
-//   ersatsz [--frames N] [--screenshot FILE.png] [--headless] [--size WxH]
-//           [--validate] [--gpu NAME]
+//   ersatsz [--scene NAME] [--bot] [--frames N] [--screenshot FILE.png]
+//           [--headless] [--size WxH] [--validate] [--gpu NAME]
 //
+//   --scene NAME    what to run: dungeon (the default), or tumble, the physics
+//                   test scene
+//   --bot           let a bot play the dungeon
 //   --frames N      exit after N frames
 //   --screenshot F  save the last frame as a PNG
 //   --headless      no window: draw off screen, one tick for every frame, so
-//                   the same frame number always shows the same thing
+//                   the same frame number always shows the same thing. With no
+//                   one at the keyboard, the bot plays.
 //   --size WxH      the size of the picture when there is no window
 //   --validate      have Vulkan's validation layers check every call, and
 //                   fail if they report anything
 //   --gpu NAME      use the graphics device whose name contains NAME
 //
-// Drag with the left mouse button to turn the camera; the wheel moves it in
-// and out. Together these options let the client be checked without anyone at
-// the keyboard.
+// In the dungeon, move with W, A, S and D or the arrow keys and jump with
+// space; or use a gamepad's left stick and its bottom face button, with the
+// right stick turning the camera. Drag with the left mouse button to turn the
+// camera; the wheel moves it in and out. Together the options let the client
+// be checked without anyone at the keyboard.
 
 #include "client/png.h"
-#include "client/tumble_view.h"
+#include "client/stage.h"
 #include "render/renderer.h"
-#include "render/shapes.h"
-#include "tumble/world.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_vulkan.h>
 
-#include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -43,13 +45,14 @@ constexpr Uint64 kNanosecondsPerSecond = 1'000'000'000;
 constexpr Uint64 kTickNanoseconds = kNanosecondsPerSecond / 60;
 // After a long stall, catch up by at most this much instead of freezing to replay it all.
 constexpr Uint64 kMaxCatchUpNanoseconds = kNanosecondsPerSecond / 4;
-constexpr int kPhysicsThreads = 3;
 
 struct Options {
     Uint64 frame_limit = 0; // zero means run until the window is closed
     const char* screenshot_path = nullptr;
     bool headless = false;
     bool validate = false;
+    bool bot = false;
+    std::string scene = "dungeon";
     std::string gpu;
     render::Extent size{.width = 1280, .height = 720};
 };
@@ -82,6 +85,11 @@ Options parse_options(int argc, char** argv) {
             options.headless = true;
         } else if (name == "--validate") {
             options.validate = true;
+        } else if (name == "--bot") {
+            options.bot = true;
+        } else if (name == "--scene" && value != nullptr) {
+            options.scene = value;
+            ++i;
         } else if (name == "--frames" && value != nullptr) {
             options.frame_limit = std::strtoull(value, nullptr, 10);
             ++i;
@@ -129,58 +137,62 @@ render::Window describe(SDL_Window* window) {
 }
 
 // False once the player has asked to quit.
-bool handle_events(client::OrbitCamera& camera) {
+bool handle_events(client::Stage& stage) {
     bool keep_running = true;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         if (event.type == SDL_EVENT_QUIT ||
             (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE)) {
             keep_running = false;
-        } else if (event.type == SDL_EVENT_MOUSE_MOTION &&
-                   (event.motion.state & SDL_BUTTON_LMASK) != 0) {
-            camera.yaw -= event.motion.xrel * 0.005F;
-            camera.pitch = std::clamp(camera.pitch + (event.motion.yrel * 0.005F), 0.05F, 1.5F);
-        } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-            camera.distance =
-                std::clamp(camera.distance * std::pow(0.9F, event.wheel.y), 3.0F, 120.0F);
         }
+        stage.handle(event);
     }
     return keep_running;
 }
 
-// Times the world's steps, to show how long one takes.
-struct StepTimer {
+// Times the world's ticks, to show how long one takes.
+struct TickTimer {
     Uint64 nanoseconds = 0;
-    Uint64 steps = 0;
+    Uint64 ticks = 0;
 };
 
-double mean_milliseconds(const StepTimer& timer) {
-    if (timer.steps == 0) {
+double mean_milliseconds(const TickTimer& timer) {
+    if (timer.ticks == 0) {
         return 0.0;
     }
-    return static_cast<double>(timer.nanoseconds) / 1e6 / static_cast<double>(timer.steps);
+    return static_cast<double>(timer.nanoseconds) / 1e6 / static_cast<double>(timer.ticks);
 }
 
-void step(tumble::World& world, std::uint32_t& tick, StepTimer& timer) {
-    tick += 1;
+void tick(client::Stage& stage, TickTimer& timer) {
     const Uint64 before = SDL_GetTicksNS();
-    world.step(tick);
+    stage.tick();
     timer.nanoseconds += SDL_GetTicksNS() - before;
-    timer.steps += 1;
+    timer.ticks += 1;
 }
 
-// Puts the step time in the window's title, twice a second.
-void show_timing(SDL_Window* window, const StepTimer& timer, Uint64 frame) {
-    if (frame % 30 != 0) {
+// Puts where things stand in the window's title, six times a second.
+void show_status(SDL_Window* window, const client::Stage& stage, const TickTimer& timer,
+                 Uint64 frame) {
+    if (frame % 10 != 0) {
         return;
     }
-    const std::string title =
-        "ersatsz: physics step " + std::to_string(mean_milliseconds(timer)).substr(0, 5) + " ms";
+    const std::string title = "ersatsz: " + stage.status() + "; a tick takes " +
+                              std::to_string(mean_milliseconds(timer)).substr(0, 5) + " ms";
     SDL_SetWindowTitle(window, title.c_str());
 }
 
+std::unique_ptr<client::Stage> make_stage(const Options& options, render::Renderer& renderer) {
+    if (options.scene == "dungeon") {
+        return client::make_dungeon_stage(renderer, options.bot || options.headless);
+    }
+    if (options.scene == "tumble") {
+        return client::make_tumble_stage(renderer);
+    }
+    return nullptr;
+}
+
 SDL_Window* open_window() {
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         return nullptr;
     }
     return SDL_CreateWindow("ersatsz", 1280, 720,
@@ -210,41 +222,34 @@ int run(const Options& options) {
         std::fprintf(stderr, "ersatsz: %s\n", error.c_str());
         return 1;
     }
-    const client::TumbleMeshes meshes{
-        .cube = renderer->add_mesh(render::cube()),
-        .sphere = renderer->add_mesh(render::sphere()),
-        .capsule = renderer->add_mesh(
-            render::capsule(tumble::kCharacterRadius, tumble::kCharacterHalfHeight)),
-    };
+    const std::unique_ptr<client::Stage> stage = make_stage(options, *renderer);
+    if (stage == nullptr) {
+        std::fprintf(stderr, "ersatsz: there is no scene called %s\n", options.scene.c_str());
+        return 2;
+    }
 
-    const tumble::Runtime runtime;
-    tumble::World world(kPhysicsThreads);
-    world.build();
-
-    client::OrbitCamera camera;
-    StepTimer timer;
-    std::uint32_t tick = 0;
+    TickTimer timer;
     Uint64 previous = SDL_GetTicksNS();
     Uint64 unsimulated = 0;
     Uint64 frame = 0;
     bool running = true;
     while (running) {
         if (options.headless) {
-            step(world, tick, timer);
+            tick(*stage, timer);
         } else {
-            running = handle_events(camera);
+            running = handle_events(*stage);
             // The world advances in fixed ticks however long a frame took.
             const Uint64 now = SDL_GetTicksNS();
             unsimulated = SDL_min(unsimulated + (now - previous), kMaxCatchUpNanoseconds);
             previous = now;
             while (unsimulated >= kTickNanoseconds) {
-                step(world, tick, timer);
+                tick(*stage, timer);
                 unsimulated -= kTickNanoseconds;
             }
-            show_timing(window, timer, frame);
+            show_status(window, *stage, timer, frame);
         }
 
-        if (!renderer->draw(client::tumble_scene(world, meshes, camera))) {
+        if (!renderer->draw(stage->scene())) {
             std::fprintf(stderr, "ersatsz: %s\n", renderer->error().c_str());
             return 1;
         }
@@ -259,7 +264,7 @@ int run(const Options& options) {
         std::fprintf(stderr, "ersatsz: could not save %s\n", options.screenshot_path);
         return 1;
     }
-    std::printf("ersatsz: %" SDL_PRIu64 " frames on %s; a physics step took %.3f ms on average"
+    std::printf("ersatsz: %" SDL_PRIu64 " frames on %s; a tick took %.3f ms on average"
                 "; %" SDL_PRIu64 " validation messages\n",
                 frame, renderer->device_name().c_str(), mean_milliseconds(timer),
                 renderer->validation_messages());
