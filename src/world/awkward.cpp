@@ -53,13 +53,16 @@ public:
 
     // Fills a box with rock wherever no air is, and puts in the things. Over
     // the rock is the open air, and a hollow that comes up through the top
-    // of the rock is part of it.
+    // of the rock is part of it and a place of its own. Every room has to be
+    // there already.
     Dungeon finish(Span rock) {
         const Box ground = box_of(rock);
         dungeon_.sky.boxes.push_back(air_above(ground));
         for (const Box& hollow : open_) {
             if (hollow.low.y + hollow.size.y == ground.low.y + ground.size.y) {
                 dungeon_.sky.boxes.push_back(hollow);
+                dungeon_.spaces.push_back({.boxes = {hollow}});
+                dungeon_.open_spaces += 1;
             }
         }
         std::vector<Box> solid = {ground};

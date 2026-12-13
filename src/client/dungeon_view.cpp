@@ -199,9 +199,11 @@ render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshe
     }
     view.others = others;
     view.whole = whole;
-    // A camera inside the place it looks into needs nothing taken away.
+    // A camera inside the place it looks into needs nothing taken away, and
+    // nor does one in the open air that looks into a place inside it.
     const world::Space& into = place ? dungeon.spaces[*place] : dungeon.sky;
-    if (world::inside(into, eye)) {
+    const bool within = place && world::open_to_sky(dungeon, *place);
+    if (world::inside(into, eye) || (within && world::inside(dungeon.sky, eye))) {
         // Unless it is in the ground.
         if (dungeon.land && world::in_ground(*dungeon.land, meshes.round, eye)) {
             view.inside = kDark;

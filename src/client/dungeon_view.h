@@ -27,8 +27,15 @@
 // them; and through its doorways the rooms beyond show as far as there is a
 // clear line, and no further. A camera inside the place has entered it
 // already, so nothing is left out, and it sees what anyone standing there
-// would. The open air is a place like any other: a camera under the ground
-// sees into a trench through its side, as it sees into a room.
+// would.
+//
+// The open air is a place like any other, and places can be inside it: a
+// trench or a shaft is open to the sky, and is a place of its own all the
+// same. The place looked into is the smallest one that the point the camera
+// looks at is in. A camera that is in a place which that one is inside has
+// nothing left out either: from up in the open air, a trench is seen in the
+// field it is dug in. From under the ground it is seen alone, through its
+// side, as a room is.
 //
 // The cut is made against the place, which is a few boxes that the dungeon
 // says outright, and not against anything the world is made of. So nothing

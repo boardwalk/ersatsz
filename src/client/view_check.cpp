@@ -138,6 +138,11 @@ public:
         return places_[place ? *place : places_.size() - 1];
     }
 
+    // Whether a place is open to the sky, and so inside the open air.
+    [[nodiscard]] bool open(Place place) const {
+        return place && world::open_to_sky(dungeon_, *place);
+    }
+
     // Whether a point is in a place.
     [[nodiscard]] bool in(Place place, Vec3 point) const {
         return std::ranges::any_of(boxes(place), [&point](const render::Box& box) {
@@ -257,9 +262,11 @@ struct Seen {
 class Rule {
 public:
     // Looking from `eye` into space `place`, or with none given, into the
-    // open air.
+    // open air. The view is cut into unless the camera is in the place, or
+    // in the open air when the place is inside that.
     Rule(const Grid& grid, Vec3 eye, Place place)
-        : grid_(grid), eye_(eye), place_(place), cut_(!grid.in(place, eye)) {}
+        : grid_(grid), eye_(eye), place_(place),
+          cut_(!grid.in(place, eye) && !(grid.open(place) && grid.in(Place(), eye))) {}
 
     [[nodiscard]] Seen follow(Vec3 direction) const {
         Seen seen = met(direction);

@@ -56,15 +56,20 @@ public:
         dungeon_.spaces.push_back(std::move(space));
     }
 
-    // A hollow that is open to the sky.
+    // A hollow that is open to the sky: a place of its own, and part of the
+    // open air.
     void open(Span hollow) {
+        open_.push_back({.boxes = {box_of(hollow)}});
         dungeon_.sky.boxes.push_back(box_of(hollow));
         hollows_.push_back(box_of(hollow));
     }
 
     // Fills a box with rock wherever no hollow is. The top of it is the
-    // field, and over that is the open air.
+    // field, and over that is the open air. Every hollow has to be there
+    // already: the open ones are listed as spaces now, after the roofed.
     void rock(Span span) {
+        dungeon_.spaces.insert(dungeon_.spaces.end(), open_.begin(), open_.end());
+        dungeon_.open_spaces = open_.size();
         dungeon_.sky.boxes.push_back(air_above(box_of(span)));
         std::vector<Box> solid = {box_of(span)};
         for (const Box& hollow : hollows_) {
@@ -125,6 +130,8 @@ private:
     Dungeon dungeon_;
     // Every hollow, roofed or not: where there is to be no rock.
     std::vector<Box> hollows_;
+    // The hollows that are open to the sky, as spaces.
+    std::vector<Space> open_;
 };
 
 // The hollows in the rock. Each roofed one is as high as a full jump needs

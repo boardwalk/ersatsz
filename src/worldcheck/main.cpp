@@ -448,7 +448,9 @@ void check_dungeon() {
         });
     };
     expect(spaces_at(here.start) == 0, "the start is outside every space");
-    expect(here.spaces.size() == 7, "there are seven spaces");
+    expect(here.spaces.size() == 9 && here.open_spaces == 2 && !world::open_to_sky(here, 6) &&
+               world::open_to_sky(here, 7) && world::open_to_sky(here, 8),
+           "there are nine spaces, the last two open to the sky");
     const float field = here.start.offset.y;
     bool placed = true;
     for (const world::Position& place : here.circuit) {

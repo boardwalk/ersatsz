@@ -41,13 +41,16 @@ struct Land {
 
 struct Dungeon {
     std::vector<Piece> pieces;
-    // The rooms and passages: every hollow with a roof over it. The trench
-    // and the shaft are not among them. Like the field, they are under the
-    // open sky.
+    // The places there are to be in, beside the open air: every hollow in
+    // the ground. First the rooms and passages, which have a roof over them;
+    // then the hollows that are open to the sky, which are the trench and
+    // the shaft.
     std::vector<Space> spaces;
+    // How many of the spaces, the last of them, are open to the sky.
+    std::size_t open_spaces = 0;
     // The open air: all the air over the field, and the hollows that are
-    // open to it, which are the trench and the shaft. It is one more place
-    // to be in, with the sky for a roof.
+    // open to it. It is one more place to be in, with the sky for a roof,
+    // and the open hollows are places inside it.
     Space sky;
     // The land round about, for a level that is a part of one. Its blocks of
     // ground are among the pieces, to be stood on; what is drawn of the
@@ -62,6 +65,12 @@ struct Dungeon {
     // How many of the circuit's places it takes to reach the gold.
     std::size_t places_to_gold = 0;
 };
+
+// Whether one of a dungeon's spaces is open to the sky, and so a place inside
+// the open air.
+[[nodiscard]] constexpr bool open_to_sky(const Dungeon& dungeon, std::size_t space) {
+    return space + dungeon.open_spaces >= dungeon.spaces.size();
+}
 
 // Where the dungeon is in the world: `base` is level with sea level in the
 // dungeon's own terms, near the north-west corner of its start room. This
