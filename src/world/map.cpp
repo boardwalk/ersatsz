@@ -13,6 +13,7 @@
 #include <ios>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 
 namespace world {
 
@@ -266,6 +267,75 @@ void check_node(const Map& map, std::size_t index, std::vector<std::string>& fau
     }
 }
 
+// Which side of the line from `tail` to `head` a place is on: more than
+// nothing on one side, less on the other, nothing on the line.
+struct Offset {
+    std::int64_t x = 0;
+    std::int64_t z = 0;
+};
+std::int64_t side(Offset tail, Offset head, Offset place) {
+    return ((head.x - tail.x) * (place.z - tail.z)) - ((head.z - tail.z) * (place.x - tail.x));
+}
+
+// Whether the stretch of river from node `one` to the node after it crosses
+// the stretch from node `other` to the node after that, without the two
+// having an end in common. Rivers that meet do so at a node.
+bool crossing(const Map& map, std::size_t one, std::size_t other) {
+    const Map::Node& a = map.rivers[one];
+    const Map::Node& c = map.rivers[other];
+    if (a.down >= map.rivers.size() || c.down >= map.rivers.size() || a.down == c.down ||
+        a.down == other || c.down == one) {
+        return false;
+    }
+    const Map::Node& b = map.rivers[a.down];
+    const Map::Node& d = map.rivers[c.down];
+    // Everything is measured from the first place, the short way round.
+    const Offset here = {};
+    const Offset next = {.x = short_way(a.x, b.x), .z = short_way(a.z, b.z)};
+    const Offset there = {.x = short_way(a.x, c.x), .z = short_way(a.z, c.z)};
+    const Offset beyond = {.x = there.x + short_way(c.x, d.x), .z = there.z + short_way(c.z, d.z)};
+    const auto opposite = [](std::int64_t left, std::int64_t right) {
+        return (left > 0 && right < 0) || (left < 0 && right > 0);
+    };
+    return opposite(side(here, next, there), side(here, next, beyond)) &&
+           opposite(side(there, beyond, here), side(there, beyond, next));
+}
+
+// Says if any river crosses another without meeting it. A stretch of river
+// is at most two squares long each way, so only those that start within a
+// few squares of each other need looking at.
+void check_crossings(const Map& map, std::vector<std::string>& faults) {
+    const std::int64_t square = square_cells(map);
+    const std::int64_t across = map.across;
+    const auto square_of = [&](std::int64_t column, std::int64_t row) {
+        return static_cast<std::uint64_t>(((((row % across) + across) % across) * across) +
+                                          (((column % across) + across) % across));
+    };
+    std::unordered_multimap<std::uint64_t, std::uint32_t> starts;
+    starts.reserve(map.rivers.size());
+    for (std::uint32_t node = 0; node < map.rivers.size(); ++node) {
+        const Map::Node& at = map.rivers[node];
+        if (in_world(at.x) && in_world(at.z)) {
+            starts.emplace(
+                square_of((at.x + (kWorldCells / 2)) / square, (at.z + (kWorldCells / 2)) / square),
+                node);
+        }
+    }
+    for (const auto& [where, node] : starts) {
+        const auto column = static_cast<std::int64_t>(where) % across;
+        const auto row = static_cast<std::int64_t>(where) / across;
+        for (std::int64_t beside = 0; beside < 25; ++beside) {
+            const auto [first, last] =
+                starts.equal_range(square_of(column + (beside % 5) - 2, row + (beside / 5) - 2));
+            for (auto other = first; other != last; ++other) {
+                if (other->second > node && crossing(map, node, other->second)) {
+                    note(faults, "a river crosses another without meeting it", node);
+                }
+            }
+        }
+    }
+}
+
 // Follows every river down, and says if any comes back on itself.
 void check_loops(const Map& map, std::vector<std::string>& faults) {
     enum class Seen : std::uint8_t { No, Now, Done };
@@ -406,6 +476,7 @@ std::vector<std::string> map_faults(const Map& map) {
         check_node(map, node, faults);
     }
     check_loops(map, faults);
+    check_crossings(map, faults);
     check_edge(map, faults);
     return faults;
 }

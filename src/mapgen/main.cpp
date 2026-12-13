@@ -312,7 +312,7 @@ int run(const Options& options) {
         std::printf("the sea rose %.0f m\n", double{rise});
     }
     rain = mapgen::rainfall(grid, ground);
-    mapgen::fill_puddles(mapgen::route(grid, ground, rain), options.erode, ground);
+    mapgen::fill_puddles(grid, mapgen::route(grid, ground, rain), options.erode, ground);
     const mapgen::Flow flow = mapgen::route(grid, ground, rain);
     report(options.erode.steps, ground, flow, seconds_since(start));
 

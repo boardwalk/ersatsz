@@ -222,6 +222,8 @@ def world_measures(
 
     lands = joined_sizes(land, wrap_rows) * cell_km2
     measures["largest"] = lands[0] / land_km2 * 100
+    # A plain count, for choosing between worlds; the rest are for each 100M sq km of land.
+    measures["lands_huge"] = (lands >= 1e6).sum()
     for name, least, most in (("large", 1e5, 1e6), ("medium", 1e4, 1e5), ("small", 1e3, 1e4)):
         measures[f"lands_{name}"] = ((lands >= least) & (lands < most)).sum() * each
 

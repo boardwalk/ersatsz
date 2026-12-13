@@ -45,6 +45,9 @@ bool under_lake(std::span<const float> ground, const Flow& flow, Index square) {
 std::vector<Index> chart_lakes(const Grid& grid, std::span<const float> ground, const Flow& flow,
                                world::Map& map) {
     std::vector<Index> lake_of(flow.bottoms.size(), kNone);
+    // The deepest square found so far under each lake: that is where the
+    // lake is said to be.
+    std::vector<Index> deepest;
     for (Index square = 0; square < ground.size(); ++square) {
         if (!under_lake(ground, flow, square)) {
             continue;
@@ -54,16 +57,19 @@ std::vector<Index> chart_lakes(const Grid& grid, std::span<const float> ground, 
         const Index first = flow.lake[flow.hollow[square]];
         if (lake_of[first] == kNone) {
             lake_of[first] = static_cast<Index>(map.lakes.size());
-            const Index bottom = flow.bottoms[first];
-            map.lakes.push_back({
-                .x = cells(grid, grid.east(bottom)),
-                .z = cells(grid, grid.south(bottom)),
-                .level = steps(flow.level[square]),
-                .squares = 0,
-            });
+            map.lakes.push_back({.level = steps(flow.level[square])});
+            deepest.push_back(square);
         }
-        lake_of[flow.hollow[square]] = lake_of[first];
-        map.lakes[lake_of[first]].squares += 1;
+        const Index lake = lake_of[first];
+        lake_of[flow.hollow[square]] = lake;
+        map.lakes[lake].squares += 1;
+        if (ground[square] < ground[deepest[lake]]) {
+            deepest[lake] = square;
+        }
+    }
+    for (std::size_t lake = 0; lake < map.lakes.size(); ++lake) {
+        map.lakes[lake].x = cells(grid, grid.east(deepest[lake]));
+        map.lakes[lake].z = cells(grid, grid.south(deepest[lake]));
     }
     return lake_of;
 }

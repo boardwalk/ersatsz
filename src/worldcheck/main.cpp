@@ -545,6 +545,22 @@ void check_map() {
     map = good;
     map.rivers[0].down = 9;
     expect(finds(map, "nowhere"), "a river that goes to no node is found");
+
+    // A second river straight across the first, between its first two nodes.
+    map = good;
+    const std::int32_t between = good.rivers[0].x - (world::square_cells(good) / 2);
+    for (const std::int32_t side : {-1, 1}) {
+        map.rivers.push_back({
+            .x = between,
+            .z = good.rivers[0].z + (side * (world::square_cells(good) / 2)),
+            .height = 300 - (side * 20),
+            .flow = 5,
+            .down =
+                side < 0 ? static_cast<std::uint32_t>(map.rivers.size() + 1) : world::Map::kNone,
+            .lake = world::Map::kNone,
+        });
+    }
+    expect(finds(map, "crosses"), "a river that crosses another without meeting it is found");
     map = good;
     for (std::size_t square = 0; square < map.heights.size(); ++square) {
         map.heights[square] = static_cast<std::int16_t>(10 + (20 * (square % 16)));

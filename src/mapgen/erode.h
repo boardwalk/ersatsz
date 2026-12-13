@@ -88,7 +88,9 @@ void wear(const Grid& grid, const Flow& flow, const Land& land, const ErodeSetti
 // fair look at what a fine one will make.
 void scale_land(const ErodeSettings& settings, std::span<float> ground);
 
-// Fills in the standing water that is too shallow to be a lake.
-void fill_puddles(const Flow& flow, const ErodeSettings& settings, std::span<float> ground);
+// Fills in the standing water that is too shallow to be a lake, leaving
+// the ground with a very slight fall the way the water went.
+void fill_puddles(const Grid& grid, const Flow& flow, const ErodeSettings& settings,
+                  std::span<float> ground);
 
 } // namespace mapgen

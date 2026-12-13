@@ -127,12 +127,19 @@ void scale_land(const ErodeSettings& settings, std::span<float> ground) {
     }
 }
 
-void fill_puddles(const Flow& flow, const ErodeSettings& settings, std::span<float> ground) {
-    for (std::size_t square = 0; square < ground.size(); ++square) {
+void fill_puddles(const Grid& grid, const Flow& flow, const ErodeSettings& settings,
+                  std::span<float> ground) {
+    // Downstream first, so that each square filled in can be left a very
+    // little higher than the one its water goes to. Filled dead level, the
+    // water would have no way across that was better than any other, and
+    // would cross in straight lines along the grid.
+    for (const Index square : flow.order) {
         const bool shallow = flow.sea[square] == 0 && flow.level[square] > ground[square] &&
                              flow.level[square] - ground[square] < settings.puddle;
         if (shallow) {
-            ground[square] = flow.level[square];
+            const Index below = flow.to[square];
+            ground[square] = std::max(flow.level[square], ground[below]) +
+                             (settings.grade * grid.apart(square, below));
         }
     }
 }

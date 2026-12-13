@@ -94,15 +94,21 @@ public:
         return static_cast<float>(mixed >> 40U) * (1.0F / 16777216.0F);
     }
 
-    // Each square has a point where a river through it is put, up to 0.3 of
+    // Each square has a point where a river through it is put, up to 0.2 of
     // a square off its middle each way, so that rivers do not come out as
     // rows of dots on a grid. This is where the point is, in squares east
     // and south of the grid's north-west corner.
+    //
+    // It has to be less than a quarter of a square. Two streams between
+    // neighbouring squares that have no square in common, and are not the
+    // two that run corner to corner across the same four, pass at least
+    // 0.7 of a square apart when drawn between middles; with points this
+    // near the middles they still cannot touch.
     [[nodiscard]] float east(Index square) const {
-        return static_cast<float>(column(square)) + 0.2F + (0.6F * chance(square, 1));
+        return static_cast<float>(column(square)) + 0.3F + (0.4F * chance(square, 1));
     }
     [[nodiscard]] float south(Index square) const {
-        return static_cast<float>(row(square)) + 0.2F + (0.6F * chance(square, 2));
+        return static_cast<float>(row(square)) + 0.3F + (0.4F * chance(square, 2));
     }
 
     // How many metres it is between the middles of two squares, the short
