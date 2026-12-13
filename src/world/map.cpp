@@ -1,0 +1,413 @@
+#include "world/map.h"
+
+#include "world/position.h"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <ios>
+#include <span>
+#include <string_view>
+
+namespace world {
+
+namespace {
+
+constexpr std::int64_t kWorldCells = std::int64_t{kWorldSectors} * kSectorCells;
+
+constexpr std::array<char, 8> kMagic = {'E', 'R', 'S', 'A', 'T', 'S', 'Z', 'M'};
+constexpr std::uint32_t kVersion = 1;
+constexpr std::size_t kNameSize = 8;
+constexpr std::size_t kNodeSize = 24;
+constexpr std::size_t kLakeSize = 16;
+
+// --- Bytes, lowest first --------------------------------------------------
+
+void put(std::vector<std::uint8_t>& out, std::uint64_t value, std::size_t bytes) {
+    for (std::size_t byte = 0; byte < bytes; ++byte) {
+        out.push_back(static_cast<std::uint8_t>(value >> (8U * byte)));
+    }
+}
+
+void put_signed(std::vector<std::uint8_t>& out, std::int32_t value) {
+    put(out, static_cast<std::uint32_t>(value), 4);
+}
+
+void put_name(std::vector<std::uint8_t>& out, std::string_view name) {
+    for (std::size_t letter = 0; letter < kNameSize; ++letter) {
+        out.push_back(letter < name.size() ? static_cast<std::uint8_t>(name[letter]) : 0);
+    }
+}
+
+// Reads from a stretch of bytes, and remembers if it ever ran out.
+struct Reader {
+    std::span<const std::uint8_t> bytes;
+    std::size_t at = 0;
+    bool short_of_bytes = false;
+
+    std::uint64_t take(std::size_t count) {
+        if (bytes.size() - at < count) {
+            short_of_bytes = true;
+            at = bytes.size();
+            return 0;
+        }
+        std::uint64_t value = 0;
+        for (std::size_t byte = 0; byte < count; ++byte) {
+            value |= std::uint64_t{bytes[at + byte]} << (8U * byte);
+        }
+        at += count;
+        return value;
+    }
+    std::uint32_t u32() {
+        return static_cast<std::uint32_t>(take(4));
+    }
+    std::int32_t i32() {
+        return static_cast<std::int32_t>(u32());
+    }
+};
+
+// --- Sections ---------------------------------------------------------------
+
+std::vector<std::uint8_t> heights_section(const Map& map) {
+    std::vector<std::uint8_t> out;
+    out.reserve(map.heights.size() * 2);
+    for (const std::int16_t height : map.heights) {
+        put(out, static_cast<std::uint16_t>(height), 2);
+    }
+    return out;
+}
+
+std::vector<std::uint8_t> rivers_section(const Map& map) {
+    std::vector<std::uint8_t> out;
+    out.reserve(map.rivers.size() * kNodeSize);
+    for (const Map::Node& node : map.rivers) {
+        put_signed(out, node.x);
+        put_signed(out, node.z);
+        put_signed(out, node.height);
+        put(out, node.flow, 4);
+        put(out, node.down, 4);
+        put(out, node.lake, 4);
+    }
+    return out;
+}
+
+std::vector<std::uint8_t> lakes_section(const Map& map) {
+    std::vector<std::uint8_t> out;
+    out.reserve(map.lakes.size() * kLakeSize);
+    for (const Map::Lake& lake : map.lakes) {
+        put_signed(out, lake.x);
+        put_signed(out, lake.z);
+        put_signed(out, lake.level);
+        put(out, lake.squares, 4);
+    }
+    return out;
+}
+
+bool read_heights(std::span<const std::uint8_t> bytes, Map& map) {
+    if (bytes.size() % 2 != 0) {
+        return false;
+    }
+    Reader reader{.bytes = bytes};
+    map.heights.reserve(bytes.size() / 2);
+    while (reader.at < bytes.size()) {
+        map.heights.push_back(
+            static_cast<std::int16_t>(static_cast<std::uint16_t>(reader.take(2))));
+    }
+    return true;
+}
+
+bool read_rivers(std::span<const std::uint8_t> bytes, Map& map) {
+    if (bytes.size() % kNodeSize != 0) {
+        return false;
+    }
+    Reader reader{.bytes = bytes};
+    map.rivers.reserve(bytes.size() / kNodeSize);
+    while (reader.at < bytes.size()) {
+        Map::Node node;
+        node.x = reader.i32();
+        node.z = reader.i32();
+        node.height = reader.i32();
+        node.flow = reader.u32();
+        node.down = reader.u32();
+        node.lake = reader.u32();
+        map.rivers.push_back(node);
+    }
+    return true;
+}
+
+bool read_lakes(std::span<const std::uint8_t> bytes, Map& map) {
+    if (bytes.size() % kLakeSize != 0) {
+        return false;
+    }
+    Reader reader{.bytes = bytes};
+    map.lakes.reserve(bytes.size() / kLakeSize);
+    while (reader.at < bytes.size()) {
+        Map::Lake lake;
+        lake.x = reader.i32();
+        lake.z = reader.i32();
+        lake.level = reader.i32();
+        lake.squares = reader.u32();
+        map.lakes.push_back(lake);
+    }
+    return true;
+}
+
+// A section that is not known is passed over: a newer map may have more.
+bool read_section(std::string_view name, std::span<const std::uint8_t> bytes, Map& map) {
+    if (name == "heights") {
+        return read_heights(bytes, map);
+    }
+    if (name == "rivers") {
+        return read_rivers(bytes, map);
+    }
+    if (name == "lakes") {
+        return read_lakes(bytes, map);
+    }
+    return true;
+}
+
+std::optional<std::vector<std::uint8_t>> read_file(const char* path) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    if (!in) {
+        return std::nullopt;
+    }
+    const std::streamoff size = in.tellg();
+    if (size < 0) {
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    in.seekg(0);
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): bytes are read as bytes.
+    in.read(reinterpret_cast<char*>(bytes.data()), size);
+    if (!in) {
+        return std::nullopt;
+    }
+    return bytes;
+}
+
+// --- What is wrong with a map ---------------------------------------------
+
+// How far it is from one place to another along one axis, in cells, the short
+// way round the world.
+std::int64_t short_way(std::int32_t from, std::int32_t to) {
+    const std::int64_t half = kWorldCells / 2;
+    const std::int64_t apart = (std::int64_t{to} - from) % kWorldCells;
+    if (apart < -half) {
+        return apart + kWorldCells;
+    }
+    return apart >= half ? apart - kWorldCells : apart;
+}
+
+bool in_world(std::int32_t cells) {
+    return cells >= -kWorldCells / 2 && cells < kWorldCells / 2;
+}
+
+std::int16_t height_at(const Map& map, std::int64_t column, std::int64_t row) {
+    // Rows and columns here are never less than nothing.
+    const std::int64_t across = map.across;
+    return map.heights[static_cast<std::size_t>(((row % across) * across) + (column % across))];
+}
+
+// The square of the grid that a place is in.
+std::int16_t height_under(const Map& map, const Map::Node& node) {
+    const std::int64_t square = square_cells(map);
+    return height_at(map, (node.x + (kWorldCells / 2)) / square,
+                     (node.z + (kWorldCells / 2)) / square);
+}
+
+void note(std::vector<std::string>& faults, const char* what, std::size_t node) {
+    // A broken map can be wrong in a million places; a few are enough to go on.
+    constexpr std::size_t kMost = 20;
+    if (faults.size() < kMost) {
+        faults.push_back(std::string(what) + " (river node " + std::to_string(node) + ")");
+    }
+}
+
+// What is wrong with one node, taken with the one after it.
+void check_node(const Map& map, std::size_t index, std::vector<std::string>& faults) {
+    const Map::Node& node = map.rivers[index];
+    if (!in_world(node.x) || !in_world(node.z)) {
+        note(faults, "a river is outside the world", index);
+        return;
+    }
+    if (node.height < 0 || height_under(map, node) <= 0) {
+        note(faults, "a river is not on land", index);
+    }
+    if (node.lake != Map::kNone &&
+        (node.lake >= map.lakes.size() || map.lakes[node.lake].level != node.height)) {
+        note(faults, "a river under a lake is not at the lake's level", index);
+    }
+    if (node.down == Map::kNone) {
+        return;
+    }
+    if (node.down >= map.rivers.size() || node.down == index) {
+        note(faults, "a river goes nowhere", index);
+        return;
+    }
+    const Map::Node& next = map.rivers[node.down];
+    if (next.height > node.height) {
+        note(faults, "a river runs uphill", index);
+    }
+    if (next.flow < node.flow) {
+        note(faults, "a river loses water", index);
+    }
+    // A river goes from a square of the grid to one of those round it, and
+    // may be anywhere in either: two squares apart each way at the most.
+    const std::int64_t reach = std::int64_t{square_cells(map)} * 2;
+    const bool near = std::abs(short_way(node.x, next.x)) <= reach &&
+                      std::abs(short_way(node.z, next.z)) <= reach;
+    if (!near) {
+        note(faults, "a river jumps", index);
+    }
+}
+
+// Follows every river down, and says if any comes back on itself.
+void check_loops(const Map& map, std::vector<std::string>& faults) {
+    enum class Seen : std::uint8_t { No, Now, Done };
+    std::vector<Seen> seen(map.rivers.size(), Seen::No);
+    std::vector<std::size_t> path;
+    for (std::size_t start = 0; start < map.rivers.size(); ++start) {
+        path.clear();
+        std::size_t at = start;
+        while (at < map.rivers.size() && seen[at] == Seen::No) {
+            seen[at] = Seen::Now;
+            path.push_back(at);
+            at = map.rivers[at].down;
+        }
+        if (at < map.rivers.size() && seen[at] == Seen::Now) {
+            note(faults, "a river runs in a ring", at);
+        }
+        for (const std::size_t passed : path) {
+            seen[passed] = Seen::Done;
+        }
+    }
+}
+
+// How unlike the heights are across one line of the grid and across the
+// line `across` squares on from it, eastwards and southwards together: the
+// sum of the differences between each square on the line and the next one on.
+std::int64_t unlikeness(const Map& map, std::int64_t line) {
+    std::int64_t sum = 0;
+    for (std::int64_t along = 0; along < map.across; ++along) {
+        sum += std::abs(height_at(map, line, along) - height_at(map, line + 1, along));
+        sum += std::abs(height_at(map, along, line) - height_at(map, along, line + 1));
+    }
+    return sum;
+}
+
+// The grid meets itself at its edge, so the heights on either side of the
+// edge should be no more unlike than those on either side of the lines next
+// to it. A steep coast may lie along the edge, but then it lies along its
+// neighbours too; heights that do not meet stand out from both.
+void check_edge(const Map& map, std::vector<std::string>& faults) {
+    const std::int64_t last = map.across - 1;
+    const std::int64_t at_edge = unlikeness(map, last);
+    const std::int64_t beside = unlikeness(map, last - 1) + unlikeness(map, 0);
+    if (at_edge > beside) {
+        faults.emplace_back("the heights do not meet across the edge of the grid");
+    }
+}
+
+} // namespace
+
+std::int32_t square_cells(const Map& map) {
+    return static_cast<std::int32_t>(kWorldCells / map.across);
+}
+
+bool save_map(const Map& map, const char* path) {
+    struct Section {
+        std::string_view name;
+        std::vector<std::uint8_t> bytes;
+    };
+    const std::array<Section, 3> sections = {
+        Section{.name = "heights", .bytes = heights_section(map)},
+        Section{.name = "rivers", .bytes = rivers_section(map)},
+        Section{.name = "lakes", .bytes = lakes_section(map)},
+    };
+
+    std::vector<std::uint8_t> head;
+    head.insert(head.end(), kMagic.begin(), kMagic.end());
+    put(head, kVersion, 4);
+    put_signed(head, map.across);
+    put(head, map.seed, 8);
+    put(head, sections.size(), 4);
+    // Each section is listed by name, where it starts and how long it is.
+    std::uint64_t start = head.size() + (sections.size() * (kNameSize + 16));
+    for (const Section& section : sections) {
+        put_name(head, section.name);
+        put(head, start, 8);
+        put(head, section.bytes.size(), 8);
+        start += section.bytes.size();
+    }
+
+    std::FILE* out = std::fopen(path, "wb");
+    if (out == nullptr) {
+        return false;
+    }
+    bool written = std::fwrite(head.data(), 1, head.size(), out) == head.size();
+    for (const Section& section : sections) {
+        written = written && std::fwrite(section.bytes.data(), 1, section.bytes.size(), out) ==
+                                 section.bytes.size();
+    }
+    return std::fclose(out) == 0 && written;
+}
+
+std::optional<Map> load_map(const char* path) {
+    const std::optional<std::vector<std::uint8_t>> file = read_file(path);
+    if (!file || file->size() < kMagic.size() ||
+        !std::equal(kMagic.begin(), kMagic.end(), file->begin())) {
+        return std::nullopt;
+    }
+    Reader head{.bytes = *file, .at = kMagic.size()};
+    if (head.u32() != kVersion) {
+        return std::nullopt;
+    }
+    Map map;
+    map.across = head.i32();
+    map.seed = head.take(8);
+    const std::uint32_t sections = head.u32();
+    for (std::uint32_t section = 0; section < sections; ++section) {
+        std::array<char, kNameSize + 1> name{};
+        for (std::size_t letter = 0; letter < kNameSize; ++letter) {
+            name.at(letter) = static_cast<char>(head.take(1));
+        }
+        const std::uint64_t start = head.take(8);
+        const std::uint64_t size = head.take(8);
+        if (head.short_of_bytes || start > file->size() || size > file->size() - start) {
+            return std::nullopt;
+        }
+        const auto bytes = std::span(*file).subspan(start, size);
+        if (!read_section(name.data(), bytes, map)) {
+            return std::nullopt;
+        }
+    }
+    if (head.short_of_bytes) {
+        return std::nullopt;
+    }
+    return map;
+}
+
+std::vector<std::string> map_faults(const Map& map) {
+    std::vector<std::string> faults;
+    const bool sized = map.across >= 2 && map.across <= 32768 &&
+                       std::has_single_bit(static_cast<std::uint32_t>(map.across)) &&
+                       map.heights.size() == static_cast<std::size_t>(map.across) *
+                                                 static_cast<std::size_t>(map.across);
+    if (!sized) {
+        faults.emplace_back("the grid of heights is not a power of two each way");
+        return faults;
+    }
+    for (std::size_t node = 0; node < map.rivers.size(); ++node) {
+        check_node(map, node, faults);
+    }
+    check_loops(map, faults);
+    check_edge(map, faults);
+    return faults;
+}
+
+} // namespace world

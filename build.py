@@ -263,6 +263,7 @@ class Module:
 
 MODULES = [
     Module("ease"),
+    Module("image"),
     Module("world"),
     Module("physics", libraries=("Jolt",)),
     Module("sim", libraries=("Jolt",)),
@@ -273,10 +274,11 @@ MODULES = [
     Module(
         "client",
         program="ersatsz",
-        uses=("render", "world", "physics", "sim", "bot", "tumble"),
+        uses=("render", "image", "world", "physics", "sim", "bot", "tumble"),
         sdl=True,
     ),
     Module("worldcheck", program="ersatsz-worldcheck", uses=("world",), shipped=False),
+    Module("mapgen", program="ersatsz-mapgen", uses=("world", "image"), shipped=False),
     Module("scriptcheck", program="ersatsz-scriptcheck", libraries=("Luau",), shipped=False),
     Module(
         "physicscheck",
@@ -802,6 +804,15 @@ def command_check(args: argparse.Namespace) -> None:
         print(result.stdout + result.stderr, end="")
         if result.returncode != 0:
             fail(f"{plan.programs[name].name} failed (exit code {result.returncode})")
+    # The map generator checks the map it makes: a small one is enough here.
+    made = subprocess.run(
+        [plan.programs["mapgen"], "--across", "128", "--steps", "40", "--pixels", "64",
+         "--out", str(plan.out_dir / "map")],
+        capture_output=True, text=True,
+    )  # fmt: skip
+    print("".join(made.stdout.splitlines(keepends=True)[-2:]) + made.stderr, end="")
+    if made.returncode != 0:
+        fail(f"ersatsz-mapgen failed (exit code {made.returncode})")
     checks = [
         ("simulation", "CHECK_CHECKSUM", CHECK_CHECKSUM, [plan.programs["headless"], str(CHECK_TICKS)]),
         ("script", "SCRIPT_CHECKSUM", SCRIPT_CHECKSUM, [plan.programs["scriptcheck"]]),

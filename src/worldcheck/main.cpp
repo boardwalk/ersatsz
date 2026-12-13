@@ -4,6 +4,7 @@
 
 #include "world/dungeon.h"
 #include "world/land.h"
+#include "world/map.h"
 #include "world/pieces.h"
 #include "world/position.h"
 #include "world/spaces.h"
@@ -15,10 +16,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <set>
 #include <source_location>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -470,6 +474,97 @@ void check_dungeon() {
     expect(hollow, "the top of every box of every space is empty");
 }
 
+// A small map with nothing wrong with it: land that rises from the west
+// edge to the middle and falls again to the east edge, so that it meets
+// itself there, and a river of three nodes running west down it. `first` is
+// the column the river starts in.
+world::Map sound_map(std::int32_t first) {
+    world::Map map;
+    map.seed = 7;
+    map.across = 16;
+    for (std::int32_t row = 0; row < map.across; ++row) {
+        for (std::int32_t column = 0; column < map.across; ++column) {
+            const std::int32_t from_edge = std::min(column, map.across - column);
+            map.heights.push_back(static_cast<std::int16_t>(10 + (20 * from_edge)));
+        }
+    }
+    const std::int32_t square = world::square_cells(map);
+    const std::int32_t west_edge = -(square * (map.across / 2));
+    for (std::int32_t node = 0; node < 3; ++node) {
+        const std::int32_t column = (first - node + map.across) % map.across;
+        map.rivers.push_back({
+            .x = west_edge + (column * square) + (square / 2),
+            .z = square / 3,
+            .height = 300 - (100 * node),
+            .flow = static_cast<std::uint32_t>(10 * (node + 1)),
+            .down = node < 2 ? static_cast<std::uint32_t>(node + 1) : world::Map::kNone,
+            .lake = world::Map::kNone,
+        });
+    }
+    return map;
+}
+
+bool finds(const world::Map& map, std::string_view fault) {
+    const std::vector<std::string> faults = world::map_faults(map);
+    return std::ranges::any_of(
+        faults, [&](const std::string& found) { return found.find(fault) != std::string::npos; });
+}
+
+void check_map() {
+    const world::Map good = sound_map(8);
+    expect(world::map_faults(good).empty(), "a sound map has no faults");
+    expect(world::map_faults(sound_map(1)).empty(),
+           "a river may cross the edge of the grid, since the grid meets itself there");
+
+    world::Map map = good;
+    map.rivers[1].height = 400;
+    expect(finds(map, "uphill"), "a river that runs uphill is found");
+    map = good;
+    map.rivers[1].flow = 5;
+    expect(finds(map, "loses water"), "a river that loses water is found");
+    map = good;
+    for (world::Map::Node& node : map.rivers) {
+        node.height = 100;
+        node.flow = 10;
+    }
+    map.rivers[2].down = 0;
+    expect(finds(map, "ring"), "a river that comes back on itself is found");
+    map = good;
+    map.rivers[0].x += 5 * world::square_cells(map);
+    expect(finds(map, "jumps"), "a river that jumps is found");
+    map = good;
+    map.lakes.push_back({.x = 0, .z = 0, .level = map.rivers[0].height, .squares = 1});
+    map.rivers[0].lake = 0;
+    expect(world::map_faults(map).empty(), "a river may run under a lake at the lake's level");
+    map.lakes[0].level += 1;
+    expect(finds(map, "lake's level"), "a river under a lake but not at its level is found");
+    map = good;
+    // The first node is in the ninth column of the ninth row.
+    map.heights[(8 * 16) + 8] = -5;
+    expect(finds(map, "not on land"), "a river under the sea is found");
+    map = good;
+    map.rivers[0].down = 9;
+    expect(finds(map, "nowhere"), "a river that goes to no node is found");
+    map = good;
+    for (std::size_t square = 0; square < map.heights.size(); ++square) {
+        map.heights[square] = static_cast<std::int16_t>(10 + (20 * (square % 16)));
+    }
+    expect(finds(map, "edge"), "heights that do not meet across the edge are found");
+    map = good;
+    map.heights.pop_back();
+    expect(!world::map_faults(map).empty(), "a grid of the wrong size is found");
+
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "ersatsz-worldcheck.map").string();
+    map = good;
+    map.lakes.push_back({.x = -3, .z = 4, .level = 50, .squares = 2});
+    expect(world::save_map(map, path.c_str()), "a map can be written");
+    const std::optional<world::Map> back = world::load_map(path.c_str());
+    expect(back && *back == map, "a map reads back as it was written");
+    std::filesystem::remove(path);
+    expect(!world::load_map(path.c_str()), "a file that is not there is not a map");
+}
+
 } // namespace
 
 int main() {
@@ -483,6 +578,7 @@ int main() {
         check_land_ground();
         check_spaces();
         check_dungeon();
+        check_map();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ersatsz-worldcheck: %s\n", error.what());
         return 1;

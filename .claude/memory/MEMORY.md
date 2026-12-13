@@ -19,3 +19,4 @@
 - [Frame capture](frame-capture.md) — noted for later 2026-12-12: record what went into a frame so it replays exactly; camera-only, full state, or both is undecided
 - [Landscape and far view](landscape-and-far-view.md) — 2026-12-12: terrain is full 3D, no heightfield; mild curve plus haze; planet size open; say "pieces", not "tiles"
 - [Pushing](pushing.md) — the user pushes themselves; do not ask or offer after a commit
+- [Terrain generation](terrain-generation.md) — 2026-12-12: generated terrain is next; an offline map of control data (rivers, not dense heights) the game makes land from; notes in two markdown files at the repo root
