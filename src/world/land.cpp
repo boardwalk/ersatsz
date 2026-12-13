@@ -194,7 +194,116 @@ Piece piece_of(const Column& column, const Layer& layer, std::int32_t bottom) {
     return piece;
 }
 
+// How much each of four heights in a row counts for at a place between the
+// middle two, `at` of the way from the second to the third out of `whole`:
+// in parts of kShare, which they add up to. The curve through the heights
+// that this makes passes through every one of them, and leaves each as it
+// arrives, so ground made this way has no creases at the lines between a
+// map's squares.
+constexpr unsigned kShareBits = 20;
+std::array<std::int64_t, 4> shares(std::int64_t at, std::int64_t whole) {
+    // In fifteen bits, so that its cube fits with room to spare.
+    constexpr std::int64_t kOne = 32768;
+    const std::int64_t t = (at * kOne) / whole;
+    const std::int64_t squared = t * t * kOne;
+    const std::int64_t cubed = t * t * t;
+    const std::int64_t one = kOne * kOne * kOne;
+    const std::int64_t down = one / two_to(kShareBits);
+    std::array<std::int64_t, 4> share = {
+        (-cubed + (2 * squared) - (t * kOne * kOne)) / (2 * down),
+        0,
+        ((-3 * cubed) + (4 * squared) + (t * kOne * kOne)) / (2 * down),
+        (cubed - squared) / (2 * down),
+    };
+    share[1] = two_to(kShareBits) - share[0] - share[2] - share[3];
+    return share;
+}
+
+// How high a map says the ground is at the corner of cell (x, anything, z),
+// in steps above the sea: under the sea, how deep.
+std::int32_t map_height(const Map& map, std::int32_t x, std::int32_t z) {
+    const std::int64_t square = square_cells(map);
+    const auto round = static_cast<std::uint32_t>(kWorldCells);
+    // Counted from the middle of the square furthest west and north, since
+    // that is where a square's height is.
+    const auto from_first = [&](std::int32_t cell) {
+        const std::uint32_t from_west =
+            static_cast<std::uint32_t>(cell) + (round / 2) - static_cast<std::uint32_t>(square / 2);
+        return static_cast<std::int64_t>(from_west & (round - 1U));
+    };
+    const std::int64_t east = from_first(x);
+    const std::int64_t south = from_first(z);
+    const std::array<std::int64_t, 4> across = shares(east % square, square);
+    const std::array<std::int64_t, 4> down = shares(south % square, square);
+    const std::int64_t squares = map.across;
+    const auto height = [&](std::int64_t column, std::int64_t row) {
+        const std::int64_t at = ((((row % squares) + squares) % squares) * squares) +
+                                (((column % squares) + squares) % squares);
+        return static_cast<std::int64_t>(map.heights[static_cast<std::size_t>(at)]);
+    };
+    std::int64_t metres = 0;
+    for (std::size_t j = 0; j < 4; ++j) {
+        std::int64_t along = 0;
+        for (std::size_t i = 0; i < 4; ++i) {
+            along += across.at(i) * height((east / square) + static_cast<std::int64_t>(i) - 1,
+                                           (south / square) + static_cast<std::int64_t>(j) - 1);
+        }
+        metres += down.at(j) * along;
+    }
+    // Rounded down, under the sea as above it.
+    const std::int64_t whole = two_to(2 * kShareBits);
+    const std::int64_t steps = metres * kStepsPerMetre;
+    return static_cast<std::int32_t>((steps - (steps < 0 ? whole - 1 : 0)) / whole);
+}
+
+// What the top of a map's ground is made of, from how high it is, in steps.
+Surface surface_at(std::int32_t steps) {
+    if (steps <= 0) {
+        return Surface::Water;
+    }
+    if (steps > 4500 * kStepsPerMetre) {
+        return Surface::Snow;
+    }
+    return steps > 3000 * kStepsPerMetre ? Surface::Stone : Surface::Grass;
+}
+
 } // namespace
+
+std::int32_t land_height(const Land& land, std::int32_t x, std::int32_t z, std::int32_t block) {
+    return land.map != nullptr ? map_height(*land.map, x, z)
+                               : land_height(land.centre, x, z, block);
+}
+
+Column land_column(const Land& land, std::int32_t x, std::int32_t z, std::int32_t block) {
+    if (land.map == nullptr) {
+        return land_column(land.centre, x, z, block);
+    }
+    std::array<std::int32_t, 4> tops = {
+        map_height(*land.map, x, z),
+        map_height(*land.map, x + block, z),
+        map_height(*land.map, x, z + block),
+        map_height(*land.map, x + block, z + block),
+    };
+    const std::int32_t highest = *std::ranges::max_element(tops);
+    // The sea is level, and the land comes down to it.
+    for (std::int32_t& top : tops) {
+        top = std::max(top, 0);
+    }
+    return {
+        .x = x,
+        .z = z,
+        .across = block,
+        .layers =
+            {
+                {
+                    .bottom = kDeep,
+                    .tops = tops,
+                    .lid = Layer::kHigh,
+                    .surface = surface_at(highest),
+                },
+            },
+    };
+}
 
 std::int32_t land_height(Cell centre, std::int32_t x, std::int32_t z, std::int32_t block) {
     std::int64_t steps = std::int64_t{centre.y} * kStepsPerCell;
@@ -280,10 +389,11 @@ LandLevel land_level(const Land& land, std::int32_t level, Cell round) {
 std::vector<Piece> land_ground(const Land& land, std::int32_t x, std::int32_t z,
                                std::int32_t across_x, std::int32_t across_z) {
     std::vector<Column> columns;
-    std::int32_t lowest = land_height(land.centre, x, z, land.block);
+    std::int32_t lowest =
+        std::max(land_height(land, x, z, land.block), land.map != nullptr ? 0 : kDeep);
     for (std::int32_t at_x = x; at_x < x + across_x; at_x += land.block) {
         for (std::int32_t at_z = z; at_z < z + across_z; at_z += land.block) {
-            columns.push_back(land_column(land.centre, at_x, at_z, land.block));
+            columns.push_back(land_column(land, at_x, at_z, land.block));
             lowest =
                 std::min(lowest, *std::ranges::min_element(columns.back().layers.front().tops));
         }
@@ -354,6 +464,30 @@ Dungeon trial_land(Cell centre, std::int32_t reach, std::int32_t block, std::int
     return land;
 }
 
+Dungeon mapped_land(const Map& map, Cell start, std::int32_t reach, std::int32_t block,
+                    std::int32_t levels) {
+    Dungeon land;
+    land.land = Land{
+        .centre = {start.x, 0, start.z},
+        .map = &map,
+        .reach = reach,
+        .block = block,
+        // Always more than one size of block: the land of a map has no edge
+        // to stop at, so its ground is made where it is wanted.
+        .levels = std::clamp(levels, 2, kMostLandLevels),
+    };
+    // The open air is everything, as it is over the made-up land: as far as
+    // anything is ever seen from, two thousand kilometres.
+    constexpr std::int32_t kFar = 4'194'304;
+    land.sky.boxes.push_back({
+        .low = {start.x - kFar, -kFar, start.z - kFar},
+        .size = {2 * kFar, 2 * kFar, 2 * kFar},
+    });
+    const std::int32_t ground = std::max(map_height(map, start.x, start.z), 0);
+    land.start = position_of({start.x, floor_divide(ground, kStepsPerCell) + 1, start.z});
+    return land;
+}
+
 bool in_ground(const Land& land, Cell round, const Position& point) {
     const Cell cell = cell_of(point);
     // A level that is drawn at one size of block is all the land there is,
@@ -378,7 +512,7 @@ bool in_ground(const Land& land, Cell round, const Position& point) {
         return false;
     }
     const Cell corner(floor_divide(cell.x, block) * block, 0, floor_divide(cell.z, block) * block);
-    const Column column = land_column(land.centre, corner.x, corner.z, block);
+    const Column column = land_column(land, corner.x, corner.z, block);
     const Vec3 within = from_to(position_of(corner), point);
     const float across = static_cast<float>(block) * kCellSize;
     return std::ranges::any_of(column.layers, [&](const Layer& layer) {

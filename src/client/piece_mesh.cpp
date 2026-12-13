@@ -21,6 +21,9 @@ constexpr render::Color kStoneSide{0.44F, 0.38F, 0.32F};
 constexpr render::Color kGold{0.95F, 0.66F, 0.10F};
 constexpr render::Color kGrassLight{0.19F, 0.37F, 0.13F};
 constexpr render::Color kGrassDark{0.16F, 0.33F, 0.11F};
+constexpr render::Color kWater{0.10F, 0.22F, 0.42F};
+constexpr render::Color kSnowLight{0.86F, 0.88F, 0.90F};
+constexpr render::Color kSnowDark{0.80F, 0.82F, 0.85F};
 
 render::Vec3 to_render(world::Vec3 value) {
     return {value.x, value.y, value.z};
@@ -56,6 +59,12 @@ render::Color top_color(world::Surface surface, bool light, float height) {
     if (surface == world::Surface::Grass) {
         return light ? kGrassLight : kGrassDark;
     }
+    if (surface == world::Surface::Water) {
+        return kWater;
+    }
+    if (surface == world::Surface::Snow) {
+        return light ? kSnowLight : kSnowDark;
+    }
     const render::Color stone = light ? kStoneLight : kStoneDark;
     const float shade = 0.5F + (0.75F * height);
     return {stone.r * shade * (0.8F + (0.3F * height)), stone.g * shade,
@@ -63,6 +72,9 @@ render::Color top_color(world::Surface surface, bool light, float height) {
 }
 
 render::Color side_color(world::Surface surface) {
+    if (surface == world::Surface::Water) {
+        return kWater;
+    }
     return surface == world::Surface::Gold ? kGold : kStoneSide;
 }
 

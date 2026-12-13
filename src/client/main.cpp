@@ -5,8 +5,11 @@
 //           [--headless] [--size WxH] [--validate] [--gpu NAME] [--block N]
 //
 //   --scene NAME    what to run: dungeon (the default); land, a made-up
-//                   stretch of ground to try its shapes on; or tumble, the
-//                   physics test scene
+//                   stretch of ground to try its shapes on; world, the land
+//                   of the map of the world; or tumble, the physics test
+//                   scene
+//   --map FILE      the map the world is made from: assets/world.map unless
+//                   told otherwise, looked for from where the game is run
 //   --block N       in the land, make the ground of blocks N cells on a side:
 //                   2, 4 (the default) or 8
 //   --levels N      in the land, draw the ground in N sizes of block, each
@@ -22,6 +25,8 @@
 //   --validate      have Vulkan's validation layers check every call, and
 //                   fail if they report anything
 //   --gpu NAME      use the graphics device whose name contains NAME
+//   --camera Y,P,D  put the camera Y radians round, P radians above the
+//                   horizon and D metres from what it looks at, for a picture
 //   --viewcheck N   draw N pictures of each dungeon from cameras put anywhere,
 //                   check each against the rule for how dungeons are shown,
 //                   and exit: 0 if all were right
@@ -45,12 +50,14 @@
 #include <SDL3/SDL_vulkan.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -72,11 +79,31 @@ struct Options {
     bool validate = false;
     bool bot = false;
     std::string scene = "dungeon";
+    // Where the map of the world is, for the scene that is made from it.
+    std::string map = "assets/world.map";
     int block = 4;
     int levels = 13;
     std::string gpu;
     render::Extent size{.width = 1280, .height = 720};
+    // Where the camera is put, if anywhere is asked for: how far round, how
+    // far above the horizon, and how far off.
+    bool placed = false;
+    std::array<float, 3> camera{};
 };
+
+// Reads three numbers with commas between. False if that is not what it is.
+bool parse_camera(const char* text, std::array<float, 3>& camera) {
+    for (float& number : camera) {
+        char* end = nullptr;
+        number = std::strtof(text, &end);
+        const bool last = &number == &camera.back();
+        if (end == text || *end != (last ? '\0' : ',')) {
+            return false;
+        }
+        text = last ? end : std::next(end);
+    }
+    return true;
+}
 
 // Reads a size written like 1280x720. False if it is not one.
 bool parse_size(const std::string& text, render::Extent& size) {
@@ -102,6 +129,11 @@ bool parse_size(const std::string& text, render::Extent& size) {
 bool parse_valued(std::string_view name, const char* value, Options& options) {
     if (name == "--scene") {
         options.scene = value;
+    } else if (name == "--camera") {
+        options.placed = parse_camera(value, options.camera);
+        return options.placed;
+    } else if (name == "--map") {
+        options.map = value;
     } else if (name == "--screenshot") {
         options.screenshot_path = value;
     } else if (name == "--gpu") {
@@ -258,10 +290,28 @@ std::unique_ptr<client::Stage> make_stage(const Options& options, render::Render
     if (options.scene == "land") {
         return client::make_land_stage(renderer, options.block, options.levels, options.headless);
     }
+    if (options.scene == "world") {
+        return client::make_world_stage(renderer, options.map.c_str(), options.block,
+                                        options.levels, options.headless);
+    }
     if (options.scene == "tumble") {
         return client::make_tumble_stage(renderer);
     }
     return nullptr;
+}
+
+// The stage that was asked for, with its camera put where it was asked to be;
+// or nothing, having said why not.
+std::unique_ptr<client::Stage> placed_stage(const Options& options, render::Renderer& renderer) {
+    std::unique_ptr<client::Stage> stage = make_stage(options, renderer);
+    if (stage == nullptr && options.scene == "world") {
+        std::fprintf(stderr, "ersatsz: there is no map of the world at %s\n", options.map.c_str());
+    } else if (stage == nullptr) {
+        std::fprintf(stderr, "ersatsz: there is no scene called %s\n", options.scene.c_str());
+    } else if (options.placed) {
+        stage->look(options.camera[0], options.camera[1], options.camera[2]);
+    }
+    return stage;
 }
 
 SDL_Window* open_window() {
@@ -318,9 +368,8 @@ int run(const Options& options) {
         const bool clean = !options.validate || renderer->validation_messages() == 0;
         return right && clean ? 0 : 1;
     }
-    const std::unique_ptr<client::Stage> stage = make_stage(options, *renderer);
+    const std::unique_ptr<client::Stage> stage = placed_stage(options, *renderer);
     if (stage == nullptr) {
-        std::fprintf(stderr, "ersatsz: there is no scene called %s\n", options.scene.c_str());
         return 2;
     }
 

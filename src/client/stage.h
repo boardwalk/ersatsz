@@ -30,6 +30,12 @@ public:
 
     // A few words for the window's title.
     [[nodiscard]] virtual std::string status() const = 0;
+
+    // Puts the camera where a picture is wanted from: turned `yaw` radians
+    // round, `pitch` radians above the horizon, `distance` metres from what
+    // it looks at. A stage whose camera does not go round something takes no
+    // notice.
+    virtual void look(float /*yaw*/, float /*pitch*/, float /*distance*/) {}
 };
 
 // The first dungeon, with a character to run and jump around it. With `bot`,
@@ -44,6 +50,11 @@ std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot);
 // shows the same thing.
 std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, int levels,
                                        bool steady);
+
+// The land of a map, the same way, starting at a place chosen on the world
+// of seed 1. Nothing if there is no map at `map_path`.
+std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const char* map_path, int block,
+                                        int levels, bool steady);
 
 // The physics test scene from src/tumble.
 std::unique_ptr<Stage> make_tumble_stage(render::Renderer& renderer);

@@ -28,7 +28,7 @@ enum class Shape : std::uint8_t {
 enum class Side : std::uint8_t { East, South, West, North };
 
 // What the top of a piece is made of.
-enum class Surface : std::uint8_t { Stone, Gold, Grass };
+enum class Surface : std::uint8_t { Stone, Gold, Grass, Water, Snow };
 
 // Heights that are finer than a cell are counted in steps: this many to a
 // metre. Whole numbers, so that every machine has the same ground, and a

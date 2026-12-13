@@ -40,7 +40,7 @@ std::vector<DungeonMeshes::Made> make_rings(const world::Land& land, world::Cell
         const bool moved = index >= drawn.size() || !(drawn[index] == wanted);
         if (moved || inner_moved) {
             LandPatch patch{
-                .land = land.centre,
+                .land = land,
                 .x = wanted.x,
                 .z = wanted.z,
                 .blocks = wanted.blocks,

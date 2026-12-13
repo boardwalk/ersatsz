@@ -1,6 +1,7 @@
 #pragma once
 
 #include "world/dungeon.h"
+#include "world/map.h"
 #include "world/pieces.h"
 #include "world/position.h"
 
@@ -31,6 +32,13 @@ namespace world {
 // and falls over less than twice that cannot be told from heights that far
 // apart, and is left out, at its middle height.
 [[nodiscard]] std::int32_t land_height(Cell centre, std::int32_t x, std::int32_t z,
+                                       std::int32_t block);
+
+// The same for any land: the made-up land centred on `land.centre`, or the
+// land of `land.map`, which is how high the map says the ground is at the
+// middle of each of its squares and smoothly between them. A map's heights
+// are above the sea whatever the land's centre.
+[[nodiscard]] std::int32_t land_height(const Land& land, std::int32_t x, std::int32_t z,
                                        std::int32_t block);
 
 // One solid stretch of a column of ground.
@@ -64,6 +72,12 @@ struct Column {
 // at cell (x, anything, z). Both are multiples of `block`. What is hollowed
 // out of the land only shows in blocks of 4 m or less.
 [[nodiscard]] Column land_column(Cell centre, std::int32_t x, std::int32_t z, std::int32_t block);
+
+// The same for any land. The land of a map has no hollows in it. Where it is
+// under the sea its column is water, level with the sea, to be looked at and
+// for now to be stood on: there is nothing yet that is swum in.
+[[nodiscard]] Column land_column(const Land& land, std::int32_t x, std::int32_t z,
+                                 std::int32_t block);
 
 // The most sizes of block a land is drawn in: the last reaches 786 km, which
 // is well inside the open air that world::air_above declares.
@@ -106,6 +120,14 @@ struct LandLevel {
 // centre, and its ground is the first of its pieces.
 [[nodiscard]] Dungeon trial_land(Cell centre, std::int32_t reach, std::int32_t block,
                                  std::int32_t levels);
+
+// A level in the land of a map, with nothing in it but the ground and
+// somewhere to start: on the ground at the cell (start.x, anything, start.z).
+// Its ground is blocks `block` cells on a side, made where it is wanted with
+// land_ground, and it is drawn `levels` sizes of block deep, the first
+// reaching `reach` cells each way. The map has to outlast the level.
+[[nodiscard]] Dungeon mapped_land(const Map& map, Cell start, std::int32_t reach,
+                                  std::int32_t block, std::int32_t levels);
 
 // Whether a point is in the solid ground of the land that a level is part
 // of, as that ground is drawn round the cell `round`: in the blocks of

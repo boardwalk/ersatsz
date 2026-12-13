@@ -8,6 +8,7 @@
 #include "sim/sim.h"
 #include "world/dungeon.h"
 #include "world/land.h"
+#include "world/map.h"
 #include "world/pieces.h"
 #include "world/position.h"
 #include "world/spaces.h"
@@ -173,6 +174,17 @@ public:
         return text.data();
     }
 
+    void look(float yaw, float pitch, float distance) override {
+        camera_.yaw = yaw;
+        camera_.pitch = pitch;
+        camera_.distance = distance;
+    }
+
+    // Keeps the map that the stage's land is made from.
+    void keep(std::shared_ptr<const world::Map> map) {
+        map_ = std::move(map);
+    }
+
 private:
     // The ground of a land is made where the character is, chunk by chunk.
     [[nodiscard]] sim::Ground ground() const {
@@ -296,6 +308,7 @@ private:
     render::MeshId cube_;
     render::MeshId sphere_;
     DungeonMeshes meshes_;
+    std::shared_ptr<const world::Map> map_;
 };
 
 } // namespace
@@ -311,6 +324,26 @@ std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, in
     // somewhere.
     return std::make_unique<DungeonStage>(
         renderer, world::trial_land(world::Cell(6000, 0, 2000), 192, block, levels), false, steady);
+}
+
+std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const char* map_path, int block,
+                                        int levels, bool steady) {
+    std::optional<world::Map> read = world::load_map(map_path);
+    if (!read) {
+        return nullptr;
+    }
+    // The stage's land points into the map, so the map is kept for as long
+    // as the stage is.
+    auto map = std::make_shared<const world::Map>(std::move(*read));
+    // On a high plain under the highest mountains of the world of seed 1:
+    // 5,231 km east and 7,672 km south of its middle, at 1,460 m, with a
+    // wall of peaks from five to seven thousand metres some twenty
+    // kilometres to the north.
+    constexpr world::Cell kStart(10'461'184, 0, 15'343'616);
+    auto stage = std::make_unique<DungeonStage>(
+        renderer, world::mapped_land(*map, kStart, 192, block, levels), false, steady);
+    stage->keep(std::move(map));
+    return stage;
 }
 
 } // namespace client

@@ -24,9 +24,16 @@
 // walls and a roof.
 namespace world {
 
-// The made-up land that a level is part of, if it is: see world/land.h.
+struct Map;
+
+// The land that a level is part of, if it is: see world/land.h.
 struct Land {
+    // For the made-up land, where it is centred. For the land of a map,
+    // only where the level starts: a map says where its own land is.
     Cell centre;
+    // The map the land is made from, or nothing for the made-up land.
+    // Whoever makes the land keeps the map for as long as the land is used.
+    const Map* map = nullptr;
     // The level's own ground reaches this many cells each way from the
     // centre, in blocks this many cells on a side.
     std::int32_t reach = 0;

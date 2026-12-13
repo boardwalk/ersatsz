@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/scene.h"
+#include "world/dungeon.h"
 #include "world/position.h"
 
 #include <cstdint>
@@ -12,7 +13,7 @@ namespace client {
 // size.
 struct LandPatch {
     // The land it is part of.
-    world::Cell land;
+    world::Land land;
     // Its north-west corner, how many blocks it is across each way, and how
     // many cells a block is.
     std::int32_t x = 0;

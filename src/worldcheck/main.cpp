@@ -581,6 +581,83 @@ void check_map() {
     expect(!world::load_map(path.c_str()), "a file that is not there is not a map");
 }
 
+// The land that is made from a map.
+void check_map_land() {
+    // A map whose land is a ridge down the middle, 320 m at its highest and
+    // falling evenly to 10 m at the east and west edges, where a strip is
+    // put under the sea.
+    world::Map map = sound_map(8);
+    for (std::int32_t row = 0; row < map.across; ++row) {
+        map.heights[static_cast<std::size_t>(row) * static_cast<std::size_t>(map.across)] = -100;
+    }
+    const world::Land land = {
+        .centre = world::Cell(0, 0, 0),
+        .map = &map,
+        .reach = 192,
+        .block = 4,
+        .levels = 13,
+    };
+    const std::int32_t square = world::square_cells(map);
+    const std::int32_t round = world::kWorldSectors * world::kSectorCells;
+    // The middle of the square in a column and row of the map.
+    const auto middle = [&](std::int32_t column, std::int32_t row) {
+        return world::Cell(((column - (map.across / 2)) * square) + (square / 2), 0,
+                           ((row - (map.across / 2)) * square) + (square / 2));
+    };
+    const auto height = [&](world::Cell at) { return world::land_height(land, at.x, at.z, 1); };
+
+    bool as_mapped = true;
+    for (std::int32_t column = 0; column < map.across; ++column) {
+        const std::int32_t mapped = map.heights[(5 * static_cast<std::size_t>(map.across)) +
+                                                static_cast<std::size_t>(column)];
+        as_mapped = as_mapped && height(middle(column, 5)) == mapped * world::kStepsPerMetre;
+    }
+    expect(as_mapped, "at the middle of a square the ground is as high as the map says");
+
+    // Half way up an even slope, from 70 m at column 3 to 90 m at column 4.
+    const world::Cell between(middle(3, 5).x + (square / 2), 0, middle(3, 5).z);
+    expect(std::abs(height(between) - (80 * world::kStepsPerMetre)) <= 1,
+           "half way between two squares on an even slope the ground is half way up");
+
+    bool gentle = true;
+    bool same_round = true;
+    for (std::int32_t step = 0; step < 4000; ++step) {
+        // Across the lines between squares, and along a slant.
+        const world::Cell at(middle(2, 5).x + (step * 1049), 0, middle(2, 5).z + (step * 523));
+        const std::int32_t here = height(at);
+        gentle = gentle && std::abs(height({at.x + 1, 0, at.z}) - here) < 4 &&
+                 std::abs(height({at.x, 0, at.z + 1}) - here) < 4;
+        same_round = same_round && height({at.x - round, 0, at.z}) == here &&
+                     height({at.x, 0, at.z - round}) == here;
+    }
+    expect(gentle, "the ground of a map has no steps in it at the lines between squares");
+    expect(same_round, "the ground of a map is the same once round the world");
+
+    const world::Cell sea = middle(0, 5);
+    const world::Column under = world::land_column(land, sea.x, sea.z, 4);
+    expect(under.layers.size() == 1 && under.layers.front().surface == world::Surface::Water &&
+               std::ranges::all_of(under.layers.front().tops,
+                                   [](std::int32_t top) { return top == 0; }),
+           "where a map is under the sea the ground is water, level with the sea");
+    const world::Cell hill = middle(7, 5);
+    expect(world::land_column(land, hill.x, hill.z, 4).layers.front().surface ==
+               world::Surface::Grass,
+           "low ground on a map is grass");
+
+    const world::Dungeon level = world::mapped_land(map, hill, 192, 4, 13);
+    const world::Land mapped = level.land.value_or(world::Land{});
+    expect(mapped.map == &map && level.pieces.empty(),
+           "a level in the land of a map has that land and no pieces of its own");
+    expect(world::in_ground(mapped, hill, world::moved(level.start, {0.0F, -1.0F, 0.0F})) &&
+               !world::in_ground(mapped, hill, world::moved(level.start, {0.0F, 1.0F, 0.0F})),
+           "a level in the land of a map starts on its ground");
+    const std::vector<world::Piece> ground =
+        world::land_ground(mapped, hill.x, hill.z, world::kChunkCells, world::kChunkCells);
+    const std::size_t blocks = world::kChunkCells / 4;
+    expect(ground.size() == blocks * blocks,
+           "a chunk of a map's ground is one piece for each block");
+}
+
 } // namespace
 
 int main() {
@@ -595,6 +672,7 @@ int main() {
         check_spaces();
         check_dungeon();
         check_map();
+        check_map_land();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ersatsz-worldcheck: %s\n", error.what());
         return 1;

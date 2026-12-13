@@ -114,7 +114,7 @@ Because large-scale terrain is fixed after generation, content placement is a se
 
 ## First steps
 
-Proposed order. Each step ends with something to look at or a check that passes. Steps 1 and 2 are built.
+Proposed order. Each step ends with something to look at or a check that passes. Steps 1 and 2 are built, and the first part of step 3: see "In the game" below.
 
 1. **Generator and pictures.** A tool in the repository that goes from a seed to an uplift map, runs the erosion model with flow routing, lakes and sea level, and writes pictures of relief, rivers and drainage. Resolution is a setting, coarse for quick tries and fine for a real map. Since made a good deal more like land: see "Measuring against Earth" below.
 2. **Map file and checks.** Coarse heights, the river graph, lakes and sea level, in named sections so that more can be added. Checks: every river runs downhill to a lake or the sea, nothing loops, and the map is whole across the wrap.
@@ -137,6 +137,23 @@ What it does, in order:
 - **The map file.** Heights in whole metres on the generator's grid, river nodes (place, height of the water, how much water, next node down, lake), and lakes. It is a first try and will change when the game reads it. `world::map_faults` says what is wrong with a map, among other things a river that runs uphill, loses water, comes back on itself or crosses another without meeting it; the generator reads back what it wrote and checks it, and `build.py check` makes a small one.
 - **What counts as sea.** Water at or below sea level is sea only if it is joined to open sea. Ground that has sunk below sea level with land all round is a hollow like any other and holds a lake. On the map the floor of such a lake is put just above sea level, so it comes out shallower than it is.
 - **How long it takes.** About 8 seconds at 33 km squares, 37 seconds at 16 km, three minutes at 8 km. Not yet run at 2 km. Measuring takes about as long again at 8 km.
+
+### In the game
+
+`ersatsz --scene world` runs the game on the land of `assets/world.map` (or `--map FILE`), beside the made-up land of `--scene land`, which the checks and the pictures they compare still use. `--camera YAW,PITCH,DISTANCE` puts the camera for a picture taken with `--headless --screenshot`.
+
+What is there so far is heights and nothing else:
+
+- **The ground** is as high as the map says at the middle of each of its squares and smooth between them, with no crease at the lines between squares. It is worked out in whole numbers, so it is the same on every machine. The same function gives the pieces that are stood on and the surface that is drawn, at every size of block.
+- **The sea** is flat water at sea level, and can be stood on for now.
+- **Colour** goes by height alone: grass, bare rock above 3,000 m, snow above 4,500 m.
+- **The start** is a place chosen by hand on the world of seed 1, on a high plain under its highest mountains.
+
+What is missing, and shows:
+
+- **Everything smaller than a square.** A square is 8 km, so the ground near at hand is a bare even slope, and a range of mountains is a great smooth swell with no peaks or ridges. This is the next thing to do, and the map does not yet say how rugged each place should be.
+- **Rivers and lakes.** Lakes are dry hollows. The map does not yet say which squares are under which lake.
+- **The packaged game has no map in it**, and the build server does not fetch files kept with Git LFS, so nothing that is checked or shipped depends on the map yet.
 
 ### The world in use
 
