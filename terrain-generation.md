@@ -138,6 +138,16 @@ What it does, in order:
 - **What counts as sea.** Water at or below sea level is sea only if it is joined to open sea. Ground that has sunk below sea level with land all round is a hollow like any other and holds a lake. On the map the floor of such a lake is put just above sea level, so it comes out shallower than it is.
 - **How long it takes.** About 8 seconds at 33 km squares, 37 seconds at 16 km, three minutes at 8 km. Not yet run at 2 km. Measuring takes about as long again at 8 km.
 
+### The world in use
+
+`assets/world.map` is the world the game is to use for now: seed 1 on 8 km squares, with every setting left as it comes. It is kept with Git LFS. To make it again:
+
+    uv run build.py --config release build
+    build/linux-x86_64-release/bin/ersatsz-mapgen --seed 1 --across 4096 --out build/world-seed1
+    cp build/world-seed1/world.map assets/world.map
+
+The generator works in floating point on several threads, so another machine or another version of it may not make the same file byte for byte. The file that is kept is the world; the generator is how it was come by.
+
 ### Choosing a world
 
 `uv run tools/seed_sheet.py` makes one page, `build/seeds/seeds.html`, with a small picture and a few numbers for each of seeds 1 to 30 (or `--seeds 40-99`), on coarse squares so that it is quick. The page can be put in order of any of the numbers. The full pictures and the maps are left beside it, a folder for each seed.
