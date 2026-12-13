@@ -11,13 +11,13 @@
 
 namespace mapgen {
 
-void wear(const Grid& grid, const Flow& flow, std::span<const float> uplift,
-          std::span<const float> soft, const ErodeSettings& settings, std::span<float> ground) {
+void wear(const Grid& grid, const Flow& flow, const Land& land, const ErodeSettings& settings,
+          std::span<float> ground) {
     const std::size_t count = ground.size();
     const float cell = grid.square() * grid.square();
     std::vector<float> raised(count);
     for (std::size_t square = 0; square < count; ++square) {
-        raised[square] = ground[square] + (uplift[square] * settings.years);
+        raised[square] = ground[square] + (land.uplift[square] * settings.years);
     }
     // What does not change from one going-over to the next: how far each
     // square is from the one below it, how hard its river cuts, and how
@@ -31,8 +31,8 @@ void wear(const Grid& grid, const Flow& flow, std::span<const float> uplift,
             return;
         }
         run[square] = grid.apart(square, below);
-        cut[square] = settings.wear * soft[square] * std::sqrt(flow.area[square]) * settings.years /
-                      run[square];
+        cut[square] = settings.wear * land.soft[square] * std::sqrt(flow.area[square]) *
+                      settings.years / run[square];
         // Never more readily than a stream with one square of land
         // behind it and a metre of rain, however dry the country.
         drop[square] = settings.settle * std::min(cell / flow.area[square], 1.0F);
@@ -76,6 +76,15 @@ void wear(const Grid& grid, const Flow& flow, std::span<const float> uplift,
                                 (drop[square] * brought[square])) /
                                (1.0F + cut[square] + drop[square]);
             ground[square] = std::min(worn, base + (settings.steepest * run[square]));
+            // Ice wears what stands above the snow line down towards it,
+            // more where more snow falls, but no lower than the water the
+            // square drains to.
+            const float line = std::max(land.snow[square], base);
+            if (ground[square] > line) {
+                const float icy = settings.ice * settings.years *
+                                  std::sqrt(std::clamp(land.rain[square], 0.3F, 2.0F));
+                ground[square] = (ground[square] + (icy * line)) / (1.0F + icy);
+            }
             surface[square] = ground[square];
         }
         if (pass >= settings.passes || settings.settle <= 0) {
@@ -93,7 +102,7 @@ void wear(const Grid& grid, const Flow& flow, std::span<const float> uplift,
     }
 }
 
-void scale_land(const ErodeSettings& settings, std::span<float> ground) {
+float land_scale(const ErodeSettings& settings, std::span<const float> ground) {
     std::vector<float> land;
     for (const float height : ground) {
         if (height > 0) {
@@ -101,22 +110,19 @@ void scale_land(const ErodeSettings& settings, std::span<float> ground) {
         }
     }
     if (land.empty()) {
-        return;
+        return 1.0F;
     }
     // The height that a hundredth of the land is above.
     const auto top = land.size() - 1 - (land.size() / 100);
     std::nth_element(land.begin(), land.begin() + static_cast<std::ptrdiff_t>(top), land.end());
-    const float scale = settings.high / land[top];
-    // Above that the land is squeezed in under the highest it may be, the
-    // very highest the most.
-    const float room = settings.highest - settings.high;
+    return settings.high / land[top];
+}
+
+void scale_land(const ErodeSettings& settings, std::span<float> ground) {
+    const float scale = land_scale(settings, ground);
     for (float& height : ground) {
         if (height > 0) {
             height *= scale;
-            if (height > settings.high && room > 0) {
-                height =
-                    settings.high + (room * (1.0F - std::exp(-(height - settings.high) / room)));
-            }
         }
     }
 }

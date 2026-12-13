@@ -50,6 +50,12 @@ float ice_cover(const Grid& grid, const IceSettings& settings, Index square, flo
     return ice_at(settings, place_of(grid, square), ground);
 }
 
+float snow_line(const Grid& grid, const IceSettings& settings, Index square) {
+    const float cold = std::max(towards_cold(settings, place_of(grid, square)), 0.0F);
+    const float at_sea = settings.warmest - (settings.colder * cold * cold);
+    return std::max((at_sea - settings.snow) / settings.lapse, settings.lowest_snow);
+}
+
 void glaciate(const Grid& grid, const Flow& flow, const IceSettings& settings,
               std::span<float> ground) {
     const std::size_t count = grid.count();

@@ -17,13 +17,16 @@ struct ErodeSettings {
     // How easily rivers cut the ground. A river lowers its bed by this, times
     // the square root of the land draining through it in square metres, times
     // its slope, in metres a year. With more, the land settles into its
-    // shape sooner. How high it ends up is set by `highest`.
+    // shape sooner. How high it ends up is set by `high`.
     float wear = 1.0e-6F;
     // How high the land is when the wearing is done, in metres above the
-    // sea: a hundredth of it is higher than `high`, and none of it higher
-    // than `highest`.
+    // sea: a hundredth of it is higher than this.
     float high = 4000.0F;
-    float highest = 8000.0F;
+    // How hard ice wears ground that stands above the snow line: by this
+    // part of its height above the line each year. This is what keeps a
+    // mountain from rising for ever, and the less of it there is the higher
+    // the highest peaks stand over the line.
+    float ice = 1.2e-7F;
     // The steepest the ground stands, as a rise over a run.
     float steepest = 0.7F;
     // How readily a river drops what it carries. Everything worn off the land
@@ -47,28 +50,41 @@ struct ErodeSettings {
     float puddle = 5.0F;
 };
 
+// What the land is made of and what happens to it, square by square.
+struct Land {
+    // How fast it rises, in metres a year. Less than nothing is sinking.
+    std::span<const float> uplift;
+    // How easily its rock wears, against the usual.
+    std::span<const float> soft;
+    // How much rain falls on it in a year, in metres.
+    std::span<const float> rain;
+    // How high the snow line is over it, in the same metres as the ground:
+    // above this, snow lies all year and ice wears the ground down.
+    std::span<const float> snow;
+};
+
 // Wears the land for one step: it rises or sinks by its uplift, each river
 // cuts down towards the water it runs into, and what is cut is carried
 // downstream and some of it laid down again on the way. Where the rise and
 // the cutting balance, the land keeps its shape. Ground that ends the step
 // lower than the water it drains to is the floor of a lake, and keeps all
-// that its rivers bring. What reaches the sea is lost. `flow` is where the
-// water goes on the ground as it is before the step.
-// `soft` is how easily the rock of each square wears, against the usual.
-void wear(const Grid& grid, const Flow& flow, std::span<const float> uplift,
-          std::span<const float> soft, const ErodeSettings& settings, std::span<float> ground);
+// that its rivers bring. What reaches the sea is lost. Ground above the snow
+// line is worn by ice as well, faster the higher it stands and the more
+// snow falls on it. `flow` is where the water goes on the ground as it is
+// before the step.
+void wear(const Grid& grid, const Flow& flow, const Land& land, const ErodeSettings& settings,
+          std::span<float> ground);
 
-// Makes the land taller or lower all over, so that its highest hundredth is
-// as high as the settings ask, and squeezes what is higher still in under
-// the highest it may be. It goes by a hundredth of the land and not by the
-// one highest place, which may be a freak: a peak in a desert that nothing
-// wears down.
+// How much taller or lower the land has to be made all over for its highest
+// hundredth to be as high as the settings ask. It goes by a hundredth of the
+// land and not by the one highest place, which may be a freak.
+[[nodiscard]] float land_scale(const ErodeSettings& settings, std::span<const float> ground);
+
+// Makes the land that much taller or lower.
 //
 // Left to itself, the land comes out higher the finer the grid, because a
 // finer grid follows each river further up towards its source, where it is
-// steepest. But land that has settled into its shape under rivers that cut
-// half as easily is the same land twice as high, with every river where it
-// was. So the height can be chosen afterwards, and a coarse grid gives a
+// steepest. So the height is chosen afterwards, and a coarse grid gives a
 // fair look at what a fine one will make.
 void scale_land(const ErodeSettings& settings, std::span<float> ground);
 

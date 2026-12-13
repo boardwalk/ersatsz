@@ -63,7 +63,7 @@ const char* const kUsage =
     "  --late N          how many of the last steps the late lift takes (30)\n"
     "  --wear F          how easily rivers cut (1e-6)\n"
     "  --high F          a hundredth of the land is higher than this, metres (4000)\n"
-    "  --highest F       none of it is higher than this, metres (8000)\n"
+    "  --icewear F       how hard ice wears ground above the snow line (1.2e-7)\n"
     "  --settle F        how readily rivers drop what they carry (1)\n"
     "  --passes N        times a step goes over the land to settle it (2)\n"
     "  --silt F          how fast still water fills a lake, metres a year (1e-5)\n"
@@ -132,8 +132,8 @@ bool take(Options& options, std::string_view name, const char* value) {
         options.erode.wear = real();
     } else if (name == "--high") {
         options.erode.high = real();
-    } else if (name == "--highest") {
-        options.erode.highest = real();
+    } else if (name == "--icewear") {
+        options.erode.ice = real();
     } else if (name == "--passes") {
         options.erode.passes = whole();
     } else if (name == "--settle") {
@@ -165,8 +165,7 @@ bool sensible(const Options& options) {
            std::has_single_bit(static_cast<std::uint32_t>(options.across)) &&
            options.sketch.plates >= 2 && options.sketch.plates <= mapgen::kMostPlates &&
            options.sketch.land > 0 && options.sketch.land < 1 && options.erode.steps >= 1 &&
-           options.erode.years > 0 && options.erode.high > 0 &&
-           options.erode.highest >= options.erode.high && options.pixels >= 16 &&
+           options.erode.years > 0 && options.erode.high > 0 && options.pixels >= 16 &&
            options.pixels <= 8192;
 }
 
@@ -275,25 +274,38 @@ int run(const Options& options) {
         late_uplift[square] +=
             sketch.late[square] / (static_cast<float>(late_steps) * options.erode.years);
     }
+    mapgen::IceSettings ice = options.ice;
+    ice.seed = options.sketch.seed;
     std::vector<float> rain;
+    std::vector<float> snow(ground.size());
     for (std::int32_t step = 0; step < options.erode.steps; ++step) {
-        // The rain changes as the mountains rise, but not fast.
+        // The rain changes as the mountains rise, but not fast. So does how
+        // high the snow line is, in the metres the land is in while it is
+        // worn: those are bigger than true metres once the land has grown
+        // taller than it is to end up.
         if (step % 10 == 0) {
             rain = mapgen::rainfall(grid, ground);
+            const float scale = std::min(mapgen::land_scale(options.erode, ground), 1.0F);
+            for (Index square = 0; square < snow.size(); ++square) {
+                snow[square] = mapgen::snow_line(grid, ice, square) / scale;
+            }
         }
         const mapgen::Flow flow = mapgen::route(grid, ground, rain);
         if (step % 10 == 0) {
             report(step, ground, flow, seconds_since(start));
         }
         const bool late = step >= options.erode.steps - late_steps;
-        mapgen::wear(grid, flow, late ? late_uplift : sketch.uplift, sketch.soft, options.erode,
-                     ground);
+        const mapgen::Land land = {
+            .uplift = late ? late_uplift : sketch.uplift,
+            .soft = sketch.soft,
+            .rain = rain,
+            .snow = snow,
+        };
+        mapgen::wear(grid, flow, land, options.erode, ground);
     }
     mapgen::scale_land(options.erode, ground);
     {
         // The ice, and then the sea.
-        mapgen::IceSettings ice = options.ice;
-        ice.seed = options.sketch.seed;
         mapgen::glaciate(grid, mapgen::route(grid, ground, rain), ice, ground);
         const float rise = mapgen::raise_sea(ice, ground);
         mapgen::silt_inlets(grid, ice, ground);

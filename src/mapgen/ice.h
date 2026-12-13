@@ -25,6 +25,12 @@ struct IceSettings {
     float lapse = 0.0065F;
     // Where it is colder than this the ice lay, in the cold of the ice age.
     float freezing = 2.0F;
+    // Where it is colder than this, snow lies all year now; and the snow
+    // line is never lower than `lowest_snow` metres, however cold, since
+    // the ice of the coldest places is frozen to the ground and wears it
+    // little.
+    float snow = -3.0F;
+    float lowest_snow = 1500.0F;
     // How deep the ice dug along the biggest valleys, in metres. It digs
     // whether or not there is a way out for water below, which rivers
     // cannot, and that is what leaves lakes behind, and inlets where the
@@ -50,6 +56,9 @@ struct IceSettings {
 // thick. `ground` is how high the place is, in metres.
 [[nodiscard]] float ice_cover(const Grid& grid, const IceSettings& settings, Index square,
                               float ground);
+
+// How high the snow line is over a square now, in metres above the sea.
+[[nodiscard]] float snow_line(const Grid& grid, const IceSettings& settings, Index square);
 
 // Lets the ice dig. `flow` is where the water went before the ice came: the
 // ice followed the valleys too.
