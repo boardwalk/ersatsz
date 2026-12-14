@@ -385,6 +385,13 @@ private:
             feet + render::Vec3(0.0F, sim::kCharacterHalfHeight + sim::kCharacterRadius, 0.0F);
         const render::Vec3 nose =
             feet + (to_render(character.facing) * 0.36F) + render::Vec3(0.0F, 1.2F, 0.0F);
+        // The nose is turned the way the character faces, as well as put on
+        // that side of it: a turn about the upright that takes east to the
+        // facing, from the half of the angle between them.
+        const float half_cos = std::sqrt(std::max(0.0F, (1.0F + character.facing.x) * 0.5F));
+        const float half_sin = std::sqrt(std::max(0.0F, (1.0F - character.facing.x) * 0.5F));
+        const render::Quat turned(0.0F, character.facing.z > 0.0F ? -half_sin : half_sin, 0.0F,
+                                  half_cos);
         std::vector<render::Instance> instances = {
             {
                 .mesh = capsule_,
@@ -394,7 +401,7 @@ private:
             },
             {
                 .mesh = cube_,
-                .transform = render::transform(nose, {}, whole * 0.11F),
+                .transform = render::transform(nose, turned, whole * 0.11F),
                 .color = kNose,
                 .far_form = {},
             },
