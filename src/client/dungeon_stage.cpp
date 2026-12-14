@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -137,6 +138,13 @@ public:
                 flying_ = true;
                 flying_facing_ = partition_->character().facing;
             }
+        }
+        const bool away_key =
+            event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_R && !event.key.repeat;
+        const bool away_button = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                                 event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK;
+        if ((away_key || away_button) && !walker_) {
+            go_somewhere();
         }
         if (event.type == SDL_EVENT_GAMEPAD_ADDED && pad_ == nullptr) {
             pad_ = SDL_OpenGamepad(event.gdevice.which);
@@ -301,6 +309,38 @@ private:
         }
     }
 
+    // Takes the character somewhere else on the land of a map, anywhere in
+    // the world that is not sea, chosen by chance: to see what other country
+    // looks like. Walking, it is stood on the ground there, a new start for
+    // the world as putting down is; flying, it goes on flying, a little over
+    // the ground. Like flying, this is for getting about and is not in what
+    // the world keeps of what happened.
+    void go_somewhere() {
+        if (!map_ || !dungeon_.land) {
+            return;
+        }
+        // Any cell of the world, which is as far round as it is across.
+        constexpr std::int32_t kHalfWorld = (world::kWorldSectors / 2) * world::kSectorCells;
+        std::uniform_int_distribution<std::int32_t> anywhere(-kHalfWorld, kHalfWorld - 1);
+        // Land that stands this far out of the sea, in steps: ten metres.
+        constexpr std::int32_t kDry = 10 * world::kStepsPerMetre;
+        world::Cell cell(anywhere(chance_), 0, anywhere(chance_));
+        for (int tries = 0; tries < 200 && map_->height(cell.x, cell.z, 1024) < kDry; ++tries) {
+            cell = world::Cell(anywhere(chance_), 0, anywhere(chance_));
+        }
+        const world::Position on_sea = world::position_of(cell);
+        const float top = static_cast<float>(world::land_top(*dungeon_.land, on_sea)) /
+                          static_cast<float>(world::kStepsPerMetre);
+        const world::Position feet = world::moved(on_sea, {0.0F, top + 0.5F, 0.0F});
+        if (flying_) {
+            focus_ = world::moved(feet, {0.0F, kFocusHeight + 2.0F, 0.0F});
+            return;
+        }
+        partition_.reset();
+        partition_ = std::make_unique<sim::Partition>(dungeon_.pieces, feet, ground());
+        focus_ = world::moved(feet, {0.0F, kFocusHeight, 0.0F});
+    }
+
     // Puts the character down where it has flown to: a new start for the
     // world, there. In the ground, it is put on top of the ground. In a
     // dungeon, somewhere that is neither a room nor the open air is no
@@ -435,6 +475,9 @@ private:
     bool wires_ = false;
     // Whether the character is flying, and which way it faces as it does.
     bool flying_ = false;
+    // What chooses where to go when asked to go somewhere else: different
+    // every time the game is run.
+    std::mt19937 chance_{std::random_device{}()};
     world::Vec3 flying_facing_{1.0F, 0.0F, 0.0F};
 
     // What the camera looks at. It follows the character.

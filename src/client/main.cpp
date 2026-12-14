@@ -50,6 +50,11 @@
 // from it, so moving the camera out is how to go faster; and four times that
 // with shift or the right trigger held.
 //
+// In the world scene R, or a gamepad's back button, takes the character
+// somewhere else in the world, anywhere that is land, chosen by chance: to
+// see what other country looks like. The window's title says where it is, in
+// the terms --start takes.
+//
 // F3 draws the edges of every triangle over the picture, to show how the
 // world is made, and F3 again stops; --wires starts that way.
 //
