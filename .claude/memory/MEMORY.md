@@ -9,14 +9,16 @@
 - [Seeing into spaces](seeing-into-spaces.md) — how dungeons are shown: cut the view against the declared boxes of the place looked into, rooms and the open air alike (stencil count + arithmetic in the shader); world is ordinary closed meshes; checked by `--viewcheck`; only the camera decides; full history, dead ends and the user's steers
 - [User background](user-background.md) — experienced game dev, Rust and C++; wants code-first, bottom-up, step-by-step
 - [Work on main](work-on-main.md) — commit on main; no feature branches unless told
-- [Geometry constraints](geometry-constraints.md) — thousands of varied pieces, nothing pairwise, rendering must not depend on grid size or on exact joined-up surfaces
+- [Geometry constraints](geometry-constraints.md) — thousands of varied pieces, nothing pairwise, rendering must not depend on grid size or on exact joined-up surfaces; 2026-12-13 the placement rule was dropped: a piece is a shape, a position and a whole-number turn
 - [Easing library](easing-library.md) — src/ease: curves and followers for gradual change; unused since the dissolve went, kept by the user's decision; use and extend it, don't write one-off smoothing
 - [CPU decides, GPU draws](cpu-decides-gpu-draws.md) — keep logic out of shaders unless truly per-pixel; GPU budget is reserved for distant world rendering
 - [Checks at the end](checks-at-the-end.md) — no lint, format or full checks between iterations; run them once when the work is completely done
 - [Discuss before reworking](discuss-before-reworking.md) — on design-shaping notes, reply with diagnosis, rules and choices, and wait for a steer before changing code
 - [Keep it forgiving](keep-it-forgiving.md) — never override the user's tuning or tune harder; bot runs don't measure difficulty
-- [Verifying builds](verifying-builds.md) — build.py commands, checksum and screenshot checks, what has run on which machine, how CI results reach me
+- [Verifying builds](verifying-builds.md) — build.py commands, checksum and screenshot checks, `--viewcheck` and `--landcheck` by hand, what has run on which machine, how CI results reach me
 - [Frame capture](frame-capture.md) — noted for later 2026-12-12: record what went into a frame so it replays exactly; camera-only, full state, or both is undecided
 - [Landscape and far view](landscape-and-far-view.md) — 2026-12-12: terrain is full 3D, no heightfield; mild curve plus haze; planet size open; say "pieces", not "tiles"
 - [Pushing](pushing.md) — the user pushes themselves; do not ask or offer after a commit
-- [Terrain generation](terrain-generation.md) — 2026-12-12: generated terrain is next; an offline map of control data (rivers, not dense heights) the game makes land from; notes in two markdown files at the repo root
+- [Terrain generation](terrain-generation.md) — offline map of control data the game makes land from; rock beds, hollows, flying mode; far form in the vertex shader; 2026-12-14 walls cut into the mesh along the beds' own lines, the map's land stood on by its drawn triangles, cave and dungeon mouths must stay possible; notes in two markdown files at the repo root
+- [Game first](game-first.md) — 2026-12-14: the user fears scenery is leading the game; what the world is for in their words; join game and land before more terrain polish
+- [World storage direction](world-storage-direction.md) — 2026-12-14, for later: map plus rules for the land, a voxel store for caves and dungeons as patches; map compression and paging inevitable; measured sizes
