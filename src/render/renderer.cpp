@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -45,7 +46,7 @@ constexpr VkSampleCountFlagBits kSamples = VK_SAMPLE_COUNT_4_BIT;
 // before, so everything that changes from frame to frame exists twice.
 constexpr std::size_t kFramesInFlight = 2;
 
-constexpr std::uint32_t kMaxInstances = 16384;
+constexpr std::uint32_t kMaxInstances = 65536;
 
 // The parts of the shader that read what holds for a whole draw.
 constexpr VkShaderStageFlags kDrawStages =
@@ -66,6 +67,11 @@ struct Globals {
 struct InstanceData {
     Mat4 model;
     std::array<float, 4> color{};
+    // How the mesh turns into its far form: where round, east and south;
+    // from how far; by how far, or nothing for a mesh that does not.
+    std::array<float, 4> far_form{};
+    // And how far a whole share of a corner's far shift is.
+    std::array<float, 4> far_shift{};
 };
 
 struct DrawData {
@@ -95,6 +101,94 @@ struct Frame {
     Buffer instances;
     VkDescriptorSet set = VK_NULL_HANDLE;
 };
+
+// A corner of a mesh as the graphics card holds it: the same as a Vertex,
+// packed into two thirds of the room. There are millions of them.
+struct PackedVertex {
+    std::array<float, 3> position{};
+    float far_height = 0.0F;
+    // Ways up, each part as a sixteenth-bit share of one either way; and
+    // after each, the same for how far east and how far south the corner is
+    // in its far form.
+    std::array<std::int16_t, 4> normal{};
+    std::array<std::int16_t, 4> far_normal{};
+    // Colours, ten bits each of red, green and blue from the low end up.
+    std::uint32_t color = 0;
+    std::uint32_t far_color = 0;
+};
+
+std::array<std::int16_t, 4> packed(Vec3 normal, float shift) {
+    const auto part = [](float value) {
+        return static_cast<std::int16_t>(std::lround(std::clamp(value, -1.0F, 1.0F) * 32767.0F));
+    };
+    return {part(normal.x), part(normal.y), part(normal.z), part(shift)};
+}
+
+std::uint32_t packed(Color color) {
+    const auto part = [](float value) {
+        return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0F, 1.0F) * 1023.0F));
+    };
+    return part(color.r) | (part(color.g) << 10U) | (part(color.b) << 20U);
+}
+
+PackedVertex packed(const Vertex& vertex) {
+    return {
+        .position = {vertex.position.x, vertex.position.y, vertex.position.z},
+        .far_height = vertex.far_height,
+        .normal = packed(vertex.normal, vertex.far_east),
+        .far_normal = packed(vertex.far_normal, vertex.far_south),
+        .color = packed(vertex.color),
+        .far_color = packed(vertex.far_color),
+    };
+}
+
+// A stretch of one of the shared buffers: where it starts and how long it is.
+struct Stretch {
+    std::uint32_t first = 0;
+    std::uint32_t count = 0;
+};
+
+// Finds room in a buffer that is `size` long so far: in a stretch that was
+// given up, the first that is big enough, or else at the end, which makes
+// the buffer longer. Says where the room is.
+std::uint32_t take_room(std::vector<Stretch>& spare, std::size_t& size, std::uint32_t count) {
+    for (std::size_t i = 0; i < spare.size(); ++i) {
+        if (spare[i].count >= count) {
+            const std::uint32_t first = spare[i].first;
+            spare[i].first += count;
+            spare[i].count -= count;
+            if (spare[i].count == 0) {
+                spare.erase(spare.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+            return first;
+        }
+    }
+    const auto first = static_cast<std::uint32_t>(size);
+    size += count;
+    return first;
+}
+
+// Gives a stretch up. Stretches that were given up and lie end to end
+// become one.
+void give_room(std::vector<Stretch>& spare, Stretch stretch) {
+    if (stretch.count == 0) {
+        return;
+    }
+    const auto after = std::ranges::lower_bound(spare, stretch.first, {}, &Stretch::first);
+    const auto at = spare.insert(after, stretch);
+    const auto next = at + 1;
+    if (next != spare.end() && at->first + at->count == next->first) {
+        at->count += next->count;
+        spare.erase(next);
+    }
+    if (at != spare.begin()) {
+        const auto before = at - 1;
+        if (before->first + before->count == at->first) {
+            before->count += at->count;
+            spare.erase(at);
+        }
+    }
+}
 
 // Where one mesh lies in the shared vertex and index buffers.
 struct MeshRange {
@@ -207,6 +301,7 @@ public:
             vkDestroyPipeline(device_.device, cut_pipeline_, nullptr);
             vkDestroyPipeline(device_.device, count_pipeline_, nullptr);
             vkDestroyPipeline(device_.device, mark_pipeline_, nullptr);
+            vkDestroyPipeline(device_.device, wire_pipeline_, nullptr);
             vkDestroyPipelineLayout(device_.device, pipeline_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_.device, set_layout_, nullptr);
             if (allocator_ != nullptr) {
@@ -235,38 +330,39 @@ public:
     }
 
     MeshId add_mesh(const MeshData& mesh) {
-        meshes_.push_back({
-            .first_index = static_cast<std::uint32_t>(index_data_.size()),
-            .index_count = static_cast<std::uint32_t>(mesh.indices.size()),
-            .first_vertex = static_cast<std::int32_t>(vertex_data_.size()),
-            .index_room = static_cast<std::uint32_t>(mesh.indices.size()),
-            .vertex_room = static_cast<std::uint32_t>(mesh.vertices.size()),
-        });
-        vertex_data_.insert(vertex_data_.end(), mesh.vertices.begin(), mesh.vertices.end());
-        index_data_.insert(index_data_.end(), mesh.indices.begin(), mesh.indices.end());
-        meshes_changed_ = true;
-        return {static_cast<std::uint32_t>(meshes_.size() - 1)};
+        meshes_.emplace_back();
+        const MeshId id{static_cast<std::uint32_t>(meshes_.size() - 1)};
+        replace_mesh(id, mesh);
+        return id;
     }
 
     void replace_mesh(MeshId id, const MeshData& mesh) {
         MeshRange& range = meshes_.at(id.value);
         if (mesh.vertices.size() > range.vertex_room || mesh.indices.size() > range.index_room) {
-            // It has outgrown its place: it goes at the end, with room to
-            // grow a little more, and its old place is left unused.
-            range.first_vertex = static_cast<std::int32_t>(vertex_data_.size());
-            range.first_index = static_cast<std::uint32_t>(index_data_.size());
-            range.vertex_room = static_cast<std::uint32_t>(mesh.vertices.size() * 5 / 4);
-            range.index_room = static_cast<std::uint32_t>(mesh.indices.size() * 5 / 4);
-            vertex_data_.resize(vertex_data_.size() + range.vertex_room);
-            index_data_.resize(index_data_.size() + range.index_room);
-            meshes_changed_ = true;
-        } else {
-            meshes_replaced_.push_back(id.value);
+            // It has no place yet, or has outgrown the one it had: that is
+            // given up for something else to use, and it is put wherever
+            // there is room.
+            const Stretch old_vertices{
+                .first = static_cast<std::uint32_t>(range.first_vertex),
+                .count = range.vertex_room,
+            };
+            give_room(spare_vertices_, old_vertices);
+            give_room(spare_indices_, {.first = range.first_index, .count = range.index_room});
+            range.vertex_room = static_cast<std::uint32_t>(mesh.vertices.size());
+            range.index_room = static_cast<std::uint32_t>(mesh.indices.size());
+            range.first_vertex = static_cast<std::int32_t>(
+                take_room(spare_vertices_, vertices_used_, range.vertex_room));
+            range.first_index = take_room(spare_indices_, indices_used_, range.index_room);
         }
-        std::ranges::copy(mesh.vertices, vertex_data_.begin() + range.first_vertex);
-        std::ranges::copy(mesh.indices,
-                          index_data_.begin() + static_cast<std::ptrdiff_t>(range.first_index));
         range.index_count = static_cast<std::uint32_t>(mesh.indices.size());
+        // It is kept, packed, until the next frame is drawn, and put into
+        // the buffers then.
+        Waiting waiting{.id = id.value, .vertices = {}, .indices = mesh.indices};
+        waiting.vertices.reserve(mesh.vertices.size());
+        for (const Vertex& vertex : mesh.vertices) {
+            waiting.vertices.push_back(packed(vertex));
+        }
+        meshes_waiting_.push_back(std::move(waiting));
     }
 
     bool draw(const Scene& scene) {
@@ -281,10 +377,9 @@ public:
                 return false;
             }
         }
-        if (meshes_changed_ && !upload_meshes()) {
+        if (!put_meshes()) {
             return false;
         }
-        refresh_meshes();
 
         Frame& frame = frames_.at(frame_index_);
         vkWaitForFences(device_.device, 1, &frame.drawn, VK_TRUE, UINT64_MAX);
@@ -463,6 +558,8 @@ private:
         // sides of things that reach past the furthest the camera sees.
         VkPhysicalDeviceFeatures features{};
         features.depthClamp = VK_TRUE;
+        // Triangles drawn as their edges alone, to show how things are made.
+        features.fillModeNonSolid = VK_TRUE;
 
         vkb::PhysicalDeviceSelector selector(instance_);
         selector.set_minimum_version(1, 3)
@@ -597,7 +694,7 @@ private:
         };
         const VkVertexInputBindingDescription vertex_binding{
             .binding = 0,
-            .stride = sizeof(Vertex),
+            .stride = sizeof(PackedVertex),
             .inputRate = VK_VERTEX_INPUT_RATE_VERTEX,
         };
         const std::array attributes = {
@@ -605,19 +702,37 @@ private:
                 .location = 0,
                 .binding = 0,
                 .format = VK_FORMAT_R32G32B32_SFLOAT,
-                .offset = offsetof(Vertex, position),
+                .offset = offsetof(PackedVertex, position),
             },
             VkVertexInputAttributeDescription{
                 .location = 1,
                 .binding = 0,
-                .format = VK_FORMAT_R32G32B32_SFLOAT,
-                .offset = offsetof(Vertex, normal),
+                .format = VK_FORMAT_R16G16B16A16_SNORM,
+                .offset = offsetof(PackedVertex, normal),
             },
             VkVertexInputAttributeDescription{
                 .location = 2,
                 .binding = 0,
-                .format = VK_FORMAT_R32G32B32_SFLOAT,
-                .offset = offsetof(Vertex, color),
+                .format = VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+                .offset = offsetof(PackedVertex, color),
+            },
+            VkVertexInputAttributeDescription{
+                .location = 3,
+                .binding = 0,
+                .format = VK_FORMAT_R32_SFLOAT,
+                .offset = offsetof(PackedVertex, far_height),
+            },
+            VkVertexInputAttributeDescription{
+                .location = 4,
+                .binding = 0,
+                .format = VK_FORMAT_R16G16B16A16_SNORM,
+                .offset = offsetof(PackedVertex, far_normal),
+            },
+            VkVertexInputAttributeDescription{
+                .location = 5,
+                .binding = 0,
+                .format = VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+                .offset = offsetof(PackedVertex, far_color),
             },
         };
         VkPipelineVertexInputStateCreateInfo vertex_input{};
@@ -746,6 +861,25 @@ private:
             if (result != VK_SUCCESS) {
                 break;
             }
+        }
+        if (result == VK_SUCCESS) {
+            // The same as the first, drawing each triangle as its edges, a
+            // little nearer than it is, so that an edge shows over the
+            // triangle it is the edge of.
+            const std::array stages = {
+                stage(VK_SHADER_STAGE_VERTEX_BIT, "vertex_main"),
+                stage(VK_SHADER_STAGE_FRAGMENT_BIT, "fragment_main"),
+            };
+            pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
+            pipeline_info.pStages = stages.data();
+            raster.polygonMode = VK_POLYGON_MODE_LINE;
+            raster.depthClampEnable = VK_FALSE;
+            raster.depthBiasEnable = VK_TRUE;
+            raster.depthBiasConstantFactor = 2.0F;
+            raster.depthBiasSlopeFactor = 2.0F;
+            blend_attachment.colorWriteMask = 0xFU;
+            result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1, &pipeline_info,
+                                               nullptr, &wire_pipeline_);
         }
         vkDestroyShaderModule(device_.device, shader, nullptr);
         if (result != VK_SUCCESS) {
@@ -990,57 +1124,106 @@ private:
                              VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
     }
 
-    // Puts every mesh into one vertex buffer and one index buffer. For now
-    // these are in memory the CPU writes directly, and are made again whenever
-    // a mesh is added.
-    bool upload_meshes() {
-        vkDeviceWaitIdle(device_.device);
-        destroy_buffer(vertices_);
-        destroy_buffer(indices_);
-        const std::size_t vertex_bytes = vertex_data_.size() * sizeof(Vertex);
-        const std::size_t index_bytes = index_data_.size() * sizeof(std::uint32_t);
-        vertices_ = create_buffer(vertex_bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                                  VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-        indices_ = create_buffer(index_bytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                                 VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-        if (vertices_.buffer == VK_NULL_HANDLE || indices_.buffer == VK_NULL_HANDLE) {
+    // Runs a few commands and waits for them to be done.
+    template <typename Record> void run_once(const Record& record) {
+        VkCommandBufferAllocateInfo allocate{};
+        allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        allocate.commandPool = utility_pool_;
+        allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocate.commandBufferCount = 1;
+        VkCommandBuffer commands = VK_NULL_HANDLE;
+        vkAllocateCommandBuffers(device_.device, &allocate, &commands);
+        VkCommandBufferBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(commands, &begin);
+        record(commands);
+        vkEndCommandBuffer(commands);
+        VkCommandBufferSubmitInfo command_info{};
+        command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+        command_info.commandBuffer = commands;
+        VkSubmitInfo2 submit_info{};
+        submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+        submit_info.commandBufferInfoCount = 1;
+        submit_info.pCommandBufferInfos = &command_info;
+        vkQueueSubmit2(queue_, 1, &submit_info, VK_NULL_HANDLE);
+        vkQueueWaitIdle(queue_);
+        vkFreeCommandBuffers(device_.device, utility_pool_, 1, &commands);
+    }
+
+    // Makes one of the mesh buffers big enough for `wanted` bytes, with a
+    // quarter as much room again, if it is not: a new buffer, with what the
+    // old one held, `held` bytes of it, copied across by the graphics card.
+    // Nothing may be drawing from the buffer.
+    bool make_room(Buffer& buffer, VkDeviceSize& room, VkDeviceSize held, VkDeviceSize wanted,
+                   VkBufferUsageFlags usage) {
+        if (buffer.buffer != VK_NULL_HANDLE && wanted <= room) {
+            return true;
+        }
+        const VkDeviceSize bigger = std::max<VkDeviceSize>((wanted * 5) / 4, 65536);
+        Buffer made = create_buffer(
+            bigger, usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+        if (made.buffer == VK_NULL_HANDLE) {
             return false;
         }
-        if (vertices_.mapped == nullptr || indices_.mapped == nullptr) {
+        if (made.mapped == nullptr) {
+            destroy_buffer(made);
             return fail("mesh buffers could not be mapped");
         }
-        std::memcpy(vertices_.mapped, vertex_data_.data(), vertex_bytes);
-        std::memcpy(indices_.mapped, index_data_.data(), index_bytes);
-        vmaFlushAllocation(allocator_, vertices_.allocation, 0, VK_WHOLE_SIZE);
-        vmaFlushAllocation(allocator_, indices_.allocation, 0, VK_WHOLE_SIZE);
-        meshes_changed_ = false;
-        meshes_replaced_.clear();
+        if (buffer.buffer != VK_NULL_HANDLE && held > 0) {
+            run_once([&](VkCommandBuffer commands) {
+                const VkBufferCopy all{.srcOffset = 0, .dstOffset = 0, .size = held};
+                vkCmdCopyBuffer(commands, buffer.buffer, made.buffer, 1, &all);
+            });
+        }
+        destroy_buffer(buffer);
+        buffer = made;
+        room = bigger;
         return true;
     }
 
-    // Copies the meshes that were replaced where they were into the buffers.
-    void refresh_meshes() {
-        if (meshes_replaced_.empty()) {
-            return;
+    // Puts the meshes that are waiting into the vertex buffer and the index
+    // buffer that hold every mesh, which are in memory the CPU writes
+    // directly. Only what has changed is written; the buffers are made
+    // again, bigger, only when they are full.
+    bool put_meshes() {
+        if (meshes_waiting_.empty()) {
+            return true;
         }
         // Nothing may be drawing from the buffers while they change.
         vkDeviceWaitIdle(device_.device);
-        for (const std::uint32_t id : meshes_replaced_) {
-            const MeshRange& range = meshes_[id];
+        if (!make_room(vertices_, vertex_bytes_, vertex_bytes_held_,
+                       vertices_used_ * sizeof(PackedVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
+            !make_room(indices_, index_bytes_, index_bytes_held_,
+                       indices_used_ * sizeof(std::uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT)) {
+            return false;
+        }
+        for (const Waiting& waiting : meshes_waiting_) {
+            const MeshRange& range = meshes_[waiting.id];
+            // A mesh that was replaced again since has another place by now;
+            // and a mesh with nothing in it has nothing to put anywhere.
+            if (waiting.vertices.size() > range.vertex_room ||
+                waiting.indices.size() > range.index_room || waiting.vertices.empty() ||
+                waiting.indices.empty()) {
+                continue;
+            }
             const std::size_t vertex_from =
-                static_cast<std::size_t>(range.first_vertex) * sizeof(Vertex);
+                static_cast<std::size_t>(range.first_vertex) * sizeof(PackedVertex);
             const std::size_t index_from =
                 static_cast<std::size_t>(range.first_index) * sizeof(std::uint32_t);
             std::memcpy(static_cast<std::byte*>(vertices_.mapped) + vertex_from,
-                        &vertex_data_[static_cast<std::size_t>(range.first_vertex)],
-                        static_cast<std::size_t>(range.vertex_room) * sizeof(Vertex));
+                        waiting.vertices.data(), waiting.vertices.size() * sizeof(PackedVertex));
             std::memcpy(static_cast<std::byte*>(indices_.mapped) + index_from,
-                        &index_data_[range.first_index],
-                        static_cast<std::size_t>(range.index_room) * sizeof(std::uint32_t));
+                        waiting.indices.data(), waiting.indices.size() * sizeof(std::uint32_t));
         }
         vmaFlushAllocation(allocator_, vertices_.allocation, 0, VK_WHOLE_SIZE);
         vmaFlushAllocation(allocator_, indices_.allocation, 0, VK_WHOLE_SIZE);
-        meshes_replaced_.clear();
+        vertex_bytes_held_ = vertices_used_ * sizeof(PackedVertex);
+        index_bytes_held_ = indices_used_ * sizeof(std::uint32_t);
+        meshes_waiting_.clear();
+        meshes_waiting_.shrink_to_fit();
+        return true;
     }
 
     // Copies instances into this frame's buffer from `slot` on, the same
@@ -1059,11 +1242,22 @@ private:
         auto* out = static_cast<InstanceData*>(frame.instances.mapped);
         for (const Instance* instance : order) {
             if (slot == kMaxInstances) {
+                // Never without saying so: what is left out is missing
+                // from the picture.
+                if (!said_too_many_) {
+                    std::fprintf(stderr,
+                                 "ersatsz: more to draw than there is room for: some of it is "
+                                 "left out\n");
+                    said_too_many_ = true;
+                }
                 break;
             }
+            const FarForm far = instance->far_form.value_or(FarForm{});
             const InstanceData data{
                 .model = instance->transform,
                 .color = {instance->color.r, instance->color.g, instance->color.b, 1.0F},
+                .far_form = {far.round.x, far.round.z, far.from, far.to},
+                .far_shift = {far.shift, 0.0F, 0.0F, 0.0F},
             };
             std::memcpy(&out[slot], &data, sizeof(data));
             const MeshRange& mesh = meshes_[instance->mesh.value];
@@ -1116,6 +1310,7 @@ private:
                     .mesh = cube_,
                     .transform = transform(box.low + half, {}, half),
                     .color = view.cut->face,
+                    .far_form = {},
                 });
                 through.push_back(into.back());
                 through.back().color = scene.background;
@@ -1222,6 +1417,16 @@ private:
                 draw_calls(commands, *calls, with(pipeline_));
             }
         }
+        if (scene.wires && !view.cut) {
+            // The edges of the world's triangles, over what has been drawn
+            // of them and hidden by whatever is nearer.
+            How wires = with(wire_pipeline_);
+            wires.colours = Colours::Edge;
+            wires.writes_depth = false;
+            for (const std::vector<DrawCall>* calls : {&view.solids, &view.ground}) {
+                draw_calls(commands, *calls, wires);
+            }
+        }
         vkCmdEndRendering(commands);
 
         // Ready to be copied from: to the screen, or by read_pixels.
@@ -1232,7 +1437,7 @@ private:
     // How a draw is coloured, numbered as mesh.slang's Draw has it: lit, or
     // in the instances' own colours unlit, or that even in a picture that is
     // coloured by position.
-    enum class Colours : std::uint8_t { Lit = 0, Flat = 1, Plain = 2, Background = 3 };
+    enum class Colours : std::uint8_t { Lit = 0, Flat = 1, Plain = 2, Background = 3, Edge = 4 };
 
     // Which faces of what it draws are drawn: those seen from in front, as
     // usual, or from behind, or both.
@@ -1244,6 +1449,7 @@ private:
         Faces faces = Faces::Front;
         // Whether the nearer hides the further, and is remembered as nearer.
         bool depth = true;
+        bool writes_depth = true;
         Colours colours = Colours::Lit;
         // Drawn only where the pixel's number, taking the bits of `of`,
         // compares this way with `with`: the test is of `with` against the
@@ -1282,7 +1488,7 @@ private:
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, how.pipeline);
         vkCmdSetCullMode(commands, left_out(how.faces));
         vkCmdSetDepthCompareOp(commands, how.depth ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_ALWAYS);
-        vkCmdSetDepthWriteEnable(commands, how.depth ? VK_TRUE : VK_FALSE);
+        vkCmdSetDepthWriteEnable(commands, how.depth && how.writes_depth ? VK_TRUE : VK_FALSE);
         const bool numbers = how.where != VK_COMPARE_OP_ALWAYS || how.changes != 0;
         vkCmdSetStencilTestEnable(commands, numbers ? VK_TRUE : VK_FALSE);
         vkCmdSetStencilOp(commands, VK_STENCIL_FACE_FRONT_BIT, VK_STENCIL_OP_KEEP, how.front,
@@ -1465,6 +1671,7 @@ private:
     VkPipeline cut_pipeline_ = VK_NULL_HANDLE;
     VkPipeline count_pipeline_ = VK_NULL_HANDLE;
     VkPipeline mark_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline wire_pipeline_ = VK_NULL_HANDLE;
     // A cube from -1 to 1 on every axis, for the boxes of a cut.
     MeshId cube_;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
@@ -1472,10 +1679,30 @@ private:
     std::array<Frame, kFramesInFlight> frames_;
     std::size_t frame_index_ = 0;
 
-    // Every mesh, as the caller gave it and as the GPU holds it.
-    std::vector<Vertex> vertex_data_;
-    std::vector<std::uint32_t> index_data_;
+    // Where every mesh is in the buffers the GPU holds: how many vertices
+    // and indices have a place, counting the stretches among them that a
+    // mesh has given up; how many bytes the buffers have room for; and how
+    // many they held when last filled.
+    std::size_t vertices_used_ = 0;
+    std::size_t indices_used_ = 0;
+    std::vector<Stretch> spare_vertices_;
+    std::vector<Stretch> spare_indices_;
+    VkDeviceSize vertex_bytes_ = 0;
+    VkDeviceSize index_bytes_ = 0;
+    VkDeviceSize vertex_bytes_held_ = 0;
+    VkDeviceSize index_bytes_held_ = 0;
     std::vector<MeshRange> meshes_;
+    // A mesh that has been given to the renderer and is not in the buffers
+    // yet: which mesh, and its corners and triangles as the buffers have
+    // them.
+    struct Waiting {
+        std::uint32_t id = 0;
+        std::vector<PackedVertex> vertices;
+        std::vector<std::uint32_t> indices;
+    };
+    std::vector<Waiting> meshes_waiting_;
+    // Whether it has been said that there was more to draw than room for.
+    bool said_too_many_ = false;
     Buffer vertices_;
     Buffer indices_;
 
@@ -1494,8 +1721,6 @@ private:
     std::vector<VkSemaphore> presentable_;
 
     // Meshes replaced where they were since the buffers were last filled.
-    std::vector<std::uint32_t> meshes_replaced_;
-    bool meshes_changed_ = false;  // a mesh was added since the buffers were filled
     bool drawn_ = false;           // `color_` holds a finished frame
     bool swapchain_stale_ = false; // the screen changed; make a new swapchain
 };

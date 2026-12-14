@@ -109,6 +109,8 @@ struct Spot {
     float soft = 1;
     // Unevenness in the ground it starts with, nothing to one.
     float rough = 0;
+    // How deep its rock is in beds, in metres.
+    float cover = 0;
     std::uint8_t plate = 0;
 };
 
@@ -265,6 +267,10 @@ Spot spot_at(const std::vector<Plate>& plates, std::uint64_t seed, float u, floa
         .soft = std::exp((1.1F * layered(u, v, 16, 2, seed + 1200)) +
                          (0.9F * layered(u, v, 128, 3, seed + 1300))),
         .rough = std::clamp(0.5F + layered(u, v, 256, 3, seed + 1400), 0.0F, 1.0F),
+        // Beds lie thick over some countries and thin over others, and over
+        // about a third of the world there are none: old hard rock at the
+        // surface.
+        .cover = 5000.0F * std::max(0.3F + (1.2F * layered(u, v, 4, 3, seed + 1500)), 0.0F),
         .plate = static_cast<std::uint8_t>(nearest),
     };
 }
@@ -289,6 +295,7 @@ Sketch make_sketch(const Grid& grid, const SketchSettings& settings) {
         .uplift = std::vector<float>(count),
         .late = std::vector<float>(count),
         .soft = std::vector<float>(count),
+        .cover = std::vector<float>(count),
         .plate = std::vector<std::uint8_t>(count),
     };
     std::vector<float> swell(count);
@@ -310,6 +317,7 @@ Sketch make_sketch(const Grid& grid, const SketchSettings& settings) {
                 rough[square] = spot.rough;
                 sketch.late[square] = spot.late;
                 sketch.soft[square] = spot.soft;
+                sketch.cover[square] = spot.cover;
                 sketch.plate[square] = spot.plate;
             }
         }

@@ -46,6 +46,7 @@ render::Scene tumble_scene(const tumble::World& world, const TumbleMeshes& meshe
             .mesh = body.kind == tumble::Kind::LooseBall ? meshes.sphere : meshes.cube,
             .transform = render::transform(position, rotation, {body.size, body.size, body.size}),
             .color = color_of(body),
+            .far_form = {},
         });
     }
     const auto character = world.character_position();
@@ -54,6 +55,7 @@ render::Scene tumble_scene(const tumble::World& world, const TumbleMeshes& meshe
         .transform =
             render::transform({character[0], character[1], character[2]}, {}, {1.0F, 1.0F, 1.0F}),
         .color = kCharacter,
+        .far_form = {},
     });
     return scene;
 }

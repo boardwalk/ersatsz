@@ -13,6 +13,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -227,18 +228,19 @@ private:
         return hit.mFraction * reach;
     }
 
-    // What a piece collides as, with the piece's lowest corner at the shape's
-    // own origin.
+    // What a piece collides as, with where the piece is at `at`, measured
+    // from the origin of the shapes. A piece that is turned is the solid its
+    // corners enclose once they are turned, which is what is drawn of it.
     static void add_shape(JPH::StaticCompoundShapeSettings& shapes, const world::Piece& piece,
                           world::Vec3 at) {
-        if (piece.shape == world::Shape::Box) {
-            const JPH::Vec3 half = to_jolt(world::to_metres(piece.size) * 0.5F);
+        if (piece.shape == world::Shape::Box && piece.turn == world::Turn{}) {
+            const JPH::Vec3 half = to_jolt(piece.size * 0.5F);
             shapes.AddShape(to_jolt(at) + half, JPH::Quat::sIdentity(), new JPH::BoxShape(half));
             return;
         }
         JPH::Array<JPH::Vec3> points;
         for (const world::Vec3 point : world::corners(piece)) {
-            points.push_back(to_jolt(point));
+            points.push_back(to_jolt(world::placed(piece, point)));
         }
         const JPH::ShapeSettings::ShapeResult hull = JPH::ConvexHullShapeSettings(points).Create();
         if (hull.HasError()) {
@@ -258,8 +260,8 @@ private:
             JPH::StaticCompoundShapeSettings shapes;
             shapes.SetEmbedded();
             for (const world::Piece& piece : chunk_pieces) {
-                add_shape(shapes, piece, world::to_metres(piece.low - chunk));
-                lowest = std::min(lowest, piece.low.y);
+                add_shape(shapes, piece, world::from_to(world::position_of(chunk), piece.at));
+                lowest = std::min(lowest, world::cell_of(world::bounds(piece).low).y);
             }
             const JPH::BodyCreationSettings settings(
                 shapes.Create().Get(), to_jolt(corner(chunk)), JPH::Quat::sIdentity(),
@@ -322,17 +324,47 @@ private:
     };
 
     [[nodiscard]] MadeGround make_ground(world::Cell chunk) const {
-        const std::vector<world::Piece> pieces = ground_(chunk);
+        const ChunkGround ground = ground_(chunk);
+        const bool surface = !ground.faces.triangles.empty();
+        if (ground.pieces.empty() && !surface) {
+            return {.shape = nullptr, .from = chunk};
+        }
         world::Cell from(chunk.x, std::numeric_limits<std::int32_t>::max(), chunk.z);
-        for (const world::Piece& piece : pieces) {
-            from.y = std::min(from.y, piece.low.y);
+        for (const world::Piece& piece : ground.pieces) {
+            from.y = std::min(from.y, world::cell_of(world::bounds(piece).low).y);
+        }
+        if (surface) {
+            from.y = std::min(from.y, ground.faces.from.y);
         }
         JPH::StaticCompoundShapeSettings shapes;
         shapes.SetEmbedded();
-        for (const world::Piece& piece : pieces) {
-            add_shape(shapes, piece, world::to_metres(piece.low - from));
+        for (const world::Piece& piece : ground.pieces) {
+            add_shape(shapes, piece, world::from_to(world::position_of(from), piece.at));
         }
-        return {.shape = pieces.empty() ? nullptr : shapes.Create().Get(), .from = from};
+        if (surface) {
+            add_surface(
+                shapes, ground.faces,
+                world::from_to(world::position_of(from), world::position_of(ground.faces.from)));
+        }
+        return {.shape = shapes.Create().Get(), .from = from};
+    }
+
+    // A surface of triangles as one shape that is bumped into from either
+    // side, with where it is measured from at `at`.
+    static void add_surface(JPH::StaticCompoundShapeSettings& shapes, const world::LandFaces& faces,
+                            world::Vec3 at) {
+        JPH::TriangleList triangles;
+        triangles.reserve(faces.triangles.size());
+        for (const std::array<world::Vec3, 3>& triangle : faces.triangles) {
+            triangles.emplace_back(to_jolt(triangle[0]), to_jolt(triangle[1]),
+                                   to_jolt(triangle[2]));
+        }
+        const JPH::ShapeSettings::ShapeResult mesh = JPH::MeshShapeSettings(triangles).Create();
+        if (mesh.HasError()) {
+            throw std::runtime_error("a surface of ground cannot be stood on: " +
+                                     std::string(std::string_view(mesh.GetError())));
+        }
+        shapes.AddShape(to_jolt(at), JPH::Quat::sIdentity(), mesh.Get());
     }
 
     // Makes the ground that is made as wanted be that of the chunks round

@@ -81,13 +81,9 @@ public:
         }
         const std::int32_t top = base_.y + cells(span.high).y;
         for (const Box& part : solid) {
-            dungeon_.pieces.push_back({
-                .shape = Shape::Box,
-                .surface = part.low.y + part.size.y == top ? Surface::Grass : Surface::Stone,
-                .high = Side::East,
-                .low = part.low,
-                .size = part.size,
-            });
+            dungeon_.pieces.push_back(
+                on_grid(Shape::Box, part,
+                        part.low.y + part.size.y == top ? Surface::Grass : Surface::Stone));
         }
     }
 
@@ -117,13 +113,7 @@ private:
     }
 
     void add(Shape shape, Side highest, Span span, Surface surface) {
-        dungeon_.pieces.push_back({
-            .shape = shape,
-            .surface = surface,
-            .high = highest,
-            .low = base_ + cells(span.low),
-            .size = cells(span.high) - cells(span.low),
-        });
+        dungeon_.pieces.push_back(on_grid(shape, box_of(span), surface, highest));
     }
 
     Cell base_;

@@ -1,15 +1,15 @@
 #include "client/piece_mesh.h"
 
-#include "world/faces.h"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <utility>
+#include <vector>
 
 namespace client {
 
@@ -27,25 +27,6 @@ constexpr render::Color kSnowDark{0.80F, 0.82F, 0.85F};
 
 render::Vec3 to_render(world::Vec3 value) {
     return {value.x, value.y, value.z};
-}
-
-// The lowest and highest the pieces reach, in cells, to shade the ground by
-// height.
-struct Heights {
-    std::int32_t low = 0;
-    std::int32_t high = 1;
-};
-
-Heights heights_of(const std::vector<world::Piece>& pieces) {
-    Heights heights{
-        .low = std::numeric_limits<std::int32_t>::max(),
-        .high = std::numeric_limits<std::int32_t>::min(),
-    };
-    for (const world::Piece& piece : pieces) {
-        heights.low = std::min(heights.low, piece.low.y);
-        heights.high = std::max(heights.high, piece.low.y + piece.size.y);
-    }
-    return heights;
 }
 
 // The colour of a piece's top where it is `height` of the way from the lowest
@@ -78,14 +59,6 @@ render::Color side_color(world::Surface surface) {
     return surface == world::Surface::Gold ? kGold : kStoneSide;
 }
 
-// Which of the checkerboard's two shades the metre square at a cell has.
-bool light_square(std::int32_t x, std::int32_t z) {
-    return (world::floor_divide(x, world::kCellsPerMetre) +
-            world::floor_divide(z, world::kCellsPerMetre)) %
-               2 ==
-           0;
-}
-
 // A flat face with these corners in order round its edge, either way round,
 // seen from the side that `out` points to. It is made of triangles that all
 // have the first corner.
@@ -94,15 +67,31 @@ void add_face(render::MeshData& mesh, std::vector<render::Vec3> corners, render:
     if (corners.size() < 3) {
         return;
     }
-    render::Vec3 normal = render::normalize(
-        render::cross(corners.at(1) - corners.at(0), corners.at(2) - corners.at(0)));
+    // The way the face looks, from all of its corners: any three of them
+    // may be nearly in a line.
+    render::Vec3 across;
+    for (std::size_t i = 1; i + 1 < corners.size(); ++i) {
+        across = across +
+                 render::cross(corners.at(i) - corners.at(0), corners.at(i + 1) - corners.at(0));
+    }
+    if (render::dot(across, across) <= 0.0F) {
+        return;
+    }
+    render::Vec3 normal = render::normalize(across);
     if (render::dot(normal, out) < 0.0F) {
         std::reverse(corners.begin() + 1, corners.end());
         normal = normal * -1.0F;
     }
     const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
     for (const render::Vec3 corner : corners) {
-        mesh.vertices.push_back({.position = corner, .normal = normal, .color = color});
+        mesh.vertices.push_back({
+            .position = corner,
+            .normal = normal,
+            .color = color,
+            .far_height = 0.0F,
+            .far_normal = {},
+            .far_color = {},
+        });
     }
     for (std::uint32_t i = 2; i < corners.size(); ++i) {
         mesh.indices.insert(mesh.indices.end(), {first, first + i - 1, first + i});
@@ -131,153 +120,146 @@ void smooth(render::MeshData& mesh, const std::vector<std::size_t>& vertices) {
     }
 }
 
-// Where faces are divided: along every whole metre, which is where the
-// squares of the checkerboard meet, and along every plane in which some piece
-// begins or ends. One list of places for each axis.
-using Lines = std::array<std::vector<std::int32_t>, 3>;
+// Faces are divided along the planes of a lattice in the world, this far
+// apart each way: half the side of a square of the checkerboard. A face is
+// divided the same way whatever piece it belongs to, so the faces of pieces
+// that are built on the grid meet corner to corner with those of their
+// neighbours, with no gap for anything to show through, and nothing has to
+// know what is next to what. Pieces put anywhere are closed all round each
+// by itself, which is all that anything that draws them needs.
+constexpr float kLattice = 0.5F;
+// A corner this near a plane of the lattice is on it: a piece turned a
+// quarter of the way round has its corners on the lattice to within what a
+// float can hold, and no nearer.
+constexpr float kOnLattice = 1.0e-4F;
 
-Lines lines_of(const std::vector<world::Piece>& pieces) {
-    Lines lines;
-    for (const world::Piece& piece : pieces) {
-        const world::Cell end = piece.low + piece.size;
-        lines[0].insert(lines[0].end(), {piece.low.x, end.x});
-        lines[1].insert(lines[1].end(), {piece.low.y, end.y});
-        lines[2].insert(lines[2].end(), {piece.low.z, end.z});
+using Polygon = std::vector<render::Vec3>;
+
+float along(render::Vec3 point, int axis) {
+    if (axis == 0) {
+        return point.x;
     }
-    for (std::vector<std::int32_t>& line : lines) {
-        std::ranges::sort(line);
-        const auto repeats = std::ranges::unique(line);
-        line.erase(repeats.begin(), repeats.end());
-    }
-    return lines;
+    return axis == 1 ? point.y : point.z;
 }
 
-// Where to divide a run of cells: its two ends, and between them every whole
-// metre and every one of `lines`.
-std::vector<std::int32_t> cuts(std::int32_t low, std::int32_t high,
-                               const std::vector<std::int32_t>& lines) {
-    std::vector<std::int32_t> at = {low};
-    auto line = std::ranges::upper_bound(lines, low);
-    for (std::int32_t cell = low + 1; cell < high; ++cell) {
-        while (line != lines.end() && *line < cell) {
-            ++line;
-        }
-        if (cell % world::kCellsPerMetre == 0 || (line != lines.end() && *line == cell)) {
-            at.push_back(cell);
-        }
+float on_lattice(float value) {
+    const float nearest = std::round(value / kLattice) * kLattice;
+    return std::abs(value - nearest) < kOnLattice ? nearest : value;
+}
+
+// Where the edge between two corners crosses a plane. The same edge gives
+// the same point whichever way round it is taken, so that two faces that
+// share an edge are divided at the same places along it.
+render::Vec3 crossing(render::Vec3 a, render::Vec3 b, int axis, float at) {
+    const auto first = [](render::Vec3 p, render::Vec3 q) {
+        return std::array{p.x, p.y, p.z} < std::array{q.x, q.y, q.z};
+    };
+    if (first(b, a)) {
+        std::swap(a, b);
     }
-    at.push_back(high);
-    return at;
+    const float share = (at - along(a, axis)) / (along(b, axis) - along(a, axis));
+    // On the plane exactly, and on any other plane of the lattice that it
+    // comes within a hair of: otherwise the next plane cuts a sliver off.
+    const render::Vec3 point = a + ((b - a) * share);
+    return {
+        axis == 0 ? at : on_lattice(point.x),
+        axis == 1 ? at : on_lattice(point.y),
+        axis == 2 ? at : on_lattice(point.z),
+    };
+}
+
+// Divides a flat face along the planes of the lattice that cross one axis.
+std::vector<Polygon> divided(const Polygon& face, int axis) {
+    float low = along(face.front(), axis);
+    float high = low;
+    for (const render::Vec3 corner : face) {
+        low = std::min(low, along(corner, axis));
+        high = std::max(high, along(corner, axis));
+    }
+    std::vector<Polygon> parts;
+    Polygon rest = face;
+    const auto first = static_cast<std::int64_t>(std::floor(low / kLattice)) + 1;
+    for (std::int64_t plane = first; static_cast<float>(plane) * kLattice < high; ++plane) {
+        const float at = static_cast<float>(plane) * kLattice;
+        Polygon below;
+        Polygon above;
+        for (std::size_t i = 0; i < rest.size(); ++i) {
+            const render::Vec3 here = rest[i];
+            const render::Vec3 next = rest[(i + 1) % rest.size()];
+            const float from = along(here, axis) - at;
+            const float to = along(next, axis) - at;
+            if (from <= 0.0F) {
+                below.push_back(here);
+            }
+            if (from >= 0.0F) {
+                above.push_back(here);
+            }
+            if ((from < 0.0F && to > 0.0F) || (from > 0.0F && to < 0.0F)) {
+                const render::Vec3 cut = crossing(here, next, axis, at);
+                below.push_back(cut);
+                above.push_back(cut);
+            }
+        }
+        if (below.size() > 2) {
+            parts.push_back(std::move(below));
+        }
+        rest = std::move(above);
+    }
+    if (rest.size() > 2) {
+        parts.push_back(std::move(rest));
+    }
+    return parts;
+}
+
+std::vector<Polygon> divided(const std::vector<Polygon>& faces, int axis) {
+    std::vector<Polygon> parts;
+    for (const Polygon& face : faces) {
+        std::vector<Polygon> of_face = divided(face, axis);
+        parts.insert(parts.end(), std::make_move_iterator(of_face.begin()),
+                     std::make_move_iterator(of_face.end()));
+    }
+    return parts;
+}
+
+render::Vec3 middle_of(const Polygon& face) {
+    render::Vec3 sum;
+    for (const render::Vec3 corner : face) {
+        sum = sum + corner;
+    }
+    return sum * (1.0F / static_cast<float>(face.size()));
 }
 
 // Adds the faces of pieces to a mesh, all measured from one cell.
 class Mesher {
 public:
-    Mesher(render::MeshData& mesh, world::Cell origin, Heights heights, const Lines& lines)
-        : mesh_(mesh), origin_(origin), heights_(heights), lines_(lines) {}
-
-    // A flat face of a piece, divided along the lines.
-    void add_flat(world::Surface surface, const world::Flat& flat) {
-        const bool top = flat.axis == 1 && flat.forward;
-        const std::size_t u_axis = flat.axis == 0 ? 2 : 0;
-        const std::size_t v_axis = flat.axis == 1 ? 2 : 1;
-        const std::vector<std::int32_t> us = cuts(flat.rect.u0, flat.rect.u1, lines_.at(u_axis));
-        const std::vector<std::int32_t> vs = cuts(flat.rect.v0, flat.rect.v1, lines_.at(v_axis));
-        const float up = height(static_cast<float>(flat.at - heights_.low) * world::kCellSize);
-        for (std::size_t i = 0; i + 1 < us.size(); ++i) {
-            for (std::size_t j = 0; j + 1 < vs.size(); ++j) {
-                // On a top, u is x and v is z.
-                const render::Color color =
-                    top ? top_color(surface, light_square(us[i], vs[j]), up) : side_color(surface);
-                const render::Vec3 a = point(world::corner(flat, us[i], vs[j]));
-                const render::Vec3 b = point(world::corner(flat, us[i + 1], vs[j]));
-                const render::Vec3 c = point(world::corner(flat, us[i + 1], vs[j + 1]));
-                const render::Vec3 d = point(world::corner(flat, us[i], vs[j + 1]));
-                add_face(mesh_, {a, b, c, d}, way_out(flat), color);
-            }
+    Mesher(render::MeshData& mesh, world::Cell origin, const std::vector<world::Piece>& pieces)
+        : mesh_(mesh), origin_(origin), from_(world::position_of(origin)) {
+        // The lowest and highest the pieces reach, to shade their tops by
+        // height.
+        low_ = std::numeric_limits<float>::max();
+        high_ = std::numeric_limits<float>::lowest();
+        for (const world::Piece& piece : pieces) {
+            const world::Bounds bounds = world::bounds(piece);
+            const float bottom = world::from_to(from_, bounds.low).y;
+            low_ = std::min(low_, bottom);
+            high_ = std::max(high_, bottom + bounds.size.y);
         }
     }
 
-    // The sloping top of a ramp and the two triangular sides under it. Its
-    // bottom and its high side are flat faces.
-    void add_slope(const world::Piece& piece) {
-        const world::Cell end = piece.low + piece.size;
-        const std::vector<std::int32_t> xs = cuts(piece.low.x, end.x, lines_[0]);
-        const std::vector<std::int32_t> zs = cuts(piece.low.z, end.z, lines_[2]);
-        const float base = static_cast<float>(piece.low.y - heights_.low) * world::kCellSize;
-        for (std::size_t i = 0; i + 1 < xs.size(); ++i) {
-            for (std::size_t j = 0; j + 1 < zs.size(); ++j) {
-                const render::Vec3 a = slope_top(piece, xs[i], zs[j]);
-                const render::Vec3 c = slope_top(piece, xs[i + 1], zs[j + 1]);
-                const float middle = ((a.y + c.y) * 0.5F) - point(piece.low).y;
-                add_face(
-                    mesh_,
-                    {a, slope_top(piece, xs[i + 1], zs[j]), c, slope_top(piece, xs[i], zs[j + 1])},
-                    {0.0F, 1.0F, 0.0F},
-                    top_color(piece.surface, light_square(xs[i], zs[j]), height(base + middle)));
+    void add(const world::Piece& piece) {
+        const world::Vec3 at = world::from_to(from_, piece.at);
+        for (const world::Face& face : world::faces(piece)) {
+            Polygon corners;
+            for (const world::Vec3 corner : face.corners) {
+                const world::Vec3 point = at + world::placed(piece, corner);
+                corners.emplace_back(on_lattice(point.x), on_lattice(point.y), on_lattice(point.z));
             }
-        }
-        const bool along_x = piece.high == world::Side::East || piece.high == world::Side::West;
-        add_slope_sides(piece, along_x, along_x ? xs : zs);
-    }
-
-    // A block of ground: its top, which is two triangles, and its four
-    // sides. Its bottom is a flat face. The top is shaded as part of one
-    // smooth surface with the blocks around it: see smooth().
-    void add_ground(const world::Piece& piece) {
-        const world::Cell end = piece.low + piece.size;
-        const auto bottom = [&](std::size_t corner) {
-            return point({corner % 2 == 0 ? piece.low.x : end.x, piece.low.y,
-                          corner < 2 ? piece.low.z : end.z});
-        };
-        const auto top = [&](std::size_t corner) {
-            return bottom(corner) + render::Vec3(0.0F,
-                                                 static_cast<float>(piece.tops.at(corner)) /
-                                                     static_cast<float>(world::kStepsPerMetre),
-                                                 0.0F);
-        };
-        // North-west, north-east, south-west, south-east: 0, 1, 2, 3. The
-        // top is divided along the diagonal that makes a ridge, as
-        // world::top_at has it.
-        const bool ridge_nw_se = piece.tops[0] + piece.tops[3] >= piece.tops[1] + piece.tops[2];
-        const std::array<std::array<std::size_t, 3>, 2> triangles =
-            ridge_nw_se ? std::array<std::array<std::size_t, 3>, 2>{{{0, 2, 3}, {0, 3, 1}}}
-                        : std::array<std::array<std::size_t, 3>, 2>{{{0, 2, 1}, {1, 2, 3}}};
-        const bool light = (world::floor_divide(piece.low.x, piece.size.x) +
-                            world::floor_divide(piece.low.z, piece.size.z)) %
-                               2 ==
-                           0;
-        const float base = static_cast<float>(piece.low.y - heights_.low) * world::kCellSize;
-        const render::Color color = top_color(piece.surface, light, height(base));
-        for (const std::array<std::size_t, 3>& triangle : triangles) {
-            const std::size_t before = mesh_.vertices.size();
-            add_face(mesh_, {top(triangle[0]), top(triangle[1]), top(triangle[2])},
-                     {0.0F, 1.0F, 0.0F}, color);
-            for (std::size_t i = before; i < mesh_.vertices.size(); ++i) {
-                smoothed_.push_back(i);
+            const render::Vec3 out = to_render(world::turned(piece.turn, face.out));
+            if (piece.shape == world::Shape::Ground) {
+                add_ground_face(piece, face.top, std::move(corners), out, at.y - low_);
+            } else {
+                add_divided(piece.surface, face.top, corners, out);
             }
-        }
-        // West, east, north, south: each from one bottom corner to the next
-        // and back along the top, leaving out a top corner that is down at
-        // the bottom.
-        const std::array<std::array<std::size_t, 2>, 4> sides = {{{0, 2}, {1, 3}, {0, 1}, {2, 3}}};
-        const std::array out = {
-            render::Vec3(-1.0F, 0.0F, 0.0F),
-            render::Vec3(1.0F, 0.0F, 0.0F),
-            render::Vec3(0.0F, 0.0F, -1.0F),
-            render::Vec3(0.0F, 0.0F, 1.0F),
-        };
-        for (std::size_t side = 0; side < sides.size(); ++side) {
-            const std::size_t a = sides.at(side)[0];
-            const std::size_t b = sides.at(side)[1];
-            std::vector<render::Vec3> corners = {bottom(a), bottom(b)};
-            if (piece.tops.at(b) > 0) {
-                corners.push_back(top(b));
-            }
-            if (piece.tops.at(a) > 0) {
-                corners.push_back(top(a));
-            }
-            add_face(mesh_, std::move(corners), out.at(side), side_color(piece.surface));
         }
     }
 
@@ -287,96 +269,70 @@ public:
     }
 
 private:
-    // One of the two lines along the bottom of a ramp's sides: the cells
-    // along it, at a height.
-    struct Lane {
-        bool along_x;
-        std::int32_t at;
-
-        [[nodiscard]] world::Cell cell(std::int32_t along, std::int32_t y) const {
-            return along_x ? world::Cell(along, y, at) : world::Cell(at, y, along);
-        }
-    };
-
-    // The top of a ramp over a corner of the grid.
-    [[nodiscard]] render::Vec3 slope_top(const world::Piece& piece, std::int32_t x,
-                                         std::int32_t z) const {
-        const world::Vec3 in = world::to_metres(world::Cell(x, 0, z) - piece.low);
-        return point({x, piece.low.y, z}) +
-               render::Vec3(0.0F, world::top_at(piece, in.x, in.z), 0.0F);
-    }
-
-    // The two sides of a ramp. Each is strips from the bottom up to the
-    // slope, between the same lines as the top, which `run` lists. The strip
-    // at the high end takes its upright edge in the same steps as the high
-    // side next to it.
-    void add_slope_sides(const world::Piece& piece, bool along_x,
-                         const std::vector<std::int32_t>& run) {
-        const world::Cell end = piece.low + piece.size;
-        const std::vector<std::int32_t> steps = cuts(piece.low.y, end.y, lines_[1]);
-        const std::vector<std::int32_t> one_step = {piece.low.y, end.y};
-        const bool rises = piece.high == world::Side::East || piece.high == world::Side::South;
-        for (const bool far : {false, true}) {
-            const world::Cell from = far ? end : piece.low;
-            const Lane lane{.along_x = along_x, .at = along_x ? from.z : from.x};
-            const float way = far ? 1.0F : -1.0F;
-            const render::Vec3 out =
-                along_x ? render::Vec3(0.0F, 0.0F, way) : render::Vec3(way, 0.0F, 0.0F);
-            for (std::size_t i = 0; i + 1 < run.size(); ++i) {
-                // From the lower end of the strip to its higher end.
-                const std::int32_t lower = rises ? run[i] : run[i + 1];
-                const std::int32_t higher = rises ? run[i + 1] : run[i];
-                const bool last = higher == (rises ? run.back() : run.front());
-                add_face(mesh_, side_strip(piece, lane, lower, higher, last ? steps : one_step),
-                         out, side_color(piece.surface));
+    // A face of a box or a ramp, divided along the lattice. A top takes the
+    // shades of the checkerboard, a square of it at a time, and is lighter
+    // the higher it is.
+    void add_divided(world::Surface surface, bool top, const Polygon& face, render::Vec3 out) {
+        // East and south first: that is how the squares of a top lie, and
+        // one square of a sloping top is one colour however many planes
+        // cross it on the way up.
+        for (const Polygon& square : divided(divided(face, 0), 2)) {
+            const render::Vec3 middle = middle_of(square);
+            const render::Color color =
+                top ? top_color(surface, light_square(middle), height(middle.y - low_))
+                    : side_color(surface);
+            for (Polygon& part : divided(square, 1)) {
+                add_face(mesh_, std::move(part), out, color);
             }
         }
     }
 
-    // One strip of a ramp's side: along the bottom from `lower` to `higher`,
-    // up the higher end by these steps, and back along the slope.
-    [[nodiscard]] std::vector<render::Vec3>
-    side_strip(const world::Piece& piece, const Lane& lane, std::int32_t lower, std::int32_t higher,
-               const std::vector<std::int32_t>& steps) const {
-        const auto on_slope = [&](std::int32_t along) {
-            const world::Cell cell = lane.cell(along, piece.low.y);
-            return slope_top(piece, cell.x, cell.z);
+    // A face of a block of ground. Its top is shaded as part of one smooth
+    // surface with the blocks around it, see smooth(), and is one shade of
+    // the checkerboard all over: a block is a square of its own.
+    void add_ground_face(const world::Piece& piece, bool top, Polygon face, render::Vec3 out,
+                         float base) {
+        if (!top) {
+            add_face(mesh_, std::move(face), out, side_color(piece.surface));
+            return;
+        }
+        const auto cells = [](float metres) {
+            return std::max(1, static_cast<int>(std::lround(metres / world::kCellSize)));
         };
-        std::vector<render::Vec3> corners = {point(lane.cell(lower, piece.low.y))};
-        for (std::size_t k = 0; k + 1 < steps.size(); ++k) {
-            corners.push_back(point(lane.cell(higher, steps[k])));
+        const world::Cell cell = world::cell_of(piece.at);
+        const bool light = (world::floor_divide(cell.x, cells(piece.size.x)) +
+                            world::floor_divide(cell.z, cells(piece.size.z))) %
+                               2 ==
+                           0;
+        const std::size_t before = mesh_.vertices.size();
+        add_face(mesh_, std::move(face), out, top_color(piece.surface, light, height(base)));
+        for (std::size_t i = before; i < mesh_.vertices.size(); ++i) {
+            smoothed_.push_back(i);
         }
-        corners.push_back(on_slope(higher));
-        if (on_slope(lower).y > corners.front().y) {
-            corners.push_back(on_slope(lower));
-        }
-        return corners;
     }
 
-    // Where a cell's corner is in the mesh.
-    [[nodiscard]] render::Vec3 point(world::Cell cell) const {
-        return to_render(world::to_metres(cell - origin_));
+    // Which of the checkerboard's two shades the metre square of the world
+    // that a point of the mesh is over has.
+    [[nodiscard]] bool light_square(render::Vec3 point) const {
+        const auto cell = [](std::int32_t origin, float metres) {
+            return origin + static_cast<std::int32_t>(std::floor(metres / world::kCellSize));
+        };
+        return (world::floor_divide(cell(origin_.x, point.x), world::kCellsPerMetre) +
+                world::floor_divide(cell(origin_.z, point.z), world::kCellsPerMetre)) %
+                   2 ==
+               0;
     }
 
     // How far up from the lowest ground to the highest something is.
     [[nodiscard]] float height(float metres_above_low) const {
-        return metres_above_low /
-               (static_cast<float>(heights_.high - heights_.low) * world::kCellSize);
-    }
-
-    // The way a face looks.
-    [[nodiscard]] static render::Vec3 way_out(const world::Flat& flat) {
-        const float way = flat.forward ? 1.0F : -1.0F;
-        if (flat.axis == 0) {
-            return {way, 0.0F, 0.0F};
-        }
-        return flat.axis == 1 ? render::Vec3(0.0F, way, 0.0F) : render::Vec3(0.0F, 0.0F, way);
+        return metres_above_low / (high_ - low_);
     }
 
     render::MeshData& mesh_;
     world::Cell origin_;
-    Heights heights_;
-    const Lines& lines_;
+    world::Position from_;
+    float low_ = 0.0F;
+    float high_ = 1.0F;
     // The vertices of the tops of blocks of ground.
     std::vector<std::size_t> smoothed_;
 };
@@ -402,18 +358,9 @@ void smooth_normals(render::MeshData& mesh, const std::vector<std::size_t>& vert
 
 render::MeshData pieces_mesh(const std::vector<world::Piece>& pieces, world::Cell origin) {
     render::MeshData mesh;
-    const Lines lines = lines_of(pieces);
-    Mesher mesher(mesh, origin, heights_of(pieces), lines);
+    Mesher mesher(mesh, origin, pieces);
     for (const world::Piece& piece : pieces) {
-        if (piece.shape == world::Shape::Ramp) {
-            mesher.add_slope(piece);
-        }
-        if (piece.shape == world::Shape::Ground) {
-            mesher.add_ground(piece);
-        }
-        for (const world::Flat& flat : world::flats_of(piece)) {
-            mesher.add_flat(piece.surface, flat);
-        }
+        mesher.add(piece);
     }
     mesher.smooth();
     return mesh;

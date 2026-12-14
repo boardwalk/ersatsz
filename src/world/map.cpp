@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <ios>
 #include <span>
@@ -22,7 +23,7 @@ namespace {
 constexpr std::int64_t kWorldCells = std::int64_t{kWorldSectors} * kSectorCells;
 
 constexpr std::array<char, 8> kMagic = {'E', 'R', 'S', 'A', 'T', 'S', 'Z', 'M'};
-constexpr std::uint32_t kVersion = 1;
+constexpr std::uint32_t kVersion = 3;
 constexpr std::size_t kNameSize = 8;
 constexpr std::size_t kNodeSize = 24;
 constexpr std::size_t kLakeSize = 16;
@@ -74,10 +75,10 @@ struct Reader {
 
 // --- Sections ---------------------------------------------------------------
 
-std::vector<std::uint8_t> heights_section(const Map& map) {
+std::vector<std::uint8_t> heights_section(const std::vector<std::int16_t>& heights) {
     std::vector<std::uint8_t> out;
-    out.reserve(map.heights.size() * 2);
-    for (const std::int16_t height : map.heights) {
+    out.reserve(heights.size() * 2);
+    for (const std::int16_t height : heights) {
         put(out, static_cast<std::uint16_t>(height), 2);
     }
     return out;
@@ -109,15 +110,45 @@ std::vector<std::uint8_t> lakes_section(const Map& map) {
     return out;
 }
 
-bool read_heights(std::span<const std::uint8_t> bytes, Map& map) {
+// A grid with a byte for each square.
+template <typename Each> std::vector<std::uint8_t> bytes_section(const std::vector<Each>& grid) {
+    std::vector<std::uint8_t> out;
+    out.reserve(grid.size());
+    for (const Each each : grid) {
+        out.push_back(static_cast<std::uint8_t>(each));
+    }
+    return out;
+}
+
+// The grids are read a whole grid at a time, not a square at a time: there
+// are millions of squares, and a map is read every time the game starts.
+template <typename Each>
+bool read_bytes(std::span<const std::uint8_t> bytes, std::vector<Each>& grid) {
+    static_assert(sizeof(Each) == 1);
+    grid.resize(bytes.size());
+    if (!bytes.empty()) {
+        std::memcpy(grid.data(), bytes.data(), bytes.size());
+    }
+    return true;
+}
+
+bool read_heights(std::span<const std::uint8_t> bytes, std::vector<std::int16_t>& heights) {
     if (bytes.size() % 2 != 0) {
         return false;
     }
-    Reader reader{.bytes = bytes};
-    map.heights.reserve(bytes.size() / 2);
-    while (reader.at < bytes.size()) {
-        map.heights.push_back(
-            static_cast<std::int16_t>(static_cast<std::uint16_t>(reader.take(2))));
+    heights.resize(bytes.size() / 2);
+    // A height is kept with its low byte first, which is how most machines
+    // have it anyway.
+    if (std::endian::native == std::endian::little) {
+        if (!bytes.empty()) {
+            std::memcpy(heights.data(), bytes.data(), bytes.size());
+        }
+        return true;
+    }
+    for (std::size_t height = 0; height < heights.size(); ++height) {
+        const auto low = static_cast<unsigned>(bytes[2 * height]);
+        const auto high = static_cast<unsigned>(bytes[(2 * height) + 1]);
+        heights[height] = static_cast<std::int16_t>(static_cast<std::uint16_t>(low | (high << 8U)));
     }
     return true;
 }
@@ -161,13 +192,39 @@ bool read_lakes(std::span<const std::uint8_t> bytes, Map& map) {
 // A section that is not known is passed over: a newer map may have more.
 bool read_section(std::string_view name, std::span<const std::uint8_t> bytes, Map& map) {
     if (name == "heights") {
-        return read_heights(bytes, map);
+        return read_heights(bytes, map.heights);
     }
     if (name == "rivers") {
         return read_rivers(bytes, map);
     }
     if (name == "lakes") {
         return read_lakes(bytes, map);
+    }
+    if (name == "down") {
+        return read_bytes(bytes, map.down);
+    }
+    if (name == "relief") {
+        return read_bytes(bytes, map.relief);
+    }
+    if (name == "shaped") {
+        return read_bytes(bytes, map.shaped);
+    }
+    if (name == "raised") {
+        return read_heights(bytes, map.raised);
+    }
+    if (name == "cover") {
+        return read_bytes(bytes, map.cover);
+    }
+    if (name == "sediment") {
+        return read_bytes(bytes, map.sediment);
+    }
+    if (name == "rain") {
+        return read_bytes(bytes, map.rain);
+    }
+    if (name == "beds") {
+        Reader reader{.bytes = bytes};
+        map.bed_scale = reader.u32();
+        return !reader.short_of_bytes;
     }
     return true;
 }
@@ -221,11 +278,86 @@ std::int16_t height_under(const Map& map, const Map::Node& node) {
                      (node.z + (kWorldCells / 2)) / square);
 }
 
-void note(std::vector<std::string>& faults, const char* what, std::size_t node) {
+void note(std::vector<std::string>& faults, const char* what, std::size_t which,
+          const char* of = "river node") {
     // A broken map can be wrong in a million places; a few are enough to go on.
     constexpr std::size_t kMost = 20;
     if (faults.size() < kMost) {
-        faults.push_back(std::string(what) + " (river node " + std::to_string(node) + ")");
+        faults.push_back(std::string(what) + " (" + of + " " + std::to_string(which) + ")");
+    }
+}
+
+// The square a column and row of the grid come to, which may be off its
+// edge: they wrap.
+std::size_t square_at(const Map& map, std::int64_t column, std::int64_t row) {
+    const std::int64_t across = map.across;
+    return static_cast<std::size_t>(((((row % across) + across) % across) * across) +
+                                    (((column % across) + across) % across));
+}
+
+// Whether the water of a square goes a given way.
+bool goes(const Map& map, std::int64_t column, std::int64_t row, std::int64_t east,
+          std::int64_t south) {
+    const std::uint8_t way = map.down[square_at(map, column, row)];
+    return way < Map::kNoWay && Map::kWays.at(way).east == east &&
+           Map::kWays.at(way).south == south;
+}
+
+// What is wrong with the way the water of one square goes.
+void check_way(const Map& map, std::int64_t column, std::int64_t row,
+               std::vector<std::string>& faults) {
+    const std::size_t square = square_at(map, column, row);
+    const std::uint8_t way = map.down[square];
+    if (map.shaped[square] > Map::Shaped::Laid) {
+        note(faults, "the shape of a square is not one that is known", square, "square");
+    }
+    if (way > Map::kNoWay || (way < Map::kNoWay) != (map.heights[square] > 0)) {
+        note(faults, "the water of a square of land goes nowhere, or the sea's goes somewhere",
+             square, "square");
+        return;
+    }
+    if (way == Map::kNoWay) {
+        return;
+    }
+    // Water that goes corner to corner across four squares crosses whatever
+    // goes between the other two of them.
+    const std::int64_t east = Map::kWays.at(way).east;
+    const std::int64_t south = Map::kWays.at(way).south;
+    if (east != 0 && south != 0 &&
+        (goes(map, column + east, row, -east, south) ||
+         goes(map, column, row + south, east, -south))) {
+        note(faults, "the water of a square crosses the water of another", square, "square");
+    }
+}
+
+// Follows the water of every square down, and says if any comes back on
+// itself.
+void check_ways(const Map& map, std::vector<std::string>& faults) {
+    for (std::int64_t row = 0; row < map.across; ++row) {
+        for (std::int64_t column = 0; column < map.across; ++column) {
+            check_way(map, column, row, faults);
+        }
+    }
+    enum class Seen : std::uint8_t { No, Now, Done };
+    std::vector<Seen> seen(map.heights.size(), Seen::No);
+    std::vector<std::size_t> path;
+    for (std::size_t start = 0; start < seen.size(); ++start) {
+        path.clear();
+        std::size_t at = start;
+        while (seen[at] == Seen::No && map.down[at] < Map::kNoWay) {
+            seen[at] = Seen::Now;
+            path.push_back(at);
+            const Map::Way way = Map::kWays.at(map.down[at]);
+            const auto across = static_cast<std::size_t>(map.across);
+            at = square_at(map, static_cast<std::int64_t>(at % across) + way.east,
+                           static_cast<std::int64_t>(at / across) + way.south);
+        }
+        if (seen[at] == Seen::Now) {
+            note(faults, "the water of a square runs in a ring", at, "square");
+        }
+        for (const std::size_t passed : path) {
+            seen[passed] = Seen::Done;
+        }
     }
 }
 
@@ -239,6 +371,16 @@ void check_node(const Map& map, std::size_t index, std::vector<std::string>& fau
     if (node.height < 0 || height_under(map, node) <= 0) {
         note(faults, "a river is not on land", index);
     }
+    const std::int64_t square = square_cells(map);
+    const std::int64_t column = (node.x + (kWorldCells / 2)) / square;
+    const std::int64_t row = (node.z + (kWorldCells / 2)) / square;
+    const auto water = [&](std::int64_t at_column, std::int64_t at_row) {
+        return water_place(map.seed, map.across, static_cast<std::int32_t>(at_column),
+                           static_cast<std::int32_t>(at_row));
+    };
+    if (water(column, row) != MapPlace{.x = node.x, .z = node.z}) {
+        note(faults, "a river is not at the water of its square", index);
+    }
     if (node.lake != Map::kNone &&
         (node.lake >= map.lakes.size() || map.lakes[node.lake].level != node.height)) {
         note(faults, "a river under a lake is not at the lake's level", index);
@@ -251,6 +393,12 @@ void check_node(const Map& map, std::size_t index, std::vector<std::string>& fau
         return;
     }
     const Map::Node& next = map.rivers[node.down];
+    const std::uint8_t way = map.down[square_at(map, column, row)];
+    if (way >= Map::kNoWay ||
+        water(column + Map::kWays.at(way).east, row + Map::kWays.at(way).south) !=
+            MapPlace{.x = next.x, .z = next.z}) {
+        note(faults, "a river does not go the way the water of its square goes", index);
+    }
     if (next.height > node.height) {
         note(faults, "a river runs uphill", index);
     }
@@ -389,13 +537,44 @@ std::int32_t square_cells(const Map& map) {
     return static_cast<std::int32_t>(kWorldCells / map.across);
 }
 
+MapPlace water_place(std::uint64_t seed, std::int32_t across, std::int32_t column,
+                     std::int32_t row) {
+    const auto mask = static_cast<std::uint32_t>(across - 1);
+    const std::uint64_t east = static_cast<std::uint32_t>(column) & mask;
+    const std::uint64_t south = static_cast<std::uint32_t>(row) & mask;
+    const std::uint64_t mixed = scrambled(seed ^ scrambled((south << 32U) | east));
+    const std::int64_t square = kWorldCells / across;
+    // From 0.3 to 0.7 of the way across the square, by a chance out of
+    // 65,536.
+    const auto within = [square](std::uint64_t chance) {
+        return ((square * 3) / 10) +
+               ((((square * 4) / 10) * static_cast<std::int64_t>(chance)) / 65536);
+    };
+    return {
+        .x = static_cast<std::int32_t>((static_cast<std::int64_t>(east) * square) +
+                                       within(mixed & 0xffffU) - (kWorldCells / 2)),
+        .z = static_cast<std::int32_t>((static_cast<std::int64_t>(south) * square) +
+                                       within((mixed >> 16U) & 0xffffU) - (kWorldCells / 2)),
+    };
+}
+
 bool save_map(const Map& map, const char* path) {
     struct Section {
         std::string_view name;
         std::vector<std::uint8_t> bytes;
     };
-    const std::array<Section, 3> sections = {
-        Section{.name = "heights", .bytes = heights_section(map)},
+    std::vector<std::uint8_t> beds;
+    put(beds, map.bed_scale, 4);
+    const std::array<Section, 11> sections = {
+        Section{.name = "heights", .bytes = heights_section(map.heights)},
+        Section{.name = "down", .bytes = bytes_section(map.down)},
+        Section{.name = "relief", .bytes = bytes_section(map.relief)},
+        Section{.name = "shaped", .bytes = bytes_section(map.shaped)},
+        Section{.name = "raised", .bytes = heights_section(map.raised)},
+        Section{.name = "cover", .bytes = bytes_section(map.cover)},
+        Section{.name = "sediment", .bytes = bytes_section(map.sediment)},
+        Section{.name = "rain", .bytes = bytes_section(map.rain)},
+        Section{.name = "beds", .bytes = beds},
         Section{.name = "rivers", .bytes = rivers_section(map)},
         Section{.name = "lakes", .bytes = lakes_section(map)},
     };
@@ -472,6 +651,19 @@ std::vector<std::string> map_faults(const Map& map) {
         faults.emplace_back("the grid of heights is not a power of two each way");
         return faults;
     }
+    if (map.down.size() != map.heights.size() || map.relief.size() != map.heights.size() ||
+        map.shaped.size() != map.heights.size()) {
+        faults.emplace_back("there is not a way, a relief and a shape for every square");
+        return faults;
+    }
+    if (map.raised.size() != map.heights.size() || map.cover.size() != map.heights.size() ||
+        map.sediment.size() != map.heights.size() || map.rain.size() != map.heights.size() ||
+        map.bed_scale == 0) {
+        faults.emplace_back("there is not rock, sediment and rain for every square, or the beds "
+                            "have no size");
+        return faults;
+    }
+    check_ways(map, faults);
     for (std::size_t node = 0; node < map.rivers.size(); ++node) {
         check_node(map, node, faults);
     }

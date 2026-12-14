@@ -8,6 +8,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -72,24 +74,47 @@ void add_crossing(std::vector<float>& places, Line a, Line b) {
     }
 }
 
+// A corner of a face that is being added to the mesh: where it is, and what
+// it is in the far form of the mesh: how high, and which way up.
+struct Point {
+    render::Vec3 position;
+    float far_height = 0.0F;
+    render::Vec3 far_normal;
+};
+
 class Surface {
 public:
-    Surface(const LandPatch& patch, world::Cell origin) : patch_(patch), origin_(origin) {
-        stacks_.resize(static_cast<std::size_t>(patch.blocks) *
-                       static_cast<std::size_t>(patch.blocks));
-        for (std::int32_t i = 0; i < patch.blocks; ++i) {
-            for (std::int32_t j = 0; j < patch.blocks; ++j) {
-                if (!left_out(i, j)) {
-                    stack(i, j) = stack_of(i, j);
-                }
+    Surface(const LandPatch& patch, world::Cell origin)
+        : patch_(patch), origin_(origin), blocks_(patch.blocks),
+          // The ground of the patch and of one block more all round it,
+          // which is what says which way up the ground is at the patch's
+          // edge.
+          fine_(world::land_sheet(patch.land, patch.x - patch.block, patch.z - patch.block,
+                                  (patch.blocks + 2) * patch.block,
+                                  (patch.blocks + 2) * patch.block, patch.block, patch.hollows)) {
+        if (patch.far_form) {
+            // The same ground in blocks twice the size, with nothing
+            // hollowed out of it: what the patch turns into far off.
+            coarse_ =
+                world::land_sheet(patch.land, patch.x - (2 * patch.block),
+                                  patch.z - (2 * patch.block), (patch.blocks + 4) * patch.block,
+                                  (patch.blocks + 4) * patch.block, 2 * patch.block, false);
+        }
+        // The columns of the patch, and of the ground just beyond its edge
+        // if that carries on in the same blocks.
+        stacks_.resize(static_cast<std::size_t>(blocks_ + 2) *
+                       static_cast<std::size_t>(blocks_ + 2));
+        const std::int32_t beyond = patch.joined ? 1 : 0;
+        for (std::int32_t i = -beyond; i < blocks_ + beyond; ++i) {
+            for (std::int32_t j = -beyond; j < blocks_ + beyond; ++j) {
+                stack(i, j) = stack_of(fine_.columns[column(i, j, blocks_)]);
             }
         }
     }
 
     [[nodiscard]] render::MeshData mesh() {
-        const Stack none;
-        for (std::int32_t i = 0; i < patch_.blocks; ++i) {
-            for (std::int32_t j = 0; j < patch_.blocks; ++j) {
+        for (std::int32_t i = 0; i < blocks_; ++i) {
+            for (std::int32_t j = 0; j < blocks_; ++j) {
                 const Stack& here = stack(i, j);
                 if (!here.there) {
                     continue;
@@ -114,11 +139,9 @@ public:
                     Corners{0, 1},
                 };
                 for (std::size_t side = 0; side < 4; ++side) {
-                    const std::int32_t ni = i + step.at(side)[0];
-                    const std::int32_t nj = j + step.at(side)[1];
-                    const bool inside =
-                        ni >= 0 && nj >= 0 && ni < patch_.blocks && nj < patch_.blocks;
-                    const Stack& other = inside ? stack(ni, nj) : none;
+                    // The column across the edge: one of the patch's, or
+                    // one just beyond it.
+                    const Stack& other = stack(i + step.at(side)[0], j + step.at(side)[1]);
                     // Where the land carries on in blocks of another size,
                     // or carries on unseen, there is no wall.
                     if (!other.there && !patch_.bottom) {
@@ -130,56 +153,96 @@ public:
                 }
             }
         }
-        smooth_normals(mesh_, smoothed_);
         return std::move(mesh_);
     }
 
 private:
+    // The column of a block of the patch, or of one just beyond its edge.
     [[nodiscard]] Stack& stack(std::int32_t i, std::int32_t j) {
-        return stacks_[(static_cast<std::size_t>(j) * static_cast<std::size_t>(patch_.blocks)) +
-                       static_cast<std::size_t>(i)];
+        return stacks_[column(i, j, blocks_)];
     }
 
-    [[nodiscard]] bool left_out(std::int32_t i, std::int32_t j) const {
-        const std::int32_t x = patch_.x + (i * patch_.block);
-        const std::int32_t z = patch_.z + (j * patch_.block);
-        return x >= patch_.hole_x && x < patch_.hole_x + patch_.hole_across && z >= patch_.hole_z &&
-               z < patch_.hole_z + patch_.hole_across;
+    // Where in a sheet the column of a block is, and the height of a corner,
+    // for a sheet that reaches one block further all round than the blocks
+    // that are counted from nothing: `across` is how many of those there
+    // are each way.
+    [[nodiscard]] static std::size_t column(std::int32_t i, std::int32_t j, std::int32_t across) {
+        return (static_cast<std::size_t>(i + 1) * static_cast<std::size_t>(across + 2)) +
+               static_cast<std::size_t>(j + 1);
+    }
+    [[nodiscard]] static float top(const world::LandSheet& sheet, std::int32_t i, std::int32_t j,
+                                   std::int32_t across) {
+        return metres(
+            sheet.tops[(static_cast<std::size_t>(i + 1) * static_cast<std::size_t>(across + 3)) +
+                       static_cast<std::size_t>(j + 1)]);
     }
 
     static float metres(std::int32_t steps) {
         return static_cast<float>(steps) / static_cast<float>(world::kStepsPerMetre);
     }
 
-    // How high a layer's top is at a corner on the patch's outer edge, as
-    // the blocks twice the size beyond it have it: their own height where
-    // they have a corner, and half way between their corners otherwise. A
-    // layer that has air under it or over it is held to its bottom and to
-    // its lid at each of their corners, as theirs is.
-    [[nodiscard]] float stitched(const world::Layer& layer, std::int32_t x, std::int32_t z) const {
-        const std::int32_t coarse = 2 * patch_.block;
-        const std::int32_t lowest =
-            layer.bottom == world::kDeep ? world::kDeep : layer.bottom * world::kStepsPerCell;
-        const auto height = [&](std::int32_t at_x, std::int32_t at_z) {
-            return metres(
-                std::clamp(world::land_height(patch_.land, at_x, at_z, coarse), lowest, layer.lid));
-        };
-        const bool on_x = world::floor_divide(x, coarse) * coarse == x;
-        const bool on_z = world::floor_divide(z, coarse) * coarse == z;
-        if (on_x && on_z) {
-            return height(x, z);
-        }
-        if (on_z) {
-            return (height(x - patch_.block, z) + height(x + patch_.block, z)) * 0.5F;
-        }
-        return (height(x, z - patch_.block) + height(x, z + patch_.block)) * 0.5F;
+    // Which way up the ground of a sheet is at a corner: from how high it
+    // is at the corners either side, each way. It goes by the ground and
+    // not by how the ground is cut into triangles, so that two meshes of the
+    // same ground agree about it where they meet.
+    [[nodiscard]] static render::Vec3 way_up(const world::LandSheet& sheet, std::int32_t i,
+                                             std::int32_t j, std::int32_t across,
+                                             std::int32_t block) {
+        const float run = 2.0F * static_cast<float>(block) * world::kCellSize;
+        return render::normalize({
+            (top(sheet, i - 1, j, across) - top(sheet, i + 1, j, across)) / run,
+            1.0F,
+            (top(sheet, i, j - 1, across) - top(sheet, i, j + 1, across)) / run,
+        });
     }
 
-    [[nodiscard]] Stack stack_of(std::int32_t i, std::int32_t j) const {
-        const std::int32_t x = patch_.x + (i * patch_.block);
-        const std::int32_t z = patch_.z + (j * patch_.block);
-        const world::Column column = world::land_column(patch_.land, x, z, patch_.block);
-        const std::int32_t far = patch_.blocks * patch_.block;
+    // The far form of the patch at a place: the ground in blocks twice the
+    // size, where that place is on it. The place is counted in half blocks
+    // east and south of the patch's corner, so that it can be a corner of a
+    // block or the middle of one.
+    struct Far {
+        float height = 0.0F;
+        render::Vec3 normal;
+    };
+    [[nodiscard]] Far far(std::int32_t east, std::int32_t south) const {
+        const std::int32_t across = blocks_ / 2;
+        const std::int32_t block = 2 * patch_.block;
+        // The bigger block the place is in, and how far across it: on the
+        // patch's far edges, all the way across the last block.
+        const std::int32_t k = std::min(east / 4, across - 1);
+        const std::int32_t l = std::min(south / 4, across - 1);
+        const float u = static_cast<float>(east - (4 * k)) * 0.25F;
+        const float v = static_cast<float>(south - (4 * l)) * 0.25F;
+        const auto height = [&](std::int32_t di, std::int32_t dj) {
+            return top(*coarse_, k + di, l + dj, across);
+        };
+        const auto normal = [&](std::int32_t di, std::int32_t dj) {
+            return way_up(*coarse_, k + di, l + dj, across, block);
+        };
+        const render::Vec3 north = normal(0, 0) + ((normal(1, 0) - normal(0, 0)) * u);
+        const render::Vec3 south_side = normal(0, 1) + ((normal(1, 1) - normal(0, 1)) * u);
+        return {
+            .height =
+                world::ridged_top({height(0, 0), height(1, 0), height(0, 1), height(1, 1)}, u, v),
+            .normal = render::normalize(north + ((south_side - north) * v)),
+        };
+    }
+
+    // The colour of the top of the block twice the size that a block is in.
+    [[nodiscard]] render::Color far_color(std::int32_t i, std::int32_t j) const {
+        if (!coarse_) {
+            return {};
+        }
+        const std::int32_t block = 2 * patch_.block;
+        const world::Column& column = coarse_->columns[Surface::column(i / 2, j / 2, blocks_ / 2)];
+        const bool light = (world::floor_divide(patch_.x, block) + (i / 2) +
+                            world::floor_divide(patch_.z, block) + (j / 2)) %
+                               2 ==
+                           0;
+        return ground_color(column.layers.front().surface, light);
+    }
+
+    [[nodiscard]] Stack stack_of(const world::Column& column) const {
         Stack stack{.there = true, .solids = {}};
         for (const world::Layer& layer : column.layers) {
             const bool deep = layer.bottom == world::kDeep;
@@ -192,12 +255,7 @@ private:
                 .hangs = !deep,
             };
             for (std::size_t corner = 0; corner < 4; ++corner) {
-                const std::int32_t at_x = x + (kCorner.at(corner)[0] * patch_.block);
-                const std::int32_t at_z = z + (kCorner.at(corner)[1] * patch_.block);
-                const bool on_edge = at_x == patch_.x || at_x == patch_.x + far ||
-                                     at_z == patch_.z || at_z == patch_.z + far;
-                solid.tops.at(corner) = patch_.stitched && on_edge ? stitched(layer, at_x, at_z)
-                                                                   : metres(layer.tops.at(corner));
+                solid.tops.at(corner) = metres(layer.tops.at(corner));
             }
             stack.solids.push_back(solid);
         }
@@ -210,46 +268,143 @@ private:
         const world::Cell cell(patch_.x + ((i + kCorner.at(corner)[0]) * patch_.block), 0,
                                patch_.z + ((j + kCorner.at(corner)[1]) * patch_.block));
         const world::Vec3 from = world::to_metres(cell - world::Cell(origin_.x, 0, origin_.z));
-        return {from.x, height - (static_cast<float>(origin_.y) * world::kCellSize), from.z};
+        return {from.x, height - lift(), from.z};
     }
 
-    // The top of every solid stretch of a column, two triangles each, and
-    // the underside of those with air beneath. With a bottom to the patch,
-    // the lowest has an underside too.
+    // How high the mesh is measured from.
+    [[nodiscard]] float lift() const {
+        return static_cast<float>(origin_.y) * world::kCellSize;
+    }
+
+    // A corner of a column at a height, with what it is in the far form.
+    [[nodiscard]] Point corner_point(std::int32_t i, std::int32_t j, std::size_t corner,
+                                     float height) const {
+        Point found{.position = point(i, j, corner, height), .far_height = 0.0F, .far_normal = {}};
+        if (coarse_) {
+            const Far form = far(2 * (i + kCorner.at(corner)[0]), 2 * (j + kCorner.at(corner)[1]));
+            found.far_height = form.height - lift();
+            found.far_normal = form.normal;
+        }
+        return found;
+    }
+
+    // The middle of a column at a height.
+    [[nodiscard]] Point middle_point(std::int32_t i, std::int32_t j, float height) const {
+        const render::Vec3 a = point(i, j, 0, height);
+        const render::Vec3 b = point(i, j, 3, height);
+        Point found{.position = (a + b) * 0.5F, .far_height = 0.0F, .far_normal = {}};
+        if (coarse_) {
+            const Far form = far((2 * i) + 1, (2 * j) + 1);
+            found.far_height = form.height - lift();
+            found.far_normal = form.normal;
+        }
+        return found;
+    }
+
+    // One corner of the mesh. A mesh with no far form is its own far form.
+    void add_corner(const Point& point, render::Vec3 facing, render::Color color,
+                    render::Color far_color) {
+        mesh_.vertices.push_back({
+            .position = point.position,
+            .normal = facing,
+            .color = color,
+            .far_height = coarse_ ? point.far_height : point.position.y,
+            .far_normal = coarse_ ? point.far_normal : facing,
+            .far_color = coarse_ ? far_color : color,
+        });
+    }
+
+    // A flat face with these corners in order round its edge, either way
+    // round, seen from the side that `out` points to. Each corner is lit as
+    // facing `normals` says, or the way the face looks if that is nothing.
+    // A mesh with no far form is its own far form.
+    void add_face(std::vector<Point> corners, std::vector<render::Vec3> normals, render::Vec3 out,
+                  render::Color color, render::Color far_color) {
+        if (corners.size() < 3) {
+            return;
+        }
+        render::Vec3 across;
+        for (std::size_t i = 1; i + 1 < corners.size(); ++i) {
+            across = across + render::cross(corners.at(i).position - corners.at(0).position,
+                                            corners.at(i + 1).position - corners.at(0).position);
+        }
+        if (render::dot(across, across) <= 0.0F) {
+            return;
+        }
+        render::Vec3 normal = render::normalize(across);
+        if (render::dot(normal, out) < 0.0F) {
+            std::reverse(corners.begin() + 1, corners.end());
+            if (!normals.empty()) {
+                std::reverse(normals.begin() + 1, normals.end());
+            }
+            normal = normal * -1.0F;
+        }
+        const auto first = static_cast<std::uint32_t>(mesh_.vertices.size());
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const render::Vec3 facing = normals.empty() ? normal : normals.at(i);
+            mesh_.vertices.push_back({
+                .position = corners.at(i).position,
+                .normal = facing,
+                .color = color,
+                .far_height = coarse_ ? corners.at(i).far_height : corners.at(i).position.y,
+                .far_normal = coarse_ ? corners.at(i).far_normal : facing,
+                .far_color = coarse_ ? far_color : color,
+            });
+        }
+        for (std::uint32_t i = 2; i < corners.size(); ++i) {
+            mesh_.indices.insert(mesh_.indices.end(), {first, first + i - 1, first + i});
+        }
+    }
+
+    // The top of every solid stretch of a column, and the underside of those
+    // with air beneath. With a bottom to the patch, the lowest has an
+    // underside too.
+    //
+    // A top is four triangles round its middle, which is as high as the
+    // diagonal that makes a ridge of it is there: the same surface as two
+    // triangles divided along that diagonal, which is what a block of ground
+    // is. Four, because in the far form the diagonal may be the other one:
+    // the one the block twice the size is divided along.
     void add_tops(std::int32_t i, std::int32_t j, const Stack& here) {
         const bool light = (world::floor_divide(patch_.x, patch_.block) + i +
                             world::floor_divide(patch_.z, patch_.block) + j) %
                                2 ==
                            0;
+        const render::Color far_top = coarse_ ? far_color(i, j) : render::Color();
+        std::array<render::Vec3, 4> ways_up;
+        render::Vec3 middle_up;
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            ways_up.at(corner) = way_up(fine_, i + kCorner.at(corner)[0], j + kCorner.at(corner)[1],
+                                        blocks_, patch_.block);
+            middle_up = middle_up + ways_up.at(corner);
+        }
+        middle_up = render::normalize(middle_up);
         for (const Solid& solid : here.solids) {
-            // Divided along the diagonal that makes a ridge, as a piece is.
             const std::array<float, 4>& tops = solid.tops;
             const bool ridge_nw_se = tops[0] + tops[3] >= tops[1] + tops[2];
-            const std::array<std::array<std::size_t, 3>, 2> triangles =
-                ridge_nw_se ? std::array<std::array<std::size_t, 3>, 2>{{{0, 2, 3}, {0, 3, 1}}}
-                            : std::array<std::array<std::size_t, 3>, 2>{{{0, 2, 1}, {1, 2, 3}}};
-            for (const std::array<std::size_t, 3>& triangle : triangles) {
-                const std::size_t before = mesh_.vertices.size();
-                add_mesh_face(mesh_,
-                              {
-                                  point(i, j, triangle[0], tops.at(triangle[0])),
-                                  point(i, j, triangle[1], tops.at(triangle[1])),
-                                  point(i, j, triangle[2], tops.at(triangle[2])),
-                              },
-                              {0.0F, 1.0F, 0.0F}, ground_color(solid.surface, light));
-                for (std::size_t vertex = before; vertex < mesh_.vertices.size(); ++vertex) {
-                    smoothed_.push_back(vertex);
-                }
+            const Point middle = middle_point(
+                i, j, ridge_nw_se ? (tops[0] + tops[3]) * 0.5F : (tops[1] + tops[2]) * 0.5F);
+            // The four corners and the middle, once each; and the four
+            // triangles between them: north, east, south, west.
+            const auto first = static_cast<std::uint32_t>(mesh_.vertices.size());
+            for (std::size_t corner = 0; corner < 4; ++corner) {
+                add_corner(corner_point(i, j, corner, tops.at(corner)), ways_up.at(corner),
+                           ground_color(solid.surface, light), far_top);
+            }
+            add_corner(middle, middle_up, ground_color(solid.surface, light), far_top);
+            // Counter-clockwise seen from above, with x east and z south.
+            for (const std::uint32_t corner : {0U, 4U, 1U, 1U, 4U, 3U, 3U, 4U, 2U, 2U, 4U, 0U}) {
+                mesh_.indices.push_back(first + corner);
             }
             if (solid.hangs || patch_.bottom) {
-                add_mesh_face(mesh_,
-                              {
-                                  point(i, j, 0, solid.bottom),
-                                  point(i, j, 1, solid.bottom),
-                                  point(i, j, 3, solid.bottom),
-                                  point(i, j, 2, solid.bottom),
-                              },
-                              {0.0F, -1.0F, 0.0F}, wall_color(solid.surface));
+                add_face(
+                    {
+                        corner_point(i, j, 0, solid.bottom),
+                        corner_point(i, j, 1, solid.bottom),
+                        corner_point(i, j, 3, solid.bottom),
+                        corner_point(i, j, 2, solid.bottom),
+                    },
+                    {}, {0.0F, -1.0F, 0.0F}, wall_color(solid.surface), far_top);
             }
         }
     }
@@ -308,34 +463,50 @@ private:
         }
     }
 
-    // A piece of wall along part of an edge, between two heights.
+    // A piece of wall along part of an edge, between two heights. In the far
+    // form there are no walls: every part of one is down, or up, on the
+    // ground as blocks twice the size have it.
     void add_wall(std::int32_t i, std::int32_t j, std::array<std::size_t, 2> edge, render::Vec3 out,
                   Line low, Line high, float from, float to) {
         const auto at = [&](float along, float height) {
-            const render::Vec3 first = point(i, j, edge[0], height);
-            const render::Vec3 second = point(i, j, edge[1], height);
-            return first + ((second - first) * along);
+            const Point first = corner_point(i, j, edge[0], height);
+            const Point second = corner_point(i, j, edge[1], height);
+            return Point{
+                .position = first.position + ((second.position - first.position) * along),
+                .far_height = first.far_height + ((second.far_height - first.far_height) * along),
+                .far_normal =
+                    coarse_ ? render::normalize(first.far_normal +
+                                                ((second.far_normal - first.far_normal) * along))
+                            : render::Vec3(),
+            };
         };
-        std::vector<render::Vec3> corners = {at(from, low.at(from)), at(to, low.at(to))};
+        std::vector<Point> corners = {at(from, low.at(from)), at(to, low.at(to))};
         if (high.at(to) - low.at(to) > 1.0e-4F) {
             corners.push_back(at(to, high.at(to)));
         }
         if (high.at(from) - low.at(from) > 1.0e-4F) {
             corners.push_back(at(from, high.at(from)));
         }
-        add_mesh_face(mesh_, std::move(corners), out, wall_color(world::Surface::Stone));
+        add_face(std::move(corners), {}, out, wall_color(world::Surface::Stone),
+                 coarse_ ? far_color(i, j) : render::Color());
     }
 
     LandPatch patch_;
     world::Cell origin_;
+    std::int32_t blocks_;
+    world::LandSheet fine_;
+    // The same ground in blocks twice the size, if the patch has a far form.
+    std::optional<world::LandSheet> coarse_;
     std::vector<Stack> stacks_;
     render::MeshData mesh_;
-    std::vector<std::size_t> smoothed_;
 };
 
 } // namespace
 
 render::MeshData land_surface(const LandPatch& patch, world::Cell origin) {
+    if (patch.land.map != nullptr) {
+        return map_surface(patch, origin);
+    }
     return Surface(patch, origin).mesh();
 }
 

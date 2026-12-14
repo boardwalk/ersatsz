@@ -1,6 +1,7 @@
 #include "mapgen/erode.h"
 
 #include "mapgen/rows.h"
+#include "world/beds.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,8 +12,21 @@
 
 namespace mapgen {
 
+float rock_softness(std::uint64_t seed, float bed, float lying, float cover) {
+    // What water laid down is loose.
+    if (lying > 2.0F) {
+        return 2.0F;
+    }
+    if (bed < -cover) {
+        return 0.7F;
+    }
+    const auto height =
+        static_cast<std::int64_t>(std::floor(double{bed} * double{world::kBedMetre}));
+    return world::hard_at(world::kGreatBeds, seed, height) ? 0.4F : 1.25F;
+}
+
 void wear(const Grid& grid, const Flow& flow, const Land& land, const ErodeSettings& settings,
-          std::span<float> ground) {
+          std::span<float> ground, std::span<float> rock) {
     const std::size_t count = ground.size();
     const float cell = grid.square() * grid.square();
     std::vector<float> raised(count);
@@ -31,8 +45,11 @@ void wear(const Grid& grid, const Flow& flow, const Land& land, const ErodeSetti
             return;
         }
         run[square] = grid.apart(square, below);
-        cut[square] = settings.wear * land.soft[square] * std::sqrt(flow.area[square]) *
-                      settings.years / run[square];
+        const float soft =
+            land.soft[square] * rock_softness(land.seed, ground[square] - land.top[square],
+                                              ground[square] - rock[square], land.cover[square]);
+        cut[square] =
+            settings.wear * soft * std::sqrt(flow.area[square]) * settings.years / run[square];
         // Never more readily than a stream with one square of land
         // behind it and a metre of rain, however dry the country.
         drop[square] = settings.settle * std::min(cell / flow.area[square], 1.0F);
@@ -99,6 +116,10 @@ void wear(const Grid& grid, const Flow& flow, const Land& land, const ErodeSetti
                 brought[below] += std::max(brought[square] + raised[square] - ground[square], 0.0F);
             }
         }
+    }
+    for (std::size_t square = 0; square < count; ++square) {
+        rock[square] =
+            std::min(rock[square] + (land.uplift[square] * settings.years), ground[square]);
     }
 }
 

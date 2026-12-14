@@ -75,6 +75,8 @@ struct Vec3 {
 
     constexpr Vec3() = default;
     constexpr Vec3(float x_, float y_, float z_) : x(x_), y(y_), z(z_) {}
+
+    friend constexpr bool operator==(const Vec3&, const Vec3&) = default;
 };
 
 constexpr Vec3 operator+(Vec3 a, Vec3 b) {

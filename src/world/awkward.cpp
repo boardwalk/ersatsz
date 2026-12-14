@@ -43,12 +43,11 @@ public:
     // Something standing in the air.
     void box(Span span) {
         const Box box = box_of(span);
-        things_.push_back({.shape = Shape::Box, .low = box.low, .size = box.size});
+        things_.push_back(on_grid(Shape::Box, box));
     }
     void ramp(Span span, Side highest) {
         const Box box = box_of(span);
-        things_.push_back(
-            {.shape = Shape::Ramp, .high = highest, .low = box.low, .size = box.size});
+        things_.push_back(on_grid(Shape::Ramp, box, Surface::Stone, highest));
     }
 
     // Fills a box with rock wherever no air is, and puts in the things. Over
@@ -74,7 +73,7 @@ public:
             solid = std::move(left);
         }
         for (const Box& part : solid) {
-            dungeon_.pieces.push_back({.shape = Shape::Box, .low = part.low, .size = part.size});
+            dungeon_.pieces.push_back(on_grid(Shape::Box, part));
         }
         dungeon_.pieces.insert(dungeon_.pieces.end(), things_.begin(), things_.end());
         dungeon_.start = position_of(base_);

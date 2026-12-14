@@ -41,6 +41,29 @@ constexpr float kFocusHeight = 1.0F;
 
 constexpr render::Color kSky{0.035F, 0.05F, 0.08F};
 
+// How far the finest blocks of a land are drawn from what the camera looks
+// at, in cells: 384 m. Each size after reaches twice as far.
+constexpr std::int32_t kLandReach = 768;
+
+// Flying, the character goes as far each second as the camera is from it,
+// and no slower than this, in metres a second; and this many times as fast
+// when it is asked to hurry.
+constexpr float kFlySlowest = 10.0F;
+constexpr float kFlyHurry = 4.0F;
+
+// The ground of a land for whichever chunk is asked for: blocks of the
+// made-up land, and of the land of a map the surface that is drawn of it.
+sim::Ground land_ground_of(const world::Land& land) {
+    return [land](world::Cell chunk) {
+        return sim::ChunkGround{
+            .pieces =
+                world::land_ground(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
+            .faces =
+                world::land_faces(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
+        };
+    };
+}
+
 // Over open land the world is drawn curving away as the ground of a planet
 // this big does, in metres, which is much bigger than the world really is
 // round; and things fade into the sky with distance, all but a third of them
@@ -73,7 +96,7 @@ class DungeonStage final : public Stage {
 public:
     DungeonStage(render::Renderer& renderer, world::Dungeon dungeon, bool bot, bool steady)
         : renderer_(renderer), steady_(steady), dungeon_(std::move(dungeon)),
-          partition_(dungeon_.pieces, dungeon_.start, ground()),
+          partition_(std::make_unique<sim::Partition>(dungeon_.pieces, dungeon_.start, ground())),
           focus_(world::moved(dungeon_.start, {0.0F, kFocusHeight, 0.0F})),
           capsule_(
               renderer.add_mesh(render::capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight))),
@@ -102,6 +125,18 @@ public:
 
     void handle(const SDL_Event& event) override {
         camera_.handle(event);
+        const bool key =
+            event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && !event.key.repeat;
+        const bool button = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                            event.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH;
+        if ((key || button) && !walker_) {
+            if (flying_) {
+                put_down();
+            } else {
+                flying_ = true;
+                flying_facing_ = partition_->character().facing;
+            }
+        }
         if (event.type == SDL_EVENT_GAMEPAD_ADDED && pad_ == nullptr) {
             pad_ = SDL_OpenGamepad(event.gdevice.which);
         } else if (event.type == SDL_EVENT_GAMEPAD_REMOVED && pad_ != nullptr &&
@@ -116,15 +151,19 @@ public:
         camera_.turn(-look.x * kStickTurn * sim::kTickSeconds,
                      -look.y * kStickTurn * sim::kTickSeconds);
 
-        partition_.step(walker_ ? walker_->input(partition_) : player_input());
+        if (flying_) {
+            fly();
+        } else {
+            partition_->step(walker_ ? walker_->input(*partition_) : player_input());
 
-        // The camera keeps up exactly along the ground, but eases up and down,
-        // so that the view does not bob with every jump.
-        const world::Position above =
-            world::moved(partition_.character().feet, {0.0F, kFocusHeight, 0.0F});
-        const world::Vec3 gap = world::from_to(focus_, above);
-        const float ease = std::abs(gap.y) > 8.0F ? 1.0F : 0.1F;
-        focus_ = world::moved(focus_, {gap.x, gap.y * ease, gap.z});
+            // The camera keeps up exactly along the ground, but eases up and
+            // down, so that the view does not bob with every jump.
+            const world::Position above =
+                world::moved(partition_->character().feet, {0.0F, kFocusHeight, 0.0F});
+            const world::Vec3 gap = world::from_to(focus_, above);
+            const float ease = std::abs(gap.y) > 8.0F ? 1.0F : 0.1F;
+            focus_ = world::moved(focus_, {gap.x, gap.y * ease, gap.z});
+        }
 
         // Which place the camera is looking into now: the one that the point
         // it looks at is in. Nothing about the picture depends on where the
@@ -160,18 +199,29 @@ public:
             view, {scene.camera.position.x, scene.camera.position.y, scene.camera.position.z});
         // The character is what the camera is there to follow, so no cut
         // takes anything away from it.
-        scene.view = view_into(dungeon_, meshes_, here_, eye, view, {}, character_instances(view));
+        scene.view =
+            view_into(dungeon_, meshes_, here_, eye, focus_, view, {}, character_instances(view));
+        scene.wires = wires_;
         return scene;
     }
 
     [[nodiscard]] std::string status() const override {
-        const world::Position feet = partition_.character().feet;
-        std::array<char, 128> text{};
-        std::snprintf(text.data(), text.size(), "sector (%d, %d, %d) + (%.1f, %.1f, %.1f)",
+        const world::Position feet = feet_now();
+        // Where that is from the middle of the world, as --start takes it.
+        const world::Cell cell = world::cell_of(feet);
+        const double cells_per_kilometre = 1000.0 * world::kCellsPerMetre;
+        std::array<char, 192> text{};
+        std::snprintf(text.data(), text.size(),
+                      "sector (%d, %d, %d) + (%.1f, %.1f, %.1f); %.3f km east, %.3f km south%s",
                       feet.sector.x, feet.sector.y, feet.sector.z,
                       static_cast<double>(feet.offset.x), static_cast<double>(feet.offset.y),
-                      static_cast<double>(feet.offset.z));
+                      static_cast<double>(feet.offset.z), cell.x / cells_per_kilometre,
+                      cell.z / cells_per_kilometre, flying_ ? "; flying" : "");
         return text.data();
+    }
+
+    void show_wires(bool shown) override {
+        wires_ = shown;
     }
 
     void look(float yaw, float pitch, float distance) override {
@@ -180,21 +230,20 @@ public:
         camera_.distance = distance;
     }
 
-    // Keeps the map that the stage's land is made from.
-    void keep(std::shared_ptr<const world::Map> map) {
+    // Keeps the land of the map that the stage's land is made from.
+    void keep(std::shared_ptr<const world::MapLand> map) {
         map_ = std::move(map);
     }
 
 private:
-    // The ground of a land is made where the character is, chunk by chunk.
+    // The ground of a land is made where the character is, chunk by chunk:
+    // blocks of the made-up land, and of the land of a map the surface that
+    // is drawn of it.
     [[nodiscard]] sim::Ground ground() const {
         if (!dungeon_.land || dungeon_.land->levels < 2) {
             return {};
         }
-        return [land = *dungeon_.land](world::Cell chunk) {
-            return world::land_ground(land, chunk.x, chunk.z, world::kChunkCells,
-                                      world::kChunkCells);
-        };
+        return land_ground_of(*dungeon_.land);
     }
 
     // How far a land that is drawn reaches from its centre, in metres.
@@ -219,12 +268,76 @@ private:
         return world::inside(dungeon_.sky, point) ? Place() : here_;
     }
 
+    // Where the character's feet are: where the world has them, or flying,
+    // under the point the camera looks at.
+    [[nodiscard]] world::Position feet_now() const {
+        return flying_ ? world::moved(focus_, {0.0F, -kFocusHeight, 0.0F})
+                       : partition_->character().feet;
+    }
+
+    // Flying. The character leaves the world for as long as it flies: the
+    // world does not tick, and what moves is the point the camera looks at,
+    // with the character drawn under it. Nothing stops it. It is a way of
+    // getting about and of looking at things, not part of the game, and is
+    // not in what the world keeps of what happened.
+    void fly() {
+        const bool* keys = SDL_GetKeyboardState(nullptr);
+        const auto held = [&](SDL_Scancode key, SDL_GamepadButton button) {
+            return keys[key] || (pad_ != nullptr && SDL_GetGamepadButton(pad_, button)) ? 1.0F
+                                                                                        : 0.0F;
+        };
+        const float up = held(SDL_SCANCODE_SPACE, SDL_GAMEPAD_BUTTON_SOUTH) -
+                         held(SDL_SCANCODE_C, SDL_GAMEPAD_BUTTON_EAST);
+        const bool hurry = keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT] ||
+                           axis(pad_, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.5F;
+        const float speed = std::max(camera_.distance, kFlySlowest) * (hurry ? kFlyHurry : 1.0F);
+        const world::Vec3 along = heading(pushed());
+        focus_ = world::moved(focus_,
+                              (along + world::Vec3(0.0F, up, 0.0F)) * (speed * sim::kTickSeconds));
+        const float length = std::hypot(along.x, along.z);
+        if (length > 0.01F) {
+            flying_facing_ = along * (1.0F / length);
+        }
+    }
+
+    // Puts the character down where it has flown to: a new start for the
+    // world, there. In the ground, it is put on top of the ground. In a
+    // dungeon, somewhere that is neither a room nor the open air is no
+    // place to be, and the character goes back to where it left the ground.
+    void put_down() {
+        world::Position feet = feet_now();
+        flying_ = false;
+        if (!dungeon_.land) {
+            if (!world::inside(dungeon_.sky, feet) &&
+                std::ranges::none_of(dungeon_.spaces, [&](const world::Space& space) {
+                    return world::inside(space, feet);
+                })) {
+                return;
+            }
+        } else if (const world::Cell cell = world::cell_of(feet);
+                   world::in_ground(*dungeon_.land, cell, feet)) {
+            // Straight up to the top of the ground there, and half a metre
+            // over.
+            const float top = static_cast<float>(world::land_top(*dungeon_.land, feet)) /
+                              static_cast<float>(world::kStepsPerMetre);
+            const float height = world::from_to(world::position_of({cell.x, 0, cell.z}), feet).y;
+            feet = world::moved(feet, {0.0F, top + 0.5F - height, 0.0F});
+        }
+        // The world it was in goes first: there is one at a time.
+        partition_.reset();
+        partition_ = std::make_unique<sim::Partition>(dungeon_.pieces, feet, ground());
+    }
+
     // The character: a capsule, a nose to show which way it faces, and a
     // shadow straight below to show where a jump will come down. `view` is
     // where the scene is measured from.
     [[nodiscard]] std::vector<render::Instance>
     character_instances(const world::Position& view) const {
-        const sim::CharacterView character = partition_.character();
+        sim::CharacterView character = partition_->character();
+        if (flying_) {
+            character.feet = feet_now();
+            character.facing = flying_facing_;
+        }
         const render::Vec3 feet = to_render(world::from_to(view, character.feet));
         const render::Vec3 whole(1.0F, 1.0F, 1.0F);
         const render::Vec3 middle =
@@ -236,30 +349,35 @@ private:
                 .mesh = capsule_,
                 .transform = render::transform(middle, {}, whole),
                 .color = kCharacter,
+                .far_form = {},
             },
             {
                 .mesh = cube_,
                 .transform = render::transform(nose, {}, whole * 0.11F),
                 .color = kNose,
+                .far_form = {},
             },
         };
+        // Flying, there is no world under the character to cast it on.
         constexpr float kFrom = 0.3F;
         const world::Position knee = world::moved(character.feet, {0.0F, kFrom, 0.0F});
-        if (const std::optional<float> drop = partition_.ground_below(knee, 24.0F)) {
+        if (const std::optional<float> drop =
+                flying_ ? std::nullopt : partition_->ground_below(knee, 24.0F)) {
             instances.push_back({
                 .mesh = sphere_,
                 .transform =
                     render::transform({feet.x, feet.y + kFrom - *drop + 0.03F, feet.z}, {},
                                       {sim::kCharacterRadius, 0.012F, sim::kCharacterRadius}),
                 .color = kShadow,
+                .far_form = {},
             });
         }
         return instances;
     }
 
-    // What the keyboard and the gamepad ask for, turned to the way the camera
-    // faces.
-    [[nodiscard]] sim::Input player_input() const {
+    // Which way the keyboard and the gamepad's left stick push, and no
+    // harder than all the way.
+    [[nodiscard]] Push pushed() const {
         const bool* keys = SDL_GetKeyboardState(nullptr);
         const auto down = [keys](SDL_Scancode a, SDL_Scancode b) {
             return keys[a] || keys[b] ? 1.0F : 0.0F;
@@ -273,11 +391,21 @@ private:
             push.x /= length;
             push.y /= length;
         }
+        return push;
+    }
 
-        // Away from the camera, along the ground, and to its right.
+    // A push turned to the way the camera faces: away from the camera,
+    // along the ground, and to its right.
+    [[nodiscard]] world::Vec3 heading(Push push) const {
         const world::Vec3 away(-std::sin(camera_.yaw), 0.0F, -std::cos(camera_.yaw));
         const world::Vec3 right(std::cos(camera_.yaw), 0.0F, -std::sin(camera_.yaw));
-        const world::Vec3 move = (right * push.x) + (away * push.y);
+        return (right * push.x) + (away * push.y);
+    }
+
+    // What the keyboard and the gamepad ask of the character.
+    [[nodiscard]] sim::Input player_input() const {
+        const bool* keys = SDL_GetKeyboardState(nullptr);
+        const world::Vec3 move = heading(pushed());
 
         sim::Input input;
         input.move_x = static_cast<std::int8_t>(std::lround(move.x * 127.0F));
@@ -291,10 +419,22 @@ private:
     render::Renderer& renderer_;
     // Whether what is drawn keeps exactly in step with what happens.
     bool steady_;
+    // The land of the map that the stage's land is made from, if it is made
+    // from one. It comes before everything that uses it, so that it is the
+    // last of them to go: ground may still be being made from it on another
+    // thread when the stage is done with.
+    std::shared_ptr<const world::MapLand> map_;
     world::Dungeon dungeon_;
     physics::Runtime runtime_;
-    sim::Partition partition_;
+    // The world the character is in. It is made again, somewhere else, when
+    // the character is put down from flying.
+    std::unique_ptr<sim::Partition> partition_;
     std::optional<bot::Walker> walker_;
+    // Whether the edges of the world's triangles are drawn over it.
+    bool wires_ = false;
+    // Whether the character is flying, and which way it faces as it does.
+    bool flying_ = false;
+    world::Vec3 flying_facing_{1.0F, 0.0F, 0.0F};
 
     // What the camera looks at. It follows the character.
     world::Position focus_;
@@ -308,7 +448,6 @@ private:
     render::MeshId cube_;
     render::MeshId sphere_;
     DungeonMeshes meshes_;
-    std::shared_ptr<const world::Map> map_;
 };
 
 } // namespace
@@ -322,26 +461,35 @@ std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, in
                                        bool steady) {
     // Three kilometres east of home and one south, for no reason but to be
     // somewhere.
-    return std::make_unique<DungeonStage>(
-        renderer, world::trial_land(world::Cell(6000, 0, 2000), 192, block, levels), false, steady);
+    return std::make_unique<DungeonStage>(renderer,
+                                          world::trial_land(world::Cell(6000, 0, 2000),
+                                                            levels == 1 ? 192 : kLandReach, block,
+                                                            levels),
+                                          false, steady);
 }
 
-std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const char* map_path, int block,
-                                        int levels, bool steady) {
+namespace {
+
+// Where the world scene starts unless it is told where: in dry country of
+// flat-topped hills and canyons on the world that is kept in assets, 16,347
+// km west and 7,197 km north of its middle.
+constexpr world::Cell kWorldStart(-32'694'200, 0, -14'393'400);
+
+} // namespace
+
+std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const char* map_path,
+                                        std::optional<world::Cell> start, int block, int levels,
+                                        bool steady) {
     std::optional<world::Map> read = world::load_map(map_path);
-    if (!read) {
+    if (!read || !world::makes_land(*read)) {
         return nullptr;
     }
-    // The stage's land points into the map, so the map is kept for as long
-    // as the stage is.
-    auto map = std::make_shared<const world::Map>(std::move(*read));
-    // On a high plain under the highest mountains of the world of seed 1:
-    // 5,231 km east and 7,672 km south of its middle, at 1,460 m, with a
-    // wall of peaks from five to seven thousand metres some twenty
-    // kilometres to the north.
-    constexpr world::Cell kStart(10'461'184, 0, 15'343'616);
+    // The stage's land points into the land of the map, so that is kept for
+    // as long as the stage is.
+    auto map = std::make_shared<const world::MapLand>(std::move(*read));
     auto stage = std::make_unique<DungeonStage>(
-        renderer, world::mapped_land(*map, kStart, 192, block, levels), false, steady);
+        renderer, world::mapped_land(*map, start.value_or(kWorldStart), kLandReach, block, levels),
+        false, steady);
     stage->keep(std::move(map));
     return stage;
 }

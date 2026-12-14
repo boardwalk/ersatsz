@@ -5,11 +5,15 @@
 #include "world/land.h"
 #include "world/spaces.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <future>
 #include <optional>
+#include <set>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -21,58 +25,168 @@ render::Vec3 to_render(world::Vec3 value) {
     return {value.x, value.y, value.z};
 }
 
+// Ground in blocks of one size begins to turn into the next size this much
+// of the way out to where it ends: a little further out than the size below
+// ever reaches.
+constexpr float kFarFrom = 0.625F;
+
+// One tile of a land's surface: which size of block, and its north-west
+// corner.
+struct Wanted {
+    std::size_t level = 0;
+    world::Cell corner;
+};
+
 } // namespace
+
+std::vector<std::vector<world::Cell>> land_tiles(const world::Land& land, world::Cell round) {
+    std::vector<std::vector<world::Cell>> tiles(static_cast<std::size_t>(land.levels));
+    world::LandLevel inner;
+    for (std::int32_t level = 0; level < land.levels; ++level) {
+        const world::LandLevel drawn = world::land_level(land, level, round);
+        std::vector<world::Cell>& of_level = tiles[static_cast<std::size_t>(level)];
+        if (land.levels == 1) {
+            of_level.emplace_back(drawn.x, land.centre.y, drawn.z);
+            break;
+        }
+        const std::int32_t tile = world::kLandTile * drawn.block;
+        const std::int32_t hole = level > 0 ? inner.blocks * inner.block : 0;
+        for (std::int32_t x = drawn.x; x < drawn.x + (drawn.blocks * drawn.block); x += tile) {
+            for (std::int32_t z = drawn.z; z < drawn.z + (drawn.blocks * drawn.block); z += tile) {
+                const bool in_hole =
+                    x >= inner.x && x < inner.x + hole && z >= inner.z && z < inner.z + hole;
+                if (!in_hole) {
+                    of_level.emplace_back(x, land.centre.y, z);
+                }
+            }
+        }
+        inner = drawn;
+    }
+    return tiles;
+}
 
 namespace {
 
-// The meshes of a land's surface drawn round `round`, for every size of
-// block whose square is not what `drawn` has for it, or whose hole is not.
-// With nothing drawn yet, that is all of them.
-std::vector<DungeonMeshes::Made> make_rings(const world::Land& land, world::Cell round,
-                                            const std::vector<world::LandLevel>& drawn,
-                                            std::optional<std::int32_t> bottom) {
-    std::vector<DungeonMeshes::Made> made;
-    world::LandLevel inner;
-    bool inner_moved = false;
-    for (std::int32_t level = 0; level < land.levels; ++level) {
-        const auto index = static_cast<std::size_t>(level);
-        const world::LandLevel wanted = world::land_level(land, level, round);
-        const bool moved = index >= drawn.size() || !(drawn[index] == wanted);
-        if (moved || inner_moved) {
-            LandPatch patch{
-                .land = land,
-                .x = wanted.x,
-                .z = wanted.z,
-                .blocks = wanted.blocks,
-                .block = wanted.block,
-                .stitched = level + 1 < land.levels,
-                .bottom = bottom,
+// The mesh of one tile, measured from its own corner.
+render::MeshData make_tile(const world::Land& land, const Wanted& wanted) {
+    const auto level = static_cast<std::int32_t>(wanted.level);
+    const world::LandLevel drawn = world::land_level(land, level, land.centre);
+    const bool alone = land.levels == 1;
+    const LandPatch patch{
+        .land = land,
+        .x = wanted.corner.x,
+        .z = wanted.corner.z,
+        .blocks = alone ? drawn.blocks : world::kLandTile,
+        .block = drawn.block,
+        .far_form = level + 1 < land.levels,
+        .joined = !alone,
+        // Hollows show only in the nearest and finest blocks. Further off
+        // they would have to open and close as blocks changed size.
+        .hollows = level == 0,
+        .bottom = alone ? std::optional(land.bottom) : std::nullopt,
+    };
+    return land_surface(patch, wanted.corner);
+}
+
+} // namespace
+
+render::MeshData land_tile(const world::Land& land, std::size_t level, world::Cell corner) {
+    return make_tile(land, {.level = level, .corner = corner});
+}
+
+namespace {
+
+// The meshes of tiles, made on as many threads as the machine has to spare.
+// Which thread makes which makes no difference to what is made.
+std::vector<DungeonMeshes::Made> make_tiles(const world::Land& land,
+                                            const std::vector<Wanted>& wanted) {
+    std::vector<DungeonMeshes::Made> made(wanted.size());
+    std::atomic<std::size_t> next{0};
+    const auto work = [&] {
+        for (std::size_t i = next.fetch_add(1); i < wanted.size(); i = next.fetch_add(1)) {
+            made[i] = {
+                .level = wanted[i].level,
+                .corner = wanted[i].corner,
+                .mesh = make_tile(land, wanted[i]),
             };
-            if (level > 0) {
-                patch.hole_x = inner.x;
-                patch.hole_z = inner.z;
-                patch.hole_across = inner.blocks * inner.block;
-            }
-            const std::int32_t reach = (wanted.blocks * wanted.block) / 2;
-            const world::Cell from(wanted.x + reach, land.centre.y, wanted.z + reach);
-            made.push_back({
-                .level = index,
-                .drawn = wanted,
-                .origin = from,
-                .mesh = land_surface(patch, from),
-            });
         }
-        inner = wanted;
-        inner_moved = moved;
+    };
+    const std::size_t threads = std::min<std::size_t>(
+        std::max<std::size_t>(std::thread::hardware_concurrency(), 2) - 1, wanted.size() / 4);
+    std::vector<std::future<void>> others;
+    others.reserve(threads);
+    for (std::size_t i = 0; i < threads; ++i) {
+        others.push_back(std::async(std::launch::async, work));
+    }
+    work();
+    for (std::future<void>& other : others) {
+        other.get();
     }
     return made;
+}
+
+// The tiles of a land drawn round `round` that are not among `drawn`.
+std::vector<Wanted> missing(const world::Land& land, world::Cell round,
+                            const std::vector<DungeonMeshes::Ground>& drawn) {
+    const std::vector<std::vector<world::Cell>> tiles = land_tiles(land, round);
+    std::vector<Wanted> wanted;
+    for (std::size_t level = 0; level < tiles.size(); ++level) {
+        std::set<world::Cell> have;
+        if (level < drawn.size()) {
+            for (const DungeonMeshes::Tile& tile : drawn[level].tiles) {
+                have.insert(tile.corner);
+            }
+        }
+        for (const world::Cell corner : tiles[level]) {
+            if (!have.contains(corner)) {
+                wanted.push_back({.level = level, .corner = corner});
+            }
+        }
+    }
+    return wanted;
+}
+
+// Has the land be drawn round `round`: the tiles that are no longer part of
+// it give up their meshes, and the tiles that were made take them over.
+void put_in_place(render::Renderer& renderer, const world::Land& land, DungeonMeshes& meshes,
+                  world::Cell round, const std::vector<DungeonMeshes::Made>& made) {
+    const std::vector<std::vector<world::Cell>> tiles = land_tiles(land, round);
+    meshes.ground.resize(tiles.size());
+    for (std::size_t level = 0; level < tiles.size(); ++level) {
+        DungeonMeshes::Ground& ground = meshes.ground[level];
+        ground.drawn = world::land_level(land, static_cast<std::int32_t>(level), round);
+        const std::set<world::Cell> wanted(tiles[level].begin(), tiles[level].end());
+        std::vector<DungeonMeshes::Tile> kept;
+        for (const DungeonMeshes::Tile& tile : ground.tiles) {
+            if (wanted.contains(tile.corner)) {
+                kept.push_back(tile);
+            } else {
+                ground.spare.push_back(tile.mesh);
+            }
+        }
+        ground.tiles = std::move(kept);
+    }
+    for (const DungeonMeshes::Made& tile : made) {
+        DungeonMeshes::Ground& ground = meshes.ground.at(tile.level);
+        render::MeshId mesh;
+        if (ground.spare.empty()) {
+            mesh = renderer.add_mesh(tile.mesh);
+        } else {
+            mesh = ground.spare.back();
+            ground.spare.pop_back();
+            renderer.replace_mesh(mesh, tile.mesh);
+        }
+        ground.tiles.push_back({.corner = tile.corner, .mesh = mesh});
+    }
+    meshes.round = round;
 }
 
 } // namespace
 
 DungeonMeshes add_meshes(render::Renderer& renderer, const world::Dungeon& dungeon) {
-    const world::Cell origin =
-        dungeon.pieces.empty() ? world::Cell(0, 0, 0) : world::chunk_of(dungeon.pieces.front().low);
+    const world::Cell origin = dungeon.pieces.empty()
+                                   ? world::Cell(0, 0, 0)
+                                   : world::chunk_of(world::cell_of(dungeon.pieces.front().at));
     if (!dungeon.land) {
         return {
             .pieces = renderer.add_mesh(pieces_mesh(dungeon.pieces, origin)),
@@ -114,33 +228,18 @@ DungeonMeshes add_meshes(render::Renderer& renderer, const world::Dungeon& dunge
         .round = land.centre,
         .making = {},
     };
-    const std::optional<std::int32_t> bottom =
-        land.levels == 1 ? std::optional(land.bottom) : std::nullopt;
-    for (const DungeonMeshes::Made& made : make_rings(land, land.centre, {}, bottom)) {
-        meshes.ground.push_back({
-            .mesh = renderer.add_mesh(made.mesh),
-            .origin = made.origin,
-            .drawn = made.drawn,
-        });
+    // Every tile, a few hundred at a time, so that not all of them are held
+    // as they were made at once.
+    const std::vector<Wanted> all = missing(land, land.centre, {});
+    constexpr std::size_t kAtATime = 512;
+    for (std::size_t first = 0; first < all.size(); first += kAtATime) {
+        const std::size_t end = std::min(all.size(), first + kAtATime);
+        put_in_place(renderer, land, meshes, land.centre,
+                     make_tiles(land, {all.begin() + static_cast<std::ptrdiff_t>(first),
+                                       all.begin() + static_cast<std::ptrdiff_t>(end)}));
     }
     return meshes;
 }
-
-namespace {
-
-// Puts a surface that was being made in place, waiting for the making to be
-// done if it is not.
-void put_in_place(render::Renderer& renderer, DungeonMeshes& meshes, DungeonMeshes::Making making) {
-    for (const DungeonMeshes::Made& made : making.rings.get()) {
-        DungeonMeshes::Ground& ground = meshes.ground.at(made.level);
-        renderer.replace_mesh(ground.mesh, made.mesh);
-        ground.origin = made.origin;
-        ground.drawn = made.drawn;
-    }
-    meshes.round = making.round;
-}
-
-} // namespace
 
 void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, DungeonMeshes& meshes,
                  world::Cell focus, bool at_once) {
@@ -149,36 +248,33 @@ void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, Dung
     }
     const world::Land land = *dungeon.land;
     // What was being made is put in place once it is all made.
-    if (meshes.making && (at_once || meshes.making->rings.wait_for(std::chrono::seconds(0)) ==
+    if (meshes.making && (at_once || meshes.making->tiles.wait_for(std::chrono::seconds(0)) ==
                                          std::future_status::ready)) {
-        put_in_place(renderer, meshes, std::move(*meshes.making));
+        put_in_place(renderer, land, meshes, meshes.making->round, meshes.making->tiles.get());
         meshes.making.reset();
     }
     // If the finest blocks would sit somewhere else round where the camera
-    // looks now, the making starts again from there.
+    // looks now, the tiles that brings in are made, from there.
     if (meshes.making ||
         world::land_level(land, 0, focus) == world::land_level(land, 0, meshes.round)) {
         return;
     }
-    std::vector<world::LandLevel> drawn;
-    drawn.reserve(meshes.ground.size());
-    for (const DungeonMeshes::Ground& ground : meshes.ground) {
-        drawn.push_back(ground.drawn);
-    }
-    DungeonMeshes::Making making{
-        .round = focus,
-        .rings = std::async(std::launch::async,
-                            [land, focus, drawn] { return make_rings(land, focus, drawn, {}); }),
-    };
+    std::vector<Wanted> wanted = missing(land, focus, meshes.ground);
     if (at_once) {
-        put_in_place(renderer, meshes, std::move(making));
-    } else {
-        meshes.making = std::move(making);
+        put_in_place(renderer, land, meshes, focus, make_tiles(land, wanted));
+        return;
     }
+    meshes.making = DungeonMeshes::Making{
+        .round = focus,
+        .tiles =
+            std::async(std::launch::async,
+                       [land, wanted = std::move(wanted)] { return make_tiles(land, wanted); }),
+    };
 }
 
 render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshes, Place place,
-                       const world::Position& eye, const world::Position& measured_from,
+                       const world::Position& eye, const world::Position& looked_at,
+                       const world::Position& measured_from,
                        const std::vector<render::Instance>& others,
                        const std::vector<render::Instance>& whole) {
     const auto seen = [&measured_from](const world::Position& position) {
@@ -190,12 +286,40 @@ render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshe
             .transform =
                 render::transform(seen(world::position_of(origin)), {}, {1.0F, 1.0F, 1.0F}),
             .color = {},
+            .far_form = {},
         };
     };
     render::View view;
     view.solids.push_back(placed(meshes.pieces, meshes.origin));
-    for (const DungeonMeshes::Ground& ground : meshes.ground) {
-        view.ground.push_back(placed(ground.mesh, ground.origin));
+    for (std::size_t level = 0; level < meshes.ground.size(); ++level) {
+        const DungeonMeshes::Ground& ground = meshes.ground[level];
+        std::optional<render::FarForm> far_form;
+        if (level + 1 < meshes.ground.size()) {
+            // Each size of block has turned into the next by a step short of
+            // where it ends, which is as near as its end ever is to what
+            // the camera looks at; and has not begun to where the size
+            // below ends, which is never much more than half as far.
+            const auto cells = [](std::int32_t count) {
+                return static_cast<float>(count) * world::kCellSize;
+            };
+            const std::int32_t reach = (ground.drawn.blocks * ground.drawn.block) / 2;
+            // The size below reaches half as far, and may lie up to one of
+            // its steps off what is looked at: this size has not begun to
+            // turn any nearer than that.
+            const std::int32_t below = (reach + (world::kLevelStep * ground.drawn.block)) / 2;
+            far_form = render::FarForm{
+                .round = seen(looked_at),
+                .from = std::max(cells(reach) * kFarFrom, cells(below)),
+                .to = cells(reach - (world::kLevelStep * ground.drawn.block)),
+                // A share of a corner's far shift is a block of the next
+                // size: see client/map_mesh.cpp.
+                .shift = cells(2 * ground.drawn.block),
+            };
+        }
+        for (const DungeonMeshes::Tile& tile : ground.tiles) {
+            view.ground.push_back(placed(tile.mesh, tile.corner));
+            view.ground.back().far_form = far_form;
+        }
     }
     view.others = others;
     view.whole = whole;

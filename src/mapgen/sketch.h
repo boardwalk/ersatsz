@@ -45,6 +45,10 @@ struct Sketch {
     // How easily the rock of each square wears, against the usual: more
     // than one is soft.
     std::vector<float> soft;
+    // How far down from its top the rock of each square is in beds, in
+    // metres: below that it is all one kind. Nothing where old hard rock
+    // comes to the surface.
+    std::vector<float> cover;
     // Which plate each square is on, for pictures.
     std::vector<std::uint8_t> plate;
 };

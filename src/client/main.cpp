@@ -12,9 +12,10 @@
 //                   told otherwise, looked for from where the game is run
 //   --block N       in the land, make the ground of blocks N cells on a side:
 //                   2, 4 (the default) or 8
-//   --levels N      in the land, draw the ground in N sizes of block, each
-//                   reaching twice as far as the one before: 13 (the default)
-//                   reaches 393 km, and each one fewer half as far; 14 at most
+//   --levels N      in the land, draw the ground in N sizes of block, the
+//                   first reaching 384 m and each after it twice as far as
+//                   the one before: 11 (the default) reaches 393 km, and each
+//                   one fewer half as far; 12 at most
 //   --bot           let a bot play the dungeon
 //   --frames N      exit after N frames
 //   --screenshot F  save the last frame as a PNG
@@ -22,11 +23,14 @@
 //                   the same frame number always shows the same thing. With no
 //                   one at the keyboard, the bot plays.
 //   --size WxH      the size of the picture when there is no window
+//   --wires         draw the edges of every triangle over the picture
 //   --validate      have Vulkan's validation layers check every call, and
 //                   fail if they report anything
 //   --gpu NAME      use the graphics device whose name contains NAME
 //   --camera Y,P,D  put the camera Y radians round, P radians above the
 //                   horizon and D metres from what it looks at, for a picture
+//   --start E,S     start the world scene E km east and S km south of the
+//                   middle of the world
 //   --viewcheck N   draw N pictures of each dungeon from cameras put anywhere,
 //                   check each against the rule for how dungeons are shown,
 //                   and exit: 0 if all were right
@@ -34,16 +38,28 @@
 // In the dungeon, move with W, A, S and D or the arrow keys and jump with
 // space; or use a gamepad's left stick and its bottom face button, with the
 // right stick turning the camera. Drag with the left mouse button to turn the
-// camera; the wheel moves it in and out. F12 saves what is on screen as the
-// next unused screenshots/ersatsz-NNNN.png under the folder the client was
-// started from. Together the options let the client be checked without anyone
-// at the keyboard.
+// camera; the wheel moves it in and out.
+//
+// F, or a gamepad's top face button, takes the character off the ground to
+// fly, through anything, and the same again puts it down where it is. Flying,
+// the same keys move it; space or the bottom face button takes it up, and C
+// or the right face button down. It goes as far each second as the camera is
+// from it, so moving the camera out is how to go faster; and four times that
+// with shift or the right trigger held.
+//
+// F3 draws the edges of every triangle over the picture, to show how the
+// world is made, and F3 again stops; --wires starts that way.
+//
+// F12 saves what is on screen as the next unused screenshots/ersatsz-NNNN.png
+// under the folder the client was started from. Together the options let the
+// client be checked without anyone at the keyboard.
 
 #include "client/png.h"
 #include "client/stage.h"
 #include "client/view_check.h"
 #include "render/renderer.h"
 #include "world/land.h"
+#include "world/position.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -51,6 +67,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -59,6 +76,8 @@
 #include <filesystem>
 #include <iterator>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -77,26 +96,33 @@ struct Options {
     std::uint64_t view_checks = 0;
     bool headless = false;
     bool validate = false;
+    // Whether the edges of the world's triangles are drawn over it.
+    bool wires = false;
     bool bot = false;
     std::string scene = "dungeon";
     // Where the map of the world is, for the scene that is made from it.
     std::string map = "assets/world.map";
     int block = 4;
-    int levels = 13;
+    int levels = 11;
     std::string gpu;
     render::Extent size{.width = 1280, .height = 720};
     // Where the camera is put, if anywhere is asked for: how far round, how
     // far above the horizon, and how far off.
     bool placed = false;
-    std::array<float, 3> camera{};
+    std::array<double, 3> camera{};
+    // Where the world scene starts, if anywhere is asked for: kilometres
+    // east and south of the middle of the world.
+    bool started = false;
+    std::array<double, 2> start{};
 };
 
-// Reads three numbers with commas between. False if that is not what it is.
-bool parse_camera(const char* text, std::array<float, 3>& camera) {
-    for (float& number : camera) {
+// Reads numbers with commas between, as many as there is room for. False if
+// that is not what it is.
+bool parse_numbers(const char* text, std::span<double> numbers) {
+    for (double& number : numbers) {
         char* end = nullptr;
-        number = std::strtof(text, &end);
-        const bool last = &number == &camera.back();
+        number = std::strtod(text, &end);
+        const bool last = &number == &numbers.back();
         if (end == text || *end != (last ? '\0' : ',')) {
             return false;
         }
@@ -130,8 +156,11 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
     if (name == "--scene") {
         options.scene = value;
     } else if (name == "--camera") {
-        options.placed = parse_camera(value, options.camera);
+        options.placed = parse_numbers(value, options.camera);
         return options.placed;
+    } else if (name == "--start") {
+        options.started = parse_numbers(value, options.start);
+        return options.started;
     } else if (name == "--map") {
         options.map = value;
     } else if (name == "--screenshot") {
@@ -163,7 +192,9 @@ Options parse_options(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view name = argv[i];
         const char* value = i + 1 < argc ? argv[i + 1] : nullptr;
-        if (name == "--headless") {
+        if (name == "--wires") {
+            options.wires = true;
+        } else if (name == "--headless") {
             options.headless = true;
         } else if (name == "--validate") {
             options.validate = true;
@@ -213,7 +244,8 @@ struct Asked {
     bool screenshot = false;
 };
 
-Asked handle_events(client::Stage& stage) {
+// `wires` is whether the edges of triangles are being drawn, which F3 changes.
+Asked handle_events(client::Stage& stage, bool& wires) {
     Asked asked;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -223,6 +255,10 @@ Asked handle_events(client::Stage& stage) {
         }
         if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12 && !event.key.repeat) {
             asked.screenshot = true;
+        }
+        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F3 && !event.key.repeat) {
+            wires = !wires;
+            stage.show_wires(wires);
         }
         stage.handle(event);
     }
@@ -283,6 +319,17 @@ void show_status(SDL_Window* window, const client::Stage& stage, const TickTimer
     SDL_SetWindowTitle(window, title.c_str());
 }
 
+// Where the world scene was asked to start, if it was.
+std::optional<world::Cell> world_start(const Options& options) {
+    if (!options.started) {
+        return std::nullopt;
+    }
+    const auto cells = [](double kilometres) {
+        return static_cast<std::int32_t>(std::lround(kilometres * 1000.0 * world::kCellsPerMetre));
+    };
+    return world::Cell(cells(options.start[0]), 0, cells(options.start[1]));
+}
+
 std::unique_ptr<client::Stage> make_stage(const Options& options, render::Renderer& renderer) {
     if (options.scene == "dungeon") {
         return client::make_dungeon_stage(renderer, options.bot || options.headless);
@@ -291,8 +338,8 @@ std::unique_ptr<client::Stage> make_stage(const Options& options, render::Render
         return client::make_land_stage(renderer, options.block, options.levels, options.headless);
     }
     if (options.scene == "world") {
-        return client::make_world_stage(renderer, options.map.c_str(), options.block,
-                                        options.levels, options.headless);
+        return client::make_world_stage(renderer, options.map.c_str(), world_start(options),
+                                        options.block, options.levels, options.headless);
     }
     if (options.scene == "tumble") {
         return client::make_tumble_stage(renderer);
@@ -309,7 +356,8 @@ std::unique_ptr<client::Stage> placed_stage(const Options& options, render::Rend
     } else if (stage == nullptr) {
         std::fprintf(stderr, "ersatsz: there is no scene called %s\n", options.scene.c_str());
     } else if (options.placed) {
-        stage->look(options.camera[0], options.camera[1], options.camera[2]);
+        stage->look(static_cast<float>(options.camera[0]), static_cast<float>(options.camera[1]),
+                    static_cast<float>(options.camera[2]));
     }
     return stage;
 }
@@ -373,6 +421,9 @@ int run(const Options& options) {
         return 2;
     }
 
+    bool wires = options.wires;
+    stage->show_wires(wires);
+
     TickTimer timer;
     Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
     Uint64 frame = 0;
@@ -382,7 +433,7 @@ int run(const Options& options) {
         if (options.headless) {
             tick(*stage, timer);
         } else {
-            asked = handle_events(*stage);
+            asked = handle_events(*stage, wires);
             catch_up(*stage, timer, clock);
             show_status(window, *stage, timer, frame);
         }

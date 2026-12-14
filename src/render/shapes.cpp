@@ -24,8 +24,14 @@ MeshData rounded(float radius, float half_height) {
                 2.0F * std::numbers::pi_v<float> * static_cast<float>(segment) / kSegments;
             const Vec3 out(std::sin(polar) * std::cos(around), std::cos(polar),
                            std::sin(polar) * std::sin(around));
-            mesh.vertices.push_back(
-                {.position = (out * radius) + Vec3(0.0F, lift, 0.0F), .normal = out, .color = {}});
+            mesh.vertices.push_back({
+                .position = (out * radius) + Vec3(0.0F, lift, 0.0F),
+                .normal = out,
+                .color = {},
+                .far_height = 0.0F,
+                .far_normal = {},
+                .far_color = {},
+            });
         }
     };
     int rows = 0;
@@ -70,14 +76,38 @@ MeshData cube() {
     MeshData mesh;
     for (const Face& face : kFaces) {
         const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
-        mesh.vertices.push_back(
-            {.position = face.normal - face.right - face.up, .normal = face.normal, .color = {}});
-        mesh.vertices.push_back(
-            {.position = face.normal + face.right - face.up, .normal = face.normal, .color = {}});
-        mesh.vertices.push_back(
-            {.position = face.normal + face.right + face.up, .normal = face.normal, .color = {}});
-        mesh.vertices.push_back(
-            {.position = face.normal - face.right + face.up, .normal = face.normal, .color = {}});
+        mesh.vertices.push_back({
+            .position = face.normal - face.right - face.up,
+            .normal = face.normal,
+            .color = {},
+            .far_height = 0.0F,
+            .far_normal = {},
+            .far_color = {},
+        });
+        mesh.vertices.push_back({
+            .position = face.normal + face.right - face.up,
+            .normal = face.normal,
+            .color = {},
+            .far_height = 0.0F,
+            .far_normal = {},
+            .far_color = {},
+        });
+        mesh.vertices.push_back({
+            .position = face.normal + face.right + face.up,
+            .normal = face.normal,
+            .color = {},
+            .far_height = 0.0F,
+            .far_normal = {},
+            .far_color = {},
+        });
+        mesh.vertices.push_back({
+            .position = face.normal - face.right + face.up,
+            .normal = face.normal,
+            .color = {},
+            .far_height = 0.0F,
+            .far_normal = {},
+            .far_color = {},
+        });
         mesh.indices.insert(mesh.indices.end(),
                             {first, first + 1, first + 2, first, first + 2, first + 3});
     }

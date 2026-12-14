@@ -1,5 +1,6 @@
 #pragma once
 
+#include "world/land.h"
 #include "world/pieces.h"
 #include "world/position.h"
 
@@ -83,11 +84,18 @@ struct Controller {
     world::Vec3 safe;                     // where the feet go after a fall
 };
 
-// Ground that is made as it is wanted: the pieces of the ground that stands
-// on one chunk's square of the grid, all the way down. `chunk` is the lowest
-// cell of that square, with nothing for its height. The same chunk always
-// gives the same pieces.
-using Ground = std::function<std::vector<world::Piece>(world::Cell chunk)>;
+// The ground that stands on one chunk's square of the grid: pieces, all the
+// way down, or a surface of triangles with nothing under it, or both. A
+// surface is what the land of a map is stood on by: see world::land_faces.
+struct ChunkGround {
+    std::vector<world::Piece> pieces;
+    world::LandFaces faces;
+};
+
+// Ground that is made as it is wanted. `chunk` is the lowest cell of a
+// chunk's square, with nothing for its height. The same chunk always gives
+// the same ground.
+using Ground = std::function<ChunkGround(world::Cell chunk)>;
 
 // Everything that changes in a partition. The ground is not here: it follows
 // from the world's pieces, and from which chunk the ground that is made as

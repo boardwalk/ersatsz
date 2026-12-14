@@ -45,6 +45,16 @@
 // when it is going through one. Nothing here knows how big a cell is.
 namespace client {
 
+// The tiles that a land's surface is drawn in when it is drawn round
+// `round`, a list for each size of block, by their north-west corners: every
+// tile of the size's square that is not in the square of the size below. A
+// land drawn at one size of block is one tile, the whole of it. And the mesh
+// of one of them, measured from its own corner.
+[[nodiscard]] std::vector<std::vector<world::Cell>> land_tiles(const world::Land& land,
+                                                               world::Cell round);
+[[nodiscard]] render::MeshData land_tile(const world::Land& land, std::size_t level,
+                                         world::Cell corner);
+
 // Where the camera can look: into one of the dungeon's spaces, or into none
 // of them, which is the open air.
 using Place = std::optional<std::size_t>;
@@ -57,29 +67,34 @@ struct DungeonMeshes {
 
     // For a level that is part of a land: the blocks of its ground that a
     // cut can go through, as closed shapes, measured from the same cell; and
-    // the surface of the land, one mesh for each size of block, each
-    // measured from a cell of its own.
+    // the surface of the land, for each size of block: the tiles of it that
+    // are drawn, each a mesh measured from its own north-west corner, and
+    // the meshes that tiles no longer drawn have given up, for the next
+    // tiles to take.
     std::optional<render::MeshId> buried;
-    struct Ground {
+    struct Tile {
+        world::Cell corner;
         render::MeshId mesh;
-        world::Cell origin;
+    };
+    struct Ground {
         world::LandLevel drawn;
+        std::vector<Tile> tiles;
+        std::vector<render::MeshId> spare;
     };
     std::vector<Ground> ground;
     // The cell that the surface is drawn round.
     world::Cell round;
 
     // The surface being made to be drawn round another cell, while the
-    // camera moves on: the meshes of the sizes of block that change.
+    // camera moves on: the tiles that it will take and are not drawn yet.
     struct Made {
         std::size_t level = 0;
-        world::LandLevel drawn;
-        world::Cell origin;
+        world::Cell corner;
         render::MeshData mesh;
     };
     struct Making {
         world::Cell round;
-        std::future<std::vector<Made>> rings;
+        std::future<std::vector<Made>> tiles;
     };
     std::optional<Making> making;
 };
@@ -87,19 +102,25 @@ struct DungeonMeshes {
 DungeonMeshes add_meshes(render::Renderer& renderer, const world::Dungeon& dungeon);
 
 // Has the surface of a level's land follow the camera: brings it round
-// `focus`, the cell the camera looks at, a few sizes of block at a time. The
-// making is done aside while the game goes on, and the meshes change
-// together when it is done. With `at_once`, it waits for the making instead,
-// so that the same frame always shows the same thing.
+// `focus`, the cell the camera looks at. Only the tiles that this brings in
+// are made; the rest are kept as they are. The making is done aside while
+// the game goes on, and the tiles change together when it is done. With `at_once`, it waits for the
+// making instead, so that the same frame always shows the same thing.
 void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, DungeonMeshes& meshes,
                  world::Cell focus, bool at_once);
 
-// The picture of a dungeon for a camera at `eye` that looks into `place`.
-// The scene is measured from `measured_from`. `others` is whatever else is in
-// the world: it is cut like the world. `whole` is what must not be cut,
-// which is whatever the camera is there to follow.
+// The picture of a dungeon for a camera at `eye` that looks at `looked_at`
+// and into `place`. The scene is measured from `measured_from`. `others` is
+// whatever else is in the world: it is cut like the world. `whole` is what
+// must not be cut, which is whatever the camera is there to follow.
+//
+// Land that is drawn in blocks of several sizes changes from each size to
+// the next with distance from what the camera looks at, a little at a time,
+// so that nothing jumps where one size gives way to another or when the land
+// is brought round somewhere new: see render::FarForm.
 [[nodiscard]] render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshes,
                                      Place place, const world::Position& eye,
+                                     const world::Position& looked_at,
                                      const world::Position& measured_from,
                                      const std::vector<render::Instance>& others,
                                      const std::vector<render::Instance>& whole);

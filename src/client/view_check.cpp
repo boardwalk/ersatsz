@@ -47,18 +47,36 @@ constexpr float kWrongShare = 0.004F;
 // that is nothing like the dark of what a cut leaves out.
 constexpr render::Color kBackground{1.0F, 0.0F, 1.0F};
 
-// A dungeon as cells: which pieces, if any, each cell is in. Its places are
-// kept as the boxes they are. Points are in metres from the lowest corner of
+// A dungeon as cells, to find what is at a point quickly: which cells a box
+// built on the grid fills, and which other pieces reach into each cell. Its
+// places are kept as the boxes they are. Points are in metres from the lowest corner of
 // the grid.
 class Grid {
 public:
     explicit Grid(const world::Dungeon& dungeon) : dungeon_(dungeon) {
-        world::Cell low = dungeon.pieces.front().low;
+        // The cells that the bounds of every piece reach into.
+        const auto cells_of = [](const world::Piece& piece) {
+            const world::Bounds bounds = world::bounds(piece);
+            const world::Cell low = world::cell_of(bounds.low);
+            const world::Cell end = world::cell_of(world::moved(bounds.low, bounds.size));
+            // A piece that ends on a cell's corner does not reach into the
+            // cell beyond.
+            const world::Vec3 past =
+                world::from_to(world::position_of(end), world::moved(bounds.low, bounds.size));
+            return world::Box{
+                .low = low,
+                .size = end - low +
+                        world::Cell(past.x > 0.0F ? 1 : 0, past.y > 0.0F ? 1 : 0,
+                                    past.z > 0.0F ? 1 : 0),
+            };
+        };
+        world::Cell low = cells_of(dungeon.pieces.front()).low;
         world::Cell high = low;
         for (const world::Piece& piece : dungeon.pieces) {
-            const world::Cell end = piece.low + piece.size;
-            low = {std::min(low.x, piece.low.x), std::min(low.y, piece.low.y),
-                   std::min(low.z, piece.low.z)};
+            const world::Box box = cells_of(piece);
+            const world::Cell end = box.low + box.size;
+            low = {std::min(low.x, box.low.x), std::min(low.y, box.low.y),
+                   std::min(low.z, box.low.z)};
             high = {std::max(high.x, end.x), std::max(high.y, end.y), std::max(high.z, end.z)};
         }
         low_ = low;
@@ -70,25 +88,33 @@ public:
         slopes_.assign(count, -1);
         for (std::size_t i = 0; i < dungeon.pieces.size(); ++i) {
             const world::Piece& piece = dungeon.pieces[i];
-            const world::Box box{.low = piece.low, .size = piece.size};
-            if (piece.shape == world::Shape::Box) {
+            const world::Box box = cells_of(piece);
+            // Whether the piece's own box is whole cells, as it is for
+            // anything built on the grid and not turned.
+            const world::Vec3 size = world::to_metres(box.size);
+            const bool whole =
+                piece.turn == world::Turn{} &&
+                world::from_to(world::position_of(box.low), piece.at) == world::Vec3() &&
+                size == piece.size;
+            if (whole && piece.shape == world::Shape::Box) {
                 fill(full_, box, 1);
-            } else {
-                // A block of ground fills every cell below its lowest corner.
-                const std::int32_t filled =
-                    piece.shape == world::Shape::Ground
-                        ? *std::ranges::min_element(piece.tops) / world::kStepsPerCell
-                        : 0;
-                fill(full_, {.low = piece.low, .size = {piece.size.x, filled, piece.size.z}}, 1);
-                // Pieces may overlap, so a cell can have several ramps in it.
-                each_cell(box, [&](std::size_t cell) {
-                    if (slopes_[cell] < 0) {
-                        slopes_[cell] = static_cast<int>(ramps_.size());
-                        ramps_.emplace_back();
-                    }
-                    ramps_[static_cast<std::size_t>(slopes_[cell])].push_back(i);
-                });
+                continue;
             }
+            if (whole && piece.shape == world::Shape::Ground) {
+                // A block of ground fills every cell below its lowest corner.
+                const auto filled = static_cast<std::int32_t>(
+                    std::floor(*std::ranges::min_element(piece.tops) / world::kCellSize));
+                fill(full_, {.low = box.low, .size = {box.size.x, filled, box.size.z}}, 1);
+            }
+            // Pieces may overlap, so a cell can have several pieces that
+            // only partly fill it.
+            each_cell(box, [&](std::size_t cell) {
+                if (slopes_[cell] < 0) {
+                    slopes_[cell] = static_cast<int>(ramps_.size());
+                    ramps_.emplace_back();
+                }
+                ramps_[static_cast<std::size_t>(slopes_[cell])].push_back(i);
+            });
         }
         // The spaces in order, and after them the open air.
         std::vector<world::Space> places = dungeon.spaces;
@@ -127,9 +153,8 @@ public:
         }
         return std::ranges::any_of(
             ramps_[static_cast<std::size_t>(slopes_[*cell])], [&](std::size_t index) {
-                const world::Piece& piece = dungeon_.pieces[index];
-                const world::Vec3 from = world::to_metres(piece.low - low_);
-                return point.y - from.y < world::top_at(piece, point.x - from.x, point.z - from.z);
+                return world::inside(dungeon_.pieces[index],
+                                     world::moved(origin(), {point.x, point.y, point.z}));
             });
     }
 
@@ -523,7 +548,7 @@ public:
         scene.camera.target = seen(what.target);
         scene.background = kBackground;
         scene.positions = true;
-        scene.view = view_into(dungeon_, meshes_, what.place, what.eye, view, {}, {});
+        scene.view = view_into(dungeon_, meshes_, what.place, what.eye, what.eye, view, {}, {});
         if (!renderer_.draw(scene)) {
             std::fprintf(stderr, "ersatsz: %s\n", renderer_.error().c_str());
             return {.checked = 0, .wrong = 1};

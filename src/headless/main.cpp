@@ -74,14 +74,17 @@ Site site_at(world::Cell base) {
 
 // The made-up land, whose ground is made where the character is.
 Site land_site() {
-    world::Dungeon level = world::trial_land(world::Cell(6000, 0, 2000), 192, 4, 13);
+    world::Dungeon level = world::trial_land(world::Cell(6000, 0, 2000), 768, 4, 11);
     const world::Land land = level.land.value_or(world::Land{});
     return {
         .dungeon = std::move(level),
         .ground =
             [land](world::Cell chunk) {
-                return world::land_ground(land, chunk.x, chunk.z, world::kChunkCells,
-                                          world::kChunkCells);
+                return sim::ChunkGround{
+                    .pieces = world::land_ground(land, chunk.x, chunk.z, world::kChunkCells,
+                                                 world::kChunkCells),
+                    .faces = {},
+                };
             },
     };
 }
@@ -247,6 +250,47 @@ Mismatches new_partition_run(const Site& site, const Journal& journal) {
     return mismatches;
 }
 
+// Pieces that are on no grid are stood on where their shapes say they are. A
+// character is put down over the middle of each of these, a slab turned
+// about the upright and one tipped as well, and has to come to rest with its
+// feet on the top: with the slab's solid just under them and not over them.
+bool stands_on_turned() {
+    bool good = true;
+    const std::array turns = {
+        world::Turn{.x = 0, .y = 1, .z = 0, .w = 3},
+        world::Turn{.x = 1, .y = 3, .z = 0, .w = 12},
+    };
+    for (const world::Turn turn : turns) {
+        const world::Piece slab = {
+            .shape = world::Shape::Box,
+            .surface = world::Surface::Stone,
+            .high = world::Side::East,
+            .at = world::moved(world::position_of(world::Cell(40'001, 37, -30'003)),
+                               {0.3F, 0.1F, 0.17F}),
+            .turn = turn,
+            .size = {6.0F, 1.0F, 6.0F},
+            .tops = {},
+        };
+        const world::Position top = world::moved(slab.at, world::placed(slab, {3.0F, 1.0F, 3.0F}));
+        sim::Partition partition({slab}, world::moved(top, {0.0F, 1.5F, 0.0F}));
+        for (int tick = 0; tick < 180; ++tick) {
+            partition.step({});
+        }
+        const sim::CharacterView stood = partition.character();
+        const bool on_top = stood.on_ground &&
+                            world::inside(slab, world::moved(stood.feet, {0.0F, -0.1F, 0.0F})) &&
+                            !world::inside(slab, world::moved(stood.feet, {0.0F, 0.05F, 0.0F}));
+        if (!on_top) {
+            std::fprintf(stderr,
+                         "ersatsz-headless: the character did not come to rest on a slab turned "
+                         "(%d, %d, %d, %d)\n",
+                         turn.x, turn.y, turn.z, turn.w);
+            good = false;
+        }
+    }
+    return good;
+}
+
 int run(std::size_t ticks) {
     const physics::Runtime runtime;
     const Site here = site_at(world::kFirstDungeonBase);
@@ -294,6 +338,7 @@ int run(std::size_t ticks) {
         std::fprintf(stderr, "ersatsz-headless: the bot did not get round the dungeon\n");
         good = false;
     }
+    good = stands_on_turned() && good;
     return good ? 0 : 1;
 }
 

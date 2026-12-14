@@ -34,6 +34,12 @@ struct Instance
 {
     float4x4 model;
     float4 color;
+    // How the mesh turns into its far form, see FarForm in scene.h: xy,
+    // where round, east and south; z, from how far; w, by how far, or 0 for
+    // a mesh that does not.
+    float4 far_form;
+    // x: how far a whole share of a corner's far shift is.
+    float4 far_shift;
 };
 
 struct Draw
@@ -41,7 +47,7 @@ struct Draw
     uint first_instance;
     // 1 to draw in the instance's colour alone, unlit. 2 for the same even
     // in a picture that is coloured by position. 3 for the background's
-    // colour.
+    // colour. 4 for the dark of a triangle's edge.
     float flat;
 };
 
@@ -56,8 +62,13 @@ static const float kNoEntry = 1.0e30;
 struct VertexInput
 {
     float3 position : POSITION;
-    float3 normal : NORMAL;
+    // The fourth part of each way up is how far east, and how far south,
+    // the corner is in its far form, as a share of the instance's shift.
+    float4 normal : NORMAL;
     float3 color : COLOR;
+    float far_height : FARHEIGHT;
+    float4 far_normal : FARNORMAL;
+    float3 far_color : FARCOLOR;
     uint instance : SV_InstanceID;
 };
 
@@ -73,7 +84,23 @@ struct VertexOutput
 VertexOutput vertex_main(VertexInput input)
 {
     Instance instance = instances[draw.first_instance + input.instance];
-    float4 world = mul(instance.model, float4(input.position, 1.0));
+    // A mesh with a far form turns into it with distance: this is the one
+    // thing that has to be done for each corner on each frame, because how
+    // far off a corner is changes with every step the camera takes.
+    float3 own = input.position;
+    float3 own_normal = input.normal.xyz;
+    float3 own_color = input.color;
+    if (instance.far_form.w > 0.0)
+    {
+        float2 off = abs(mul(instance.model, float4(own, 1.0)).xz - instance.far_form.xy);
+        float far = saturate((max(off.x, off.y) - instance.far_form.z) /
+                             (instance.far_form.w - instance.far_form.z));
+        own.y = lerp(own.y, input.far_height, far);
+        own.xz += float2(input.normal.w, input.far_normal.w) * (instance.far_shift.x * far);
+        own_normal = lerp(own_normal, input.far_normal.xyz, far);
+        own_color = lerp(own_color, input.far_color, far);
+    }
+    float4 world = mul(instance.model, float4(own, 1.0));
 
     // The curve of the world is in the picture only: everything is where it
     // is, and is drawn lower the further from the camera it is.
@@ -87,8 +114,8 @@ VertexOutput vertex_main(VertexInput input)
     VertexOutput output;
     output.position = mul(globals.view_projection, drawn);
     // Good while a shape is scaled the same amount on every axis.
-    output.normal = mul(instance.model, float4(input.normal, 0.0)).xyz;
-    output.color = instance.color.rgb * input.color;
+    output.normal = mul(instance.model, float4(own_normal, 0.0)).xyz;
+    output.color = instance.color.rgb * own_color;
     output.world = world.xyz;
     return output;
 }
@@ -116,6 +143,10 @@ CutVertex vertex_cut(VertexInput input)
 
 float4 shade(float3 normal, float3 color, float3 world)
 {
+    if (draw.flat > 3.5)
+    {
+        return float4(0.01, 0.012, 0.016, 1.0);
+    }
     if (draw.flat > 2.5)
     {
         return float4(globals.background.rgb, 1.0);

@@ -24,10 +24,21 @@ struct Color {
 
 // A mesh's own colours, one for each corner, are multiplied by the colour of
 // the instance that draws it. White leaves the instance's colour as it is.
+//
+// A corner may have a second form, for a mesh that is drawn turning into
+// something plainer with distance: how high it is then, which way up, and
+// what colour. See FarForm. A mesh that is never drawn so leaves them alone.
 struct Vertex {
     Vec3 position;
     Vec3 normal;
     Color color;
+    float far_height = 0.0F;
+    Vec3 far_normal;
+    Color far_color;
+    // And how far east and south of its place it is then, as shares of
+    // FarForm::shift, no more than one either way.
+    float far_east = 0.0F;
+    float far_south = 0.0F;
 };
 
 // Triangles, three indices each, counter-clockwise seen from outside.
@@ -41,11 +52,31 @@ struct MeshId {
     std::uint32_t value = 0;
 };
 
+// How a mesh turns into its far form: not at all nearer than `from` to the
+// upright line through `round`, wholly by `to`, and evenly between. How near
+// goes by whichever is more of how far east or west it is and how far north
+// or south, so that the far form begins and ends on squares. In the scene's
+// units.
+//
+// This is how ground drawn in blocks of several sizes changes from one size
+// to the next without a jump: each size's far form is the next size's ground,
+// which it has turned into by where the next size takes over.
+struct FarForm {
+    Vec3 round;
+    float from = 0.0F;
+    float to = 0.0F;
+    // How far a corner that is a whole share east or south of its place in
+    // the far form is from it.
+    float shift = 0.0F;
+};
+
 // One mesh drawn once. A face seen from behind is not drawn.
 struct Instance {
     MeshId mesh;
     Mat4 transform;
     Color color;
+    // If the mesh has a far form and is to turn into it: how.
+    std::optional<FarForm> far_form;
 };
 
 // A box with its sides square to the axes.
@@ -132,6 +163,10 @@ struct Scene {
     // The way the light travels, from one sun infinitely far away.
     Vec3 light_direction{-0.4F, -1.0F, -0.3F};
     View view;
+    // For looking at how things are made: draws the edges of every triangle
+    // of the world over the picture, as dark lines, wherever the triangle
+    // itself is seen. Not in a view that is cut into.
+    bool wires = false;
     // For checking pictures: colours every surface by where it is and by
     // nothing else. Each of red, green and blue goes from 0 to 1 and back
     // along one axis of the scene, every `kPositionWave` units.

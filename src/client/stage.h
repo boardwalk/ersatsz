@@ -2,10 +2,12 @@
 
 #include "render/renderer.h"
 #include "render/scene.h"
+#include "world/position.h"
 
 #include <SDL3/SDL.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace client {
@@ -31,6 +33,10 @@ public:
     // A few words for the window's title.
     [[nodiscard]] virtual std::string status() const = 0;
 
+    // Shows how things are made, or stops: the edges of every triangle drawn
+    // over the picture. A stage with nothing of the kind takes no notice.
+    virtual void show_wires(bool /*shown*/) {}
+
     // Puts the camera where a picture is wanted from: turned `yaw` radians
     // round, `pitch` radians above the horizon, `distance` metres from what
     // it looks at. A stage whose camera does not go round something takes no
@@ -51,10 +57,12 @@ std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot);
 std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, int levels,
                                        bool steady);
 
-// The land of a map, the same way, starting at a place chosen on the world
-// of seed 1. Nothing if there is no map at `map_path`.
-std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const char* map_path, int block,
-                                        int levels, bool steady);
+// The land of a map, the same way, starting at `start`, or if that is
+// nothing at a place chosen on the world that is kept in assets. Nothing if
+// there is no map at `map_path`.
+std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const char* map_path,
+                                        std::optional<world::Cell> start, int block, int levels,
+                                        bool steady);
 
 // The physics test scene from src/tumble.
 std::unique_ptr<Stage> make_tumble_stage(render::Renderer& renderer);

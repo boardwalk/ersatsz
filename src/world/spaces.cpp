@@ -17,6 +17,9 @@ void add(std::vector<Box>& boxes, Cell low, Cell high) {
 } // namespace
 
 bool inside(const Space& space, const Position& point, float margin) {
+    if (space.everywhere) {
+        return true;
+    }
     return std::ranges::any_of(space.boxes, [&point, margin](const Box& box) {
         const Vec3 at = from_to(position_of(box.low), point);
         const Vec3 size = to_metres(box.size);

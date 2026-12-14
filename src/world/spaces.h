@@ -16,6 +16,9 @@ namespace world {
 struct Space {
     // The air of the space: whatever is in any of these.
     std::vector<Box> boxes;
+    // A space that is everywhere, whatever its boxes say: the open air over
+    // land that has no edge, which goes on further than a box can say.
+    bool everywhere = false;
 };
 
 // Whether a point is in the space, or within `margin` metres of it.

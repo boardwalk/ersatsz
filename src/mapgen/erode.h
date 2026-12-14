@@ -61,6 +61,13 @@ struct Land {
     // How high the snow line is over it, in the same metres as the ground:
     // above this, snow lies all year and ice wears the ground down.
     std::span<const float> snow;
+    // The rock under it: how high the top of the old rock would stand if
+    // none had been worn away, which rises as the land does and is what the
+    // beds are measured down from; and how far down from that top the rock
+    // is in beds. See world/beds.h.
+    std::span<const float> top;
+    std::span<const float> cover;
+    std::uint64_t seed = 1;
 };
 
 // Wears the land for one step: it rises or sinks by its uplift, each river
@@ -72,8 +79,21 @@ struct Land {
 // line is worn by ice as well, faster the higher it stands and the more
 // snow falls on it. `flow` is where the water goes on the ground as it is
 // before the step.
+//
+// `rock` is how high the surface of the rock is under each square: the
+// ground itself, or lower by whatever water has laid down on it. A river on
+// what was laid down cuts easily; on rock it cuts as the bed it has come
+// down to is hard or soft. The rock rises with the land, and is cut down to
+// wherever the ground is cut below it.
 void wear(const Grid& grid, const Flow& flow, const Land& land, const ErodeSettings& settings,
-          std::span<float> ground);
+          std::span<float> ground, std::span<float> rock);
+
+// How easily a river cuts the ground of a square, against the usual, from
+// what it has come down to: what was laid down, a hard or a soft bed, or
+// the rock under the beds. `bed` is how high the ground is above the top of
+// the old rock, `lying` how deep what was laid down lies on the rock, and
+// `cover` how deep the beds go, all in metres.
+[[nodiscard]] float rock_softness(std::uint64_t seed, float bed, float lying, float cover);
 
 // How much taller or lower the land has to be made all over for its highest
 // hundredth to be as high as the settings ask. It goes by a hundredth of the

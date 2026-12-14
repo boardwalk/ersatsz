@@ -2,6 +2,8 @@
 
 #include "image/png.h"
 #include "mapgen/rows.h"
+#include "world/beds.h"
+#include "world/pieces.h"
 
 #include <algorithm>
 #include <array>
@@ -315,6 +317,91 @@ Picture sketched(const Grid& grid, const Sketch& sketch, const Frame& frame) {
             return mixed(plate, {.red = 30, .green = 60, .blue = 235}, sinking);
         }
         return mixed(plate, {.red = 235, .green = 40, .blue = 30}, std::sqrt(rate / fastest));
+    });
+    return finished(canvas);
+}
+
+Picture ground(const world::MapLand& land, const Frame& frame) {
+    Canvas canvas(frame);
+    const double pixel = frame.span / canvas.across;
+    const auto block = std::max(static_cast<std::int32_t>(pixel / double{world::kCellSize}), 1);
+    // How high the ground is at the middle of every pixel, and of a ring of
+    // pixels round the picture, in metres.
+    const std::int32_t wide = canvas.across + 2;
+    std::vector<float> heights(static_cast<std::size_t>(wide) * static_cast<std::size_t>(wide));
+    const auto height = [&](std::int32_t x, std::int32_t y) -> float& {
+        return heights[(static_cast<std::size_t>(y + 1) * static_cast<std::size_t>(wide)) +
+                       static_cast<std::size_t>(x + 1)];
+    };
+    const auto cells = [&](std::int32_t at, double middle) {
+        const double metres =
+            middle + ((static_cast<double>(at) + 0.5 - (canvas.across * 0.5)) * pixel);
+        return static_cast<std::int32_t>(std::llround(metres / double{world::kCellSize}));
+    };
+    for_rows(wide, [&](std::int32_t first, std::int32_t last) {
+        for (std::int32_t y = first - 1; y < last - 1; ++y) {
+            for (std::int32_t x = -1; x <= canvas.across; ++x) {
+                height(x, y) = static_cast<float>(land.height(cells(x, frame.east),
+                                                              cells(y, frame.south), block)) /
+                               static_cast<float>(world::kStepsPerMetre);
+            }
+        }
+    });
+    const auto to_pixels = static_cast<float>(0.5 / pixel);
+    fill(canvas, [&](std::int32_t x, std::int32_t y) {
+        const float here = height(x, y);
+        if (here <= 0) {
+            return mixed(kShallows, kDeep, std::clamp(-here / 3000.0F, 0.0F, 1.0F));
+        }
+        const float east = (height(x + 1, y) - height(x - 1, y)) * to_pixels;
+        const float south = (height(x, y + 1) - height(x, y - 1)) * to_pixels;
+        return scaled(land_colour(here), lit(east, south));
+    });
+    return finished(canvas);
+}
+
+Picture shaping(const Grid& grid, const world::Map& map, const Frame& frame) {
+    Canvas canvas(frame);
+    const View view = {.grid = &grid, .frame = frame, .across = canvas.across};
+    fill(canvas, [&](std::int32_t x, std::int32_t y) {
+        const Index square =
+            square_at(grid, view.squares(x, frame.east), view.squares(y, frame.south));
+        if (map.heights[square] <= 0) {
+            return Colour{.red = 24, .green = 40, .blue = 72};
+        }
+        constexpr std::array<Colour, 3> kShaped = {
+            Colour{.red = 120, .green = 200, .blue = 110},
+            Colour{.red = 170, .green = 215, .blue = 255},
+            Colour{.red = 235, .green = 205, .blue = 130},
+        };
+        const Colour colour = kShaped.at(static_cast<std::size_t>(map.shaped[square]));
+        // Ridges of a kilometre and a half are as bright as it gets.
+        const float ridges = std::min(static_cast<float>(map.relief[square]) / 150.0F, 1.0F);
+        return scaled(colour, 0.3F + (0.7F * std::sqrt(ridges)));
+    });
+    return finished(canvas);
+}
+
+Picture rocks(const Grid& grid, const world::Map& map, const Frame& frame) {
+    Canvas canvas(frame);
+    const View view = {.grid = &grid, .frame = frame, .across = canvas.across};
+    fill(canvas, [&](std::int32_t x, std::int32_t y) {
+        const Index square =
+            square_at(grid, view.squares(x, frame.east), view.squares(y, frame.south));
+        if (map.heights[square] <= 0) {
+            return Colour{.red = 24, .green = 40, .blue = 72};
+        }
+        if (map.sediment[square] >= 10) {
+            return Colour{.red = 238, .green = 214, .blue = 120};
+        }
+        const std::int64_t bed = std::int64_t{map.heights[square]} - map.raised[square];
+        if (bed < std::int64_t{map.cover[square]} * -50) {
+            return Colour{.red = 150, .green = 150, .blue = 160};
+        }
+        const std::int64_t height = (bed * world::kBedMetre * 65536) / map.bed_scale;
+        return world::hard_at(world::kGreatBeds, map.seed, height)
+                   ? Colour{.red = 110, .green = 60, .blue = 40}
+                   : Colour{.red = 205, .green = 170, .blue = 125};
     });
     return finished(canvas);
 }
