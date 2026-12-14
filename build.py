@@ -314,7 +314,9 @@ WARNINGS = [
 DETERMINISM = ["-ffp-contract=off", "-fno-fast-math"]
 
 CONFIGS = {
-    "debug": ["-O0", "-g"],
+    # Lightly optimised, with assertions on: unoptimised, the game takes many
+    # times as long to read the map of the world and to make its ground.
+    "debug": ["-Og", "-g"],
     "release": ["-O2", "-g", "-DNDEBUG"],
     "asan": ["-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
              "-fno-sanitize-recover=all"],
