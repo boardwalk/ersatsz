@@ -34,6 +34,9 @@
 //   --viewcheck N   draw N pictures of each dungeon from cameras put anywhere,
 //                   check each against the rule for how dungeons are shown,
 //                   and exit: 0 if all were right
+//   --landcheck     check that the land of the world scene is drawn as one
+//                   surface with no gaps in it, at every size of block, and
+//                   exit: 0 if it is. Draws nothing
 //
 // In the dungeon, move with W, A, S and D or the arrow keys and jump with
 // space; or use a gamepad's left stick and its bottom face button, with the
@@ -54,6 +57,7 @@
 // under the folder the client was started from. Together the options let the
 // client be checked without anyone at the keyboard.
 
+#include "client/land_check.h"
 #include "client/png.h"
 #include "client/stage.h"
 #include "client/view_check.h"
@@ -94,6 +98,9 @@ struct Options {
     // If not zero, check this many pictures of each dungeon against the rule
     // for how dungeons are shown, and do nothing else.
     std::uint64_t view_checks = 0;
+    // Whether to check the drawn land of the world scene for gaps, and do
+    // nothing else.
+    bool land_check = false;
     bool headless = false;
     bool validate = false;
     // Whether the edges of the world's triangles are drawn over it.
@@ -192,7 +199,9 @@ Options parse_options(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view name = argv[i];
         const char* value = i + 1 < argc ? argv[i + 1] : nullptr;
-        if (name == "--wires") {
+        if (name == "--landcheck") {
+            options.land_check = true;
+        } else if (name == "--wires") {
             options.wires = true;
         } else if (name == "--headless") {
             options.headless = true;
@@ -469,7 +478,14 @@ int run(const Options& options) {
 int main(int argc, char** argv) {
     int result = 1;
     try {
-        result = run(parse_options(argc, argv));
+        const Options options = parse_options(argc, argv);
+        if (options.land_check) {
+            // Nothing is drawn for this, so there is nothing to open.
+            const bool right = client::check_world_land(options.map.c_str(), world_start(options),
+                                                        options.block, options.levels);
+            return right ? 0 : 1;
+        }
+        result = run(options);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ersatsz: %s\n", error.what());
     }

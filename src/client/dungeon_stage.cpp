@@ -1,6 +1,7 @@
 #include "bot/walker.h"
 #include "client/camera.h"
 #include "client/dungeon_view.h"
+#include "client/land_check.h"
 #include "client/piece_mesh.h"
 #include "client/stage.h"
 #include "physics/runtime.h"
@@ -492,6 +493,42 @@ std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const char* 
         false, steady);
     stage->keep(std::move(map));
     return stage;
+}
+
+bool check_world_land(const char* map_path, std::optional<world::Cell> start, int block,
+                      int levels) {
+    std::optional<world::Map> read = world::load_map(map_path);
+    if (!read || !world::makes_land(*read)) {
+        return false;
+    }
+    const world::MapLand map(std::move(*read));
+    const world::Dungeon level =
+        world::mapped_land(map, start.value_or(kWorldStart), kLandReach, block, levels);
+    if (!level.land || !check_land_surface(*level.land)) {
+        return false;
+    }
+    // A character at the start, left alone for two seconds.
+    const physics::Runtime runtime;
+    sim::Partition partition(level.pieces, level.start, land_ground_of(*level.land));
+    for (int tick = 0; tick < 120; ++tick) {
+        partition.step({});
+    }
+    const world::Position feet = partition.character().feet;
+    const world::Cell cell = world::cell_of(feet);
+    const float top = static_cast<float>(world::land_top(*level.land, feet)) /
+                      static_cast<float>(world::kStepsPerMetre);
+    const float height = world::from_to(world::position_of({cell.x, 0, cell.z}), feet).y;
+    // On steep ground its feet are over the ground and not on it: it is the
+    // round of its bottom that touches, uphill of its middle, and it may be
+    // sliding. So it is held if it has not fallen through and its feet are
+    // no more than its bottom's roundness allows above the ground below
+    // them, on a slope of anything up to seventy degrees.
+    const bool stands = partition.falls() == 0 && height - top > -0.1F && height - top < 0.7F;
+    std::printf("ersatsz: a character at the start %s, %.2f m above the top of the ground%s\n",
+                stands ? "is held up by the ground" : "is not held up by the ground",
+                static_cast<double>(height - top),
+                partition.character().on_ground ? "" : ", not at rest");
+    return stands;
 }
 
 } // namespace client
