@@ -4,10 +4,16 @@
 //   ersatsz [--scene NAME] [--bot] [--frames N] [--screenshot FILE.png]
 //           [--headless] [--size WxH] [--validate] [--gpu NAME] [--block N]
 //
-//   --scene NAME    what to run: dungeon (the default); land, a made-up
-//                   stretch of ground to try its shapes on; world, the land
-//                   of the map of the world; or tumble, the physics test
-//                   scene
+//   --scene NAME    what to run: dungeon (the default); made, a dungeon made
+//                   by rule from a seed; land, a made-up stretch of ground
+//                   to try its shapes on; world, the land of the map of the
+//                   world; or tumble, the physics test scene
+//   --seed N        which dungeon the made scene makes: 1 unless told
+//                   otherwise
+//   --shape E,F,S   the envelope the made scene's dungeon is made in: E
+//                   columns of 20 m eastwards, F floors of 4 m, S columns
+//                   southwards. 4,8,4 unless told otherwise; 2,5,1 at least,
+//                   and 31 floors at most
 //   --map FILE      the map the world is made from: assets/world.map unless
 //                   told otherwise, looked for from where the game is run
 //   --block N       in the land, make the ground of blocks N cells on a side:
@@ -112,6 +118,10 @@ struct Options {
     bool wires = false;
     bool bot = false;
     std::string scene = "dungeon";
+    // Which dungeon the made scene makes, and in an envelope of how many
+    // columns eastwards, floors, and columns southwards.
+    std::uint64_t seed = 1;
+    std::array<double, 3> shape{4.0, 8.0, 4.0};
     // Where the map of the world is, for the scene that is made from it.
     std::string map = "assets/world.map";
     int block = 4;
@@ -188,6 +198,10 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
     } else if (name == "--levels") {
         options.levels = static_cast<int>(
             std::clamp(std::strtol(value, nullptr, 10), 1L, long{world::kMostLandLevels}));
+    } else if (name == "--seed") {
+        options.seed = std::strtoull(value, nullptr, 10);
+    } else if (name == "--shape") {
+        return parse_numbers(value, options.shape);
     } else if (name == "--frames") {
         options.frame_limit = std::strtoull(value, nullptr, 10);
     } else if (name == "--viewcheck") {
@@ -348,6 +362,15 @@ std::unique_ptr<client::Stage> make_stage(const Options& options, render::Render
     if (options.scene == "dungeon") {
         return client::make_dungeon_stage(renderer, options.bot || options.headless);
     }
+    if (options.scene == "made") {
+        const auto whole = [](double count) {
+            return static_cast<std::int32_t>(std::clamp(count, 0.0, 64.0));
+        };
+        return client::make_made_stage(
+            renderer, options.seed,
+            world::Cell(whole(options.shape[0]), whole(options.shape[1]), whole(options.shape[2])),
+            options.bot || options.headless);
+    }
     if (options.scene == "land") {
         return client::make_land_stage(renderer, options.block, options.levels, options.headless);
     }
@@ -367,6 +390,8 @@ std::unique_ptr<client::Stage> placed_stage(const Options& options, render::Rend
     std::unique_ptr<client::Stage> stage = make_stage(options, renderer);
     if (stage == nullptr && options.scene == "world") {
         std::fprintf(stderr, "ersatsz: there is no map of the world at %s\n", options.map.c_str());
+    } else if (stage == nullptr && options.scene == "made") {
+        std::fprintf(stderr, "ersatsz: that shape is too small for a dungeon, or too high\n");
     } else if (stage == nullptr) {
         std::fprintf(stderr, "ersatsz: there is no scene called %s\n", options.scene.c_str());
     } else if (options.placed) {

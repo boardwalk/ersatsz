@@ -17,17 +17,32 @@
 //   4. Snapshots loaded into brand new partitions and stepped on from there,
 //      as when a game is loaded or a server sends a region.
 //
+// The last two are done again in a dungeon made by rule, in which the bot
+// picks up a key, opens a door with it and goes out through the dungeon's
+// portal. Going back covers every tick. New partitions are also started from
+// a second before each of those three things and stepped across it.
+//
 // The bot must also get round the dungeon at least once, which proves that
 // every jump on its way can be made and every ramp walked.
+//
+// Dungeons that are made by rule are played as well, a few of them, in
+// envelopes of three shapes: the bot has to take every way of each, opening
+// every door, and come out by its way out, a portal; and it must not be able
+// to get back up any drop or through any door without its key, since the
+// plan of a dungeon counts on those. Before that, the bot follows every path
+// of each room piece by itself, out and back.
 
 #include "bot/walker.h"
 #include "physics/runtime.h"
 #include "sim/sim.h"
 #include "world/dungeon.h"
 #include "world/land.h"
+#include "world/made_dungeon.h"
 #include "world/pieces.h"
 #include "world/position.h"
+#include "world/room_pieces.h"
 
+#include <array>
 #include <cinttypes>
 #include <cmath>
 #include <cstddef>
@@ -35,6 +50,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -135,7 +151,8 @@ void count_sector(Journal& journal, world::Sector& in, const sim::Partition& par
 // The run that the rest are held to, with these inputs and no bot.
 Journal walked_run(const Site& site, std::size_t ticks) {
     Journal journal;
-    sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground);
+    sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground,
+                             site.dungeon.portals, site.dungeon.locks);
     world::Sector in = partition.character().feet.sector;
     for (std::size_t tick = 0; tick < ticks; ++tick) {
         const sim::Input input = land_walk(tick);
@@ -152,7 +169,8 @@ Journal walked_run(const Site& site, std::size_t ticks) {
 
 Journal reference_run(const Site& site, std::size_t ticks) {
     Journal journal;
-    sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground);
+    sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground,
+                             site.dungeon.portals, site.dungeon.locks);
     bot::Walker walker(site.dungeon.circuit);
     world::Sector in = partition.character().feet.sector;
     for (std::size_t tick = 0; tick < ticks; ++tick) {
@@ -200,7 +218,8 @@ bool report(const char* what, const Mismatches& mismatches) {
 // The same inputs in the same dungeon somewhere else.
 Mismatches far_away_run(const Site& site, const Journal& journal) {
     Mismatches mismatches;
-    sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground);
+    sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground,
+                             site.dungeon.portals, site.dungeon.locks);
     for (std::size_t tick = 0; tick < journal.inputs.size(); ++tick) {
         partition.step(journal.inputs.at(tick));
         compare(mismatches, partition, journal, tick);
@@ -211,7 +230,8 @@ Mismatches far_away_run(const Site& site, const Journal& journal) {
 // Every few ticks, goes back and replays the last eight.
 Mismatches rollback_run(const Site& site, const Journal& journal) {
     Mismatches mismatches;
-    sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground);
+    sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground,
+                             site.dungeon.portals, site.dungeon.locks);
     for (std::size_t tick = 0; tick < journal.inputs.size(); ++tick) {
         partition.step(journal.inputs.at(tick));
         compare(mismatches, partition, journal, tick);
@@ -236,12 +256,52 @@ Mismatches new_partition_run(const Site& site, const Journal& journal) {
     Mismatches mismatches;
     for (std::size_t from = kNewPartitionEvery; from < journal.inputs.size();
          from += kNewPartitionEvery) {
-        sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground);
+        sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground,
+                                 site.dungeon.portals, site.dungeon.locks);
         if (!partition.restore(journal.snapshots.at(from))) {
             mismatches.count += 1;
             continue;
         }
         const std::size_t until = std::min(from + kNewPartitionTicks, journal.inputs.size());
+        for (std::size_t tick = from; tick < until; ++tick) {
+            partition.step(journal.inputs.at(tick));
+            compare(mismatches, partition, journal, tick);
+        }
+    }
+    return mismatches;
+}
+
+// The ticks of a run on which what the character holds, has opened or has
+// gone through changed.
+std::vector<std::size_t> event_ticks(const Journal& journal) {
+    std::vector<std::size_t> ticks;
+    for (std::size_t tick = 0; tick + 1 < journal.snapshots.size(); ++tick) {
+        const sim::Controller& before = journal.snapshots.at(tick).controller;
+        const sim::Controller& after = journal.snapshots.at(tick + 1).controller;
+        if (before.keys != after.keys || before.doors != after.doors ||
+            before.portals != after.portals) {
+            ticks.push_back(tick);
+        }
+    }
+    return ticks;
+}
+
+// Loads the snapshot from a second before each of some ticks into a
+// partition that has never run, and steps on from there across the tick and
+// a second past it.
+Mismatches new_partition_run_across(const Site& site, const Journal& journal,
+                                    const std::vector<std::size_t>& ticks) {
+    constexpr std::size_t kEitherSide = 60;
+    Mismatches mismatches;
+    for (const std::size_t event : ticks) {
+        const std::size_t from = event > kEitherSide ? event - kEitherSide : 0;
+        sim::Partition partition(site.dungeon.pieces, site.dungeon.start, site.ground,
+                                 site.dungeon.portals, site.dungeon.locks);
+        if (!partition.restore(journal.snapshots.at(from))) {
+            mismatches.count += 1;
+            continue;
+        }
+        const std::size_t until = std::min(event + kEitherSide, journal.inputs.size());
         for (std::size_t tick = from; tick < until; ++tick) {
             partition.step(journal.inputs.at(tick));
             compare(mismatches, partition, journal, tick);
@@ -288,6 +348,128 @@ bool stands_on_turned() {
             good = false;
         }
     }
+    return good;
+}
+
+// How many dungeons made by rule are played, how long the bot is given to
+// get round one, and how long to try to climb a drop.
+constexpr std::uint64_t kMadeDungeons = 16;
+constexpr std::uint64_t kOtherShapes = 4;
+constexpr std::size_t kMadeTicks = std::size_t{60} * 60 * 10;
+constexpr std::size_t kClimbTicks = std::size_t{60} * 10;
+// How long the run that is replayed across a portal goes on for: long enough
+// to get round the dungeon it is in and out of it.
+constexpr std::size_t kPortalTicks = std::size_t{60} * 60 * 2;
+
+// How a bot got on that was put at a start and given places to walk to.
+struct Walked {
+    // Whether it got to the last of them in the ticks it had, without
+    // falling out of the world.
+    bool round = false;
+    // How many times it went through a portal, and which doors it opened.
+    std::uint32_t portals = 0;
+    std::uint32_t doors = 0;
+};
+
+Walked walk(const world::Dungeon& dungeon, const world::Position& start,
+            const std::vector<world::Position>& places, std::size_t ticks) {
+    sim::Partition partition(dungeon.pieces, start, {}, dungeon.portals, dungeon.locks);
+    bot::Walker walker(places);
+    for (std::size_t tick = 0; tick < ticks && walker.places_reached() < places.size(); ++tick) {
+        partition.step(walker.input(partition));
+    }
+    return {
+        .round = walker.places_reached() >= places.size() && partition.falls() == 0,
+        .portals = partition.portals(),
+        .doors = partition.doors(),
+    };
+}
+
+// Whether a dungeon made by rule can be played as its plan says: every way
+// of it can be taken, with the key for every door picked up before it is
+// come to, the last of them to the way out, which puts the bot back where it
+// began; no drop can be climbed; and no door can be got through without its
+// key. Counts its drops and doors.
+bool plays(const world::MadeDungeon& made, const char* what, std::uint64_t seed, std::size_t& drops,
+           std::size_t& doors) {
+    bool good = true;
+    const world::Dungeon& dungeon = made.dungeon;
+    const Walked round = walk(dungeon, dungeon.start, dungeon.circuit, kMadeTicks);
+    const std::uint32_t every_door = (1U << dungeon.locks.size()) - 1U;
+    if (!round.round || round.portals != 1 || round.doors != every_door) {
+        std::fprintf(stderr,
+                     "ersatsz-headless: the bot did not get round the %s made from seed %" PRIu64
+                     " and out by its way out\n",
+                     what, seed);
+        good = false;
+    }
+    for (const std::array<world::Position, 2>& drop : made.drops) {
+        drops += 1;
+        if (walk(dungeon, drop.at(1), {drop.at(1), drop.at(0)}, kClimbTicks).round) {
+            std::fprintf(stderr,
+                         "ersatsz-headless: the bot climbed a drop in the %s made from seed "
+                         "%" PRIu64 "\n",
+                         what, seed);
+            good = false;
+        }
+    }
+    for (const std::array<world::Position, 2>& door : made.doors) {
+        doors += 1;
+        if (walk(dungeon, door.at(0), {door.at(0), door.at(1)}, kClimbTicks).round) {
+            std::fprintf(stderr,
+                         "ersatsz-headless: the bot got through a door without its key in the %s "
+                         "made from seed %" PRIu64 "\n",
+                         what, seed);
+            good = false;
+        }
+    }
+    return good;
+}
+
+// The pieces that rooms are made of can be got about in as they say: in
+// each by itself, the bot follows every path of the piece out and back.
+bool walks_room_pieces() {
+    bool good = true;
+    const std::vector<world::Dungeon> trials = world::room_piece_trials(world::kFirstDungeonBase);
+    for (std::size_t piece = 0; piece < trials.size(); ++piece) {
+        const world::Dungeon& trial = trials.at(piece);
+        if (!walk(trial, trial.start, trial.circuit, kMadeTicks).round) {
+            const std::string name(world::room_pieces().at(piece).name);
+            std::fprintf(stderr,
+                         "ersatsz-headless: the bot did not get round the room piece called %s\n",
+                         name.c_str());
+            good = false;
+        }
+    }
+    return good;
+}
+
+// Dungeons made by rule can be played: some in the usual envelope, and a
+// few in a shaft and in a gallery.
+bool plays_made_dungeons() {
+    bool good = walks_room_pieces();
+    std::size_t drops = 0;
+    std::size_t doors = 0;
+    for (std::uint64_t seed = 1; seed <= kMadeDungeons; ++seed) {
+        good = plays(world::made_dungeon(seed, world::made_envelope(world::kFirstDungeonBase)),
+                     "dungeon", seed, drops, doors) &&
+               good;
+    }
+    const world::Box shaft = {
+        .low = world::kFirstDungeonBase,
+        .size = {2 * world::kColumnCells, 16 * world::kFloorCells, 2 * world::kColumnCells},
+    };
+    const world::Box gallery = {
+        .low = world::kFirstDungeonBase,
+        .size = {8 * world::kColumnCells, 5 * world::kFloorCells, 2 * world::kColumnCells},
+    };
+    for (std::uint64_t seed = 1; seed <= kOtherShapes; ++seed) {
+        good = plays(world::made_dungeon(seed, shaft), "shaft", seed, drops, doors) && good;
+        good = plays(world::made_dungeon(seed, gallery), "gallery", seed, drops, doors) && good;
+    }
+    std::printf("ersatsz-headless: %zu room pieces, %" PRIu64
+                " dungeons made by rule, %zu drops and %zu locked doors in them\n",
+                world::room_pieces().size(), kMadeDungeons + (2 * kOtherShapes), drops, doors);
     return good;
 }
 
@@ -339,6 +521,45 @@ int run(std::size_t ticks) {
         good = false;
     }
     good = stands_on_turned() && good;
+    good = plays_made_dungeons() && good;
+
+    // With a key picked up, a door opened and a portal gone through, in the
+    // first dungeon made by rule that has a locked door. A run that goes
+    // back over the ticks those happen on, or that starts from a snapshot on
+    // either side of them, has to come out the same.
+    std::uint64_t seed = 1;
+    while (world::made_dungeon(seed, world::made_envelope(world::kFirstDungeonBase))
+               .dungeon.locks.empty()) {
+        seed += 1;
+    }
+    const Site made = {
+        .dungeon =
+            world::made_dungeon(seed, world::made_envelope(world::kFirstDungeonBase)).dungeon,
+        .ground = {},
+    };
+    const Journal out = reference_run(made, kPortalTicks);
+    good = report("with a door and a portal, going back and replaying", rollback_run(made, out)) &&
+           good;
+    good = report("with a door and a portal, loading into a new partition",
+                  new_partition_run(made, out)) &&
+           good;
+    // The snapshots that takes are wherever they fall. These are from just
+    // before the key is picked up, the door opened and the portal gone
+    // through.
+    const std::vector<std::size_t> events = event_ticks(out);
+    good = report("across a key, a door and a portal, loading into a new partition",
+                  new_partition_run_across(made, out, events)) &&
+           good;
+    if (events.size() < 3) {
+        std::fprintf(stderr, "ersatsz-headless: the run with a door and a portal had no key, "
+                             "door and portal in it\n");
+        good = false;
+    }
+    if (out.laps == 0) {
+        std::fprintf(stderr,
+                     "ersatsz-headless: the run with a door and a portal did not get round\n");
+        good = false;
+    }
     return good ? 0 : 1;
 }
 

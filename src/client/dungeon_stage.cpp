@@ -9,6 +9,7 @@
 #include "sim/sim.h"
 #include "world/dungeon.h"
 #include "world/land.h"
+#include "world/made_dungeon.h"
 #include "world/map.h"
 #include "world/pieces.h"
 #include "world/position.h"
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -33,6 +35,15 @@ namespace {
 constexpr render::Color kCharacter{0.22F, 0.72F, 0.30F};
 constexpr render::Color kNose{0.80F, 0.95F, 0.80F};
 constexpr render::Color kShadow{0.012F, 0.012F, 0.016F};
+// What a door and its key are coloured, lock by lock, and how big a key is
+// drawn and how far off the floor: half its size each way, in metres.
+constexpr std::array kLockColours = {
+    render::Color{0.80F, 0.16F, 0.14F},
+    render::Color{0.16F, 0.36F, 0.85F},
+    render::Color{0.70F, 0.25F, 0.75F},
+};
+constexpr float kKeySize = 0.2F;
+constexpr float kKeyHeight = 0.8F;
 
 // How fast the right stick turns the camera, in radians a second.
 constexpr float kStickTurn = 2.5F;
@@ -98,7 +109,8 @@ class DungeonStage final : public Stage {
 public:
     DungeonStage(render::Renderer& renderer, world::Dungeon dungeon, bool bot, bool steady)
         : renderer_(renderer), steady_(steady), dungeon_(std::move(dungeon)),
-          partition_(std::make_unique<sim::Partition>(dungeon_.pieces, dungeon_.start, ground())),
+          partition_(std::make_unique<sim::Partition>(dungeon_.pieces, dungeon_.start, ground(),
+                                                      dungeon_.portals, dungeon_.locks)),
           focus_(world::moved(dungeon_.start, {0.0F, kFocusHeight, 0.0F})),
           capsule_(
               renderer.add_mesh(render::capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight))),
@@ -208,8 +220,8 @@ public:
             view, {scene.camera.position.x, scene.camera.position.y, scene.camera.position.z});
         // The character is what the camera is there to follow, so no cut
         // takes anything away from it.
-        scene.view =
-            view_into(dungeon_, meshes_, here_, eye, focus_, view, {}, character_instances(view));
+        scene.view = view_into(dungeon_, meshes_, here_, eye, focus_, view, lock_instances(view),
+                               character_instances(view));
         scene.wires = wires_;
         return scene;
     }
@@ -221,12 +233,18 @@ public:
         const double cells_per_kilometre = 1000.0 * world::kCellsPerMetre;
         std::array<char, 192> text{};
         std::snprintf(text.data(), text.size(),
-                      "sector (%d, %d, %d) + (%.1f, %.1f, %.1f); %.3f km east, %.3f km south%s",
+                      "sector (%d, %d, %d) + (%.1f, %.1f, %.1f); %.3f km east, %.3f km south%s%s",
                       feet.sector.x, feet.sector.y, feet.sector.z,
                       static_cast<double>(feet.offset.x), static_cast<double>(feet.offset.y),
                       static_cast<double>(feet.offset.z), cell.x / cells_per_kilometre,
-                      cell.z / cells_per_kilometre, flying_ ? "; flying" : "");
-        return text.data();
+                      cell.z / cells_per_kilometre, flying_ ? "; flying" : "",
+                      partition_ && partition_->portals() > 0 ? "; out by the way out: done" : "");
+        std::string status = text.data();
+        if (partition_ && !dungeon_.locks.empty()) {
+            status += "; keys held: " + std::to_string(std::popcount(partition_->keys())) + " of " +
+                      std::to_string(dungeon_.locks.size());
+        }
+        return status;
     }
 
     void show_wires(bool shown) override {
@@ -337,7 +355,8 @@ private:
             return;
         }
         partition_.reset();
-        partition_ = std::make_unique<sim::Partition>(dungeon_.pieces, feet, ground());
+        partition_ = std::make_unique<sim::Partition>(dungeon_.pieces, feet, ground(),
+                                                      dungeon_.portals, dungeon_.locks);
         focus_ = world::moved(feet, {0.0F, kFocusHeight, 0.0F});
     }
 
@@ -366,7 +385,46 @@ private:
         }
         // The world it was in goes first: there is one at a time.
         partition_.reset();
-        partition_ = std::make_unique<sim::Partition>(dungeon_.pieces, feet, ground());
+        partition_ = std::make_unique<sim::Partition>(dungeon_.pieces, feet, ground(),
+                                                      dungeon_.portals, dungeon_.locks);
+    }
+
+    // The doors that are shut and the keys that lie where they were put: a
+    // slab for a door and a small block for a key, off the floor, each lock
+    // in a colour of its own so that a key can be told for its door.
+    [[nodiscard]] std::vector<render::Instance> lock_instances(const world::Position& view) const {
+        std::vector<render::Instance> instances;
+        if (!partition_) {
+            return instances;
+        }
+        for (std::size_t lock = 0; lock < dungeon_.locks.size(); ++lock) {
+            const std::uint32_t bit = 1U << lock;
+            const render::Color color = kLockColours.at(lock % kLockColours.size());
+            const world::Lock& made = dungeon_.locks.at(lock);
+            if ((partition_->doors() & bit) == 0) {
+                const world::Vec3 half = world::to_metres(made.door.size) * 0.5F;
+                const world::Position middle =
+                    world::moved(world::position_of(made.door.low), half);
+                instances.push_back({
+                    .mesh = cube_,
+                    .transform = render::transform(to_render(world::from_to(view, middle)), {},
+                                                   to_render(half)),
+                    .color = color,
+                    .far_form = {},
+                });
+            }
+            if ((partition_->keys() & bit) == 0) {
+                const world::Position middle = world::moved(made.key, {0.0F, kKeyHeight, 0.0F});
+                instances.push_back({
+                    .mesh = cube_,
+                    .transform = render::transform(to_render(world::from_to(view, middle)), {},
+                                                   render::Vec3(kKeySize, kKeySize, kKeySize)),
+                    .color = color,
+                    .far_form = {},
+                });
+            }
+        }
+        return instances;
     }
 
     // The character: a capsule, a nose to show which way it faces, and a
@@ -505,6 +563,19 @@ private:
 
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot) {
     return std::make_unique<DungeonStage>(renderer, world::first_dungeon(world::kFirstDungeonBase),
+                                          bot, true);
+}
+
+std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t seed,
+                                       world::Cell shape, bool bot) {
+    if (shape.x < 2 || shape.y < 5 || shape.z < 1 || shape.y > world::kMostEnvelopeFloors) {
+        return nullptr;
+    }
+    // Where the first dungeon is, for no reason but to be somewhere.
+    const world::Cell size(shape.x * world::kColumnCells, shape.y * world::kFloorCells,
+                           shape.z * world::kColumnCells);
+    const world::Box envelope = {.low = world::kFirstDungeonBase, .size = size};
+    return std::make_unique<DungeonStage>(renderer, world::made_dungeon(seed, envelope).dungeon,
                                           bot, true);
 }
 

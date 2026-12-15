@@ -31,7 +31,10 @@ sim::Input Walker::input(const sim::Partition& partition) {
     }
     world::Vec3 to = world::from_to(character.feet, circuit_.at(next_));
     float distance = std::sqrt((to.x * to.x) + (to.z * to.z));
-    if (character.on_ground && distance < kArrive && std::abs(to.y) < 0.5F) {
+    // Carried off by a portal on the way to a place: that is having got there.
+    const bool carried = partition.portals() != portals_;
+    portals_ = partition.portals();
+    if (carried || (character.on_ground && distance < kArrive && std::abs(to.y) < 0.5F)) {
         reached_ += 1;
         next_ = (next_ + 1) % circuit_.size();
         to = world::from_to(character.feet, circuit_.at(next_));

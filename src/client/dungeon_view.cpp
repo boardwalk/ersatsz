@@ -21,6 +21,10 @@ namespace client {
 
 namespace {
 
+// A view is cut into the boxes of a space, and the renderer takes only so
+// many: whatever makes spaces keeps to as many.
+static_assert(world::kMostSpaceBoxes <= render::kMaxCutBoxes);
+
 render::Vec3 to_render(world::Vec3 value) {
     return {value.x, value.y, value.z};
 }

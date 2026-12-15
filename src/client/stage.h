@@ -6,6 +6,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -47,6 +48,12 @@ public:
 // The first dungeon, with a character to run and jump around it. With `bot`,
 // a bot plays instead of the player's devices.
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot);
+
+// A dungeon made by rule from a seed (world/made_dungeon.h), the same way,
+// in an envelope of so many columns eastwards, floors, and columns
+// southwards. Nothing if that is too small for a dungeon, or too high.
+std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t seed,
+                                       world::Cell shape, bool bot);
 
 // A made-up stretch of land, with a character to run and jump around it. Its
 // ground is blocks `block` cells on a side, and it is drawn in `levels` sizes

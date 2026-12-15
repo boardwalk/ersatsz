@@ -86,18 +86,23 @@ Speed approach(Speed from, Speed to, float most) {
 
 class Partition::State {
 public:
-    State(const std::vector<world::Piece>& pieces, const world::Position& spawn, Ground ground)
-        : ground_(std::move(ground)),
+    State(const std::vector<world::Piece>& pieces, const world::Position& spawn, Ground ground,
+          std::vector<world::Portal> portals, std::vector<world::Lock> locks)
+        : ground_(std::move(ground)), portals_(std::move(portals)), locks_(std::move(locks)),
           origin_(world::position_of(world::first_cell(world::normalized(spawn).sector))) {
         const JPH::uint max_bodies = 4096;
         const JPH::uint max_body_pairs = 4096;
         const JPH::uint max_contacts = 4096;
         physics_.Init(max_bodies, 0, max_body_pairs, max_contacts, broad_phase_layers_,
                       layer_vs_broad_phase_, layer_vs_layer_);
+        if (locks_.size() > 32) {
+            throw std::invalid_argument("a partition takes thirty-two locks at most");
+        }
         add_ground(pieces);
         if (ground_) {
             gather_ground(chunk_under(spawn));
         }
+        shut_doors();
 
         const JPH::Ref<JPH::CharacterVirtualSettings> settings = new JPH::CharacterVirtualSettings;
         // A capsule standing on its end, with the feet at its own origin.
@@ -119,7 +124,10 @@ public:
 
     void step(const Input& input) {
         // Where the character stands as the tick begins says where the tick
-        // is measured from, and what ground there is for it.
+        // is measured from, and what ground there is for it: once it has
+        // gone through a portal, if it stands on one.
+        go_through_portals();
+        use_keys();
         const world::Position feet = world::moved(origin_, from_jolt(character_->GetPosition()));
         if (feet.sector != origin_.sector) {
             measure_from(feet.sector);
@@ -138,6 +146,18 @@ public:
 
     [[nodiscard]] std::uint32_t falls() const {
         return controller_.falls;
+    }
+
+    [[nodiscard]] std::uint32_t portals() const {
+        return controller_.portals;
+    }
+
+    [[nodiscard]] std::uint32_t keys() const {
+        return controller_.keys;
+    }
+
+    [[nodiscard]] std::uint32_t doors() const {
+        return controller_.doors;
     }
 
     [[nodiscard]] CharacterView character() const {
@@ -176,6 +196,10 @@ public:
         if (ground_ && snapshot.ground && snapshot.ground != ground_round_) {
             gather_ground(*snapshot.ground);
         }
+        if (snapshot.controller.doors != controller_.doors) {
+            controller_.doors = snapshot.controller.doors;
+            shut_doors();
+        }
         JPH::StateRecorderImpl recorder;
         recorder.WriteBytes(snapshot.physics.data(), snapshot.physics.size());
         if (!physics_.RestoreState(recorder)) {
@@ -198,6 +222,9 @@ public:
         hash = hash_bytes(hash, controller.jumping ? 1 : 0, 1);
         hash = hash_bytes(hash, controller.grounded, 2);
         hash = hash_bytes(hash, controller.falls, 4);
+        hash = hash_bytes(hash, controller.portals, 4);
+        hash = hash_bytes(hash, controller.keys, 4);
+        hash = hash_bytes(hash, controller.doors, 4);
         hash = hash_vec3(hash, controller.facing);
         hash = hash_vec3(hash, controller.safe);
         for (const char c : snapshot.physics) {
@@ -307,6 +334,7 @@ private:
         } else {
             settle_ground();
         }
+        shut_doors();
     }
 
     // The chunk whose square of the grid a position is over, with nothing
@@ -495,6 +523,102 @@ private:
         return std::max(rise - (gravity * kTickSeconds), -kFallSpeedLimit);
     }
 
+    // Makes the doors that are shut be there, and no others. Every door's
+    // body is taken away and those that are shut are put back, in the same
+    // order and with the same IDs whatever was there before, as the made
+    // ground is, so that the physics engine is left the same however it got
+    // here. The IDs come after those the ground can have.
+    void shut_doors() {
+        JPH::BodyInterface& bodies = physics_.GetBodyInterface();
+        for (const JPH::BodyID body : door_bodies_) {
+            bodies.RemoveBody(body);
+            bodies.DestroyBody(body);
+        }
+        door_bodies_.clear();
+        constexpr std::uint32_t kMadeBodies = ((2 * kGroundChunks) + 1) * ((2 * kGroundChunks) + 1);
+        const std::uint32_t first = static_cast<std::uint32_t>(still_.size()) + kMadeBodies;
+        for (std::size_t lock = 0; lock < locks_.size(); ++lock) {
+            if ((controller_.doors & (1U << lock)) != 0) {
+                continue;
+            }
+            const world::Box& door = locks_.at(lock).door;
+            const JPH::Vec3 half = to_jolt(world::to_metres(door.size) * 0.5F);
+            const JPH::BodyCreationSettings settings(
+                new JPH::BoxShape(half), to_jolt(corner(door.low)) + half, JPH::Quat::sIdentity(),
+                JPH::EMotionType::Static, physics::kLayerStill);
+            const JPH::Body* body = bodies.CreateBodyWithID(
+                physics::body_id(first + static_cast<std::uint32_t>(lock)), settings);
+            JPH_ASSERT(body != nullptr);
+            bodies.AddBody(body->GetID(), JPH::EActivation::DontActivate);
+            door_bodies_.push_back(body->GetID());
+        }
+        if (!locks_.empty()) {
+            physics_.OptimizeBroadPhase();
+        }
+    }
+
+    // Picks up any key the character has come to, and opens any door it has
+    // come up to whose key it holds.
+    void use_keys() {
+        if (locks_.empty()) {
+            return;
+        }
+        const world::Position feet = world::moved(origin_, from_jolt(character_->GetPosition()));
+        Controller& c = controller_;
+        bool opened = false;
+        for (std::size_t lock = 0; lock < locks_.size(); ++lock) {
+            const std::uint32_t bit = 1U << lock;
+            const world::Vec3 to_key = world::from_to(locks_.at(lock).key, feet);
+            if ((c.keys & bit) == 0 && std::abs(to_key.x) < kKeyReach &&
+                std::abs(to_key.z) < kKeyReach && to_key.y > -1.0F && to_key.y < 1.5F) {
+                c.keys |= bit;
+            }
+            if ((c.keys & bit) == 0 || (c.doors & bit) != 0) {
+                continue;
+            }
+            const world::Box& door = locks_.at(lock).door;
+            const world::Vec3 in = world::from_to(world::position_of(door.low), feet);
+            const world::Vec3 size = world::to_metres(door.size);
+            if (in.x > -kDoorReach && in.x < size.x + kDoorReach && in.z > -kDoorReach &&
+                in.z < size.z + kDoorReach && in.y > -1.0F && in.y < size.y) {
+                c.doors |= bit;
+                opened = true;
+            }
+        }
+        if (opened) {
+            shut_doors();
+        }
+    }
+
+    // Puts the character where a portal leads, if it stands on one: its
+    // feet on the ground and in the air over it, or a little under, since
+    // feet on a thing are as likely to be a hair below its top as above.
+    void go_through_portals() {
+        if (portals_.empty() || !on_ground()) {
+            return;
+        }
+        const world::Position feet = world::moved(origin_, from_jolt(character_->GetPosition()));
+        for (const world::Portal& portal : portals_) {
+            const world::Vec3 in = world::from_to(world::position_of(portal.over.low), feet);
+            const world::Vec3 size = world::to_metres(portal.over.size);
+            if (in.x < 0.0F || in.x >= size.x || in.z < 0.0F || in.z >= size.z || in.y < -0.1F ||
+                in.y >= size.y) {
+                continue;
+            }
+            const world::Vec3 to = world::from_to(origin_, portal.to);
+            character_->SetPosition(to_jolt(to));
+            character_->SetLinearVelocity(JPH::Vec3::sZero());
+            Controller& c = controller_;
+            c.portals += 1;
+            c.grounded = 0;
+            c.late_jump = 0;
+            c.early_jump = 0;
+            c.jumping = false;
+            c.safe = to;
+            return;
+        }
+    }
+
     // After a fall out of the world, goes back to where it was last safe to
     // stand. Otherwise remembers this spot if it is one: stood on for a
     // while, with ground under the middle of the feet.
@@ -599,6 +723,11 @@ private:
     std::int32_t lowest_made_ = std::numeric_limits<std::int32_t>::max();
     std::int32_t lowest_still_ = std::numeric_limits<std::int32_t>::max();
     std::optional<world::Cell> ground_round_;
+    // The portals there are. They do not change.
+    std::vector<world::Portal> portals_;
+    // The locks there are, and the bodies of the doors that are shut.
+    std::vector<world::Lock> locks_;
+    std::vector<JPH::BodyID> door_bodies_;
 
     // Where everything is measured from: the lowest corner of a sector.
     world::Position origin_;
@@ -608,8 +737,10 @@ private:
 };
 
 Partition::Partition(const std::vector<world::Piece>& pieces, const world::Position& spawn,
-                     Ground ground)
-    : state_(std::make_unique<State>(pieces, spawn, std::move(ground))) {}
+                     Ground ground, std::vector<world::Portal> portals,
+                     std::vector<world::Lock> locks)
+    : state_(std::make_unique<State>(pieces, spawn, std::move(ground), std::move(portals),
+                                     std::move(locks))) {}
 Partition::~Partition() = default;
 
 void Partition::step(const Input& input) {
@@ -626,6 +757,18 @@ CharacterView Partition::character() const {
 
 std::uint32_t Partition::falls() const {
     return state_->falls();
+}
+
+std::uint32_t Partition::portals() const {
+    return state_->portals();
+}
+
+std::uint32_t Partition::keys() const {
+    return state_->keys();
+}
+
+std::uint32_t Partition::doors() const {
+    return state_->doors();
 }
 
 std::optional<float> Partition::ground_below(const world::Position& from, float reach) const {

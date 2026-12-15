@@ -6,6 +6,7 @@
 #include "world/awkward.h"
 #include "world/dungeon.h"
 #include "world/land.h"
+#include "world/made_dungeon.h"
 #include "world/pieces.h"
 #include "world/position.h"
 #include "world/spaces.h"
@@ -685,6 +686,16 @@ bool check_views(render::Renderer& renderer, std::uint64_t cases) {
                     {.name = "first", .dungeon = world::first_dungeon(world::kFirstDungeonBase)});
     // Ground with a height at each corner, a cave under it and an arch on it.
     dungeons.push_back({.name = "land", .dungeon = world::trial_land({6000, 0, 2000}, 96, 4, 1)});
+    // Dungeons made by rule, which have tall rooms with a passage coming
+    // out high in a wall, and passages with bends and ramps. The last two
+    // have one hollow over another.
+    for (const std::uint64_t seed : {1ULL, 3ULL, 8ULL}) {
+        dungeons.push_back({
+            .name = "made" + std::to_string(seed),
+            .dungeon =
+                world::made_dungeon(seed, world::made_envelope(world::kFirstDungeonBase)).dungeon,
+        });
+    }
     std::error_code failed;
     std::filesystem::create_directories("screenshots", failed);
     bool all_right = true;

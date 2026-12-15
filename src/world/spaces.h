@@ -2,6 +2,7 @@
 
 #include "world/position.h"
 
+#include <cstddef>
 #include <vector>
 
 // The roofed places of the world: the rooms and passages that pieces enclose.
@@ -12,6 +13,10 @@
 // is what decides how much of the world a player is shown. Whatever is in no
 // space is under the open sky.
 namespace world {
+
+// A space that a view may be cut into is made of no more boxes than this:
+// it is as many as the drawing of a place takes.
+constexpr std::size_t kMostSpaceBoxes = 16;
 
 struct Space {
     // The air of the space: whatever is in any of these.

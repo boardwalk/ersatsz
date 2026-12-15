@@ -47,6 +47,26 @@ struct Land {
     std::int32_t bottom = 0;
 };
 
+// A way from one place to another at once: whoever stands with their feet in
+// the air over it is put somewhere else. It goes one way. Where it leads
+// need not have been seen first.
+struct Portal {
+    // The air over what is stood on to go through it.
+    Box over;
+    // Where the feet are put.
+    Position to;
+};
+
+// A door that is locked, and its key. The door is solid until whoever holds
+// the key comes up to it, and then it is gone for good. The key lies where
+// it is until someone comes to it, who then holds it for good.
+struct Lock {
+    // What the door fills while it is shut.
+    Box door;
+    // Where the key lies: on the floor there.
+    Position key;
+};
+
 struct Dungeon {
     std::vector<Piece> pieces;
     // The places there are to be in, beside the open air: every hollow in
@@ -64,6 +84,10 @@ struct Dungeon {
     // ground are among the pieces, to be stood on; what is drawn of the
     // ground is the land's surface.
     std::optional<Land> land;
+    // The ways out of it, or on from it, that there are.
+    std::vector<Portal> portals;
+    // Its locked doors, each with its key.
+    std::vector<Lock> locks;
     // Where a player's feet start.
     Position start;
     // Places to stand, in order, that lead from the start to the gold and back

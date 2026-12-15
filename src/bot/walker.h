@@ -8,7 +8,9 @@
 #include <vector>
 
 // Plays the game for tests and demonstrations: walks a list of places, round
-// and round, jumping when the ground ahead ends or steps up.
+// and round, jumping when the ground ahead ends or steps up. A place with a
+// portal on it counts as reached when the portal has taken the character
+// away, since it never gets to stand there.
 //
 // It reads the character and asks the partition where the ground is, and
 // gives back the input a player would. It proves that a route can be travelled. It says nothing
@@ -33,6 +35,8 @@ private:
     std::size_t next_ = 0;
     std::uint64_t reached_ = 0;
     bool holding_jump_ = false;
+    // How many portals the character had gone through when last looked at.
+    std::uint32_t portals_ = 0;
 };
 
 } // namespace bot

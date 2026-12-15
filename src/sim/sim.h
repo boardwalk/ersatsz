@@ -1,5 +1,6 @@
 #pragma once
 
+#include "world/dungeon.h"
 #include "world/land.h"
 #include "world/pieces.h"
 #include "world/position.h"
@@ -63,6 +64,10 @@ constexpr float kStepUp = 0.55F; // metres
 // Ground that falls away by up to this much in a tick is followed down, as on
 // a ramp. More than that is an edge, and the character leaves the ground.
 constexpr float kStickDown = 0.3F; // metres
+// A key is picked up from this far off, along the floor, and a door is
+// opened by its key from this far off.
+constexpr float kKeyReach = 0.8F;  // metres
+constexpr float kDoorReach = 0.7F; // metres
 // A fall ends this far below the lowest piece.
 constexpr float kFallDepth = 12.0F;
 // Ground that is made as it is wanted is kept for this many chunks each way
@@ -80,6 +85,9 @@ struct Controller {
     bool jumping = false;                 // rising from a jump whose button is still held
     std::uint16_t grounded = 0;           // ticks on the ground in a row
     std::uint32_t falls = 0;              // times put back after falling out of the world
+    std::uint32_t portals = 0;            // times it has gone through a portal
+    std::uint32_t keys = 0;               // the keys it holds: a bit for each lock
+    std::uint32_t doors = 0;              // the doors that have been opened, likewise
     world::Vec3 facing{1.0F, 0.0F, 0.0F}; // a horizontal direction of length 1
     world::Vec3 safe;                     // where the feet go after a fall
 };
@@ -135,8 +143,19 @@ public:
     // every tick, the ground of the chunks within two of the one the
     // character is in, and no other. What ground there is depends on where
     // the character is and on nothing that happened before.
+    //
+    // With `portals`, the character goes through any of them that it stands
+    // on: as a tick begins with its feet on the ground in the air over one,
+    // it is put where that one leads, standing still, and the tick goes on
+    // from there.
+    //
+    // With `locks`, of which there may be thirty-two, there is a door for
+    // each that is solid until it is opened. As a tick begins, the
+    // character picks up any key it has come to, and any door it has come
+    // up to whose key it holds is opened, and is gone from then on.
     Partition(const std::vector<world::Piece>& pieces, const world::Position& spawn,
-              Ground ground = {});
+              Ground ground = {}, std::vector<world::Portal> portals = {},
+              std::vector<world::Lock> locks = {});
     ~Partition();
     Partition(const Partition&) = delete;
     Partition& operator=(const Partition&) = delete;
@@ -148,6 +167,12 @@ public:
     [[nodiscard]] CharacterView character() const;
     // Times the character has been put back after falling out of the world.
     [[nodiscard]] std::uint32_t falls() const;
+    // Times the character has gone through a portal.
+    [[nodiscard]] std::uint32_t portals() const;
+    // The keys the character holds, and the doors that have been opened: a
+    // bit for each lock, the first lock's the lowest.
+    [[nodiscard]] std::uint32_t keys() const;
+    [[nodiscard]] std::uint32_t doors() const;
 
     // How far straight down the ground is from a point, if it is within
     // `reach`. Zero if the point is inside something.

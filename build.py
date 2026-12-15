@@ -216,7 +216,7 @@ LIBRARIES = [
 # the simulation, the dungeon, the land or the bot is changed on purpose, run
 # the check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "196500661dc51819"
+CHECK_CHECKSUM = "50b73c45a87b7b40"
 
 # What src/scriptcheck prints: a checksum of the results of number arithmetic
 # done by a Luau script. The same rule applies: one value for every machine and
