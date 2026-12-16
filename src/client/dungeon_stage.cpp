@@ -69,8 +69,6 @@ constexpr float kDoorwayReach = 1.9F;
 // corners of a picture as wide as any screen is likely to be.
 constexpr float kWidestSeen = 0.8F;
 
-// How fast the right stick turns the camera, in radians a second.
-constexpr float kStickTurn = 2.5F;
 // A stick this close to its middle counts as not pushed.
 constexpr float kDeadZone = 0.2F;
 // The camera looks at a point this far above the character's feet.
@@ -295,8 +293,7 @@ public:
     void tick() override {
         fade_in();
         const Push look = stick(pad_, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY);
-        camera_.turn(-look.x * kStickTurn * sim::kTickSeconds,
-                     -look.y * kStickTurn * sim::kTickSeconds);
+        camera_.push(look.x, look.y, sim::kTickSeconds);
 
         if (flying_) {
             fly();

@@ -1,0 +1,178 @@
+# The camera
+
+The camera is being rebuilt from the one in bzr (`/home/boardwalk/Code/bzr`,
+`runtime/portable/camera_rig.h`, `camera_world.h` and `camera.cpp`, with the
+inside and outside framing from its branch `outdoor-camera`), with bzr's
+settings system brought over to tune it while the game runs. Agreed
+2026-12-16. Portal step 3, where the camera lines up through a doorway and
+crosses on its own, comes after it.
+
+bzr's `CAMERA.md` tells how that camera came to be, with what was measured
+and what was tried and taken out. Its tables of defaults are out of date: the
+defaults in its code, on `main`, are the current ones, and they are what this
+camera starts from.
+
+## What changes
+
+The camera comes in from 19 m out, looking down at about 46 degrees, to bzr's
+framing: about 3 m behind the player, a little above, looking down 10
+degrees. Kept for dungeons too; it is a starting point to tune from.
+
+What the camera sees still depends only on the camera, the view is still cut
+where something is between the camera and the place looked into, and the
+camera may still go into the ground.
+
+## Taken, and not
+
+From the motion (`camera_rig.h`, `camera_world.h`):
+
+1. The critically damped spring, given by its half-life, exact over a frame
+   with its goal moving in a straight line, with its version that overshoots:
+   taken, into `src/ease`, beside `settle`.
+2. Pulling in for walls, and looking ahead for them: not taken; see Walls.
+3. The drone rig (dead zones, lookahead, overshoot, pull-back, the dip on
+   landing): not taken. It is the old part of bzr's camera.
+4. The drone's tow: not taken.
+5. The world rig, a framing for walking and one for running blended by speed,
+   followed by one spring: taken.
+6. The shoulder, the camera off to one side: not taken; bzr's default is
+   straight behind.
+7. Lengths scaled by the player's size: not taken.
+8. Nearer and farther by the wheel, as a share of the distance: taken.
+9. Settling in behind the player by itself (after a delay, unless they run
+   towards it, turning round after a while all the same, no faster than a
+   most, a turn on the spot finished), and the pitch settling back: taken.
+10. Tilting with the slope of the ground: taken.
+11. Further out, lower and wider outdoors, eased out on stepping outside and
+    in on stepping in: taken. Outdoors is where the camera's focus is in none
+    of a dungeon's declared spaces.
+
+From what connects it to the game (`camera.cpp`), the ideas but not the
+code:
+
+12. Its own yaw, pitch and distance, kept within limits: taken.
+13. Mouse look by an exact angle for each pixel: taken.
+14. The right stick: its speed, its curve, its dead zone, inverted or not,
+    up and down at 0.6 of the speed: taken.
+15. A reset that swings it back behind the player, to the start distance
+    and pitch: taken.
+16. Cuts, frames the camera jumps to rather than moves to: taken, with
+    ersatsz's own list: the start, the character put down somewhere else,
+    flying begun or ended, a camera placed by `--camera`. Going through a
+    portal is not a cut.
+17. The speed averaged over half a second of where the player is drawn: not
+    taken. It made up for the steps of bzr's animations; the simulation's
+    speed is used.
+18. Telling a turn on the spot from the way the player faces: taken.
+19. bzr's own: wall sweeps, cells, handing over to the classic camera, first
+    person, looking down, the map, the radar, the game's camera keys: not
+    taken.
+20. The path log, `camera-path.csv`: not taken for now, until there is
+    something to measure.
+21. Scripts turning the camera: not taken; `--camera` places it.
+
+From the controls:
+
+22. The left stick keeping its way across the ground while the camera turns
+    by itself, taken afresh after a large swing: taken. Without it, holding
+    the stick to one side runs a spiral.
+23. bzr's autorun, steering by keys, walking below a push: not taken.
+
+Checks:
+
+24. The frame-rate check, the rig run along a made path at 30, 60, 144 and
+    240 frames a second against 1200, agreeing within a centimetre and a
+    tenth of a degree: taken, into `build.py check`.
+
+Settings:
+
+25. The settings system: taken, for the client only. Every setting declared
+    once where it is used, with its range and what it does; the file written
+    afresh at start with every setting described and those at their default
+    commented out; read again whenever it changes; a section's count of
+    changes for whatever keeps a value; settings that wait for the next
+    start; a wrong value reported and the one in force kept.
+26. The file is a Luau table, `settings.luau`, not JSON.
+27. bzr's editor for the settings: not taken.
+28. Settings are true or false, a number within a range, or one of a set of
+    names; text only when something needs it.
+
+Nothing that changes how the simulation goes is a setting, so that every
+machine still steps the same; tuning that is written into the code, such as
+the haze and the planet's size, stays there.
+
+## Defaults
+
+bzr's code on `main`, and its branch `outdoor-camera` for outdoors:
+
+| | |
+|---|---|
+| Start | 4 m out, 10 degrees down; reset to it with a swing of half-life 0.15 s |
+| Limits | pitch from 30 below to 80 above; 1 to 10 m |
+| Mouse | 0.1 degrees a pixel |
+| Right stick | 150 degrees a second, curve 1.8, not inverted |
+| Wheel | 0.15 of the distance a notch |
+| Walking | 3.0 m out, aimed 0.25 m above the pivot |
+| Running | 3.8 m out, aimed 0.3 m above; from 3.3 m/s, wholly at 6.0 |
+| Blend | half-life 0.4 s |
+| Follow | half-life 0.15 s across, 0.2 s up and down |
+| Settle | half-life 0.25 s, 0.5 s after the player last turned it, unless running within 10 degrees of straight at it, round all the same after 0.6 s, at most 150 degrees a second; pitch back by half-life 0.5 s |
+| Slope | 0.6 degrees for a degree, at most 25, half-life 0.3 s |
+| Outdoors walking | 3.8 m out, aimed 0.45 m above, 3 degrees lower, 3 wider |
+| Outdoors running | 5.0 m out, aimed 0.55 m above, 5 degrees lower, 6 wider |
+| Outdoors | out by half-life 1.5 s, in by 0.3 s |
+
+Two do not carry over as numbers. bzr's pivot is 1.5 m up a character of
+about 1.8 m; ersatsz's character is 1.6 m tall, so the pivot is about 1.3 m
+up. The running framing is wholly in at 6.0 m/s, which is ersatsz's running
+speed; ersatsz has no walking speed but for the stick pushed part way.
+
+## Walls
+
+The view is cut where something is between the camera and the place looked
+into, so the camera can be behind a wall and still show the player. That may
+not last. If the camera has to stay out of walls, this is what bzr does, and
+it is all that was left behind:
+
+- **The sweep.** A sphere of 0.3 m is swept from the pivot out to where the
+  camera is wanted; where it stops is as far out as the walls let the camera
+  be. Here that is a Jolt shape cast against the still bodies. The sweep
+  starts from where the player is drawn, not where they are simulated, or the
+  camera shakes at the tick rate against a wall.
+- **Easing it, as a shortfall.** `camera_rig::Reach`, some thirty lines with
+  no game code: how far short of where it is wanted the walls hold the
+  camera. A wall that cuts in takes the camera in at once, or the camera
+  would see through it; the release spring (half-life 0.4 s) lets it back out
+  as the wall lets go. Kept as a shortfall, not a distance, so that with
+  nothing in the way the camera is exactly where the rig put it.
+- **Looking ahead.** A second sweep, the pivot carried on 0.25 s at the speed
+  it moved over the last frame and the camera keeping its place beside it;
+  how far short that would hold the camera is eased in by half-life 0.1 s,
+  so the camera is coming in already when the wall cuts in.
+- **What was measured.** In a dungeon, looking ahead brought the snaps of
+  more than a metre from 3 a minute to 0.7, and the hardest jolts down by
+  three quarters. Carrying the camera's own turning on as well was wrong: two
+  warnings in three never came true, since a turning camera stops or turns
+  back before the wall it points at, and it brought the camera in too close
+  (the player said it felt like being inside the character's head). Nor
+  should it look ahead along a pivot that is itself heading into a wall: the
+  player will turn. A "room" distance learned from how cramped a place is was
+  tried and taken out: bouncy, never sure whether to be close or far.
+- **With a shoulder,** the sweep goes out to the shoulder first and from
+  there to the camera, so that a wall at the shoulder brings the camera in
+  towards the player rather than through the wall.
+
+## Order
+
+Each step is its own commit, played between.
+
+1. The settings system, with its own check.
+2. The spring in `src/ease`, and the frame-rate check.
+3. The world rig in place of the orbit camera, in play: the framings, the
+   follow, the wheel, the limits, the cuts, the mouse, the stick and the
+   reset. Flying keeps a plain camera; `--camera` still places it; the
+   picture checks change, on purpose.
+4. Settling in behind, with the left stick keeping its way.
+5. Tilting with the slope.
+6. Outdoors.
+7. Then portal step 3.

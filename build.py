@@ -268,6 +268,7 @@ class Module:
 
 MODULES = [
     Module("ease"),
+    Module("settings", libraries=("Luau",)),
     Module("image"),
     Module("world"),
     Module("physics", libraries=("Jolt",)),
@@ -279,12 +280,13 @@ MODULES = [
     Module(
         "client",
         program="ersatsz",
-        uses=("ease", "render", "image", "world", "physics", "sim", "bot", "tumble"),
+        uses=("ease", "settings", "render", "image", "world", "physics", "sim", "bot", "tumble"),
         sdl=True,
     ),
     Module("worldcheck", program="ersatsz-worldcheck", uses=("world",), shipped=False),
     Module("mapgen", program="ersatsz-mapgen", uses=("world", "image"), shipped=False),
     Module("scriptcheck", program="ersatsz-scriptcheck", libraries=("Luau",), shipped=False),
+    Module("settingscheck", program="ersatsz-settingscheck", uses=("settings",), shipped=False),
     Module(
         "physicscheck",
         program="ersatsz-physicscheck",
@@ -806,7 +808,7 @@ def command_run(args: argparse.Namespace) -> None:
 def command_check(args: argparse.Namespace) -> None:
     plan = command_build(args)
     # Programs that check themselves and only have to succeed.
-    for name in ("worldcheck",):
+    for name in ("worldcheck", "settingscheck"):
         result = subprocess.run([plan.programs[name]], capture_output=True, text=True)
         print(result.stdout + result.stderr, end="")
         if result.returncode != 0:

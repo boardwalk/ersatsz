@@ -36,6 +36,11 @@
 //                   the folder DIR: the game's own folder for the user
 //                   unless told otherwise, and nowhere with --headless.
 //                   --keep - keeps nothing
+//   --settings FILE the client's own tuning, read from FILE while the game
+//                   runs (src/settings/settings.h): settings.luau in the
+//                   game's own folder for the user unless told otherwise, and
+//                   none with --headless. --settings - leaves every setting
+//                   at its default
 //   --frames N      exit after N frames
 //   --screenshot F  save the last frame as a PNG
 //   --headless      no window: one tick for every frame, so the same frame
@@ -88,6 +93,7 @@
 #include "client/stage.h"
 #include "client/view_check.h"
 #include "render/renderer.h"
+#include "settings/settings.h"
 #include "world/land.h"
 #include "world/position.h"
 
@@ -142,6 +148,7 @@ struct Options {
     // Who plays the world scene, and where the world is kept, if asked.
     std::uint64_t player = 1;
     std::optional<std::string> keep;
+    std::optional<std::string> settings;
     // Where the map of the world is, for the scene that is made from it.
     std::string map = "assets/world.map";
     int block = 4;
@@ -224,6 +231,8 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
         options.player = std::max<std::uint64_t>(std::strtoull(value, nullptr, 10), 1);
     } else if (name == "--keep") {
         options.keep = value;
+    } else if (name == "--settings") {
+        options.settings = value;
     } else if (name == "--shape") {
         return parse_numbers(value, options.shape);
     } else if (name == "--frames") {
@@ -405,6 +414,27 @@ std::optional<std::filesystem::path> where_kept(const Options& options) {
     return path;
 }
 
+// Where the settings are read from, if they are: where asked, or in the
+// game's own folder for the user, or with --headless nowhere.
+std::optional<std::filesystem::path> where_set(const Options& options) {
+    if (options.settings) {
+        if (*options.settings == "-") {
+            return std::nullopt;
+        }
+        return std::filesystem::path(*options.settings);
+    }
+    if (options.headless) {
+        return std::nullopt;
+    }
+    char* own = SDL_GetPrefPath("ersatsz", "ersatsz");
+    if (own == nullptr) {
+        return std::nullopt;
+    }
+    const std::filesystem::path path(own);
+    SDL_free(own);
+    return path / "settings.luau";
+}
+
 std::unique_ptr<client::Stage> make_stage(const Options& options, render::Renderer& renderer) {
     if (options.scene == "dungeon") {
         return client::make_dungeon_stage(renderer, options.bot || options.headless);
@@ -493,6 +523,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
     bool running = true;
     while (running) {
+        settings::poll();
         Asked asked;
         if (options.headless) {
             tick(stage, timer);
@@ -518,6 +549,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
 }
 
 int run(const Options& options) {
+    settings::load(where_set(options));
     SDL_Window* window = nullptr;
     render::Options render_options;
     render_options.validation = options.validate;
