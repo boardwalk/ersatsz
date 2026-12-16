@@ -45,6 +45,11 @@ constexpr VkSampleCountFlagBits kSamples = VK_SAMPLE_COUNT_4_BIT;
 // The CPU prepares one frame while the GPU may still be drawing the one
 // before, so everything that changes from frame to frame exists twice.
 constexpr std::size_t kFramesInFlight = 2;
+// A frame draws up to two views of the world: the one on the screen, and
+// the one seen through its doorways. Each has its own Globals.
+constexpr std::size_t kViews = 2;
+constexpr std::size_t kScreen = 0;
+constexpr std::size_t kThrough = 1;
 
 constexpr std::uint32_t kMaxInstances = 65536;
 
@@ -62,6 +67,7 @@ struct Globals {
     // The boxes of the place a view is cut into.
     std::array<std::array<float, 4>, kMaxCutBoxes> cut_low{};
     std::array<std::array<float, 4>, kMaxCutBoxes> cut_high{};
+    std::array<float, 4> beyond{}; // a cut's plane, if it has one: see Cut::beyond
 };
 
 struct InstanceData {
@@ -92,14 +98,24 @@ struct Target {
     VkImageView view = VK_NULL_HANDLE;
 };
 
+// What a view is drawn into: four samples a pixel, their depth, and the
+// finished picture.
+struct Targets {
+    Target samples;
+    Target depth;
+    Target color;
+};
+
 struct Frame {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer commands = VK_NULL_HANDLE;
     VkFence drawn = VK_NULL_HANDLE;        // signalled when the GPU has finished the frame
     VkSemaphore acquired = VK_NULL_HANDLE; // signalled when the screen's image is ours
-    Buffer globals;
+    // For each view, what holds for all of it, and the set that binds that
+    // with the instances, which the views share.
+    std::array<Buffer, kViews> globals;
     Buffer instances;
-    VkDescriptorSet set = VK_NULL_HANDLE;
+    std::array<VkDescriptorSet, kViews> sets{};
 };
 
 // A corner of a mesh as the graphics card holds it: the same as a Vertex,
@@ -221,6 +237,10 @@ struct ViewCalls {
     // The same boxes in the background's colour.
     std::vector<DrawCall> through;
     bool cut = false;
+    // Whether the cut is beyond a plane, and the camera inside the box that
+    // `into` and `through` draw.
+    bool round_camera = false;
+    std::vector<DrawCall> doorways;
 };
 
 VKAPI_ATTR VkBool32 VKAPI_CALL on_validation_message(
@@ -289,7 +309,9 @@ public:
             destroy_buffer(vertices_);
             destroy_buffer(indices_);
             for (Frame& frame : frames_) {
-                destroy_buffer(frame.globals);
+                for (Buffer& globals : frame.globals) {
+                    destroy_buffer(globals);
+                }
                 destroy_buffer(frame.instances);
                 vkDestroySemaphore(device_.device, frame.acquired, nullptr);
                 vkDestroyFence(device_.device, frame.drawn, nullptr);
@@ -302,6 +324,7 @@ public:
             vkDestroyPipeline(device_.device, count_pipeline_, nullptr);
             vkDestroyPipeline(device_.device, mark_pipeline_, nullptr);
             vkDestroyPipeline(device_.device, wire_pipeline_, nullptr);
+            vkDestroyPipeline(device_.device, window_pipeline_, nullptr);
             vkDestroyPipelineLayout(device_.device, pipeline_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_.device, set_layout_, nullptr);
             if (allocator_ != nullptr) {
@@ -405,8 +428,21 @@ public:
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(frame.commands, &begin);
 
-        const ViewCalls calls = write_frame_data(frame, scene);
-        record_scene(frame, scene, calls);
+        // What is seen through doorways first, since the screen's view reads
+        // its picture. The views share the instance buffer, one after the
+        // other.
+        std::uint32_t slot = 0;
+        const bool seen = scene.through.has_value();
+        if (seen) {
+            const Through& through = *scene.through;
+            const ViewCalls through_calls =
+                write_frame_data(frame, scene, through.camera, through.view, kThrough, slot);
+            record_scene(frame, scene, through.view, through_calls, kThrough, false);
+        }
+        const ViewCalls calls =
+            write_frame_data(frame, scene, scene.camera, scene.view, kScreen, slot);
+        vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
+        record_scene(frame, scene, scene.view, calls, kScreen, seen);
         if (options_.window) {
             record_copy_to_screen(frame.commands, images_.at(screen_image));
         }
@@ -449,7 +485,7 @@ public:
         region.imageSubresource = kWholeColor;
         region.imageExtent = {.width = extent_.width, .height = extent_.height, .depth = 1};
         // draw() leaves the image ready to be copied from.
-        vkCmdCopyImageToBuffer(commands, color_.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        vkCmdCopyImageToBuffer(commands, screen_.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                pixels.buffer, 1, &region);
         vkEndCommandBuffer(commands);
 
@@ -639,6 +675,14 @@ private:
                 .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                 .descriptorCount = 1,
                 .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+                .pImmutableSamplers = nullptr,
+            },
+            // And what is seen through doorways.
+            VkDescriptorSetLayoutBinding{
+                .binding = 2,
+                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                .descriptorCount = 1,
+                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
                 .pImmutableSamplers = nullptr,
             },
         };
@@ -832,25 +876,57 @@ private:
         // write.
         struct Kind {
             VkPipeline* pipeline;
-            // Whether it runs the shaders for the world in a view that is
-            // cut into.
-            bool cut;
+            // Which shaders it runs: those for a view as it is, those for
+            // the world in a view that is cut into, or those for a doorway.
+            const char* vertex;
+            const char* fragment;
             bool writes_colour;
             // Whether it draws what is nearer or further than the camera
             // sees as if it were at the nearest or the furthest it does see.
             bool clamps;
         };
         const std::array kinds = {
-            Kind{.pipeline = &pipeline_, .cut = false, .writes_colour = true, .clamps = false},
-            Kind{.pipeline = &cut_pipeline_, .cut = true, .writes_colour = true, .clamps = false},
-            Kind{.pipeline = &count_pipeline_, .cut = true, .writes_colour = false, .clamps = true},
-            Kind{.pipeline = &mark_pipeline_, .cut = true, .writes_colour = true, .clamps = true},
+            Kind{
+                .pipeline = &pipeline_,
+                .vertex = "vertex_main",
+                .fragment = "fragment_main",
+                .writes_colour = true,
+                .clamps = false,
+            },
+            Kind{
+                .pipeline = &cut_pipeline_,
+                .vertex = "vertex_cut",
+                .fragment = "fragment_cut",
+                .writes_colour = true,
+                .clamps = false,
+            },
+            Kind{
+                .pipeline = &count_pipeline_,
+                .vertex = "vertex_cut",
+                .fragment = "fragment_cut",
+                .writes_colour = false,
+                .clamps = true,
+            },
+            Kind{
+                .pipeline = &mark_pipeline_,
+                .vertex = "vertex_cut",
+                .fragment = "fragment_cut",
+                .writes_colour = true,
+                .clamps = true,
+            },
+            Kind{
+                .pipeline = &window_pipeline_,
+                .vertex = "vertex_main",
+                .fragment = "fragment_window",
+                .writes_colour = true,
+                .clamps = false,
+            },
         };
         VkResult result = VK_SUCCESS;
         for (const Kind& kind : kinds) {
             const std::array stages = {
-                stage(VK_SHADER_STAGE_VERTEX_BIT, kind.cut ? "vertex_cut" : "vertex_main"),
-                stage(VK_SHADER_STAGE_FRAGMENT_BIT, kind.cut ? "fragment_cut" : "fragment_main"),
+                stage(VK_SHADER_STAGE_VERTEX_BIT, kind.vertex),
+                stage(VK_SHADER_STAGE_FRAGMENT_BIT, kind.fragment),
             };
             pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
             pipeline_info.pStages = stages.data();
@@ -898,19 +974,24 @@ private:
             return fail("vkCreateCommandPool", result);
         }
 
+        constexpr auto kSets = static_cast<std::uint32_t>(kFramesInFlight * kViews);
         const std::array pool_sizes = {
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                .descriptorCount = kFramesInFlight,
+                .descriptorCount = kSets,
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = kFramesInFlight,
+                .descriptorCount = kSets,
+            },
+            VkDescriptorPoolSize{
+                .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                .descriptorCount = kSets,
             },
         };
         VkDescriptorPoolCreateInfo descriptor_pool_info{};
         descriptor_pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        descriptor_pool_info.maxSets = kFramesInFlight;
+        descriptor_pool_info.maxSets = kSets;
         descriptor_pool_info.poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size());
         descriptor_pool_info.pPoolSizes = pool_sizes.data();
         if (const VkResult result = vkCreateDescriptorPool(device_.device, &descriptor_pool_info,
@@ -945,49 +1026,55 @@ private:
         semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         vkCreateSemaphore(device_.device, &semaphore_info, nullptr, &frame.acquired);
 
-        frame.globals = create_buffer(sizeof(Globals), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                                      VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
         frame.instances =
             create_buffer(sizeof(InstanceData) * kMaxInstances, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                           VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-        if (frame.globals.buffer == VK_NULL_HANDLE || frame.instances.buffer == VK_NULL_HANDLE) {
+        if (frame.instances.buffer == VK_NULL_HANDLE) {
             return false;
         }
-
-        VkDescriptorSetAllocateInfo set_info{};
-        set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        set_info.descriptorPool = descriptor_pool_;
-        set_info.descriptorSetCount = 1;
-        set_info.pSetLayouts = &set_layout_;
-        if (const VkResult result = vkAllocateDescriptorSets(device_.device, &set_info, &frame.set);
-            result != VK_SUCCESS) {
-            return fail("vkAllocateDescriptorSets", result);
+        for (std::size_t view = 0; view < kViews; ++view) {
+            frame.globals.at(view) =
+                create_buffer(sizeof(Globals), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                              VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+            if (frame.globals.at(view).buffer == VK_NULL_HANDLE) {
+                return false;
+            }
+            VkDescriptorSetAllocateInfo set_info{};
+            set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            set_info.descriptorPool = descriptor_pool_;
+            set_info.descriptorSetCount = 1;
+            set_info.pSetLayouts = &set_layout_;
+            if (const VkResult result =
+                    vkAllocateDescriptorSets(device_.device, &set_info, &frame.sets.at(view));
+                result != VK_SUCCESS) {
+                return fail("vkAllocateDescriptorSets", result);
+            }
+            const VkDescriptorBufferInfo globals_info{
+                .buffer = frame.globals.at(view).buffer,
+                .offset = 0,
+                .range = VK_WHOLE_SIZE,
+            };
+            const VkDescriptorBufferInfo instances_info{
+                .buffer = frame.instances.buffer,
+                .offset = 0,
+                .range = VK_WHOLE_SIZE,
+            };
+            std::array<VkWriteDescriptorSet, 2> writes{};
+            writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[0].dstSet = frame.sets.at(view);
+            writes[0].dstBinding = 0;
+            writes[0].descriptorCount = 1;
+            writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            writes[0].pBufferInfo = &globals_info;
+            writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[1].dstSet = frame.sets.at(view);
+            writes[1].dstBinding = 1;
+            writes[1].descriptorCount = 1;
+            writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[1].pBufferInfo = &instances_info;
+            vkUpdateDescriptorSets(device_.device, static_cast<std::uint32_t>(writes.size()),
+                                   writes.data(), 0, nullptr);
         }
-        const VkDescriptorBufferInfo globals_info{
-            .buffer = frame.globals.buffer,
-            .offset = 0,
-            .range = VK_WHOLE_SIZE,
-        };
-        const VkDescriptorBufferInfo instances_info{
-            .buffer = frame.instances.buffer,
-            .offset = 0,
-            .range = VK_WHOLE_SIZE,
-        };
-        std::array<VkWriteDescriptorSet, 2> writes{};
-        writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[0].dstSet = frame.set;
-        writes[0].dstBinding = 0;
-        writes[0].descriptorCount = 1;
-        writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        writes[0].pBufferInfo = &globals_info;
-        writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[1].dstSet = frame.set;
-        writes[1].dstBinding = 1;
-        writes[1].descriptorCount = 1;
-        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        writes[1].pBufferInfo = &instances_info;
-        vkUpdateDescriptorSets(device_.device, static_cast<std::uint32_t>(writes.size()),
-                               writes.data(), 0, nullptr);
         return true;
     }
 
@@ -1071,9 +1158,56 @@ private:
     }
 
     void destroy_targets() {
-        destroy_target(samples_);
-        destroy_target(depth_);
-        destroy_target(color_);
+        for (Targets* targets : {&screen_, &through_}) {
+            destroy_target(targets->samples);
+            destroy_target(targets->depth);
+            destroy_target(targets->color);
+        }
+    }
+
+    // Makes the images a view is drawn into: `seen` for one that is seen
+    // through doorways, whose picture the other view reads.
+    bool create_targets(Targets& targets, bool seen) {
+        return create_target(targets.samples, kColorFormat,
+                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                 VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+                             kSamples, VK_IMAGE_ASPECT_COLOR_BIT) &&
+               create_target(targets.depth, kDepthFormat,
+                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                 VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+                             kSamples, kDepthAspects) &&
+               create_target(
+                   targets.color, kColorFormat,
+                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                       (seen ? VK_IMAGE_USAGE_SAMPLED_BIT : VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
+                   VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+    }
+
+    // Has every frame's sets read what is seen through doorways from the
+    // picture just made for it, which is left ready to be read: it holds
+    // nothing until a view seen through a doorway is drawn.
+    void bind_through() {
+        run_once([this](VkCommandBuffer commands) {
+            change_layout(commands, through_.color.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        });
+        const VkDescriptorImageInfo image_info{
+            .sampler = VK_NULL_HANDLE,
+            .imageView = through_.color.view,
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+        for (const Frame& frame : frames_) {
+            for (VkDescriptorSet set : frame.sets) {
+                VkWriteDescriptorSet write{};
+                write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                write.dstSet = set;
+                write.dstBinding = 2;
+                write.descriptorCount = 1;
+                write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+                write.pImageInfo = &image_info;
+                vkUpdateDescriptorSets(device_.device, 1, &write, 0, nullptr);
+            }
+        }
     }
 
     // Makes everything whose size is the window's: the swapchain, if there is
@@ -1111,17 +1245,11 @@ private:
             }
         }
 
-        return create_target(samples_, kColorFormat,
-                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                                 VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
-                             kSamples, VK_IMAGE_ASPECT_COLOR_BIT) &&
-               create_target(depth_, kDepthFormat,
-                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                 VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
-                             kSamples, kDepthAspects) &&
-               create_target(color_, kColorFormat,
-                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+        if (!create_targets(screen_, false) || !create_targets(through_, true)) {
+            return false;
+        }
+        bind_through();
+        return true;
     }
 
     // Runs a few commands and waits for them to be done.
@@ -1270,12 +1398,13 @@ private:
         return calls;
     }
 
-    // Copies the scene into this frame's buffers and returns what to draw.
-    ViewCalls write_frame_data(Frame& frame, const Scene& scene) {
+    // Copies a view of the scene, from `camera`, into this frame's buffers,
+    // as the view `which`, with its instances from `slot` on, and returns
+    // what to draw.
+    ViewCalls write_frame_data(Frame& frame, const Scene& scene, const Camera& camera,
+                               const View& view, std::size_t which, std::uint32_t& slot) {
         const float aspect = static_cast<float>(extent_.width) / static_cast<float>(extent_.height);
-        const Camera& camera = scene.camera;
         const Vec3 light = scene.light_direction;
-        const View& view = scene.view;
         Globals globals;
         globals.view_projection =
             perspective(camera.fov_y_radians, aspect, camera.near, camera.far) *
@@ -1288,7 +1417,22 @@ private:
         // background's, for what shows through the place.
         std::vector<Instance> into;
         std::vector<Instance> through;
-        if (view.cut) {
+        if (view.cut && view.cut->beyond) {
+            // Beyond a plane: what a line enters the place by is one box
+            // round the camera, which every line of sight comes out of, and
+            // whose far side is where the camera sees no further.
+            const Cut::Plane& plane = *view.cut->beyond;
+            globals.beyond = {plane.toward.x, plane.toward.y, plane.toward.z, plane.from};
+            const float half = camera.far * 0.5F;
+            into.push_back({
+                .mesh = cube_,
+                .transform = transform(camera.position, {}, Vec3(half, half, half)),
+                .color = view.cut->face,
+                .far_form = {},
+            });
+            through.push_back(into.back());
+            through.back().color = scene.background;
+        } else if (view.cut) {
             for (const Box& box : view.cut->into) {
                 if (into.size() == kMaxCutBoxes) {
                     break;
@@ -1322,11 +1466,11 @@ private:
             camera.position.z,
             static_cast<float>(into.size()),
         };
-        std::memcpy(frame.globals.mapped, &globals, sizeof(globals));
-        vmaFlushAllocation(allocator_, frame.globals.allocation, 0, VK_WHOLE_SIZE);
+        const Buffer& buffer = frame.globals.at(which);
+        std::memcpy(buffer.mapped, &globals, sizeof(globals));
+        vmaFlushAllocation(allocator_, buffer.allocation, 0, VK_WHOLE_SIZE);
 
         ViewCalls calls;
-        std::uint32_t slot = 0;
         calls.solids = write_instances(frame, view.solids, slot);
         calls.others = write_instances(frame, view.others, slot);
         calls.whole = write_instances(frame, view.whole, slot);
@@ -1334,13 +1478,20 @@ private:
         calls.buried = write_instances(frame, view.buried, slot);
         calls.inside = view.inside.has_value() && !view.cut;
         calls.cut = view.cut.has_value();
+        calls.round_camera = view.cut && view.cut->beyond;
         calls.into = write_instances(frame, into, slot);
         calls.through = write_instances(frame, through, slot);
-        vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
+        calls.doorways = write_instances(frame, view.doorways, slot);
         return calls;
     }
 
-    void record_scene(const Frame& frame, const Scene& scene, const ViewCalls& view) {
+    // Records the drawing of a view, `which`, into its images, and leaves its
+    // picture ready to be read: copied from, for the screen, or read by a
+    // shader, for what is seen through doorways. `seen` is whether there is
+    // a picture of what is seen through this view's doorways.
+    void record_scene(const Frame& frame, const Scene& scene, const View& drawn,
+                      const ViewCalls& view, std::size_t which, bool seen) {
+        const Targets& targets = which == kScreen ? screen_ : through_;
         VkCommandBuffer commands = frame.commands;
         const VkRect2D area{
             .offset = {.x = 0, .y = 0},
@@ -1357,33 +1508,32 @@ private:
         vkCmdSetViewport(commands, 0, 1, &viewport);
         vkCmdSetScissor(commands, 0, 1, &area);
         vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
-                                &frame.set, 0, nullptr);
+                                &frame.sets.at(which), 0, nullptr);
         const VkDeviceSize offset = 0;
         vkCmdBindVertexBuffers(commands, 0, 1, &vertices_.buffer, &offset);
         vkCmdBindIndexBuffer(commands, indices_.buffer, 0, VK_INDEX_TYPE_UINT32);
 
         // Last frame's pixels are not needed, so every image starts undefined.
-        change_layout(commands, samples_.image, VK_IMAGE_LAYOUT_UNDEFINED,
+        change_layout(commands, targets.samples.image, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        change_layout(commands, color_.image, VK_IMAGE_LAYOUT_UNDEFINED,
+        change_layout(commands, targets.color.image, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        change_layout(commands, depth_.image, VK_IMAGE_LAYOUT_UNDEFINED,
+        change_layout(commands, targets.depth.image, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kDepthAspects);
 
-        // Draw into the multisampled image; its average lands in `color_`.
+        // Draw into the multisampled image; its average lands in the picture.
         VkRenderingAttachmentInfo color{};
         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        color.imageView = samples_.view;
+        color.imageView = targets.samples.view;
         color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
-        color.resolveImageView = color_.view;
+        color.resolveImageView = targets.color.view;
         color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         color.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         // A view that is cut into starts as the colour of what is left out,
         // and one from inside the ground as the colour of the ground.
-        const Color nothing =
-            scene.view.cut ? scene.view.cut->face : scene.view.inside.value_or(scene.background);
+        const Color nothing = drawn.cut ? drawn.cut->face : drawn.inside.value_or(scene.background);
         color.clearValue.color.float32[0] = nothing.r;
         color.clearValue.color.float32[1] = nothing.g;
         color.clearValue.color.float32[2] = nothing.b;
@@ -1391,7 +1541,7 @@ private:
         // Depth and the counts are two parts of one image.
         VkRenderingAttachmentInfo depth{};
         depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        depth.imageView = depth_.view;
+        depth.imageView = targets.depth.view;
         depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -1427,11 +1577,26 @@ private:
                 draw_calls(commands, *calls, wires);
             }
         }
+        // Doorways, showing what is seen through them, or the background;
+        // drawn, like the world, only where a line of sight comes into the
+        // air, if it does not start there.
+        How doorways = with(view.cut ? cut_pipeline_ : pipeline_);
+        if (seen) {
+            doorways.pipeline = window_pipeline_;
+        }
+        doorways.colours = Colours::Background;
+        if (view.cut || view.inside) {
+            doorways.where = VK_COMPARE_OP_EQUAL;
+            doorways.with = kEntersBit;
+        }
+        draw_calls(commands, view.doorways, doorways);
         vkCmdEndRendering(commands);
 
-        // Ready to be copied from: to the screen, or by read_pixels.
-        change_layout(commands, color_.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        // Ready to be copied from, to the screen or by read_pixels; or to be
+        // read where it is seen through doorways.
+        change_layout(commands, targets.color.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      which == kScreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+                                       : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
 
     // How a draw is coloured, numbered as mesh.slang's Draw has it: lit, or
@@ -1554,6 +1719,7 @@ private:
         // face of the place that the line enters by, in the cut's colour.
         // The mark alone is less than the mark with a count beside it.
         How faces = with(pipeline_);
+        faces.faces = view.round_camera ? Faces::Back : Faces::Front;
         faces.colours = Colours::Flat;
         faces.where = VK_COMPARE_OP_LESS;
         faces.with = kEntersBit;
@@ -1597,7 +1763,7 @@ private:
         region.dstSubresource = kWholeColor;
         region.dstOffsets[1] = {.x = width, .y = height, .z = 1};
         // A blit, not a plain copy, because the screen may use another format.
-        vkCmdBlitImage(commands, color_.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, screen,
+        vkCmdBlitImage(commands, screen_.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, screen,
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_NEAREST);
         change_layout(commands, screen, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                       VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
@@ -1672,6 +1838,8 @@ private:
     VkPipeline count_pipeline_ = VK_NULL_HANDLE;
     VkPipeline mark_pipeline_ = VK_NULL_HANDLE;
     VkPipeline wire_pipeline_ = VK_NULL_HANDLE;
+    // For doorways, which show what is seen through them.
+    VkPipeline window_pipeline_ = VK_NULL_HANDLE;
     // A cube from -1 to 1 on every axis, for the boxes of a cut.
     MeshId cube_;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
@@ -1706,12 +1874,11 @@ private:
     Buffer vertices_;
     Buffer indices_;
 
-    // What a frame is drawn into: four samples a pixel, their depth, and the
-    // finished picture.
+    // What a frame is drawn into: for the screen, and for what is seen
+    // through its doorways.
     Extent extent_;
-    Target samples_;
-    Target depth_;
-    Target color_;
+    Targets screen_;
+    Targets through_;
 
     // The screen, when there is a window.
     Extent window_size_;

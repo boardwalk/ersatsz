@@ -38,13 +38,12 @@ constexpr std::int32_t kTrenchReach = 4;
 constexpr std::int32_t kRoof = 4;
 constexpr std::int32_t kFooting = 8;
 constexpr std::int32_t kMargin = 56;
-// The gold is a slab this far across from its middle, and this high: low
-// enough to be walked onto.
+// Where the gold was, there is a slab of stone this far across from its
+// middle, and this high, low enough to be walked onto, with the doorway of
+// the way out standing across it. Where the way out leads is this far to the
+// north of where a player starts.
 constexpr std::int32_t kGoldReach = 2;
 constexpr std::int32_t kGoldHigh = 1;
-// Feet within this much of the top of the gold are on it. And where the way
-// out leads is this far to the north of where a player starts.
-constexpr std::int32_t kPortalHigh = 2;
 constexpr std::int32_t kOutAside = 12;
 // A door is this thick.
 constexpr std::int32_t kDoorThick = 1;
@@ -795,7 +794,7 @@ private:
     std::vector<Piece> things_;
 };
 
-// A slab of gold with its middle at a place, at its foot.
+// The slab where the gold was, with its middle at a place, at its foot.
 constexpr Box slab_at(Cell middle) {
     return {
         .low = {middle.x - kGoldReach, middle.y, middle.z - kGoldReach},
@@ -821,7 +820,7 @@ void carve_piece(Carver& carver, const RoomPiece& piece, Cell origin) {
             .shape = Shape::Box,
             .box = slab_at(origin + piece.gold.back()),
             .high = Side::East,
-            .surface = Surface::Gold,
+            .surface = Surface::Stone,
         });
     }
 }
@@ -1168,25 +1167,35 @@ private:
         }
     }
 
-    // The way out: the slab of gold in the goal, which its piece has put
-    // there, and a block of stone outside, that stepping onto the gold leads
-    // to the top of, at `to`.
-    void add_way_out(Cell to, const Box& stone) {
+    // The last way to where the gold was, in the goal: from the place
+    // before it, which is the hub if the gold is all in one place, to the
+    // top of the slab there. Along whichever of east and south it goes most.
+    [[nodiscard]] std::array<Cell, 2> to_gold() const {
         const Room& goal = layout_.rooms.at(kPlanGoal);
-        const Box gold = slab_at(in_room(goal, goal.piece().gold.back()));
+        const std::vector<Cell>& gold = goal.piece().gold;
+        const Cell last = in_room(goal, gold.back()) + Cell(0, kGoldHigh, 0);
+        const Cell before =
+            in_room(goal, gold.size() > 1 ? gold.at(gold.size() - 2) : goal.piece().hub);
+        return {before, last};
+    }
+
+    // The way out: a doorway standing across the slab where the gold was, in
+    // the goal, facing the way it is come up to, and a block of stone
+    // outside, which going through it leads to the top of, at `to`.
+    void add_way_out(Cell to, const Box& stone) {
         carver_.thing({
             .shape = Shape::Box,
             .box = stone,
             .high = Side::East,
             .surface = Surface::Stone,
         });
-        const Box over = {
-            .low = gold.low + Cell(0, kGoldHigh, 0),
-            .size = {gold.size.x, kPortalHigh, gold.size.z},
-        };
+        const auto [before, last] = to_gold();
+        const Cell along = last - before;
         carver_.dungeon().portals.push_back({
-            .over = carver_.placed(over),
+            .at = carver_.position(last),
+            .facing = std::abs(along.x) >= std::abs(along.z) ? std::uint8_t{0} : std::uint8_t{1},
             .to = carver_.position(to),
+            .turn = 0,
         });
     }
 
@@ -1246,13 +1255,20 @@ private:
                       true);
             take_keys(comes);
         }
-        // Up to the gold, and onto it.
+        // Up to where the gold was, onto the slab there, and on through the
+        // doorway across it, a metre beyond its middle.
         const Room& goal = layout_.rooms.at(kPlanGoal);
         for (std::size_t at = 0; at < goal.piece().gold.size(); ++at) {
             const bool last = at + 1 == goal.piece().gold.size();
             carver_.visit(in_room(goal, goal.piece().gold.at(at)) +
                           Cell(0, last ? kGoldHigh : 0, 0));
         }
+        const auto [up_from, onto] = to_gold();
+        const Cell along = onto - up_from;
+        const Cell beyond = std::abs(along.x) >= std::abs(along.z)
+                                ? Cell(along.x < 0 ? -kGoldReach : kGoldReach, 0, 0)
+                                : Cell(0, 0, along.z < 0 ? -kGoldReach : kGoldReach);
+        carver_.visit(onto + beyond);
         carver_.dungeon().places_to_gold = carver_.dungeon().circuit.size();
         carver_.dungeon().circuit.push_back(after);
     }

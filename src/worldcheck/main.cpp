@@ -822,6 +822,41 @@ struct MadeChecks {
     bool locks = true;
 };
 
+// The way out of a dungeon made by rule: one portal, whose doorway faces
+// the way it is come up to and stands across where the gold was, at the end
+// of the circuit but one, with the last place a metre beyond it: the whole
+// doorway in the air of a room, clear of anything solid. It leads out onto
+// the field, to somewhere with something to stand on and room to stand.
+bool way_out_right(const world::Dungeon& dungeon) {
+    const auto spaces_at = [&dungeon](const Position& place) {
+        return std::ranges::count_if(dungeon.spaces, [&place](const world::Space& space) {
+            return world::inside(space, place);
+        });
+    };
+    bool right = dungeon.portals.size() == 1;
+    for (const world::Portal& portal : dungeon.portals) {
+        const bool faces_east = portal.facing % 2U == 0;
+        for (const float aside : {-0.9F, 0.0F, 0.9F}) {
+            for (const float up : {0.1F, world::kPortalHigh * 0.5F, world::kPortalHigh - 0.1F}) {
+                const Position in = world::moved(portal.at, faces_east ? Vec3{0.0F, up, aside}
+                                                                       : Vec3{aside, up, 0.0F});
+                right = right && spaces_at(in) == 1 && solid_at(dungeon, in) == 0;
+            }
+        }
+        const Vec3 onto = world::from_to(portal.at, dungeon.circuit.at(dungeon.places_to_gold - 2));
+        const Vec3 beyond =
+            world::from_to(portal.at, dungeon.circuit.at(dungeon.places_to_gold - 1));
+        const Position stood = world::moved(portal.to, {0.0F, 0.8F, 0.0F});
+        right = right && std::abs(onto.x) < 0.01F && std::abs(onto.y) < 0.01F &&
+                std::abs(onto.z) < 0.01F && std::abs(beyond.y) < 0.01F &&
+                std::abs(std::hypot(beyond.x, beyond.z) - 1.0F) < 0.01F &&
+                std::abs(faces_east ? beyond.z : beyond.x) < 0.01F && spaces_at(stood) == 0 &&
+                world::inside(dungeon.sky, portal.to) && solid_at(dungeon, stood) == 0 &&
+                solid_at(dungeon, world::moved(portal.to, {0.0F, -0.25F, 0.0F})) == 1;
+    }
+    return right;
+}
+
 void check_made(const world::MadeDungeon& made, MadeChecks& found) {
     const world::Dungeon& dungeon = made.dungeon;
     found.sound = found.sound && world::sound(made.plan) && made.tries >= 1;
@@ -886,22 +921,7 @@ void check_made(const world::MadeDungeon& made, MadeChecks& found) {
                                                  return way.kind == world::WayKind::Drop;
                                              }));
 
-    // The way out: one portal. The air over it is in a room, where the gold
-    // of the circuit is, and it leads out onto the field, to somewhere with
-    // something to stand on and room to stand.
-    found.way_out = found.way_out && dungeon.portals.size() == 1;
-    for (const world::Portal& portal : dungeon.portals) {
-        const Vec3 size = world::to_metres(portal.over.size);
-        const Position over = world::moved(world::position_of(portal.over.low),
-                                           {size.x * 0.5F, size.y * 0.5F, size.z * 0.5F});
-        const Vec3 gold = world::from_to(over, dungeon.circuit.at(dungeon.places_to_gold - 1));
-        found.way_out = found.way_out && spaces_at(over) == 1 && solid_at(dungeon, over) == 0 &&
-                        std::abs(gold.x) < 0.01F && std::abs(gold.z) < 0.01F &&
-                        std::abs(gold.y) < size.y && spaces_at(portal.to) == 0 &&
-                        world::inside(dungeon.sky, portal.to) &&
-                        solid_at(dungeon, world::moved(portal.to, {0.0F, 0.8F, 0.0F})) == 0 &&
-                        solid_at(dungeon, world::moved(portal.to, {0.0F, -0.25F, 0.0F})) == 1;
-    }
+    found.way_out = found.way_out && way_out_right(dungeon);
 }
 
 // The doors and keys of a dungeon that was made by rule: one of each for
@@ -1234,6 +1254,43 @@ bool has_one_over_another(const world::Dungeon& dungeon) {
     return std::ranges::any_of(boxes, [&](const world::Box& a) {
         return std::ranges::any_of(boxes, [&](const world::Box& b) { return over(a, b); });
     });
+}
+
+// What goes through a portal comes out as far from where it leads, turned
+// as the portal turns, and through and back by one that turns the other way
+// it is exactly where it was. A doorway is gone through across it, within
+// it, from either side.
+void check_portals() {
+    const Position at = world::position_of(Cell(5000, 40, -7000));
+    const Position far = world::position_of(Cell(900'000, 60, 300'000));
+    const world::Portal there{.at = at, .facing = 0, .to = far, .turn = 1};
+    const world::Portal back{.at = far, .facing = 0, .to = at, .turn = 3};
+    const Position here = world::moved(at, {0.3F, 1.1F, -0.7F});
+    const Position out = world::through(there, here);
+    const Vec3 off = world::from_to(far, out);
+    const Position again = world::through(back, out);
+    expect(std::abs(off.x - 0.7F) < 1e-5F && std::abs(off.y - 1.1F) < 1e-5F &&
+               std::abs(off.z - 0.3F) < 1e-5F && world::from_to(here, again) == Vec3(),
+           "what goes through a portal comes out turned as it turns, and back again exactly");
+    expect(world::quarter_turned({1.0F, 2.0F, 3.0F}, 1) == Vec3(-3.0F, 2.0F, 1.0F) &&
+               world::quarter_turned(world::quarter_turned({1.0F, 2.0F, 3.0F}, 3), 1) ==
+                   Vec3(1.0F, 2.0F, 3.0F),
+           "a quarter turn takes east to south, exactly");
+
+    const auto across = [&](const world::Portal& portal, Vec3 from, Vec3 to) {
+        return world::goes_through(portal, world::moved(at, from), world::moved(at, to));
+    };
+    const world::Portal east{.at = at, .facing = 0, .to = far, .turn = 0};
+    const world::Portal south{.at = at, .facing = 1, .to = far, .turn = 0};
+    expect(across(east, {-0.1F, 0.8F, 0.5F}, {0.1F, 0.8F, 0.5F}) &&
+               across(east, {0.1F, 0.8F, -0.9F}, {-0.1F, 0.8F, -0.9F}) &&
+               !across(east, {-0.1F, 0.8F, 1.2F}, {0.1F, 0.8F, 1.2F}) &&
+               !across(east, {-0.1F, 3.2F, 0.0F}, {0.1F, 3.2F, 0.0F}) &&
+               !across(east, {-0.3F, 0.8F, 0.0F}, {-0.1F, 0.8F, 0.0F}) &&
+               !across(east, {0.0F, 0.8F, -0.3F}, {0.0F, 0.8F, 0.3F}) &&
+               across(south, {0.5F, 0.8F, -0.1F}, {0.5F, 0.8F, 0.1F}) &&
+               !across(south, {-0.1F, 0.8F, 0.5F}, {0.1F, 0.8F, 0.5F}),
+           "a doorway that faces a way is gone through across it, within it, either way");
 }
 
 void check_made_dungeons() {
@@ -2932,6 +2989,7 @@ int main() {
         check_plans();
         check_made_plans();
         check_room_pieces();
+        check_portals();
         check_made_dungeons();
         check_map();
         check_map_valleys();

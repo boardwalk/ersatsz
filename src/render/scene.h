@@ -105,6 +105,10 @@ constexpr std::size_t kMaxCutBoxes = 16;
 //
 // The camera must be outside the place: from inside it there is nothing to
 // cut.
+//
+// The place is either some boxes, or everything beyond a plane, which is how
+// what is seen through a doorway is drawn: from wherever the camera is,
+// whatever it is inside, and as if the line of sight began at the doorway.
 struct Cut {
     // The boxes that between them make up the place. They may touch or
     // overlap.
@@ -112,6 +116,14 @@ struct Cut {
     // The colour of a solid thing where the cut goes through it, and of
     // everything along a line of sight that never enters the place.
     Color face;
+    // Or the plane the place is beyond: what is `from` or more along
+    // `toward`, in the scene's units. The boxes are not looked at if there is
+    // one.
+    struct Plane {
+        Vec3 toward;
+        float from = 0.0F;
+    };
+    std::optional<Plane> beyond;
 };
 
 // One picture of a world.
@@ -132,6 +144,10 @@ struct View {
     // The ground that those are the surface of, as closed shapes. Never
     // drawn: only there for a cut to tell when it goes through the ground.
     std::vector<Instance> buried;
+    // Doorways: wherever one is drawn, what is seen through it shows, which
+    // is the scene's `through`; or the background, if there is none. They
+    // are cut like the world.
+    std::vector<Instance> doorways;
     // With no cut, a view is all of the above as any renderer would draw it.
     std::optional<Cut> cut;
     // Set when the camera is in the ground, and there is no cut: the colour
@@ -153,8 +169,18 @@ struct Camera {
     float far = 100'000.0F;
 };
 
+// What is seen through doorways: the same world from another camera, drawn
+// first into a picture the size of the scene's. Nothing is seen through the
+// doorways in it.
+struct Through {
+    Camera camera;
+    View view;
+};
+
 struct Scene {
     Camera camera;
+    // What is seen through the view's doorways, if anything.
+    std::optional<Through> through;
     // What shows where a line of sight comes to nothing: the sky.
     Color background{0.02F, 0.025F, 0.035F};
     // The world is drawn curving down and away from the camera, as the

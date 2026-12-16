@@ -139,4 +139,12 @@ void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, Dung
                                      const std::vector<render::Instance>& others,
                                      const std::vector<render::Instance>& whole);
 
+// The picture of a dungeon beyond a plane, as if every line of sight began
+// there, from whatever camera: what is seen through a doorway. As view_into,
+// with everything cut like the world.
+[[nodiscard]] render::View view_beyond(const DungeonMeshes& meshes, const render::Cut::Plane& plane,
+                                       const world::Position& looked_at,
+                                       const world::Position& measured_from,
+                                       const std::vector<render::Instance>& others);
+
 } // namespace client

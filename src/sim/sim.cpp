@@ -122,9 +122,7 @@ public:
 
     void step(const Input& input) {
         // Where the character stands as the tick begins says where the tick
-        // is measured from, and what ground there is for it: once it has
-        // gone through a portal, if it stands on one.
-        go_through_portals();
+        // is measured from, and what ground there is for it.
         use_keys();
         const world::Position feet = world::moved(origin_, from_jolt(character_->GetPosition()));
         if (feet.sector != origin_.sector) {
@@ -133,8 +131,10 @@ public:
         if (gathers() && chunk_under(feet) != ground_round_) {
             gather_ground(chunk_under(feet));
         }
+        const world::Vec3 before = from_jolt(character_->GetPosition());
         move_character(input);
         physics_.Update(kTickSeconds, 1, &temp_, &jobs_);
+        go_through_portals(before);
         tick_ += 1;
     }
 
@@ -598,11 +598,27 @@ private:
         return true;
     }
 
+    // The way up from the ground the character walks on. The physics engine
+    // also counts the character as on the ground when it is wedged against
+    // something too steep to stand on that it cannot slide down, such as a
+    // wall it runs into with the ground a little way below. The ground's
+    // way up is then the wall's, straight across, or several walls'
+    // averaged, which can be no way at all. Walking there is walking on
+    // level ground.
+    [[nodiscard]] JPH::Vec3 ground_normal() const {
+        const JPH::Vec3 normal = character_->GetGroundNormal();
+        // So written that a way up that is not a number is too steep.
+        if (normal.GetY() >= character_->GetCosMaxSlopeAngle()) {
+            return normal;
+        }
+        return JPH::Vec3::sAxisY();
+    }
+
     // The speed to walk at: along the slope of the ground, so that a ramp is
     // run at the same speed as the flat. Ground that can be stood on is never
-    // near upright, so its normal always points well up.
+    // near upright, so its way up always points well up.
     [[nodiscard]] JPH::Vec3 along_ground(Speed along) const {
-        const JPH::Vec3 normal = character_->GetGroundNormal();
+        const JPH::Vec3 normal = ground_normal();
         const float slope =
             -((normal.GetX() * along.x) + (normal.GetZ() * along.z)) / normal.GetY();
         return {along.x, slope, along.z};
@@ -698,40 +714,44 @@ private:
         }
     }
 
-    // Puts the character where a portal leads, if it stands on one: its
-    // feet on the ground and in the air over it, or a little under, since
-    // feet on a thing are as likely to be a hair below its top as above.
-    void go_through_portals() {
-        if ((portals_.empty() && placed_portals_.empty()) || !on_ground()) {
+    // Puts the character where a portal leads, if its middle went through
+    // the doorway of one on the way from where its feet were, `before`, to
+    // where they are: as far from where it leads as it was from the doorway,
+    // going on as it was, and turned as the portal turns. Measured from the
+    // sector it comes out in from then on.
+    void go_through_portals(world::Vec3 before) {
+        if (portals_.empty() && placed_portals_.empty()) {
             return;
         }
+        const world::Vec3 lift(0.0F, kCharacterHalfHeight + kCharacterRadius, 0.0F);
         const world::Position feet = world::moved(origin_, from_jolt(character_->GetPosition()));
-        std::vector<const world::Portal*> all;
+        const world::Position from = world::moved(origin_, before + lift);
+        const world::Position to = world::moved(feet, lift);
+        // A copy: measuring from somewhere else gathers what is placed again.
+        std::optional<world::Portal> gone;
         for (const std::vector<world::Portal>* each : {&portals_, &placed_portals_}) {
             for (const world::Portal& portal : *each) {
-                all.push_back(&portal);
+                if (!gone && world::goes_through(portal, from, to)) {
+                    gone = portal;
+                }
             }
         }
-        for (const world::Portal* through : all) {
-            const world::Portal& portal = *through;
-            const world::Vec3 in = world::from_to(world::position_of(portal.over.low), feet);
-            const world::Vec3 size = world::to_metres(portal.over.size);
-            if (in.x < 0.0F || in.x >= size.x || in.z < 0.0F || in.z >= size.z || in.y < -0.1F ||
-                in.y >= size.y) {
-                continue;
-            }
-            const world::Vec3 to = world::from_to(origin_, portal.to);
-            character_->SetPosition(to_jolt(to));
-            character_->SetLinearVelocity(JPH::Vec3::sZero());
-            Controller& c = controller_;
-            c.portals += 1;
-            c.grounded = 0;
-            c.late_jump = 0;
-            c.early_jump = 0;
-            c.jumping = false;
-            c.safe = to;
+        if (!gone) {
             return;
         }
+        const world::Position out = world::through(*gone, feet);
+        const world::Vec3 velocity =
+            world::quarter_turned(from_jolt(character_->GetLinearVelocity()), gone->turn);
+        if (out.sector != origin_.sector) {
+            measure_from(out.sector);
+        }
+        const world::Vec3 at = world::from_to(origin_, out);
+        character_->SetPosition(to_jolt(at));
+        character_->SetLinearVelocity(to_jolt(velocity));
+        Controller& c = controller_;
+        c.facing = world::quarter_turned(c.facing, gone->turn);
+        c.portals += 1;
+        c.safe = at;
     }
 
     // After a fall out of the world, goes back to where it was last safe to
@@ -768,7 +788,7 @@ private:
         JPH::Vec3 move;
         if (walking) {
             keep = along_ground(along);
-            move = keep - (character_->GetGroundNormal() * (kFallGravity * kTickSeconds));
+            move = keep - (ground_normal() * (kFallGravity * kTickSeconds));
             controller_.jumping = false;
         } else {
             keep = JPH::Vec3(along.x, rise_in_air(jump, stepped_off), along.z);

@@ -348,11 +348,14 @@ void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, Dung
     };
 }
 
-render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshes, Place place,
-                       const world::Position& eye, const world::Position& looked_at,
-                       const world::Position& measured_from,
-                       const std::vector<render::Instance>& others,
-                       const std::vector<render::Instance>& whole) {
+namespace {
+
+// What a view of a dungeon draws, before anything is cut from it: see
+// view_into.
+render::View everything(const DungeonMeshes& meshes, const world::Position& looked_at,
+                        const world::Position& measured_from,
+                        const std::vector<render::Instance>& others,
+                        const std::vector<render::Instance>& whole) {
     const auto seen = [&measured_from](const world::Position& position) {
         return to_render(world::from_to(measured_from, position));
     };
@@ -403,6 +406,32 @@ render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshe
     }
     view.others = others;
     view.whole = whole;
+    return view;
+}
+
+// The ground that what is drawn of it is the surface of, as a cut needs it.
+void bury(const DungeonMeshes& meshes, const world::Position& measured_from, render::View& view) {
+    for (const DungeonMeshes::Placed& ground : meshes.buried) {
+        view.buried.push_back({
+            .mesh = ground.mesh,
+            .transform = render::transform(
+                to_render(world::from_to(measured_from, world::position_of(ground.origin))), {},
+                {1.0F, 1.0F, 1.0F}),
+            .color = {},
+            .far_form = {},
+            .shown = ground.shown,
+        });
+    }
+}
+
+} // namespace
+
+render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshes, Place place,
+                       const world::Position& eye, const world::Position& looked_at,
+                       const world::Position& measured_from,
+                       const std::vector<render::Instance>& others,
+                       const std::vector<render::Instance>& whole) {
+    render::View view = everything(meshes, looked_at, measured_from, others, whole);
     // A camera inside the place it looks into needs nothing taken away, and
     // nor does one in the open air that looks into a place inside it.
     const world::Space& into = place ? dungeon.spaces[*place] : dungeon.sky;
@@ -422,15 +451,23 @@ render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshe
         }
         return view;
     }
-    for (const DungeonMeshes::Placed& ground : meshes.buried) {
-        view.buried.push_back(placed(ground));
-    }
-    render::Cut cut{.into = {}, .face = kDark};
+    bury(meshes, measured_from, view);
+    render::Cut cut{.into = {}, .face = kDark, .beyond = std::nullopt};
     for (const world::Box& box : into.boxes) {
-        const render::Vec3 low = seen(world::position_of(box.low));
+        const render::Vec3 low =
+            to_render(world::from_to(measured_from, world::position_of(box.low)));
         cut.into.push_back({.low = low, .high = low + to_render(world::to_metres(box.size))});
     }
     view.cut = std::move(cut);
+    return view;
+}
+
+render::View view_beyond(const DungeonMeshes& meshes, const render::Cut::Plane& plane,
+                         const world::Position& looked_at, const world::Position& measured_from,
+                         const std::vector<render::Instance>& others) {
+    render::View view = everything(meshes, looked_at, measured_from, others, {});
+    bury(meshes, measured_from, view);
+    view.cut = render::Cut{.into = {}, .face = kDark, .beyond = plane};
     return view;
 }
 

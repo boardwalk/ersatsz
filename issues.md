@@ -28,6 +28,20 @@ commit.
   tower cannot go unnoticed it fades in, and changes to the land's shape
   over time are expected to give more places out of sight.
 
+## Portals
+
+- **Only one doorway at a time is seen through:** the nearest in sight,
+  within 100 m. Any other doorway in sight is drawn as a flat panel of the
+  sky's colour, and so is a doorway seen through a doorway.
+- **What is seen through a doorway is only what is already loaded.** Every
+  way out leads to the stone beside its own dungeon, close by, so this does
+  not show yet; a portal that leads far would show the land round the
+  camera, not round where it leads.
+- **The doorway is cut by the middle of each pixel** where a view is cut
+  into, so its edge against the cut is not smoothed as the world's is.
+- **Haze through a doorway is measured from the camera carried through,**
+  not from the doorway. It makes no difference at the haze's distance.
+
 ## Checks
 
 - **`--viewcheck 40` takes 18 s** at `--size 480x270`, and over a minute at
@@ -50,3 +64,6 @@ commit.
 
 - Frame capture: record what went into a frame so that it replays exactly.
   Camera only, full state, or both is undecided.
+- Portals you can see through (planned 2026-12-16) will want some effect
+  eventually, such as warping, a glow or particles, so that they read as
+  something special. None to begin with.

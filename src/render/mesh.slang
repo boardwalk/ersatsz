@@ -28,6 +28,9 @@ struct Globals
     // where a line of sight enters, from whatever angle.
     float4 cut_low[kMaxCutBoxes];
     float4 cut_high[kMaxCutBoxes];
+    // Or, if xyz is not nothing, the place is beyond a plane instead: where
+    // the dot product of a point with xyz is at least w.
+    float4 beyond;
 };
 
 struct Instance
@@ -59,6 +62,8 @@ static const float kNoEntry = 1.0e30;
 [[vk::binding(0, 0)]] ConstantBuffer<Globals> globals;
 [[vk::binding(1, 0)]] StructuredBuffer<Instance> instances;
 [[vk::push_constant]] ConstantBuffer<Draw> draw;
+// What is seen through doorways: a picture the size of this one.
+[[vk::binding(2, 0)]] Texture2D<float4> through;
 
 struct VertexInput
 {
@@ -209,6 +214,8 @@ float4 fragment_main(VertexOutput input) : SV_Target
     return shade(input.normal, input.color, input.world);
 }
 
+
+
 // How far along the line of sight from the camera through `place` the line
 // first enters the place being looked into, in the scene's units, or
 // kNoEntry if it never does.
@@ -220,6 +227,18 @@ float entry(float3 place)
     float3 safe = float3(abs(along.x) < 1.0e-8 ? 1.0e-8 : along.x,
                          abs(along.y) < 1.0e-8 ? 1.0e-8 : along.y,
                          abs(along.z) < 1.0e-8 ? 1.0e-8 : along.z);
+    if (any(globals.beyond.xyz != 0.0))
+    {
+        // How far short of the plane the camera is, and how fast the line
+        // closes on it.
+        float short_of = globals.beyond.w - dot(globals.beyond.xyz, from);
+        float closing = dot(globals.beyond.xyz, along);
+        if (short_of <= 0.0)
+        {
+            return 0.0;
+        }
+        return closing > 0.0 ? short_of / closing : kNoEntry;
+    }
     float first = kNoEntry;
     int boxes = min(int(globals.eye.w), kMaxCutBoxes);
     for (int i = 0; i < boxes; ++i)
@@ -326,4 +345,18 @@ Kept fragment_cut(CutVertex input)
     }
     kept.color = shade(input.normal, input.color, input.world);
     return kept;
+}
+
+// A doorway: what is seen through it, at the same pixel. In a view that is
+// cut into, it is cut like the world, though only as the middle of each
+// pixel has it.
+[shader("fragment")]
+float4 fragment_window(VertexOutput input) : SV_Target
+{
+    if (left_out(input.position.xy, input.shown) ||
+        ((globals.eye.w > 0.5 || any(globals.beyond.xyz != 0.0)) && beyond(input.world) <= 0.0))
+    {
+        discard;
+    }
+    return through.Load(int3(int2(input.position.xy), 0));
 }

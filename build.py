@@ -217,7 +217,7 @@ LIBRARIES = [
 # first dungeon, the land or those inputs are changed on purpose, run the
 # check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "ed311261c726b2e0"
+CHECK_CHECKSUM = "ef28e06f413484fd"
 
 # What src/scriptcheck prints: a checksum of the results of number arithmetic
 # done by a Luau script. The same rule applies: one value for every machine and
@@ -238,6 +238,10 @@ RENDER_CHECKS = {
     "dungeon": ["--scene", "dungeon", "--frames", "520"],
     "land": ["--scene", "land", "--frames", "30"],
     "tumble": ["--scene", "tumble", "--frames", "240"],
+    # The way out of a made dungeon, with what is seen through its doorway.
+    "doorway": [
+        "--scene", "made", "--frames", "3850", "--camera", "-0.7,0.15,6",
+    ],  # fmt: skip
 }
 RENDER_CHECK_REFERENCES = ROOT / "tests" / "render"
 

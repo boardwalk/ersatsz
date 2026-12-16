@@ -254,7 +254,7 @@ PlacedNear Places::near(Cell low, Cell high) const {
             }
         }
         for (const Portal& portal : site.dungeon.portals) {
-            if (overlap(portal.over, low, high)) {
+            if (overlap(portal_reach(portal), low, high)) {
                 nearby.portals.push_back(portal);
             }
         }

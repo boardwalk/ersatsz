@@ -33,6 +33,7 @@
 #include <future>
 #include <iterator>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <random>
 #include <string>
@@ -56,6 +57,17 @@ constexpr std::array kLockColours = {
 };
 constexpr float kKeySize = 0.2F;
 constexpr float kKeyHeight = 0.8F;
+
+// A portal's doorway: a panel this thick, showing what is seen through it.
+constexpr float kDoorwayThick = 0.04F;
+// What is seen through a doorway is drawn for the nearest one in sight that
+// is nearer than this, in metres.
+constexpr float kSeenThroughFrom = 100.0F;
+// How far from its middle a doorway reaches, at most, in metres.
+constexpr float kDoorwayReach = 1.9F;
+// How far from straight ahead, in radians, the camera sees, at most: to the
+// corners of a picture as wide as any screen is likely to be.
+constexpr float kWidestSeen = 0.8F;
 
 // How fast the right stick turns the camera, in radians a second.
 constexpr float kStickTurn = 2.5F;
@@ -342,8 +354,76 @@ public:
         // takes anything away from it.
         scene.view = view_into(dungeon_, meshes_, here_, eye, focus_, view, lock_instances(view),
                                character_instances(view));
+        scene.view.doorways = portal_instances(view);
+        const world::Position target = world::moved(
+            view, {scene.camera.target.x, scene.camera.target.y, scene.camera.target.z});
+        if (const std::optional<world::Portal> portal = looked_through(eye, target)) {
+            scene.through = seen_through(*portal, scene.camera, eye, target);
+        }
         scene.wires = wires_;
         return scene;
+    }
+
+    // The doorway that what is seen through it is drawn for: the nearest
+    // that is in sight of the camera at `eye`, looking at `target`, and near
+    // enough; or none.
+    [[nodiscard]] std::optional<world::Portal> looked_through(const world::Position& eye,
+                                                              const world::Position& target) const {
+        const render::Vec3 ahead = render::normalize(to_render(world::from_to(eye, target)));
+        std::optional<world::Portal> nearest;
+        float nearest_away = kSeenThroughFrom;
+        for (const world::Portal* portal : all_portals()) {
+            const world::Position middle =
+                world::moved(portal->at, {0.0F, world::kPortalHigh * 0.5F, 0.0F});
+            const render::Vec3 to_middle = to_render(world::from_to(eye, middle));
+            const float away = std::sqrt(render::dot(to_middle, to_middle));
+            if (away >= nearest_away) {
+                continue;
+            }
+            // In sight if some of it is within the widest the camera sees,
+            // from its middle, or the camera is right by it.
+            const float off = std::acos(std::clamp(
+                render::dot(ahead, to_middle * (1.0F / std::max(away, 1.0e-3F))), -1.0F, 1.0F));
+            if (away > kDoorwayReach && off > kWidestSeen + std::atan(kDoorwayReach / away)) {
+                continue;
+            }
+            nearest = *portal;
+            nearest_away = away;
+        }
+        return nearest;
+    }
+
+    // What is seen through the doorway of `portal`, by `camera`, at `eye`
+    // looking at `target`: the world beyond where the portal goes, from the
+    // camera carried through the portal.
+    [[nodiscard]] render::Through seen_through(const world::Portal& portal,
+                                               const render::Camera& camera,
+                                               const world::Position& eye,
+                                               const world::Position& target) const {
+        const world::Position far_eye = world::through(portal, eye);
+        const world::Position far_target = world::through(portal, target);
+        const world::Position view = world::position_of(world::first_cell(far_target.sector));
+
+        render::Through through{.camera = camera, .view = {}};
+        through.camera.position = to_render(world::from_to(view, far_eye));
+        through.camera.target = to_render(world::from_to(view, far_target));
+        // The doorway is a plane. What is between the camera and there is on
+        // this side of the doorway, not seen through it.
+        world::Vec3 across = world::quarter_turned({1.0F, 0.0F, 0.0F}, portal.facing);
+        if (render::dot(to_render(across), to_render(world::from_to(portal.at, eye))) > 0.0F) {
+            across = across * -1.0F;
+        }
+        const render::Vec3 toward = to_render(world::quarter_turned(across, portal.turn));
+        const render::Cut::Plane plane{
+            .toward = toward,
+            .from = render::dot(toward, to_render(world::from_to(view, portal.to))),
+        };
+
+        std::vector<render::Instance> things = lock_instances(view);
+        std::ranges::move(character_instances(view), std::back_inserter(things));
+        through.view = view_beyond(meshes_, plane, far_target, view, things);
+        through.view.doorways = portal_instances(view);
+        return through;
     }
 
     [[nodiscard]] std::string status() const override {
@@ -700,6 +780,52 @@ private:
             }
         }
         return instances;
+    }
+
+    // The doorways of the portals: each a panel standing upright, facing the
+    // way it faces.
+    [[nodiscard]] std::vector<render::Instance>
+    portal_instances(const world::Position& view) const {
+        const std::vector<const world::Portal*> portals = all_portals();
+        std::vector<render::Instance> instances;
+        instances.reserve(portals.size());
+        const render::Vec3 half(kDoorwayThick * 0.5F, world::kPortalHigh * 0.5F,
+                                world::kPortalWide * 0.5F);
+        for (const world::Portal* portal : portals) {
+            // Turned about the upright so that its thin side, along east to
+            // begin with, faces the way it faces.
+            const float turn =
+                static_cast<float>(portal->facing) * -0.5F * std::numbers::pi_v<float>;
+            const world::Position middle =
+                world::moved(portal->at, {0.0F, world::kPortalHigh * 0.5F, 0.0F});
+            instances.push_back({
+                .mesh = cube_,
+                .transform = render::transform(
+                    to_render(world::from_to(view, middle)),
+                    render::Quat(0.0F, std::sin(turn * 0.5F), 0.0F, std::cos(turn * 0.5F)), half),
+                .color = {},
+                .far_form = {},
+            });
+        }
+        return instances;
+    }
+
+    // Every portal: the dungeon's own, and those of the sites placed in the
+    // world.
+    [[nodiscard]] std::vector<const world::Portal*> all_portals() const {
+        std::vector<const world::Portal*> portals;
+        portals.reserve(dungeon_.portals.size());
+        for (const world::Portal& portal : dungeon_.portals) {
+            portals.push_back(&portal);
+        }
+        if (world_) {
+            for (const world::PlacedSite& site : world_->places->sites()) {
+                for (const world::Portal& portal : site.dungeon.portals) {
+                    portals.push_back(&portal);
+                }
+            }
+        }
+        return portals;
     }
 
     // The character: a capsule, a nose to show which way it faces, and a

@@ -54,15 +54,57 @@ struct Land {
     std::vector<Box> holes;
 };
 
-// A way from one place to another at once: whoever stands with their feet in
-// the air over it is put somewhere else. It goes one way. Where it leads
-// need not have been seen first.
+// A way from one place to another at once: a doorway standing upright in
+// the air, which whatever goes through it, from either side, comes out of
+// somewhere else. It goes one way: there is no doorway where it leads, unless
+// another portal is put there. Where it leads need not have been seen first.
+//
+// What goes through comes out as far from where it leads as it was from the
+// doorway, and turned as the portal turns: something a metre east of the
+// middle of the doorway's foot comes out a metre east of `to`, if the portal
+// does not turn, or a metre south if it turns a quarter.
 struct Portal {
-    // The air over what is stood on to go through it.
-    Box over;
-    // Where the feet are put.
+    // The middle of the doorway's foot.
+    Position at;
+    // Which way the doorway faces, in quarter turns from east towards south;
+    // a doorway facing east is gone through going east or west.
+    std::uint8_t facing = 0;
+    // Where the middle of the doorway's foot leads.
     Position to;
+    // How far what goes through is turned, in quarter turns from east towards
+    // south.
+    std::uint8_t turn = 0;
 };
+
+// How big a portal's doorway is, in metres.
+constexpr float kPortalWide = 2.0F;
+constexpr float kPortalHigh = 3.0F;
+
+// A direction turned by so many quarter turns about the upright, from east
+// towards south. Exact.
+[[nodiscard]] constexpr Vec3 quarter_turned(Vec3 v, std::uint8_t quarters) {
+    switch (quarters % 4U) {
+    case 1:
+        return {-v.z, v.y, v.x};
+    case 2:
+        return {-v.x, v.y, -v.z};
+    case 3:
+        return {v.z, v.y, -v.x};
+    default:
+        return v;
+    }
+}
+
+// Where something at `place` comes out of a portal, if it goes through.
+[[nodiscard]] Position through(const Portal& portal, const Position& place);
+
+// Whether something whose middle goes from `from` to `to` goes through a
+// portal's doorway on the way.
+[[nodiscard]] bool goes_through(const Portal& portal, const Position& from, const Position& to);
+
+// The cells a portal's doorway can be gone through in, whichever way it
+// faces: what has to be near for it to be.
+[[nodiscard]] Box portal_reach(const Portal& portal);
 
 // A door that is locked, and its key. The door is solid until whoever holds
 // the key comes up to it, and then it is gone for good. The key lies where

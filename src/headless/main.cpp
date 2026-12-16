@@ -140,7 +140,8 @@ Site placed_site(const world::Dungeon& dungeon) {
                     }
                 }
                 for (const world::Portal& portal : portals) {
-                    if (over(low, high, portal.over.low, portal.over.low + portal.over.size)) {
+                    const world::Box reach = world::portal_reach(portal);
+                    if (over(low, high, reach.low, reach.low + reach.size)) {
                         placed.portals.push_back(portal);
                     }
                 }
@@ -196,10 +197,11 @@ constexpr std::size_t kLandTicks = 1800;
 
 // A course to walk along east, with nothing to find a way round: a floor
 // with a wall on either side, a ramp up onto a block and down again, a key
-// on the floor, the door it opens, and a portal that puts the character back
-// near the start. The floor crosses from one sector into the next, and the
-// portal brings the character back. It is made here, so that it stays the
-// same whatever is changed about dungeons.
+// on the floor, the door it opens, a portal which leads a little further
+// on, and another which puts the character back near the start; both
+// doorways face east. The floor crosses from one
+// sector into the next, and the portal brings the character back. It is made here, so that it stays
+// the same whatever is changed about dungeons.
 constexpr world::Cell kCourseBase(4096 - 60, 40, 3000);
 constexpr std::int32_t kCourseLong = 192;
 constexpr std::int32_t kCourseWide = 12;
@@ -232,8 +234,16 @@ world::Dungeon course(world::Cell base) {
         .id = 1,
     });
     made.portals.push_back({
-        .over = {.low = base + world::Cell(150, 0, 0), .size = {6, 4, kCourseWide}},
+        .at = world::position_of(base + world::Cell(120, 0, middle)),
+        .facing = 0,
+        .to = world::position_of(base + world::Cell(128, 0, middle)),
+        .turn = 0,
+    });
+    made.portals.push_back({
+        .at = world::position_of(base + world::Cell(150, 0, middle)),
+        .facing = 0,
         .to = world::position_of(base + world::Cell(6, 0, middle)),
+        .turn = 0,
     });
     made.start = world::position_of(base + world::Cell(4, 0, middle));
     return made;
@@ -243,16 +253,10 @@ Site course_site(world::Cell base) {
     return {.dungeon = course(base), .ground = {}, .nearby = {}};
 }
 
-// Along the course, east at full speed: a jump at the foot of the ramp, a
-// push south into the wall and back on the first time along, and a jump now
-// and then after that.
+// Along the course, east at full speed, along the middle, through the
+// doorways: a jump at the foot of the ramp, and now and then after that.
 sim::Input course_walk(std::size_t tick) {
     sim::Input input{.move_x = 127, .move_z = 0, .buttons = 0};
-    if (tick >= 500 && tick < 560) {
-        input.move_z = 100;
-    } else if (tick >= 560 && tick < 620) {
-        input.move_z = -100;
-    }
     if (tick % 400 >= 100 && tick % 400 < 103) {
         input.buttons = sim::kJump;
     }

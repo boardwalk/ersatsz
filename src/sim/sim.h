@@ -168,10 +168,10 @@ public:
     // character is in, and no other. What ground there is depends on where
     // the character is and on nothing that happened before.
     //
-    // With `portals`, the character goes through any of them that it stands
-    // on: as a tick begins with its feet on the ground in the air over one,
-    // it is put where that one leads, standing still, and the tick goes on
-    // from there.
+    // With `portals`, the character goes through any of them whose doorway
+    // its middle goes through in a tick: as the tick ends it is put where
+    // that one leads, and goes on as it was going, turned as the portal
+    // turns.
     //
     // With `locks`, there is a door for each that is solid until it is
     // opened. As a tick begins, the character picks up any key it has come
