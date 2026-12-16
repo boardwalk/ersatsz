@@ -393,6 +393,19 @@ std::optional<world::Cell> world_start(const Options& options) {
     return world::Cell(cells(options.start[0]), 0, cells(options.start[1]));
 }
 
+// The game's own folder for the user, made if it was not there:
+// ~/.local/share/ersatsz on Linux, and its like elsewhere. SDL puts it in a
+// folder for whoever made the game unless it is given none, as here.
+std::optional<std::filesystem::path> own_folder() {
+    char* own = SDL_GetPrefPath("", "ersatsz");
+    if (own == nullptr) {
+        return std::nullopt;
+    }
+    std::filesystem::path path(own);
+    SDL_free(own);
+    return path;
+}
+
 // Where the world is kept, if it is: where asked, or in the game's own
 // folder for the user, or with --headless nowhere.
 std::optional<std::filesystem::path> where_kept(const Options& options) {
@@ -405,13 +418,7 @@ std::optional<std::filesystem::path> where_kept(const Options& options) {
     if (options.headless) {
         return std::nullopt;
     }
-    char* own = SDL_GetPrefPath("ersatsz", "ersatsz");
-    if (own == nullptr) {
-        return std::nullopt;
-    }
-    std::filesystem::path path(own);
-    SDL_free(own);
-    return path;
+    return own_folder();
 }
 
 // Where the settings are read from, if they are: where asked, or in the
@@ -426,13 +433,11 @@ std::optional<std::filesystem::path> where_set(const Options& options) {
     if (options.headless) {
         return std::nullopt;
     }
-    char* own = SDL_GetPrefPath("ersatsz", "ersatsz");
-    if (own == nullptr) {
+    const std::optional<std::filesystem::path> own = own_folder();
+    if (!own) {
         return std::nullopt;
     }
-    const std::filesystem::path path(own);
-    SDL_free(own);
-    return path / "settings.luau";
+    return *own / "settings.luau";
 }
 
 std::unique_ptr<client::Stage> make_stage(const Options& options, render::Renderer& renderer) {
