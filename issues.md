@@ -27,6 +27,14 @@ commit.
   level land it is hardly choosing. Accepted for now (2026-12-16): where a
   tower cannot go unnoticed it fades in, and changes to the land's shape
   over time are expected to give more places out of sight.
+- **Only the next site counts, and nothing shows which one that is.** Two
+  sites ahead are placed and both towers can be in sight, but only the
+  one the player is going to counts as done, and only by coming out of
+  its portal. Doing the other first counts for nothing and is not
+  remembered. Found 2026-12-16 when the count would not go up in play.
+  The direction (2026-12-16): placed content offers things to do rather
+  than an order to do them in, so the journey should count whichever site
+  is finished; strict order is only for quests that need it. Later.
 
 ## Portals
 

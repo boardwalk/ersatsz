@@ -27,3 +27,6 @@
 - [Issues list](issues-list.md) — 2026-12-16: issues.md at the repo root is the running list of open issues; keep it current
 - [Portals](portals.md) — 2026-12-16: see-through doorways for fast travel; one-way, two-sided, 2x3 m; fixed-facing chosen; steps 1 and 2 of 3 built
 - [No unused support](no-unused-support.md) — 2026-12-16: when a variant loses out, remove it everywhere, not just its switch
+- [Content is offered](content-is-offered.md) — 2026-12-16: placed content gives things to do, not an order; journey not strict about sequence; reworking it is for later
+- [bzr camera source](bzr-camera-source.md) — the camera and settings to port live in /home/boardwalk/Code/bzr: files, branches, which defaults count
+- [Camera rework](camera-rework.md) — 2026-12-16: camera rebuilt from bzr's world rig with live Luau settings; decisions and order in camera.md; step 1 (settings) built
