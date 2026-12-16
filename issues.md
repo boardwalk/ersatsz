@@ -1,0 +1,52 @@
+# Issues
+
+A running list of what is known to be wrong, slow or unfinished. Add to it
+as things are found; take an entry out when it is fixed, saying so in the
+commit.
+
+## The world as players come to it
+
+- **Placing a site gets slower as the world fills.** Every search checks
+  the new site against every site in the world, not only those near it, and
+  what the simulation is given near the character (`Places::near`) goes
+  through every site too. Measured 2026-12-16, one player on level land:
+  16 ms a site with 200 sites in the world, 33 ms with 400. That would be
+  about 0.8 s a site at 10,000 sites and 8 s at 100,000, counting every
+  player's. Fix: index sites by area.
+- **A journey that finds nothing stays stuck.** If no site can be found,
+  that player gets no more for the rest of the session, and nothing tells
+  them. Not seen on level land.
+- **More than one player works only by sharing a folder.** Other players'
+  trails are read once, when the game starts; the file of places is
+  written whole each time; two games at once would overwrite each other's
+  sites. The server is meant to replace this.
+- **On level land, sites get more and more noticed.** With nothing to hide
+  behind, a tower is in sight from everywhere near. In a ten-minute bot run
+  sites 3 to 5 were placed where they would be noticed for 79, 156 and
+  265 s. The ranking falls back to the least noticed, as meant, but on
+  level land it is hardly choosing. Accepted for now (2026-12-16): where a
+  tower cannot go unnoticed it fades in, and changes to the land's shape
+  over time are expected to give more places out of sight.
+
+## Checks
+
+- **`--viewcheck 40` takes 18 s** at `--size 480x270`, and over a minute at
+  the default size: over the 10 s limit. It is run by hand, not by
+  `build.py check`.
+- **`--landcheck` takes 6.8 s** of wall time and 15.8 s of processor time.
+- **About 1.6 s of the world check is the map checks** (valleys, ground,
+  beds, what is stood on), which test terrain code that is parked while
+  the land is level.
+- **`CHECK_CHECKSUM` (`ed311261c726b2e0`) has only been checked on x86-64
+  Linux.**
+
+## Not checked since the land was made level
+
+- The buried part of a placed piece showing from under the ground.
+- The ground beside a cutting hiding the character on its ramp, with the
+  camera off to one side.
+
+## Noted for later
+
+- Frame capture: record what went into a frame so that it replays exactly.
+  Camera only, full state, or both is undecided.

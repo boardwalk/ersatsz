@@ -38,9 +38,10 @@
 //                   --keep - keeps nothing
 //   --frames N      exit after N frames
 //   --screenshot F  save the last frame as a PNG
-//   --headless      no window: draw off screen, one tick for every frame, so
-//                   the same frame number always shows the same thing. With no
-//                   one at the keyboard, the bot plays.
+//   --headless      no window: one tick for every frame, so the same frame
+//                   number always shows the same thing, and only the last
+//                   frame is drawn, off screen, so that the ticks go as fast
+//                   as they can. With no one at the keyboard, the bot plays.
 //   --size WxH      the size of the picture when there is no window
 //   --wires         draw the edges of every triangle over the picture
 //   --validate      have Vulkan's validation layers check every call, and
@@ -483,6 +484,39 @@ void catch_up(client::Stage& stage, TickTimer& timer, Clock& clock) {
     }
 }
 
+// Ticks and draws frames until told to stop or the frames asked for are
+// done, counting them in `frame`. False, and says why, if a frame could not
+// be drawn.
+bool play(const Options& options, render::Renderer& renderer, client::Stage& stage,
+          SDL_Window* window, TickTimer& timer, Uint64& frame) {
+    bool wires = options.wires;
+    Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
+    bool running = true;
+    while (running) {
+        Asked asked;
+        if (options.headless) {
+            tick(stage, timer);
+        } else {
+            asked = handle_events(stage, wires);
+            catch_up(stage, timer, clock);
+            show_status(window, stage, timer, frame);
+        }
+
+        // With no window, only the last frame is wanted.
+        const bool last = options.frame_limit != 0 && frame + 1 == options.frame_limit;
+        if ((!options.headless || last) && !renderer.draw(stage.scene())) {
+            std::fprintf(stderr, "ersatsz: %s\n", renderer.error().c_str());
+            return false;
+        }
+        if (asked.screenshot) {
+            save_screenshot(renderer);
+        }
+        frame += 1;
+        running = !asked.quit && (options.frame_limit == 0 || frame < options.frame_limit);
+    }
+    return true;
+}
+
 int run(const Options& options) {
     SDL_Window* window = nullptr;
     render::Options render_options;
@@ -515,32 +549,12 @@ int run(const Options& options) {
         return 2;
     }
 
-    bool wires = options.wires;
-    stage->show_wires(wires);
+    stage->show_wires(options.wires);
 
     TickTimer timer;
-    Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
     Uint64 frame = 0;
-    bool running = true;
-    while (running) {
-        Asked asked;
-        if (options.headless) {
-            tick(*stage, timer);
-        } else {
-            asked = handle_events(*stage, wires);
-            catch_up(*stage, timer, clock);
-            show_status(window, *stage, timer, frame);
-        }
-
-        if (!renderer->draw(stage->scene())) {
-            std::fprintf(stderr, "ersatsz: %s\n", renderer->error().c_str());
-            return 1;
-        }
-        if (asked.screenshot) {
-            save_screenshot(*renderer);
-        }
-        frame += 1;
-        running = !asked.quit && (options.frame_limit == 0 || frame < options.frame_limit);
+    if (!play(options, *renderer, *stage, window, timer, frame)) {
+        return 1;
     }
 
     if (options.screenshot_path != nullptr &&
