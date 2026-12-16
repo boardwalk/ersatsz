@@ -72,6 +72,10 @@ struct Lock {
     Box door;
     // Where the key lies: on the floor there.
     Position key;
+    // Which lock it is: no other lock in the world has the same. A dungeon
+    // made on its own numbers its locks from nought; whatever places it in
+    // a world with others numbers them again.
+    std::uint64_t id = 0;
 };
 
 struct Dungeon {

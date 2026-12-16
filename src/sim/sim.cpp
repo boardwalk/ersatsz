@@ -87,19 +87,17 @@ Speed approach(Speed from, Speed to, float most) {
 class Partition::State {
 public:
     State(const std::vector<world::Piece>& pieces, const world::Position& spawn, Ground ground,
-          std::vector<world::Portal> portals, std::vector<world::Lock> locks)
-        : ground_(std::move(ground)), portals_(std::move(portals)), locks_(std::move(locks)),
+          std::vector<world::Portal> portals, std::vector<world::Lock> locks, Nearby nearby)
+        : ground_(std::move(ground)), nearby_(std::move(nearby)), portals_(std::move(portals)),
+          locks_(std::move(locks)),
           origin_(world::position_of(world::first_cell(world::normalized(spawn).sector))) {
         const JPH::uint max_bodies = 4096;
         const JPH::uint max_body_pairs = 4096;
         const JPH::uint max_contacts = 4096;
         physics_.Init(max_bodies, 0, max_body_pairs, max_contacts, broad_phase_layers_,
                       layer_vs_broad_phase_, layer_vs_layer_);
-        if (locks_.size() > 32) {
-            throw std::invalid_argument("a partition takes thirty-two locks at most");
-        }
         add_ground(pieces);
-        if (ground_) {
+        if (gathers()) {
             gather_ground(chunk_under(spawn));
         }
         shut_doors();
@@ -132,7 +130,7 @@ public:
         if (feet.sector != origin_.sector) {
             measure_from(feet.sector);
         }
-        if (ground_ && chunk_under(feet) != ground_round_) {
+        if (gathers() && chunk_under(feet) != ground_round_) {
             gather_ground(chunk_under(feet));
         }
         move_character(input);
@@ -152,11 +150,11 @@ public:
         return controller_.portals;
     }
 
-    [[nodiscard]] std::uint32_t keys() const {
+    [[nodiscard]] const std::vector<std::uint64_t>& keys() const {
         return controller_.keys;
     }
 
-    [[nodiscard]] std::uint32_t doors() const {
+    [[nodiscard]] const std::vector<std::uint64_t>& doors() const {
         return controller_.doors;
     }
 
@@ -193,7 +191,7 @@ public:
         if (snapshot.origin != origin_.sector) {
             measure_from(snapshot.origin);
         }
-        if (ground_ && snapshot.ground && snapshot.ground != ground_round_) {
+        if (gathers() && snapshot.ground && snapshot.ground != ground_round_) {
             gather_ground(*snapshot.ground);
         }
         if (snapshot.controller.doors != controller_.doors) {
@@ -223,8 +221,12 @@ public:
         hash = hash_bytes(hash, controller.grounded, 2);
         hash = hash_bytes(hash, controller.falls, 4);
         hash = hash_bytes(hash, controller.portals, 4);
-        hash = hash_bytes(hash, controller.keys, 4);
-        hash = hash_bytes(hash, controller.doors, 4);
+        for (const std::vector<std::uint64_t>* ids : {&controller.keys, &controller.doors}) {
+            hash = hash_bytes(hash, ids->size(), 4);
+            for (const std::uint64_t id : *ids) {
+                hash = hash_bytes(hash, id, 8);
+            }
+        }
         hash = hash_vec3(hash, controller.facing);
         hash = hash_vec3(hash, controller.safe);
         for (const char c : snapshot.physics) {
@@ -300,6 +302,10 @@ private:
             id += 1;
         }
         lowest_still_ = lowest;
+        // The doors come after the ground that may be made round the
+        // character, until anything placed is gathered.
+        constexpr std::uint32_t kMadeBodies = ((2 * kGroundChunks) + 1) * ((2 * kGroundChunks) + 1);
+        first_door_ = id + kMadeBodies;
         settle_ground();
     }
 
@@ -329,12 +335,17 @@ private:
             character_->SetPosition(character_->GetPosition() + to_jolt(shift));
         }
         controller_.safe = controller_.safe + shift;
-        if (ground_ && ground_round_) {
+        if (gathers() && ground_round_) {
             gather_ground(*ground_round_);
         } else {
             settle_ground();
         }
         shut_doors();
+    }
+
+    // Whether anything is gathered round the character as it goes.
+    [[nodiscard]] bool gathers() const {
+        return ground_ || nearby_;
     }
 
     // The chunk whose square of the grid a position is over, with nothing
@@ -395,47 +406,141 @@ private:
         shapes.AddShape(to_jolt(at), JPH::Quat::sIdentity(), mesh.Get());
     }
 
-    // Makes the ground that is made as wanted be that of the chunks round
-    // one chunk, and no other. Every body of it is taken away and put back,
-    // in the same order and with the same IDs whatever was there before, so
-    // that the physics engine is left the same however it got here.
-    void gather_ground(world::Cell round) {
-        JPH::BodyInterface& bodies = physics_.GetBodyInterface();
-        for (const JPH::BodyID body : made_bodies_) {
-            bodies.RemoveBody(body);
-            bodies.DestroyBody(body);
+    // The pieces of a group that has been placed, as one shape, and the
+    // cell it is measured from: the corner of the chunk its first piece is
+    // in, as low as its lowest piece.
+    [[nodiscard]] static MadeGround make_group(const std::vector<world::Piece>& pieces) {
+        if (pieces.empty()) {
+            return {.shape = nullptr, .from = {}};
         }
-        made_bodies_.clear();
-        std::map<world::Cell, MadeGround> kept;
+        world::Cell from = world::chunk_of(world::cell_of(pieces.front().at));
+        for (const world::Piece& piece : pieces) {
+            from.y = std::min(from.y, world::cell_of(world::bounds(piece).low).y);
+        }
+        JPH::StaticCompoundShapeSettings shapes;
+        shapes.SetEmbedded();
+        for (const world::Piece& piece : pieces) {
+            add_shape(shapes, piece, world::from_to(world::position_of(from), piece.at));
+        }
+        return {.shape = shapes.Create().Get(), .from = from};
+    }
+
+    // Adds a still body of a shape made as wanted, with the next ID.
+    void add_made(const MadeGround& ground, std::uint32_t& id) {
+        if (ground.shape != nullptr) {
+            JPH::BodyInterface& bodies = physics_.GetBodyInterface();
+            const JPH::BodyCreationSettings settings(
+                ground.shape, to_jolt(corner(ground.from)), JPH::Quat::sIdentity(),
+                JPH::EMotionType::Static, physics::kLayerStill);
+            const JPH::Body* body = bodies.CreateBodyWithID(physics::body_id(id), settings);
+            JPH_ASSERT(body != nullptr);
+            bodies.AddBody(body->GetID(), JPH::EActivation::DontActivate);
+            made_bodies_.push_back(body->GetID());
+        }
+        id += 1;
+    }
+
+    // Makes the ground that is made as wanted be that of the chunks round
+    // one chunk, and no other; and what has been placed, likewise, over the
+    // same square. Every body of it is taken away and put back, in the same
+    // order and with the same IDs whatever was there before, so that the
+    // physics engine is left the same however it got here. The doors come
+    // after it, and are put back too.
+    void gather_ground(world::Cell round) {
+        // The doors' bodies come after those gathered, so they go first.
+        remove_bodies(door_bodies_);
+        remove_bodies(made_bodies_);
         std::int32_t lowest = std::numeric_limits<std::int32_t>::max();
         auto id = static_cast<std::uint32_t>(still_.size());
+        std::map<world::Cell, MadeGround> kept;
         for (std::int32_t south = -kGroundChunks; south <= kGroundChunks; ++south) {
             for (std::int32_t east = -kGroundChunks; east <= kGroundChunks; ++east) {
                 const world::Cell chunk =
                     round + world::Cell(east * world::kChunkCells, 0, south * world::kChunkCells);
                 const auto made = made_.find(chunk);
-                const MadeGround& ground =
-                    kept.emplace(chunk, made == made_.end() ? make_ground(chunk) : made->second)
-                        .first->second;
+                MadeGround ground{.shape = nullptr, .from = chunk};
+                if (ground_) {
+                    ground = made == made_.end() ? make_ground(chunk) : made->second;
+                    kept.emplace(chunk, ground);
+                }
                 if (ground.shape != nullptr) {
-                    const JPH::BodyCreationSettings settings(
-                        ground.shape, to_jolt(corner(ground.from)), JPH::Quat::sIdentity(),
-                        JPH::EMotionType::Static, physics::kLayerStill);
-                    const JPH::Body* body = bodies.CreateBodyWithID(physics::body_id(id), settings);
-                    JPH_ASSERT(body != nullptr);
-                    bodies.AddBody(body->GetID(), JPH::EActivation::DontActivate);
-                    made_bodies_.push_back(body->GetID());
                     lowest = std::min(lowest, ground.from.y);
                 }
-                id += 1;
+                add_made(ground, id);
             }
         }
         made_ = std::move(kept);
+        placed_portals_.clear();
+        placed_locks_.clear();
+        if (nearby_) {
+            const world::Cell reach(kGroundChunks * world::kChunkCells, 0,
+                                    kGroundChunks * world::kChunkCells);
+            const world::Cell chunk(world::kChunkCells, 0, world::kChunkCells);
+            Placed placed = nearby_(round - reach, round + reach + chunk);
+            std::map<std::uint64_t, MadeGround> kept_groups;
+            for (const Placed::Group& group : placed.groups) {
+                const auto made = groups_.find(group.id);
+                const MadeGround& ground =
+                    kept_groups
+                        .emplace(group.id,
+                                 made == groups_.end() ? make_group(group.pieces) : made->second)
+                        .first->second;
+                if (ground.shape != nullptr) {
+                    lowest = std::min(lowest, ground.from.y);
+                }
+                add_made(ground, id);
+            }
+            groups_ = std::move(kept_groups);
+            placed_portals_ = std::move(placed.portals);
+            placed_locks_ = std::move(placed.locks);
+        }
+        first_door_ = id;
         ground_round_ = round;
         lowest_made_ = lowest;
         settle_ground();
+        shut_doors();
     }
 
+    // Every lock there is here: those given at the start, then those placed.
+    template <typename Each> void each_lock(const Each& each) const {
+        for (const world::Lock& lock : locks_) {
+            each(lock);
+        }
+        for (const world::Lock& lock : placed_locks_) {
+            each(lock);
+        }
+    }
+
+    // Puts an id among others, lowest first, if it is not there.
+    static void add_id(std::vector<std::uint64_t>& ids, std::uint64_t id) {
+        const auto at = std::ranges::lower_bound(ids, id);
+        if (at == ids.end() || *at != id) {
+            ids.insert(at, id);
+        }
+    }
+
+    [[nodiscard]] static bool has_id(const std::vector<std::uint64_t>& ids, std::uint64_t id) {
+        return std::ranges::binary_search(ids, id);
+    }
+
+public:
+    void carry(std::vector<std::uint64_t> keys, std::vector<std::uint64_t> doors) {
+        std::ranges::sort(keys);
+        std::ranges::sort(doors);
+        controller_.keys = std::move(keys);
+        controller_.doors = std::move(doors);
+        shut_doors();
+    }
+
+    [[nodiscard]] bool holds(std::uint64_t lock) const {
+        return has_id(controller_.keys, lock);
+    }
+
+    [[nodiscard]] bool opened(std::uint64_t lock) const {
+        return has_id(controller_.doors, lock);
+    }
+
+private:
     // Standing on something. The physics engine does not count ground that the
     // character is moving away from, so this is false from the tick of a jump.
     [[nodiscard]] bool on_ground() const {
@@ -523,36 +628,41 @@ private:
         return std::max(rise - (gravity * kTickSeconds), -kFallSpeedLimit);
     }
 
+    // Takes bodies out of the world for good.
+    void remove_bodies(std::vector<JPH::BodyID>& ids) {
+        JPH::BodyInterface& bodies = physics_.GetBodyInterface();
+        for (const JPH::BodyID body : ids) {
+            bodies.RemoveBody(body);
+            bodies.DestroyBody(body);
+        }
+        ids.clear();
+    }
+
     // Makes the doors that are shut be there, and no others. Every door's
     // body is taken away and those that are shut are put back, in the same
     // order and with the same IDs whatever was there before, as the made
     // ground is, so that the physics engine is left the same however it got
-    // here. The IDs come after those the ground can have.
+    // here. The IDs come after those the ground and what is placed have.
     void shut_doors() {
         JPH::BodyInterface& bodies = physics_.GetBodyInterface();
-        for (const JPH::BodyID body : door_bodies_) {
-            bodies.RemoveBody(body);
-            bodies.DestroyBody(body);
-        }
-        door_bodies_.clear();
-        constexpr std::uint32_t kMadeBodies = ((2 * kGroundChunks) + 1) * ((2 * kGroundChunks) + 1);
-        const std::uint32_t first = static_cast<std::uint32_t>(still_.size()) + kMadeBodies;
-        for (std::size_t lock = 0; lock < locks_.size(); ++lock) {
-            if ((controller_.doors & (1U << lock)) != 0) {
-                continue;
+        remove_bodies(door_bodies_);
+        std::uint32_t id = first_door_;
+        each_lock([&](const world::Lock& lock) {
+            const std::uint32_t body_id = id++;
+            if (opened(lock.id)) {
+                return;
             }
-            const world::Box& door = locks_.at(lock).door;
+            const world::Box& door = lock.door;
             const JPH::Vec3 half = to_jolt(world::to_metres(door.size) * 0.5F);
             const JPH::BodyCreationSettings settings(
                 new JPH::BoxShape(half), to_jolt(corner(door.low)) + half, JPH::Quat::sIdentity(),
                 JPH::EMotionType::Static, physics::kLayerStill);
-            const JPH::Body* body = bodies.CreateBodyWithID(
-                physics::body_id(first + static_cast<std::uint32_t>(lock)), settings);
+            const JPH::Body* body = bodies.CreateBodyWithID(physics::body_id(body_id), settings);
             JPH_ASSERT(body != nullptr);
             bodies.AddBody(body->GetID(), JPH::EActivation::DontActivate);
             door_bodies_.push_back(body->GetID());
-        }
-        if (!locks_.empty()) {
+        });
+        if (!locks_.empty() || !placed_locks_.empty()) {
             physics_.OptimizeBroadPhase();
         }
     }
@@ -560,32 +670,30 @@ private:
     // Picks up any key the character has come to, and opens any door it has
     // come up to whose key it holds.
     void use_keys() {
-        if (locks_.empty()) {
+        if (locks_.empty() && placed_locks_.empty()) {
             return;
         }
         const world::Position feet = world::moved(origin_, from_jolt(character_->GetPosition()));
         Controller& c = controller_;
-        bool opened = false;
-        for (std::size_t lock = 0; lock < locks_.size(); ++lock) {
-            const std::uint32_t bit = 1U << lock;
-            const world::Vec3 to_key = world::from_to(locks_.at(lock).key, feet);
-            if ((c.keys & bit) == 0 && std::abs(to_key.x) < kKeyReach &&
+        bool any = false;
+        each_lock([&](const world::Lock& lock) {
+            const world::Vec3 to_key = world::from_to(lock.key, feet);
+            if (!holds(lock.id) && std::abs(to_key.x) < kKeyReach &&
                 std::abs(to_key.z) < kKeyReach && to_key.y > -1.0F && to_key.y < 1.5F) {
-                c.keys |= bit;
+                add_id(c.keys, lock.id);
             }
-            if ((c.keys & bit) == 0 || (c.doors & bit) != 0) {
-                continue;
+            if (!holds(lock.id) || opened(lock.id)) {
+                return;
             }
-            const world::Box& door = locks_.at(lock).door;
-            const world::Vec3 in = world::from_to(world::position_of(door.low), feet);
-            const world::Vec3 size = world::to_metres(door.size);
+            const world::Vec3 in = world::from_to(world::position_of(lock.door.low), feet);
+            const world::Vec3 size = world::to_metres(lock.door.size);
             if (in.x > -kDoorReach && in.x < size.x + kDoorReach && in.z > -kDoorReach &&
                 in.z < size.z + kDoorReach && in.y > -1.0F && in.y < size.y) {
-                c.doors |= bit;
-                opened = true;
+                add_id(c.doors, lock.id);
+                any = true;
             }
-        }
-        if (opened) {
+        });
+        if (any) {
             shut_doors();
         }
     }
@@ -594,11 +702,18 @@ private:
     // feet on the ground and in the air over it, or a little under, since
     // feet on a thing are as likely to be a hair below its top as above.
     void go_through_portals() {
-        if (portals_.empty() || !on_ground()) {
+        if ((portals_.empty() && placed_portals_.empty()) || !on_ground()) {
             return;
         }
         const world::Position feet = world::moved(origin_, from_jolt(character_->GetPosition()));
-        for (const world::Portal& portal : portals_) {
+        std::vector<const world::Portal*> all;
+        for (const std::vector<world::Portal>* each : {&portals_, &placed_portals_}) {
+            for (const world::Portal& portal : *each) {
+                all.push_back(&portal);
+            }
+        }
+        for (const world::Portal* through : all) {
+            const world::Portal& portal = *through;
             const world::Vec3 in = world::from_to(world::position_of(portal.over.low), feet);
             const world::Vec3 size = world::to_metres(portal.over.size);
             if (in.x < 0.0F || in.x >= size.x || in.z < 0.0F || in.z >= size.z || in.y < -0.1F ||
@@ -697,8 +812,10 @@ private:
     // engine is after what it is given to use and before the character,
     // which lives in it.
     JPH::JobSystemSingleThreaded jobs_{JPH::cMaxPhysicsJobs};
-    // What makes the ground that is made as wanted, if any is.
+    // What makes the ground that is made as wanted, if any is, and what
+    // says what has been placed.
     Ground ground_;
+    Nearby nearby_;
     physics::BroadPhaseLayers broad_phase_layers_;
     physics::LayerVsBroadPhase layer_vs_broad_phase_;
     physics::LayerVsLayer layer_vs_layer_;
@@ -723,10 +840,17 @@ private:
     std::int32_t lowest_made_ = std::numeric_limits<std::int32_t>::max();
     std::int32_t lowest_still_ = std::numeric_limits<std::int32_t>::max();
     std::optional<world::Cell> ground_round_;
-    // The portals there are. They do not change.
+    // The groups of what has been placed that are gathered, by their ids.
+    std::map<std::uint64_t, MadeGround> groups_;
+    // The portals given at the start, and those of what has been placed that
+    // are gathered.
     std::vector<world::Portal> portals_;
-    // The locks there are, and the bodies of the doors that are shut.
+    std::vector<world::Portal> placed_portals_;
+    // The locks likewise, the ID of the first door's body, and the bodies of
+    // the doors that are shut.
     std::vector<world::Lock> locks_;
+    std::vector<world::Lock> placed_locks_;
+    std::uint32_t first_door_ = 0;
     std::vector<JPH::BodyID> door_bodies_;
 
     // Where everything is measured from: the lowest corner of a sector.
@@ -738,10 +862,14 @@ private:
 
 Partition::Partition(const std::vector<world::Piece>& pieces, const world::Position& spawn,
                      Ground ground, std::vector<world::Portal> portals,
-                     std::vector<world::Lock> locks)
+                     std::vector<world::Lock> locks, Nearby nearby)
     : state_(std::make_unique<State>(pieces, spawn, std::move(ground), std::move(portals),
-                                     std::move(locks))) {}
+                                     std::move(locks), std::move(nearby))) {}
 Partition::~Partition() = default;
+
+void Partition::carry(std::vector<std::uint64_t> keys, std::vector<std::uint64_t> doors) {
+    state_->carry(std::move(keys), std::move(doors));
+}
 
 void Partition::step(const Input& input) {
     state_->step(input);
@@ -763,12 +891,20 @@ std::uint32_t Partition::portals() const {
     return state_->portals();
 }
 
-std::uint32_t Partition::keys() const {
+const std::vector<std::uint64_t>& Partition::keys() const {
     return state_->keys();
 }
 
-std::uint32_t Partition::doors() const {
+const std::vector<std::uint64_t>& Partition::doors() const {
     return state_->doors();
+}
+
+bool Partition::holds(std::uint64_t lock) const {
+    return state_->holds(lock);
+}
+
+bool Partition::opened(std::uint64_t lock) const {
+    return state_->opened(lock);
 }
 
 std::optional<float> Partition::ground_below(const world::Position& from, float reach) const {

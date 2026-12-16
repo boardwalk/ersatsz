@@ -24,7 +24,8 @@
 // depend on where in the world it is.
 namespace sim {
 
-constexpr float kTickSeconds = 1.0F / 60.0F;
+constexpr std::uint32_t kTicksPerSecond = 60;
+constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
 
 // What a player asks for on one tick. Whole numbers, so that an input is the
 // same on every machine and small to record or send.
@@ -86,10 +87,12 @@ struct Controller {
     std::uint16_t grounded = 0;           // ticks on the ground in a row
     std::uint32_t falls = 0;              // times put back after falling out of the world
     std::uint32_t portals = 0;            // times it has gone through a portal
-    std::uint32_t keys = 0;               // the keys it holds: a bit for each lock
-    std::uint32_t doors = 0;              // the doors that have been opened, likewise
     world::Vec3 facing{1.0F, 0.0F, 0.0F}; // a horizontal direction of length 1
     world::Vec3 safe;                     // where the feet go after a fall
+    // The locks whose keys it holds, and whose doors have been opened, by
+    // their ids, lowest first.
+    std::vector<std::uint64_t> keys;
+    std::vector<std::uint64_t> doors;
 };
 
 // The ground that stands on one chunk's square of the grid: pieces, all the
@@ -104,6 +107,27 @@ struct ChunkGround {
 // chunk's square, with nothing for its height. The same chunk always gives
 // the same ground.
 using Ground = std::function<ChunkGround(world::Cell chunk)>;
+
+// What has been placed in the world beside the ground, as far as a partition
+// needs it: pieces, in groups, and portals and locks. A group has an id that
+// no other group of anything placed has, and is the same pieces whenever it
+// is given; so is a lock.
+struct Placed {
+    struct Group {
+        std::uint64_t id = 0;
+        std::vector<world::Piece> pieces;
+    };
+    std::vector<Group> groups;
+    std::vector<world::Portal> portals;
+    std::vector<world::Lock> locks;
+};
+
+// Whatever has been placed that is over a square of the grid, seen from
+// above: every group with a piece over it, every portal whose air is, and
+// every lock whose door or key is. `low` and `high` are the cells at its
+// corners, `high` not in it, with nothing for their heights. What a square
+// gives can change as things are placed, but only between ticks.
+using Nearby = std::function<Placed(world::Cell low, world::Cell high)>;
 
 // Everything that changes in a partition. The ground is not here: it follows
 // from the world's pieces, and from which chunk the ground that is made as
@@ -149,16 +173,29 @@ public:
     // it is put where that one leads, standing still, and the tick goes on
     // from there.
     //
-    // With `locks`, of which there may be thirty-two, there is a door for
-    // each that is solid until it is opened. As a tick begins, the
-    // character picks up any key it has come to, and any door it has come
-    // up to whose key it holds is opened, and is gone from then on.
+    // With `locks`, there is a door for each that is solid until it is
+    // opened. As a tick begins, the character picks up any key it has come
+    // to, and any door it has come up to whose key it holds is opened, and
+    // is gone from then on. No two locks may have the same id.
+    //
+    // With `nearby`, what has been placed is there as well as the pieces,
+    // portals and locks given here, in the same square as the ground made as
+    // wanted, and gathered whenever that is: so it is only what is near the
+    // character, however much has been placed. Something placed where it is
+    // gathered already is there only once the character has moved on a
+    // chunk. Whoever places things keeps a record of when, for a partition
+    // that is played again to be given the same.
     Partition(const std::vector<world::Piece>& pieces, const world::Position& spawn,
               Ground ground = {}, std::vector<world::Portal> portals = {},
-              std::vector<world::Lock> locks = {});
+              std::vector<world::Lock> locks = {}, Nearby nearby = {});
     ~Partition();
     Partition(const Partition&) = delete;
     Partition& operator=(const Partition&) = delete;
+
+    // Has the character hold these keys and these doors be open, by the
+    // ids of their locks, as if it had always been so: for a character that
+    // comes back into the world. Only before the first tick.
+    void carry(std::vector<std::uint64_t> keys, std::vector<std::uint64_t> doors);
 
     // Advances by one tick.
     void step(const Input& input);
@@ -169,10 +206,14 @@ public:
     [[nodiscard]] std::uint32_t falls() const;
     // Times the character has gone through a portal.
     [[nodiscard]] std::uint32_t portals() const;
-    // The keys the character holds, and the doors that have been opened: a
-    // bit for each lock, the first lock's the lowest.
-    [[nodiscard]] std::uint32_t keys() const;
-    [[nodiscard]] std::uint32_t doors() const;
+    // The keys the character holds, and the doors that have been opened, by
+    // the ids of their locks, lowest first.
+    [[nodiscard]] const std::vector<std::uint64_t>& keys() const;
+    [[nodiscard]] const std::vector<std::uint64_t>& doors() const;
+    // Whether the character holds the key of a lock, and whether its door
+    // has been opened.
+    [[nodiscard]] bool holds(std::uint64_t lock) const;
+    [[nodiscard]] bool opened(std::uint64_t lock) const;
 
     // How far straight down the ground is from a point, if it is within
     // `reach`. Zero if the point is inside something.

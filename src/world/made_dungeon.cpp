@@ -1163,6 +1163,7 @@ private:
             locks.at(lock) = {
                 .door = carver_.placed({.low = low, .size = high - low}),
                 .key = carver_.position(key_at(lock)),
+                .id = lock,
             };
         }
     }

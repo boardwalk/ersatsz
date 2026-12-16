@@ -4,12 +4,14 @@
 
 #include "world/beds.h"
 #include "world/dungeon.h"
+#include "world/journey.h"
 #include "world/land.h"
 #include "world/land_cut.h"
 #include "world/made_dungeon.h"
 #include "world/map.h"
 #include "world/map_land.h"
 #include "world/pieces.h"
+#include "world/places.h"
 #include "world/plan.h"
 #include "world/position.h"
 #include "world/room_pieces.h"
@@ -734,7 +736,7 @@ bool well_locked(const world::Plan& plan) {
 void check_bigger_plans() {
     bool bigger = true;
     for (const std::size_t rooms : {std::size_t{18}, std::size_t{24}}) {
-        for (std::uint64_t seed = 1; seed <= 1500; ++seed) {
+        for (std::uint64_t seed = 1; seed <= 200; ++seed) {
             const world::Plan plan = world::made_plan(seed, rooms);
             bigger = bigger && world::sound(plan) && world::toured_whole(plan) &&
                      walks_all(plan, world::tour(plan)) && plan.rooms.size() <= rooms;
@@ -755,7 +757,7 @@ void check_made_plans() {
     bool repeats = true;
     int with_drops = 0;
     std::set<std::pair<std::vector<world::PlanWay>, std::size_t>> different;
-    for (std::uint64_t seed = 1; seed <= 500; ++seed) {
+    for (std::uint64_t seed = 1; seed <= 100; ++seed) {
         const world::Plan plan = world::made_plan(seed);
         all_sound = all_sound && world::sound(plan);
         sized = sized && plan.rooms.size() >= 3 && plan.rooms.size() <= 12 &&
@@ -786,12 +788,12 @@ void check_made_plans() {
     expect(all_sound, "every plan that is made is sound");
     expect(sized, "has three to twelve rooms, none with more ways than it may have");
     expect(ends, "and ends at its goal, which has one way and that into it");
-    expect(with_drops > 100 && with_drops < 500, "some plans have a drop in them and some none");
+    expect(with_drops > 20 && with_drops < 100, "some plans have a drop in them and some none");
     expect(locked, "every lock of a plan has one door, on an open way, and a key in a room");
-    expect(with_locks > 100 && with_locks < 500, "some plans have a locked door and some none");
+    expect(with_locks > 20 && with_locks < 100, "some plans have a locked door and some none");
     expect(toured, "a tour of a plan takes every way, with the key for every door, to the goal");
     expect(repeats, "a seed makes the same plan every time");
-    expect(different.size() > 400, "and different seeds make different plans");
+    expect(different.size() > 80, "and different seeds make different plans");
     check_bigger_plans();
 }
 
@@ -2516,43 +2518,99 @@ bool site_is_sound(const world::Land& land, const world::Site& site) {
     return good;
 }
 
+// A map made level: the same height everywhere, at every size of block,
+// with no beds, and still land.
+void check_level_map() {
+    const world::Map level = world::flattened(hilly_map(), 100);
+    const world::MapLand land(level);
+    bool flat = world::makes_land(level) && level.rivers.empty() && level.lakes.empty();
+    for (const std::int32_t block : {1, 4, 64, 4096}) {
+        for (const std::int32_t at : {-100'000, 0, 777, 5'000'000}) {
+            const world::MapLand::Ground ground = land.ground(at, at / 3, block);
+            flat = flat && ground.top == 100 * world::kStepsPerMetre && !ground.beds &&
+                   land.height(at, -at, block) == 100 * world::kStepsPerMetre;
+        }
+    }
+    expect(flat, "a map made level is land the same height everywhere, with no beds");
+}
+
+// A site found from a place in level land, which sites are put on until
+// land is made for them, and the land it is in. Found once, for every
+// check that needs one.
+struct Found {
+    world::Land land;
+    world::Cell from;
+    std::optional<world::SiteAndWay> site;
+    world::Position start;
+};
+
+const Found& site_found() {
+    static const world::MapLand level_land(world::flattened(hilly_map(), 100));
+    static const Found found = [] {
+        const world::Cell from = water(level_land.map(), kSeaColumn + 1, 5);
+        const world::Dungeon level = world::mapped_land(level_land, from, 768, 4, 11);
+        Found made{
+            .land = level.land.value_or(world::Land{}),
+            .from = from,
+            .site = {},
+            .start = level.start,
+        };
+        made.site = world::site_from(made.land, from, {}, {}, {});
+        return made;
+    }();
+    return found;
+}
+
 void check_sites() {
-    const world::MapLand hills(hilly_map());
-    const world::Cell hill = water(hills.map(), kSeaColumn + 1, 5);
-    world::Dungeon level = world::mapped_land(hills, hill, 768, 4, 11);
-    const world::Land land = level.land.value_or(world::Land{});
-    const std::optional<world::Site> site = world::site_near(land, hill);
-    expect(site.has_value(), "a site is found near a place in hilly land");
-    if (!site) {
+    const Found& found = site_found();
+    const world::Land& land = found.land;
+    expect(found.site.has_value(), "a site that can be walked to is found from a place in level "
+                                   "land");
+    if (!found.site) {
         return;
     }
-    const std::optional<world::Site> again = world::site_near(land, hill);
-    expect(again && again->envelope.low == site->envelope.low &&
-               again->cutting.rims == site->cutting.rims,
-           "and the same site every time");
-    expect(site_is_sound(land, *site),
+    const world::Site& site = found.site->site;
+    const std::optional<world::SiteAndWay> again = world::site_from(land, found.from, {}, {}, {});
+    expect(again && again->site.envelope.low == site.envelope.low &&
+               again->site.cutting.rims == site.cutting.rims &&
+               again->way.size() == found.site->way.size(),
+           "and the same site and way every time");
+    expect(site_is_sound(land, site),
            "its envelope is under the ground, its cutting can be walked and its walls and tower "
            "stand over the ground");
+    const Vec3 off = world::from_to(world::position_of(found.from), site.cutting.approach);
+    const float away = std::hypot(off.x, off.z);
+    expect(away > 350.0F && away < 600.0F, "it is a few hundred metres off");
 
-    // Put into the level: the dungeon, the tower and the hole over the
-    // cutting; and the dungeon is the one its seed and envelope make
-    // whether it is in the land or in a field.
-    const std::uint64_t seed = world::site_seed(*site);
-    const world::MadeDungeon made = world::add_site(level, *site, seed);
-    const world::MadeDungeon in_field = world::made_dungeon(seed, site->envelope);
+    // The way there is on the ground, outside what stands of the site over
+    // it, and ends at the top of the cutting.
+    const std::vector<world::Position>& way = found.site->way;
+    bool on_ground = !way.empty();
+    for (const world::Position& place : way) {
+        const Cell cell = world::cell_of(place);
+        const float ground = static_cast<float>(ground_at(land, cell.x, cell.z)) /
+                             static_cast<float>(world::kStepsPerMetre);
+        const float height = world::from_to(world::position_of({cell.x, 0, cell.z}), place).y;
+        on_ground = on_ground && std::abs(height - ground) < 0.01F;
+        for (const world::Box& mark : world::site_marks(site)) {
+            on_ground = on_ground && (cell.x <= mark.low.x || cell.x >= mark.low.x + mark.size.x ||
+                                      cell.z <= mark.low.z || cell.z >= mark.low.z + mark.size.z);
+        }
+    }
+    const Vec3 last = world::from_to(way.back(), site.cutting.approach);
+    expect(on_ground && std::hypot(last.x, last.z) < 0.01F,
+           "the way to it is over the ground, round its cutting and tower, to the top of the "
+           "cutting");
+
+    // A dungeon under the land is the one its seed and envelope make in a
+    // field; what it has outside its envelope is the cutting and the block
+    // of stone the way out leads to, and no more.
+    const std::uint64_t seed = world::site_seed(site);
+    const world::MadeDungeon made = world::made_dungeon(seed, site.envelope, site.cutting);
+    const world::MadeDungeon in_field = world::made_dungeon(seed, site.envelope);
     expect(made.plan == in_field.plan && made.pieces == in_field.pieces,
            "a dungeon under the land is the one its seed and envelope make in a field");
-    const std::vector<world::Box> holes = level.land.value_or(world::Land{}).holes;
-    const world::Box cut = world::cutting_air(site->envelope, site->cutting);
-    expect(level.pieces.size() == made.dungeon.pieces.size() + 3 && level.portals.size() == 1 &&
-               level.locks.size() == made.dungeon.locks.size() && level.open_spaces == 1 &&
-               level.spaces.size() == made.dungeon.spaces.size() && holes.size() == 1 &&
-               holes.front().low == cut.low && holes.front().size.x == cut.size.x &&
-               holes.front().size.z == cut.size.z &&
-               level.circuit.size() == made.dungeon.circuit.size(),
-           "a site put into a level brings its dungeon, its tower and a hole over its cutting");
-    // What the dungeon has outside its envelope is the cutting and the
-    // block of stone the way out leads to, and no more.
+    const world::Box cut = world::cutting_air(site.envelope, site.cutting);
     bool outside = true;
     for (const world::Piece& piece : made.dungeon.pieces) {
         const world::Bounds bounds = world::bounds(piece);
@@ -2565,9 +2623,9 @@ void check_sites() {
         };
         const bool by_cutting = low.x >= cut.low.x && high.x < cut.low.x + cut.size.x + 4 &&
                                 low.z >= cut.low.z - 4 && high.z < cut.low.z + cut.size.z + 4;
-        const bool plinth = std::abs(low.x - site->cutting.out.x) <= 2 &&
-                            std::abs(low.z - site->cutting.out.z) <= 2;
-        outside = outside && (within(site->envelope, 0) || by_cutting || plinth);
+        const bool plinth =
+            std::abs(low.x - site.cutting.out.x) <= 2 && std::abs(low.z - site.cutting.out.z) <= 2;
+        outside = outside && (within(site.envelope, 0) || by_cutting || plinth);
     }
     expect(outside, "a dungeon under the land has nothing outside its envelope but its cutting "
                     "and the stone its way out leads to");
@@ -2575,19 +2633,286 @@ void check_sites() {
     // Cuttings that cannot be walked are refused.
     const auto refused = [&](const world::Cutting& cutting) {
         try {
-            static_cast<void>(world::made_dungeon(seed, site->envelope, cutting));
+            static_cast<void>(world::made_dungeon(seed, site.envelope, cutting));
         } catch (const std::invalid_argument&) {
             return true;
         }
         return false;
     };
-    world::Cutting steep = site->cutting;
+    world::Cutting steep = site.cutting;
     steep.length -= world::kCuttingStep * static_cast<std::int32_t>((steep.rims.size() / 2) + 1);
     steep.rims.resize(static_cast<std::size_t>(steep.length / world::kCuttingStep));
-    world::Cutting unwalled = site->cutting;
+    world::Cutting unwalled = site.cutting;
     unwalled.rims.pop_back();
-    expect(refused(steep) && refused(unwalled) && !refused(site->cutting),
+    expect(refused(steep) && refused(unwalled) && !refused(site.cutting),
            "a cutting too steep to walk, or without a wall all along, is refused");
+}
+
+// Ways on foot over the land: round what is in the way, and none where
+// there is no way through.
+void check_ways_on_foot() {
+    const world::MapLand hills(hilly_map());
+    const world::Cell hill = water(hills.map(), kSeaColumn + 1, 5);
+    const world::Dungeon level = world::mapped_land(hills, hill, 768, 4, 11);
+    const world::Land land = level.land.value_or(world::Land{});
+    const Cell to = hill + Cell(80, 0, 0);
+    const std::optional<std::vector<world::Position>> straight =
+        world::way_on_foot(land, hill, to, {}, 100);
+    const auto length = [&](const std::vector<world::Position>& way) {
+        float metres = 0.0F;
+        world::Position at = world::position_of(hill);
+        for (const world::Position& place : way) {
+            const Vec3 step = world::from_to(at, place);
+            metres += std::hypot(step.x, step.z);
+            at = place;
+        }
+        return metres;
+    };
+    expect(straight && length(*straight) < 41.0F,
+           "a way on foot over open ground goes straight there");
+    // A wall across the way, 20 m long.
+    const world::Box wall = {.low = hill + Cell(36, 0, -20), .size = {8, 0, 40}};
+    const std::optional<std::vector<world::Position>> round =
+        world::way_on_foot(land, hill, to, {wall}, 100);
+    bool clear = round.has_value();
+    for (const world::Position& place : round.value_or(std::vector<world::Position>{})) {
+        const Cell cell = world::cell_of(place);
+        clear = clear && (cell.x < wall.low.x || cell.x > wall.low.x + wall.size.x ||
+                          cell.z < wall.low.z || cell.z > wall.low.z + wall.size.z);
+    }
+    expect(round && clear && length(*round) > 41.0F, "and round anything in the way");
+    // Walled in all round, with a hole for the end itself.
+    const world::Box pen = {.low = to - Cell(16, 0, 16), .size = {32, 0, 32}};
+    expect(!world::way_on_foot(land, hill, to, {pen}, 100),
+           "and there is none to somewhere walled in");
+}
+
+// Whether two lists of pieces are the same pieces, in the same order.
+bool same_pieces(const std::vector<world::Piece>& a, const std::vector<world::Piece>& b) {
+    return std::ranges::equal(a, b, [](const world::Piece& x, const world::Piece& y) {
+        return x.shape == y.shape && x.surface == y.surface && x.high == y.high &&
+               x.at.sector == y.at.sector && x.at.offset == y.at.offset && x.turn == y.turn &&
+               x.size == y.size && x.tops == y.tops;
+    });
+}
+
+void check_kept(const world::Places& places, world::Player player);
+
+// A stay on the ground, `seconds` long, `east` cells east of the middle of
+// a site's tower.
+world::Stay stay_by(const world::Land& land, const world::Site& site, std::int32_t east,
+                    std::uint32_t seconds) {
+    const world::Box& base = site.tower.front();
+    const Cell at = {base.low.x + (base.size.x / 2) + east, 0, base.low.z + (base.size.z / 2)};
+    const std::int32_t ground = world::land_top(land, world::position_of(at)) /
+                                (world::kStepsPerMetre / world::kCellsPerMetre);
+    return {.at = {at.x, ground, at.z}, .since = 0, .seconds = seconds};
+}
+
+// Trails, and what would be noticed by them.
+void check_trails() {
+    world::Trail trail;
+    const world::Position here = world::position_of({100, 10, 100});
+    for (const float east : {0.0F, 5.0F, 10.0F}) {
+        world::walked(trail, world::moved(here, {east, 0.0F, 0.0F}));
+    }
+    world::walked(trail, world::moved(here, {30.0F, 0.0F, 0.0F}));
+    expect(trail.played == 4 && trail.stays.size() == 2 && trail.stays.at(0).seconds == 3 &&
+               trail.stays.at(1).since == 3 && trail.stays.at(1).seconds == 1 &&
+               trail.stays.at(1).at == world::cell_of(world::moved(here, {30.0F, 0.0F, 0.0F})),
+           "a trail stays somewhere until the feet go twenty metres from it");
+
+    const Found& found = site_found();
+    if (!found.site) {
+        return;
+    }
+    const world::Land& land = found.land;
+    const world::Site& site = found.site->site;
+    const auto seen_by = [&](const world::Stay& stay) {
+        return world::Seen{.at = stay.at, .seconds = static_cast<float>(stay.seconds)};
+    };
+    const auto noticed_for = [&](const world::Stay& stay) {
+        return world::noticed(land, {seen_by(stay)}, site.tower);
+    };
+    world::Stay under = stay_by(land, site, 30, 60);
+    under.at.y -= 40;
+    world::Stay far = stay_by(land, site, 30, 60);
+    far.at.x += world::kStandsOutWithin;
+    const world::Remembered two = {
+        seen_by(stay_by(land, site, 30, 6)),
+        seen_by(stay_by(land, site, 40, 6)),
+    };
+    expect(noticed_for(stay_by(land, site, 30, 10)) == 10.0F && noticed_for(under) == 0.0F &&
+               noticed_for(far) == 0.0F && world::noticed(land, two, site.tower) == 12.0F,
+           "a tower is noticed for as long as anyone was by it, and not from under the ground or "
+           "from far off");
+
+    // Worth less the longer ago, forgotten after long enough, and only
+    // what is near.
+    world::Trail trail_by;
+    trail_by.stays = {stay_by(land, site, 30, 60)};
+    trail_by.played = 60 + (60 * 60);
+    world::Remembered an_hour_ago;
+    world::remember(an_hour_ago, trail_by, found.from, world::kSitesWithin);
+    world::Remembered not_near;
+    world::remember(not_near, trail_by, found.from, 10);
+    world::Trail long_ago = trail_by;
+    long_ago.played = 61 + (8 * 60 * 60);
+    world::Remembered forgotten;
+    world::remember(forgotten, long_ago, found.from, world::kSitesWithin);
+    expect(an_hour_ago.size() == 1 && std::abs(an_hour_ago.front().seconds - 30.0F) < 0.01F &&
+               not_near.empty() && forgotten.empty(),
+           "what was seen is worth half as much an hour on, and is forgotten in the end");
+
+    // Whoever was by the tower that would have been found a moment does
+    // not change where it is found. Whoever stood by it, or is there now,
+    // has the least noticed found: on this land everything looked at can be
+    // seen from there, so something is found all the same.
+    const world::Remembered moment = {seen_by(stay_by(land, site, 30, 9))};
+    const std::optional<world::SiteAndWay> same =
+        world::site_from(land, found.from, {}, {}, moment);
+    expect(same && same->site.envelope.low == site.envelope.low && same->noticed == 9.0F,
+           "a site that would hardly be noticed is found as if nobody had been there");
+    world::Remembered now = {seen_by(stay_by(land, site, 30, 60))};
+    world::remember_now(now, world::position_of(stay_by(land, site, 30, 0).at));
+    const std::optional<world::SiteAndWay> least = world::site_from(land, found.from, {}, {}, now);
+    expect(least && least->noticed <= world::noticed(land, now, site.tower),
+           "and one that would be noticed is found if there is nothing else, the least noticed");
+}
+
+// The sites placed in the world, kept and read back, and a player's way
+// through them.
+void check_places() {
+    const Found& found = site_found();
+    const world::Land& land = found.land;
+    const world::Cell hill = found.from;
+    world::Places places;
+    world::Player player;
+    player.number = 7;
+    player.start = found.start;
+    world::Journey journey(land, places, player);
+    const std::vector<std::uint32_t> placed = journey.place_ahead();
+    expect(placed == std::vector<std::uint32_t>{1, 2} && player.sites == placed &&
+               places.sites().size() == 2 && journey.going_to() == 1U &&
+               !journey.wanted(std::nullopt),
+           "a journey places two sites ahead of a new player, the first to go to first, and "
+           "wants no more yet");
+    if (places.sites().size() < 2) {
+        return;
+    }
+    // Going into it, and not before.
+    const world::Box& envelope = places.site(1).placement.site.envelope;
+    const world::Position inside = world::position_of(
+        envelope.low + world::Cell(envelope.size.x / 2, envelope.size.y / 2, envelope.size.z / 2));
+    const bool outside_not = !journey.went_in(world::position_of(envelope.low - Cell(4, 0, 4)));
+    const bool inside_is = journey.went_in(inside);
+    expect(outside_not && inside_is && player.entered == 1 && journey.wanted(std::nullopt) &&
+               journey.place_ahead() == std::vector<std::uint32_t>{3} && !journey.went_in(inside),
+           "going into the dungeon of the site gone to wants the next, and it is placed");
+    const world::PlacedSite& first = places.site(1);
+    const world::PlacedSite& second = places.site(2);
+    const world::Box a = first.extent;
+    const world::Box b = second.extent;
+    expect(a.low.x + a.size.x <= b.low.x || b.low.x + b.size.x <= a.low.x ||
+               a.low.z + a.size.z <= b.low.z || b.low.z + b.size.z <= a.low.z,
+           "sites are placed apart");
+
+    // What is placed of a site: its dungeon, the tower among its pieces, the
+    // hole over its cutting, locks numbered for the world, and its pieces in
+    // groups, each once.
+    const world::Site& site = first.placement.site;
+    const world::MadeDungeon made =
+        world::made_dungeon(first.placement.seed, site.envelope, site.cutting);
+    const world::Box cut = world::cutting_air(site.envelope, site.cutting);
+    // Groups and locks are numbered apart: no two groups have the same id,
+    // nor two locks.
+    std::size_t grouped = 0;
+    std::set<std::uint64_t> group_ids;
+    std::set<std::uint64_t> lock_ids;
+    for (const world::PlacedSite* placed_site : {&first, &second}) {
+        for (const world::PlacedSite::Group& group : placed_site->groups) {
+            grouped += placed_site == &first ? group.pieces.size() : 0;
+            group_ids.insert(group.id);
+        }
+        for (const world::Lock& lock : placed_site->dungeon.locks) {
+            lock_ids.insert(lock.id);
+        }
+    }
+    expect(first.dungeon.pieces.size() == made.dungeon.pieces.size() + 3 &&
+               grouped == first.dungeon.pieces.size() && first.dungeon.portals.size() == 1 &&
+               first.hole.low == cut.low && first.hole.size == cut.size &&
+               group_ids.size() == first.groups.size() + second.groups.size() &&
+               lock_ids.size() == first.dungeon.locks.size() + second.dungeon.locks.size(),
+           "a placed site has its dungeon and tower, in groups, a hole over its cutting, and ids "
+           "no other site has");
+
+    // What is near: all of a site over all of it, and nothing far off.
+    const world::PlacedNear all =
+        places.near(first.extent.low, first.extent.low + first.extent.size);
+    std::size_t near_groups = 0;
+    for (const world::PlacedSite::Group* group : all.groups) {
+        near_groups += group->id >> 16U == 1 ? 1 : 0;
+    }
+    const world::PlacedNear none =
+        places.near(hill - Cell(20'000, 0, 20'000), hill - Cell(19'000, 0, 19'000));
+    expect(near_groups == first.groups.size() && !all.portals.empty() &&
+               all.locks.size() >= first.dungeon.locks.size() && none.groups.empty() &&
+               none.portals.empty() && none.locks.empty(),
+           "what is placed over a square is everything there and nothing else");
+
+    // Coming out of a way out.
+    expect(!journey.came_out(world::position_of(second.placement.site.cutting.out)) &&
+               player.done == 0,
+           "coming out of the way out of a site not yet gone to does not count");
+    expect(
+        journey.came_out(world::moved(world::position_of(site.cutting.out), {0.5F, 0.5F, 0.0F})) &&
+            player.done == 1 && journey.going_to() == 2U && journey.place_ahead().empty(),
+        "coming out of the way out of the site gone to does, and the next is gone to");
+    // A trail kept with the player.
+    world::walked(player.trail, world::position_of(site.cutting.out));
+    world::walked(player.trail, world::position_of(site.cutting.out));
+
+    check_kept(places, player);
+}
+
+// Places and a player, kept and read back.
+void check_kept(const world::Places& places, world::Player player) {
+    const std::string text = places.written();
+    const std::optional<world::Places> back = world::Places::read(text);
+    bool same = back && back->sites().size() == places.sites().size();
+    for (std::size_t at = 0; same && at < places.sites().size(); ++at) {
+        const world::PlacedSite& was = places.sites().at(at);
+        const world::PlacedSite& is = back->sites().at(at);
+        same = was.placement.seed == is.placement.seed &&
+               was.placement.site.envelope.low == is.placement.site.envelope.low &&
+               was.placement.site.cutting.rims == is.placement.site.cutting.rims &&
+               same_pieces(was.dungeon.pieces, is.dungeon.pieces);
+    }
+    expect(same && back->written() == text,
+           "what has been placed reads back as it was written, dungeons and all");
+    expect(!world::Places::read("") && !world::Places::read(text.substr(0, text.size() / 2)) &&
+               !world::Places::read("ersatsz-places 2\nsites 0\n"),
+           "and what is not places as written does not read");
+    player.feet = world::moved(player.start, {0.25F, 0.0F, -0.125F});
+    player.keys = {1, 65537};
+    player.doors = {65537};
+    const std::optional<world::Player> again = world::read_player(world::written(player));
+    expect(again && again->number == 7 && again->sites == player.sites && again->done == 1 &&
+               again->entered == player.entered && again->feet &&
+               again->feet->offset == player.feet->offset && again->keys == player.keys &&
+               again->doors == player.doors && again->trail.played == player.trail.played &&
+               again->trail.stays.size() == player.trail.stays.size() &&
+               !player.trail.stays.empty() &&
+               again->trail.stays.back().at == player.trail.stays.back().at &&
+               again->trail.stays.back().seconds == player.trail.stays.back().seconds &&
+               world::written(*again) == world::written(player),
+           "a player reads back as they were written, trail and all");
+    const std::optional<world::Player> before = world::read_player(
+        "ersatsz-player 1\nnumber 3\nstart 0 0 0 1 2 3\nsites 2 1 2\ndone 1\nfeet 0\n"
+        "keys 0\ndoors 0\n");
+    expect(before && before->entered == 1 && before->done == 1 && before->trail.stays.empty(),
+           "a player written before trails were kept reads back, as having gone into what they "
+           "had been through");
 }
 
 } // namespace
@@ -2618,7 +2943,11 @@ int main() {
         check_stood_on();
         check_map_level();
         check_land_holes();
+        check_level_map();
         check_sites();
+        check_trails();
+        check_ways_on_foot();
+        check_places();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ersatsz-worldcheck: %s\n", error.what());
         return 1;

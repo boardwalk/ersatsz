@@ -4,28 +4,39 @@
 #include "client/land_check.h"
 #include "client/piece_mesh.h"
 #include "client/stage.h"
+#include "ease/ease.h"
 #include "physics/runtime.h"
 #include "render/shapes.h"
 #include "sim/sim.h"
 #include "world/dungeon.h"
+#include "world/journey.h"
 #include "world/land.h"
 #include "world/made_dungeon.h"
 #include "world/map.h"
 #include "world/pieces.h"
+#include "world/places.h"
 #include "world/position.h"
 #include "world/site.h"
 #include "world/spaces.h"
+#include "world/trail.h"
 
 #include <algorithm>
 #include <array>
-#include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <random>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -67,8 +78,10 @@ constexpr float kFlyHurry = 4.0F;
 
 // The ground of a land for whichever chunk is asked for: blocks of the
 // made-up land, and of the land of a map the surface that is drawn of it.
+// The land is read as it is when the ground is made, holes and all, and
+// must outlive the ground.
 sim::Ground land_ground_of(const world::Land& land) {
-    return [land = world::Land(land)](world::Cell chunk) {
+    return [&land](world::Cell chunk) {
         return sim::ChunkGround{
             .pieces =
                 world::land_ground(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
@@ -77,6 +90,90 @@ sim::Ground land_ground_of(const world::Land& land) {
         };
     };
 }
+
+// What has been placed in the world near a square, for a partition. The
+// places must outlive what is given back.
+sim::Nearby placed_near(const world::Places& places) {
+    return [&places](world::Cell low, world::Cell high) {
+        const world::PlacedNear near = places.near(low, high);
+        sim::Placed placed;
+        for (const world::PlacedSite::Group* group : near.groups) {
+            placed.groups.push_back({.id = group->id, .pieces = group->pieces});
+        }
+        placed.portals = near.portals;
+        placed.locks = near.locks;
+        return placed;
+    };
+}
+
+// What the world scene has beside its level: what has been placed in the
+// world, the player, their way through it, and the folder they are kept
+// in, if they are kept. Each is where it is for as long as the scene is.
+struct WorldState {
+    std::unique_ptr<world::Places> places;
+    std::unique_ptr<world::Player> player;
+    std::unique_ptr<world::Journey> journey;
+    std::filesystem::path keep;
+};
+
+// Writes text to a file in a folder, by way of a file beside it so that
+// what was there is never half written over. Whether it was written.
+bool write_file(const std::filesystem::path& folder, const std::string& name,
+                const std::string& text) {
+    std::error_code error;
+    std::filesystem::create_directories(folder, error);
+    const std::filesystem::path path = folder / name;
+    const std::filesystem::path aside = folder / (name + ".new");
+    {
+        std::ofstream file(aside, std::ios::binary | std::ios::trunc);
+        file << text;
+        if (!file.good()) {
+            return false;
+        }
+    }
+    std::filesystem::rename(aside, path, error);
+    return !error;
+}
+
+// The text of a file in a folder, if there is one.
+std::optional<std::string> read_file(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        return std::nullopt;
+    }
+    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+// What a player is kept as, in the folder.
+std::string player_file(std::uint64_t number) {
+    return "player-" + std::to_string(number) + ".txt";
+}
+constexpr const char* kPlacesFile = "places.txt";
+
+// The trails of every other player kept in a folder: those that can be
+// read.
+std::vector<world::Trail> others_trails(const std::filesystem::path& keep, std::uint64_t number) {
+    std::vector<world::Trail> trails;
+    std::error_code error;
+    for (std::filesystem::directory_iterator file(keep, error);
+         !error && file != std::filesystem::directory_iterator(); file.increment(error)) {
+        const std::string name = file->path().filename().string();
+        if (!name.starts_with("player-") || !name.ends_with(".txt") ||
+            name == player_file(number)) {
+            continue;
+        }
+        if (const std::optional<std::string> text = read_file(file->path())) {
+            if (std::optional<world::Player> other = world::read_player(*text)) {
+                trails.push_back(std::move(other->trail));
+            }
+        }
+    }
+    return trails;
+}
+
+// A site that is placed while the game goes on comes into view over this
+// many seconds, so that if it is in sight it does not leap into it.
+constexpr float kFadeIn = 2.0F;
 
 // Over open land the world is drawn curving away as the ground of a planet
 // this big does, in metres, which is much bigger than the world really is
@@ -108,18 +205,28 @@ Push stick(SDL_Gamepad* pad, SDL_GamepadAxis x_axis, SDL_GamepadAxis y_axis) {
 
 class DungeonStage final : public Stage {
 public:
-    DungeonStage(render::Renderer& renderer, world::Dungeon dungeon, bool bot, bool steady)
+    DungeonStage(render::Renderer& renderer, world::Dungeon dungeon, bool bot, bool steady,
+                 std::optional<WorldState> world = std::nullopt)
         : renderer_(renderer), steady_(steady), dungeon_(std::move(dungeon)),
-          partition_(std::make_unique<sim::Partition>(dungeon_.pieces, dungeon_.start, ground(),
-                                                      dungeon_.portals, dungeon_.locks)),
+          world_(std::move(world)),
           focus_(world::moved(dungeon_.start, {0.0F, kFocusHeight, 0.0F})),
           capsule_(
               renderer.add_mesh(render::capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight))),
           cube_(renderer.add_mesh(render::cube())), sphere_(renderer.add_mesh(render::sphere())),
           meshes_(add_meshes(renderer, dungeon_)) {
-        if (bot && !dungeon_.circuit.empty()) {
-            walker_.emplace(dungeon_.circuit);
+        show_new_sites(false);
+        partition_ = new_partition(dungeon_.start);
+        if (world_) {
+            const world::Player& player = *world_->player;
+            partition_->carry(player.keys, player.doors);
         }
+        const std::vector<world::Position>& circuit =
+            world_ ? world_->journey->circuit() : dungeon_.circuit;
+        if (bot && !circuit.empty()) {
+            walker_.emplace(circuit);
+        }
+        // What was placed as the world was opened is kept at once.
+        keep_world();
 
         camera_.yaw = -0.35F;
         camera_.pitch = 0.8F;
@@ -131,6 +238,11 @@ public:
     }
 
     ~DungeonStage() override {
+        try {
+            keep_world();
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "ersatsz: could not keep the world: %s\n", error.what());
+        }
         if (pad_ != nullptr) {
             SDL_CloseGamepad(pad_);
         }
@@ -169,6 +281,7 @@ public:
     }
 
     void tick() override {
+        fade_in();
         const Push look = stick(pad_, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY);
         camera_.turn(-look.x * kStickTurn * sim::kTickSeconds,
                      -look.y * kStickTurn * sim::kTickSeconds);
@@ -177,6 +290,12 @@ public:
             fly();
         } else {
             partition_->step(walker_ ? walker_->input(*partition_) : player_input());
+            if (partition_->portals() != portals_) {
+                portals_ = partition_->portals();
+                came_through_portal();
+            }
+            follow_player();
+            place_what_was_found();
 
             // The camera keeps up exactly along the ground, but eases up and
             // down, so that the view does not bob with every jump.
@@ -233,16 +352,25 @@ public:
         const world::Cell cell = world::cell_of(feet);
         const double cells_per_kilometre = 1000.0 * world::kCellsPerMetre;
         std::array<char, 192> text{};
-        std::snprintf(text.data(), text.size(),
-                      "sector (%d, %d, %d) + (%.1f, %.1f, %.1f); %.3f km east, %.3f km south%s%s",
-                      feet.sector.x, feet.sector.y, feet.sector.z,
-                      static_cast<double>(feet.offset.x), static_cast<double>(feet.offset.y),
-                      static_cast<double>(feet.offset.z), cell.x / cells_per_kilometre,
-                      cell.z / cells_per_kilometre, flying_ ? "; flying" : "",
-                      partition_ && partition_->portals() > 0 ? "; out by the way out: done" : "");
+        std::snprintf(
+            text.data(), text.size(),
+            "sector (%d, %d, %d) + (%.1f, %.1f, %.1f); %.3f km east, %.3f km south%s%s",
+            feet.sector.x, feet.sector.y, feet.sector.z, static_cast<double>(feet.offset.x),
+            static_cast<double>(feet.offset.y), static_cast<double>(feet.offset.z),
+            cell.x / cells_per_kilometre, cell.z / cells_per_kilometre, flying_ ? "; flying" : "",
+            !world_ && partition_ && partition_->portals() > 0 ? "; out by the way out: done" : "");
         std::string status = text.data();
-        if (partition_ && !dungeon_.locks.empty()) {
-            status += "; keys held: " + std::to_string(std::popcount(partition_->keys())) + " of " +
+        if (world_) {
+            const world::Player& player = *world_->player;
+            const std::optional<std::uint32_t> next = world_->journey->going_to();
+            status += next ? "; going to site " + std::to_string(*next) + ", " +
+                                 std::to_string(player.done) + " done"
+                           : "; nowhere to go";
+            if (partition_) {
+                status += "; keys held: " + std::to_string(partition_->keys().size());
+            }
+        } else if (partition_ && !dungeon_.locks.empty()) {
+            status += "; keys held: " + std::to_string(partition_->keys().size()) + " of " +
                       std::to_string(dungeon_.locks.size());
         }
         return status;
@@ -355,9 +483,7 @@ private:
             focus_ = world::moved(feet, {0.0F, kFocusHeight + 2.0F, 0.0F});
             return;
         }
-        partition_.reset();
-        partition_ = std::make_unique<sim::Partition>(dungeon_.pieces, feet, ground(),
-                                                      dungeon_.portals, dungeon_.locks);
+        start_again(feet);
         focus_ = world::moved(feet, {0.0F, kFocusHeight, 0.0F});
     }
 
@@ -387,10 +513,143 @@ private:
             const float height = world::from_to(world::position_of({cell.x, 0, cell.z}), feet).y;
             feet = world::moved(feet, {0.0F, top + 0.5F - height, 0.0F});
         }
-        // The world it was in goes first: there is one at a time.
+        start_again(feet);
+    }
+
+    // A partition with the character at `feet`.
+    [[nodiscard]] std::unique_ptr<sim::Partition> new_partition(const world::Position& feet) const {
+        return std::make_unique<sim::Partition>(
+            dungeon_.pieces, feet, ground(), dungeon_.portals, dungeon_.locks,
+            world_ ? placed_near(*world_->places) : sim::Nearby());
+    }
+
+    // Puts the character down at `feet` in a new partition: in the world
+    // scene, holding the keys it held, with the doors it opened open. The
+    // partition it was in goes first: there is one at a time.
+    void start_again(const world::Position& feet) {
+        std::vector<std::uint64_t> keys = partition_->keys();
+        std::vector<std::uint64_t> doors = partition_->doors();
         partition_.reset();
-        partition_ = std::make_unique<sim::Partition>(dungeon_.pieces, feet, ground(),
-                                                      dungeon_.portals, dungeon_.locks);
+        partition_ = new_partition(feet);
+        portals_ = 0;
+        if (world_) {
+            partition_->carry(std::move(keys), std::move(doors));
+        }
+    }
+
+    // In the world scene: when a portal has put the character somewhere,
+    // and that is the way out of the site it was going to, the world is
+    // kept.
+    void came_through_portal() {
+        if (!world_ || !world_->journey->came_out(partition_->character().feet)) {
+            return;
+        }
+        look_for_next();
+        keep_world();
+    }
+
+    // In the world scene: a second at a time, where the character is goes
+    // on the player's trail; and when it goes into the dungeon it was to go
+    // into, the next site is looked for, aside while the game goes on, and
+    // the world is kept.
+    void follow_player() {
+        if (!world_) {
+            return;
+        }
+        const world::Position& feet = partition_->character().feet;
+        ticks_ += 1;
+        if (ticks_ % sim::kTicksPerSecond == 0) {
+            world::walked(world_->player->trail, feet);
+        }
+        if (world_->journey->went_in(feet)) {
+            look_for_next();
+            keep_world();
+        }
+    }
+
+    // Looks for the next site of the player's way, if one is wanted and is
+    // not being looked for already.
+    void look_for_next() {
+        if (!world_ || searching_.valid()) {
+            return;
+        }
+        if (std::optional<world::Journey::Search> search =
+                world_->journey->wanted(partition_->character().feet)) {
+            searching_ = std::async(std::launch::async,
+                                    [search = std::move(*search)] { return search.look(); });
+        }
+    }
+
+    // Once a site that was being looked for has been found, places it, and
+    // keeps the world; and looks for the one after, if that is wanted.
+    void place_what_was_found() {
+        if (!world_ || !searching_.valid() ||
+            searching_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            return;
+        }
+        if (const std::optional<std::uint32_t> placed = world_->journey->place(searching_.get())) {
+            std::printf("ersatsz: site %u placed, where it would be noticed for %.0f s\n", *placed,
+                        static_cast<double>(world_->journey->noticed()));
+        } else {
+            std::printf("ersatsz: no site could be placed next\n");
+        }
+        show_new_sites(true);
+        keep_world();
+        look_for_next();
+    }
+
+    // Puts the sites that have been placed and are not in the level yet
+    // into it, to be drawn and to be looked into: the land's surface is
+    // taken away over their cuttings. They come into view over kFadeIn if
+    // they `fade`, or at once.
+    void show_new_sites(bool fade) {
+        if (!world_) {
+            return;
+        }
+        const std::size_t first = meshes_.pieces.size();
+        const std::deque<world::PlacedSite>& sites = world_->places->sites();
+        for (; shown_ < sites.size(); ++shown_) {
+            const world::PlacedSite& site = sites.at(shown_);
+            if (dungeon_.land) {
+                dungeon_.land->holes.push_back(site.hole);
+            }
+            world::add_spaces(dungeon_, site.dungeon);
+            add_site_meshes(renderer_, dungeon_, meshes_, site.dungeon, site.hole);
+        }
+        for (std::size_t piece = first; fade && piece < meshes_.pieces.size(); ++piece) {
+            meshes_.pieces.at(piece).shown = 0.0F;
+            appearing_.push_back({.piece = piece, .along = 0.0F});
+        }
+        // The spaces may have moved among themselves.
+        here_ = std::nullopt;
+        here_ = place_of(focus_);
+    }
+
+    // Brings what is coming into view a tick further into it.
+    void fade_in() {
+        for (Appearing& appearing : appearing_) {
+            appearing.along = ease::toward(appearing.along, 1.0F, sim::kTickSeconds / kFadeIn);
+            meshes_.pieces.at(appearing.piece).shown = ease::slow_ends(appearing.along);
+        }
+        std::erase_if(appearing_,
+                      [](const Appearing& appearing) { return appearing.along >= 1.0F; });
+    }
+
+    // In the world scene, keeps what has been placed and the player, if
+    // they are kept.
+    void keep_world() {
+        if (!world_ || world_->keep.empty() || !partition_) {
+            return;
+        }
+        world::Player& player = *world_->player;
+        player.feet = feet_now();
+        player.keys = partition_->keys();
+        player.doors = partition_->doors();
+        if (!write_file(world_->keep, kPlacesFile, world_->places->written()) ||
+            !write_file(world_->keep, player_file(player.number), world::written(player))) {
+            std::fprintf(stderr, "ersatsz: could not keep the world in %s\n",
+                         world_->keep.string().c_str());
+        }
     }
 
     // The doors that are shut and the keys that lie where they were put: a
@@ -401,11 +660,23 @@ private:
         if (!partition_) {
             return instances;
         }
-        for (std::size_t lock = 0; lock < dungeon_.locks.size(); ++lock) {
-            const std::uint32_t bit = 1U << lock;
-            const render::Color color = kLockColours.at(lock % kLockColours.size());
-            const world::Lock& made = dungeon_.locks.at(lock);
-            if ((partition_->doors() & bit) == 0) {
+        std::vector<const world::Lock*> locks;
+        locks.reserve(dungeon_.locks.size());
+        for (const world::Lock& lock : dungeon_.locks) {
+            locks.push_back(&lock);
+        }
+        if (world_) {
+            for (const world::PlacedSite& site : world_->places->sites()) {
+                for (const world::Lock& lock : site.dungeon.locks) {
+                    locks.push_back(&lock);
+                }
+            }
+        }
+        for (const world::Lock* each : locks) {
+            const world::Lock& made = *each;
+            // Coloured by which of its dungeon's locks it is.
+            const render::Color color = kLockColours.at((made.id & 0xffffU) % kLockColours.size());
+            if (!partition_->opened(made.id)) {
                 const world::Vec3 half = world::to_metres(made.door.size) * 0.5F;
                 const world::Position middle =
                     world::moved(world::position_of(made.door.low), half);
@@ -417,7 +688,7 @@ private:
                     .far_form = {},
                 });
             }
-            if ((partition_->keys() & bit) == 0) {
+            if (!partition_->holds(made.id)) {
                 const world::Position middle = world::moved(made.key, {0.0F, kKeyHeight, 0.0F});
                 instances.push_back({
                     .mesh = cube_,
@@ -535,11 +806,28 @@ private:
     // thread when the stage is done with.
     std::shared_ptr<const world::MapLand> map_;
     world::Dungeon dungeon_;
+    // In the world scene, what there is beside the level, and how many of
+    // the sites that have been placed are in the level.
+    std::optional<WorldState> world_;
+    std::size_t shown_ = 0;
+    // The meshes of pieces coming into view, and how far along they are,
+    // from 0 to 1.
+    struct Appearing {
+        std::size_t piece = 0;
+        float along = 0.0F;
+    };
+    std::vector<Appearing> appearing_;
+    // The next site of the player's way, while it is being looked for.
+    std::future<std::optional<world::SiteAndWay>> searching_;
     physics::Runtime runtime_;
     // The world the character is in. It is made again, somewhere else, when
     // the character is put down from flying.
     std::unique_ptr<sim::Partition> partition_;
     std::optional<bot::Walker> walker_;
+    // How many times the character had gone through a portal at the last
+    // tick, and how many ticks it has been followed for.
+    std::uint32_t portals_ = 0;
+    std::uint64_t ticks_ = 0;
     // Whether the edges of the world's triangles are drawn over it.
     bool wires_ = false;
     // Whether the character is flying, and which way it faces as it does.
@@ -601,81 +889,141 @@ namespace {
 // km west and 7,197 km north of its middle.
 constexpr world::Cell kWorldStart(-32'694'200, 0, -14'393'400);
 
-// The first site of the world, if there is room for one: a dungeon near
-// where the world scene starts unless told otherwise, under the ground, with
-// a tower beside the way down to it. It is there wherever the scene starts.
-// See world/site.h.
-std::optional<world::MadeDungeon> add_first_site(world::Dungeon& level) {
-    if (!level.land) {
-        return std::nullopt;
+// How many places a new player is tried at before there is given up on
+// them, when nobody said where they come in.
+constexpr int kStartTries = 8;
+
+// Where a new player comes into the world, when nobody says where: the
+// first at the usual start of the world scene, and every other somewhere
+// dry chosen by chance from their number, anywhere in the world; and at
+// each try after the first, somewhere else.
+world::Cell new_start(const world::MapLand& map, std::uint64_t number, int attempt) {
+    if (number == 1 && attempt == 0) {
+        return kWorldStart;
     }
-    const std::optional<world::Site> site = world::site_near(*level.land, kWorldStart);
-    if (!site) {
-        return std::nullopt;
+    std::mt19937_64 chance(world::scrambled((number << 8U) + static_cast<std::uint64_t>(attempt)));
+    constexpr std::int32_t kHalfWorld = (world::kWorldSectors / 2) * world::kSectorCells;
+    std::uniform_int_distribution<std::int32_t> anywhere(-kHalfWorld, kHalfWorld - 1);
+    // Land that stands this far out of the sea, in steps: ten metres.
+    constexpr std::int32_t kDry = 10 * world::kStepsPerMetre;
+    world::Cell cell(anywhere(chance), 0, anywhere(chance));
+    for (int tries = 0; tries < 200 && map.height(cell.x, cell.z, 1024) < kDry; ++tries) {
+        cell = world::Cell(anywhere(chance), 0, anywhere(chance));
     }
-    return world::add_site(level, *site, world::site_seed(*site));
+    return cell;
+}
+
+// The world as it is kept, with a player in it, and the level they are in.
+struct Opened {
+    WorldState state;
+    world::Dungeon level;
+};
+
+// Reads what has been placed in the world and a player from where they are
+// kept, or begins them anew: a new player comes in at the start asked for,
+// or if none was, as new_start says. Then places the player's way ahead of
+// them. A new player whose way cannot be placed from where they came in,
+// when nobody said where that was to be, is tried somewhere else. Nothing,
+// and says why, if what is kept cannot be read.
+// Reads what has been placed in the world from where it is kept, if
+// anything has been. False, and says why, if it cannot be read.
+bool read_places(WorldState& state) {
+    const std::optional<std::string> text = read_file(state.keep / kPlacesFile);
+    if (!text) {
+        return true;
+    }
+    std::optional<world::Places> read = world::Places::read(*text);
+    if (!read) {
+        std::fprintf(stderr, "ersatsz: what has been placed in the world, in %s, cannot be read\n",
+                     (state.keep / kPlacesFile).string().c_str());
+        return false;
+    }
+    *state.places = std::move(*read);
+    return true;
+}
+
+std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& setup) {
+    WorldState state;
+    state.places = std::make_unique<world::Places>();
+    if (setup.keep) {
+        state.keep = *setup.keep;
+        if (!read_places(state)) {
+            return std::nullopt;
+        }
+    }
+    std::optional<world::Player> kept;
+    if (setup.keep) {
+        if (const std::optional<std::string> text =
+                read_file(state.keep / player_file(setup.player))) {
+            kept = world::read_player(*text);
+            if (!kept || std::ranges::any_of(kept->sites, [&](std::uint32_t site) {
+                    return site == 0 || site > state.places->sites().size();
+                })) {
+                std::fprintf(stderr, "ersatsz: player %llu, in %s, cannot be read\n",
+                             static_cast<unsigned long long>(setup.player),
+                             state.keep.string().c_str());
+                return std::nullopt;
+            }
+        }
+    }
+    world::Dungeon level;
+    for (int attempt = 0; attempt < kStartTries; ++attempt) {
+        world::Player fresh;
+        fresh.number = setup.player;
+        state.player = std::make_unique<world::Player>(kept.value_or(fresh));
+        world::Player& player = *state.player;
+        const world::Cell from = kept ? world::cell_of(player.feet.value_or(player.start))
+                                      : setup.start.value_or(new_start(map, setup.player, attempt));
+        level = world::mapped_land(map, from, kLandReach, setup.block, setup.levels);
+        if (!level.land) {
+            return std::nullopt;
+        }
+        if (kept) {
+            level.start = player.feet.value_or(player.start);
+        } else {
+            player.start = level.start;
+        }
+        state.journey = std::make_unique<world::Journey>(
+            *level.land, *state.places, player,
+            setup.keep ? others_trails(state.keep, setup.player) : std::vector<world::Trail>());
+        static_cast<void>(state.journey->place_ahead());
+        if (kept || setup.start || !player.sites.empty()) {
+            break;
+        }
+        std::printf("ersatsz: no way could be placed for player %llu at %.3f km east, %.3f km "
+                    "south; trying somewhere else\n",
+                    static_cast<unsigned long long>(setup.player),
+                    from.x / (1000.0 * world::kCellsPerMetre),
+                    from.z / (1000.0 * world::kCellsPerMetre));
+    }
+    return Opened{.state = std::move(state), .level = std::move(level)};
 }
 
 } // namespace
 
-std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const char* map_path,
-                                        std::optional<world::Cell> start, int block, int levels,
-                                        bool steady, bool bot) {
-    std::optional<world::Map> read = world::load_map(map_path);
+// How high the land is when it is made level, in metres above the sea.
+constexpr std::int16_t kLevelLand = 100;
+
+std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup) {
+    std::optional<world::Map> read = world::load_map(setup.map.c_str());
     if (!read || !world::makes_land(*read)) {
         return nullptr;
+    }
+    if (setup.level) {
+        read = world::flattened(std::move(*read), kLevelLand);
     }
     // The stage's land points into the land of the map, so that is kept for
     // as long as the stage is.
     auto map = std::make_shared<const world::MapLand>(std::move(*read));
-    world::Dungeon level =
-        world::mapped_land(*map, start.value_or(kWorldStart), kLandReach, block, levels);
-    static_cast<void>(add_first_site(level));
-    auto stage = std::make_unique<DungeonStage>(renderer, std::move(level), bot, steady);
+    std::optional<Opened> opened = open_world(*map, setup);
+    if (!opened) {
+        return nullptr;
+    }
+    auto stage = std::make_unique<DungeonStage>(renderer, std::move(opened->level), setup.bot,
+                                                setup.steady, std::move(opened->state));
     stage->keep(std::move(map));
     return stage;
 }
-
-namespace {
-
-// Whether the site of a level can be played: from the ground at the top of
-// its cutting, a bot goes down into the dungeon, takes every way of it,
-// opening every door, and comes out by the way out onto the ground, with
-// the land's own surface round it and not a field. Says what happened.
-bool walks_site(const world::Dungeon& level, const std::optional<world::MadeDungeon>& site) {
-    if (!site || !level.land) {
-        std::printf("ersatsz: there is no site near the start\n");
-        return false;
-    }
-    const world::Vec3 away = world::from_to(level.start, level.circuit.front());
-    std::printf("ersatsz: the site is %.0f m from the start, its dungeon of %zu rooms with %zu "
-                "locked doors\n",
-                std::hypot(static_cast<double>(away.x), static_cast<double>(away.z)),
-                site->plan.rooms.size(), level.locks.size());
-    sim::Partition partition(level.pieces, world::moved(level.circuit.front(), {0.0F, 0.3F, 0.0F}),
-                             land_ground_of(*level.land), level.portals, level.locks);
-    bot::Walker walker(level.circuit);
-    constexpr std::uint64_t kMostTicks = 60ULL * 60 * 10;
-    std::uint64_t tick = 0;
-    for (; tick < kMostTicks && walker.places_reached() < level.circuit.size(); ++tick) {
-        partition.step(walker.input(partition));
-    }
-    const std::uint32_t every_door = (1U << level.locks.size()) - 1U;
-    const bool round = walker.places_reached() >= level.circuit.size() &&
-                       partition.portals() == 1 && partition.doors() == every_door &&
-                       partition.falls() == 0;
-    std::printf("ersatsz: a bot %s, in %.0f s: %llu of %zu places, %d of %zu doors opened, "
-                "out by the way out %u times, %u falls\n",
-                round ? "went down into it, round it and out onto the ground"
-                      : "did not get round it",
-                static_cast<double>(tick) * static_cast<double>(sim::kTickSeconds),
-                static_cast<unsigned long long>(walker.places_reached()), level.circuit.size(),
-                std::popcount(partition.doors()), level.locks.size(), partition.portals(),
-                partition.falls());
-    return round;
-}
-
-} // namespace
 
 bool check_world_land(const char* map_path, std::optional<world::Cell> start, int block,
                       int levels) {
@@ -684,10 +1032,26 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
         return false;
     }
     const world::MapLand map(std::move(*read));
-    world::Dungeon level =
-        world::mapped_land(map, start.value_or(kWorldStart), kLandReach, block, levels);
-    const std::optional<world::MadeDungeon> site = add_first_site(level);
-    if (!level.land || !check_land_surface(*level.land)) {
+    const WorldSetup setup{
+        .map = map_path,
+        .level = false,
+        .block = block,
+        .levels = levels,
+        .steady = true,
+        .player = 1,
+        .start = start,
+        .keep = std::nullopt,
+        .bot = false,
+    };
+    std::optional<Opened> opened = open_world(map, setup);
+    if (!opened || !opened->level.land) {
+        return false;
+    }
+    world::Dungeon& level = opened->level;
+    for (const world::PlacedSite& site : opened->state.places->sites()) {
+        level.land->holes.push_back(site.hole);
+    }
+    if (!check_land_surface(*level.land)) {
         return false;
     }
     // A character at the start, left alone for two seconds.
@@ -711,7 +1075,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
                 stands ? "is held up by the ground" : "is not held up by the ground",
                 static_cast<double>(height - top),
                 partition.character().on_ground ? "" : ", not at rest");
-    return walks_site(level, site) && stands;
+    return stands;
 }
 
 } // namespace client

@@ -2,7 +2,7 @@
 
 - [Project overview](project-overview.md) — ersatsz: custom C++ engine skeleton with CI; Godot prototype in git history only; per-machine memory setting
 - [Engine direction](engine-direction.md) — decided 2026-12-11: bottom-up C++ engine, shared-input rollback, partitioned deterministic sim; uv + Ninja, pinned Clang, SDL3 from source; scripting is Luau, physics is Jolt
-- [Simulation architecture](sim-architecture.md) — partitions as deterministic state machines, next-tick messages, inputs as the journal; one partition with a character, its origin following the character and ground made around it; no hand-off or messages yet
+- [Simulation architecture](sim-architecture.md) — partitions as deterministic state machines, next-tick messages, inputs as the journal; one partition with a character, its origin following the character, ground and placed sites gathered around it; no hand-off or messages yet
 - [World coordinates](world-coordinates.md) — agreed and built 2026-12-11: 256 m sectors, 21 bits per axis in a 64-bit id, float offset, home at the midpoint, column partitions; half-metre grid of pieces (boxes, ramps), not blocks
 - [Design direction](design-direction.md) — grid-aligned platforming + forgiving hack-and-slash, seamless world; dungeons are 2D-Zelda-in-3D made by rule at run time (plans with matching keys and doors, an exit portal, room pieces in an envelope), platforming secondary there; readability is a priority
 - [Next directions](next-directions.md) — four directions floated 2026-12-11; enclosure done and committed 2026-12-12; user then leaned towards extreme render distance with LOD next, undecided when written
@@ -13,13 +13,14 @@
 - [Easing library](easing-library.md) — src/ease: curves and followers for gradual change; unused since the dissolve went, kept by the user's decision; use and extend it, don't write one-off smoothing
 - [CPU decides, GPU draws](cpu-decides-gpu-draws.md) — keep logic out of shaders unless truly per-pixel; GPU budget is reserved for distant world rendering
 - [Checks at the end](checks-at-the-end.md) — no lint, format or full checks between iterations; run them once when the work is completely done
+- [Check budget](check-budget.md) — 2026-12-15: no check over 10 s; unit tests and single-frame pictures, lock graphs on plans, no bot walks; time each group
 - [Discuss before reworking](discuss-before-reworking.md) — on design-shaping notes, reply with diagnosis, rules and choices, and wait for a steer before changing code
 - [Keep it forgiving](keep-it-forgiving.md) — never override the user's tuning or tune harder; bot runs don't measure difficulty
-- [Verifying builds](verifying-builds.md) — build.py commands, checksum and screenshot checks, `--viewcheck` and `--landcheck` by hand, what has run on which machine, how CI results reach me
+- [Verifying builds](verifying-builds.md) — build.py commands, checksum and screenshot checks, `--viewcheck` and `--landcheck` by hand (no walk since 2026-12-15), what has run on which machine, how CI results reach me
 - [Frame capture](frame-capture.md) — noted for later 2026-12-12: record what went into a frame so it replays exactly; camera-only, full state, or both is undecided
 - [Landscape and far view](landscape-and-far-view.md) — 2026-12-12: terrain is full 3D, no heightfield; mild curve plus haze; planet size open; say "pieces", not "tiles"
 - [Pushing](pushing.md) — the user pushes themselves; do not ask or offer after a commit
 - [Terrain generation](terrain-generation.md) — offline map of control data the game makes land from; rock beds, hollows, flying mode; far form in the vertex shader; 2026-12-14 walls cut into the mesh along the beds' own lines, the map's land stood on by its drawn triangles, cave and dungeon mouths must stay possible; notes in two markdown files at the repo root
-- [Game first](game-first.md) — 2026-12-14: the user fears scenery is leading the game; what the world is for in their words; join game and land before more terrain polish
-- [World as a pipeline](world-as-pipeline.md) — 2026-12-14: places of interest first and land around them; the world is re-run as rules and content are added, never a fixed map; not samey; my critiques and two answers that disagree
+- [Game first](game-first.md) — 2026-12-14: scenery leading the game; one scene; 2026-12-15 flatten or ignore the land for now, build terrain for gameplay, never fudge gameplay onto terrain
+- [World as a pipeline](world-as-pipeline.md) — places first, land around them, not samey; 2026-12-15 one static shared world, placed online just in time per player; agreed order store → chain → biography → server; first increment built
 - [World storage direction](world-storage-direction.md) — 2026-12-14, for later: map plus rules for the land, a voxel store for caves and dungeons as patches; map compression and paging inevitable; measured sizes

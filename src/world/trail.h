@@ -1,0 +1,79 @@
+#pragma once
+
+#include "world/dungeon.h"
+#include "world/position.h"
+
+#include <cstdint>
+#include <vector>
+
+// Where players have been, and what they would notice.
+//
+// A player's trail is where their feet were, a second at a time: each time
+// they go more than twenty metres from where they last were, somewhere new
+// is begun, and until then they stay there. Which way they looked is not
+// kept, so they are taken to have looked all round for as long as they were
+// anywhere. It is kept with the player, and shows how they went through the
+// world as well.
+//
+// Something tall put down where a player had it in sight, near enough to
+// stand out, they might notice had not been there: the more so the longer
+// they had it in sight, the more lately, and most of all if they have it
+// in sight as it is put down. So places are put first where they would be
+// noticed least, and where they would not be noticed at all if there are
+// any. Everything here is in seconds of the player's play.
+namespace world {
+
+// Somewhere a player has been: where their feet were when they came, as a
+// cell; how many seconds they had played by then; and for how many seconds
+// they stayed within twenty metres of it.
+struct Stay {
+    Cell at;
+    std::uint32_t since = 0;
+    std::uint32_t seconds = 0;
+};
+
+struct Trail {
+    // How many seconds the player has played.
+    std::uint32_t played = 0;
+    std::vector<Stay> stays;
+};
+
+// How high a player's eye is over their feet, in metres.
+constexpr float kEye = 1.6F;
+
+// Nothing stands out further than this from anyone, in cells: 4 km.
+constexpr std::int32_t kStandsOutWithin = 8000;
+
+// Adds a second of play to a trail, with the feet at `feet`.
+void walked(Trail& trail, const Position& feet);
+
+// Whether the cell `to` can be seen from an eye over the cell `from`, `eye`
+// metres high: whether the line to it is over the ground all the way.
+[[nodiscard]] bool in_sight(const Land& land, Cell from, float eye, Cell to);
+
+// Somewhere a player has been, or is, and how much it counts for, as
+// seconds there now: a second there long ago counts for less than one, and
+// being there now for a great many.
+struct Seen {
+    Cell at;
+    float seconds = 0.0F;
+};
+using Remembered = std::vector<Seen>;
+
+// Adds to what is remembered where a player has been within `reach` cells
+// of a cell, seen from above, as long as they would remember it.
+void remember(Remembered& remembered, const Trail& trail, Cell near, std::int32_t reach);
+// Adds where a player is now.
+void remember_now(Remembered& remembered, const Position& feet);
+
+// How much a tower, of boxes from the lowest up, put down on the land of a
+// map, would be noticed: for how many seconds, as remembered, its top was
+// in sight from near enough to stand out, and not from under the ground.
+[[nodiscard]] float noticed(const Land& land, const Remembered& remembered,
+                            const std::vector<Box>& tower);
+
+// Something noticed for less than this many seconds, as remembered, is not
+// noticed at all.
+constexpr float kHardlyNoticed = 10.0F;
+
+} // namespace world

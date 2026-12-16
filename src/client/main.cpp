@@ -22,8 +22,20 @@
 //                   first reaching 384 m and each after it twice as far as
 //                   the one before: 11 (the default) reaches 393 km, and each
 //                   one fewer half as far; 12 at most
-//   --bot           let a bot play the dungeon; in the world scene, go from
-//                   the start into the dungeon of the site near there
+//   --bot           let a bot play the dungeon; in the world scene, walk the
+//                   player's way from site to site
+//   --player N      in the world scene, play as player N: 1 unless told
+//                   otherwise. A new player comes into the world somewhere
+//                   chosen from their number; the first where the scene
+//                   usually starts
+//   --map-land      in the world scene, the land as the map makes it, hills,
+//                   cliffs and sea, and not level everywhere, as it is unless
+//                   asked: the land is for the game to be put on, and is
+//                   kept out of the game's way until it is made for it
+//   --keep DIR      keep what is placed in the world, and the players, in
+//                   the folder DIR: the game's own folder for the user
+//                   unless told otherwise, and nowhere with --headless.
+//                   --keep - keeps nothing
 //   --frames N      exit after N frames
 //   --screenshot F  save the last frame as a PNG
 //   --headless      no window: draw off screen, one tick for every frame, so
@@ -36,8 +48,9 @@
 //   --gpu NAME      use the graphics device whose name contains NAME
 //   --camera Y,P,D  put the camera Y radians round, P radians above the
 //                   horizon and D metres from what it looks at, for a picture
-//   --start E,S     start the world scene E km east and S km south of the
-//                   middle of the world
+//   --start E,S     in the world scene, a new player comes in E km east and
+//                   S km south of the middle of the world; one who is kept
+//                   comes back where they were
 //   --viewcheck N   draw N pictures of each dungeon from cameras put anywhere,
 //                   check each against the rule for how dungeons are shown,
 //                   and exit: 0 if all were right
@@ -118,11 +131,16 @@ struct Options {
     // Whether the edges of the world's triangles are drawn over it.
     bool wires = false;
     bool bot = false;
+    // Whether the world scene's land is as the map makes it, not level.
+    bool map_land = false;
     std::string scene = "dungeon";
     // Which dungeon the made scene makes, and in an envelope of how many
     // columns eastwards, floors, and columns southwards.
     std::uint64_t seed = 1;
     std::array<double, 3> shape{4.0, 8.0, 4.0};
+    // Who plays the world scene, and where the world is kept, if asked.
+    std::uint64_t player = 1;
+    std::optional<std::string> keep;
     // Where the map of the world is, for the scene that is made from it.
     std::string map = "assets/world.map";
     int block = 4;
@@ -201,6 +219,10 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
             std::clamp(std::strtol(value, nullptr, 10), 1L, long{world::kMostLandLevels}));
     } else if (name == "--seed") {
         options.seed = std::strtoull(value, nullptr, 10);
+    } else if (name == "--player") {
+        options.player = std::max<std::uint64_t>(std::strtoull(value, nullptr, 10), 1);
+    } else if (name == "--keep") {
+        options.keep = value;
     } else if (name == "--shape") {
         return parse_numbers(value, options.shape);
     } else if (name == "--frames") {
@@ -229,6 +251,8 @@ Options parse_options(int argc, char** argv) {
             options.validate = true;
         } else if (name == "--bot") {
             options.bot = true;
+        } else if (name == "--map-land") {
+            options.map_land = true;
         } else if (value != nullptr && parse_valued(name, value, options)) {
             ++i;
         } else {
@@ -359,6 +383,27 @@ std::optional<world::Cell> world_start(const Options& options) {
     return world::Cell(cells(options.start[0]), 0, cells(options.start[1]));
 }
 
+// Where the world is kept, if it is: where asked, or in the game's own
+// folder for the user, or with --headless nowhere.
+std::optional<std::filesystem::path> where_kept(const Options& options) {
+    if (options.keep) {
+        if (*options.keep == "-") {
+            return std::nullopt;
+        }
+        return std::filesystem::path(*options.keep);
+    }
+    if (options.headless) {
+        return std::nullopt;
+    }
+    char* own = SDL_GetPrefPath("ersatsz", "ersatsz");
+    if (own == nullptr) {
+        return std::nullopt;
+    }
+    std::filesystem::path path(own);
+    SDL_free(own);
+    return path;
+}
+
 std::unique_ptr<client::Stage> make_stage(const Options& options, render::Renderer& renderer) {
     if (options.scene == "dungeon") {
         return client::make_dungeon_stage(renderer, options.bot || options.headless);
@@ -376,9 +421,17 @@ std::unique_ptr<client::Stage> make_stage(const Options& options, render::Render
         return client::make_land_stage(renderer, options.block, options.levels, options.headless);
     }
     if (options.scene == "world") {
-        return client::make_world_stage(renderer, options.map.c_str(), world_start(options),
-                                        options.block, options.levels, options.headless,
-                                        options.bot);
+        return client::make_world_stage(renderer, {
+                                                      .map = options.map,
+                                                      .level = !options.map_land,
+                                                      .block = options.block,
+                                                      .levels = options.levels,
+                                                      .steady = options.headless,
+                                                      .player = options.player,
+                                                      .start = world_start(options),
+                                                      .keep = where_kept(options),
+                                                      .bot = options.bot,
+                                                  });
     }
     if (options.scene == "tumble") {
         return client::make_tumble_stage(renderer);

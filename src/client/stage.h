@@ -7,6 +7,7 @@
 #include <SDL3/SDL.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -64,14 +65,35 @@ std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t
 std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, int levels,
                                        bool steady);
 
-// The land of a map, the same way, starting at `start`, or if that is
-// nothing at a place chosen on the world that is kept in assets; with the
-// first site of the world in it, near that place, whatever the start. With
-// `bot`, a bot goes from the start to the top of the site's cutting, round
-// its dungeon and out. Nothing if there is no map at `map_path`.
-std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const char* map_path,
-                                        std::optional<world::Cell> start, int block, int levels,
-                                        bool steady, bool bot);
+// How the world scene is set up.
+struct WorldSetup {
+    // The map the land is made from; whether it is made level everywhere,
+    // 100 m above the sea, and not as the map makes it; and how it is
+    // drawn: see make_land_stage.
+    std::string map;
+    bool level = true;
+    int block = 4;
+    int levels = 11;
+    bool steady = false;
+    // Which player plays, and where they come into the world if they are
+    // new and that is asked for.
+    std::uint64_t player = 1;
+    std::optional<world::Cell> start;
+    // The folder what has been placed in the world and the players are kept
+    // in, if they are kept.
+    std::optional<std::filesystem::path> keep;
+    bool bot = false;
+};
+
+// The game: the land of a map, with what has been placed in it, and a
+// player with their way through it. What has been placed and the player are
+// read from where they are kept, if they are; a new player comes in at
+// `start`, or if that is nothing the first at a place chosen on the world
+// that is kept in assets and every other somewhere chosen by chance.
+// Whenever the player goes into the dungeon of the site they are going to,
+// the next is placed, and the world is kept. With `bot`, a bot walks the
+// way. Nothing if there is no map, or what is kept cannot be read.
+std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup);
 
 // The physics test scene from src/tumble.
 std::unique_ptr<Stage> make_tumble_stage(render::Renderer& renderer);

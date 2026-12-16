@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 // The land of a map: how high the ground is anywhere, made from what the map
 // says of each of its squares.
@@ -175,6 +176,10 @@ private:
     // Which land this is, of all there have been.
     std::uint64_t id_ = 0;
     std::unique_ptr<Kept> kept_;
+    // For a map whose land is level everywhere, with no ridges and no beds,
+    // as world::flattened makes: how high it is, in steps. Nothing of the
+    // valleys is worked out for it.
+    std::optional<std::int32_t> level_;
 };
 
 } // namespace world

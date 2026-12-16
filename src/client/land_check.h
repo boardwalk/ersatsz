@@ -27,12 +27,12 @@ namespace client {
 bool check_land_surface(const world::Land& land);
 
 // The same for the land of the map at `map_path`, as the world scene has it
-// from `start`: or from where that scene starts, if `start` is nothing, with
-// the site that is put near there and the hole over its way in. And that a
+// for a first player in a world where nothing has been placed yet, who
+// comes in at `start`, or where that scene starts if `start` is nothing:
+// with the sites that are placed ahead of them and the holes over their
+// ways in: the land as the map makes it, not made level. And that a
 // character put at the start is held up by that ground, and does not fall
-// through it; and that a bot can go down into the site's dungeon from the
-// ground, round it and out by its way out. False if there is no such map, or
-// no site.
+// through it. False if there is no such map.
 bool check_world_land(const char* map_path, std::optional<world::Cell> start, int block,
                       int levels);
 

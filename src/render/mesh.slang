@@ -38,7 +38,8 @@ struct Instance
     // where round, east and south; z, from how far; w, by how far, or 0 for
     // a mesh that does not.
     float4 far_form;
-    // x: how far a whole share of a corner's far shift is.
+    // x: how far a whole share of a corner's far shift is. y: how much of
+    // it is drawn; see Instance in scene.h.
     float4 far_shift;
 };
 
@@ -78,6 +79,7 @@ struct VertexOutput
     float3 normal;
     float3 color;
     float3 world;
+    nointerpolation float shown;
 };
 
 [shader("vertex")]
@@ -117,6 +119,7 @@ VertexOutput vertex_main(VertexInput input)
     output.normal = mul(instance.model, float4(own_normal, 0.0)).xyz;
     output.color = instance.color.rgb * own_color;
     output.world = world.xyz;
+    output.shown = instance.far_shift.y;
     return output;
 }
 
@@ -127,6 +130,7 @@ struct CutVertex
     float3 normal;
     float3 color;
     float3 world;
+    nointerpolation float shown;
 };
 
 [shader("vertex")]
@@ -138,6 +142,7 @@ CutVertex vertex_cut(VertexInput input)
     output.normal = as_usual.normal;
     output.color = as_usual.color;
     output.world = as_usual.world;
+    output.shown = as_usual.shown;
     return output;
 }
 
@@ -176,9 +181,31 @@ float4 shade(float3 normal, float3 color, float3 world)
     return float4(lit, 1.0);
 }
 
+// The order in which the pixels of each square of four by four are left
+// out of something drawn less than whole, so that those left out are
+// scattered evenly however many there are.
+static const float kScatter[16] = {
+    0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0,
+};
+
+// Whether a pixel is left out of something of which `shown` is drawn.
+bool left_out(float2 pixel, float shown)
+{
+    if (shown >= 1.0)
+    {
+        return false;
+    }
+    uint2 at = uint2(pixel) % 4u;
+    return (kScatter[(at.y * 4u) + at.x] + 0.5) / 16.0 >= shown;
+}
+
 [shader("fragment")]
 float4 fragment_main(VertexOutput input) : SV_Target
 {
+    if (left_out(input.position.xy, input.shown))
+    {
+        discard;
+    }
     return shade(input.normal, input.color, input.world);
 }
 
@@ -263,6 +290,12 @@ Kept fragment_cut(CutVertex input)
     float3 scaled_down = ddy(scaled);
     float clear = beyond(input.world);
     float changes = fwidth(clear);
+    // Left out only once every pixel round about has worked out how what
+    // it needs changes from pixel to pixel.
+    if (left_out(input.position.xy, input.shown))
+    {
+        discard;
+    }
 
     Kept kept;
     kept.points = 0;

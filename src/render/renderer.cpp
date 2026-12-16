@@ -1257,7 +1257,7 @@ private:
                 .model = instance->transform,
                 .color = {instance->color.r, instance->color.g, instance->color.b, 1.0F},
                 .far_form = {far.round.x, far.round.z, far.from, far.to},
-                .far_shift = {far.shift, 0.0F, 0.0F, 0.0F},
+                .far_shift = {far.shift, instance->shown, 0.0F, 0.0F},
             };
             std::memcpy(&out[slot], &data, sizeof(data));
             const MeshRange& mesh = meshes_[instance->mesh.value];

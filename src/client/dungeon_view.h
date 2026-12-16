@@ -61,17 +61,24 @@ using Place = std::optional<std::size_t>;
 
 // A dungeon's meshes, as the renderer named them.
 struct DungeonMeshes {
-    // Every piece that is drawn as itself. It is measured from this cell.
-    render::MeshId pieces;
-    world::Cell origin;
+    // A mesh, and the cell it is measured from.
+    struct Placed {
+        render::MeshId mesh;
+        world::Cell origin;
+        // How much of it is drawn: see render::Instance.
+        float shown = 1.0F;
+    };
+    // Every piece that is drawn as itself: the level's, and those of each
+    // site that has been placed in it since.
+    std::vector<Placed> pieces;
 
     // For a level that is part of a land: the blocks of its ground that a
-    // cut can go through, as closed shapes, measured from the same cell; and
-    // the surface of the land, for each size of block: the tiles of it that
-    // are drawn, each a mesh measured from its own north-west corner, and
-    // the meshes that tiles no longer drawn have given up, for the next
-    // tiles to take.
-    std::optional<render::MeshId> buried;
+    // cut can go through, as closed shapes, round the level's spaces and
+    // those of each site likewise; and the surface of the land, for each
+    // size of block: the tiles of it that are drawn, each a mesh measured
+    // from its own north-west corner, and the meshes that tiles no longer
+    // drawn have given up, for the next tiles to take.
+    std::vector<Placed> buried;
     struct Tile {
         world::Cell corner;
         render::MeshId mesh;
@@ -100,6 +107,13 @@ struct DungeonMeshes {
 };
 
 DungeonMeshes add_meshes(render::Renderer& renderer, const world::Dungeon& dungeon);
+
+// Adds the meshes of a site that has been placed in a level that is part of
+// a land: its pieces, and the ground round its spaces. Once the land's
+// surface has been taken away over its cutting, has the tiles that are
+// drawn there made again, at once.
+void add_site_meshes(render::Renderer& renderer, const world::Dungeon& level, DungeonMeshes& meshes,
+                     const world::Dungeon& site, const world::Box& hole);
 
 // Has the surface of a level's land follow the camera: brings it round
 // `focus`, the cell the camera looks at. Only the tiles that this brings in

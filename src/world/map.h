@@ -158,6 +158,13 @@ struct MapPlace {
 [[nodiscard]] MapPlace water_place(std::uint64_t seed, std::int32_t across, std::int32_t column,
                                    std::int32_t row);
 
+// A map whose land is all level, `height` metres above the sea, with no
+// sea, no ridges, no beds of rock, no rivers and no lakes: everywhere the
+// same, so that what is put on the land is never in the way of the land.
+// Its water all goes east, round the world and back, which is not sound but
+// makes land all the same.
+[[nodiscard]] Map flattened(Map map, std::int16_t height);
+
 [[nodiscard]] bool save_map(const Map& map, const char* path);
 // Nothing if the file cannot be read or is not a map.
 [[nodiscard]] std::optional<Map> load_map(const char* path);

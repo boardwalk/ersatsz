@@ -694,6 +694,13 @@ MapLand::MapLand(Map map) : map_(std::move(map)), kept_(std::make_unique<Kept>()
         spacings_ += kSteep.at(static_cast<std::size_t>(size)) * apart(size);
     }
     id_ = lands_made.fetch_add(1) + 1;
+    const std::int16_t first = map_.heights.front();
+    if (first > 0 &&
+        std::ranges::all_of(map_.heights, [first](std::int16_t h) { return h == first; }) &&
+        std::ranges::all_of(map_.relief, [](std::uint8_t r) { return r == 0; }) &&
+        std::ranges::all_of(map_.cover, [](std::uint8_t c) { return c == 0; })) {
+        level_ = std::int32_t{first} * kStepsPerMetre;
+    }
 }
 
 MapLand::~MapLand() = default;
@@ -723,6 +730,13 @@ std::int32_t MapLand::height(std::int32_t x, std::int32_t z, std::int32_t block)
 }
 
 MapLand::Ground MapLand::ground(std::int32_t x, std::int32_t z, std::int32_t block) const {
+    if (level_) {
+        Ground found;
+        found.top = *level_;
+        found.smooth = *level_;
+        found.broad = *level_;
+        return found;
+    }
     const auto mask = static_cast<std::uint32_t>(kWorldCells - 1);
     const auto half = static_cast<std::uint32_t>(kWorldCells / 2);
     const std::uint32_t east = (static_cast<std::uint32_t>(x) + half) & mask;

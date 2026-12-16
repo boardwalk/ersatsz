@@ -533,6 +533,21 @@ void check_edge(const Map& map, std::vector<std::string>& faults) {
 
 } // namespace
 
+Map flattened(Map map, std::int16_t height) {
+    std::ranges::fill(map.heights, height);
+    std::ranges::fill(map.down, std::uint8_t{0});
+    std::ranges::fill(map.relief, std::uint8_t{0});
+    std::ranges::fill(map.shaped, Map::Shaped::Laid);
+    // The old rock's top where the ground is, nothing of it in beds, and
+    // all of it under as much as water ever laid down.
+    std::ranges::fill(map.raised, height);
+    std::ranges::fill(map.cover, std::uint8_t{0});
+    std::ranges::fill(map.sediment, std::uint8_t{255});
+    map.rivers.clear();
+    map.lakes.clear();
+    return map;
+}
+
 std::int32_t square_cells(const Map& map) {
     return static_cast<std::int32_t>(kWorldCells / map.across);
 }

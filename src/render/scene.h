@@ -77,6 +77,12 @@ struct Instance {
     Color color;
     // If the mesh has a far form and is to turn into it: how.
     std::optional<FarForm> far_form;
+    // How much of it is drawn, from nothing to all of it: less than all is
+    // drawn at a share of the pixels it covers, scattered evenly over them
+    // and the same pixels for everything, so that something can come into
+    // view a little at a time. A solid thing is drawn front and back at the
+    // same pixels, so a cut still finds it closed.
+    float shown = 1.0F;
 };
 
 // A box with its sides square to the axes.

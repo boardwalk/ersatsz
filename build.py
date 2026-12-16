@@ -210,13 +210,14 @@ LIBRARIES = [
 ]
 
 # What src/headless prints after CHECK_TICKS ticks, as `build.py check` expects
-# it: a checksum of every tick of a bot walking the first dungeon, and of every
-# tick of a walk across the made-up land. Every machine and every
-# configuration has to print this value. It was recorded on x86-64 Linux. When
-# the simulation, the dungeon, the land or the bot is changed on purpose, run
-# the check and copy the new value here.
+# it: a checksum of every tick of runs whose inputs are fixed in advance,
+# along a course made in src/headless, about the first dungeon and across the
+# made-up land. Every machine and every configuration has to print this
+# value. It was recorded on x86-64 Linux. When the simulation, the course, the
+# first dungeon, the land or those inputs are changed on purpose, run the
+# check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "50b73c45a87b7b40"
+CHECK_CHECKSUM = "ed311261c726b2e0"
 
 # What src/scriptcheck prints: a checksum of the results of number arithmetic
 # done by a Luau script. The same rule applies: one value for every machine and
@@ -274,7 +275,7 @@ MODULES = [
     Module(
         "client",
         program="ersatsz",
-        uses=("render", "image", "world", "physics", "sim", "bot", "tumble"),
+        uses=("ease", "render", "image", "world", "physics", "sim", "bot", "tumble"),
         sdl=True,
     ),
     Module("worldcheck", program="ersatsz-worldcheck", uses=("world",), shipped=False),

@@ -187,14 +187,74 @@ void put_in_place(render::Renderer& renderer, const world::Land& land, DungeonMe
 
 } // namespace
 
+namespace {
+
+// The cell that pieces are measured from when drawn: the corner of the
+// chunk the first of them is in.
+world::Cell origin_of(const std::vector<world::Piece>& pieces) {
+    return pieces.empty() ? world::Cell(0, 0, 0)
+                          : world::chunk_of(world::cell_of(pieces.front().at));
+}
+
+// The blocks of a land's ground round each of some spaces, which is what a
+// cut into one of them goes through, for a land drawn in blocks of several
+// sizes.
+std::vector<world::Piece> ground_round(const world::Land& land,
+                                       const std::vector<world::Space>& spaces) {
+    std::vector<world::Piece> ground;
+    if (land.levels < 2) {
+        return ground;
+    }
+    const auto snapped = [&land](std::int32_t cell) {
+        return world::floor_divide(cell, 2 * land.block) * 2 * land.block;
+    };
+    for (const world::Space& space : spaces) {
+        for (const world::Box& box : space.boxes) {
+            const std::int32_t x = snapped(box.low.x) - (2 * land.block);
+            const std::int32_t z = snapped(box.low.z) - (2 * land.block);
+            const std::vector<world::Piece> round = world::land_ground(
+                land, x, z, snapped(box.low.x + box.size.x) + (4 * land.block) - x,
+                snapped(box.low.z + box.size.z) + (4 * land.block) - z);
+            ground.insert(ground.end(), round.begin(), round.end());
+        }
+    }
+    return ground;
+}
+
+// Makes again, at once, every tile of a land's surface that is drawn and
+// has any of a box under it, seen from above, once what was being made is
+// in place.
+void remake_tiles(render::Renderer& renderer, const world::Land& land, DungeonMeshes& meshes,
+                  const world::Box& over) {
+    if (meshes.making) {
+        put_in_place(renderer, land, meshes, meshes.making->round, meshes.making->tiles.get());
+        meshes.making.reset();
+    }
+    for (std::size_t level = 0; level < meshes.ground.size(); ++level) {
+        const DungeonMeshes::Ground& ground = meshes.ground[level];
+        const std::int32_t across = land.levels == 1 ? ground.drawn.blocks * ground.drawn.block
+                                                     : world::kLandTile * ground.drawn.block;
+        for (const DungeonMeshes::Tile& tile : ground.tiles) {
+            if (tile.corner.x < over.low.x + over.size.x && over.low.x < tile.corner.x + across &&
+                tile.corner.z < over.low.z + over.size.z && over.low.z < tile.corner.z + across) {
+                const Wanted wanted{.level = level, .corner = tile.corner};
+                renderer.replace_mesh(tile.mesh, make_tile(land, wanted));
+            }
+        }
+    }
+}
+
+} // namespace
+
 DungeonMeshes add_meshes(render::Renderer& renderer, const world::Dungeon& dungeon) {
-    const world::Cell origin = dungeon.pieces.empty()
-                                   ? world::Cell(0, 0, 0)
-                                   : world::chunk_of(world::cell_of(dungeon.pieces.front().at));
+    const world::Cell origin = origin_of(dungeon.pieces);
     if (!dungeon.land) {
-        return {
-            .pieces = renderer.add_mesh(pieces_mesh(dungeon.pieces, origin)),
+        const DungeonMeshes::Placed pieces{
+            .mesh = renderer.add_mesh(pieces_mesh(dungeon.pieces, origin)),
             .origin = origin,
+        };
+        return {
+            .pieces = {pieces},
             .buried = {},
             .ground = {},
             .round = {},
@@ -209,25 +269,19 @@ DungeonMeshes add_meshes(render::Renderer& renderer, const world::Dungeon& dunge
     // The ground that a cut can go through: all of it, for a stretch of land
     // on its own, and otherwise what is round each of the level's spaces.
     std::vector<world::Piece> buried(dungeon.pieces.begin(), split);
-    if (land.levels > 1) {
-        const auto snapped = [&land](std::int32_t cell) {
-            return world::floor_divide(cell, 2 * land.block) * 2 * land.block;
-        };
-        for (const world::Space& space : dungeon.spaces) {
-            for (const world::Box& box : space.boxes) {
-                const std::int32_t x = snapped(box.low.x) - (2 * land.block);
-                const std::int32_t z = snapped(box.low.z) - (2 * land.block);
-                const std::vector<world::Piece> round = world::land_ground(
-                    land, x, z, snapped(box.low.x + box.size.x) + (4 * land.block) - x,
-                    snapped(box.low.z + box.size.z) + (4 * land.block) - z);
-                buried.insert(buried.end(), round.begin(), round.end());
-            }
-        }
-    }
-    DungeonMeshes meshes{
-        .pieces = renderer.add_mesh(pieces_mesh({split, dungeon.pieces.end()}, origin)),
+    const std::vector<world::Piece> round = ground_round(land, dungeon.spaces);
+    buried.insert(buried.end(), round.begin(), round.end());
+    const DungeonMeshes::Placed pieces{
+        .mesh = renderer.add_mesh(pieces_mesh({split, dungeon.pieces.end()}, origin)),
         .origin = origin,
-        .buried = renderer.add_mesh(pieces_mesh(buried, origin)),
+    };
+    const DungeonMeshes::Placed ground{
+        .mesh = renderer.add_mesh(pieces_mesh(buried, origin)),
+        .origin = origin,
+    };
+    DungeonMeshes meshes{
+        .pieces = {pieces},
+        .buried = {ground},
         .ground = {},
         .round = land.centre,
         .making = {},
@@ -243,6 +297,23 @@ DungeonMeshes add_meshes(render::Renderer& renderer, const world::Dungeon& dunge
                                        all.begin() + static_cast<std::ptrdiff_t>(end)}));
     }
     return meshes;
+}
+
+void add_site_meshes(render::Renderer& renderer, const world::Dungeon& level, DungeonMeshes& meshes,
+                     const world::Dungeon& site, const world::Box& hole) {
+    const world::Cell origin = origin_of(site.pieces);
+    meshes.pieces.push_back({
+        .mesh = renderer.add_mesh(pieces_mesh(site.pieces, origin)),
+        .origin = origin,
+    });
+    if (!level.land) {
+        return;
+    }
+    meshes.buried.push_back({
+        .mesh = renderer.add_mesh(pieces_mesh(ground_round(*level.land, site.spaces), origin)),
+        .origin = origin,
+    });
+    remake_tiles(renderer, *level.land, meshes, hole);
 }
 
 void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, DungeonMeshes& meshes,
@@ -285,17 +356,20 @@ render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshe
     const auto seen = [&measured_from](const world::Position& position) {
         return to_render(world::from_to(measured_from, position));
     };
-    const auto placed = [&seen](render::MeshId mesh, world::Cell origin) {
+    const auto placed = [&seen](const DungeonMeshes::Placed& what) {
         return render::Instance{
-            .mesh = mesh,
+            .mesh = what.mesh,
             .transform =
-                render::transform(seen(world::position_of(origin)), {}, {1.0F, 1.0F, 1.0F}),
+                render::transform(seen(world::position_of(what.origin)), {}, {1.0F, 1.0F, 1.0F}),
             .color = {},
             .far_form = {},
+            .shown = what.shown,
         };
     };
     render::View view;
-    view.solids.push_back(placed(meshes.pieces, meshes.origin));
+    for (const DungeonMeshes::Placed& pieces : meshes.pieces) {
+        view.solids.push_back(placed(pieces));
+    }
     for (std::size_t level = 0; level < meshes.ground.size(); ++level) {
         const DungeonMeshes::Ground& ground = meshes.ground[level];
         std::optional<render::FarForm> far_form;
@@ -322,7 +396,8 @@ render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshe
             };
         }
         for (const DungeonMeshes::Tile& tile : ground.tiles) {
-            view.ground.push_back(placed(tile.mesh, tile.corner));
+            view.ground.push_back(
+                placed({.mesh = tile.mesh, .origin = tile.corner, .shown = 1.0F}));
             view.ground.back().far_form = far_form;
         }
     }
@@ -347,8 +422,8 @@ render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshe
         }
         return view;
     }
-    if (meshes.buried) {
-        view.buried.push_back(placed(*meshes.buried, meshes.origin));
+    for (const DungeonMeshes::Placed& ground : meshes.buried) {
+        view.buried.push_back(placed(ground));
     }
     render::Cut cut{.into = {}, .face = kDark};
     for (const world::Box& box : into.boxes) {
