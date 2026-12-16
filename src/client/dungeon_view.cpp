@@ -270,9 +270,10 @@ void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, Dung
     }
     meshes.making = DungeonMeshes::Making{
         .round = focus,
-        .tiles =
-            std::async(std::launch::async,
-                       [land, wanted = std::move(wanted)] { return make_tiles(land, wanted); }),
+        .tiles = std::async(std::launch::async,
+                            [land = world::Land(land), wanted = std::move(wanted)] {
+                                return make_tiles(land, wanted);
+                            }),
     };
 }
 
@@ -331,9 +332,17 @@ render::View view_into(const world::Dungeon& dungeon, const DungeonMeshes& meshe
     // nor does one in the open air that looks into a place inside it.
     const world::Space& into = place ? dungeon.spaces[*place] : dungeon.sky;
     const bool within = place && world::open_to_sky(dungeon, *place);
-    if (world::inside(into, eye) || (within && world::inside(dungeon.sky, eye))) {
-        // Unless it is in the ground.
-        if (dungeon.land && world::in_ground(*dungeon.land, meshes.round, eye)) {
+    // Over a land, the open air is declared as everywhere, and a camera is
+    // out of it only in the ground. A room or a trench under the ground is a
+    // hollow in it, not ground.
+    const bool buried = dungeon.land && world::in_ground(*dungeon.land, meshes.round, eye);
+    if (place && world::inside(into, eye)) {
+        return view;
+    }
+    if (world::inside(into, eye) || (within && world::inside(dungeon.sky, eye) && !buried)) {
+        // A camera in the ground that looks into the open air sees nothing
+        // of it.
+        if (buried) {
             view.inside = kDark;
         }
         return view;

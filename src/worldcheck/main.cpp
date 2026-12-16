@@ -13,6 +13,7 @@
 #include "world/plan.h"
 #include "world/position.h"
 #include "world/room_pieces.h"
+#include "world/site.h"
 #include "world/spaces.h"
 
 #include <algorithm>
@@ -1736,6 +1737,7 @@ void check_map_beds() {
         .reach = 192,
         .block = 2,
         .levels = 13,
+        .holes = {},
     };
     const world::Cell from((world::floor_divide(wall.x, 16) * 16) - 64, 0,
                            (world::floor_divide(wall.z, 16) * 16) - 64);
@@ -2324,6 +2326,7 @@ void check_stood_on() {
         .reach = 768,
         .block = 4,
         .levels = 11,
+        .holes = {},
     };
     constexpr std::int32_t kAcross = 192;
     const world::Cell from((world::floor_divide(wall.x, 64) * 64) - 96, 0,
@@ -2365,6 +2368,7 @@ void check_stood_on() {
         .reach = 768,
         .block = 4,
         .levels = 11,
+        .holes = {},
     };
     expect(world::land_faces(made_up, 0, 0, 32, 32).triangles.empty() &&
                !world::land_ground(made_up, 0, 0, 32, 32).empty(),
@@ -2380,6 +2384,7 @@ void check_map_level() {
         .reach = 192,
         .block = 4,
         .levels = 13,
+        .holes = {},
     };
     const world::Cell sea = water(map, kSeaColumn, 5);
     const world::Cell sea_block(world::floor_divide(sea.x, 4) * 4, 0,
@@ -2414,6 +2419,177 @@ void check_map_level() {
            "each block");
 }
 
+// The ground of a land at a cell's corner, in steps.
+std::int32_t ground_at(const world::Land& land, std::int32_t x, std::int32_t z) {
+    return world::land_top(land, world::position_of({x, 0, z}));
+}
+
+// Holes in the surface of a map's land: none of the surface of a square
+// that is wholly in one, and nothing there is in the ground.
+void check_land_holes() {
+    const world::MapLand hills(hilly_map());
+    const world::Cell hill = water(hills.map(), kSeaColumn + 1, 5);
+    world::Land land = {
+        .centre = {world::floor_divide(hill.x, 64) * 64, 0, world::floor_divide(hill.z, 64) * 64},
+        .map = &hills,
+        .reach = 768,
+        .block = 4,
+        .levels = 11,
+        .holes = {},
+    };
+    const Cell corner = land.centre;
+    const world::LandFaces whole =
+        world::land_faces(land, corner.x, corner.z, world::kChunkCells, world::kChunkCells);
+    // Eight blocks: two across, four along, from a corner of blocks of 4 m.
+    const world::Box hole = {.low = corner + Cell(8, 0, 16), .size = {8, 1, 16}};
+    land.holes.push_back(hole);
+    const world::LandFaces holed =
+        world::land_faces(land, corner.x, corner.z, world::kChunkCells, world::kChunkCells);
+    const auto in_hole = [&](const std::array<Vec3, 3>& triangle) {
+        const Vec3 middle = (triangle[0] + triangle[1] + triangle[2]) * (1.0F / 3.0F);
+        const Vec3 low = world::to_metres(hole.low - corner);
+        const Vec3 high = world::to_metres(hole.low + hole.size - corner);
+        return middle.x > low.x && middle.x < high.x && middle.z > low.z && middle.z < high.z;
+    };
+    expect(std::ranges::none_of(holed.triangles, in_hole) &&
+               std::ranges::count_if(whole.triangles, in_hole) > 0 &&
+               whole.triangles.size() - holed.triangles.size() ==
+                   static_cast<std::size_t>(std::ranges::count_if(whole.triangles, in_hole)),
+           "the surface of a map's ground has nothing over a hole in it, and all else as it was");
+    const auto under = [&](Cell at) {
+        const float top = static_cast<float>(ground_at(land, at.x, at.z)) /
+                          static_cast<float>(world::kStepsPerMetre);
+        return world::moved(world::position_of({at.x, 0, at.z}), {0.25F, top - 1.0F, 0.25F});
+    };
+    expect(!world::in_ground(land, corner, under(hole.low + Cell(2, 0, 2))) &&
+               world::in_ground(land, corner, under(hole.low + Cell(-2, 0, 2))) &&
+               world::in_ground(land, corner, under(hole.low + Cell(2, 0, -2))),
+           "nothing in a hole is in the ground, and beside it the ground is as it was");
+    expect(world::in_hole(land, hole.low.x, hole.low.z, 4) &&
+               !world::in_hole(land, hole.low.x - 4, hole.low.z, 4) &&
+               !world::in_hole(land, hole.low.x, hole.low.z, 32),
+           "a block is in a hole only if all of it is");
+}
+
+// What has to be so of a site in the land: see world/site.h.
+bool site_is_sound(const world::Land& land, const world::Site& site) {
+    const world::Cutting& cutting = site.cutting;
+    const world::Box air = world::cutting_air(site.envelope, cutting);
+    const Cell mouth = world::cell_of(world::made_mouth(site.envelope));
+    const std::int32_t envelope_top = site.envelope.low.y + site.envelope.size.y;
+    bool good =
+        cutting.length % world::kCuttingStep == 0 &&
+        cutting.length >= 2 * (cutting.top - mouth.y) && cutting.top > mouth.y &&
+        cutting.rims.size() * world::kCuttingStep == static_cast<std::size_t>(cutting.length) &&
+        air.low.x % 8 == 0 && air.low.z % 8 == 0 && air.size.z % 8 == 0;
+    const auto cells_over = [&](std::int32_t x, std::int32_t z) {
+        return world::floor_divide(ground_at(land, x, z), world::kStepsPerCell);
+    };
+    // Ground over all of the envelope.
+    for (std::int32_t x = 0; x <= site.envelope.size.x; x += 8) {
+        for (std::int32_t z = 0; z <= site.envelope.size.z; z += 8) {
+            good =
+                good && cells_over(site.envelope.low.x + x, site.envelope.low.z + z) > envelope_top;
+        }
+    }
+    // The ramp's top no lower than the ground across the west end, and each
+    // length of wall over the ground beside it.
+    for (std::int32_t z = air.low.z; z <= air.low.z + air.size.z; z += 2) {
+        good = good && cutting.top * world::kStepsPerCell >= ground_at(land, air.low.x, z);
+    }
+    for (std::size_t length = 0; length < cutting.rims.size(); ++length) {
+        const std::int32_t from =
+            air.low.x + (static_cast<std::int32_t>(length) * world::kCuttingStep);
+        for (std::int32_t x = from; x <= from + world::kCuttingStep; x += 2) {
+            for (std::int32_t z = air.low.z - 4; z <= air.low.z + air.size.z + 4; z += 2) {
+                good = good && cutting.rims.at(length) > cells_over(x, z);
+            }
+        }
+    }
+    // The tower stands in the ground and over it; the way out leads to the
+    // top of a block of stone that does too.
+    const world::Box& base = site.tower.front();
+    good = good && site.tower.size() == 3 && base.low.y < cells_over(base.low.x, base.low.z) &&
+           site.tower.back().low.y > cells_over(base.low.x, base.low.z) + 40 &&
+           cutting.plinth_bottom < cells_over(cutting.out.x, cutting.out.z) &&
+           cutting.out.y > cells_over(cutting.out.x, cutting.out.z);
+    return good;
+}
+
+void check_sites() {
+    const world::MapLand hills(hilly_map());
+    const world::Cell hill = water(hills.map(), kSeaColumn + 1, 5);
+    world::Dungeon level = world::mapped_land(hills, hill, 768, 4, 11);
+    const world::Land land = level.land.value_or(world::Land{});
+    const std::optional<world::Site> site = world::site_near(land, hill);
+    expect(site.has_value(), "a site is found near a place in hilly land");
+    if (!site) {
+        return;
+    }
+    const std::optional<world::Site> again = world::site_near(land, hill);
+    expect(again && again->envelope.low == site->envelope.low &&
+               again->cutting.rims == site->cutting.rims,
+           "and the same site every time");
+    expect(site_is_sound(land, *site),
+           "its envelope is under the ground, its cutting can be walked and its walls and tower "
+           "stand over the ground");
+
+    // Put into the level: the dungeon, the tower and the hole over the
+    // cutting; and the dungeon is the one its seed and envelope make
+    // whether it is in the land or in a field.
+    const std::uint64_t seed = world::site_seed(*site);
+    const world::MadeDungeon made = world::add_site(level, *site, seed);
+    const world::MadeDungeon in_field = world::made_dungeon(seed, site->envelope);
+    expect(made.plan == in_field.plan && made.pieces == in_field.pieces,
+           "a dungeon under the land is the one its seed and envelope make in a field");
+    const std::vector<world::Box> holes = level.land.value_or(world::Land{}).holes;
+    const world::Box cut = world::cutting_air(site->envelope, site->cutting);
+    expect(level.pieces.size() == made.dungeon.pieces.size() + 3 && level.portals.size() == 1 &&
+               level.locks.size() == made.dungeon.locks.size() && level.open_spaces == 1 &&
+               level.spaces.size() == made.dungeon.spaces.size() && holes.size() == 1 &&
+               holes.front().low == cut.low && holes.front().size.x == cut.size.x &&
+               holes.front().size.z == cut.size.z &&
+               level.circuit.size() == made.dungeon.circuit.size(),
+           "a site put into a level brings its dungeon, its tower and a hole over its cutting");
+    // What the dungeon has outside its envelope is the cutting and the
+    // block of stone the way out leads to, and no more.
+    bool outside = true;
+    for (const world::Piece& piece : made.dungeon.pieces) {
+        const world::Bounds bounds = world::bounds(piece);
+        const Cell low = world::cell_of(bounds.low);
+        const Cell high =
+            world::cell_of(world::moved(bounds.low, bounds.size - Vec3(0.25F, 0.25F, 0.25F)));
+        const auto within = [&](const world::Box& box, std::int32_t more) {
+            return low.x >= box.low.x - more && low.z >= box.low.z - more &&
+                   high.x < box.low.x + box.size.x + more && high.z < box.low.z + box.size.z + more;
+        };
+        const bool by_cutting = low.x >= cut.low.x && high.x < cut.low.x + cut.size.x + 4 &&
+                                low.z >= cut.low.z - 4 && high.z < cut.low.z + cut.size.z + 4;
+        const bool plinth = std::abs(low.x - site->cutting.out.x) <= 2 &&
+                            std::abs(low.z - site->cutting.out.z) <= 2;
+        outside = outside && (within(site->envelope, 0) || by_cutting || plinth);
+    }
+    expect(outside, "a dungeon under the land has nothing outside its envelope but its cutting "
+                    "and the stone its way out leads to");
+
+    // Cuttings that cannot be walked are refused.
+    const auto refused = [&](const world::Cutting& cutting) {
+        try {
+            static_cast<void>(world::made_dungeon(seed, site->envelope, cutting));
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    world::Cutting steep = site->cutting;
+    steep.length -= world::kCuttingStep * static_cast<std::int32_t>((steep.rims.size() / 2) + 1);
+    steep.rims.resize(static_cast<std::size_t>(steep.length / world::kCuttingStep));
+    world::Cutting unwalled = site->cutting;
+    unwalled.rims.pop_back();
+    expect(refused(steep) && refused(unwalled) && !refused(site->cutting),
+           "a cutting too steep to walk, or without a wall all along, is refused");
+}
+
 } // namespace
 
 int main() {
@@ -2441,6 +2617,8 @@ int main() {
         check_land_cut();
         check_stood_on();
         check_map_level();
+        check_land_holes();
+        check_sites();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ersatsz-worldcheck: %s\n", error.what());
         return 1;

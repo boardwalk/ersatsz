@@ -45,6 +45,13 @@ struct Land {
     // ground, and how far down those go, in cells.
     std::size_t ground_pieces = 0;
     std::int32_t bottom = 0;
+    // Where the surface of a map's land is taken away, for a way into the
+    // ground to be cut there: seen from above, a square of the ground that
+    // is wholly inside one of these boxes has no surface, in blocks of any
+    // size, neither drawn nor stood on, and nothing there is in the ground.
+    // Only how far they reach east and south counts. A hole that is to show
+    // exactly is on the corners of the blocks it is to show in.
+    std::vector<Box> holes;
 };
 
 // A way from one place to another at once: whoever stands with their feet in

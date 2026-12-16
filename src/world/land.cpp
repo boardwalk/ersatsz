@@ -630,6 +630,13 @@ LandLevel land_level(const Land& land, std::int32_t level, Cell round) {
     };
 }
 
+bool in_hole(const Land& land, std::int32_t x, std::int32_t z, std::int32_t across) {
+    return std::ranges::any_of(land.holes, [&](const Box& hole) {
+        return x >= hole.low.x && z >= hole.low.z && x + across <= hole.low.x + hole.size.x &&
+               z + across <= hole.low.z + hole.size.z;
+    });
+}
+
 LandFaces land_faces(const Land& land, std::int32_t x, std::int32_t z, std::int32_t across_x,
                      std::int32_t across_z) {
     LandFaces faces{.from = {x, 0, z}, .triangles = {}};
@@ -650,7 +657,9 @@ LandFaces land_faces(const Land& land, std::int32_t x, std::int32_t z, std::int3
     const std::int64_t across = std::int64_t{land.block} * kStepsPerCell;
     for (std::int32_t i = 0; i < wide; ++i) {
         for (std::int32_t j = 0; j < deep; ++j) {
-            facer.add(squares.square(i, j, true), i * across, j * across);
+            if (!in_hole(land, x + (i * land.block), z + (j * land.block), land.block)) {
+                facer.add(squares.square(i, j, true), i * across, j * across);
+            }
         }
     }
     return faces;
@@ -684,6 +693,7 @@ Dungeon trial_land(Cell centre, std::int32_t reach, std::int32_t block, std::int
         .reach = alone ? reach : whole_steps(reach, block),
         .block = block,
         .levels = std::clamp(levels, 1, kMostLandLevels),
+        .holes = {},
     };
     // As far as anything is ever seen from: two thousand kilometres.
     constexpr std::int32_t kFar = 4'194'304;
@@ -747,6 +757,7 @@ Dungeon mapped_land(const MapLand& map, Cell start, std::int32_t reach, std::int
         // Always more than one size of block: the land of a map has no edge
         // to stop at, so its ground is made where it is wanted.
         .levels = std::clamp(levels, 2, kMostLandLevels),
+        .holes = {},
     };
     // The open air is everything, as it is over the made-up land: as far as
     // anything is ever seen from, two thousand kilometres.
@@ -788,6 +799,9 @@ bool in_ground(const Land& land, Cell round, const Position& point) {
         return false;
     }
     const Cell corner(floor_divide(cell.x, block) * block, 0, floor_divide(cell.z, block) * block);
+    if (in_hole(land, corner.x, corner.z, block)) {
+        return false;
+    }
     const Vec3 within = from_to(position_of(corner), point);
     if (land.map != nullptr) {
         // The hollows of a map's land are drawn only in the nearest blocks.

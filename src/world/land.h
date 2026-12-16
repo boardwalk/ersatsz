@@ -155,6 +155,11 @@ struct LandLevel {
 };
 [[nodiscard]] LandLevel land_level(const Land& land, std::int32_t level, Cell round);
 
+// Whether a square of a land's ground, `across` cells on a side with its
+// north-west corner at cell (x, anything, z), is wholly inside one of the
+// land's holes, and so has no surface.
+[[nodiscard]] bool in_hole(const Land& land, std::int32_t x, std::int32_t z, std::int32_t across);
+
 // The pieces of a land's ground on a rectangle of cells, as blocks of the
 // land's own size: from the corner of cell (x, anything, z), which is a
 // corner of blocks, for whole numbers of blocks each way. They go down to a
@@ -169,7 +174,8 @@ struct LandLevel {
 // triangles that are drawn of that ground near at hand, so what is stood on
 // is what is seen: slopes, the upright walls of the beds, and the floors,
 // roofs and backs of hollows. It is a surface and not a solid: there is
-// nothing under it. Nothing for a land that is not a map's.
+// nothing under it. Nothing for a land that is not a map's, and nothing of a
+// square that is in one of the land's holes.
 //
 // Each triangle is three corners in metres east, up and south of the lowest
 // corner of the cell `from`, counter-clockwise seen from the air.
@@ -205,13 +211,14 @@ struct LandFaces {
 
 // How high the top of a land's ground is over or under a place, in steps
 // above the sea, as the land's own blocks have it: the ground that is stood
-// on. Where there is a hollow, the top of what is over it.
+// on. Where there is a hollow, the top of what is over it. The land's holes
+// are not taken away from it: in one, it is how high the ground would be.
 [[nodiscard]] std::int32_t land_top(const Land& land, const Position& point);
 
 // Whether a point is in the solid ground of the land that a level is part
 // of, as that ground is drawn round the cell `round`: in the blocks of
 // whichever size it is drawn in there. Where nothing of the land is drawn,
-// there is no ground.
+// there is no ground, and nor is there in a block that is in a hole.
 [[nodiscard]] bool in_ground(const Land& land, Cell round, const Position& point);
 
 } // namespace world

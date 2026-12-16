@@ -95,7 +95,7 @@ Site land_site() {
     return {
         .dungeon = std::move(level),
         .ground =
-            [land](world::Cell chunk) {
+            [land = world::Land(land)](world::Cell chunk) {
                 return sim::ChunkGround{
                     .pieces = world::land_ground(land, chunk.x, chunk.z, world::kChunkCells,
                                                  world::kChunkCells),

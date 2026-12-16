@@ -22,7 +22,8 @@
 //                   first reaching 384 m and each after it twice as far as
 //                   the one before: 11 (the default) reaches 393 km, and each
 //                   one fewer half as far; 12 at most
-//   --bot           let a bot play the dungeon
+//   --bot           let a bot play the dungeon; in the world scene, go from
+//                   the start into the dungeon of the site near there
 //   --frames N      exit after N frames
 //   --screenshot F  save the last frame as a PNG
 //   --headless      no window: draw off screen, one tick for every frame, so
@@ -376,7 +377,8 @@ std::unique_ptr<client::Stage> make_stage(const Options& options, render::Render
     }
     if (options.scene == "world") {
         return client::make_world_stage(renderer, options.map.c_str(), world_start(options),
-                                        options.block, options.levels, options.headless);
+                                        options.block, options.levels, options.headless,
+                                        options.bot);
     }
     if (options.scene == "tumble") {
         return client::make_tumble_stage(renderer);

@@ -476,6 +476,10 @@ private:
     }
 
     void add_square(std::int32_t i, std::int32_t j) {
+        if (world::in_hole(patch_.land, patch_.x + (i * patch_.block),
+                           patch_.z + (j * patch_.block), patch_.block)) {
+            return;
+        }
         world::LandSquare square{.corners = {}, .rise = {}, .block = patch_.block};
         for (std::size_t corner = 0; corner < 4; ++corner) {
             const std::int32_t at_i = i + kCorner.at(corner)[0];

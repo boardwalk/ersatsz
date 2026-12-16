@@ -65,11 +65,13 @@ std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, in
                                        bool steady);
 
 // The land of a map, the same way, starting at `start`, or if that is
-// nothing at a place chosen on the world that is kept in assets. Nothing if
-// there is no map at `map_path`.
+// nothing at a place chosen on the world that is kept in assets; with the
+// first site of the world in it, near that place, whatever the start. With
+// `bot`, a bot goes from the start to the top of the site's cutting, round
+// its dungeon and out. Nothing if there is no map at `map_path`.
 std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const char* map_path,
                                         std::optional<world::Cell> start, int block, int levels,
-                                        bool steady);
+                                        bool steady, bool bot);
 
 // The physics test scene from src/tumble.
 std::unique_ptr<Stage> make_tumble_stage(render::Renderer& renderer);

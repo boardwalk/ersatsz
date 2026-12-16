@@ -94,6 +94,54 @@ constexpr std::int32_t kMostEnvelopeFloors = 31;
 // is refused.
 [[nodiscard]] MadeDungeon made_dungeon(std::uint64_t seed, const Box& envelope);
 
+// How a dungeon under the land of a map is come into and gone out of, when
+// it is not in a field of its own: down a ramp in a cutting, open to the
+// sky, from the ground at its west end to the way in on the envelope's west
+// face. The cutting is 4 m wide, with walls of stone 2 m thick either side,
+// a floor of stone under it, and stone over the envelope's top at its east
+// end, so that nothing under the ground can be seen from inside it. The
+// walls go up in lengths of `kCuttingStep`, each as high as it is given,
+// which is to be over the ground beside it: so they follow ground that
+// slopes. The surface of the ground over the cutting has to be taken away,
+// which is for whoever puts it in the land to do: see cutting_air and
+// Land::holes. The way out leads to the top of a block of stone that stands
+// on the ground nearby. All in cells of the world.
+constexpr std::int32_t kCuttingStep = 8;
+
+struct Cutting {
+    // How far west of the envelope it reaches: a whole number of
+    // `kCuttingStep`, and no less than twice as far as its ramp falls, so
+    // that the ramp can be walked.
+    std::int32_t length = 0;
+    // How high the top of its ramp is, at its west end: no lower than the
+    // ground there, so that no gap is left under the edge of the ground.
+    std::int32_t top = 0;
+    // How high the tops of its walls are, a length at a time from the west;
+    // and the top of the stone at its east end, over the envelope.
+    std::vector<std::int32_t> rims;
+    std::int32_t back = 0;
+    // Where the way out leads: the middle of the top of a block of stone,
+    // which goes down to `plinth_bottom`, into the ground.
+    Cell out;
+    std::int32_t plinth_bottom = 0;
+    // Where to stand on the ground just west of it, for a test to begin at.
+    Position approach;
+};
+
+// The air of a dungeon's cutting: from the foot of its ramp up to the top of
+// its highest wall. It is the place to be in that the cutting is, open to
+// the sky.
+[[nodiscard]] Box cutting_air(const Box& envelope, const Cutting& cutting);
+
+// The dungeon of a seed in an envelope under the land, come into by a
+// cutting. What is inside the envelope is the same as in a field: it
+// depends on the seed and the envelope alone. Its rock is the envelope and
+// no more; the ground round it is the land's. Refused if the cutting is too
+// short or too steep, or its ramp's top is not over the way in, or it does
+// not have a height for each length of its walls, each over the way in.
+[[nodiscard]] MadeDungeon made_dungeon(std::uint64_t seed, const Box& envelope,
+                                       const Cutting& cutting);
+
 // Where the way into the dungeon of an envelope comes through its west
 // face: the middle of its sill. It is the same for every seed.
 [[nodiscard]] Position made_mouth(const Box& envelope);

@@ -13,6 +13,7 @@
 #include "world/map.h"
 #include "world/pieces.h"
 #include "world/position.h"
+#include "world/site.h"
 #include "world/spaces.h"
 
 #include <algorithm>
@@ -67,7 +68,7 @@ constexpr float kFlyHurry = 4.0F;
 // The ground of a land for whichever chunk is asked for: blocks of the
 // made-up land, and of the land of a map the surface that is drawn of it.
 sim::Ground land_ground_of(const world::Land& land) {
-    return [land](world::Cell chunk) {
+    return [land = world::Land(land)](world::Cell chunk) {
         return sim::ChunkGround{
             .pieces =
                 world::land_ground(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
@@ -375,7 +376,10 @@ private:
                 return;
             }
         } else if (const world::Cell cell = world::cell_of(feet);
-                   world::in_ground(*dungeon_.land, cell, feet)) {
+                   world::in_ground(*dungeon_.land, cell, feet) &&
+                   std::ranges::none_of(dungeon_.spaces, [&](const world::Space& space) {
+                       return world::inside(space, feet);
+                   })) {
             // Straight up to the top of the ground there, and half a metre
             // over.
             const float top = static_cast<float>(world::land_top(*dungeon_.land, feet)) /
@@ -597,11 +601,26 @@ namespace {
 // km west and 7,197 km north of its middle.
 constexpr world::Cell kWorldStart(-32'694'200, 0, -14'393'400);
 
+// The first site of the world, if there is room for one: a dungeon near
+// where the world scene starts unless told otherwise, under the ground, with
+// a tower beside the way down to it. It is there wherever the scene starts.
+// See world/site.h.
+std::optional<world::MadeDungeon> add_first_site(world::Dungeon& level) {
+    if (!level.land) {
+        return std::nullopt;
+    }
+    const std::optional<world::Site> site = world::site_near(*level.land, kWorldStart);
+    if (!site) {
+        return std::nullopt;
+    }
+    return world::add_site(level, *site, world::site_seed(*site));
+}
+
 } // namespace
 
 std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const char* map_path,
                                         std::optional<world::Cell> start, int block, int levels,
-                                        bool steady) {
+                                        bool steady, bool bot) {
     std::optional<world::Map> read = world::load_map(map_path);
     if (!read || !world::makes_land(*read)) {
         return nullptr;
@@ -609,12 +628,54 @@ std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const char* 
     // The stage's land points into the land of the map, so that is kept for
     // as long as the stage is.
     auto map = std::make_shared<const world::MapLand>(std::move(*read));
-    auto stage = std::make_unique<DungeonStage>(
-        renderer, world::mapped_land(*map, start.value_or(kWorldStart), kLandReach, block, levels),
-        false, steady);
+    world::Dungeon level =
+        world::mapped_land(*map, start.value_or(kWorldStart), kLandReach, block, levels);
+    static_cast<void>(add_first_site(level));
+    auto stage = std::make_unique<DungeonStage>(renderer, std::move(level), bot, steady);
     stage->keep(std::move(map));
     return stage;
 }
+
+namespace {
+
+// Whether the site of a level can be played: from the ground at the top of
+// its cutting, a bot goes down into the dungeon, takes every way of it,
+// opening every door, and comes out by the way out onto the ground, with
+// the land's own surface round it and not a field. Says what happened.
+bool walks_site(const world::Dungeon& level, const std::optional<world::MadeDungeon>& site) {
+    if (!site || !level.land) {
+        std::printf("ersatsz: there is no site near the start\n");
+        return false;
+    }
+    const world::Vec3 away = world::from_to(level.start, level.circuit.front());
+    std::printf("ersatsz: the site is %.0f m from the start, its dungeon of %zu rooms with %zu "
+                "locked doors\n",
+                std::hypot(static_cast<double>(away.x), static_cast<double>(away.z)),
+                site->plan.rooms.size(), level.locks.size());
+    sim::Partition partition(level.pieces, world::moved(level.circuit.front(), {0.0F, 0.3F, 0.0F}),
+                             land_ground_of(*level.land), level.portals, level.locks);
+    bot::Walker walker(level.circuit);
+    constexpr std::uint64_t kMostTicks = 60ULL * 60 * 10;
+    std::uint64_t tick = 0;
+    for (; tick < kMostTicks && walker.places_reached() < level.circuit.size(); ++tick) {
+        partition.step(walker.input(partition));
+    }
+    const std::uint32_t every_door = (1U << level.locks.size()) - 1U;
+    const bool round = walker.places_reached() >= level.circuit.size() &&
+                       partition.portals() == 1 && partition.doors() == every_door &&
+                       partition.falls() == 0;
+    std::printf("ersatsz: a bot %s, in %.0f s: %llu of %zu places, %d of %zu doors opened, "
+                "out by the way out %u times, %u falls\n",
+                round ? "went down into it, round it and out onto the ground"
+                      : "did not get round it",
+                static_cast<double>(tick) * static_cast<double>(sim::kTickSeconds),
+                static_cast<unsigned long long>(walker.places_reached()), level.circuit.size(),
+                std::popcount(partition.doors()), level.locks.size(), partition.portals(),
+                partition.falls());
+    return round;
+}
+
+} // namespace
 
 bool check_world_land(const char* map_path, std::optional<world::Cell> start, int block,
                       int levels) {
@@ -623,8 +684,9 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
         return false;
     }
     const world::MapLand map(std::move(*read));
-    const world::Dungeon level =
+    world::Dungeon level =
         world::mapped_land(map, start.value_or(kWorldStart), kLandReach, block, levels);
+    const std::optional<world::MadeDungeon> site = add_first_site(level);
     if (!level.land || !check_land_surface(*level.land)) {
         return false;
     }
@@ -649,7 +711,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
                 stands ? "is held up by the ground" : "is not held up by the ground",
                 static_cast<double>(height - top),
                 partition.character().on_ground ? "" : ", not at rest");
-    return stands;
+    return walks_site(level, site) && stands;
 }
 
 } // namespace client

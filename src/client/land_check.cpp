@@ -72,6 +72,46 @@ struct Square {
     }
 };
 
+// A hole in a land's surface, by its sides, in metres from the land's
+// centre: see world::Land::holes.
+struct Hole {
+    double west = 0.0;
+    double east = 0.0;
+    double north = 0.0;
+    double south = 0.0;
+
+    // Whether an edge lies along one of its sides.
+    [[nodiscard]] bool has_on_side(const Edge& edge) const {
+        const auto on = [](double value, double at) { return std::abs(value - at) < 1.0e-3; };
+        const auto between = [](double value, double low, double high) {
+            return value > low - 1.0e-3 && value < high + 1.0e-3;
+        };
+        const auto along_x = [&](double at) {
+            return on(edge.from[0], at) && on(edge.to[0], at) &&
+                   between(edge.from[2], north, south) && between(edge.to[2], north, south);
+        };
+        const auto along_z = [&](double at) {
+            return on(edge.from[2], at) && on(edge.to[2], at) &&
+                   between(edge.from[0], west, east) && between(edge.to[0], west, east);
+        };
+        return along_x(west) || along_x(east) || along_z(north) || along_z(south);
+    }
+};
+
+std::vector<Hole> holes_of(const world::Land& land) {
+    std::vector<Hole> holes;
+    holes.reserve(land.holes.size());
+    for (const world::Box& box : land.holes) {
+        holes.push_back({
+            .west = static_cast<double>(box.low.x - land.centre.x) * kCell,
+            .east = static_cast<double>(box.low.x + box.size.x - land.centre.x) * kCell,
+            .north = static_cast<double>(box.low.z - land.centre.z) * kCell,
+            .south = static_cast<double>(box.low.z + box.size.z - land.centre.z) * kCell,
+        });
+    }
+    return holes;
+}
+
 Square square_of(const world::LandLevel& drawn, world::Cell round) {
     return {
         .x = static_cast<double>(drawn.x - round.x) * kCell,
@@ -81,34 +121,43 @@ Square square_of(const world::LandLevel& drawn, world::Cell round) {
 }
 
 // The edges of one tile that have no opposite in the tile: how many of them
-// are inside it, and those that are along its sides.
+// are inside it, those that are along its sides, and how many are round the
+// land's holes, where they are meant to have none.
 struct Open {
     std::size_t inside = 0;
     std::vector<Edge> sides;
+    std::size_t holed = 0;
 };
 
-Open open_edges(const render::MeshData& mesh, const Square& tile, double shift, bool far) {
-    const auto spot = [&](std::uint32_t index) {
+Open open_edges(const render::MeshData& mesh, const Square& tile, double shift, bool far,
+                const std::vector<Hole>& holes) {
+    const auto spot = [&](std::uint32_t index, bool moved_far) {
         const render::Vertex& vertex = mesh.vertices[index];
-        const double moved = far ? shift : 0.0;
+        const double moved = moved_far ? shift : 0.0;
         return Spot{
             tile.x + static_cast<double>(vertex.position.x) +
                 (static_cast<double>(vertex.far_east) * moved),
-            static_cast<double>(far ? vertex.far_height : vertex.position.y),
+            static_cast<double>(moved_far ? vertex.far_height : vertex.position.y),
             tile.z + static_cast<double>(vertex.position.z) +
                 (static_cast<double>(vertex.far_south) * moved),
         };
     };
-    std::map<Key, std::vector<Edge>> edges;
+    // Each edge as it is in the form looked at, and as it is near at hand,
+    // which is where a hole is.
+    struct Both {
+        Edge edge;
+        Edge near;
+    };
+    std::map<Key, std::vector<Both>> edges;
     for (std::size_t first = 0; first + 2 < mesh.indices.size(); first += 3) {
         for (std::size_t corner = 0; corner < 3; ++corner) {
-            const Edge edge{
-                .from = spot(mesh.indices[first + corner]),
-                .to = spot(mesh.indices[first + ((corner + 1) % 3)]),
-            };
+            const std::uint32_t from = mesh.indices[first + corner];
+            const std::uint32_t to = mesh.indices[first + ((corner + 1) % 3)];
+            const Edge edge{.from = spot(from, far), .to = spot(to, far)};
             const Key named = key(edge);
             if (named != turned_round(named)) {
-                edges[named].push_back(edge);
+                edges[named].push_back(
+                    {.edge = edge, .near = {.from = spot(from, false), .to = spot(to, false)}});
             }
         }
     }
@@ -117,8 +166,12 @@ Open open_edges(const render::MeshData& mesh, const Square& tile, double shift, 
         const auto opposite = edges.find(turned_round(named));
         const std::size_t matched = opposite == edges.end() ? 0 : opposite->second.size();
         for (std::size_t spare = matched; spare < same.size(); ++spare) {
-            if (tile.has_on_side(same[spare])) {
-                open.sides.push_back(same[spare]);
+            const Both& both = same[spare];
+            if (std::ranges::any_of(
+                    holes, [&](const Hole& hole) { return hole.has_on_side(both.near); })) {
+                open.holed += 1;
+            } else if (tile.has_on_side(both.edge)) {
+                open.sides.push_back(both.edge);
             } else {
                 open.inside += 1;
             }
@@ -188,6 +241,9 @@ struct Found {
     // For the nearest blocks of a map's land: triangles that are drawn and
     // not stood on, or stood on and not drawn.
     std::size_t unlike = 0;
+    // Edges round the land's holes, which have no opposite as they should
+    // not, near at hand.
+    std::size_t holed = 0;
     // Edges inside tiles with no opposite, near and far.
     std::array<std::size_t, 2> open{};
     // The edges along the sides of tiles, near and far.
@@ -199,6 +255,7 @@ Found look_at(const world::Land& land, std::size_t level, const std::vector<worl
         world::land_level(land, static_cast<std::int32_t>(level), land.centre);
     // How far a whole share of a corner's far shift is: see dungeon_view.cpp.
     const double shift = static_cast<double>(2 * drawn.block) * kCell;
+    const std::vector<Hole> holes = holes_of(land);
     Found found;
     for (const world::Cell corner : tiles) {
         const render::MeshData mesh = land_tile(land, level, corner);
@@ -213,7 +270,8 @@ Found look_at(const world::Land& land, std::size_t level, const std::vector<worl
             found.unlike += unlike_stood_on(land, corner, world::kLandTile * drawn.block, mesh);
         }
         for (std::size_t far = 0; far < 2; ++far) {
-            Open open = open_edges(mesh, tile, shift, far == 1);
+            Open open = open_edges(mesh, tile, shift, far == 1, holes);
+            found.holed += far == 0 ? open.holed : 0;
             found.open.at(far) += open.inside;
             found.sides.at(far).insert(found.sides.at(far).end(), open.sides.begin(),
                                        open.sides.end());
@@ -343,10 +401,10 @@ bool check_land_surface(const world::Land& land) {
                                    : 0.0;
         std::printf("blocks of %g m: %zu tiles, %zu triangles; edges with no opposite inside a "
                     "tile: %zu near, %zu far; between tiles: %zu near, %zu far; off the next size "
-                    "along %.2f m of %.0f m\n",
+                    "along %.2f m of %.0f m; round holes: %zu\n",
                     static_cast<double>(drawn.block) * kCell, here.tiles, here.triangles,
                     here.open[0], here.open[1], between_near, between_far, to_next,
-                    4.0 * outside.across);
+                    4.0 * outside.across, here.holed);
         right = right && here.open[0] == 0 && here.open[1] == 0 && between_near == 0 &&
                 between_far == 0 && to_next <= 0.0;
     }
