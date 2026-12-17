@@ -67,6 +67,44 @@ const settings::Number kRunDistance(kFollowSection, "run_distance", 5.0F, 0.5F, 
                                     "metres out from the point it aims at, running");
 const settings::Number kRunHeight(kFollowSection, "run_height", 0.3F, -2.0F, 3.0F,
                                   "metres above the point followed that it aims at, running");
+const settings::Number
+    kOutdoorWalkDistance(kFollowSection, "outdoor_walk_distance", 5.0F, 0.5F, 50.0F,
+                         "metres out from the point it aims at, outdoors, standing and\n"
+                         "walking");
+const settings::Number
+    kOutdoorWalkHeight(kFollowSection, "outdoor_walk_height", 0.45F, -2.0F, 3.0F,
+                       "metres above the point followed that it aims at, outdoors,\n"
+                       "standing and walking: higher puts the character lower in the\n"
+                       "view, with more of the sky above it");
+const settings::Number
+    kOutdoorWalkPitch(kFollowSection, "outdoor_walk_pitch", -3.0F, -30.0F, 30.0F,
+                      "degrees added to the camera's pitch outdoors, standing and\n"
+                      "walking: below 0 lower, looking more along the ground");
+const settings::Number
+    kOutdoorWalkWider(kFollowSection, "outdoor_walk_wider", 3.0F, -30.0F, 30.0F,
+                      "degrees wider, top to bottom, that the camera sees outdoors,\n"
+                      "standing and walking");
+const settings::Number
+    kOutdoorRunDistance(kFollowSection, "outdoor_run_distance", 6.5F, 0.5F, 50.0F,
+                        "metres out from the point it aims at, outdoors, running");
+const settings::Number
+    kOutdoorRunHeight(kFollowSection, "outdoor_run_height", 0.55F, -2.0F, 3.0F,
+                      "metres above the point followed that it aims at, outdoors,\n"
+                      "running");
+const settings::Number kOutdoorRunPitch(kFollowSection, "outdoor_run_pitch", -5.0F, -30.0F, 30.0F,
+                                        "degrees added to the camera's pitch outdoors, running");
+const settings::Number
+    kOutdoorRunWider(kFollowSection, "outdoor_run_wider", 6.0F, -30.0F, 30.0F,
+                     "degrees wider, top to bottom, that the camera sees outdoors,\n"
+                     "running");
+const settings::Number
+    kOutdoorWiden(kFollowSection, "outdoor_widen", 1.5F, 0.0F, 10.0F,
+                  "half-life in seconds of going over to the outdoor framings on\n"
+                  "stepping outside");
+const settings::Number
+    kOutdoorNarrow(kFollowSection, "outdoor_narrow", 0.3F, 0.0F, 10.0F,
+                   "half-life in seconds of coming back from them on stepping\n"
+                   "inside, quick so that the camera is in before the walls are");
 const settings::Number kRunFrom(kFollowSection, "run_from", 3.3F, 0.0F, 30.0F,
                                 "metres a second up to which it is framed for walking");
 const settings::Number kRunFull(kFollowSection, "run_full", 6.0F, 0.0F, 30.0F,
@@ -115,6 +153,44 @@ const settings::Number kSlopeMost(kFollowSection, "slope_most", 25.0F, 0.0F, 60.
                                   "the most degrees the camera tilts for the ground");
 const settings::Number kSlopeEase(kFollowSection, "slope_ease", 0.3F, 0.0F, 5.0F,
                                   "half-life in seconds of the camera's tilt following the ground");
+
+// How the camera frames the character: how far out it is, in metres, how
+// high above the point followed it aims, in metres, and in degrees what is
+// added to its pitch and how much wider it sees.
+struct Framing {
+    float distance = 0.0F;
+    float height = 0.0F;
+    float pitch = 0.0F;
+    float wider = 0.0F;
+};
+
+Framing mixed(const Framing& from, const Framing& to, float amount) {
+    return {
+        .distance = ease::mix(from.distance, to.distance, amount),
+        .height = ease::mix(from.height, to.height, amount),
+        .pitch = ease::mix(from.pitch, to.pitch, amount),
+        .wider = ease::mix(from.wider, to.wider, amount),
+    };
+}
+
+// The framing that far over to running, from 0 to 1, and to outdoors.
+Framing framing(float running, float outdoors) {
+    const Framing walk{.distance = kWalkDistance.get(), .height = kWalkHeight.get()};
+    const Framing run{.distance = kRunDistance.get(), .height = kRunHeight.get()};
+    const Framing outdoor_walk{
+        .distance = kOutdoorWalkDistance.get(),
+        .height = kOutdoorWalkHeight.get(),
+        .pitch = kOutdoorWalkPitch.get(),
+        .wider = kOutdoorWalkWider.get(),
+    };
+    const Framing outdoor_run{
+        .distance = kOutdoorRunDistance.get(),
+        .height = kOutdoorRunHeight.get(),
+        .pitch = kOutdoorRunPitch.get(),
+        .wider = kOutdoorRunWider.get(),
+    };
+    return mixed(mixed(walk, run, running), mixed(outdoor_walk, outdoor_run, running), outdoors);
+}
 
 // The point on the character that the camera follows is this far above its
 // feet, in metres: as bzr's is 1.5 m up a character of about 1.8 m.
@@ -231,6 +307,7 @@ void FollowCamera::cut(const Subject& subject) {
     south_.reset(0.0F);
     was_speed_ = speed_of(subject);
     running_.reset(running_at(was_speed_));
+    outdoors_.reset(subject.outdoors ? 1.0F : 0.0F);
     zoomed_.reset(zoom_);
     zoom_was_ = zoom_;
     settle_known_ = false;
@@ -272,22 +349,31 @@ void FollowCamera::step(const Subject& subject, float seconds) {
 
     const float speed = speed_of(subject);
     running_.step(running_at(was_speed_), running_at(speed), kBlend.get(), seconds);
+    // Out to the outdoor framings slowly, so that stepping outside opens the
+    // view up, and back quickly.
+    const float outdoors = subject.outdoors ? 1.0F : 0.0F;
+    outdoors_.step(outdoors, outdoors,
+                   outdoors > outdoors_.value ? kOutdoorWiden.get() : kOutdoorNarrow.get(),
+                   seconds);
     was_speed_ = speed;
     zoomed_.step(zoom_was_, zoom_, kZoomHalfLife, seconds);
     zoom_was_ = zoom_;
 }
 
 FollowCamera::Shot FollowCamera::shot() const {
-    const float running = std::clamp(running_.value, 0.0F, 1.0F);
-    const float distance =
-        ease::mix(kWalkDistance.get(), kRunDistance.get(), running) * zoomed_.value;
-    const float height = ease::mix(kWalkHeight.get(), kRunHeight.get(), running);
+    const Framing frame =
+        framing(std::clamp(running_.value, 0.0F, 1.0F), std::clamp(outdoors_.value, 0.0F, 1.0F));
     const world::Position aim =
-        world::moved(origin_, {east_.value, up_.value + height, south_.value});
-    const float pitch = std::clamp(pitch_ + tilt_.value, -89.0F * kDegree, 89.0F * kDegree);
+        world::moved(origin_, {east_.value, up_.value + frame.height, south_.value});
+    const float pitch = std::clamp(pitch_ + tilt_.value + (frame.pitch * kDegree), -89.0F * kDegree,
+                                   89.0F * kDegree);
     const world::Vec3 out(std::cos(pitch) * std::sin(yaw_), std::sin(pitch),
                           std::cos(pitch) * std::cos(yaw_));
-    return {.eye = world::moved(aim, out * distance), .aim = aim};
+    return {
+        .eye = world::moved(aim, out * (frame.distance * zoomed_.value)),
+        .aim = aim,
+        .wider = frame.wider * kDegree,
+    };
 }
 
 void FollowCamera::handle(const SDL_Event& event) {

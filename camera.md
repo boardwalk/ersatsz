@@ -122,8 +122,8 @@ bzr's code on `main`, and its branch `outdoor-camera` for outdoors:
 | Follow | half-life 0.15 s across, 0.2 s up and down |
 | Settle | half-life 0.25 s, 0.5 s after the player last turned it, unless running within 10 degrees of straight at it, round all the same after 0.6 s, at most 150 degrees a second; pitch back by half-life 0.5 s |
 | Slope | 0.6 degrees for a degree, at most 25, half-life 0.3 s |
-| Outdoors walking | 3.8 m out, aimed 0.45 m above, 3 degrees lower, 3 wider |
-| Outdoors running | 5.0 m out, aimed 0.55 m above, 5 degrees lower, 6 wider |
+| Outdoors walking | 5.0 m out (bzr's 3.8, kept in proportion to the walking 4.0), aimed 0.45 m above, 3 degrees lower, 3 wider |
+| Outdoors running | 6.5 m out (bzr's 5.0, kept in proportion to the running 5.0), aimed 0.55 m above, 5 degrees lower, 6 wider |
 | Outdoors | out by half-life 1.5 s, in by 0.3 s |
 
 Two do not carry over as numbers. bzr's pivot is 1.5 m up a character of
@@ -163,6 +163,13 @@ As built in step 5: the tilt is bzr's, in the camera_follow section (`slope`,
 for drawing, the way up of the ground it stands on, the same that it walks
 up ramps by; ground too steep to stand on counts as level. That is only
 reported, and does not change how the simulation goes.
+
+As built in step 6: the outdoor framings are bzr's, in the camera_follow
+section, their distances kept in proportion to the indoor ones as moved out.
+Outdoors is where the camera looks into no room (the place the view is cut
+for is none); a cut works out that place first, so that a start in a room is
+framed for the room. "Wider" is added to how far the camera sees from top to
+bottom; bzr added it to the game's field of view.
 
 ## Walls
 

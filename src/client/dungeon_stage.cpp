@@ -343,6 +343,7 @@ public:
             const FollowCamera::Shot shot = camera_.shot();
             scene.camera.position = to_render(world::from_to(view, shot.eye));
             scene.camera.target = to_render(world::from_to(view, shot.aim));
+            scene.camera.fov_y_radians += shot.wider;
         }
         scene.background = kSky;
         if (dungeon_.land) {
@@ -624,12 +625,18 @@ private:
             .velocity = character.velocity,
             .facing = character.facing,
             .ground_up = character.on_ground ? std::optional(character.ground_up) : std::nullopt,
+            // Outdoors where the camera looks into no room.
+            .outdoors = !here_,
         };
     }
 
     // Puts the camera at once where it would settle round the character, and
-    // looks at what it looks at.
+    // looks at what it looks at. Whether it is outdoors depends on where it
+    // looks, so it is put once to find that out, and again framed for it.
     void cut_camera() {
+        camera_.cut(subject());
+        focus_ = camera_.shot().aim;
+        here_ = place_of(focus_);
         camera_.cut(subject());
         focus_ = camera_.shot().aim;
     }

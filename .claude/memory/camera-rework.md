@@ -28,3 +28,5 @@ User steers after first play, 2026-12-16: framings moved out (walk 4 m, run 5 m,
 Step 4 built 2026-12-16 (uncommitted when written): settling in behind inside `FollowCamera::settle` (bzr's Settle, no tilt), `client::Steering` keeping the push's way across the ground (keys and left stick; not while flying), `--camera` pins the camera until the player turns it (so the doorway picture did not change). A scratch run (not kept) showed a push held right runs straight with steering, and circles at about 30 degrees a second without it. Only the dungeon reference picture changed.
 
 Step 4 committed as 26bc844. Step 5 built 2026-12-16 (uncommitted when written): `FollowCamera::tilt`, `sim::CharacterView::ground_up` (reported only; checksums unchanged). Dungeon and land reference pictures changed.
+
+Step 5 committed as 2fd45ea. Step 6 built 2026-12-16 (uncommitted when written): outdoor framings in `framing()` in camera.cpp, outdoors = `!here_`, distances 5.0/6.5 m (bzr's ratios on the user's 4/5; flagged to the user, alternative was the user's 4/5 outdoors with bzr's 3/3.8 indoors). Only the land picture changed.

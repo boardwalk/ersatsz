@@ -53,7 +53,9 @@ struct OrbitCamera {
 // down is theirs, by the mouse and the right stick, and so is how near it is,
 // by the wheel. What it does by itself is how it frames the character: how
 // far out it is and how high it aims, one way walking and another running,
-// blended by how fast the character goes; and it follows the character by
+// blended by how fast the character goes, and another pair outdoors, further
+// out, lower and wider, eased in slowly on stepping outside and back quickly
+// on stepping in; and it follows the character by
 // springs (ease::Spring), so that it starts and stops smoothly. Its settings
 // are the camera and camera_follow sections.
 //
@@ -75,19 +77,23 @@ struct OrbitCamera {
 class FollowCamera {
 public:
     // What the camera follows: where the character's feet are, how fast it
-    // is going, which way it faces across the ground, and the way up of the
-    // ground it stands on, if it is on the ground.
+    // is going, which way it faces across the ground, the way up of the
+    // ground it stands on, if it is on the ground; and whether the camera is
+    // outdoors, looking at no room.
     struct Subject {
         world::Position feet;
         world::Vec3 velocity;
         world::Vec3 facing;
         std::optional<world::Vec3> ground_up;
+        bool outdoors = false;
     };
 
-    // Where the camera is, and the point it looks at.
+    // Where the camera is, the point it looks at, and how much wider than
+    // usual it sees, in radians from top to bottom.
     struct Shot {
         world::Position eye;
         world::Position aim;
+        float wider = 0.0F;
     };
 
     // Puts it where it would settle round the subject with nothing moving:
@@ -156,8 +162,10 @@ private:
     ease::Spring east_;
     ease::Spring up_;
     ease::Spring south_;
-    // How far over to the running framing, from 0 to 1.
+    // How far over to the running framing, from 0 to 1, and to the outdoor
+    // framings.
     ease::Spring running_;
+    ease::Spring outdoors_;
 
     // Which way the player has turned it.
     float yaw_ = 0.0F;
