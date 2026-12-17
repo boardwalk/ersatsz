@@ -219,11 +219,144 @@ local function check_input()
     readout:close()
 end
 
+local function check_widgets()
+    local said = {}
+    local volume, lit, quality, name = 0.5, false, 1, "ab"
+    local win
+    win = ui.window({
+        x = 0,
+        y = 0,
+        pad = 0,
+        modal = true,
+        title = "Check",
+        on_close = function(w)
+            said.closed = w
+        end,
+        view = function()
+            local rows = {}
+            for i = 1, 10 do
+                table.insert(rows, ui.button({ `row {i}`, key = i, height = 20 }))
+            end
+            rows.height = 60
+            return ui.column({
+                gap = 0,
+                ui.slider({ value = volume, min = 0, max = 10, step = 1, width = 112, fill_across = false, on_change = function(v)
+                    volume = v
+                    win:refresh()
+                end, on_release = function(v)
+                    said.released = v
+                end }),
+                ui.checkbox({ "Lit", checked = lit, on_change = function(on)
+                    lit = on
+                    win:refresh()
+                end }),
+                ui.menu({ choices = { "a", "b", "c" }, selected = quality, width = 120, on_change = function(i)
+                    quality = i
+                    win:refresh()
+                end }),
+                ui.field({ text = name, on_commit = function(text)
+                    name = text
+                    win:refresh()
+                end, on_edit = function(text)
+                    said.edited = text
+                end }),
+                ui.button({ "Off", disabled = true, on_click = function()
+                    said.disabled_clicked = true
+                end }),
+                ui.list(rows),
+            })
+        end,
+    })
+    win:open()
+    local function child(i)
+        return win.tree.children[i]
+    end
+    local function click_at(x, y)
+        ui.event({ kind = "mouse_down", name = "left", x = x, y = y })
+        ui.event({ kind = "mouse_up", name = "left", x = x, y = y })
+    end
+    local slider = child(1)
+    -- 12 wide thumb: 100 points of travel for 0 to 10.
+    ui.event({ kind = "mouse_down", name = "left", x = slider.x + 6 + 30, y = slider.y + 5 })
+    expect(volume == 3, "pressing a slider moves it to the press, stepped")
+    ui.event({ kind = "mouse_move", x = slider.x + 6 + 71, y = slider.y + 200 })
+    expect(volume == 7 and said.released == nil, "dragging it moves it")
+    ui.event({ kind = "mouse_up", name = "left", x = slider.x + 6 + 71, y = slider.y + 200 })
+    expect(said.released == 7, "letting it go says where it rests")
+    ui.event({ kind = "key_down", name = "tab" })
+    ui.event({ kind = "key_down", name = "right" })
+    expect(volume == 8, "the arrow keys move a slider with the focus a step")
+
+    local box = child(2)
+    click_at(box.x + 2, box.y + 2)
+    expect(lit, "clicking a checkbox checks it")
+    click_at(child(2).x + 2, child(2).y + 2)
+    expect(not lit, "and again unchecks it")
+
+    local menu = child(3)
+    click_at(menu.x + menu.w - 2, menu.y + 2)
+    expect(quality == 2, "clicking a menu's right half steps it on")
+    click_at(child(3).x + 2, child(3).y + 2)
+    click_at(child(3).x + 2, child(3).y + 2)
+    expect(quality == 3, "and its left half back, round from the first to the last")
+
+    local field = child(4)
+    click_at(field.x + 2, field.y + 2)
+    expect(ui.event({ kind = "text", text = "c" }), "a field with the focus takes what is typed")
+    expect(ui.event({ kind = "key_down", name = "w" }), "and the keys")
+    ui.event({ kind = "text", text = "é" })
+    ui.event({ kind = "key_down", name = "left" })
+    ui.event({ kind = "key_down", name = "backspace" })
+    expect(said.edited == "abé", "typing, moving back a character and rubbing one out edits it")
+    ui.event({ kind = "key_down", name = "return" })
+    expect(name == "abé", "Return commits what was typed")
+    click_at(child(4).x + 2, child(4).y + 2)
+    ui.event({ kind = "text", text = "zz" })
+    ui.event({ kind = "key_down", name = "escape" })
+    expect(name == "abé", "Escape puts it back")
+    click_at(child(4).x + 2, child(4).y + 2)
+    ui.event({ kind = "text", text = "!" })
+    click_at(child(1).x + 2, child(1).y + 2)
+    expect(name == "abé!", "a click away commits it")
+    expect(not ui.event({ kind = "text", text = "x" }), "with no field focused, nothing typed is taken")
+
+    local off = child(5)
+    click_at(off.x + 2, off.y + 2)
+    expect(not said.disabled_clicked, "a button that is off cannot be clicked")
+
+    local list = child(6)
+    expect(list.h == 60 and list.content == 200, "a list is as high as it is told, its rows as high as they come")
+    ui.event({ kind = "mouse_move", x = list.x + 5, y = list.y + 5 })
+    ui.event({ kind = "wheel", x = 0, y = -1 })
+    expect(list.children[1].y == list.y - 40, "the wheel scrolls a list")
+    ui.event({ kind = "wheel", x = 0, y = -10 })
+    expect(list.children[10].y + 20 == list.y + list.h, "but no further than its last row")
+    for _ = 1, 5 do
+        ui.event({ kind = "key_down", name = "tab" })
+    end
+    expect(name == "abé!", "Tab through a field leaves it as it was")
+    expect(list.children[1].state and list.children[1].state.focused, "Tab reaches a list's rows, through a field")
+    expect(list.children[1].y == list.y, "and the list scrolls to the one focused")
+
+    local x, y = win:box()
+    ui.frame(640, 360)
+    ui.event({ kind = "mouse_down", name = "left", x = x + 5, y = y + 5 })
+    ui.event({ kind = "mouse_move", x = x + 105, y = y + 55 })
+    ui.event({ kind = "mouse_up", name = "left", x = x + 105, y = y + 55 })
+    local moved_x, moved_y = win:box()
+    expect(moved_x == x + 100 and moved_y == y + 50, "a window is dragged by its title")
+    local cx, cy = win:close_box()
+    click_at(cx + 2, cy + 2)
+    expect(said.closed == win, "its close button calls on_close")
+    win:close()
+end
+
 check_rows_and_columns()
 check_stacks_and_text()
 check_refresh()
 check_windows()
 check_input()
+check_widgets()
 
 -- Two windows, the one opened first over the other.
 local over = ui.window({ x = 0, y = 0, level = 20, ground = { 1, 0, 0 } })

@@ -35,6 +35,12 @@
 //                                                 reach above the baseline and
 //                                                 below it, and the gap it
 //                                                 leaves between lines
+//     host.clip(left, top, right, bottom)         cuts what is drawn from now
+//                                                 on to a box, within the box
+//                                                 cut to before, until
+//     host.unclip()                               puts back the box before
+//     host.text_input(wanted)                     whether the scripts want
+//                                                 text typed: see Event
 //
 // The scripts measure in points, each `scale` of the picture's pixels (see
 // Host::frame), from the picture's top left; text sizes are points to the
@@ -85,10 +91,13 @@ using Facts = std::vector<Fact>;
 //   pad_axis                 name: "left_x", "left_y", "right_x", "right_y",
 //                            "left_trigger" or "right_trigger"; value: -1 to
 //                            1, down and right positive, a trigger 0 to 1
+//   text                     text: what was typed, as UTF-8, only while the
+//                            scripts want text (host.text_input)
 // Fields that say nothing are left out.
 struct Event {
     std::string kind;
     std::string name;
+    std::string text;
     float x = 0.0F;
     float y = 0.0F;
     float value = 0.0F;
@@ -125,6 +134,10 @@ public:
     // it, and false if the game should have it, as it should when the entry
     // has no event function, or the scripts fail.
     bool event(const Event& event);
+
+    // Whether the scripts want text typed, which the client should ask its
+    // window for.
+    [[nodiscard]] bool wants_text() const;
 
     // Why the scripts cannot draw, or nothing if they can.
     [[nodiscard]] const std::string& error() const;

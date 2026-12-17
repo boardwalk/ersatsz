@@ -911,11 +911,21 @@ void tell_interface(const Options& options, const client::Stage& stage, const Ti
     interface.facts = interface_facts(stage, timer, readout, frame);
 }
 
-// Keeps the interface's density that of the screen the window is on.
-void follow_density(SDL_Window* window, Interface& interface) {
-    if (window != nullptr) {
-        const float density = SDL_GetWindowPixelDensity(window);
-        interface.density = density > 0.0F ? density : 1.0F;
+// Keeps the interface's density that of the screen the window is on, and
+// the window taking text when the interface wants it.
+void follow_window(SDL_Window* window, Interface& interface) {
+    if (window == nullptr) {
+        return;
+    }
+    const float density = SDL_GetWindowPixelDensity(window);
+    interface.density = density > 0.0F ? density : 1.0F;
+    const bool wanted = interface.host && interface.host->wants_text();
+    if (wanted != SDL_TextInputActive(window)) {
+        if (wanted) {
+            SDL_StartTextInput(window);
+        } else {
+            SDL_StopTextInput(window);
+        }
     }
 }
 
@@ -941,7 +951,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         settings::poll();
         Asked asked;
         std::vector<SDL_Event> events;
-        follow_density(window, interface);
+        follow_window(window, interface);
         if (!options.headless) {
             hold_to_rate(began);
             asked = handle_events(stage, wires, interface.host ? &*interface.host : nullptr,

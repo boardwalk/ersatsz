@@ -298,6 +298,8 @@ RENDER_CHECKS = {
     # Text over the world, light on dark and dark on light, at the sizes
     # the interface draws it, drawn by an interface script.
     "text": ["--scene", "land", "--frames", "30", "--interface", "text_sample"],
+    # Every widget of the interface's toolkit, in a window over the world.
+    "widgets": ["--scene", "land", "--frames", "30", "--interface", "gallery"],
     "tumble": ["--scene", "tumble", "--frames", "240"],
     # The way out of a made dungeon, with what is seen through its doorway.
     "doorway": [

@@ -15,6 +15,7 @@
 #include "text/fonts.h"
 #include "text/layout.h"
 
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -162,7 +163,7 @@ return {
 }
 )");
     host.look();
-    interface::Event given{.kind = "key_down", .name = "a", .repeat = true};
+    interface::Event given{.kind = "key_down", .name = "a", .text = "", .repeat = true};
     expect(host.event(given), "an event the entry takes is taken");
     given.name = "b";
     expect(!host.event(given), "and one it does not is not");
@@ -177,6 +178,48 @@ return {
                scaled[1].left == expected.glyphs[0].left && scaled[1].top == expected.glyphs[0].top,
            "and its text is drawn at twice the size, in twice as far: the entry is given the "
            "event as a table");
+
+    write(folder / "main.luau", R"(
+local host = require("host")
+return {
+    frame = function()
+        host.clip(10, 20, 50, 60)
+        host.clip(0, 0, 40, 100)
+        host.fill(0, 0, 100, 100, { 1, 1, 1 })
+        host.unclip()
+        host.fill(30, 0, 100, 100, { 1, 1, 1 })
+        host.fill(60, 0, 100, 100, { 1, 1, 1 })
+        host.unclip()
+        host.text(0, 60, "W", 40, { 1, 1, 1 })
+        host.clip(0, 0, 640, 55)
+        host.text(0, 60, "W", 40, { 1, 1, 1 })
+        host.unclip()
+    end,
+}
+)");
+    drawn = frame(host);
+    const auto box_is = [&](std::size_t i, float left, float top, float right, float bottom) {
+        return i < drawn.size() && drawn[i].left == left && drawn[i].top == top &&
+               drawn[i].right == right && drawn[i].bottom == bottom;
+    };
+    expect(host.error().empty() && drawn.size() == 4 && box_is(0, 10.0F, 20.0F, 40.0F, 60.0F) &&
+               box_is(1, 30.0F, 20.0F, 50.0F, 60.0F),
+           "what is drawn is cut to the clip box, within the one before, and none of what falls "
+           "outside it is drawn");
+    if (drawn.size() == 4) {
+        const render::Quad& whole = drawn[2];
+        const render::Quad& cut = drawn[3];
+        const float down = (whole.v1 - whole.v0) / (whole.bottom - whole.top);
+        expect(cut.bottom == 55.0F && cut.top == whole.top && cut.v0 == whole.v0 &&
+                   std::abs(cut.v1 - (whole.v0 + ((55.0F - whole.top) * down))) < 1e-3F,
+               "a glyph cut by the clip box has its field cut with it");
+    }
+    write(folder / "main.luau", R"(
+local host = require("host")
+return { frame = function() host.unclip() end }
+)");
+    drawn = frame(host);
+    expect(has(host.error(), "nothing is clipped"), "unclipping what is not clipped is an error");
 
     write(folder / "main.luau", "return {}\n");
     drawn = frame(host, facts);

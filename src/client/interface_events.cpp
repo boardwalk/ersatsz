@@ -89,6 +89,10 @@ std::optional<interface::Event> interface_event(const SDL_Event& event, float po
         given.kind = event.gbutton.down ? "pad_down" : "pad_up";
         given.name = pad_button(event.gbutton.button);
         return given;
+    case SDL_EVENT_TEXT_INPUT:
+        given.kind = "text";
+        given.text = event.text.text != nullptr ? event.text.text : "";
+        return given;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
         given.kind = "pad_axis";
         given.name = pad_axis(event.gaxis.axis);

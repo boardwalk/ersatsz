@@ -104,6 +104,14 @@ std::vector<std::string> lines_of(const std::string& text) {
     return lines;
 }
 
+// A box on the picture, in its pixels.
+struct Box {
+    float left = 0.0F;
+    float top = 0.0F;
+    float right = 0.0F;
+    float bottom = 0.0F;
+};
+
 } // namespace
 
 float linear(float encoded) {
@@ -145,6 +153,11 @@ struct Host::Running {
     // picture's pixels the scripts' one is.
     std::vector<render::Quad> drawn;
     float scale = 1.0F;
+    // The boxes what is drawn is cut to, in the picture's pixels, each
+    // within the one before: see host.clip.
+    std::vector<Box> clips;
+    // Whether the scripts want text typed: see host.text_input.
+    bool wants_text = false;
 
     Stamp stamp;
     Clock::time_point next_look;
@@ -172,6 +185,7 @@ struct Host::Running {
     void start() {
         state.reset();
         entry_ref = LUA_NOREF;
+        wants_text = false;
         stamp = stamp_of(folder);
         error.clear();
         state.reset(luaL_newstate());
@@ -221,6 +235,7 @@ struct Host::Running {
     void frame(const Facts& facts, float width, float height, float scale_,
                std::vector<render::Quad>& overlay) {
         drawn.clear();
+        clips.clear();
         scale = scale_;
         if (lua_State* L = state.get(); L != nullptr) {
             lua_getref(L, entry_ref);
@@ -290,6 +305,7 @@ struct Host::Running {
         };
         text("kind", event.kind);
         text("name", event.name);
+        text("text", event.text);
         number("x", event.x);
         number("y", event.y);
         number("value", event.value);
@@ -488,7 +504,7 @@ struct Host::Running {
         const auto edge = [&](int index) {
             return std::round(number_at(L, index) * running.scale);
         };
-        running.drawn.push_back({
+        running.put({
             .kind = render::Quad::Kind::Fill,
             .left = edge(1),
             .top = edge(2),
@@ -505,6 +521,68 @@ struct Host::Running {
         return 0;
     }
 
+    // Adds a quad to what is drawn, cut to the clip box if there is one: a
+    // glyph's field cut with it, in step.
+    void put(render::Quad quad) {
+        if (!clips.empty()) {
+            const Box& clip = clips.back();
+            const float left = std::max(quad.left, clip.left);
+            const float top = std::max(quad.top, clip.top);
+            const float right = std::min(quad.right, clip.right);
+            const float bottom = std::min(quad.bottom, clip.bottom);
+            if (left >= right || top >= bottom) {
+                return;
+            }
+            const float across = (quad.u1 - quad.u0) / std::max(quad.right - quad.left, 1e-6F);
+            const float down = (quad.v1 - quad.v0) / std::max(quad.bottom - quad.top, 1e-6F);
+            quad.u0 += (left - quad.left) * across;
+            quad.u1 -= (quad.right - right) * across;
+            quad.v0 += (top - quad.top) * down;
+            quad.v1 -= (quad.bottom - bottom) * down;
+            quad.left = left;
+            quad.top = top;
+            quad.right = right;
+            quad.bottom = bottom;
+        }
+        drawn.push_back(quad);
+    }
+
+    // host.clip(left, top, right, bottom): what is drawn from now on is cut
+    // to that box, and to the clip box before it, until host.unclip().
+    static int clip(lua_State* L) {
+        Running& running = of(L);
+        const auto edge = [&](int index) {
+            return std::round(number_at(L, index) * running.scale);
+        };
+        Box box{.left = edge(1), .top = edge(2), .right = edge(3), .bottom = edge(4)};
+        if (!running.clips.empty()) {
+            const Box& outer = running.clips.back();
+            box.left = std::max(box.left, outer.left);
+            box.top = std::max(box.top, outer.top);
+            box.right = std::min(box.right, outer.right);
+            box.bottom = std::min(box.bottom, outer.bottom);
+        }
+        running.clips.push_back(box);
+        return 0;
+    }
+
+    // host.unclip(): what is drawn is cut as it was before the last clip.
+    static int unclip(lua_State* L) {
+        Running& running = of(L);
+        if (running.clips.empty()) {
+            luaL_error(L, "host.unclip: nothing is clipped");
+        }
+        running.clips.pop_back();
+        return 0;
+    }
+
+    // host.text_input(wanted): whether the scripts want text typed, as a
+    // field with the focus does.
+    static int text_input(lua_State* L) {
+        of(L).wants_text = lua_toboolean(L, 1) != 0;
+        return 0;
+    }
+
     // host.text(x, baseline, words, size, color): how wide it is.
     static int draw_text(lua_State* L) {
         Running& running = of(L);
@@ -512,7 +590,11 @@ struct Host::Running {
         const text::Line line =
             text::lay_out(running.fonts, running.face, words_at(L, 3), size_at(L, 4) * scale,
                           number_at(L, 1) * scale, number_at(L, 2) * scale);
-        add_text(line, color_at(L, 5), running.drawn);
+        std::vector<render::Quad> glyphs;
+        add_text(line, color_at(L, 5), glyphs);
+        for (const render::Quad& glyph : glyphs) {
+            running.put(glyph);
+        }
         lua_pushnumber(L, static_cast<double>(line.width / scale));
         return 1;
     }
@@ -543,11 +625,14 @@ struct Host::Running {
     static void register_host(lua_State* L) {
         lua_getfield(L, LUA_REGISTRYINDEX, kModules);
         lua_newtable(L);
-        const std::array<std::pair<const char*, lua_CFunction>, 4> functions = {
+        const std::array<std::pair<const char*, lua_CFunction>, 7> functions = {
             std::pair<const char*, lua_CFunction>{"fill", fill},
             std::pair<const char*, lua_CFunction>{"text", draw_text},
             std::pair<const char*, lua_CFunction>{"measure", measure},
             std::pair<const char*, lua_CFunction>{"metrics", metrics},
+            std::pair<const char*, lua_CFunction>{"clip", clip},
+            std::pair<const char*, lua_CFunction>{"unclip", unclip},
+            std::pair<const char*, lua_CFunction>{"text_input", text_input},
         };
         for (const auto& [name, function] : functions) {
             lua_pushcfunction(L, function, name);
@@ -588,6 +673,10 @@ void Host::frame(const Facts& facts, float width, float height, float scale,
 
 bool Host::event(const Event& event) {
     return running_->event(event);
+}
+
+bool Host::wants_text() const {
+    return running_->state != nullptr && running_->wants_text;
 }
 
 const std::string& Host::error() const {
