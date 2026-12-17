@@ -40,8 +40,8 @@ public:
         return tumble_scene(world_, meshes_, camera_);
     }
 
-    [[nodiscard]] std::string status() const override {
-        return "physics test";
+    [[nodiscard]] std::vector<std::string> status() const override {
+        return {"physics test"};
     }
 
 private:

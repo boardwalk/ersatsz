@@ -1,0 +1,522 @@
+#include "interface/host.h"
+
+#include "text/layout.h"
+
+#include "lua.h"
+#include "luacode.h"
+#include "lualib.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <system_error>
+#include <tuple>
+#include <utility>
+
+namespace interface {
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+// How long the scripts may run for when they are started, and in a frame.
+// Far longer than they should ever take, even in a build with every check
+// on: it only stops one that will not stop.
+constexpr auto kStartFor = std::chrono::milliseconds(500);
+constexpr auto kFrameFor = std::chrono::milliseconds(100);
+
+// How often the folder is looked at for changes.
+constexpr auto kLookEvery = std::chrono::milliseconds(500);
+
+// The sizes text may be drawn at, in pixels to the em.
+constexpr float kSmallestText = 1.0F;
+constexpr float kLargestText = 512.0F;
+
+// Where in the registry the scripts already run keep what they gave back,
+// by name; and the mark a script carries while it runs, so that a script
+// that requires itself, or one that requires it, is caught.
+constexpr const char* kModules = "interface.modules";
+constexpr const char* kRunning = "interface.running";
+
+// How an error is shown over the picture: its size, its colours, and how
+// much of it.
+constexpr float kErrorSize = 14.0F;
+constexpr std::size_t kErrorLines = 12;
+
+// What each file of the folder was when it was last looked at.
+using Stamp = std::vector<std::tuple<std::string, std::filesystem::file_time_type, std::uintmax_t>>;
+
+Stamp stamp_of(const std::filesystem::path& folder) {
+    Stamp stamp;
+    std::error_code failed;
+    for (const auto& entry : std::filesystem::directory_iterator(folder, failed)) {
+        if (entry.path().extension() != ".luau") {
+            continue;
+        }
+        std::error_code missing;
+        stamp.emplace_back(entry.path().filename().string(), entry.last_write_time(missing),
+                           entry.file_size(missing));
+    }
+    std::ranges::sort(stamp);
+    return stamp;
+}
+
+std::optional<std::string> contents(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return std::nullopt;
+    }
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad()) {
+        return std::nullopt;
+    }
+    return text;
+}
+
+// Whether a script's name is one require takes: a lower-case word or words
+// joined by '_', so that it can only name a file in the folder.
+bool plain_name(std::string_view name) {
+    if (name.empty() || name.front() < 'a' || name.front() > 'z') {
+        return false;
+    }
+    return std::ranges::all_of(
+        name, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+}
+
+std::vector<std::string> lines_of(const std::string& text) {
+    std::vector<std::string> lines;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t end = text.find('\n', start);
+        lines.push_back(
+            text.substr(start, end == std::string::npos ? std::string::npos : end - start));
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return lines;
+}
+
+} // namespace
+
+float linear(float encoded) {
+    return encoded <= 0.04045F ? encoded / 12.92F : std::pow((encoded + 0.055F) / 1.055F, 2.4F);
+}
+
+void add_text(const text::Line& line, render::Rgba color, std::vector<render::Quad>& overlay) {
+    for (const text::Placed& glyph : line.glyphs) {
+        overlay.push_back({
+            .kind = render::Quad::Kind::Glyph,
+            .left = glyph.left,
+            .top = glyph.top,
+            .right = glyph.right,
+            .bottom = glyph.bottom,
+            .color = color,
+            .page = glyph.page,
+            .u0 = glyph.u0,
+            .v0 = glyph.v0,
+            .u1 = glyph.u1,
+            .v1 = glyph.v1,
+            .weight = line.weight,
+        });
+    }
+}
+
+struct Host::Running {
+    std::filesystem::path folder;
+    std::string entry;
+    text::Fonts& fonts;
+    text::FaceId face;
+
+    // The scripts' state, and in its registry the table the entry gave back:
+    // none while they cannot run.
+    std::unique_ptr<lua_State, decltype(&lua_close)> state{nullptr, &lua_close};
+    int entry_ref = LUA_NOREF;
+    // When the scripts must stop by, if they are running.
+    std::optional<Clock::time_point> deadline;
+    // What the frame being drawn has drawn so far.
+    std::vector<render::Quad> drawn;
+
+    Stamp stamp;
+    Clock::time_point next_look;
+    std::string error;
+    std::string reported;
+
+    Running(std::filesystem::path folder_, std::string entry_, text::Fonts& fonts_,
+            text::FaceId face_)
+        : folder(std::move(folder_)), entry(std::move(entry_)), fonts(fonts_), face(face_) {}
+
+    static Running& of(lua_State* state) {
+        return *static_cast<Running*>(lua_callbacks(state)->userdata);
+    }
+
+    // Says why the scripts cannot draw, if that is not what was said last.
+    void fail(std::string why) {
+        error = std::move(why);
+        if (error != reported) {
+            std::fprintf(stderr, "ersatsz: interface: %s\n", error.c_str());
+            reported = error;
+        }
+    }
+
+    // Starts the scripts afresh from the entry.
+    void start() {
+        state.reset();
+        entry_ref = LUA_NOREF;
+        stamp = stamp_of(folder);
+        error.clear();
+        state.reset(luaL_newstate());
+        lua_State* L = state.get();
+        lua_callbacks(L)->userdata = this;
+        lua_callbacks(L)->interrupt = interrupt;
+        luaL_openlibs(L);
+        lua_newtable(L);
+        lua_setfield(L, LUA_REGISTRYINDEX, kModules);
+        lua_newtable(L);
+        lua_setfield(L, LUA_REGISTRYINDEX, kRunning);
+        register_host(L);
+        lua_pushcfunction(L, require, "require");
+        lua_setglobal(L, "require");
+        luaL_sandbox(L);
+
+        deadline = Clock::now() + kStartFor;
+        lua_pushcfunction(L, require, "require");
+        lua_pushlstring(L, entry.data(), entry.size());
+        const int status = lua_pcall(L, 1, 1, 0);
+        deadline.reset();
+        if (status != LUA_OK) {
+            fail(lua_tostring(L, -1));
+            state.reset();
+            return;
+        }
+        if (!lua_istable(L, -1)) {
+            fail(entry + ".luau gives back " + luaL_typename(L, -1) + ", not a table");
+            state.reset();
+            return;
+        }
+        lua_getfield(L, -1, "frame");
+        const bool drawable = lua_isfunction(L, -1);
+        lua_pop(L, 1);
+        if (!drawable) {
+            fail(entry + ".luau gives back no frame function");
+            state.reset();
+            return;
+        }
+        entry_ref = lua_ref(L, -1);
+        lua_pop(L, 1);
+        reported.clear();
+        std::fprintf(stderr, "ersatsz: interface: started from %s\n",
+                     (folder / (entry + ".luau")).string().c_str());
+    }
+
+    void frame(const Facts& facts, float width, float height, std::vector<render::Quad>& overlay) {
+        drawn.clear();
+        if (lua_State* L = state.get(); L != nullptr) {
+            lua_getref(L, entry_ref);
+            lua_getfield(L, -1, "frame");
+            lua_remove(L, -2);
+            push_facts(L, facts);
+            lua_pushnumber(L, static_cast<double>(width));
+            lua_pushnumber(L, static_cast<double>(height));
+            deadline = Clock::now() + kFrameFor;
+            const int status = lua_pcall(L, 3, 0, 0);
+            deadline.reset();
+            if (status == LUA_OK) {
+                error.clear();
+                overlay.insert(overlay.end(), drawn.begin(), drawn.end());
+                return;
+            }
+            fail(lua_tostring(L, -1));
+            lua_pop(L, 1);
+        }
+        show_error(overlay);
+    }
+
+    // The error, over the top left of the picture.
+    void show_error(std::vector<render::Quad>& overlay) {
+        std::vector<std::string> lines = lines_of(error);
+        if (lines.size() > kErrorLines) {
+            lines.resize(kErrorLines);
+            lines.back() = "...";
+        }
+        const text::Face& shape = fonts.face(face);
+        const float spacing = std::round(kErrorSize * 1.3F);
+        float widest = 0.0F;
+        for (const std::string& line : lines) {
+            widest = std::max(widest, text::width_of(shape, line, kErrorSize));
+        }
+        constexpr float kMargin = 6.0F;
+        overlay.push_back({
+            .kind = render::Quad::Kind::Fill,
+            .left = 0.0F,
+            .top = 0.0F,
+            .right = widest + (2.0F * kMargin),
+            .bottom = (spacing * static_cast<float>(lines.size())) + (2.0F * kMargin),
+            .color = {.r = 0.02F, .g = 0.0F, .b = 0.0F, .a = 0.85F},
+            .page = 0,
+            .u0 = 0.0F,
+            .v0 = 0.0F,
+            .u1 = 0.0F,
+            .v1 = 0.0F,
+            .weight = 0.0F,
+        });
+        float baseline = kMargin + (shape.ascent() * kErrorSize);
+        for (const std::string& line : lines) {
+            add_text(text::lay_out(fonts, face, line, kErrorSize, kMargin, baseline),
+                     {.r = 1.0F, .g = 0.35F, .b = 0.3F, .a = 1.0F}, overlay);
+            baseline += spacing;
+        }
+    }
+
+    static void push_facts(lua_State* L, const Facts& facts) {
+        lua_createtable(L, 0, static_cast<int>(facts.size()));
+        for (const Fact& fact : facts) {
+            if (const double* number = std::get_if<double>(&fact.value)) {
+                lua_pushnumber(L, *number);
+            } else if (const std::string* line = std::get_if<std::string>(&fact.value)) {
+                lua_pushlstring(L, line->data(), line->size());
+            } else {
+                const auto& lines = std::get<std::vector<std::string>>(fact.value);
+                lua_createtable(L, static_cast<int>(lines.size()), 0);
+                for (std::size_t i = 0; i < lines.size(); ++i) {
+                    lua_pushlstring(L, lines[i].data(), lines[i].size());
+                    lua_rawseti(L, -2, static_cast<int>(i) + 1);
+                }
+            }
+            lua_setfield(L, -2, fact.name.c_str());
+        }
+    }
+
+    // Stops a script that has run past the time it was given; never while
+    // memory is being collected, when it may not.
+    static void interrupt(lua_State* L, int gc) {
+        if (gc >= 0) {
+            return;
+        }
+        Running& running = of(L);
+        if (running.deadline && Clock::now() > *running.deadline) {
+            running.deadline.reset();
+            luaL_error(L, "a script ran too long, and was stopped");
+        }
+    }
+
+    // require(name): what the folder's name.luau gave back, run the first
+    // time it is asked for, in a thread of its own with its own globals.
+    static int require(lua_State* L) {
+        std::size_t length = 0;
+        const char* given = luaL_checklstring(L, 1, &length);
+        const std::string name(given, length);
+        lua_getfield(L, LUA_REGISTRYINDEX, kModules);
+        lua_getfield(L, -1, name.c_str());
+        if (!lua_isnil(L, -1)) {
+            return 1;
+        }
+        lua_pop(L, 1);
+        if (!plain_name(name)) {
+            luaL_error(L, "require: \"%s\" is not the name of a script", name.c_str());
+        }
+        if (running_now(L, name)) {
+            luaL_error(L, "require: %s.luau requires itself", name.c_str());
+        }
+
+        const Running& running = of(L);
+        const std::string file = name + ".luau";
+        const std::optional<std::string> source = contents(running.folder / file);
+        if (!source) {
+            luaL_error(L, "require: there is no %s in %s", file.c_str(),
+                       running.folder.string().c_str());
+        }
+        std::size_t size = 0;
+        const std::unique_ptr<char, decltype(&std::free)> bytecode(
+            luau_compile(source->data(), source->size(), nullptr, &size), &std::free);
+        if (bytecode == nullptr) {
+            luaL_error(L, "require: %s could not be compiled", file.c_str());
+        }
+        lua_State* thread = lua_newthread(L);
+        luaL_sandboxthread(thread);
+        const std::string chunk = "=" + file;
+        if (luau_load(thread, chunk.c_str(), bytecode.get(), size, 0) != 0) {
+            lua_xmove(thread, L, 1);
+            lua_error(L);
+        }
+        mark_running(L, name, true);
+        const int status = lua_pcall(thread, 0, 1, 0);
+        mark_running(L, name, false);
+        lua_xmove(thread, L, 1);
+        if (status != LUA_OK) {
+            lua_error(L);
+        }
+        // Nothing given back is kept as true, as Luau's own require keeps it,
+        // so that the script is not run again.
+        if (lua_isnil(L, -1)) {
+            lua_pop(L, 1);
+            lua_pushboolean(L, 1);
+        }
+        // The modules' table is under the thread and what it gave back.
+        lua_pushvalue(L, -1);
+        lua_setfield(L, -4, name.c_str());
+        return 1;
+    }
+
+    static bool running_now(lua_State* L, const std::string& name) {
+        lua_getfield(L, LUA_REGISTRYINDEX, kRunning);
+        lua_getfield(L, -1, name.c_str());
+        const bool marked = !lua_isnil(L, -1);
+        lua_pop(L, 2);
+        return marked;
+    }
+
+    static void mark_running(lua_State* L, const std::string& name, bool marked) {
+        lua_getfield(L, LUA_REGISTRYINDEX, kRunning);
+        if (marked) {
+            lua_pushboolean(L, 1);
+        } else {
+            lua_pushnil(L);
+        }
+        lua_setfield(L, -2, name.c_str());
+        lua_pop(L, 1);
+    }
+
+    static float number_at(lua_State* L, int index) {
+        return static_cast<float>(luaL_checknumber(L, index));
+    }
+
+    static float size_at(lua_State* L, int index) {
+        return std::clamp(number_at(L, index), kSmallestText, kLargestText);
+    }
+
+    // A colour given as {r, g, b, a}, gamma-encoded, in linear light.
+    static render::Rgba color_at(lua_State* L, int index) {
+        luaL_checktype(L, index, LUA_TTABLE);
+        std::array<float, 4> parts{1.0F, 1.0F, 1.0F, 1.0F};
+        for (int i = 0; i < 4; ++i) {
+            lua_rawgeti(L, index, i + 1);
+            if (lua_isnumber(L, -1) != 0) {
+                parts.at(static_cast<std::size_t>(i)) =
+                    std::clamp(static_cast<float>(lua_tonumber(L, -1)), 0.0F, 1.0F);
+            } else if (!lua_isnil(L, -1) || i < 3) {
+                luaL_error(L, "a colour is {r, g, b, a}, each a number from 0 to 1");
+            }
+            lua_pop(L, 1);
+        }
+        return {
+            .r = linear(parts[0]),
+            .g = linear(parts[1]),
+            .b = linear(parts[2]),
+            .a = parts[3],
+        };
+    }
+
+    static std::string_view words_at(lua_State* L, int index) {
+        std::size_t length = 0;
+        const char* words = luaL_checklstring(L, index, &length);
+        return {words, length};
+    }
+
+    // host.fill(left, top, right, bottom, color)
+    static int fill(lua_State* L) {
+        of(L).drawn.push_back({
+            .kind = render::Quad::Kind::Fill,
+            .left = number_at(L, 1),
+            .top = number_at(L, 2),
+            .right = number_at(L, 3),
+            .bottom = number_at(L, 4),
+            .color = color_at(L, 5),
+            .page = 0,
+            .u0 = 0.0F,
+            .v0 = 0.0F,
+            .u1 = 0.0F,
+            .v1 = 0.0F,
+            .weight = 0.0F,
+        });
+        return 0;
+    }
+
+    // host.text(x, baseline, words, size, color): how wide it is.
+    static int draw_text(lua_State* L) {
+        Running& running = of(L);
+        const text::Line line = text::lay_out(running.fonts, running.face, words_at(L, 3),
+                                              size_at(L, 4), number_at(L, 1), number_at(L, 2));
+        add_text(line, color_at(L, 5), running.drawn);
+        lua_pushnumber(L, static_cast<double>(line.width));
+        return 1;
+    }
+
+    // host.measure(words, size): how wide a line would be.
+    static int measure(lua_State* L) {
+        const Running& running = of(L);
+        lua_pushnumber(L, static_cast<double>(text::width_of(running.fonts.face(running.face),
+                                                             words_at(L, 1), size_at(L, 2))));
+        return 1;
+    }
+
+    // host.metrics(size): ascent, descent and gap, in pixels, each a distance.
+    static int metrics(lua_State* L) {
+        const Running& running = of(L);
+        const text::Face& shape = running.fonts.face(running.face);
+        const float size = size_at(L, 1);
+        lua_pushnumber(L, static_cast<double>(shape.ascent() * size));
+        lua_pushnumber(L, static_cast<double>(-shape.descent() * size));
+        lua_pushnumber(L, static_cast<double>(shape.line_gap() * size));
+        return 3;
+    }
+
+    // The host's table, kept as the script "host" for require to give.
+    static void register_host(lua_State* L) {
+        lua_getfield(L, LUA_REGISTRYINDEX, kModules);
+        lua_newtable(L);
+        const std::array<std::pair<const char*, lua_CFunction>, 4> functions = {
+            std::pair<const char*, lua_CFunction>{"fill", fill},
+            std::pair<const char*, lua_CFunction>{"text", draw_text},
+            std::pair<const char*, lua_CFunction>{"measure", measure},
+            std::pair<const char*, lua_CFunction>{"metrics", metrics},
+        };
+        for (const auto& [name, function] : functions) {
+            lua_pushcfunction(L, function, name);
+            lua_setfield(L, -2, name);
+        }
+        lua_setreadonly(L, -1, 1);
+        lua_setfield(L, -2, "host");
+        lua_pop(L, 1);
+    }
+};
+
+Host::Host(std::filesystem::path folder, std::string entry, text::Fonts& fonts, text::FaceId face)
+    : running_(std::make_unique<Running>(std::move(folder), std::move(entry), fonts, face)) {
+    running_->start();
+    running_->next_look = Clock::now() + kLookEvery;
+}
+
+Host::~Host() = default;
+
+void Host::poll() {
+    if (Clock::now() < running_->next_look) {
+        return;
+    }
+    running_->next_look = Clock::now() + kLookEvery;
+    look();
+}
+
+void Host::look() {
+    if (stamp_of(running_->folder) != running_->stamp) {
+        running_->start();
+    }
+}
+
+void Host::frame(const Facts& facts, float width, float height,
+                 std::vector<render::Quad>& overlay) {
+    running_->frame(facts, width, height, overlay);
+}
+
+const std::string& Host::error() const {
+    return running_->error;
+}
+
+} // namespace interface

@@ -1,0 +1,215 @@
+// Checks the interface's host: that the entry's frame draws what it asks for
+// and is told what the client tells it; that a script changed is taken up;
+// that a script that fails, runs too long or requires itself is reported
+// and drawn instead; that scripts keep their globals to themselves and
+// cannot change the libraries; and that the game's own scripts start and
+// draw. Works in a folder of its own under the system's temporary folder,
+// and takes it away after.
+//
+//     ersatsz-interfacecheck
+
+#include "fonts/noto_sans.h"
+#include "interface/host.h"
+#include "text/fonts.h"
+
+#include <cstdio>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+int checks = 0;
+int failures = 0;
+
+void expect(bool ok, const char* what) {
+    checks += 1;
+    if (!ok) {
+        failures += 1;
+        std::printf("FAILED: %s\n", what);
+    }
+}
+
+void write(const std::filesystem::path& path, const std::string& text) {
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
+}
+
+bool has(const std::string& text, const char* part) {
+    return text.find(part) != std::string::npos;
+}
+
+std::size_t count(const std::vector<render::Quad>& drawn, render::Quad::Kind kind) {
+    std::size_t found = 0;
+    for (const render::Quad& quad : drawn) {
+        found += quad.kind == kind ? 1 : 0;
+    }
+    return found;
+}
+
+// One frame of the interface from `folder`'s `entry`, looking for changes
+// first.
+std::vector<render::Quad> frame(interface::Host& host, const interface::Facts& facts = {}) {
+    host.look();
+    std::vector<render::Quad> drawn;
+    host.frame(facts, 640.0F, 360.0F, drawn);
+    return drawn;
+}
+
+void check_drawing(const std::filesystem::path& folder, text::Fonts& fonts, text::FaceId face) {
+    write(folder / "main.luau", R"(
+local host = require("host")
+local shapes = require("shapes")
+return {
+    frame = function(facts, width, height)
+        shapes.box(0, 0, width, height)
+        for _, line in facts.lines do
+            host.text(10, 20, line, facts.size, { 1, 1, 1 })
+        end
+    end,
+}
+)");
+    write(folder / "shapes.luau", R"(
+local host = require("host")
+return {
+    box = function(left, top, right, bottom)
+        host.fill(left, top, right, bottom, { 0.5, 0.5, 0.5, 0.5 })
+    end,
+}
+)");
+    interface::Host host(folder, "main", fonts, face);
+    const interface::Facts facts = {
+        {.name = "lines", .value = std::vector<std::string>{"ab", "c"}},
+        {.name = "size", .value = 16.0},
+    };
+    std::vector<render::Quad> drawn = frame(host, facts);
+    expect(host.error().empty() && drawn.size() == 4 &&
+               count(drawn, render::Quad::Kind::Fill) == 1 && drawn[0].right == 640.0F &&
+               drawn[0].bottom == 360.0F && drawn[0].color.a == 0.5F &&
+               drawn[0].color.r == interface::linear(0.5F),
+           "the entry draws what it is told to, through a script it requires, its colours made "
+           "linear");
+
+    write(folder / "shapes.luau", R"(
+local host = require("host")
+return {
+    box = function(left, top, right, bottom)
+        host.fill(left, top, right, bottom, { 0.5, 0.5, 0.5, 0.5 })
+        host.fill(left, top, right, bottom, { 0.25, 0.25, 0.25, 1 })
+    end,
+}
+)");
+    drawn = frame(host, facts);
+    expect(host.error().empty() && count(drawn, render::Quad::Kind::Fill) == 2,
+           "a script changed is taken up");
+
+    write(folder / "shapes.luau", "return { box = function() error(\"no box\") end }\n");
+    drawn = frame(host, facts);
+    expect(has(host.error(), "shapes.luau:1: no box") &&
+               count(drawn, render::Quad::Kind::Glyph) > 0 &&
+               count(drawn, render::Quad::Kind::Fill) == 1,
+           "an error in a frame is reported, and drawn instead");
+
+    write(folder / "shapes.luau", "return { box = function() while true do end end }\n");
+    drawn = frame(host, facts);
+    expect(has(host.error(), "ran too long"), "a script that runs too long is stopped");
+
+    write(folder / "shapes.luau", "return require(\"main\")\n");
+    drawn = frame(host, facts);
+    expect(has(host.error(), "main.luau requires itself"), "a script that requires itself fails");
+
+    write(folder / "shapes.luau", "this is not Luau\n");
+    drawn = frame(host, facts);
+    expect(has(host.error(), "shapes.luau:1:"), "a script that is not Luau is reported");
+
+    write(folder / "shapes.luau", R"(
+shared = 1
+local ok = pcall(function() string.upper = nil end)
+return { box = function() if ok then error("the library changed") end end }
+)");
+    write(folder / "main.luau", R"(
+local shapes = require("shapes")
+return {
+    frame = function()
+        if shared ~= nil then error("a global was shared") end
+        shapes.box()
+    end,
+}
+)");
+    drawn = frame(host, facts);
+    expect(host.error().empty() && drawn.empty(),
+           "scripts keep their globals to themselves, and cannot change the libraries");
+
+    write(folder / "main.luau", "return {}\n");
+    drawn = frame(host, facts);
+    expect(has(host.error(), "no frame function"), "an entry with no frame function is reported");
+}
+
+// The game's own scripts, as they are in the repository, start and draw with
+// what the client tells them.
+void check_own(text::Fonts& fonts, text::FaceId face) {
+    const std::filesystem::path own = "assets/interface";
+    interface::Host main(own, "main", fonts, face);
+    const interface::Facts facts = {
+        {.name = "frame", .value = 12.0},
+        {.name = "status", .value = std::vector<std::string>{"somewhere"}},
+        {.name = "fps", .value = 60.0},
+        {.name = "drawing_ms", .value = 1.0},
+        {.name = "gpu_ms", .value = 0.5},
+        {.name = "screen_ms", .value = 0.25},
+        {.name = "tick_ms", .value = 0.01},
+    };
+    std::vector<render::Quad> drawn = frame(main, facts);
+    expect(main.error().empty() && count(drawn, render::Quad::Kind::Glyph) > 0,
+           "main.luau draws the readout");
+    drawn = frame(main, {facts[0], facts[1]});
+    expect(main.error().empty() && count(drawn, render::Quad::Kind::Glyph) > 0,
+           "main.luau draws the readout before the frames have been timed");
+    interface::Host sample(own, "text_sample", fonts, face);
+    drawn = frame(sample);
+    expect(sample.error().empty() && count(drawn, render::Quad::Kind::Glyph) > 0,
+           "text_sample.luau draws");
+}
+
+int run() {
+    // What the host reports on the way, every error made here on purpose,
+    // is expected; only what this program says is wanted.
+    if (std::freopen("/dev/null", "w", stderr) == nullptr) {
+        std::printf("ersatsz-interfacecheck: what the host reports is shown\n");
+    }
+    text::Fonts fonts;
+    const std::optional<text::FaceId> face = fonts.add(fonts::kNotoSans);
+    if (!face) {
+        std::printf("FAILED: Noto Sans could not be read\n");
+        return 1;
+    }
+    std::error_code failed;
+    const std::filesystem::path folder = std::filesystem::temp_directory_path(failed) /
+                                         ("ersatsz-interfacecheck-" + std::to_string(getpid()));
+    std::filesystem::remove_all(folder, failed);
+    std::filesystem::create_directories(folder, failed);
+    if (failed) {
+        std::printf("FAILED: could not make %s\n", folder.string().c_str());
+        return 1;
+    }
+    check_drawing(folder, fonts, *face);
+    std::filesystem::remove_all(folder, failed);
+    check_own(fonts, *face);
+    std::printf("ersatsz-interfacecheck: %d of %d checks passed\n", checks - failures, checks);
+    return failures == 0 ? 0 : 1;
+}
+
+} // namespace
+
+int main() {
+    try {
+        return run();
+    } catch (const std::exception& failure) {
+        std::printf("FAILED: %s\n", failure.what());
+        return 1;
+    }
+}

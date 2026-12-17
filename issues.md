@@ -68,7 +68,7 @@ commit.
   2026-12-16 every session from 21:03 on held exactly 3 ticks a frame,
   inside a dungeon and out; the ones before held a flat 60. Those
   recordings replay at about 90 fps here, over the same stream. Seen in
-  bzr too, possibly to do with focus. The window's title now says whether
+  bzr too, possibly to do with focus. The readout at the top left of the window now says whether
   a frame waits on the graphics card or on the screen: look there the
   next time.
 - **The physics test scene draws its bodies only as the last tick left
@@ -105,6 +105,14 @@ commit.
   release 2.5 s, against 9.9 s and 9.1 s one at a time). Not yet tried on
   a machine with software Vulkan, where five clients drawing at once may
   be slow.
+
+## Interface
+
+- **The readout at the top left is always shown in a window,** with no way
+  to hide it yet. Keys for the interface come with step 4 of the plan.
+- **The interface's scripts are read from `assets/interface` under the
+  folder the game is run from,** as the map is. Run from anywhere else, the
+  window shows an error where the readout would be.
 
 ## Interface text
 

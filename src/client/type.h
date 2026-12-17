@@ -1,10 +1,7 @@
 #pragma once
 
 #include "render/renderer.h"
-#include "render/scene.h"
 #include "text/fonts.h"
-
-#include <vector>
 
 namespace client {
 
@@ -21,10 +18,5 @@ bool start_type(Type& type);
 
 // Gives the renderer the texels of fields made since this was last done.
 void put_fields(render::Renderer& renderer, text::Fonts& fonts);
-
-// A sheet of text over the picture, to see and check how text is drawn: on a
-// dark panel and on a light one, at sizes from the smallest the interface
-// uses to headings.
-void add_text_sample(Type& type, render::Extent picture, std::vector<render::Quad>& overlay);
 
 } // namespace client

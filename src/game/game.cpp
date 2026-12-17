@@ -299,21 +299,21 @@ world::Position Game::start() const {
     return world_ ? world_->player->start : level_.start;
 }
 
-std::string Game::status() const {
-    std::string status;
+std::vector<std::string> Game::status() const {
+    std::vector<std::string> status;
     if (!world_ && partition_->portals() > 0) {
-        status += "; out by the way out: done";
+        status.emplace_back("out by the way out: done");
     }
     if (world_) {
         const world::Player& player = *world_->player;
         const std::optional<std::uint32_t> next = world_->journey->going_to();
-        status += next ? "; going to site " + std::to_string(*next) + ", " +
-                             std::to_string(player.done) + " done"
-                       : "; nowhere to go";
-        status += "; keys held: " + std::to_string(partition_->keys().size());
+        status.push_back(next ? "going to site " + std::to_string(*next) + ", " +
+                                    std::to_string(player.done) + " done"
+                              : "nowhere to go");
+        status.push_back("keys held: " + std::to_string(partition_->keys().size()));
     } else if (!level_.locks.empty()) {
-        status += "; keys held: " + std::to_string(partition_->keys().size()) + " of " +
-                  std::to_string(level_.locks.size());
+        status.push_back("keys held: " + std::to_string(partition_->keys().size()) + " of " +
+                         std::to_string(level_.locks.size()));
     }
     return status;
 }

@@ -296,8 +296,8 @@ RENDER_CHECKS = {
     "dungeon": ["--scene", "dungeon", "--frames", "520"],
     "land": ["--scene", "land", "--frames", "30"],
     # Text over the world, light on dark and dark on light, at the sizes
-    # the interface draws it.
-    "text": ["--scene", "land", "--frames", "30", "--text-sample"],
+    # the interface draws it, drawn by an interface script.
+    "text": ["--scene", "land", "--frames", "30", "--interface", "text_sample"],
     "tumble": ["--scene", "tumble", "--frames", "240"],
     # The way out of a made dungeon, with what is seen through its doorway.
     "doorway": [
@@ -305,6 +305,7 @@ RENDER_CHECKS = {
     ],  # fmt: skip
 }
 RENDER_CHECK_REFERENCES = ROOT / "tests" / "render"
+INTERFACE_SCRIPTS = ROOT / "assets" / "interface"
 
 # --- What gets built ----------------------------------------------------------
 
@@ -339,6 +340,7 @@ MODULES = [
     Module("game"),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
     Module("text", libraries=("stb",)),
+    Module("interface", libraries=("Luau",)),
     Module("tumble", libraries=("Jolt",)),
     Module(
         "client",
@@ -355,6 +357,7 @@ MODULES = [
             "game",
             "tumble",
             "text",
+            "interface",
         ),
         sdl=True,
     ),
@@ -367,6 +370,13 @@ MODULES = [
         program="ersatsz-textcheck",
         uses=("text",),
         libraries=("stb",),
+        shipped=False,
+    ),
+    Module(
+        "interfacecheck",
+        program="ersatsz-interfacecheck",
+        uses=("interface", "text"),
+        libraries=("Luau",),
         shipped=False,
     ),
     Module(
@@ -929,7 +939,7 @@ def command_check(args: argparse.Namespace) -> None:
         # Programs that check themselves and only have to succeed.
         selves = {
             name: start([plan.programs[name]])
-            for name in ("worldcheck", "settingscheck", "textcheck")
+            for name in ("worldcheck", "settingscheck", "textcheck", "interfacecheck")
         }
         # The map generator checks the map it makes: a small one is enough here.
         made = start(
@@ -1038,6 +1048,10 @@ def command_package(args: argparse.Namespace) -> None:
         # to travel with them.
         for font in FONTS:
             tar.add(font.licence, arcname=f"{name}/licences/{font.licence_file}")
+        # The interface's scripts are read where the game is run from, as
+        # the map is, and so can be changed while it runs.
+        for script in sorted(INTERFACE_SCRIPTS.glob("*.luau")):
+            tar.add(script, arcname=f"{name}/{script.relative_to(ROOT)}")
     print(f"wrote {archive.relative_to(ROOT)}")
 
 

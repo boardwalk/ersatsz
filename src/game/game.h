@@ -134,8 +134,8 @@ public:
     [[nodiscard]] std::vector<const world::Lock*> locks() const;
     // Where going back takes the character.
     [[nodiscard]] world::Position start() const;
-    // A few words on how the game is going, each after "; ".
-    [[nodiscard]] std::string status() const;
+    // How the game is going, a few words to a line.
+    [[nodiscard]] std::vector<std::string> status() const;
 
 private:
     [[nodiscard]] std::unique_ptr<sim::Partition> new_partition(const world::Position& feet) const;

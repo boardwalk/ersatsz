@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace client {
 
@@ -45,8 +46,8 @@ public:
     // What to draw now.
     [[nodiscard]] virtual render::Scene scene() const = 0;
 
-    // A few words for the window's title.
-    [[nodiscard]] virtual std::string status() const = 0;
+    // How things stand, a few words to a line, for the interface to show.
+    [[nodiscard]] virtual std::vector<std::string> status() const = 0;
 
     // Shows how things are made, or stops: the edges of every triangle drawn
     // over the picture. A stage with nothing of the kind takes no notice.

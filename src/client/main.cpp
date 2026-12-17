@@ -55,8 +55,10 @@
 //                   as they can. With no one at the keyboard, the bot plays.
 //   --size WxH      the size of the picture when there is no window
 //   --wires         draw the edges of every triangle over the picture
-//   --text-sample   draw a sheet of text over the picture, to see and check
-//                   how text is drawn
+//   --interface S   draw the interface from the script S.luau in
+//                   assets/interface, not main.luau; with --headless, draw
+//                   one, which otherwise is not drawn. text_sample draws a
+//                   sheet of text, to see and check how text is drawn
 //   --validate      have Vulkan's validation layers check every call, and
 //                   fail if they report anything
 //   --gpu NAME      use the graphics device whose name contains NAME
@@ -88,7 +90,8 @@
 // with shift or the right trigger held.
 //
 // R, or a gamepad's back button, takes the character back to where it
-// started. The window's title says where it is, in the terms --start takes.
+// started. The readout at the top left says where it is, in the terms
+// --start takes.
 //
 // F3 draws the edges of every triangle over the picture, to show how the
 // world is made, and F3 again stops; --wires starts that way.
@@ -103,16 +106,17 @@
 // was kept when the session began, and for every frame what came from the
 // keyboard, the mouse and gamepads and how many ticks the world went on by:
 // nothing else, not the options, the settings or the build. F12 also marks
-// the frame in the recording, and says which frame it is; the window's title
-// says it too. --replay FILE --frames N --headless --screenshot F draws that
+// the frame in the recording, and says which frame it is; the readout at the
+// top left says it too. --replay FILE --frames N --headless --screenshot F draws that
 // frame.
 
 #include "client/land_check.h"
 #include "client/png.h"
 #include "client/recording.h"
 #include "client/stage.h"
-#include "client/text_sample.h"
+#include "client/type.h"
 #include "client/view_check.h"
+#include "interface/host.h"
 #include "render/renderer.h"
 #include "settings/settings.h"
 #include "sim/sim.h"
@@ -147,6 +151,10 @@
 namespace {
 
 constexpr Uint64 kNanosecondsPerSecond = 1'000'000'000;
+
+// Where the interface's scripts are, from the folder the game is run in, as
+// the map is.
+constexpr const char* kInterfaceFolder = "assets/interface";
 constexpr Uint64 kTickNanoseconds = kNanosecondsPerSecond / 60;
 // After a long stall, catch up by at most this much instead of freezing to replay it all.
 constexpr Uint64 kMaxCatchUpNanoseconds = kNanosecondsPerSecond / 4;
@@ -169,8 +177,8 @@ struct Options {
     bool land_check = false;
     bool headless = false;
     bool validate = false;
-    // Whether a sheet of text is drawn over the picture: see add_text_sample.
-    bool text_sample = false;
+    // The interface's script to start from, if one was asked for.
+    std::optional<std::string> interface;
     // Whether the edges of the world's triangles are drawn over it.
     bool wires = false;
     bool bot = false;
@@ -273,6 +281,8 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
         options.settings = value;
     } else if (name == "--replay") {
         options.replay = value;
+    } else if (name == "--interface") {
+        options.interface = value;
     } else if (name == "--shape") {
         return parse_numbers(value, options.shape);
     } else if (name == "--frames") {
@@ -295,8 +305,6 @@ Options parse_options(int argc, char** argv) {
             options.land_check = true;
         } else if (name == "--wires") {
             options.wires = true;
-        } else if (name == "--text-sample") {
-            options.text_sample = true;
         } else if (name == "--headless") {
             options.headless = true;
         } else if (name == "--validate") {
@@ -433,9 +441,10 @@ void tick(client::Stage& stage, TickTimer& timer) {
     timer.ticks += 1;
 }
 
-// Times the frames drawn in a window since the title was last put: how
-// fast they come, how long drawing them took, and how much of that was spent
-// waiting on the graphics card and on the screen rather than working.
+// Times the frames drawn in a window since the readout was last worked
+// out: how fast they come, how long drawing them took, and how much of that
+// was spent waiting on the graphics card and on the screen rather than
+// working.
 struct FrameTimer {
     Uint64 since = 0;
     Uint64 frames = 0;
@@ -443,35 +452,52 @@ struct FrameTimer {
     render::Waited waited;
 };
 
-// The title is put this often, in nanoseconds: often enough to follow, and
-// seldom enough to read.
-constexpr Uint64 kStatusEvery = kNanosecondsPerSecond / 2;
+// How the frames have been going, worked out every kReadoutEvery for the
+// interface to show: often enough to follow, and seldom enough to read.
+struct Readout {
+    double fps = 0.0;
+    double drawing_ms = 0.0;
+    double gpu_ms = 0.0;
+    double screen_ms = 0.0;
+};
 
-// Puts where things stand in the window's title, every kStatusEvery: the
-// number of the frame, which --frames takes to play a recording up to it;
-// how fast frames come and what holds them up; where the character is; and
-// how long a tick takes.
-void show_status(SDL_Window* window, const client::Stage& stage, const TickTimer& timer,
-                 FrameTimer& frames, Uint64 frame) {
+constexpr Uint64 kReadoutEvery = kNanosecondsPerSecond / 2;
+
+// Works out the readout again if it is time to, from the frames timed
+// since it was last worked out.
+void read_out(FrameTimer& frames, std::optional<Readout>& readout) {
     const Uint64 now = SDL_GetTicksNS();
-    if (now - frames.since < kStatusEvery || frames.frames == 0) {
+    if (now - frames.since < kReadoutEvery || frames.frames == 0) {
         return;
     }
     const auto count = static_cast<double>(frames.frames);
     const auto milliseconds = [&](Uint64 nanoseconds) {
         return static_cast<double>(nanoseconds) / 1e6 / count;
     };
-    std::array<char, 128> rate{};
-    std::snprintf(rate.data(), rate.size(),
-                  "%.0f fps; drawing %.1f ms, %.1f of it waiting on the GPU and %.1f on the screen",
-                  count * 1e9 / static_cast<double>(now - frames.since),
-                  milliseconds(frames.drawing), milliseconds(frames.waited.gpu),
-                  milliseconds(frames.waited.screen));
-    const std::string title = "ersatsz: frame " + std::to_string(frame) + "; " + rate.data() +
-                              "; " + stage.status() + "; a tick takes " +
-                              std::to_string(mean_milliseconds(timer)).substr(0, 5) + " ms";
-    SDL_SetWindowTitle(window, title.c_str());
+    readout = Readout{
+        .fps = count * 1e9 / static_cast<double>(now - frames.since),
+        .drawing_ms = milliseconds(frames.drawing),
+        .gpu_ms = milliseconds(frames.waited.gpu),
+        .screen_ms = milliseconds(frames.waited.screen),
+    };
     frames = {.since = now, .frames = 0, .drawing = 0, .waited = {}};
+}
+
+// What the interface is told each frame: see assets/interface/main.luau.
+interface::Facts interface_facts(const client::Stage& stage, const TickTimer& timer,
+                                 const std::optional<Readout>& readout, Uint64 frame) {
+    interface::Facts facts = {
+        {.name = "frame", .value = static_cast<double>(frame)},
+        {.name = "status", .value = stage.status()},
+    };
+    if (readout) {
+        facts.push_back({.name = "fps", .value = readout->fps});
+        facts.push_back({.name = "drawing_ms", .value = readout->drawing_ms});
+        facts.push_back({.name = "gpu_ms", .value = readout->gpu_ms});
+        facts.push_back({.name = "screen_ms", .value = readout->screen_ms});
+        facts.push_back({.name = "tick_ms", .value = mean_milliseconds(timer)});
+    }
+    return facts;
 }
 
 // Where the world scene was asked to start, if it was.
@@ -718,18 +744,23 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
     return true;
 }
 
-// What is drawn over the stage's picture, and in what.
+// What is drawn over the stage's picture, and in what: the interface, if
+// it is drawn, and what it is told.
 struct Interface {
     client::Type type;
-    bool text_sample = false;
+    std::optional<interface::Host> host;
+    interface::Facts facts;
 };
 
 // Draws what the stage shows now, and what goes over it. False, having said
 // why, if it could not.
 bool draw(render::Renderer& renderer, const client::Stage& stage, Interface& interface) {
     render::Scene scene = stage.scene();
-    if (interface.text_sample) {
-        client::add_text_sample(interface.type, renderer.picture_size(), scene.overlay);
+    if (interface.host) {
+        interface.host->poll();
+        const render::Extent picture = renderer.picture_size();
+        interface.host->frame(interface.facts, static_cast<float>(picture.width),
+                              static_cast<float>(picture.height), scene.overlay);
     }
     client::put_fields(renderer, interface.type.fonts);
     if (!renderer.draw(scene)) {
@@ -826,15 +857,20 @@ void record(const Session& session, const Asked& asked, client::RecordedFrame no
 // with no window, its last frame is the last drawn. False, and says why, if
 // a frame could not be drawn.
 bool play(const Options& options, render::Renderer& renderer, client::Stage& stage,
-          SDL_Window* window, TickTimer& timer, Uint64& frame, const Session& session) {
-    Interface interface{.type = {}, .text_sample = options.text_sample};
+          TickTimer& timer, Uint64& frame, const Session& session) {
+    Interface interface;
     if (!client::start_type(interface.type)) {
         std::fprintf(stderr, "ersatsz: the interface's font could not be read\n");
         return false;
     }
+    if (!options.headless || options.interface) {
+        interface.host.emplace(kInterfaceFolder, options.interface.value_or("main"),
+                               interface.type.fonts, interface.type.sans);
+    }
     bool wires = options.wires;
     Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
     FrameTimer frames{.since = SDL_GetTicksNS(), .frames = 0, .drawing = 0, .waited = {}};
+    std::optional<Readout> readout;
     Uint64 began = SDL_GetTicksNS();
     bool over = false;
     bool running = true;
@@ -848,11 +884,12 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         }
         const std::optional<client::RecordedFrame> now =
             advance(options, session, stage, timer, clock, frame, over, std::move(events));
+        if (!options.headless) {
+            read_out(frames, readout);
+        }
+        interface.facts = interface_facts(stage, timer, readout, frame);
         if (over && options.headless) {
             return draw(renderer, stage, interface);
-        }
-        if (!options.headless) {
-            show_status(window, stage, timer, frames, frame);
         }
 
         // With no window, only the last frame is wanted.
@@ -936,7 +973,7 @@ int run(const Options& options) {
 
     TickTimer timer;
     Uint64 frame = 0;
-    if (!play(options, *renderer, *stage, window, timer, frame, session)) {
+    if (!play(options, *renderer, *stage, timer, frame, session)) {
         return 1;
     }
 

@@ -372,20 +372,24 @@ public:
         return through;
     }
 
-    [[nodiscard]] std::string status() const override {
+    [[nodiscard]] std::vector<std::string> status() const override {
         const world::Position feet = feet_now();
         // Where that is from the middle of the world, as --start takes it.
         const world::Cell cell = world::cell_of(feet);
         const double cells_per_kilometre = 1000.0 * world::kCellsPerMetre;
-        std::array<char, 192> text{};
-        std::snprintf(text.data(), text.size(),
-                      "sector (%d, %d, %d) + (%.1f, %.1f, %.1f); %.3f km east, %.3f km south%s",
+        std::array<char, 96> sector{};
+        std::snprintf(sector.data(), sector.size(), "sector (%d, %d, %d) + (%.1f, %.1f, %.1f)",
                       feet.sector.x, feet.sector.y, feet.sector.z,
                       static_cast<double>(feet.offset.x), static_cast<double>(feet.offset.y),
-                      static_cast<double>(feet.offset.z), cell.x / cells_per_kilometre,
-                      cell.z / cells_per_kilometre, flying_ ? "; flying" : "");
-        std::string status = text.data();
-        status += game_->status();
+                      static_cast<double>(feet.offset.z));
+        std::array<char, 64> along{};
+        std::snprintf(along.data(), along.size(), "%.3f km east, %.3f km south",
+                      cell.x / cells_per_kilometre, cell.z / cells_per_kilometre);
+        std::vector<std::string> status = {sector.data(), along.data()};
+        if (flying_) {
+            status.emplace_back("flying");
+        }
+        std::ranges::move(game_->status(), std::back_inserter(status));
         return status;
     }
 

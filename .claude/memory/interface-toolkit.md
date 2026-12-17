@@ -30,8 +30,12 @@ interface toolkit, for debugging and for polished game interfaces alike.
    - `src/text` and the field check `textcheck`.
    - Overlay quads in `Scene::overlay`, drawn by `overlay.slang`.
    - `--text-sample` and the `text` picture check.
-2. A Luau interface host, live reload. The first use is the window-title
-   contents, as an overlay.
+2. A Luau interface host, live reload. **Built and committed 2026-12-17.**
+   - `src/interface/host.*`: scripts in `assets/interface`, entry `main.luau`,
+     `require("host")`.
+   - The readout that was in the window title is now `main.luau`'s panel.
+   - `--interface NAME` picks the entry. The `text` check uses `text_sample`.
+   - `ersatsz-interfacecheck` checks the host.
 3. Toolkit core in Luau: row, column, stack, text, space, layout, keyed
    refresh, windows.
 4. Input: the interface takes events first; hover, click, capture, focus,
