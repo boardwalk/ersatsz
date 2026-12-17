@@ -260,6 +260,11 @@ Position through(const Portal& portal, const Position& place) {
     return moved(portal.to, quarter_turned(from_to(portal.at, place), portal.turn));
 }
 
+Position back_through(const Portal& portal, const Position& place) {
+    return moved(portal.at, quarter_turned(from_to(portal.to, place),
+                                           static_cast<std::uint8_t>(4U - (portal.turn % 4U))));
+}
+
 bool goes_through(const Portal& portal, const Position& from, const Position& to) {
     const Vec3 a = from_to(portal.at, from);
     const Vec3 b = from_to(portal.at, to);

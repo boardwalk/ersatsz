@@ -143,8 +143,7 @@ the same whatever the frame rate. The right mouse button held turns it (the
 left is kept free for the game); a click of it, shorter than 0.3 s and moved
 less than 4 pixels, or the right stick clicked in, swings it back behind the
 character. While the right button is held, the mouse is held and hidden, so
-the edge of the screen does not stop it. Until portal step 3, going through
-a portal is a cut, as it was before. Flying keeps the orbit camera, taking
+the edge of the screen does not stop it. Flying keeps the orbit camera, taking
 the follow camera's yaw and pitch on taking off and giving its yaw back on
 putting down.
 
@@ -170,6 +169,30 @@ Outdoors is where the camera looks into no room (the place the view is cut
 for is none); a cut works out that place first, so that a start in a room is
 framed for the room. "Wider" is added to how far the camera sees from top to
 bottom; bzr added it to the game's field of view.
+
+As built in step 7, portal step 3: heading into a doorway (going through it
+within the next 1.5 s, going as it goes), the character takes the camera
+with it: the camera eases round to straight behind the way through, with a
+half-life of 0.15 s, and its pitch is held so that its eye is between 0.5
+and 2.5 m above the doorway's foot. Straight behind, rather than on the line
+from the doorway through the character, so that coming in off the middle
+it comes through as far off the middle as the character, within the hole.
+The character goes through first. The camera stays on its side, following
+the character carried back through the portal, for as long as it sees the
+character through the doorway; it is carried over, all of it turned as the
+portal turns, when its eye goes through the hole, or at once, wherever it
+is, when it no longer sees the character through the doorway (the character
+turning off along the far side, say). While it is left behind, the place it
+looks into stays the one it was in: the point it looks at, the character
+carried back, can be past the doorway, in the ground, which made the camera
+take itself for buried and draw the land's underside dark. Which portal was gone through the
+client works out for itself; the simulation is unchanged. While the
+character is in a doorway, a copy of it is drawn on the other side, and the
+doorway hides what has gone through: what is seen through a doorway now
+starts at the doorway's near face, not its middle, so that nothing in the
+doorway shows on neither side. A camera placed by `--camera` does not line
+up. Measured once, by hand: walking straight in, on the middle and 0.6 and
+0.9 m off it, the eye went through the hole each time, 2.47 m up.
 
 ## Walls
 

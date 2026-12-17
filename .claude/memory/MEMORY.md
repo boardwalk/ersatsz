@@ -17,7 +17,7 @@
 - [Discuss before reworking](discuss-before-reworking.md) — on design-shaping notes, reply with diagnosis, rules and choices, and wait for a steer before changing code
 - [Keep it forgiving](keep-it-forgiving.md) — never override the user's tuning or tune harder; bot runs don't measure difficulty
 - [Verifying builds](verifying-builds.md) — build.py commands, checksum and screenshot checks, `--viewcheck` and `--landcheck` by hand (no walk since 2026-12-15), what has run on which machine, how CI results reach me
-- [Frame capture](frame-capture.md) — noted for later 2026-12-12: record what went into a frame so it replays exactly; camera-only, full state, or both is undecided
+- [Frame capture](frame-capture.md) — 2026-12-16: every play session to be recorded automatically for exact replay; build this before the next glitch hunt
 - [Landscape and far view](landscape-and-far-view.md) — 2026-12-12: terrain is full 3D, no heightfield; mild curve plus haze; planet size open; say "pieces", not "tiles"
 - [Pushing](pushing.md) — the user pushes themselves; do not ask or offer after a commit
 - [Terrain generation](terrain-generation.md) — offline map of control data the game makes land from; rock beds, hollows, flying mode; far form in the vertex shader; 2026-12-14 walls cut into the mesh along the beds' own lines, the map's land stood on by its drawn triangles, cave and dungeon mouths must stay possible; notes in two markdown files at the repo root
@@ -25,9 +25,9 @@
 - [World as a pipeline](world-as-pipeline.md) — places first, land around them, not samey; 2026-12-15 one static shared world, placed online just in time per player; agreed order store → chain → biography → server; first increment built
 - [World storage direction](world-storage-direction.md) — 2026-12-14, for later: map plus rules for the land, a voxel store for caves and dungeons as patches; map compression and paging inevitable; measured sizes
 - [Issues list](issues-list.md) — 2026-12-16: issues.md at the repo root is the running list of open issues; keep it current
-- [Portals](portals.md) — 2026-12-16: see-through doorways for fast travel; one-way, two-sided, 2x3 m; fixed-facing chosen; steps 1 and 2 of 3 built
+- [Portals](portals.md) — 2026-12-16: see-through doorways for fast travel; one-way, two-sided, 2x3 m; fixed-facing chosen; all 3 steps built, the camera crossing with the character
 - [No unused support](no-unused-support.md) — 2026-12-16: when a variant loses out, remove it everywhere, not just its switch
 - [Content is offered](content-is-offered.md) — 2026-12-16: placed content gives things to do, not an order; journey not strict about sequence; reworking it is for later
 - [bzr camera source](bzr-camera-source.md) — the camera and settings to port live in /home/boardwalk/Code/bzr: files, branches, which defaults count
-- [Camera rework](camera-rework.md) — 2026-12-16: camera rebuilt from bzr's world rig with live Luau settings; decisions and order in camera.md; step 1 (settings) built
+- [Camera rework](camera-rework.md) — 2026-12-16: camera rebuilt from bzr's world rig with live Luau settings; decisions and order in camera.md; all 7 steps built
 - [No development gates as checks](no-development-gates-as-checks.md) — 2026-12-16: measures used while building stay in the scratchpad; a permanent check must catch a real regression

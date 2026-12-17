@@ -98,6 +98,10 @@ constexpr float kPortalHigh = 3.0F;
 // Where something at `place` comes out of a portal, if it goes through.
 [[nodiscard]] Position through(const Portal& portal, const Position& place);
 
+// Where something that came out of a portal at `place` went in: through,
+// the other way.
+[[nodiscard]] Position back_through(const Portal& portal, const Position& place);
+
 // Whether something whose middle goes from `from` to `to` goes through a
 // portal's doorway on the way.
 [[nodiscard]] bool goes_through(const Portal& portal, const Position& from, const Position& to);

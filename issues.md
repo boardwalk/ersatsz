@@ -38,6 +38,16 @@ commit.
 
 ## Portals
 
+- **The camera jumps through a portal when it loses sight of the
+  character** through the doorway before its own eye gets there: the
+  character turning off along the far side straight after going through,
+  as the bot does. It is carried over where it is, which can be inside the
+  ground on the far side.
+- **The picture goes black for one frame as the camera goes through a
+  doorway,** a flicker in what should be seamless. Seen by the user in
+  play; to be looked at from a recording.
+- **A faint seam shows where the two halves of a character in a doorway
+  meet,** from the shading either side.
 - **Only one doorway at a time is seen through:** the nearest in sight,
   within 100 m. Any other doorway in sight is drawn as a flat panel of the
   sky's colour, and so is a doorway seen through a doorway.

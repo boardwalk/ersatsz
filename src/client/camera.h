@@ -2,6 +2,7 @@
 
 #include "ease/ease.h"
 #include "render/scene.h"
+#include "world/dungeon.h"
 #include "world/position.h"
 
 #include <SDL3/SDL.h>
@@ -67,6 +68,13 @@ struct OrbitCamera {
 // Stopping leaves it where it has got to, but a settle that turning on the
 // spot began is finished. Turned by the player, it is theirs at once.
 //
+// Heading into a portal's doorway, the character takes it with it: it eases
+// round to straight behind the way through, and keeps low enough and high
+// enough to go through the hole. The character goes through
+// first, and the camera follows it carried back through the portal, as
+// though through a window, until it goes through itself and is carried over
+// (carry).
+//
 // Whoever has turned it, it tilts with the ground the character stands on,
 // along the way it looks: down where the ground falls away ahead, up where
 // it rises. In the air the last ground holds, so that a jump does not tilt
@@ -76,16 +84,25 @@ struct OrbitCamera {
 // repository says what was taken from it.
 class FollowCamera {
 public:
+    // A portal's doorway the character is heading into: the middle of its
+    // foot, and the way through it across the ground.
+    struct Doorway {
+        world::Position foot;
+        world::Vec3 way;
+    };
+
     // What the camera follows: where the character's feet are, how fast it
     // is going, which way it faces across the ground, the way up of the
-    // ground it stands on, if it is on the ground; and whether the camera is
-    // outdoors, looking at no room.
+    // ground it stands on, if it is on the ground; whether the camera is
+    // outdoors, looking at no room; and the doorway, if any, it is to line
+    // up through.
     struct Subject {
         world::Position feet;
         world::Vec3 velocity;
         world::Vec3 facing;
         std::optional<world::Vec3> ground_up;
         bool outdoors = false;
+        std::optional<Doorway> doorway;
     };
 
     // Where the camera is, the point it looks at, and how much wider than
@@ -138,6 +155,11 @@ public:
     // Turns it at once to `yaw`.
     void round_to(float yaw);
 
+    // Carries it through a portal, as it goes through the doorway: where it
+    // is, how it is moving and which way it looks, all turned as the portal
+    // turns what goes through it.
+    void carry(const world::Portal& portal);
+
     // Puts it at once `yaw` radians round and `pitch` above what it looks
     // at, and `distance` metres from it with the character standing still;
     // and keeps it so, not settling, until the player turns it.
@@ -149,6 +171,9 @@ private:
     void swing(float seconds);
     // Tilts it for the ground along the way it looks, whoever has turned it.
     void tilt(const Subject& subject, float seconds);
+    // Lines it up through a doorway the character is heading into; whether
+    // it is.
+    bool line_up(const Subject& subject, float seconds);
     void settle(const Subject& subject, float seconds);
 
     // Where the springs are measured from, near the character, so that the
@@ -214,6 +239,10 @@ private:
     // and where it was going.
     ease::Spring tilt_;
     float tilt_goal_ = 0.0F;
+    // Lining up through a doorway: how far, from 0 to 1, and the middle of
+    // the doorway's foot.
+    ease::Spring lined_;
+    world::Position line_foot_;
 
     // Seconds left in which the right stick does not turn it: clicking a
     // stick in nudges it, which would end the swing the click asked for.

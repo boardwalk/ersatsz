@@ -208,6 +208,12 @@ constexpr float kClickFarthest = 4.0F;
 // behind it to be finished.
 constexpr float kTurning = 10.0F * kDegree;
 constexpr float kSettled = 0.5F * kDegree;
+// Half-life, in seconds, of lining up through a doorway, and how high above
+// its foot, in metres, the camera's eye is kept while it does: within the
+// hole, which is 3 m high, with room for how near the camera sees from.
+constexpr float kLineUp = 0.15F;
+constexpr float kEyeLowest = 0.5F;
+constexpr float kEyeHighest = 2.5F;
 // How near, in radians, the swing comes to where it is going before it is
 // done.
 constexpr float kSwingDone = 2.0e-4F;
@@ -329,7 +335,9 @@ void FollowCamera::step(const Subject& subject, float seconds) {
     stick_rests_ = std::max(0.0F, stick_rests_ - seconds);
     swing(seconds);
     tilt(subject, seconds);
-    settle(subject, seconds);
+    if (!line_up(subject, seconds)) {
+        settle(subject, seconds);
+    }
 
     const world::Position pivot = world::moved(subject.feet, {0.0F, kPivot, 0.0F});
     world::Vec3 now = world::from_to(origin_, pivot);
@@ -365,12 +373,20 @@ FollowCamera::Shot FollowCamera::shot() const {
         framing(std::clamp(running_.value, 0.0F, 1.0F), std::clamp(outdoors_.value, 0.0F, 1.0F));
     const world::Position aim =
         world::moved(origin_, {east_.value, up_.value + frame.height, south_.value});
-    const float pitch = std::clamp(pitch_ + tilt_.value + (frame.pitch * kDegree), -89.0F * kDegree,
-                                   89.0F * kDegree);
+    float pitch = std::clamp(pitch_ + tilt_.value + (frame.pitch * kDegree), -89.0F * kDegree,
+                             89.0F * kDegree);
+    const float distance = frame.distance * zoomed_.value;
+    if (const float lined = std::clamp(lined_.value, 0.0F, 1.0F); lined > 0.0F) {
+        // Low enough and high enough for the eye to go through the hole.
+        const float above = world::from_to(line_foot_, aim).y;
+        const float lowest = std::asin(std::clamp((kEyeLowest - above) / distance, -1.0F, 1.0F));
+        const float highest = std::asin(std::clamp((kEyeHighest - above) / distance, -1.0F, 1.0F));
+        pitch = ease::mix(pitch, std::clamp(pitch, lowest, highest), lined);
+    }
     const world::Vec3 out(std::cos(pitch) * std::sin(yaw_), std::sin(pitch),
                           std::cos(pitch) * std::cos(yaw_));
     return {
-        .eye = world::moved(aim, out * (frame.distance * zoomed_.value)),
+        .eye = world::moved(aim, out * distance),
         .aim = aim,
         .wider = frame.wider * kDegree,
     };
@@ -428,6 +444,28 @@ void FollowCamera::look(float yaw, float pitch, float distance) {
     pinned_ = true;
 }
 
+void FollowCamera::carry(const world::Portal& portal) {
+    const auto turned = [&](world::Vec3 v) { return world::quarter_turned(v, portal.turn); };
+    origin_ = world::through(portal, origin_);
+    line_foot_ = world::through(portal, line_foot_);
+    was_ = turned(was_);
+    const world::Vec3 value = turned({east_.value, up_.value, south_.value});
+    const world::Vec3 speed = turned({east_.speed, up_.speed, south_.speed});
+    east_ = {.value = value.x, .speed = speed.x};
+    up_ = {.value = value.y, .speed = speed.y};
+    south_ = {.value = value.z, .speed = speed.z};
+    // A quarter turn from east towards south takes a camera's yaw a quarter
+    // turn back. The player's own turning goes round with it, so that the
+    // way the keys push keeps its way across the ground.
+    const float by = -0.5F * std::numbers::pi_v<float> * static_cast<float>(portal.turn % 4U);
+    yaw_ = wrap(yaw_ + by);
+    turned_ += by;
+    going_was_ = wrap(going_was_ + by);
+    swing_yaw_.value += by;
+    to_yaw_ += by;
+    settle_known_ = false;
+}
+
 void FollowCamera::turn(Turn by) {
     swinging_ = false;
     pinned_ = false;
@@ -466,6 +504,25 @@ void FollowCamera::tilt(const Subject& subject, float seconds) {
     }
     tilt_.step(tilt_goal_, goal, kSlopeEase.get(), seconds);
     tilt_goal_ = goal;
+}
+
+bool FollowCamera::line_up(const Subject& subject, float seconds) {
+    // A camera put where it is asked to be stays there.
+    const bool lining = subject.doorway.has_value() && !pinned_;
+    const float lined = lining ? 1.0F : 0.0F;
+    lined_.step(lined, lined, kLineUp, seconds);
+    if (!lining) {
+        return false;
+    }
+    line_foot_ = subject.doorway->foot;
+    // Straight behind the way through, so that the camera comes through as
+    // far to one side as the character did.
+    const world::Vec3 way = subject.doorway->way;
+    const float off = wrap(std::atan2(-way.x, -way.z) - yaw_);
+    yaw_ = wrap(yaw_ + off - ease::settle(off, 0.0F, kLineUp, seconds));
+    held_ = false;
+    settle_known_ = false;
+    return true;
 }
 
 void FollowCamera::settle(const Subject& subject, float seconds) {

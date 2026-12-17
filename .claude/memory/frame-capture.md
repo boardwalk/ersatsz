@@ -1,6 +1,6 @@
 ---
 name: frame-capture
-description: "Task the user noted for later on 2026-12-12 — record what went into a frame so it can be replayed exactly, instead of diagnosing from a screenshot; open whether it captures the camera only, the simulation state too, or both"
+description: "2026-12-16 the user decided: every play session is recorded automatically, so either of us can point at a recording instead of reproducing; to be built before chasing the next portal glitch (first noted 2026-12-12)"
 metadata:
   node_type: memory
   type: project
@@ -20,3 +20,5 @@ On 2026-12-12 the user asked me to note, as a task for later and not to build no
 **Why:** diagnosing from pictures cost iterations. What I did instead each time is in [[verifying-builds]]: patch the stage to freeze the bot at a tick and set the camera by hand.
 
 **How to apply:** do not start this unprompted. When it comes up, the choice to put to the user is camera-only capture against full-state capture, or both. Mine, not confirmed: have F12 write a small file beside the picture holding the scene, the camera and the tick, and add an option that draws a frame from such a file; treat full simulation state as part of session record and replay in [[sim-architecture]], where inputs are already the journal. See [[seeing-into-spaces]] for the work that prompted it.
+
+**Decided 2026-12-16:** while chasing a one-frame black flicker when passing through a portal (camera step 7), the user said record and replay comes first: "it probably makes sense if every single play session is automatically recorded. So whenever I see something happen or you see something happen, we could just point at a recording and never have to try to reproduce it", and no more temporary patches to find bugs. They offered to stash the pending step 7 work if needed. Design proposed to them the same day, awaiting their steer when written.

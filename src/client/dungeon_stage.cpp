@@ -84,6 +84,25 @@ constexpr std::int32_t kLandReach = 768;
 constexpr float kFlySlowest = 10.0F;
 constexpr float kFlyHurry = 4.0F;
 
+// How far above the character's feet its middle is: what goes through a
+// portal.
+constexpr world::Vec3 kMiddle(0.0F, sim::kCharacterHalfHeight + sim::kCharacterRadius, 0.0F);
+// The camera lines up through a doorway the character is heading into this
+// many seconds ahead, going as it is going.
+constexpr float kHeadingInto = 1.5F;
+
+// How far across a portal's doorway a point is, along the way the doorway
+// faces: which side of it the point is on.
+float across(const world::Portal& portal, const world::Position& point) {
+    const world::Vec3 off = world::from_to(portal.at, point);
+    return portal.facing % 2U == 0 ? off.x : off.z;
+}
+
+// The other way round from a portal's turn.
+std::uint8_t back_turn(const world::Portal& portal) {
+    return static_cast<std::uint8_t>(4U - (portal.turn % 4U));
+}
+
 // The ground of a land for whichever chunk is asked for: blocks of the
 // made-up land, and of the land of a map the surface that is drawn of it.
 // The land is read as it is when the ground is made, holes and all, and
@@ -299,6 +318,7 @@ public:
             fly();
         } else {
             camera_.push(look.x, look.y, sim::kTickSeconds);
+            const world::Position feet_before = partition_->character().feet;
             partition_->step(walker_ ? walker_->input(*partition_) : player_input());
             const bool crossed = partition_->portals() != portals_;
             if (crossed) {
@@ -308,13 +328,10 @@ public:
             follow_player();
             place_what_was_found();
 
-            // Through a portal, the camera goes with the character at once,
-            // for now: crossing with it is portal step 3.
             if (crossed) {
-                cut_camera();
+                went_through(feet_before);
             } else {
-                camera_.step(subject(), sim::kTickSeconds);
-                focus_ = camera_.shot().aim;
+                follow_character();
             }
         }
 
@@ -322,7 +339,14 @@ public:
         // it looks at is in. Nothing about the picture depends on where the
         // character is, only on the camera. When that point passes through a
         // doorway, the picture changes to that of the next place at once.
-        here_ = place_of(focus_);
+        // While the camera is left behind a doorway the character has gone
+        // through, the point it looks at stands for the character seen
+        // through the doorway, and may be past the doorway, in the wall
+        // round it or out in the open: the camera is still looking into the
+        // place it was in.
+        if (!behind_) {
+            here_ = place_of(focus_);
+        }
 
         // The land that is drawn follows the point the camera looks at.
         follow_land(renderer_, dungeon_, meshes_, world::cell_of(focus_), steady_);
@@ -359,8 +383,22 @@ public:
             view, {scene.camera.position.x, scene.camera.position.y, scene.camera.position.z});
         // The character is what the camera is there to follow, so no cut
         // takes anything away from it.
-        scene.view = view_into(dungeon_, meshes_, here_, eye, focus_, view, lock_instances(view),
-                               character_instances(view));
+        std::vector<render::Instance> character = character_instances(view);
+        if (behind_) {
+            // The character on this side of the doorway it has gone through,
+            // while it is in the doorway, of which only what has not gone
+            // through yet shows: the doorway hides the rest.
+            const sim::CharacterView real = partition_->character();
+            const world::Position feet = world::back_through(*behind_, real.feet);
+            if (in_doorway(*behind_, world::moved(feet, kMiddle))) {
+                std::ranges::move(
+                    body_instances(view, feet,
+                                   world::quarter_turned(real.facing, back_turn(*behind_))),
+                    std::back_inserter(character));
+            }
+        }
+        scene.view =
+            view_into(dungeon_, meshes_, here_, eye, focus_, view, lock_instances(view), character);
         scene.view.doorways = portal_instances(view);
         const world::Position target = world::moved(
             view, {scene.camera.target.x, scene.camera.target.y, scene.camera.target.z});
@@ -421,13 +459,25 @@ public:
             across = across * -1.0F;
         }
         const render::Vec3 toward = to_render(world::quarter_turned(across, portal.turn));
+        // From the doorway's near face, which is where what is on this side
+        // stops showing: so that nothing in the doorway shows on neither.
         const render::Cut::Plane plane{
             .toward = toward,
-            .from = render::dot(toward, to_render(world::from_to(view, portal.to))),
+            .from = render::dot(toward, to_render(world::from_to(view, portal.to))) -
+                    (kDoorwayThick * 0.5F),
         };
 
         std::vector<render::Instance> things = lock_instances(view);
         std::ranges::move(character_instances(view), std::back_inserter(things));
+        // A character in the doorway, its middle not yet through, is already
+        // coming out of the far side: what has gone through of it shows
+        // there, the rest cut away with what is on this side.
+        const sim::CharacterView real = partition_->character();
+        if (!behind_ && !flying_ && in_doorway(portal, world::moved(real.feet, kMiddle))) {
+            std::ranges::move(body_instances(view, world::through(portal, real.feet),
+                                             world::quarter_turned(real.facing, portal.turn)),
+                              std::back_inserter(things));
+        }
         through.view = view_beyond(meshes_, plane, far_target, view, things);
         through.view.doorways = portal_instances(view);
         return through;
@@ -619,7 +669,23 @@ private:
 
     // What the camera follows: the character.
     [[nodiscard]] FollowCamera::Subject subject() const {
-        const sim::CharacterView character = partition_->character();
+        sim::CharacterView character = partition_->character();
+        std::optional<FollowCamera::Doorway> doorway;
+        if (behind_) {
+            // Carried back through the portal it has gone through, to the
+            // camera's side.
+            const std::uint8_t back = back_turn(*behind_);
+            character.feet = world::back_through(*behind_, character.feet);
+            character.velocity = world::quarter_turned(character.velocity, back);
+            character.facing = world::quarter_turned(character.facing, back);
+            character.ground_up = world::quarter_turned(character.ground_up, back);
+            doorway = FollowCamera::Doorway{.foot = behind_->at, .way = behind_way_};
+        } else if (const world::Portal* portal = heading_into(character)) {
+            doorway = FollowCamera::Doorway{
+                .foot = portal->at,
+                .way = way_through(*portal, character.feet),
+            };
+        }
         return {
             .feet = character.feet,
             .velocity = character.velocity,
@@ -627,13 +693,92 @@ private:
             .ground_up = character.on_ground ? std::optional(character.ground_up) : std::nullopt,
             // Outdoors where the camera looks into no room.
             .outdoors = !here_,
+            .doorway = doorway,
         };
+    }
+
+    // The portal whose doorway the character is heading into, going as it
+    // is going, if any.
+    [[nodiscard]] const world::Portal* heading_into(const sim::CharacterView& character) const {
+        const world::Position middle = world::moved(character.feet, kMiddle);
+        const world::Position later = world::moved(
+            middle, world::Vec3(character.velocity.x, 0.0F, character.velocity.z) * kHeadingInto);
+        for (const world::Portal* portal : all_portals()) {
+            if (world::goes_through(*portal, middle, later)) {
+                return portal;
+            }
+        }
+        return nullptr;
+    }
+
+    // The way through a portal's doorway, across the ground, for what is at
+    // `place` on one side of it.
+    [[nodiscard]] static world::Vec3 way_through(const world::Portal& portal,
+                                                 const world::Position& place) {
+        const world::Vec3 way = world::quarter_turned({1.0F, 0.0F, 0.0F}, portal.facing);
+        return across(portal, place) < 0.0F ? way : way * -1.0F;
+    }
+
+    // Whether the character's middle is in a portal's doorway: near enough
+    // its plane for some of the character to be through it.
+    [[nodiscard]] static bool in_doorway(const world::Portal& portal,
+                                         const world::Position& middle) {
+        const world::Vec3 way = world::quarter_turned({1.0F, 0.0F, 0.0F}, portal.facing);
+        const float reach = sim::kCharacterRadius + 0.1F;
+        return std::abs(across(portal, middle)) < reach &&
+               world::goes_through(portal, world::moved(middle, way * -reach),
+                                   world::moved(middle, way * reach));
+    }
+
+    // The camera following the character for a tick. Left behind by it at a
+    // portal, it is carried over when it goes through the doorway itself; or
+    // at once, wherever it is, when it can no longer see the character
+    // through the doorway.
+    void follow_character() {
+        const world::Position eye = camera_.shot().eye;
+        const FollowCamera::Subject followed = subject();
+        camera_.step(followed, sim::kTickSeconds);
+        if (behind_) {
+            const world::Position now = camera_.shot().eye;
+            const bool gone =
+                world::goes_through(*behind_, eye, now) ||
+                !world::goes_through(*behind_, now, world::moved(followed.feet, kMiddle));
+            if (gone) {
+                camera_.carry(*behind_);
+                behind_.reset();
+            }
+        }
+        focus_ = camera_.shot().aim;
+    }
+
+    // The character has gone through a portal, from `before`: the camera
+    // stays on its side of the doorway, following it, until it goes through
+    // too. If it cannot be told which portal that was, or the camera was
+    // still behind at another, the camera goes over at once.
+    void went_through(const world::Position& before) {
+        const world::Position feet = partition_->character().feet;
+        const world::Portal* gone = nullptr;
+        for (const world::Portal* portal : all_portals()) {
+            if (world::goes_through(*portal, world::moved(before, kMiddle),
+                                    world::moved(world::back_through(*portal, feet), kMiddle))) {
+                gone = portal;
+                break;
+            }
+        }
+        if (gone == nullptr || behind_) {
+            cut_camera();
+            return;
+        }
+        behind_ = *gone;
+        behind_way_ = way_through(*gone, world::moved(before, kMiddle));
+        follow_character();
     }
 
     // Puts the camera at once where it would settle round the character, and
     // looks at what it looks at. Whether it is outdoors depends on where it
     // looks, so it is put once to find that out, and again framed for it.
     void cut_camera() {
+        behind_.reset();
         camera_.cut(subject());
         focus_ = camera_.shot().aim;
         here_ = place_of(focus_);
@@ -852,30 +997,23 @@ private:
         return portals;
     }
 
-    // The character: a capsule, a nose to show which way it faces, and a
-    // shadow straight below to show where a jump will come down. `view` is
-    // where the scene is measured from.
-    [[nodiscard]] std::vector<render::Instance>
-    character_instances(const world::Position& view) const {
-        sim::CharacterView character = partition_->character();
-        if (flying_) {
-            character.feet = feet_now();
-            character.facing = flying_facing_;
-        }
-        const render::Vec3 feet = to_render(world::from_to(view, character.feet));
+    // The character's body with its feet at `feet`, facing `facing`: a
+    // capsule, and a nose to show which way it faces. `view` is where the
+    // scene is measured from.
+    [[nodiscard]] std::vector<render::Instance> body_instances(const world::Position& view,
+                                                               const world::Position& feet,
+                                                               world::Vec3 facing) const {
+        const render::Vec3 at = to_render(world::from_to(view, feet));
         const render::Vec3 whole(1.0F, 1.0F, 1.0F);
-        const render::Vec3 middle =
-            feet + render::Vec3(0.0F, sim::kCharacterHalfHeight + sim::kCharacterRadius, 0.0F);
-        const render::Vec3 nose =
-            feet + (to_render(character.facing) * 0.36F) + render::Vec3(0.0F, 1.2F, 0.0F);
+        const render::Vec3 middle = at + to_render(kMiddle);
+        const render::Vec3 nose = at + (to_render(facing) * 0.36F) + render::Vec3(0.0F, 1.2F, 0.0F);
         // The nose is turned the way the character faces, as well as put on
         // that side of it: a turn about the upright that takes east to the
         // facing, from the half of the angle between them.
-        const float half_cos = std::sqrt(std::max(0.0F, (1.0F + character.facing.x) * 0.5F));
-        const float half_sin = std::sqrt(std::max(0.0F, (1.0F - character.facing.x) * 0.5F));
-        const render::Quat turned(0.0F, character.facing.z > 0.0F ? -half_sin : half_sin, 0.0F,
-                                  half_cos);
-        std::vector<render::Instance> instances = {
+        const float half_cos = std::sqrt(std::max(0.0F, (1.0F + facing.x) * 0.5F));
+        const float half_sin = std::sqrt(std::max(0.0F, (1.0F - facing.x) * 0.5F));
+        const render::Quat turned(0.0F, facing.z > 0.0F ? -half_sin : half_sin, 0.0F, half_cos);
+        return {
             {
                 .mesh = capsule_,
                 .transform = render::transform(middle, {}, whole),
@@ -889,6 +1027,20 @@ private:
                 .far_form = {},
             },
         };
+    }
+
+    // The character: its body, and a shadow straight below to show where a
+    // jump will come down. `view` is where the scene is measured from.
+    [[nodiscard]] std::vector<render::Instance>
+    character_instances(const world::Position& view) const {
+        sim::CharacterView character = partition_->character();
+        if (flying_) {
+            character.feet = feet_now();
+            character.facing = flying_facing_;
+        }
+        const render::Vec3 feet = to_render(world::from_to(view, character.feet));
+        std::vector<render::Instance> instances =
+            body_instances(view, character.feet, character.facing);
         // Flying, there is no world under the character to cast it on.
         constexpr float kFrom = 0.3F;
         const world::Position knee = world::moved(character.feet, {0.0F, kFrom, 0.0F});
@@ -930,7 +1082,11 @@ private:
     // the ground while the camera turns by itself.
     [[nodiscard]] world::Vec3 heading(Push push) {
         if (!flying_) {
-            return steering_.heading(push.x, push.y, camera_.yaw(), camera_.turned());
+            const world::Vec3 way =
+                steering_.heading(push.x, push.y, camera_.yaw(), camera_.turned());
+            // The camera left behind at a portal looks the way it did on this
+            // side; the character goes that way turned as the portal turns.
+            return behind_ ? world::quarter_turned(way, behind_->turn) : way;
         }
         const float yaw = flying_camera_.yaw;
         const world::Vec3 away(-std::sin(yaw), 0.0F, -std::cos(yaw));
@@ -994,6 +1150,10 @@ private:
     world::Position focus_;
     FollowCamera camera_;
     Steering steering_;
+    // The portal the character has gone through and the camera not yet, and
+    // the way it went through.
+    std::optional<world::Portal> behind_;
+    world::Vec3 behind_way_;
     OrbitCamera flying_camera_;
     SDL_Gamepad* pad_ = nullptr;
 
