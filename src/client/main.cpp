@@ -53,7 +53,8 @@
 //                   fail if they report anything
 //   --gpu NAME      use the graphics device whose name contains NAME
 //   --camera Y,P,D  put the camera Y radians round, P radians above the
-//                   horizon and D metres from what it looks at, for a picture
+//                   horizon and D metres from what it looks at with the
+//                   character standing still, for a picture
 //   --start E,S     in the world scene, a new player comes in E km east and
 //                   S km south of the middle of the world; one who is kept
 //                   comes back where they were
@@ -66,8 +67,9 @@
 //
 // In the dungeon, move with W, A, S and D or the arrow keys and jump with
 // space; or use a gamepad's left stick and its bottom face button, with the
-// right stick turning the camera. Drag with the left mouse button to turn the
-// camera; the wheel moves it in and out.
+// right stick turning the camera. Drag with the right mouse button to turn the
+// camera; the wheel moves it in and out. A click of the right mouse button, or
+// the right stick clicked in, swings it back behind the character.
 //
 // F, or a gamepad's top face button, takes the character off the ground to
 // fly, through anything, and the same again puts it down where it is. Flying,
@@ -76,10 +78,8 @@
 // from it, so moving the camera out is how to go faster; and four times that
 // with shift or the right trigger held.
 //
-// In the world scene R, or a gamepad's back button, takes the character
-// somewhere else in the world, anywhere that is land, chosen by chance: to
-// see what other country looks like. The window's title says where it is, in
-// the terms --start takes.
+// R, or a gamepad's back button, takes the character back to where it
+// started. The window's title says where it is, in the terms --start takes.
 //
 // F3 draws the edges of every triangle over the picture, to show how the
 // world is made, and F3 again stops; --wires starts that way.
@@ -322,6 +322,16 @@ Asked handle_events(client::Stage& stage, bool& wires) {
         if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F3 && !event.key.repeat) {
             wires = !wires;
             stage.show_wires(wires);
+        }
+        // While the right button is held to turn the camera, the mouse is held
+        // where it is, hidden, so that it turns as far as it is moved and is
+        // not stopped by the edge of the screen.
+        if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+             event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+            event.button.button == SDL_BUTTON_RIGHT) {
+            if (SDL_Window* window = SDL_GetWindowFromID(event.button.windowID)) {
+                SDL_SetWindowRelativeMouseMode(window, event.button.down);
+            }
         }
         stage.handle(event);
     }

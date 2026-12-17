@@ -27,8 +27,9 @@ camera may still go into the ground.
 From the motion (`camera_rig.h`, `camera_world.h`):
 
 1. The critically damped spring, given by its half-life, exact over a frame
-   with its goal moving in a straight line, with its version that overshoots:
-   taken, into `src/ease`, beside `settle`.
+   with its goal moving in a straight line: taken, into `src/ease`, beside
+   `settle` (`ease::Spring`). Its version that overshoots is not: only the
+   drone's overshoot used it.
 2. Pulling in for walls, and looking ahead for them: not taken; see Walls.
 3. The drone rig (dead zones, lookahead, overshoot, pull-back, the dip on
    landing): not taken. It is the old part of bzr's camera.
@@ -82,7 +83,10 @@ Checks:
 
 24. The frame-rate check, the rig run along a made path at 30, 60, 144 and
     240 frames a second against 1200, agreeing within a centimetre and a
-    tenth of a degree: taken, into `build.py check`.
+    tenth of a degree: not taken. It was a measure for while bzr's rig was
+    being built, and as a check kept for good it would only ever fail where
+    someone was already looking. While the rig is built here, the same
+    comparison is run once, by hand, and not kept.
 
 Settings:
 
@@ -107,13 +111,13 @@ bzr's code on `main`, and its branch `outdoor-camera` for outdoors:
 
 | | |
 |---|---|
-| Start | 4 m out, 10 degrees down; reset to it with a swing of half-life 0.15 s |
-| Limits | pitch from 30 below to 80 above; 1 to 10 m |
+| Start | 10 degrees down, at the framings' own distances; swung back to it with a half-life of 0.15 s |
+| Limits | pitch from 30 below to 80 above; walking 1 to 15 m out (bzr's 0.75 to 7.5, moved out at the user's word) |
 | Mouse | 0.1 degrees a pixel |
 | Right stick | 150 degrees a second, curve 1.8, not inverted |
 | Wheel | 0.15 of the distance a notch |
-| Walking | 3.0 m out, aimed 0.25 m above the pivot |
-| Running | 3.8 m out, aimed 0.3 m above; from 3.3 m/s, wholly at 6.0 |
+| Walking | 4.0 m out (bzr's 3.0, moved out at the user's word), aimed 0.25 m above the pivot |
+| Running | 5.0 m out (bzr's 3.8), aimed 0.3 m above; from 3.3 m/s, wholly at 6.0 |
 | Blend | half-life 0.4 s |
 | Follow | half-life 0.15 s across, 0.2 s up and down |
 | Settle | half-life 0.25 s, 0.5 s after the player last turned it, unless running within 10 degrees of straight at it, round all the same after 0.6 s, at most 150 degrees a second; pitch back by half-life 0.5 s |
@@ -126,6 +130,23 @@ Two do not carry over as numbers. bzr's pivot is 1.5 m up a character of
 about 1.8 m; ersatsz's character is 1.6 m tall, so the pivot is about 1.3 m
 up. The running framing is wholly in at 6.0 m/s, which is ersatsz's running
 speed; ersatsz has no walking speed but for the stick pushed part way.
+
+One is put another way. bzr starts the camera 4 m out and limits it to 1 to
+10 m, but the camera is never that far: the 4 m only scales the wheel, so
+that at the start the walking framing is its own 3 m. Here the wheel scales
+the framings directly, 1 at the start, and the limits are on how far out the
+walking framing is taken: 0.75 to 7.5 m, the same as bzr's, before they were
+moved out.
+
+As built in step 3: the camera steps with the simulation's ticks, so it moves
+the same whatever the frame rate. The right mouse button held turns it (the
+left is kept free for the game); a click of it, shorter than 0.3 s and moved
+less than 4 pixels, or the right stick clicked in, swings it back behind the
+character. While the right button is held, the mouse is held and hidden, so
+the edge of the screen does not stop it. Until portal step 3, going through
+a portal is a cut, as it was before. Flying keeps the orbit camera, taking
+the follow camera's yaw and pitch on taking off and giving its yaw back on
+putting down.
 
 ## Walls
 

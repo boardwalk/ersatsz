@@ -78,6 +78,32 @@ constexpr float toward(float value, float target, float step) {
 // however the time is cut into steps. A half life of nothing arrives at once.
 float settle(float value, float target, float half_life, float seconds);
 
+// A value that follows a target as a spring does that is just stiff enough
+// not to overshoot: it sets off gently, closes quickly and comes in without a
+// bump, and keeps the speed it has from one step to the next, so that a
+// target that changes course does not jolt it. How quick it is is its half
+// life: the time it takes to close half the distance to a target that has
+// stopped.
+//
+// Each step is worked out exactly, the target taken to move in a straight
+// line from where it was to where it is over the step, so that the value goes
+// the same way however the time is cut into steps even while the target
+// moves, which settle does only for a target that stays put. Following a
+// target moving steadily, it trails it by 1.19 times the distance the target
+// goes in a half life.
+struct Spring {
+    float value = 0.0F;
+    // How fast the value is changing, a second.
+    float speed = 0.0F;
+
+    // Puts it at `to`, still.
+    void reset(float to);
+
+    // Moves it on by `seconds`, the target having gone from `from` to `to`
+    // over them. A half life of nothing arrives at once.
+    void step(float from, float to, float half_life, float seconds);
+};
+
 static_assert(even(0.5F) == 0.5F && even(-1.0F) == 0.0F && even(2.0F) == 1.0F);
 static_assert(slow_start(0.0F) == 0.0F && slow_start(0.5F) == 0.25F && slow_start(1.0F) == 1.0F);
 static_assert(slower_start(0.5F) == 0.125F && slow_end(0.5F) == 0.75F);
