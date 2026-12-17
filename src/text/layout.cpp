@@ -76,10 +76,12 @@ float weight_at(float per_em) {
 Line lay_out(Fonts& fonts, FaceId face_id, std::string_view utf8, float per_em, float x, float y) {
     const Face& face = fonts.face(face_id);
     const float baseline = std::round(y);
+    const Detail detail = detail_at(per_em);
     // Pixels on the screen to texels of a field.
-    const float scale = per_em / kTexelsPerEm;
+    const float scale = per_em / texels_per_em(detail);
     Line line;
     line.weight = weight_at(per_em);
+    line.reach = static_cast<float>(kRange) * scale;
     float pen = 0.0F;
     std::uint32_t before = 0;
     bool first = true;
@@ -88,7 +90,7 @@ Line lay_out(Fonts& fonts, FaceId face_id, std::string_view utf8, float per_em, 
         if (!first) {
             pen += face.kerning(before, glyph) * per_em;
         }
-        const Cell& cell = fonts.cell(face_id, glyph);
+        const Cell& cell = fonts.cell(face_id, glyph, detail);
         if (cell.width != 0) {
             const float left = x + pen + (static_cast<float>(cell.left) * scale);
             const float top = baseline + (static_cast<float>(cell.top) * scale);

@@ -54,8 +54,8 @@ void gather_row(const std::vector<Segment>& segments, float y, float reach,
 
 } // namespace
 
-std::optional<Field> make_field(const Face& face, std::uint32_t glyph) {
-    const std::optional<Outline> outline = face.outline(glyph, kTexelsPerEm);
+std::optional<Field> make_field(const Face& face, std::uint32_t glyph, Detail detail) {
+    const std::optional<Outline> outline = face.outline(glyph, texels_per_em(detail));
     if (!outline) {
         return std::nullopt;
     }

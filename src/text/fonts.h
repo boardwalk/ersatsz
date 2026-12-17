@@ -25,8 +25,8 @@ using FaceId = std::uint32_t;
 
 // Where a glyph's field is: on which page, its corner and size there in
 // texels, and where that corner is from the pen on the baseline, in texels
-// at kTexelsPerEm to the em. A glyph with no outline, such as a space, has
-// no field: a width of 0.
+// of its field (texels_per_em). A glyph with no outline, such as a space,
+// has no field: a width of 0.
 struct Cell {
     std::uint32_t page = 0;
     std::uint32_t x = 0;
@@ -68,9 +68,9 @@ public:
     // its own, so that they are ready before they are first drawn.
     void make_ahead(FaceId id, std::u32string_view characters);
 
-    // Where a glyph's field is: made now, if it has not been yet. If every
-    // page is full, the glyph has no field, and is not drawn.
-    const Cell& cell(FaceId id, std::uint32_t glyph);
+    // Where a glyph's field at a detail is: made now, if it has not been
+    // yet. If every page is full, the glyph has no field, and is not drawn.
+    const Cell& cell(FaceId id, std::uint32_t glyph, Detail detail = Detail::Text);
 
     // What has changed in the pages since this was last asked: the whole of
     // a page that is new, and what has been added to one since.
@@ -97,7 +97,7 @@ private:
         std::optional<Field> field;
     };
 
-    static std::uint64_t key_of(FaceId id, std::uint32_t glyph);
+    static std::uint64_t key_of(FaceId id, std::uint32_t glyph, Detail detail);
     // Puts a field in a page, and keeps where.
     const Cell& place(std::uint64_t key, const std::optional<Field>& field);
     // Places what the threads have made since this was last done.

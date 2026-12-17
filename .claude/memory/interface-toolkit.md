@@ -1,6 +1,6 @@
 ---
 name: interface-toolkit
-description: "2026-12-17 GUI decision: own toolkit in Luau shaped like bzr's ui.lua, bzr's distance-field text ported, linear blending with coverage adjusted by text brightness; 5-step plan, step 1 built"
+description: "2026-12-17 GUI decision: own toolkit in Luau shaped like bzr's ui.lua, bzr's distance-field text ported, linear blending with coverage adjusted by text brightness; all 5 steps built on the interface branch, awaiting the user's review"
 metadata:
   node_type: memory
   type: project
@@ -51,11 +51,23 @@ interface toolkit, for debugging and for polished game interfaces alike.
    - The interface is scaled by pixel density × the `interface.scale`
      setting.
    - No `sim::Input` route yet: nothing acts on the game (see `issues.md`).
-5. Widgets and polish: themes, field effects, display text at 96 texels per
-   em, a live settings panel.
+5. Widgets and polish. **Built and committed 2026-12-17, in three commits.**
+   - Widgets: button, checkbox, slider, menu, field, list. Window titles,
+     dragging, a close ×. `host.clip`, and `host.text_input` for typing.
+     `gallery.luau` and the `widgets` picture check.
+   - The settings panel (`settings_panel.luau`, F1 or start) is fed by
+     `require("settings")` (`src/interface/settings_script.*`), which sets
+     values and writes the file.
+   - Text effects (outline, shadow, glow) are drawn as extra glyph quads,
+     with a softness. Display fields at 96 texels per em are used from
+     40 px. `display_sample.luau` and the `display` picture check.
 
 **Why:** the user picks a solution once one is needed, and wants it
 integrated properly. bzr's approach worked well for them.
+
+**State:** all five steps are done. The user has not yet looked at the step 5
+pictures or tried the widgets or the panel by hand. Next is the big review
+of the whole branch, before it merges to main. Don't merge or push.
 
 **How to apply:** on 2026-12-17 the user asked for all five steps to be worked
 through on the `interface` branch, committing at natural points, with one

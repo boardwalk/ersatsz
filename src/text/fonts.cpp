@@ -28,8 +28,9 @@ const Face& Fonts::face(FaceId id) const {
     return *faces_.at(id);
 }
 
-std::uint64_t Fonts::key_of(FaceId id, std::uint32_t glyph) {
-    return (static_cast<std::uint64_t>(id) << 32U) | glyph;
+std::uint64_t Fonts::key_of(FaceId id, std::uint32_t glyph, Detail detail) {
+    return (static_cast<std::uint64_t>(id) << 33U) |
+           (static_cast<std::uint64_t>(detail == Detail::Display ? 1U : 0U) << 32U) | glyph;
 }
 
 void Fonts::make_ahead(FaceId id, std::u32string_view characters) {
@@ -41,15 +42,18 @@ void Fonts::make_ahead(FaceId id, std::u32string_view characters) {
                     return;
                 }
                 const std::uint32_t glyph = face->glyph(character);
-                Made made{.key = key_of(id, glyph), .field = make_field(*face, glyph)};
+                Made made{
+                    .key = key_of(id, glyph, Detail::Text),
+                    .field = make_field(*face, glyph, Detail::Text),
+                };
                 const std::scoped_lock lock(made_lock_);
                 made_.push_back(std::move(made));
             }
         });
 }
 
-const Cell& Fonts::cell(FaceId id, std::uint32_t glyph) {
-    const std::uint64_t key = key_of(id, glyph);
+const Cell& Fonts::cell(FaceId id, std::uint32_t glyph, Detail detail) {
+    const std::uint64_t key = key_of(id, glyph, detail);
     if (const auto found = cells_.find(key); found != cells_.end()) {
         return found->second;
     }
@@ -57,7 +61,7 @@ const Cell& Fonts::cell(FaceId id, std::uint32_t glyph) {
     if (const auto found = cells_.find(key); found != cells_.end()) {
         return found->second;
     }
-    return place(key, make_field(*faces_.at(id), glyph));
+    return place(key, make_field(*faces_.at(id), glyph, detail));
 }
 
 void Fonts::take_made() {

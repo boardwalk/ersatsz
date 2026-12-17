@@ -298,6 +298,8 @@ RENDER_CHECKS = {
     # Text over the world, light on dark and dark on light, at the sizes
     # the interface draws it, drawn by an interface script.
     "text": ["--scene", "land", "--frames", "30", "--interface", "text_sample"],
+    # Display text, and text drawn with an outline, a shadow and a glow.
+    "display": ["--scene", "land", "--frames", "30", "--interface", "display_sample"],
     # Every widget of the interface's toolkit, in a window over the world.
     "widgets": ["--scene", "land", "--frames", "30", "--interface", "gallery"],
     "tumble": ["--scene", "tumble", "--frames", "240"],

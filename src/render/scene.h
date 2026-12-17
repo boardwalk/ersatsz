@@ -210,8 +210,15 @@ struct Quad {
     float u1 = 0.0F;
     float v1 = 0.0F;
     // A glyph drawn heavier than its outline: its edge moved out this many
-    // pixels.
+    // pixels. And how soft its edge is: it fades over this many pixels more
+    // than the one every edge fades over, centred on the edge, eased in and
+    // out, and is drawn without the adjustment sharp text has for being
+    // blended in linear light. A glyph's outline, shadow and glow are glyphs drawn
+    // heavier and softer, under it. Its field reaches only so far
+    // (text::Line::reach): past that, the edge and its softness cover the
+    // whole box.
     float weight = 0.0F;
+    float softness = 0.0F;
 };
 
 struct Scene {

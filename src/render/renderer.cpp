@@ -99,7 +99,7 @@ struct QuadData {
     std::uint32_t kind = 0;
     std::uint32_t page = 0;
     float weight = 0.0F;
-    float unused = 0.0F;
+    float softness = 0.0F;
 };
 
 // What overlay.slang's Picture looks like in memory.
@@ -1514,7 +1514,7 @@ private:
                 .kind = static_cast<std::uint32_t>(quad.kind),
                 .page = quad.page,
                 .weight = quad.weight,
-                .unused = 0.0F,
+                .softness = quad.softness,
             };
         }
         vmaFlushAllocation(allocator_, frame.quads.allocation, 0, VK_WHOLE_SIZE);

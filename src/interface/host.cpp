@@ -114,6 +114,16 @@ struct Box {
     float bottom = 0.0F;
 };
 
+// Something drawn under a line of text: its glyphs again in a colour,
+// heavier and softer (render::Quad), moved by x and y pixels.
+struct Effect {
+    render::Rgba color;
+    float weight = 0.0F;
+    float softness = 0.0F;
+    float x = 0.0F;
+    float y = 0.0F;
+};
+
 } // namespace
 
 float linear(float encoded) {
@@ -473,6 +483,7 @@ struct Host::Running {
 
     // A colour given as {r, g, b, a}, gamma-encoded, in linear light.
     static render::Rgba color_at(lua_State* L, int index) {
+        index = lua_absindex(L, index);
         luaL_checktype(L, index, LUA_TTABLE);
         std::array<float, 4> parts{1.0F, 1.0F, 1.0F, 1.0F};
         for (int i = 0; i < 4; ++i) {
@@ -585,15 +596,106 @@ struct Host::Running {
         return 0;
     }
 
-    // host.text(x, baseline, words, size, color): how wide it is.
+    // A number from a field of the table at `index`, in points made pixels;
+    // `otherwise` if it has none.
+    static float field_at(lua_State* L, int index, const char* name, float otherwise, float scale) {
+        lua_getfield(L, index, name);
+        float value = otherwise;
+        if (lua_isnumber(L, -1) != 0) {
+            value = static_cast<float>(lua_tonumber(L, -1)) * scale;
+        } else if (!lua_isnil(L, -1)) {
+            luaL_error(L, "an effect's %s is a number", name);
+        }
+        lua_pop(L, 1);
+        return value;
+    }
+
+    // The effects host.text is given at `index` (see host.h), in the order
+    // they are drawn: a glow, a shadow, an outline. Each is the line's glyphs
+    // again, heavier, softer, moved; the shadow and the glow are of the
+    // outlined glyphs. Their weight and softness are kept within what the
+    // fields reach, past which a glyph's whole box would be covered.
+    static std::vector<Effect> effects_at(lua_State* L, int index, const text::Line& line,
+                                          float scale) {
+        std::vector<Effect> effects;
+        if (lua_isnoneornil(L, index)) {
+            return effects;
+        }
+        luaL_checktype(L, index, LUA_TTABLE);
+        const auto kept = [&](Effect effect) {
+            effect.weight = std::min(effect.weight, line.reach - 0.5F);
+            effect.softness =
+                std::clamp(effect.softness, 0.0F,
+                           std::max(0.0F, (2.0F * (line.reach - effect.weight)) - 1.0F));
+            return effect;
+        };
+        float outline = 0.0F;
+        lua_getfield(L, index, "outline");
+        if (!lua_isnil(L, -1)) {
+            outline = std::max(0.0F, field_at(L, -1, "width", 1.0F, scale));
+        }
+        lua_pop(L, 1);
+        const float under = line.weight + outline;
+        lua_getfield(L, index, "glow");
+        if (!lua_isnil(L, -1)) {
+            const float width = std::max(0.0F, field_at(L, -1, "width", 4.0F, scale));
+            effects.push_back(kept({
+                .color = color_at(L, -1),
+                .weight = under + (width / 2.0F),
+                .softness = width,
+                .x = 0.0F,
+                .y = 0.0F,
+            }));
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, index, "shadow");
+        if (!lua_isnil(L, -1)) {
+            effects.push_back(kept({
+                .color = color_at(L, -1),
+                .weight = under,
+                .softness = std::max(0.0F, field_at(L, -1, "softness", 0.0F, scale)),
+                .x = field_at(L, -1, "x", 1.0F, scale),
+                .y = field_at(L, -1, "y", 1.0F, scale),
+            }));
+        }
+        lua_pop(L, 1);
+        if (outline > 0.0F) {
+            lua_getfield(L, index, "outline");
+            effects.push_back(kept({
+                .color = color_at(L, -1),
+                .weight = under,
+                .softness = 0.0F,
+                .x = 0.0F,
+                .y = 0.0F,
+            }));
+            lua_pop(L, 1);
+        }
+        return effects;
+    }
+
+    // host.text(x, baseline, words, size, color, effects): how wide it is.
     static int draw_text(lua_State* L) {
         Running& running = of(L);
         const float scale = running.scale;
         const text::Line line =
             text::lay_out(running.fonts, running.face, words_at(L, 3), size_at(L, 4) * scale,
                           number_at(L, 1) * scale, number_at(L, 2) * scale);
+        const render::Rgba color = color_at(L, 5);
         std::vector<render::Quad> glyphs;
-        add_text(line, color_at(L, 5), glyphs);
+        for (const Effect& effect : effects_at(L, 6, line, scale)) {
+            const std::size_t from = glyphs.size();
+            add_text(line, effect.color, glyphs);
+            for (std::size_t i = from; i < glyphs.size(); ++i) {
+                render::Quad& glyph = glyphs[i];
+                glyph.left += effect.x;
+                glyph.right += effect.x;
+                glyph.top += effect.y;
+                glyph.bottom += effect.y;
+                glyph.weight = effect.weight;
+                glyph.softness = effect.softness;
+            }
+        }
+        add_text(line, color, glyphs);
         for (const render::Quad& glyph : glyphs) {
             running.put(glyph);
         }

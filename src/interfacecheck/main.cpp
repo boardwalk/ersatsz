@@ -227,6 +227,43 @@ return {
     }
     write(folder / "main.luau", R"(
 local host = require("host")
+return {
+    frame = function()
+        host.text(0, 30, "Hi", 12, { 1, 1, 1 })
+        host.text(0, 30, "Hi", 12, { 1, 1, 1 }, {
+            outline = { 0, 0, 0, width = 1 },
+            shadow = { 0, 0, 0, x = 2, y = 3, softness = 1 },
+            glow = { 1, 1, 0, width = 40 },
+        })
+    end,
+}
+)");
+    drawn = frame(host);
+    // Two glyphs plain, then a glow, a shadow, an outline and the glyphs.
+    expect(host.error().empty() && drawn.size() == 10,
+           "text with effects is drawn as its glyphs, after a glow, a shadow and an outline of "
+           "them");
+    if (drawn.size() == 10) {
+        const render::Quad& plain = drawn[0];
+        const render::Quad& glow = drawn[2];
+        const render::Quad& shadow = drawn[4];
+        const render::Quad& outline = drawn[6];
+        const render::Quad& glyph = drawn[8];
+        // 12 pixels to the em: the fields reach 12 texels at 48 to the em.
+        const float reach = 3.0F;
+        expect(glyph.left == plain.left && glyph.weight == plain.weight &&
+                   outline.left == plain.left && outline.weight == plain.weight + 1.0F &&
+                   outline.softness == 0.0F && shadow.left == plain.left + 2.0F &&
+                   shadow.top == plain.top + 3.0F && shadow.weight == outline.weight &&
+                   shadow.softness == 1.0F,
+               "an outline is the glyphs heavier, and a shadow the outlined glyphs moved");
+        expect(glow.weight <= reach - 0.5F &&
+                   glow.weight + ((1.0F + glow.softness) / 2.0F) <= reach + 1e-4F,
+               "a glow is kept within what the fields reach");
+    }
+
+    write(folder / "main.luau", R"(
+local host = require("host")
 return { frame = function() host.unclip() end }
 )");
     drawn = frame(host);

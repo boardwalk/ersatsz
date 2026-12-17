@@ -33,8 +33,11 @@
 namespace {
 
 // Pixels to the em: the interface's text from its smallest at scale 1 to
-// headings at scale 2.
-constexpr std::array kSizes = {10.0F, 12.0F, 14.0F, 16.0F, 20.0F, 26.0F, 32.0F, 48.0F};
+// headings at scale 2, and display text, drawn from finer fields
+// (text::detail_at).
+constexpr std::array kSizes = {
+    10.0F, 12.0F, 14.0F, 16.0F, 20.0F, 26.0F, 32.0F, 39.0F, 40.0F, 64.0F, 96.0F,
+};
 constexpr std::string_view kCharacters =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 // Samples a pixel each way for the exact coverage.
@@ -75,12 +78,13 @@ float sample(const text::Field& field, float fx, float fy) {
 std::optional<Result> compare(const stbtt_fontinfo& info, const text::Face& face, char character,
                               float per_em) {
     const std::uint32_t glyph = face.glyph(static_cast<char32_t>(character));
-    const std::optional<text::Field> field = text::make_field(face, glyph);
+    const text::Detail detail = text::detail_at(per_em);
+    const std::optional<text::Field> field = text::make_field(face, glyph, detail);
     if (!field) {
         return std::nullopt;
     }
     const float scale = stbtt_ScaleForMappingEmToPixels(&info, per_em);
-    const float texels = text::kTexelsPerEm / per_em; // texels a pixel spans
+    const float texels = text::texels_per_em(detail) / per_em; // texels a pixel spans
     const auto index = static_cast<int>(glyph);
     int x0 = 0;
     int y0 = 0;

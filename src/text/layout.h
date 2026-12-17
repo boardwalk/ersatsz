@@ -25,15 +25,18 @@ struct Placed {
 
 // A line of text laid out: its glyphs, how far it reaches from where it
 // starts, and how much heavier it is drawn than its outlines, in pixels (see
-// weight_at).
+// weight_at); and how far out from its outlines its fields reach, in pixels,
+// as far as anything drawn from them can.
 struct Line {
     std::vector<Placed> glyphs;
     float width = 0.0F;
     float weight = 0.0F;
+    float reach = 0.0F;
 };
 
 // Lays out a line of text, given as UTF-8, in a face at `per_em` pixels to
-// the em, from the pen at `x` on the baseline at `y`. The glyphs go where the
+// the em, from the pen at `x` on the baseline at `y`, drawn from the fields
+// detail_at gives for that size. The glyphs go where the
 // face's advances and kerning put them, to a fraction of a pixel across,
 // but the baseline is put on a whole pixel, which keeps it, the tops of
 // small letters and what else lines up with them sharp.

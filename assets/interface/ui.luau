@@ -43,7 +43,10 @@
 --   ui.text{ "words", size = 14, color = {r, g, b, a}, align = "left" }
 --                                               a line of text, in its box at
 --                                               its `align`: "left", "center"
---                                               or "right"
+--                                               or "right"; with `outline`,
+--                                               `shadow` or `glow`, drawn
+--                                               with those under it (see
+--                                               host.text)
 --   ui.space{ width = 0, height = 0 }           room, or with `fill`, all that
 --                                               is left
 --   ui.button{ "words", on_click = function(node) end, disabled = false }
@@ -482,11 +485,20 @@ local function outline(x, y, w, h, thick, color)
     fill(x + w - thick, y + thick, thick, h - 2 * thick, color)
 end
 
--- Words on a line centred down a box, from `x`.
-local function words(text, x, node, size, color)
+-- Words on a line centred down a box, from `x`, with effects under them
+-- if they are given.
+local function words(text, x, node, size, color, effects)
     local ascent, descent = line_of(size)
     local baseline = node.y + (node.h - ascent - descent) / 2 + ascent
-    host.text(x, baseline, text, size, color)
+    host.text(x, baseline, text, size, color, effects)
+end
+
+-- The effects a text node asks for, as host.text takes them: nil for none.
+local function effects_of(node)
+    if node.outline or node.shadow or node.glow then
+        return { outline = node.outline, shadow = node.shadow, glow = node.glow }
+    end
+    return nil
 end
 
 -- How a control's ground looks as it stands.
@@ -518,7 +530,7 @@ function drawers.text(node)
     elseif node.align == "right" then
         x += node.w - node.words_width
     end
-    words(node.text, x, node, size, node.color or ui.theme.text.color)
+    words(node.text, x, node, size, node.color or ui.theme.text.color, effects_of(node))
 end
 
 function drawers.list(node)

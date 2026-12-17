@@ -17,9 +17,27 @@ namespace text {
 // the interface's sizes shrinks its field, and looks no different from the
 // outline drawn exactly (src/textcheck measures how near).
 constexpr float kTexelsPerEm = 48.0F;
+// Text drawn larger than a field made so would round its sharp corners
+// off, so from this many pixels to the em it is drawn from fields made at
+// kDisplayTexelsPerEm, display text.
+constexpr float kDisplayFrom = 40.0F;
+constexpr float kDisplayTexelsPerEm = 96.0F;
+
+// How finely a glyph's field is made: at kTexelsPerEm or, for display text,
+// kDisplayTexelsPerEm to the em.
+enum class Detail : std::uint8_t { Text, Display };
+[[nodiscard]] constexpr float texels_per_em(Detail detail) {
+    return detail == Detail::Display ? kDisplayTexelsPerEm : kTexelsPerEm;
+}
+// Which fields text drawn at `per_em` pixels to the em is drawn from.
+[[nodiscard]] constexpr Detail detail_at(float per_em) {
+    return per_em >= kDisplayFrom ? Detail::Display : Detail::Text;
+}
 // The distance is kept this many texels either way of the outline, which is
 // as far as anything drawn from it can reach; the field reaches this far
-// round the glyph's outline. Further than that is as far as it goes.
+// round the glyph's outline. Further than that is as far as it goes. The
+// same at either detail, so that every field keeps its distances alike:
+// display text's reach as far in texels, half as far in ems.
 constexpr int kRange = 12;
 // How a distance is kept in a byte: the outline at this value, inside above
 // it and outside below, each texel of distance this many steps. So the
@@ -39,9 +57,10 @@ struct Field {
     int top = 0;
 };
 
-// Makes a glyph's field: each texel the exact distance from its centre to
-// the outline, inside where the outline winds round it (the non-zero rule).
-// Nothing for a glyph with no outline.
-[[nodiscard]] std::optional<Field> make_field(const Face& face, std::uint32_t glyph);
+// Makes a glyph's field at a detail: each texel the exact distance from its
+// centre to the outline, inside where the outline winds round it (the
+// non-zero rule). Nothing for a glyph with no outline.
+[[nodiscard]] std::optional<Field> make_field(const Face& face, std::uint32_t glyph,
+                                              Detail detail = Detail::Text);
 
 } // namespace text

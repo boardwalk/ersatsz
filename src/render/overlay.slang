@@ -8,7 +8,8 @@
 // Like everything drawn, the quads are blended in linear light. Text is
 // thinned and thickened a little by its colour so that it looks as heavy as
 // text blended the usual way does, which fonts are made to look right with:
-// see as_usual.
+// see as_usual. A soft glyph, such as a shadow or a glow, is not: it is drawn
+// as it is.
 
 // The same as the renderer's and the text module's.
 static const uint kMostPages = 8;
@@ -29,9 +30,10 @@ struct Quad
     // 0 for a rectangle in its colour; 1 for a glyph.
     uint kind;
     uint page;
-    // A glyph's edge moved out this many pixels.
+    // A glyph's edge moved out this many pixels, and how many more pixels
+    // than one it fades over.
     float weight;
-    float unused;
+    float softness;
 };
 
 struct Picture
@@ -116,7 +118,13 @@ float4 fragment_overlay(Corner input) : SV_Target
     }
     const float value = pages[NonUniformResourceIndex(q.page)].Sample(between_texels, input.field);
     const float distance = ((value * 255.0) - kOnEdge) / kStepsPerTexel;
-    const float covered = saturate((distance / texels) + q.weight + 0.5);
+    const float covered = saturate((((distance / texels) + q.weight) / (1.0 + q.softness)) + 0.5);
+    if (q.softness > 0.0)
+    {
+        // Eased in and out, so that a shadow or a glow has no hard line
+        // where it starts or ends.
+        return float4(q.color.rgb, q.color.a * smoothstep(0.0, 1.0, covered));
+    }
     const float brightness = dot(q.color.rgb, float3(0.2126, 0.7152, 0.0722));
     return float4(q.color.rgb, q.color.a * as_usual(covered, brightness));
 }

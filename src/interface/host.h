@@ -27,7 +27,8 @@
 //
 //     local host = require("host")
 //     host.fill(left, top, right, bottom, color)  a rectangle in one colour
-//     host.text(x, baseline, words, size, color)  a line of text, its baseline
+//     host.text(x, baseline, words, size, color, effects)
+//                                                 a line of text, its baseline
 //                                                 put on a whole pixel; gives
 //                                                 back how wide it is
 //     host.measure(words, size)                   how wide a line would be
@@ -49,6 +50,19 @@
 // colour as it is picked, gamma-encoded, as on the web; a is how much it
 // covers, 1 if it is left out. What is drawn later is drawn over what was
 // drawn before.
+//
+// Text may be drawn with effects under it, each a colour, {r, g, b, a}, with
+// its sizes in points as fields; any left out is not drawn:
+//
+//     { outline = { 0, 0, 0, width = 1 },
+//       shadow = { 0, 0, 0, 0.6, x = 1, y = 1, softness = 0 },
+//       glow = { 1, 0.8, 0.3, width = 4 } }
+//
+// an outline round each letter; a shadow of the outlined letters, moved by
+// x and y, its edge `softness` softer; and a glow round them, fading out over
+// `width`. Each reaches only as far as the fields the text is drawn from do,
+// a quarter of an em for text smaller than 40 pixels to the em and an
+// eighth for larger (text/field.h), and is kept within that.
 //
 // require(NAME) runs the folder's NAME.luau once and gives back what it gave
 // back, as Luau's require does; require("host") gives the host, and

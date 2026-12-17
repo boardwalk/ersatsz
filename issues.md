@@ -143,9 +143,12 @@ commit.
   page, at most 8 times a session.
 - **Glyphs past 8 pages are not drawn,** with one message. Unlikely with
   one face and Latin text.
-- **Large text is drawn from fields made at 48 texels to the em,** so
-  sharp corners round off in headings. Display text at 96 is step 5 of the
-  plan.
+- **A glow or a soft shadow reaches only as far as the fields do:** a
+  quarter of an em from text smaller than 40 pixels to the em, an eighth
+  from display text, which is 5 pixels at 40. A wider glow needs fields
+  that reach further, which costs room on the pages.
+- **Display text is made on the drawing thread,** none of it ahead, the
+  first time each glyph is drawn at 40 pixels to the em or more.
 
 ## Not checked since the land was made level
 
