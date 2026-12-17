@@ -31,3 +31,4 @@
 - [bzr camera source](bzr-camera-source.md) — the camera and settings to port live in /home/boardwalk/Code/bzr: files, branches, which defaults count
 - [Camera rework](camera-rework.md) — 2026-12-16: camera rebuilt from bzr's world rig with live Luau settings; decisions and order in camera.md; all 7 steps built
 - [No development gates as checks](no-development-gates-as-checks.md) — 2026-12-16: measures used while building stay in the scratchpad; a permanent check must catch a real regression
+- [Draw between ticks](draw-between-ticks.md) — 2026-12-16: fixed tick stays, no 60 fps cap; seen-only things run per frame, simulated ones blended; `src/game` holds what ticks

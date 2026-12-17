@@ -71,11 +71,9 @@ commit.
   bzr too, possibly to do with focus. The window's title now says whether
   a frame waits on the graphics card or on the screen: look there the
   next time.
-
-- **Above 60 fps nothing new is shown every other frame.** The world and
-  the camera move only on ticks, 60 a second, and nothing is drawn between
-  them; at 120 Hz frames go 1, 0, 1, 0 ticks, and unevenly when the rate
-  wanders. Showing more than 60 a second would take drawing between ticks.
+- **The physics test scene draws its bodies only as the last tick left
+  them,** so above 60 fps they move in steps. It is one of the debugging
+  scenes; the game's own scenes draw the character between ticks.
 
 ## Simulation
 

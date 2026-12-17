@@ -16,6 +16,14 @@ namespace client {
 
 // Something the client can run and show: a world, how it is drawn, and how
 // the player's devices reach it. The client's main loop only knows this.
+//
+// Each frame, the stage is given the events that came, then ticked as many
+// times as the clock says are due, then moved on to the frame and drawn.
+// What happens in the game goes on in tick, and only there: it is the same
+// on every machine. Everything that is only seen, the camera, things fading
+// in and anything else that moves on screen without changing what happens,
+// goes on in frame, by however long the frame was, as often as frames are
+// drawn; and what moves in the game is drawn between its last two ticks.
 class Stage {
 public:
     Stage() = default;
@@ -26,8 +34,13 @@ public:
     // An event from the window or one of the player's devices.
     virtual void handle(const SDL_Event& event) = 0;
 
-    // Advances the world by one tick.
+    // Advances the game by one tick.
     virtual void tick() = 0;
+
+    // Moves what is only seen on by `seconds`, and has what moves in the game
+    // drawn `between` of the way from where the tick before the last left it
+    // to where the last did: 1 draws it as the last tick left it.
+    virtual void frame(float /*seconds*/, float /*between*/) {}
 
     // What to draw now.
     [[nodiscard]] virtual render::Scene scene() const = 0;

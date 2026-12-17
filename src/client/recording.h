@@ -13,7 +13,8 @@ namespace client {
 
 // A play session as it can be played again, to show someone what happened:
 // the world as it was kept when the session began, and for every frame the
-// events that came to the stage and how many ticks the world went on by.
+// events that came to the stage, how many ticks the world went on by, and
+// how long the frame was and how far between ticks it was drawn.
 // Nothing else: a session played again with other settings, another build or
 // other options goes its own way.
 
@@ -25,10 +26,14 @@ struct KeptFile {
 };
 
 // One frame of a session: the events that came to the stage before it, the
-// ticks the world then went on by, and whether the player marked it.
+// ticks the world then went on by, the seconds what is only seen went on by,
+// how far from the last tick to the next the world was drawn, from 0 to 1,
+// and whether the player marked it. See Stage::frame.
 struct RecordedFrame {
     std::vector<SDL_Event> events;
     std::uint32_t ticks = 0;
+    float seconds = 0.0F;
+    float between = 1.0F;
     bool marked = false;
 };
 

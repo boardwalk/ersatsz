@@ -112,6 +112,7 @@
 #include "client/view_check.h"
 #include "render/renderer.h"
 #include "settings/settings.h"
+#include "sim/sim.h"
 #include "world/land.h"
 #include "world/position.h"
 
@@ -602,15 +603,26 @@ struct Clock {
     Uint64 unsimulated = 0;
 };
 
-// The world advances in fixed ticks however long a frame took: how many are
-// due now.
-std::uint32_t due(Clock& clock) {
+// The world advances in fixed ticks however long a frame took; what is
+// only seen goes on by as long as the frame took. With the events that came,
+// the frame to play now: how many ticks are due, how long it has been since
+// the last frame, and how far the time left over goes towards the next tick.
+client::RecordedFrame due(Clock& clock, std::vector<SDL_Event> events) {
     const Uint64 now = SDL_GetTicksNS();
-    clock.unsimulated = SDL_min(clock.unsimulated + (now - clock.previous), kMaxCatchUpNanoseconds);
+    const Uint64 passed = SDL_min(now - clock.previous, kMaxCatchUpNanoseconds);
     clock.previous = now;
+    clock.unsimulated = SDL_min(clock.unsimulated + passed, kMaxCatchUpNanoseconds);
     const Uint64 ticks = clock.unsimulated / kTickNanoseconds;
     clock.unsimulated -= ticks * kTickNanoseconds;
-    return static_cast<std::uint32_t>(ticks);
+    return {
+        .events = std::move(events),
+        .ticks = static_cast<std::uint32_t>(ticks),
+        .seconds = static_cast<float>(static_cast<double>(passed) /
+                                      static_cast<double>(kNanosecondsPerSecond)),
+        .between = static_cast<float>(static_cast<double>(clock.unsimulated) /
+                                      static_cast<double>(kTickNanoseconds)),
+        .marked = false,
+    };
 }
 
 // Where what happens comes from besides the stage itself: someone playing,
@@ -621,8 +633,10 @@ struct Session {
     const client::Recording* replay = nullptr;
 };
 
-// What came to the stage for the next frame, and how many ticks to go on by:
-// read from the recording played, if one is; or nothing if that is over.
+// What came to the stage for the next frame, and how far to go on: read from
+// the recording played, if one is, or nothing if that is over; with no
+// window, a tick a frame, drawn as the tick leaves it; and otherwise as the
+// clock says.
 std::optional<client::RecordedFrame> next_frame(const Options& options, const Session& session,
                                                 Clock& clock, Uint64 frame,
                                                 std::vector<SDL_Event> events) {
@@ -632,11 +646,16 @@ std::optional<client::RecordedFrame> next_frame(const Options& options, const Se
         }
         return session.replay->frames[frame];
     }
-    return client::RecordedFrame{
-        .events = std::move(events),
-        .ticks = options.headless ? 1 : due(clock),
-        .marked = false,
-    };
+    if (options.headless) {
+        return client::RecordedFrame{
+            .events = std::move(events),
+            .ticks = 1,
+            .seconds = sim::kTickSeconds,
+            .between = 1.0F,
+            .marked = false,
+        };
+    }
+    return due(clock, std::move(events));
 }
 
 // A folder of its own for the world of a recording that is played, kept in
@@ -730,7 +749,8 @@ bool timed_draw(render::Renderer& renderer, const client::Stage& stage, FrameTim
     return drew;
 }
 
-// Gives the stage what came to it for a frame, and ticks the world on.
+// Gives the stage what came to it for a frame, ticks the world on, and moves
+// what is only seen on to the frame.
 void step(client::Stage& stage, TickTimer& timer, const client::RecordedFrame& now) {
     for (const SDL_Event& event : now.events) {
         stage.handle(event);
@@ -738,6 +758,7 @@ void step(client::Stage& stage, TickTimer& timer, const client::RecordedFrame& n
     for (std::uint32_t i = 0; i < now.ticks; ++i) {
         tick(stage, timer);
     }
+    stage.frame(now.seconds, now.between);
 }
 
 // Plays the next frame on the stage, counting it in `frame`, and gives back
