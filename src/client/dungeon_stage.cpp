@@ -1,5 +1,6 @@
 #include "bot/walker.h"
 #include "client/camera.h"
+#include "client/devices.h"
 #include "client/dungeon_view.h"
 #include "client/land_check.h"
 #include "client/piece_mesh.h"
@@ -68,6 +69,12 @@ constexpr float kDoorwayReach = 1.9F;
 // How far from straight ahead, in radians, the camera sees, at most: to the
 // corners of a picture as wide as any screen is likely to be.
 constexpr float kWidestSeen = 0.8F;
+// A camera left behind at a doorway is carried through it once it is this
+// near the doorway's middle, in metres. Any nearer, and the plane the camera
+// sees from, 0.1 m ahead of it and further out to the corners of the
+// picture, would cut away the doorway's near face: what is seen through it
+// would go, leaving what the doorway is in.
+constexpr float kCarriedWithin = 0.2F;
 
 // Flying, the camera looks at a point this far above the character's feet.
 constexpr float kFocusHeight = 1.0F;
@@ -220,13 +227,9 @@ struct Push {
     float y = 0.0F;
 };
 
-float axis(SDL_Gamepad* pad, SDL_GamepadAxis which) {
-    return pad == nullptr ? 0.0F : static_cast<float>(SDL_GetGamepadAxis(pad, which)) / 32767.0F;
-}
-
 // A stick's push, with nothing inside the dead zone.
-Push stick(SDL_Gamepad* pad, SDL_GamepadAxis x_axis, SDL_GamepadAxis y_axis) {
-    const Push push{.x = axis(pad, x_axis), .y = -axis(pad, y_axis)};
+Push stick(const Devices& devices, SDL_GamepadAxis x_axis, SDL_GamepadAxis y_axis) {
+    const Push push{.x = devices.axis(x_axis), .y = -devices.axis(y_axis)};
     return std::hypot(push.x, push.y) < kStickDeadZone ? Push{} : push;
 }
 
@@ -270,14 +273,12 @@ public:
         } catch (const std::exception& error) {
             std::fprintf(stderr, "ersatsz: could not keep the world: %s\n", error.what());
         }
-        if (pad_ != nullptr) {
-            SDL_CloseGamepad(pad_);
-        }
     }
     DungeonStage(const DungeonStage&) = delete;
     DungeonStage& operator=(const DungeonStage&) = delete;
 
     void handle(const SDL_Event& event) override {
+        devices_.handle(event);
         if (flying_) {
             flying_camera_.handle(event);
         } else {
@@ -301,18 +302,11 @@ public:
         if ((away_key || away_button) && !walker_) {
             go_back();
         }
-        if (event.type == SDL_EVENT_GAMEPAD_ADDED && pad_ == nullptr) {
-            pad_ = SDL_OpenGamepad(event.gdevice.which);
-        } else if (event.type == SDL_EVENT_GAMEPAD_REMOVED && pad_ != nullptr &&
-                   SDL_GetGamepadID(pad_) == event.gdevice.which) {
-            SDL_CloseGamepad(pad_);
-            pad_ = nullptr;
-        }
     }
 
     void tick() override {
         fade_in();
-        const Push look = stick(pad_, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY);
+        const Push look = stick(devices_, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY);
         if (flying_) {
             flying_camera_.push(look.x, look.y, sim::kTickSeconds);
             fly();
@@ -573,15 +567,14 @@ private:
     // getting about and of looking at things, not part of the game, and is
     // not in what the world keeps of what happened.
     void fly() {
-        const bool* keys = SDL_GetKeyboardState(nullptr);
         const auto held = [&](SDL_Scancode key, SDL_GamepadButton button) {
-            return keys[key] || (pad_ != nullptr && SDL_GetGamepadButton(pad_, button)) ? 1.0F
-                                                                                        : 0.0F;
+            return devices_.held(key) || devices_.held(button) ? 1.0F : 0.0F;
         };
         const float up = held(SDL_SCANCODE_SPACE, SDL_GAMEPAD_BUTTON_SOUTH) -
                          held(SDL_SCANCODE_C, SDL_GAMEPAD_BUTTON_EAST);
-        const bool hurry = keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT] ||
-                           axis(pad_, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.5F;
+        const bool hurry = devices_.held(SDL_SCANCODE_LSHIFT) ||
+                           devices_.held(SDL_SCANCODE_RSHIFT) ||
+                           devices_.axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.5F;
         const float speed =
             std::max(flying_camera_.distance, kFlySlowest) * (hurry ? kFlyHurry : 1.0F);
         const world::Vec3 along = heading(pushed());
@@ -731,9 +724,9 @@ private:
     }
 
     // The camera following the character for a tick. Left behind by it at a
-    // portal, it is carried over when it goes through the doorway itself; or
-    // at once, wherever it is, when it can no longer see the character
-    // through the doorway.
+    // portal, it is carried over when it comes to the doorway itself, within
+    // kCarriedWithin; or at once, wherever it is, when it can no longer see
+    // the character through the doorway.
     void follow_character() {
         const world::Position eye = camera_.shot().eye;
         const FollowCamera::Subject followed = subject();
@@ -742,6 +735,8 @@ private:
             const world::Position now = camera_.shot().eye;
             const bool gone =
                 world::goes_through(*behind_, eye, now) ||
+                world::goes_through(*behind_, now,
+                                    world::moved(now, behind_way_ * kCarriedWithin)) ||
                 !world::goes_through(*behind_, now, world::moved(followed.feet, kMiddle));
             if (gone) {
                 camera_.carry(*behind_);
@@ -1061,11 +1056,10 @@ private:
     // Which way the keyboard and the gamepad's left stick push, and no
     // harder than all the way.
     [[nodiscard]] Push pushed() const {
-        const bool* keys = SDL_GetKeyboardState(nullptr);
-        const auto down = [keys](SDL_Scancode a, SDL_Scancode b) {
-            return keys[a] || keys[b] ? 1.0F : 0.0F;
+        const auto down = [this](SDL_Scancode a, SDL_Scancode b) {
+            return devices_.held(a) || devices_.held(b) ? 1.0F : 0.0F;
         };
-        Push push = stick(pad_, SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY);
+        Push push = stick(devices_, SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY);
         push.x +=
             down(SDL_SCANCODE_D, SDL_SCANCODE_RIGHT) - down(SDL_SCANCODE_A, SDL_SCANCODE_LEFT);
         push.y += down(SDL_SCANCODE_W, SDL_SCANCODE_UP) - down(SDL_SCANCODE_S, SDL_SCANCODE_DOWN);
@@ -1096,14 +1090,13 @@ private:
 
     // What the keyboard and the gamepad ask of the character.
     [[nodiscard]] sim::Input player_input() {
-        const bool* keys = SDL_GetKeyboardState(nullptr);
         const world::Vec3 move = heading(pushed());
 
         sim::Input input;
         input.move_x = static_cast<std::int8_t>(std::lround(move.x * 127.0F));
         input.move_z = static_cast<std::int8_t>(std::lround(move.z * 127.0F));
-        const bool jump = keys[SDL_SCANCODE_SPACE] ||
-                          (pad_ != nullptr && SDL_GetGamepadButton(pad_, SDL_GAMEPAD_BUTTON_SOUTH));
+        const bool jump =
+            devices_.held(SDL_SCANCODE_SPACE) || devices_.held(SDL_GAMEPAD_BUTTON_SOUTH);
         input.buttons = jump ? sim::kJump : 0;
         return input;
     }
@@ -1155,7 +1148,8 @@ private:
     std::optional<world::Portal> behind_;
     world::Vec3 behind_way_;
     OrbitCamera flying_camera_;
-    SDL_Gamepad* pad_ = nullptr;
+    // What the keyboard and the gamepad hold.
+    Devices devices_;
 
     // Which place the camera looks into.
     Place here_;

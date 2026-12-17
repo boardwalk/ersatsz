@@ -43,9 +43,6 @@ commit.
   character turning off along the far side straight after going through,
   as the bot does. It is carried over where it is, which can be inside the
   ground on the far side.
-- **The picture goes black for one frame as the camera goes through a
-  doorway,** a flicker in what should be seamless. Seen by the user in
-  play; to be looked at from a recording.
 - **A faint seam shows where the two halves of a character in a doorway
   meet,** from the shading either side.
 - **Only one doorway at a time is seen through:** the nearest in sight,
@@ -59,6 +56,21 @@ commit.
   into, so its edge against the cut is not smoothed as the world's is.
 - **Haze through a doorway is measured from the camera carried through,**
   not from the doorway. It makes no difference at the haze's distance.
+
+## Frame rate
+
+- **The world scene keeps the graphics card busy about 11 ms a frame** in
+  a 1280x720 window at twice the pixels (2560x1440): about 90 fps, short
+  of the 120 Hz screen. The game's own work is about 1 ms of that, and
+  presenting frames differently changes nothing. Measured 2026-12-16 on
+  the Radeon 8060S, with a Sunshine stream running.
+- **Some sessions run at a flat 20 fps for no known reason.** On
+  2026-12-16 every session from 21:03 on held exactly 3 ticks a frame,
+  inside a dungeon and out; the ones before held a flat 60. Those
+  recordings replay at about 90 fps here, over the same stream. Seen in
+  bzr too, possibly to do with focus. The window's title now says whether
+  a frame waits on the graphics card or on the screen: look there the
+  next time.
 
 ## Checks
 
@@ -80,8 +92,6 @@ commit.
 
 ## Noted for later
 
-- Frame capture: record what went into a frame so that it replays exactly.
-  Camera only, full state, or both is undecided.
 - Portals you can see through (planned 2026-12-16) will want some effect
   eventually, such as warping, a glow or particles, so that they read as
   something special. None to begin with.

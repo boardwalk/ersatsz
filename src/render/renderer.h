@@ -52,6 +52,15 @@ struct Options {
     std::string device;
 };
 
+// How long drawing a frame waited, in nanoseconds: on the graphics card, to
+// finish the frame before that used the same buffers; and with a window, on
+// the screen, for an image of it to draw on and to take the picture to be
+// shown. The screen may hold frames back to show them no faster than it can.
+struct Waited {
+    std::uint64_t gpu = 0;
+    std::uint64_t screen = 0;
+};
+
 class Renderer {
 public:
     // Null if no renderer could be made; `error` then says why.
@@ -78,6 +87,8 @@ public:
     [[nodiscard]] const std::string& device_name() const;
     // How many problems the validation layers have reported so far.
     [[nodiscard]] std::uint64_t validation_messages() const;
+    // How long, of the time it took, the last frame drawn spent waiting.
+    [[nodiscard]] Waited waited() const;
 
 private:
     class Vulkan;

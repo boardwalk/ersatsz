@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -389,6 +390,7 @@ public:
     }
 
     bool draw(const Scene& scene) {
+        waited_ = {};
         if (options_.window) {
             const Extent size = options_.window->size_in_pixels();
             if (size.width == 0 || size.height == 0) {
@@ -405,13 +407,17 @@ public:
         }
 
         Frame& frame = frames_.at(frame_index_);
+        const Clock::time_point before_fence = Clock::now();
         vkWaitForFences(device_.device, 1, &frame.drawn, VK_TRUE, UINT64_MAX);
+        waited_.gpu += since(before_fence);
 
         std::uint32_t screen_image = 0;
         if (options_.window) {
+            const Clock::time_point before_image = Clock::now();
             const VkResult acquired =
                 vkAcquireNextImageKHR(device_.device, swapchain_.swapchain, UINT64_MAX,
                                       frame.acquired, VK_NULL_HANDLE, &screen_image);
+            waited_.screen += since(before_image);
             if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
                 swapchain_stale_ = true;
                 return true; // the next frame makes a new swapchain
@@ -519,8 +525,19 @@ public:
     [[nodiscard]] std::uint64_t validation_messages() const {
         return validation_messages_;
     }
+    [[nodiscard]] Waited waited() const {
+        return waited_;
+    }
 
 private:
+    using Clock = std::chrono::steady_clock;
+
+    // Nanoseconds from `before` until now.
+    static std::uint64_t since(Clock::time_point before) {
+        return static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - before).count());
+    }
+
     bool fail(const std::string& what) {
         error_ = what;
         return false;
@@ -1807,7 +1824,9 @@ private:
         present.swapchainCount = 1;
         present.pSwapchains = &swapchain_.swapchain;
         present.pImageIndices = &screen_image;
+        const Clock::time_point before_present = Clock::now();
         const VkResult presented = vkQueuePresentKHR(queue_, &present);
+        waited_.screen += since(before_present);
         if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
             swapchain_stale_ = true;
         } else if (presented != VK_SUCCESS) {
@@ -1890,6 +1909,8 @@ private:
     // Meshes replaced where they were since the buffers were last filled.
     bool drawn_ = false;           // `color_` holds a finished frame
     bool swapchain_stale_ = false; // the screen changed; make a new swapchain
+    // How long the last frame drawn waited.
+    Waited waited_;
 };
 
 Renderer::Renderer(std::unique_ptr<Vulkan> vulkan) : vulkan_(std::move(vulkan)) {}
@@ -1930,6 +1951,10 @@ const std::string& Renderer::device_name() const {
 
 std::uint64_t Renderer::validation_messages() const {
     return vulkan_->validation_messages();
+}
+
+Waited Renderer::waited() const {
+    return vulkan_->waited();
 }
 
 } // namespace render
