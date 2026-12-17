@@ -2,9 +2,11 @@
 // and is told what the client tells it; that a script changed is taken up;
 // that a script that fails, runs too long or requires itself is reported
 // and drawn instead; that scripts keep their globals to themselves and
-// cannot change the libraries; and that the game's own scripts start and
-// draw. Works in a folder of its own under the system's temporary folder,
-// and takes it away after.
+// cannot change the libraries; that the game's own scripts start and draw;
+// and, by tests/interface/ui_check.luau, that the toolkit lays out, keeps
+// state across refreshes and draws windows in order. Works in a folder of
+// its own under the system's temporary folder, and takes it away after. Run
+// from the repository's root.
 //
 //     ersatsz-interfacecheck
 
@@ -175,6 +177,25 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
            "text_sample.luau draws");
 }
 
+// The toolkit's own checks, run beside the game's scripts in `folder`.
+void check_toolkit(const std::filesystem::path& folder, text::Fonts& fonts, text::FaceId face) {
+    std::error_code failed;
+    for (const std::filesystem::path from : {"assets/interface", "tests/interface"}) {
+        for (const auto& entry : std::filesystem::directory_iterator(from, failed)) {
+            std::filesystem::copy_file(entry.path(), folder / entry.path().filename(),
+                                       std::filesystem::copy_options::overwrite_existing, failed);
+        }
+    }
+    interface::Host host(folder, "ui_check", fonts, face);
+    const std::vector<render::Quad> drawn = frame(host);
+    if (!host.error().empty()) {
+        std::printf("FAILED: %s\n", host.error().c_str());
+    }
+    expect(host.error().empty(), "the toolkit's checks in ui_check.luau pass");
+    expect(drawn.size() == 2 && drawn[0].color.g == 1.0F && drawn[1].color.r == 1.0F,
+           "a window at a higher level is drawn over one opened after it");
+}
+
 int run() {
     // What the host reports on the way, every error made here on purpose,
     // is expected; only what this program says is wanted.
@@ -197,6 +218,9 @@ int run() {
         return 1;
     }
     check_drawing(folder, fonts, *face);
+    std::filesystem::remove_all(folder, failed);
+    std::filesystem::create_directories(folder, failed);
+    check_toolkit(folder, fonts, *face);
     std::filesystem::remove_all(folder, failed);
     check_own(fonts, *face);
     std::printf("ersatsz-interfacecheck: %d of %d checks passed\n", checks - failures, checks);

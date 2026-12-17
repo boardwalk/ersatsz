@@ -37,7 +37,12 @@ interface toolkit, for debugging and for polished game interfaces alike.
    - `--interface NAME` picks the entry. The `text` check uses `text_sample`.
    - `ersatsz-interfacecheck` checks the host.
 3. Toolkit core in Luau: row, column, stack, text, space, layout, keyed
-   refresh, windows.
+   refresh, windows. **Built and committed 2026-12-17.**
+   - `assets/interface/ui.luau`; trees are kept and drawn every frame.
+   - `ui.state(node)` carries across refreshes by key or by place.
+   - Windows are anchored or placed, and have levels. No chrome or
+     clipping yet.
+   - Tests are in `tests/interface/ui_check.luau`, run by interfacecheck.
 4. Input: the interface takes events first; hover, click, capture, focus,
    keyboard, gamepad. Actions become `sim::Input`, so recordings replay them.
 5. Widgets and polish: themes, field effects, display text at 96 texels per

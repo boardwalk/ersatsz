@@ -12,20 +12,25 @@
 --                the game is going
 -- The first four are not there until half a second has gone by.
 
-local host = require("host")
+local ui = require("ui")
 
 local SIZE = 13
-local MARGIN = 6
-local GROUND = { 0.05, 0.06, 0.08, 0.72 }
-local INK = { 0.88, 0.89, 0.86 }
 
-local function lines_of(facts)
+-- What the client last told the interface.
+local facts = { frame = 0, status = {} }
+
+local function lines_of()
     local lines = {}
     if facts.fps then
         table.insert(lines, string.format("frame %d   %.0f fps", facts.frame, facts.fps))
         table.insert(
             lines,
-            string.format("drawing %.1f ms: %.1f on the GPU, %.1f on the screen", facts.drawing_ms, facts.gpu_ms, facts.screen_ms)
+            string.format(
+                "drawing %.1f ms: %.1f on the GPU, %.1f on the screen",
+                facts.drawing_ms,
+                facts.gpu_ms,
+                facts.screen_ms
+            )
         )
         table.insert(lines, string.format("a tick takes %.3f ms", facts.tick_ms))
     else
@@ -37,21 +42,25 @@ local function lines_of(facts)
     return lines
 end
 
+local readout = ui.window({
+    anchor = "top_left",
+    margin = 6,
+    pad = 6,
+    ground = { 0.05, 0.06, 0.08, 0.72 },
+    view = function()
+        local column = { gap = 0 }
+        for _, line in lines_of() do
+            table.insert(column, ui.text({ line, size = SIZE, color = { 0.88, 0.89, 0.86 } }))
+        end
+        return ui.column(column)
+    end,
+})
+readout:open()
+
 return {
-    frame = function(facts, _width, _height)
-        local lines = lines_of(facts)
-        local ascent, descent = host.metrics(SIZE)
-        local spacing = math.round(SIZE * 1.35)
-        local widest = 0
-        for _, line in lines do
-            widest = math.max(widest, host.measure(line, SIZE))
-        end
-        local height = spacing * (#lines - 1) + ascent + descent
-        host.fill(MARGIN, MARGIN, MARGIN * 3 + widest, MARGIN * 3 + height, GROUND)
-        local baseline = MARGIN * 2 + ascent
-        for _, line in lines do
-            host.text(MARGIN * 2, baseline, line, SIZE, INK)
-            baseline += spacing
-        end
+    frame = function(given, width, height)
+        facts = given
+        readout:refresh()
+        ui.frame(width, height)
     end,
 }
