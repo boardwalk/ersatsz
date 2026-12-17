@@ -148,6 +148,16 @@ a portal is a cut, as it was before. Flying keeps the orbit camera, taking
 the follow camera's yaw and pitch on taking off and giving its yaw back on
 putting down.
 
+As built in step 4: settling in behind is bzr's `Settle` without the tilt
+for the slope (step 5), in the camera_follow section, with the table's
+defaults. Which way the character goes is the way it faces, which the
+simulation turns at once to the way it is pushed. The keys and the left
+stick together keep their way across the ground (the camera section's
+`steer_again`, 25 degrees); flying they do not, since the flying camera
+never turns by itself. A camera placed by `--camera` stays as placed, not
+settling, until the player turns it, so that a picture shows what was
+asked for.
+
 ## Walls
 
 The view is cut where something is between the camera and the place looked

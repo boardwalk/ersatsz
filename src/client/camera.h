@@ -55,6 +55,14 @@ struct OrbitCamera {
 // springs (ease::Spring), so that it starts and stops smoothly. Its settings
 // are the camera and camera_follow sections.
 //
+// Left alone for a moment while the character moves, or turns where it
+// stands, it settles in behind it by itself, and its pitch settles back to
+// where it starts. Not while the character runs straight at it, which would
+// swing it all the way round, unless it keeps on that way for a while: a dash
+// back leaves it be, and running out of a room turns the view round with it.
+// Stopping leaves it where it has got to, but a settle that turning on the
+// spot began is finished. Turned by the player, it is theirs at once.
+//
 // It comes from the world rig of bzr's camera; camera.md at the top of the
 // repository says what was taken from it.
 class FollowCamera {
@@ -93,6 +101,11 @@ public:
     [[nodiscard]] float pitch() const {
         return pitch_;
     }
+    // How far round the player has turned it in all, in radians and not
+    // wrapped: not counting its settling in behind by itself.
+    [[nodiscard]] float turned() const {
+        return turned_;
+    }
 
     // The player turning it, by the mouse dragged with its right button, and
     // moving it nearer and farther by the wheel. A click of the right button,
@@ -111,12 +124,15 @@ public:
     void round_to(float yaw);
 
     // Puts it at once `yaw` radians round and `pitch` above what it looks
-    // at, and `distance` metres from it with the character standing still.
+    // at, and `distance` metres from it with the character standing still;
+    // and keeps it so, not settling, until the player turns it.
     void look(float yaw, float pitch, float distance);
 
 private:
     void turn(Turn by);
+    void turn_to(float yaw);
     void swing(float seconds);
+    void settle(const Subject& subject, float seconds);
 
     // Where the springs are measured from, near the character, so that the
     // numbers stay small however far it goes.
@@ -154,9 +170,53 @@ private:
     // letting it go is a click.
     Uint64 clicked_at_ = 0;
     float click_moved_ = 0.0F;
+    // How far round the player has turned it in all, and whether they have
+    // turned it since the last step.
+    float turned_ = 0.0F;
+    bool held_ = false;
+    // Placed by look, and kept there.
+    bool pinned_ = false;
+
+    // Settling in behind: whether it has begun since the player last had
+    // the camera; how long it has been left alone; how long the character
+    // has been running towards it; whether it is finishing a settle a turn
+    // on the spot began; which way the character went at the last step; and
+    // springs on the yaw and the pitch, with where each was going.
+    bool settle_known_ = false;
+    float alone_ = 0.0F;
+    float towards_ = 0.0F;
+    bool finishing_ = false;
+    float going_was_ = 0.0F;
+    ease::Spring settle_yaw_;
+    float settle_yaw_goal_ = 0.0F;
+    ease::Spring settle_pitch_;
+    float settle_pitch_goal_ = 0.0F;
+
     // Seconds left in which the right stick does not turn it: clicking a
     // stick in nudges it, which would end the swing the click asked for.
     float stick_rests_ = 0.0F;
+};
+
+// Which way across the ground the player pushes, with the keys or the left
+// stick, kept on the ground while the camera turns by itself. Taken from the
+// camera when the push begins or swings far, and between those turning only
+// as far as the player turns the camera: otherwise a push held to one side,
+// with the camera settling in behind, would run the character in a spiral.
+class Steering {
+public:
+    // The way, as a direction across the ground as long as the push is, that
+    // a push of `right` and `forward` (each from -1 to 1) asks for, with the
+    // camera at `yaw` and the player having turned it `turned` in all.
+    world::Vec3 heading(float right, float forward, float yaw, float turned);
+
+private:
+    // Whether a push is being kept, and the yaw of the way it was taken as,
+    // with how far the player had turned the camera then and the push's own
+    // angle then.
+    bool kept_ = false;
+    float ground_ = 0.0F;
+    float turned_ = 0.0F;
+    float angle_ = 0.0F;
 };
 
 } // namespace client

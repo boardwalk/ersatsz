@@ -54,7 +54,8 @@
 //   --gpu NAME      use the graphics device whose name contains NAME
 //   --camera Y,P,D  put the camera Y radians round, P radians above the
 //                   horizon and D metres from what it looks at with the
-//                   character standing still, for a picture
+//                   character standing still, for a picture; it stays
+//                   turned so, not settling in behind, until it is turned
 //   --start E,S     in the world scene, a new player comes in E km east and
 //                   S km south of the middle of the world; one who is kept
 //                   comes back where they were

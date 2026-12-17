@@ -48,6 +48,12 @@ const settings::Number kFarthest(kSection, "farthest", 15.0F, 0.1F, 500.0F,
                                  "the farthest the wheel takes the camera, in metres out with the\n"
                                  "character standing still");
 
+const settings::Number
+    kSteerAgain(kSection, "steer_again", 25.0F, 1.0F, 180.0F,
+                "degrees the way the keys or the left stick push must swing\n"
+                "before it is taken from the camera afresh; within that, it keeps\n"
+                "its way across the ground as the camera turns by itself");
+
 const settings::Section
     kFollowSection("camera_follow",
                    "How the camera frames the character and follows it about: one way\n"
@@ -73,6 +79,34 @@ const settings::Number kFollow(kFollowSection, "follow", 0.15F, 0.0F, 5.0F,
 const settings::Number kFollowUp(kFollowSection, "follow_up", 0.2F, 0.0F, 5.0F,
                                  "half-life in seconds of following the character up and down");
 
+const settings::Number kSettle(kFollowSection, "settle", 0.25F, 0.0F, 10.0F,
+                               "half-life in seconds of the camera settling in behind the\n"
+                               "character by itself while it moves or turns and the camera is\n"
+                               "left alone; 0 never");
+const settings::Number kSettleDelay(kFollowSection, "settle_delay", 0.5F, 0.0F, 60.0F,
+                                    "seconds after the player last turned the camera before it\n"
+                                    "settles in behind");
+const settings::Number
+    kSettleWithin(kFollowSection, "settle_within", 170.0F, 0.0F, 180.0F,
+                  "degrees from the way the camera looks that the character must\n"
+                  "be going for it to settle in behind: going straight at it, it\n"
+                  "stays");
+const settings::Number
+    kSettleSpeed(kFollowSection, "settle_speed", 0.1F, 0.0F, 30.0F,
+                 "metres a second the character must be going for the camera to\n"
+                 "settle in behind it (turning where it stands settles it too)");
+const settings::Number kSettleTurnAround(kFollowSection, "settle_turn_around", 0.6F, 0.0F, 10.0F,
+                                         "seconds of going straight at the camera before it turns\n"
+                                         "round behind all the same; 0 never");
+const settings::Number
+    kSettleMost(kFollowSection, "settle_most", 150.0F, 0.0F, 2000.0F,
+                "the fastest the camera turns round behind by itself, in degrees\n"
+                "a second; 0 no limit");
+const settings::Number kSettlePitch(kFollowSection, "settle_pitch", 0.5F, 0.0F, 10.0F,
+                                    "half-life in seconds of the camera's pitch settling back to\n"
+                                    "camera.start_pitch while the character moves and the camera\n"
+                                    "is left alone; 0 never");
+
 // The point on the character that the camera follows is this far above its
 // feet, in metres: as bzr's is 1.5 m up a character of about 1.8 m.
 constexpr float kPivot = 1.3F;
@@ -84,6 +118,11 @@ constexpr float kClickRest = 0.3F;
 // moves the mouse fewer pixels than this, is a click, not a drag.
 constexpr double kClickLongest = 0.3;
 constexpr float kClickFarthest = 4.0F;
+// Radians a second the character must turn by for it to be turning where it
+// stands, and how near, in radians, a settle that turning began must come to
+// behind it to be finished.
+constexpr float kTurning = 10.0F * kDegree;
+constexpr float kSettled = 0.5F * kDegree;
 // How near, in radians, the swing comes to where it is going before it is
 // done.
 constexpr float kSwingDone = 2.0e-4F;
@@ -185,6 +224,8 @@ void FollowCamera::cut(const Subject& subject) {
     running_.reset(running_at(was_speed_));
     zoomed_.reset(zoom_);
     zoom_was_ = zoom_;
+    settle_known_ = false;
+    going_was_ = behind_of(subject.facing);
 }
 
 void FollowCamera::step(const Subject& subject, float seconds) {
@@ -199,6 +240,7 @@ void FollowCamera::step(const Subject& subject, float seconds) {
     }
     stick_rests_ = std::max(0.0F, stick_rests_ - seconds);
     swing(seconds);
+    settle(subject, seconds);
 
     const world::Position pivot = world::moved(subject.feet, {0.0F, kPivot, 0.0F});
     world::Vec3 now = world::from_to(origin_, pivot);
@@ -269,27 +311,35 @@ void FollowCamera::push(float right, float up, float seconds) {
 
 void FollowCamera::behind(world::Vec3 facing) {
     swinging_ = false;
-    yaw_ = behind_of(facing);
+    turn_to(behind_of(facing));
     pitch_ = clamp_pitch(kStartPitch.get() * kDegree);
     zoom_ = 1.0F;
 }
 
 void FollowCamera::round_to(float yaw) {
     swinging_ = false;
-    yaw_ = wrap(yaw);
+    turn_to(yaw);
 }
 
 void FollowCamera::look(float yaw, float pitch, float distance) {
     swinging_ = false;
-    yaw_ = wrap(yaw);
+    turn_to(yaw);
     pitch_ = clamp_pitch(pitch);
     zoom_ = clamp_zoom(distance / kWalkDistance.get());
+    pinned_ = true;
 }
 
 void FollowCamera::turn(Turn by) {
     swinging_ = false;
-    yaw_ = wrap(yaw_ + by.round);
+    pinned_ = false;
+    turn_to(yaw_ + by.round);
     pitch_ = clamp_pitch(pitch_ + by.up);
+}
+
+void FollowCamera::turn_to(float yaw) {
+    turned_ += wrap(yaw - yaw_);
+    yaw_ = wrap(yaw);
+    held_ = true;
 }
 
 void FollowCamera::swing(float seconds) {
@@ -298,12 +348,107 @@ void FollowCamera::swing(float seconds) {
     }
     swing_yaw_.step(to_yaw_, to_yaw_, kSwing.get(), seconds);
     swing_pitch_.step(to_pitch_, to_pitch_, kSwing.get(), seconds);
-    yaw_ = wrap(swing_yaw_.value);
+    turn_to(swing_yaw_.value);
     pitch_ = clamp_pitch(swing_pitch_.value);
     if (std::abs(swing_yaw_.value - to_yaw_) < kSwingDone &&
         std::abs(swing_pitch_.value - to_pitch_) < kSwingDone) {
         swinging_ = false;
     }
+}
+
+void FollowCamera::settle(const Subject& subject, float seconds) {
+    // Which way the character goes, as the yaw of a camera behind it, and
+    // whether it is turning.
+    const float going = behind_of(subject.facing);
+    const bool turning = std::abs(wrap(going - going_was_)) > kTurning * seconds;
+    going_was_ = going;
+
+    const bool held = held_ || swinging_ || pinned_;
+    held_ = false;
+    if (held || !settle_known_) {
+        settle_yaw_.reset(yaw_);
+        settle_yaw_goal_ = yaw_;
+        settle_pitch_.reset(pitch_);
+        settle_pitch_goal_ = pitch_;
+        settle_known_ = true;
+        if (held) {
+            alone_ = 0.0F;
+            towards_ = 0.0F;
+            finishing_ = false;
+            return;
+        }
+    }
+    alone_ += seconds;
+    const bool fast = speed_of(subject) > kSettleSpeed.get();
+    bool moving = alone_ >= kSettleDelay.get() && (fast || turning);
+
+    const float off = wrap(going - settle_yaw_.value);
+    // A settle that turning on the spot began is finished, all the way round
+    // behind the character after the turn stops (the spring trails the turn,
+    // and would be left that far off); not one that moving began, so that
+    // stopping with the camera off to the side leaves it there.
+    if (moving && turning && !fast) {
+        finishing_ = true;
+    } else if (fast || std::abs(off) < kSettled) {
+        finishing_ = false;
+    }
+    moving = moving || finishing_;
+    const float turn_around = kSettleTurnAround.get();
+    const bool towards = std::abs(off) > kSettleWithin.get() * kDegree;
+    towards_ = moving && towards ? towards_ + seconds : 0.0F;
+    // Going straight at the camera, it waits to turn round, if it ever will.
+    const bool waits = towards && turn_around > 0.0F;
+    const bool settling =
+        kSettle.get() > 0.0F && moving && (!towards || (waits && towards_ >= turn_around));
+    if (finishing_ && !settling && !waits) {
+        // Nothing will turn it round.
+        finishing_ = false;
+    }
+
+    const float goal = settling ? settle_yaw_.value + off : settle_yaw_.value;
+    const float was = settle_yaw_.value;
+    settle_yaw_.step(settle_yaw_goal_, goal, std::max(kSettle.get(), 1.0e-3F), seconds);
+    settle_yaw_goal_ = goal;
+    // No faster than the most: only a sudden change of way is slowed, the
+    // spring easing it out as it comes near.
+    if (const float most = kSettleMost.get() * kDegree; most > 0.0F) {
+        settle_yaw_.value =
+            was + std::clamp(settle_yaw_.value - was, -most * seconds, most * seconds);
+        settle_yaw_.speed = std::clamp(settle_yaw_.speed, -most, most);
+    }
+    // Kept as the same turn from -pi to pi, since it is only read wrapped.
+    const float round = wrap(settle_yaw_.value) - settle_yaw_.value;
+    settle_yaw_.value += round;
+    settle_yaw_goal_ += round;
+
+    const float pitch_goal = kSettlePitch.get() > 0.0F && moving
+                                 ? clamp_pitch(kStartPitch.get() * kDegree)
+                                 : settle_pitch_.value;
+    settle_pitch_.step(settle_pitch_goal_, pitch_goal, std::max(kSettlePitch.get(), 1.0e-3F),
+                       seconds);
+    settle_pitch_goal_ = pitch_goal;
+
+    yaw_ = settle_yaw_.value;
+    pitch_ = clamp_pitch(settle_pitch_.value);
+}
+
+world::Vec3 Steering::heading(float right, float forward, float yaw, float turned) {
+    const float length = std::hypot(right, forward);
+    if (length == 0.0F) {
+        kept_ = false;
+        return {};
+    }
+    // The push's own angle: nothing straight ahead, a quarter turn to the
+    // right as much below.
+    const float angle = std::atan2(-right, forward);
+    if (!kept_ || std::abs(wrap(angle - angle_)) > kSteerAgain.get() * kDegree) {
+        kept_ = true;
+        ground_ = yaw + angle;
+        turned_ = turned;
+        angle_ = angle;
+    }
+    const float way = ground_ + (turned - turned_) + wrap(angle - angle_);
+    return world::Vec3(-std::sin(way), 0.0F, -std::cos(way)) * length;
 }
 
 } // namespace client

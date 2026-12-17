@@ -556,6 +556,7 @@ private:
     // it looked.
     void take_off() {
         flying_ = true;
+        steering_ = {};
         flying_facing_ = partition_->character().facing;
         focus_ = world::moved(partition_->character().feet, {0.0F, kFocusHeight, 0.0F});
         flying_camera_.yaw = camera_.yaw();
@@ -913,16 +914,20 @@ private:
     }
 
     // A push turned to the way the camera faces: away from the camera,
-    // along the ground, and to its right.
-    [[nodiscard]] world::Vec3 heading(Push push) const {
-        const float yaw = flying_ ? flying_camera_.yaw : camera_.yaw();
+    // along the ground, and to its right. Walking, it keeps its way across
+    // the ground while the camera turns by itself.
+    [[nodiscard]] world::Vec3 heading(Push push) {
+        if (!flying_) {
+            return steering_.heading(push.x, push.y, camera_.yaw(), camera_.turned());
+        }
+        const float yaw = flying_camera_.yaw;
         const world::Vec3 away(-std::sin(yaw), 0.0F, -std::cos(yaw));
         const world::Vec3 right(std::cos(yaw), 0.0F, -std::sin(yaw));
         return (right * push.x) + (away * push.y);
     }
 
     // What the keyboard and the gamepad ask of the character.
-    [[nodiscard]] sim::Input player_input() const {
+    [[nodiscard]] sim::Input player_input() {
         const bool* keys = SDL_GetKeyboardState(nullptr);
         const world::Vec3 move = heading(pushed());
 
@@ -976,6 +981,7 @@ private:
     // character aims; flying, what the flying camera circles.
     world::Position focus_;
     FollowCamera camera_;
+    Steering steering_;
     OrbitCamera flying_camera_;
     SDL_Gamepad* pad_ = nullptr;
 
