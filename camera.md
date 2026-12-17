@@ -43,6 +43,10 @@ From the motion (`camera_rig.h`, `camera_world.h`):
 9. Settling in behind the player by itself (after a delay, unless they run
    towards it, turning round after a while all the same, no faster than a
    most, a turn on the spot finished), and the pitch settling back: taken.
+   Changed on 2026-12-17: every settle that begins is finished, all the way
+   round and back to its pitch, even if the character stops (bzr finishes
+   only one that a turn on the spot began). Stopping before one begins
+   still leaves the camera where the player put it.
 10. Tilting with the slope of the ground: taken.
 11. Further out, lower and wider outdoors, eased out on stepping outside and
     in on stepping in: taken. Outdoors is where the camera's focus is in none

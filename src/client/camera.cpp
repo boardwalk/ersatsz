@@ -204,8 +204,8 @@ constexpr float kClickRest = 0.3F;
 constexpr double kClickLongest = 0.3;
 constexpr float kClickFarthest = 4.0F;
 // Radians a second the character must turn by for it to be turning where it
-// stands, and how near, in radians, a settle that turning began must come to
-// behind it to be finished.
+// stands, and how near, in radians, a settle must come to behind it, and to
+// its pitch, to be finished.
 constexpr float kTurning = 10.0F * kDegree;
 constexpr float kSettled = 0.5F * kDegree;
 // Half-life, in seconds, of lining up through a doorway, and how high above
@@ -552,13 +552,13 @@ void FollowCamera::settle(const Subject& subject, float seconds) {
     bool moving = alone_ >= kSettleDelay.get() && (fast || turning);
 
     const float off = wrap(going - settle_yaw_.value);
-    // A settle that turning on the spot began is finished, all the way round
-    // behind the character after the turn stops (the spring trails the turn,
-    // and would be left that far off); not one that moving began, so that
-    // stopping with the camera off to the side leaves it there.
-    if (moving && turning && !fast) {
-        finishing_ = true;
-    } else if (fast || std::abs(off) < kSettled) {
+    // A settle once begun is finished, all the way round behind the
+    // character and back to its pitch, even if the character stops; one
+    // that never began, because the character stopped first, leaves the
+    // camera where the player put it.
+    const float pitch_off = clamp_pitch(kStartPitch.get() * kDegree) - settle_pitch_.value;
+    if (std::abs(off) < kSettled &&
+        (kSettlePitch.get() <= 0.0F || std::abs(pitch_off) < kSettled)) {
         finishing_ = false;
     }
     moving = moving || finishing_;
@@ -569,7 +569,9 @@ void FollowCamera::settle(const Subject& subject, float seconds) {
     const bool waits = towards && turn_around > 0.0F;
     const bool settling =
         kSettle.get() > 0.0F && moving && (!towards || (waits && towards_ >= turn_around));
-    if (finishing_ && !settling && !waits) {
+    if (settling) {
+        finishing_ = true;
+    } else if (finishing_ && !waits) {
         // Nothing will turn it round.
         finishing_ = false;
     }

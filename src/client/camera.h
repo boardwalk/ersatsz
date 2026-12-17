@@ -65,8 +65,9 @@ struct OrbitCamera {
 // where it starts. Not while the character runs straight at it, which would
 // swing it all the way round, unless it keeps on that way for a while: a dash
 // back leaves it be, and running out of a room turns the view round with it.
-// Stopping leaves it where it has got to, but a settle that turning on the
-// spot began is finished. Turned by the player, it is theirs at once.
+// A settle once begun is finished, even if the character stops; stopping
+// before one begins leaves the camera where the player put it. Turned by the
+// player, it is theirs at once.
 //
 // Heading into a portal's doorway, the character takes it with it: it eases
 // round to straight behind the way through, and keeps low enough and high
@@ -223,8 +224,8 @@ private:
 
     // Settling in behind: whether it has begun since the player last had
     // the camera; how long it has been left alone; how long the character
-    // has been running towards it; whether it is finishing a settle a turn
-    // on the spot began; which way the character went at the last step; and
+    // has been running towards it; whether it is finishing a settle that has
+    // begun; which way the character went at the last step; and
     // springs on the yaw and the pitch, with where each was going.
     bool settle_known_ = false;
     float alone_ = 0.0F;
