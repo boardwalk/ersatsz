@@ -108,8 +108,14 @@ commit.
 
 ## Interface
 
-- **The readout at the top left is always shown in a window,** with no way
-  to hide it yet. Keys for the interface come with step 4 of the plan.
+- **Nothing in the interface acts on the game yet,** so there is no route
+  from it to `sim::Input`. When a widget first needs one, the action has to
+  reach the game as input that is recorded, as the stage's events are; a
+  recording holds only what reached the stage, so the interface's scripts
+  may change without breaking replays.
+- **A modal window is moved through with the D-pad, not the left stick.**
+  The stick is taken while one is open, so the character stops, but it
+  moves no focus.
 - **The interface's scripts are read from `assets/interface` under the
   folder the game is run from,** as the map is. Run from anywhere else, the
   window shows an error where the readout would be.

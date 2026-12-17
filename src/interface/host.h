@@ -22,8 +22,8 @@
 //     }
 //
 // frame is called once a frame drawn, with what the client says of how things
-// stand (Facts, as a table of them by name) and the size of the picture in
-// pixels, and draws what it shows by calling the host:
+// stand (Facts, as a table of them by name) and the size of the picture, and
+// draws what it shows by calling the host:
 //
 //     local host = require("host")
 //     host.fill(left, top, right, bottom, color)  a rectangle in one colour
@@ -36,8 +36,10 @@
 //                                                 below it, and the gap it
 //                                                 leaves between lines
 //
-// Sizes are pixels to the em; places are pixels from the picture's top left,
-// and need not be whole. A colour is {r, g, b, a}, each from 0 to 1, the
+// The scripts measure in points, each `scale` of the picture's pixels (see
+// Host::frame), from the picture's top left; text sizes are points to the
+// em. Places need not be whole: a rectangle's edges are put on the nearest
+// pixels, and a line's baseline on a whole pixel. A colour is {r, g, b, a}, each from 0 to 1, the
 // colour as it is picked, gamma-encoded, as on the web; a is how much it
 // covers, 1 if it is left out. What is drawn later is drawn over what was
 // drawn before.
@@ -47,6 +49,10 @@
 // runs in a sandbox: the libraries cannot be changed, and each script's
 // globals are its own. The libraries are Luau's, without the ones that reach
 // outside: there is no reading or writing of files.
+//
+// An entry may also give an event function, called with each event from the
+// player's devices before the game sees it (Event, as a table), which gives
+// back true if the interface takes it: see Host::event.
 //
 // When any script in the folder changes, the scripts are started again from
 // the entry, with nothing kept. A script that cannot be run, that fails, or
@@ -61,6 +67,36 @@ struct Fact {
     std::variant<double, std::string, std::vector<std::string>> value;
 };
 using Facts = std::vector<Fact>;
+
+// An event from the player's devices, as the interface is given it. `kind`
+// is one of
+//   mouse_move               x, y: where the mouse now is, in points
+//   mouse_down, mouse_up     name: "left", "middle", "right", "x1" or "x2";
+//                            x, y
+//   wheel                    x, y: notches across and away from the player
+//   key_down, key_up         name: the key, as SDL names it, in lower case
+//                            with '_' for ' ': "a", "return", "left_shift";
+//                            repeat: when a held key repeats; shift, ctrl,
+//                            alt: whether they were held
+//   pad_down, pad_up         name: the gamepad's button by where it is:
+//                            "south", "east", "west", "north", "dpad_up",
+//                            "dpad_down", "dpad_left", "dpad_right", "start",
+//                            "back", "left_shoulder", "right_shoulder", ...
+//   pad_axis                 name: "left_x", "left_y", "right_x", "right_y",
+//                            "left_trigger" or "right_trigger"; value: -1 to
+//                            1, down and right positive, a trigger 0 to 1
+// Fields that say nothing are left out.
+struct Event {
+    std::string kind;
+    std::string name;
+    float x = 0.0F;
+    float y = 0.0F;
+    float value = 0.0F;
+    bool repeat = false;
+    bool shift = false;
+    bool ctrl = false;
+    bool alt = false;
+};
 
 class Host {
 public:
@@ -79,9 +115,16 @@ public:
     // The same, looking now.
     void look();
 
-    // Has the scripts draw a frame of the interface, `width` by `height`
-    // pixels, over what is in `overlay`; or, if they cannot, says why there.
-    void frame(const Facts& facts, float width, float height, std::vector<render::Quad>& overlay);
+    // Has the scripts draw a frame of the interface over a picture `width` by
+    // `height` pixels, a point to the scripts being `scale` of them, over
+    // what is in `overlay`; or, if they cannot, says why there.
+    void frame(const Facts& facts, float width, float height, float scale,
+               std::vector<render::Quad>& overlay);
+
+    // Gives the entry's event function an event: true if the interface takes
+    // it, and false if the game should have it, as it should when the entry
+    // has no event function, or the scripts fail.
+    bool event(const Event& event);
 
     // Why the scripts cannot draw, or nothing if they can.
     [[nodiscard]] const std::string& error() const;

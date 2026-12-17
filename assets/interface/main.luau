@@ -1,5 +1,6 @@
 -- The interface in the game's window. For now, how things stand, in a panel
--- at the top left: what the window's title used to say.
+-- at the top left: what the window's title used to say. F2 hides it, and
+-- shows it again.
 --
 -- The client gives each frame (src/client/main.cpp, interface_facts):
 --   frame        the frame's number, which --frames takes to play a
@@ -44,6 +45,7 @@ end
 
 local readout = ui.window({
     anchor = "top_left",
+    input = false,
     margin = 6,
     pad = 6,
     ground = { 0.05, 0.06, 0.08, 0.72 },
@@ -62,5 +64,16 @@ return {
         facts = given
         readout:refresh()
         ui.frame(width, height)
+    end,
+    event = function(e)
+        if e.kind == "key_down" and e.name == "f2" and not e["repeat"] then
+            if readout:is_open() then
+                readout:close()
+            else
+                readout:open()
+            end
+            return true
+        end
+        return ui.event(e)
     end,
 }

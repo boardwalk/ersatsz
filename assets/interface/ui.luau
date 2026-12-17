@@ -46,6 +46,9 @@
 --   ui.space{ width = 0, height = 0 }           room, or with `fill`, all that
 --                                               is left
 --
+-- Any widget may also have `on_click = function(node) end`, which makes it
+-- one that can be clicked, and focused (see Input).
+--
 -- `pad` is room left inside a row's, a column's or a stack's edges. A colour
 -- is {r, g, b, a}, each from 0 to 1, as it is picked (the host's, see
 -- src/interface/host.h); a is 1 if it is left out. Sizes are pixels; text
@@ -67,11 +70,40 @@
 --                    edges
 --     level          which of two windows is drawn over the other: the
 --                    higher; of two at one level, the one opened later
+--     input          false for one the mouse goes through, such as a
+--                    readout: it takes no input
+--     modal          true for one that takes the keyboard and the gamepad
+--                    while it is open, such as a menu
+--     on_back        called with the window when Escape or the gamepad's
+--                    east button is pressed while it is the modal window
 --   win:open(), win:close(), win:is_open()
 --   win:refresh()                               runs the view again
 --   win:move(x, y, width, height)               puts it elsewhere, or at
 --                                               another size (nil keeps one)
 --   win:box()                                   x, y, width, height
+--
+-- Input: the entry gives the toolkit each event from the player's devices
+-- (src/interface/host.h), from its own event function, and gives back what
+-- the toolkit does, which says whether the interface took it:
+--
+--   event = function(e) return ui.event(e) end
+--
+--   - The mouse: a window under it that takes input takes its buttons and
+--     its wheel. A button pressed there holds the mouse until it is let go,
+--     and the window takes every move till then. The left button on a widget
+--     that can be clicked presses it, and letting go over it clicks it.
+--     Otherwise the mouse goes on to the game.
+--   - The keyboard and the gamepad go to the topmost modal window, if one is
+--     open, and on to the game if none is. There Tab and Shift+Tab move the
+--     focus through the widgets that can be clicked in order, the arrow keys
+--     and the D-pad move it to the nearest that way, Return, Space and the
+--     south button click the one focused, and Escape and the east button
+--     call the window's on_back.
+--
+-- A widget knows how it stands in its state (ui.state): `hovered` while the
+-- mouse is over it or over what is in it, `pressed` while it is held down
+-- with the mouse over it, and `focused` while it has the focus. The toolkit
+-- marks them; a widget looks at them as it is drawn.
 --
 -- ui.theme holds what widgets and windows take when they are not told.
 --
@@ -457,15 +489,8 @@ function Window:box()
     return self.box_x, self.box_y, self.box_w, self.box_h
 end
 
--- Draws every window open over a picture `width` by `height` pixels, laying
--- each out again if the picture's size has changed.
-function ui.frame(width, height)
-    if width ~= picture_width or height ~= picture_height then
-        picture_width, picture_height = width, height
-        for _, win in open do
-            win:lay_out()
-        end
-    end
+-- Windows open, the one drawn first first.
+local function bottom_up()
     local order = table.clone(open)
     table.sort(order, function(a, b)
         local la, lb = a.level or ui.theme.window.level, b.level or ui.theme.window.level
@@ -474,7 +499,284 @@ function ui.frame(width, height)
         end
         return a.order < b.order
     end)
-    for _, win in order do
+    return order
+end
+
+-- ---- Input ----
+
+-- Where the mouse is, if it has been seen; what holds the mouse while a
+-- button is held, if anything does; and the states marked hovered and
+-- focused.
+local mouse_x, mouse_y = nil, nil
+local held = nil
+local hovered = {}
+local focused = nil
+
+local function inside(x, y, left, top, w, h)
+    return x >= left and y >= top and x < left + w and y < top + h
+end
+
+local function over(node, x, y)
+    return inside(x, y, node.x, node.y, node.w, node.h)
+end
+
+-- The topmost window open that takes input and is under a point.
+local function window_at(x, y)
+    local order = bottom_up()
+    for i = #order, 1, -1 do
+        local win = order[i]
+        if win.input ~= false and inside(x, y, win.box_x, win.box_y, win.box_w, win.box_h) then
+            return win
+        end
+    end
+    return nil
+end
+
+-- The nodes under a point, from the window's tree down to the deepest: of
+-- children over each other, the one drawn last.
+local function path_at(win, x, y)
+    local path = {}
+    local node = win.tree
+    while node and over(node, x, y) do
+        table.insert(path, node)
+        local next_node = nil
+        if node.children then
+            for i = #node.children, 1, -1 do
+                if over(node.children[i], x, y) then
+                    next_node = node.children[i]
+                    break
+                end
+            end
+        end
+        node = next_node
+    end
+    return path
+end
+
+local function clickable_in(path)
+    for i = #path, 1, -1 do
+        if path[i].on_click then
+            return path[i]
+        end
+    end
+    return nil
+end
+
+-- Marks what is under the mouse hovered, and nothing else.
+local function hover()
+    for _, state in hovered do
+        state.hovered = nil
+    end
+    hovered = {}
+    if mouse_x == nil or held then
+        return
+    end
+    local win = window_at(mouse_x, mouse_y)
+    if win then
+        for _, node in path_at(win, mouse_x, mouse_y) do
+            local state = ui.state(node)
+            state.hovered = true
+            table.insert(hovered, state)
+        end
+    end
+end
+
+-- The topmost modal window open.
+local function modal_window()
+    local order = bottom_up()
+    for i = #order, 1, -1 do
+        if order[i].modal then
+            return order[i]
+        end
+    end
+    return nil
+end
+
+-- The widgets of a tree that can be clicked, in order.
+local function clickables(node, list)
+    list = list or {}
+    if node.on_click then
+        table.insert(list, node)
+    end
+    if node.children then
+        for _, child in node.children do
+            clickables(child, list)
+        end
+    end
+    return list
+end
+
+local function focus_on(node)
+    if focused then
+        focused.focused = nil
+    end
+    focused = if node then ui.state(node) else nil
+    if focused then
+        focused.focused = true
+    end
+end
+
+-- The focus moved through a window's widgets in order, `step` on.
+local function focus_along(win, step)
+    local list = clickables(win.tree)
+    if #list == 0 then
+        return
+    end
+    for i, node in list do
+        if node.state == focused and focused ~= nil then
+            focus_on(list[(i - 1 + step) % #list + 1])
+            return
+        end
+    end
+    focus_on(list[if step > 0 then 1 else #list])
+end
+
+-- The focus moved to the nearest widget that way (dx, dy) from the one
+-- focused: the nearest by how far it is that way and twice how far it is
+-- aside.
+local function focus_toward(win, dx, dy)
+    local list = clickables(win.tree)
+    local from = nil
+    for _, node in list do
+        if node.state == focused and focused ~= nil then
+            from = node
+        end
+    end
+    if from == nil then
+        focus_on(list[1])
+        return
+    end
+    local fx, fy = from.x + from.w / 2, from.y + from.h / 2
+    local best, best_score = nil, math.huge
+    for _, node in list do
+        local ax, ay = node.x + node.w / 2 - fx, node.y + node.h / 2 - fy
+        local ahead = ax * dx + ay * dy
+        local aside = math.abs(ax * dy - ay * dx)
+        if node ~= from and ahead > 0 then
+            local score = ahead + 2 * aside
+            if score < best_score then
+                best, best_score = node, score
+            end
+        end
+    end
+    if best then
+        focus_on(best)
+    end
+end
+
+local function click(node)
+    if node and node.on_click then
+        node.on_click(node)
+    end
+end
+
+local function focused_in(win)
+    for _, node in clickables(win.tree) do
+        if node.state == focused and focused ~= nil then
+            return node
+        end
+    end
+    return nil
+end
+
+local KEY_MOVES = { up = { 0, -1 }, down = { 0, 1 }, left = { -1, 0 }, right = { 1, 0 } }
+local PAD_MOVES = { dpad_up = { 0, -1 }, dpad_down = { 0, 1 }, dpad_left = { -1, 0 }, dpad_right = { 1, 0 } }
+local KEY_CLICKS = { ["return"] = true, space = true, keypad_enter = true }
+
+-- What a key or a gamepad's button does in the modal window.
+local function command(win, e)
+    if e.kind == "key_down" then
+        local move = KEY_MOVES[e.name]
+        if e.name == "tab" then
+            focus_along(win, if e.shift then -1 else 1)
+        elseif move then
+            focus_toward(win, move[1], move[2])
+        elseif KEY_CLICKS[e.name] and not e["repeat"] then
+            click(focused_in(win))
+        elseif e.name == "escape" and win.on_back then
+            win.on_back(win)
+        end
+    elseif e.kind == "pad_down" then
+        local move = PAD_MOVES[e.name]
+        if move then
+            focus_toward(win, move[1], move[2])
+        elseif e.name == "south" then
+            click(focused_in(win))
+        elseif e.name == "east" and win.on_back then
+            win.on_back(win)
+        end
+    end
+end
+
+-- Gives the toolkit an event from the player's devices: true if the
+-- interface takes it.
+function ui.event(e)
+    local kind = e.kind
+    if kind == "mouse_move" then
+        mouse_x, mouse_y = e.x, e.y
+        if held then
+            if held.node then
+                ui.state(held.node).pressed = over(held.node, e.x, e.y) or nil
+            end
+            return true
+        end
+        hover()
+        return false
+    elseif kind == "mouse_down" then
+        mouse_x, mouse_y = e.x, e.y
+        if held then
+            return true
+        end
+        local win = window_at(e.x, e.y)
+        if win == nil then
+            return false
+        end
+        local target = if e.name == "left" then clickable_in(path_at(win, e.x, e.y)) else nil
+        held = { button = e.name, node = target }
+        hover()
+        if target then
+            ui.state(target).pressed = true
+        end
+        return true
+    elseif kind == "mouse_up" then
+        mouse_x, mouse_y = e.x, e.y
+        if held == nil then
+            return false
+        end
+        if held.button == e.name then
+            local target = held.node
+            held = nil
+            if target then
+                ui.state(target).pressed = nil
+                if over(target, e.x, e.y) then
+                    click(target)
+                end
+            end
+            hover()
+        end
+        return true
+    elseif kind == "wheel" then
+        return mouse_x ~= nil and window_at(mouse_x, mouse_y) ~= nil
+    end
+    local win = modal_window()
+    if win == nil then
+        return false
+    end
+    command(win, e)
+    return true
+end
+
+-- Draws every window open over a picture `width` by `height` points, laying
+-- each out again if the picture's size has changed.
+function ui.frame(width, height)
+    if width ~= picture_width or height ~= picture_height then
+        picture_width, picture_height = width, height
+        for _, win in open do
+            win:lay_out()
+        end
+    end
+    hover()
+    for _, win in bottom_up() do
         local ground = win.ground or ui.theme.window.ground
         host.fill(win.box_x, win.box_y, win.box_x + win.box_w, win.box_y + win.box_h, ground)
         draw(win.tree)

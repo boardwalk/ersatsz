@@ -13,6 +13,7 @@
 #include "fonts/noto_sans.h"
 #include "interface/host.h"
 #include "text/fonts.h"
+#include "text/layout.h"
 
 #include <cstdio>
 #include <exception>
@@ -58,7 +59,7 @@ std::size_t count(const std::vector<render::Quad>& drawn, render::Quad::Kind kin
 std::vector<render::Quad> frame(interface::Host& host, const interface::Facts& facts = {}) {
     host.look();
     std::vector<render::Quad> drawn;
-    host.frame(facts, 640.0F, 360.0F, drawn);
+    host.frame(facts, 640.0F, 360.0F, 1.0F, drawn);
     return drawn;
 }
 
@@ -145,6 +146,37 @@ return {
     drawn = frame(host, facts);
     expect(host.error().empty() && drawn.empty(),
            "scripts keep their globals to themselves, and cannot change the libraries");
+
+    write(folder / "main.luau", R"(
+local host = require("host")
+local seen = {}
+return {
+    frame = function(_facts, width, height)
+        host.fill(0.3, 0, width, height, { 1, 1, 1 })
+        host.text(1.25, 10, seen.kind .. " " .. seen.name .. " " .. tostring(seen["repeat"]), 10, { 1, 1, 1 })
+    end,
+    event = function(e)
+        seen = e
+        return e.name == "a"
+    end,
+}
+)");
+    host.look();
+    interface::Event given{.kind = "key_down", .name = "a", .repeat = true};
+    expect(host.event(given), "an event the entry takes is taken");
+    given.name = "b";
+    expect(!host.event(given), "and one it does not is not");
+    std::vector<render::Quad> scaled;
+    host.frame({}, 640.0F, 360.0F, 2.0F, scaled);
+    expect(host.error().empty() && !scaled.empty() && scaled[0].left == 1.0F &&
+               scaled[0].right == 640.0F && scaled[0].bottom == 360.0F,
+           "at twice the scale, the scripts' picture is half the size, its rectangles' edges on "
+           "the picture's pixels");
+    const text::Line expected = text::lay_out(fonts, face, "key_down b true", 20.0F, 2.5F, 20.0F);
+    expect(scaled.size() == 1 + expected.glyphs.size() &&
+               scaled[1].left == expected.glyphs[0].left && scaled[1].top == expected.glyphs[0].top,
+           "and its text is drawn at twice the size, in twice as far: the entry is given the "
+           "event as a table");
 
     write(folder / "main.luau", "return {}\n");
     drawn = frame(host, facts);

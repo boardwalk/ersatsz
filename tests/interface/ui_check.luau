@@ -135,10 +135,95 @@ local function check_windows()
     expect(not fixed:is_open(), "a window closed is not open")
 end
 
+local function check_input()
+    local clicks = {}
+    local function clicker(name)
+        return ui.space({
+            width = 20,
+            height = 10,
+            key = name,
+            on_click = function()
+                table.insert(clicks, name)
+            end,
+        })
+    end
+    local menu = ui.window({
+        x = 100,
+        y = 100,
+        pad = 0,
+        modal = true,
+        view = function()
+            return ui.column({ gap = 0, ui.row({ gap = 0, clicker("a"), clicker("b") }), clicker("c") })
+        end,
+        on_back = function(win)
+            win.backed = true
+        end,
+    })
+    menu:open()
+    local function node(name)
+        local row, c = menu.tree.children[1], menu.tree.children[2]
+        return ({ a = row.children[1], b = row.children[2], c = c })[name]
+    end
+    local function state(name)
+        return ui.state(node(name))
+    end
+
+    expect(not ui.event({ kind = "mouse_down", name = "left", x = 10, y = 10 }), "a button where there is no window goes to the game")
+    expect(not ui.event({ kind = "mouse_up", name = "left", x = 10, y = 10 }), "and so does letting it go")
+    expect(not ui.event({ kind = "mouse_move", x = 105, y = 105 }), "the mouse moved over a window goes to the game too")
+    expect(state("a").hovered and menu.tree.state.hovered and not state("b").hovered, "what is under the mouse is hovered")
+    expect(ui.event({ kind = "mouse_down", name = "left", x = 105, y = 105 }), "a button over a window is taken")
+    expect(state("a").pressed, "a widget that can be clicked is pressed")
+    expect(ui.event({ kind = "mouse_up", name = "left", x = 106, y = 104 }), "letting it go is taken")
+    expect(#clicks == 1 and clicks[1] == "a" and not state("a").pressed, "letting go over it clicks it")
+
+    ui.event({ kind = "mouse_down", name = "left", x = 105, y = 105 })
+    expect(ui.event({ kind = "mouse_move", x = 300, y = 300 }), "the mouse is held while a button is")
+    expect(not state("a").pressed, "a widget is not pressed while the mouse is off it")
+    ui.event({ kind = "mouse_up", name = "left", x = 300, y = 300 })
+    expect(#clicks == 1, "letting go off it does not click it")
+    expect(not ui.event({ kind = "mouse_move", x = 300, y = 300 }), "the mouse is let go with the button")
+
+    expect(ui.event({ kind = "mouse_down", name = "right", x = 125, y = 105 }), "the right button over a window is taken")
+    expect(not state("b").pressed, "and presses nothing")
+    ui.event({ kind = "mouse_up", name = "right", x = 125, y = 105 })
+    expect(ui.event({ kind = "wheel", x = 0, y = 1 }), "the wheel over a window is taken")
+
+    ui.event({ kind = "key_down", name = "tab" })
+    expect(state("a").focused, "Tab focuses the first widget that can be clicked")
+    ui.event({ kind = "key_down", name = "tab" })
+    ui.event({ kind = "key_down", name = "tab", shift = true })
+    ui.event({ kind = "key_down", name = "tab", shift = true })
+    expect(state("c").focused and not state("a").focused, "Shift+Tab goes back, round from the first to the last")
+    ui.event({ kind = "pad_down", name = "dpad_up" })
+    expect(state("a").focused, "the D-pad moves the focus to the nearest that way")
+    ui.event({ kind = "key_down", name = "right" })
+    expect(state("b").focused, "and so do the arrow keys")
+    ui.event({ kind = "key_down", name = "return" })
+    ui.event({ kind = "pad_down", name = "south" })
+    expect(#clicks == 3 and clicks[2] == "b" and clicks[3] == "b", "Return and the south button click what is focused")
+    menu:refresh()
+    ui.event({ kind = "key_down", name = "space" })
+    expect(#clicks == 4 and clicks[4] == "b", "the focus stays where it was across a refresh")
+    expect(ui.event({ kind = "key_down", name = "escape" }) and menu.backed, "Escape calls on_back")
+    expect(ui.event({ kind = "pad_axis", name = "left_x", value = 0.5 }), "a modal window takes the gamepad")
+    menu:close()
+    expect(not ui.event({ kind = "key_down", name = "w" }), "with no modal window open, keys go to the game")
+
+    local readout = ui.window({ x = 0, y = 0, input = false, view = function()
+        return ui.space({ width = 50, height = 50 })
+    end })
+    readout:open()
+    expect(not ui.event({ kind = "mouse_down", name = "left", x = 10, y = 10 }), "a window that takes no input lets the mouse through")
+    ui.event({ kind = "mouse_up", name = "left", x = 10, y = 10 })
+    readout:close()
+end
+
 check_rows_and_columns()
 check_stacks_and_text()
 check_refresh()
 check_windows()
+check_input()
 
 -- Two windows, the one opened first over the other.
 local over = ui.window({ x = 0, y = 0, level = 20, ground = { 1, 0, 0 } })

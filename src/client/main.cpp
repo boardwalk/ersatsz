@@ -110,6 +110,7 @@
 // top left says it too. --replay FILE --frames N --headless --screenshot F draws that
 // frame.
 
+#include "client/interface_events.h"
 #include "client/land_check.h"
 #include "client/png.h"
 #include "client/recording.h"
@@ -165,6 +166,10 @@ const settings::Section kScreen("screen", "How the game is shown in its window."
 const settings::Number kMostFrames(kScreen, "max_frame_rate", 0.0F, 0.0F, 1000.0F,
                                    "the most frames a second drawn; 0 for as many as the "
                                    "screen shows");
+const settings::Section kInterfaceSection("interface", "The interface drawn over the game.");
+const settings::Number kInterfaceScale(kInterfaceSection, "scale", 1.0F, 0.5F, 3.0F,
+                                       "how big the interface is drawn, beside the size the\n"
+                                       "screen asks for");
 
 struct Options {
     Uint64 frame_limit = 0; // zero means run until the window is closed
@@ -352,35 +357,71 @@ render::Window describe(SDL_Window* window) {
 
 // False once the player has asked to quit.
 // What the person at the window has asked for besides playing.
+// What is drawn over the stage's picture, and in what: the interface, if
+// it is drawn, and what it is told.
+struct Interface {
+    client::Type type;
+    std::optional<interface::Host> host;
+    interface::Facts facts;
+    // How many of the picture's pixels a unit of the window's is.
+    float density = 1.0F;
+};
+
 struct Asked {
     bool quit = false;
     bool screenshot = false;
 };
 
+// Whether the interface, if there is one, takes an event.
+bool interface_takes(interface::Host* host, const SDL_Event& event) {
+    if (host == nullptr) {
+        return false;
+    }
+    const std::optional<interface::Event> given =
+        client::interface_event(event, 1.0F / kInterfaceScale.get());
+    return given && host->event(*given);
+}
+
+// The keys the client itself answers, whatever the interface does: F12 and
+// F3; and Escape, if the interface does not take it, which quits.
+void answer_keys(const SDL_Event& event, bool taken, client::Stage& stage, bool& wires,
+                 Asked& asked) {
+    if (event.type != SDL_EVENT_KEY_DOWN || event.key.repeat) {
+        return;
+    }
+    if (event.key.key == SDLK_ESCAPE && !taken) {
+        asked.quit = true;
+    }
+    if (event.key.key == SDLK_F12) {
+        asked.screenshot = true;
+    }
+    if (event.key.key == SDLK_F3) {
+        wires = !wires;
+        stage.show_wires(wires);
+    }
+}
+
 // `wires` is whether the edges of triangles are being drawn, which F3 changes.
-// The events for the stage go in `for_stage`, if there is one: none do while
-// a recording is played.
-Asked handle_events(client::Stage& stage, bool& wires, std::vector<SDL_Event>* for_stage) {
+// The interface, if there is one, has each event before the stage, and the
+// stage is given what it leaves (client::stage_share). The events for the
+// stage go in `for_stage`, if there is one: none do while a recording is
+// played.
+Asked handle_events(client::Stage& stage, bool& wires, interface::Host* host,
+                    std::vector<SDL_Event>* for_stage) {
     Asked asked;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
-        if (event.type == SDL_EVENT_QUIT ||
-            (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE)) {
+        const bool taken = interface_takes(host, event);
+        answer_keys(event, taken, stage, wires, asked);
+        if (event.type == SDL_EVENT_QUIT) {
             asked.quit = true;
-        }
-        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12 && !event.key.repeat) {
-            asked.screenshot = true;
-        }
-        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F3 && !event.key.repeat) {
-            wires = !wires;
-            stage.show_wires(wires);
         }
         // While the right button is held to turn the camera, the mouse is held
         // where it is, hidden, so that it turns as far as it is moved and is
         // not stopped by the edge of the screen.
         if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
              event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
-            event.button.button == SDL_BUTTON_RIGHT) {
+            event.button.button == SDL_BUTTON_RIGHT && !(taken && event.button.down)) {
             if (SDL_Window* window = SDL_GetWindowFromID(event.button.windowID)) {
                 SDL_SetWindowRelativeMouseMode(window, for_stage != nullptr && event.button.down);
             }
@@ -391,8 +432,9 @@ Asked handle_events(client::Stage& stage, bool& wires, std::vector<SDL_Event>* f
         } else if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
             SDL_CloseGamepad(SDL_GetGamepadFromID(event.gdevice.which));
         }
-        if (for_stage != nullptr && client::recorded(event)) {
-            for_stage->push_back(event);
+        const std::optional<SDL_Event> share = client::stage_share(event, taken);
+        if (for_stage != nullptr && share && client::recorded(*share)) {
+            for_stage->push_back(*share);
         }
     }
     return asked;
@@ -744,14 +786,6 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
     return true;
 }
 
-// What is drawn over the stage's picture, and in what: the interface, if
-// it is drawn, and what it is told.
-struct Interface {
-    client::Type type;
-    std::optional<interface::Host> host;
-    interface::Facts facts;
-};
-
 // Draws what the stage shows now, and what goes over it. False, having said
 // why, if it could not.
 bool draw(render::Renderer& renderer, const client::Stage& stage, Interface& interface) {
@@ -760,7 +794,8 @@ bool draw(render::Renderer& renderer, const client::Stage& stage, Interface& int
         interface.host->poll();
         const render::Extent picture = renderer.picture_size();
         interface.host->frame(interface.facts, static_cast<float>(picture.width),
-                              static_cast<float>(picture.height), scene.overlay);
+                              static_cast<float>(picture.height),
+                              interface.density * kInterfaceScale.get(), scene.overlay);
     }
     client::put_fields(renderer, interface.type.fonts);
     if (!renderer.draw(scene)) {
@@ -851,14 +886,9 @@ void record(const Session& session, const Asked& asked, client::RecordedFrame no
     }
 }
 
-// Ticks and draws frames until told to stop, the frames asked for are done
-// or the recording played is over, counting them in `frame`. A recording
-// played in a window stays on its last frame until the window is closed;
-// with no window, its last frame is the last drawn. False, and says why, if
-// a frame could not be drawn.
-bool play(const Options& options, render::Renderer& renderer, client::Stage& stage,
-          TickTimer& timer, Uint64& frame, const Session& session) {
-    Interface interface;
+// Starts the interface: its type, and with a window, or when one is asked
+// for, its scripts. False, having said why, if the type cannot be read.
+bool start_interface(const Options& options, Interface& interface) {
     if (!client::start_type(interface.type)) {
         std::fprintf(stderr, "ersatsz: the interface's font could not be read\n");
         return false;
@@ -866,6 +896,39 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     if (!options.headless || options.interface) {
         interface.host.emplace(kInterfaceFolder, options.interface.value_or("main"),
                                interface.type.fonts, interface.type.sans);
+    }
+    return true;
+}
+
+// Tells the interface how things stand, the frames' readout worked out
+// again first if it is time to, with a window.
+void tell_interface(const Options& options, const client::Stage& stage, const TickTimer& timer,
+                    Uint64 frame, FrameTimer& frames, std::optional<Readout>& readout,
+                    Interface& interface) {
+    if (!options.headless) {
+        read_out(frames, readout);
+    }
+    interface.facts = interface_facts(stage, timer, readout, frame);
+}
+
+// Keeps the interface's density that of the screen the window is on.
+void follow_density(SDL_Window* window, Interface& interface) {
+    if (window != nullptr) {
+        const float density = SDL_GetWindowPixelDensity(window);
+        interface.density = density > 0.0F ? density : 1.0F;
+    }
+}
+
+// Ticks and draws frames until told to stop, the frames asked for are done
+// or the recording played is over, counting them in `frame`. A recording
+// played in a window stays on its last frame until the window is closed;
+// with no window, its last frame is the last drawn. False, and says why, if
+// a frame could not be drawn.
+bool play(const Options& options, render::Renderer& renderer, client::Stage& stage,
+          SDL_Window* window, TickTimer& timer, Uint64& frame, const Session& session) {
+    Interface interface;
+    if (!start_interface(options, interface)) {
+        return false;
     }
     bool wires = options.wires;
     Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
@@ -878,16 +941,15 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         settings::poll();
         Asked asked;
         std::vector<SDL_Event> events;
+        follow_density(window, interface);
         if (!options.headless) {
             hold_to_rate(began);
-            asked = handle_events(stage, wires, session.replay == nullptr ? &events : nullptr);
+            asked = handle_events(stage, wires, interface.host ? &*interface.host : nullptr,
+                                  session.replay == nullptr ? &events : nullptr);
         }
         const std::optional<client::RecordedFrame> now =
             advance(options, session, stage, timer, clock, frame, over, std::move(events));
-        if (!options.headless) {
-            read_out(frames, readout);
-        }
-        interface.facts = interface_facts(stage, timer, readout, frame);
+        tell_interface(options, stage, timer, frame, frames, readout, interface);
         if (over && options.headless) {
             return draw(renderer, stage, interface);
         }
@@ -973,7 +1035,7 @@ int run(const Options& options) {
 
     TickTimer timer;
     Uint64 frame = 0;
-    if (!play(options, *renderer, *stage, timer, frame, session)) {
+    if (!play(options, *renderer, *stage, window, timer, frame, session)) {
         return 1;
     }
 

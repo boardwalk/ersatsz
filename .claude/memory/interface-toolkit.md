@@ -44,7 +44,13 @@ interface toolkit, for debugging and for polished game interfaces alike.
      clipping yet.
    - Tests are in `tests/interface/ui_check.luau`, run by interfacecheck.
 4. Input: the interface takes events first; hover, click, capture, focus,
-   keyboard, gamepad. Actions become `sim::Input`, so recordings replay them.
+   keyboard, gamepad. **Built and committed 2026-12-17.**
+   - Recordings hold only what reaches the stage (`client::stage_share`):
+     releases always pass, and a taken stick reaches the stage at rest.
+   - Windows can be `input = false` or `modal`. F2 toggles the readout.
+   - The interface is scaled by pixel density × the `interface.scale`
+     setting.
+   - No `sim::Input` route yet: nothing acts on the game (see `issues.md`).
 5. Widgets and polish: themes, field effects, display text at 96 texels per
    em, a live settings panel.
 

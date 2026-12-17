@@ -141,8 +141,10 @@ struct Host::Running {
     int entry_ref = LUA_NOREF;
     // When the scripts must stop by, if they are running.
     std::optional<Clock::time_point> deadline;
-    // What the frame being drawn has drawn so far.
+    // What the frame being drawn has drawn so far, and how many of the
+    // picture's pixels the scripts' one is.
     std::vector<render::Quad> drawn;
+    float scale = 1.0F;
 
     Stamp stamp;
     Clock::time_point next_look;
@@ -216,15 +218,17 @@ struct Host::Running {
                      (folder / (entry + ".luau")).string().c_str());
     }
 
-    void frame(const Facts& facts, float width, float height, std::vector<render::Quad>& overlay) {
+    void frame(const Facts& facts, float width, float height, float scale_,
+               std::vector<render::Quad>& overlay) {
         drawn.clear();
+        scale = scale_;
         if (lua_State* L = state.get(); L != nullptr) {
             lua_getref(L, entry_ref);
             lua_getfield(L, -1, "frame");
             lua_remove(L, -2);
             push_facts(L, facts);
-            lua_pushnumber(L, static_cast<double>(width));
-            lua_pushnumber(L, static_cast<double>(height));
+            lua_pushnumber(L, static_cast<double>(width / scale));
+            lua_pushnumber(L, static_cast<double>(height / scale));
             deadline = Clock::now() + kFrameFor;
             const int status = lua_pcall(L, 3, 0, 0);
             deadline.reset();
@@ -239,6 +243,62 @@ struct Host::Running {
         show_error(overlay);
     }
 
+    // Whether the entry takes an event: see Host::event.
+    bool event(const Event& given) {
+        lua_State* L = state.get();
+        if (L == nullptr) {
+            return false;
+        }
+        lua_getref(L, entry_ref);
+        lua_getfield(L, -1, "event");
+        lua_remove(L, -2);
+        if (!lua_isfunction(L, -1)) {
+            lua_pop(L, 1);
+            return false;
+        }
+        push_event(L, given);
+        deadline = Clock::now() + kFrameFor;
+        const int status = lua_pcall(L, 1, 1, 0);
+        deadline.reset();
+        if (status != LUA_OK) {
+            fail(lua_tostring(L, -1));
+            lua_pop(L, 1);
+            return false;
+        }
+        const bool taken = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+        return taken;
+    }
+
+    static void push_event(lua_State* L, const Event& event) {
+        lua_createtable(L, 0, 8);
+        const auto text = [&](const char* key, const std::string& value) {
+            if (!value.empty()) {
+                lua_pushlstring(L, value.data(), value.size());
+                lua_setfield(L, -2, key);
+            }
+        };
+        const auto number = [&](const char* key, float value) {
+            lua_pushnumber(L, static_cast<double>(value));
+            lua_setfield(L, -2, key);
+        };
+        const auto truth = [&](const char* key, bool value) {
+            if (value) {
+                lua_pushboolean(L, 1);
+                lua_setfield(L, -2, key);
+            }
+        };
+        text("kind", event.kind);
+        text("name", event.name);
+        number("x", event.x);
+        number("y", event.y);
+        number("value", event.value);
+        truth("repeat", event.repeat);
+        truth("shift", event.shift);
+        truth("ctrl", event.ctrl);
+        truth("alt", event.alt);
+    }
+
     // The error, over the top left of the picture.
     void show_error(std::vector<render::Quad>& overlay) {
         std::vector<std::string> lines = lines_of(error);
@@ -247,12 +307,13 @@ struct Host::Running {
             lines.back() = "...";
         }
         const text::Face& shape = fonts.face(face);
-        const float spacing = std::round(kErrorSize * 1.3F);
+        const float size = kErrorSize * scale;
+        const float spacing = std::round(size * 1.3F);
         float widest = 0.0F;
         for (const std::string& line : lines) {
-            widest = std::max(widest, text::width_of(shape, line, kErrorSize));
+            widest = std::max(widest, text::width_of(shape, line, size));
         }
-        constexpr float kMargin = 6.0F;
+        const float kMargin = std::round(6.0F * scale);
         overlay.push_back({
             .kind = render::Quad::Kind::Fill,
             .left = 0.0F,
@@ -267,9 +328,9 @@ struct Host::Running {
             .v1 = 0.0F,
             .weight = 0.0F,
         });
-        float baseline = kMargin + (shape.ascent() * kErrorSize);
+        float baseline = kMargin + (shape.ascent() * size);
         for (const std::string& line : lines) {
-            add_text(text::lay_out(fonts, face, line, kErrorSize, kMargin, baseline),
+            add_text(text::lay_out(fonts, face, line, size, kMargin, baseline),
                      {.r = 1.0F, .g = 0.35F, .b = 0.3F, .a = 1.0F}, overlay);
             baseline += spacing;
         }
@@ -420,14 +481,19 @@ struct Host::Running {
         return {words, length};
     }
 
-    // host.fill(left, top, right, bottom, color)
+    // host.fill(left, top, right, bottom, color): its edges on the picture's
+    // pixels, so that it is sharp, and two that meet meet there.
     static int fill(lua_State* L) {
-        of(L).drawn.push_back({
+        Running& running = of(L);
+        const auto edge = [&](int index) {
+            return std::round(number_at(L, index) * running.scale);
+        };
+        running.drawn.push_back({
             .kind = render::Quad::Kind::Fill,
-            .left = number_at(L, 1),
-            .top = number_at(L, 2),
-            .right = number_at(L, 3),
-            .bottom = number_at(L, 4),
+            .left = edge(1),
+            .top = edge(2),
+            .right = edge(3),
+            .bottom = edge(4),
             .color = color_at(L, 5),
             .page = 0,
             .u0 = 0.0F,
@@ -442,18 +508,23 @@ struct Host::Running {
     // host.text(x, baseline, words, size, color): how wide it is.
     static int draw_text(lua_State* L) {
         Running& running = of(L);
-        const text::Line line = text::lay_out(running.fonts, running.face, words_at(L, 3),
-                                              size_at(L, 4), number_at(L, 1), number_at(L, 2));
+        const float scale = running.scale;
+        const text::Line line =
+            text::lay_out(running.fonts, running.face, words_at(L, 3), size_at(L, 4) * scale,
+                          number_at(L, 1) * scale, number_at(L, 2) * scale);
         add_text(line, color_at(L, 5), running.drawn);
-        lua_pushnumber(L, static_cast<double>(line.width));
+        lua_pushnumber(L, static_cast<double>(line.width / scale));
         return 1;
     }
 
     // host.measure(words, size): how wide a line would be.
     static int measure(lua_State* L) {
         const Running& running = of(L);
-        lua_pushnumber(L, static_cast<double>(text::width_of(running.fonts.face(running.face),
-                                                             words_at(L, 1), size_at(L, 2))));
+        const float scale = running.scale;
+        lua_pushnumber(L,
+                       static_cast<double>(text::width_of(running.fonts.face(running.face),
+                                                          words_at(L, 1), size_at(L, 2) * scale) /
+                                           scale));
         return 1;
     }
 
@@ -510,9 +581,13 @@ void Host::look() {
     }
 }
 
-void Host::frame(const Facts& facts, float width, float height,
+void Host::frame(const Facts& facts, float width, float height, float scale,
                  std::vector<render::Quad>& overlay) {
-    running_->frame(facts, width, height, overlay);
+    running_->frame(facts, width, height, std::max(scale, 0.01F), overlay);
+}
+
+bool Host::event(const Event& event) {
+    return running_->event(event);
 }
 
 const std::string& Host::error() const {
