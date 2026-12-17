@@ -279,6 +279,8 @@ struct File {
     std::filesystem::path path;
     Stamp stamp;
     Clock::time_point next_look;
+    // What it last gave, when it could be run.
+    Document document;
 };
 
 std::optional<File>& the_file() {
@@ -511,6 +513,9 @@ void reload(const std::filesystem::path& path) {
     if (!document) {
         return;
     }
+    if (std::optional<File>& file = the_file(); file.has_value()) {
+        file->document = *document;
+    }
     stage(&*document);
     // What each setting that waits for the next start was last said to be
     // waiting to become, so that saving again says nothing more.
@@ -643,7 +648,12 @@ void load(const std::optional<std::filesystem::path>& file) {
     the_file().reset();
     if (file) {
         rewrite(*file, document ? &*document : nullptr, missing);
-        the_file() = File{.path = *file, .stamp = stamp_of(*file), .next_look = {}};
+        the_file() = File{
+            .path = *file,
+            .stamp = stamp_of(*file),
+            .next_look = {},
+            .document = document.value_or(Document()),
+        };
     }
     report_values();
 }
@@ -672,6 +682,43 @@ void reread() {
     if (stamp.present) {
         reload(file->path);
     }
+}
+
+std::vector<std::pair<const Section*, std::vector<const Setting*>>> listing() {
+    std::vector<std::pair<const Section*, std::vector<const Setting*>>> list;
+    for (const Section* section : sorted_sections()) {
+        list.emplace_back(section, settings_of(*section));
+    }
+    return list;
+}
+
+std::optional<std::string> set(const Setting& setting, const Given& given, bool keep) {
+    if (!setting.stage(given)) {
+        return shown(given) + " is not " + setting.expected();
+    }
+    if (setting.reload() == Reload::Live && setting.staged_differs()) {
+        setting.commit();
+        setting.section().changed();
+    }
+    std::optional<File>& file = the_file();
+    if (!keep || !file) {
+        return std::nullopt;
+    }
+    file->document[setting.section().name()][setting.key()] = given;
+    // Written as at start, from the file's values made ready; and seen, so
+    // that it is not read again as a change.
+    stage(&file->document);
+    rewrite(file->path, &file->document, false);
+    file->stamp = stamp_of(file->path);
+    return std::nullopt;
+}
+
+std::uint32_t changes() {
+    std::uint32_t total = 0;
+    for (const Section* section : sections()) {
+        total += section->changes();
+    }
+    return total;
 }
 
 } // namespace settings

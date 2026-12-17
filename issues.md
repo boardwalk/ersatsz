@@ -119,6 +119,15 @@ commit.
 - **The interface's scripts are read from `assets/interface` under the
   folder the game is run from,** as the map is. Run from anywhere else, the
   window shows an error where the readout would be.
+- **Text does not wrap.** A line is drawn as given. The settings panel
+  shows each setting's help in the lines its help was broken into in the
+  code, so a long one makes the panel wider.
+- **The settings panel moves every number by a free slider.** A setting
+  that is a whole number, such as the most frames a second, moves through
+  fractions, and none can be typed exactly. Settings say no step, and the
+  panel has no field for a number.
+- **The settings panel's arrows write the settings file at each step,**
+  where a slider dragged by the mouse writes it once it is let go.
 
 ## Interface text
 

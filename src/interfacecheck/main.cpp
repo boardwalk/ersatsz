@@ -12,6 +12,7 @@
 
 #include "fonts/noto_sans.h"
 #include "interface/host.h"
+#include "settings/settings.h"
 #include "text/fonts.h"
 #include "text/layout.h"
 
@@ -20,6 +21,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -27,6 +29,15 @@
 #include <vector>
 
 namespace {
+
+enum class Shape : std::uint8_t { Round, Square };
+
+const settings::Section kShapes("shapes", "Settings to check the settings panel with.");
+const settings::Number kSize(kShapes, "size", 2.5F, 0.0F, 10.0F, "how big");
+const settings::Truth kShown(kShapes, "shown", true, "whether it is shown");
+const settings::Choice<Shape> kShape(kShapes, "shape", Shape::Round,
+                                     {{"round", Shape::Round}, {"square", Shape::Square}},
+                                     "what it looks like");
 
 int checks = 0;
 int failures = 0;
@@ -246,10 +257,63 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     drawn = frame(main, {facts[0], facts[1]});
     expect(main.error().empty() && count(drawn, render::Quad::Kind::Glyph) > 0,
            "main.luau draws the readout before the frames have been timed");
+    const std::size_t readout = drawn.size();
+    expect(main.event({.kind = "key_down", .name = "f1", .text = ""}),
+           "main.luau takes F1, to open the settings panel");
+    drawn = frame(main, facts);
+    expect(main.error().empty() && drawn.size() > readout + 20,
+           "and draws the settings panel over the readout");
     interface::Host sample(own, "text_sample", fonts, face);
     drawn = frame(sample);
     expect(sample.error().empty() && count(drawn, render::Quad::Kind::Glyph) > 0,
            "text_sample.luau draws");
+    interface::Host gallery(own, "gallery", fonts, face);
+    drawn = frame(gallery);
+    expect(gallery.error().empty() && count(drawn, render::Quad::Kind::Glyph) > 0,
+           "gallery.luau draws");
+}
+
+// require("settings"): the settings listed, and set, with the file written.
+void check_settings(const std::filesystem::path& folder, text::Fonts& fonts, text::FaceId face) {
+    // Kept apart from the scripts, whose folder is watched for changes.
+    const std::filesystem::path kept = folder / "kept";
+    std::error_code failed;
+    std::filesystem::create_directories(kept, failed);
+    const std::filesystem::path file = kept / "settings.luau";
+    settings::load(file);
+    write(folder / "main.luau", R"(
+local settings = require("settings")
+local found = nil
+for _, section in settings.list() do
+    if section.name == "shapes" then
+        found = section
+    end
+end
+assert(found and #found.settings == 3, "the section is listed, with its settings")
+local size, shown, shape = found.settings[1], found.settings[2], found.settings[3]
+assert(size.kind == "number" and size.value == 2.5 and size.min == 0 and size.max == 10, "a number")
+assert(shown.kind == "truth" and shown.value == true, "a truth")
+assert(shape.kind == "choice" and shape.names[2] == "square", "a choice")
+local before = settings.changes()
+assert(settings.set("shapes", "size", 4, false), "a number is set")
+assert(settings.set("shapes", "shape", "square", true), "a choice is set, and kept")
+local ok, why = settings.set("shapes", "size", 40, true)
+assert(not ok and string.find(why, "from 0 to 10"), "what a setting cannot be is refused")
+assert(not settings.set("shapes", "colour", 1, true), "what is not a setting is refused")
+assert(settings.changes() == before + 2, "changes count what was set")
+return { frame = function() end }
+)");
+    interface::Host host(folder, "main", fonts, face);
+    frame(host);
+    if (!host.error().empty()) {
+        std::printf("FAILED: %s\n", host.error().c_str());
+    }
+    std::ifstream in(file, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    expect(host.error().empty() && kSize.get() == 4.0F && kShape.get() == Shape::Square &&
+               has(text, R"(shape = "square", -- default "round")") && has(text, "-- size = 2.5,"),
+           "the scripts see the settings and set them, and what they keep is written to the file");
+    settings::load(std::nullopt);
 }
 
 // The toolkit's own checks, run beside the game's scripts in `folder`.
@@ -296,6 +360,9 @@ int run() {
     std::filesystem::remove_all(folder, failed);
     std::filesystem::create_directories(folder, failed);
     check_toolkit(folder, fonts, *face);
+    std::filesystem::remove_all(folder, failed);
+    std::filesystem::create_directories(folder, failed);
+    check_settings(folder, fonts, *face);
     std::filesystem::remove_all(folder, failed);
     check_own(fonts, *face);
     std::printf("ersatsz-interfacecheck: %d of %d checks passed\n", checks - failures, checks);

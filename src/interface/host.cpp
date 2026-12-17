@@ -1,5 +1,7 @@
 #include "interface/host.h"
 
+#include "interface/settings_script.h"
+
 #include "text/layout.h"
 
 #include "lua.h"
@@ -640,6 +642,8 @@ struct Host::Running {
         }
         lua_setreadonly(L, -1, 1);
         lua_setfield(L, -2, "host");
+        push_settings(L);
+        lua_setfield(L, -2, "settings");
         lua_pop(L, 1);
     }
 };

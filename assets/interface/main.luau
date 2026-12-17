@@ -1,6 +1,7 @@
--- The interface in the game's window. For now, how things stand, in a panel
--- at the top left: what the window's title used to say. F2 hides it, and
--- shows it again.
+-- The interface in the game's window: how things stand, in a panel at the
+-- top left, which F2 hides and shows again; and the settings panel
+-- (settings_panel.luau), which F1 or the gamepad's start button opens and
+-- closes.
 --
 -- The client gives each frame (src/client/main.cpp, interface_facts):
 --   frame        the frame's number, which --frames takes to play a
@@ -14,6 +15,7 @@
 -- The first four are not there until half a second has gone by.
 
 local ui = require("ui")
+local settings_panel = require("settings_panel")
 
 local SIZE = 13
 
@@ -63,9 +65,14 @@ return {
     frame = function(given, width, height)
         facts = given
         readout:refresh()
+        settings_panel.frame()
         ui.frame(width, height)
     end,
     event = function(e)
+        if (e.kind == "key_down" and e.name == "f1" and not e["repeat"]) or (e.kind == "pad_down" and e.name == "start") then
+            settings_panel.toggle()
+            return true
+        end
         if e.kind == "key_down" and e.name == "f2" and not e["repeat"] then
             if readout:is_open() then
                 readout:close()

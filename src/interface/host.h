@@ -51,7 +51,8 @@
 // drawn before.
 //
 // require(NAME) runs the folder's NAME.luau once and gives back what it gave
-// back, as Luau's require does; require("host") gives the host. Every script
+// back, as Luau's require does; require("host") gives the host, and
+// require("settings") the client's settings (interface/settings_script.h). Every script
 // runs in a sandbox: the libraries cannot be changed, and each script's
 // globals are its own. The libraries are Luau's, without the ones that reach
 // outside: there is no reading or writing of files.

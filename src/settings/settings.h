@@ -119,6 +119,18 @@ struct Given {
     bool operator==(const Given&) const = default;
 };
 
+class Setting;
+
+// What can be shown of a setting, to change it: its kind, and the range of
+// a number or the names of a choice.
+struct Description {
+    enum class Kind : std::uint8_t { Number, Truth, Choice };
+    Kind kind = Kind::Number;
+    float least = 0.0F;
+    float most = 0.0F;
+    std::vector<std::string> names;
+};
+
 // What the reader needs of a setting of any kind. A setting is used through
 // one of the kinds below.
 class Setting {
@@ -163,6 +175,8 @@ public:
     [[nodiscard]] virtual Given current() const = 0;
     [[nodiscard]] virtual Given fallback() const = 0;
     [[nodiscard]] virtual Given staged() const = 0;
+    // What can be shown of it, to change it.
+    [[nodiscard]] virtual Description describe() const = 0;
 
 protected:
     ~Setting() = default;
@@ -207,6 +221,9 @@ public:
     }
     [[nodiscard]] Given staged() const override {
         return given(staged_);
+    }
+    [[nodiscard]] Description describe() const override {
+        return {.kind = Description::Kind::Number, .least = least_, .most = most_, .names = {}};
     }
 
 private:
@@ -255,6 +272,9 @@ public:
     }
     [[nodiscard]] Given staged() const override {
         return {staged_};
+    }
+    [[nodiscard]] Description describe() const override {
+        return {.kind = Description::Kind::Truth, .least = 0.0F, .most = 0.0F, .names = {}};
     }
 
 private:
@@ -336,6 +356,18 @@ public:
     [[nodiscard]] Given staged() const override {
         return {name_of(staged_)};
     }
+    [[nodiscard]] Description describe() const override {
+        Description description{
+            .kind = Description::Kind::Choice,
+            .least = 0.0F,
+            .most = 0.0F,
+            .names = {},
+        };
+        for (std::size_t i = 0; i < count_; ++i) {
+            description.names.emplace_back(names_.at(i).first);
+        }
+        return description;
+    }
 
 private:
     [[nodiscard]] std::string name_of(E value) const {
@@ -366,5 +398,20 @@ void poll();
 
 // The same, looking now.
 void reread();
+
+// Every section, in the order the file has them, with its settings in the
+// order they were declared: to show them, for them to be changed while the
+// client runs.
+std::vector<std::pair<const Section*, std::vector<const Setting*>>> listing();
+
+// Sets a setting as if the file had changed to give it `given`: in force at
+// once, or for a setting read only at start, at the next start. With
+// `keep`, the file is written so too, if there is one, with every other
+// setting as the file last gave it. Gives why not, with nothing changed, if
+// `given` is not a value the setting can be.
+std::optional<std::string> set(const Setting& setting, const Given& given, bool keep);
+
+// Goes up whenever a setting's value in force changes, by the file or set.
+std::uint32_t changes();
 
 } // namespace settings

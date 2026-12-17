@@ -377,7 +377,7 @@ MODULES = [
     Module(
         "interfacecheck",
         program="ersatsz-interfacecheck",
-        uses=("interface", "text"),
+        uses=("interface", "text", "settings"),
         libraries=("Luau",),
         shipped=False,
     ),

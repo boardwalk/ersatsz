@@ -64,7 +64,9 @@
 --                                               with by Return, Tab or a click
 --                                               away; Escape puts it back
 --   ui.list{ gap = 0, ...rows }                 rows one under another that
---                                               scroll, in a box `height` high
+--                                               scroll, in a box `height` high,
+--                                               or with `max_height`, as high
+--                                               as its rows up to that
 --
 -- Any widget may also have `on_click = function(node) end`, which makes it
 -- one that can be clicked, and focused (see Input). The widgets that take
@@ -331,7 +333,9 @@ local function measure(node)
     if node.kind == "list" then
         -- What the rows come to, for scrolling; the list is its own height.
         node.content = h
-        node.nw, node.nh = node.width or (w + 2 * ui.theme.list.bar), node.height or ui.theme.list.height
+        local high = node.height
+            or (if node.max_height then math.min(h, node.max_height) else ui.theme.list.height)
+        node.nw, node.nh = node.width or (w + 2 * ui.theme.list.bar), high
         return node.nw, node.nh
     end
     node.nw, node.nh = node.width or (w + 2 * pad), node.height or (h + 2 * pad)
