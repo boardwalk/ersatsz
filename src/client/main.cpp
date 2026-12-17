@@ -149,6 +149,11 @@ constexpr Uint64 kMaxCatchUpNanoseconds = kNanosecondsPerSecond / 4;
 // How many recordings of play are kept: the newest.
 constexpr std::size_t kRecordingsKept = 20;
 
+const settings::Section kScreen("screen", "How the game is shown in its window.");
+const settings::Number kMostFrames(kScreen, "max_frame_rate", 0.0F, 0.0F, 1000.0F,
+                                   "the most frames a second drawn; 0 for as many as the "
+                                   "screen shows");
+
 struct Options {
     Uint64 frame_limit = 0; // zero means run until the window is closed
     const char* screenshot_path = nullptr;
@@ -696,6 +701,22 @@ bool draw(render::Renderer& renderer, const client::Stage& stage) {
     return true;
 }
 
+// Waits, if frames are coming faster than max_frame_rate allows, until the
+// next may begin; `began` is when the last one did, and becomes when this
+// one does.
+void hold_to_rate(Uint64& began) {
+    const float most = kMostFrames.get();
+    if (most > 0.0F) {
+        const auto gap = static_cast<Uint64>(static_cast<double>(kNanosecondsPerSecond) /
+                                             static_cast<double>(most));
+        const Uint64 gone = SDL_GetTicksNS() - began;
+        if (gone < gap) {
+            SDL_DelayPrecise(gap - gone);
+        }
+    }
+    began = SDL_GetTicksNS();
+}
+
 // Draws what the stage shows now, timing it. False, having said why, if it
 // could not.
 bool timed_draw(render::Renderer& renderer, const client::Stage& stage, FrameTimer& frames) {
@@ -768,6 +789,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     bool wires = options.wires;
     Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
     FrameTimer frames{.since = SDL_GetTicksNS(), .frames = 0, .drawing = 0, .waited = {}};
+    Uint64 began = SDL_GetTicksNS();
     bool over = false;
     bool running = true;
     while (running) {
@@ -775,6 +797,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         Asked asked;
         std::vector<SDL_Event> events;
         if (!options.headless) {
+            hold_to_rate(began);
             asked = handle_events(stage, wires, session.replay == nullptr ? &events : nullptr);
         }
         const std::optional<client::RecordedFrame> now =

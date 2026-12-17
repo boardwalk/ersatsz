@@ -344,6 +344,7 @@ public:
 
         // The land that is drawn follows the point the camera looks at.
         follow_land(renderer_, dungeon_, meshes_, world::cell_of(focus_), steady_);
+        devices_.ticked();
     }
 
     [[nodiscard]] render::Scene scene() const override {

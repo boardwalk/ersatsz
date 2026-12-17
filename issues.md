@@ -72,6 +72,25 @@ commit.
   a frame waits on the graphics card or on the screen: look there the
   next time.
 
+- **Above 60 fps nothing new is shown every other frame.** The world and
+  the camera move only on ticks, 60 a second, and nothing is drawn between
+  them; at 120 Hz frames go 1, 0, 1, 0 ticks, and unevenly when the rate
+  wanders. Showing more than 60 a second would take drawing between ticks.
+
+## Simulation
+
+- **When a site is placed depends on the clock.** The search for the next
+  site runs on another thread and is taken up at the first tick after it
+  finishes, so the tick a new site appears on, and becomes solid, varies
+  from run to run. A recording in which a site was placed may play again
+  differently, and two machines would disagree. It belongs with the
+  server: a placement arriving as a message for a stated tick, recorded as
+  input is.
+- **Falling more than 0.25 s behind drops the rest.** A frame runs at most
+  15 ticks, and time past that is not made up: the world runs slower than
+  the clock. Alone that is harmless; shared, a machine behind the others'
+  ticks would have to catch up or be put right, and nothing does that yet.
+
 ## Checks
 
 - **`--viewcheck 40` takes 18 s** at `--size 480x270`, and over a minute at

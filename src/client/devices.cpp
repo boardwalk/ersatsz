@@ -10,6 +10,9 @@ void Devices::handle(const SDL_Event& event) {
     case SDL_EVENT_KEY_UP:
         if (event.key.scancode < SDL_SCANCODE_COUNT) {
             keys_[event.key.scancode] = event.key.down;
+            if (event.key.down) {
+                pressed_keys_[event.key.scancode] = true;
+            }
         }
         break;
     case SDL_EVENT_GAMEPAD_ADDED:
@@ -21,6 +24,7 @@ void Devices::handle(const SDL_Event& event) {
         if (pad_ == event.gdevice.which) {
             pad_.reset();
             buttons_.reset();
+            pressed_buttons_.reset();
             axes_ = {};
         }
         break;
@@ -28,6 +32,9 @@ void Devices::handle(const SDL_Event& event) {
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
         if (pad_ == event.gbutton.which && event.gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
             buttons_[event.gbutton.button] = event.gbutton.down;
+            if (event.gbutton.down) {
+                pressed_buttons_[event.gbutton.button] = true;
+            }
         }
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
@@ -40,13 +47,25 @@ void Devices::handle(const SDL_Event& event) {
     }
 }
 
+void Devices::ticked() {
+    pressed_keys_.reset();
+    pressed_buttons_.reset();
+}
+
 bool Devices::held(SDL_Scancode key) const {
-    return key >= 0 && key < SDL_SCANCODE_COUNT && keys_[static_cast<std::size_t>(key)];
+    if (key < 0 || key >= SDL_SCANCODE_COUNT) {
+        return false;
+    }
+    const auto at = static_cast<std::size_t>(key);
+    return keys_[at] || pressed_keys_[at];
 }
 
 bool Devices::held(SDL_GamepadButton button) const {
-    return button >= 0 && button < SDL_GAMEPAD_BUTTON_COUNT &&
-           buttons_[static_cast<std::size_t>(button)];
+    if (button < 0 || button >= SDL_GAMEPAD_BUTTON_COUNT) {
+        return false;
+    }
+    const auto at = static_cast<std::size_t>(button);
+    return buttons_[at] || pressed_buttons_[at];
 }
 
 float Devices::axis(SDL_GamepadAxis axis) const {
