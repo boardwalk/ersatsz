@@ -6,6 +6,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <optional>
+
 namespace client {
 
 // A gamepad's stick this close to its middle counts as not pushed.
@@ -63,16 +65,23 @@ struct OrbitCamera {
 // Stopping leaves it where it has got to, but a settle that turning on the
 // spot began is finished. Turned by the player, it is theirs at once.
 //
+// Whoever has turned it, it tilts with the ground the character stands on,
+// along the way it looks: down where the ground falls away ahead, up where
+// it rises. In the air the last ground holds, so that a jump does not tilt
+// the view.
+//
 // It comes from the world rig of bzr's camera; camera.md at the top of the
 // repository says what was taken from it.
 class FollowCamera {
 public:
     // What the camera follows: where the character's feet are, how fast it
-    // is going, and which way it faces across the ground.
+    // is going, which way it faces across the ground, and the way up of the
+    // ground it stands on, if it is on the ground.
     struct Subject {
         world::Position feet;
         world::Vec3 velocity;
         world::Vec3 facing;
+        std::optional<world::Vec3> ground_up;
     };
 
     // Where the camera is, and the point it looks at.
@@ -132,6 +141,8 @@ private:
     void turn(Turn by);
     void turn_to(float yaw);
     void swing(float seconds);
+    // Tilts it for the ground along the way it looks, whoever has turned it.
+    void tilt(const Subject& subject, float seconds);
     void settle(const Subject& subject, float seconds);
 
     // Where the springs are measured from, near the character, so that the
@@ -191,6 +202,10 @@ private:
     float settle_yaw_goal_ = 0.0F;
     ease::Spring settle_pitch_;
     float settle_pitch_goal_ = 0.0F;
+    // The tilt for the ground, in radians looking down, on top of the pitch,
+    // and where it was going.
+    ease::Spring tilt_;
+    float tilt_goal_ = 0.0F;
 
     // Seconds left in which the right stick does not turn it: clicking a
     // stick in nudges it, which would end the swing the click asked for.

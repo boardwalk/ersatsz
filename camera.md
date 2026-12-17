@@ -158,6 +158,12 @@ never turns by itself. A camera placed by `--camera` stays as placed, not
 settling, until the player turns it, so that a picture shows what was
 asked for.
 
+As built in step 5: the tilt is bzr's, in the camera_follow section (`slope`,
+`slope_most`, `slope_ease`). The simulation now gives, with the character
+for drawing, the way up of the ground it stands on, the same that it walks
+up ramps by; ground too steep to stand on counts as level. That is only
+reported, and does not change how the simulation goes.
+
 ## Walls
 
 The view is cut where something is between the camera and the place looked

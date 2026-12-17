@@ -619,7 +619,12 @@ private:
     // What the camera follows: the character.
     [[nodiscard]] FollowCamera::Subject subject() const {
         const sim::CharacterView character = partition_->character();
-        return {.feet = character.feet, .velocity = character.velocity, .facing = character.facing};
+        return {
+            .feet = character.feet,
+            .velocity = character.velocity,
+            .facing = character.facing,
+            .ground_up = character.on_ground ? std::optional(character.ground_up) : std::nullopt,
+        };
     }
 
     // Puts the camera at once where it would settle round the character, and

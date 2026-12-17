@@ -146,6 +146,9 @@ struct CharacterView {
     world::Vec3 velocity;
     world::Vec3 facing;
     bool on_ground = false;
+    // The way up of the ground it stands on: straight up in the air, and on
+    // ground too steep to stand on.
+    world::Vec3 ground_up{0.0F, 1.0F, 0.0F};
 };
 
 class Partition {

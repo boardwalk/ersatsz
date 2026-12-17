@@ -107,6 +107,15 @@ const settings::Number kSettlePitch(kFollowSection, "settle_pitch", 0.5F, 0.0F, 
                                     "camera.start_pitch while the character moves and the camera\n"
                                     "is left alone; 0 never");
 
+const settings::Number kSlope(kFollowSection, "slope", 0.6F, 0.0F, 2.0F,
+                              "degrees the camera tilts down for each degree the ground the\n"
+                              "character stands on falls away ahead of it, and up for each it\n"
+                              "rises");
+const settings::Number kSlopeMost(kFollowSection, "slope_most", 25.0F, 0.0F, 60.0F,
+                                  "the most degrees the camera tilts for the ground");
+const settings::Number kSlopeEase(kFollowSection, "slope_ease", 0.3F, 0.0F, 5.0F,
+                                  "half-life in seconds of the camera's tilt following the ground");
+
 // The point on the character that the camera follows is this far above its
 // feet, in metres: as bzr's is 1.5 m up a character of about 1.8 m.
 constexpr float kPivot = 1.3F;
@@ -226,6 +235,8 @@ void FollowCamera::cut(const Subject& subject) {
     zoom_was_ = zoom_;
     settle_known_ = false;
     going_was_ = behind_of(subject.facing);
+    tilt_.reset(0.0F);
+    tilt_goal_ = 0.0F;
 }
 
 void FollowCamera::step(const Subject& subject, float seconds) {
@@ -240,6 +251,7 @@ void FollowCamera::step(const Subject& subject, float seconds) {
     }
     stick_rests_ = std::max(0.0F, stick_rests_ - seconds);
     swing(seconds);
+    tilt(subject, seconds);
     settle(subject, seconds);
 
     const world::Position pivot = world::moved(subject.feet, {0.0F, kPivot, 0.0F});
@@ -272,8 +284,9 @@ FollowCamera::Shot FollowCamera::shot() const {
     const float height = ease::mix(kWalkHeight.get(), kRunHeight.get(), running);
     const world::Position aim =
         world::moved(origin_, {east_.value, up_.value + height, south_.value});
-    const world::Vec3 out(std::cos(pitch_) * std::sin(yaw_), std::sin(pitch_),
-                          std::cos(pitch_) * std::cos(yaw_));
+    const float pitch = std::clamp(pitch_ + tilt_.value, -89.0F * kDegree, 89.0F * kDegree);
+    const world::Vec3 out(std::cos(pitch) * std::sin(yaw_), std::sin(pitch),
+                          std::cos(pitch) * std::cos(yaw_));
     return {.eye = world::moved(aim, out * distance), .aim = aim};
 }
 
@@ -354,6 +367,19 @@ void FollowCamera::swing(float seconds) {
         std::abs(swing_pitch_.value - to_pitch_) < kSwingDone) {
         swinging_ = false;
     }
+}
+
+void FollowCamera::tilt(const Subject& subject, float seconds) {
+    float goal = tilt_goal_;
+    if (subject.ground_up && subject.ground_up->y > 1.0e-3F) {
+        const world::Vec3 up = *subject.ground_up;
+        // How far the ground rises for each metre ahead.
+        const float rise = ((up.x * std::sin(yaw_)) + (up.z * std::cos(yaw_))) / up.y;
+        const float most = kSlopeMost.get() * kDegree;
+        goal = std::clamp(-kSlope.get() * std::atan(rise), -most, most);
+    }
+    tilt_.step(tilt_goal_, goal, kSlopeEase.get(), seconds);
+    tilt_goal_ = goal;
 }
 
 void FollowCamera::settle(const Subject& subject, float seconds) {

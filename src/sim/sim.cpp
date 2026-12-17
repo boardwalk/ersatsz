@@ -159,11 +159,13 @@ public:
     }
 
     [[nodiscard]] CharacterView character() const {
+        const bool standing = on_ground();
         return {
             .feet = world::moved(origin_, from_jolt(character_->GetPosition())),
             .velocity = from_jolt(character_->GetLinearVelocity()),
             .facing = controller_.facing,
-            .on_ground = on_ground(),
+            .on_ground = standing,
+            .ground_up = standing ? from_jolt(ground_normal()) : world::Vec3(0.0F, 1.0F, 0.0F),
         };
     }
 
