@@ -3,6 +3,7 @@
 #include "render/shapes.h"
 #include "render/vk.h"
 #include "shaders/mesh.h"
+#include "shaders/overlay.h"
 
 #include <VkBootstrap.h>
 
@@ -53,6 +54,10 @@ constexpr std::size_t kScreen = 0;
 constexpr std::size_t kThrough = 1;
 
 constexpr std::uint32_t kMaxInstances = 65536;
+// The most quads drawn over a frame; any more are left out.
+constexpr std::uint32_t kMaxQuads = 65536;
+// The pages of fields glyphs are drawn from: one byte a texel.
+constexpr VkFormat kFieldFormat = VK_FORMAT_R8_UNORM;
 
 // The parts of the shader that read what holds for a whole draw.
 constexpr VkShaderStageFlags kDrawStages =
@@ -86,6 +91,23 @@ struct DrawData {
     float flat = 0.0F;
 };
 
+// What overlay.slang's Quad looks like in memory.
+struct QuadData {
+    std::array<float, 4> box{};
+    std::array<float, 4> field{};
+    std::array<float, 4> color{};
+    std::uint32_t kind = 0;
+    std::uint32_t page = 0;
+    float weight = 0.0F;
+    float unused = 0.0F;
+};
+
+// What overlay.slang's Picture looks like in memory.
+struct PictureData {
+    std::array<float, 2> size{};
+    std::array<float, 2> unused{};
+};
+
 struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VmaAllocation allocation = nullptr;
@@ -117,6 +139,13 @@ struct Frame {
     std::array<Buffer, kViews> globals;
     Buffer instances;
     std::array<VkDescriptorSet, kViews> sets{};
+    // What is drawn over the picture, and the set that binds it with the
+    // pages of fields; and the texels on their way to those pages, with how
+    // many bytes there is room for.
+    Buffer quads;
+    VkDescriptorSet overlay_set = VK_NULL_HANDLE;
+    Buffer staging;
+    VkDeviceSize staging_room = 0;
 };
 
 // A corner of a mesh as the graphics card holds it: the same as a Vertex,
@@ -314,6 +343,8 @@ public:
                     destroy_buffer(globals);
                 }
                 destroy_buffer(frame.instances);
+                destroy_buffer(frame.quads);
+                destroy_buffer(frame.staging);
                 vkDestroySemaphore(device_.device, frame.acquired, nullptr);
                 vkDestroyFence(device_.device, frame.drawn, nullptr);
                 vkDestroyCommandPool(device_.device, frame.pool, nullptr);
@@ -328,6 +359,13 @@ public:
             vkDestroyPipeline(device_.device, window_pipeline_, nullptr);
             vkDestroyPipelineLayout(device_.device, pipeline_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_.device, set_layout_, nullptr);
+            vkDestroyPipeline(device_.device, overlay_pipeline_, nullptr);
+            vkDestroyPipelineLayout(device_.device, overlay_layout_, nullptr);
+            vkDestroyDescriptorSetLayout(device_.device, overlay_set_layout_, nullptr);
+            vkDestroySampler(device_.device, between_texels_, nullptr);
+            for (Target& page : pages_) {
+                destroy_target(page);
+            }
             if (allocator_ != nullptr) {
                 vmaDestroyAllocator(allocator_);
             }
@@ -345,7 +383,8 @@ public:
     Vulkan& operator=(const Vulkan&) = delete;
 
     bool start() {
-        if (!create_instance() || !create_device() || !create_pipeline() || !create_frames() ||
+        if (!create_instance() || !create_device() || !create_pipeline() ||
+            !create_overlay_pipeline() || !create_frames() ||
             !resize(options_.window ? options_.window->size_in_pixels() : options_.size)) {
             return false;
         }
@@ -387,6 +426,26 @@ public:
             waiting.vertices.push_back(packed(vertex));
         }
         meshes_waiting_.push_back(std::move(waiting));
+    }
+
+    void put_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y, std::uint32_t width,
+                          std::uint32_t height, std::span<const std::uint8_t> texels) {
+        if (page >= kFieldPages || x + width > kFieldPageTexels || y + height > kFieldPageTexels ||
+            texels.size() < static_cast<std::size_t>(width) * height || width == 0 || height == 0) {
+            return;
+        }
+        if (pages_.at(page).image == VK_NULL_HANDLE && !make_page(page)) {
+            return;
+        }
+        texels_waiting_.push_back({
+            .page = page,
+            .x = x,
+            .y = y,
+            .width = width,
+            .height = height,
+            .texels = std::vector<std::uint8_t>(
+                texels.begin(), texels.begin() + (static_cast<std::ptrdiff_t>(width) * height)),
+        });
     }
 
     bool draw(const Scene& scene) {
@@ -433,6 +492,9 @@ public:
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(frame.commands, &begin);
+        if (!put_waiting_texels(frame)) {
+            return false;
+        }
 
         // What is seen through doorways first, since the screen's view reads
         // its picture. The views share the instance buffer, one after the
@@ -449,6 +511,10 @@ public:
             write_frame_data(frame, scene, scene.camera, scene.view, kScreen, slot);
         vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
         record_scene(frame, scene, scene.view, calls, kScreen, seen);
+        record_overlay(frame, scene.overlay);
+        // Ready to be copied from, to the screen or by read_pixels.
+        change_layout(frame.commands, screen_.color.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         if (options_.window) {
             record_copy_to_screen(frame.commands, images_.at(screen_image));
         }
@@ -514,6 +580,10 @@ public:
         }
         destroy_buffer(pixels);
         return image;
+    }
+
+    [[nodiscard]] Extent picture_size() const {
+        return extent_;
     }
 
     [[nodiscard]] const std::string& error() const {
@@ -981,6 +1051,187 @@ private:
         return true;
     }
 
+    // The pipeline that draws over the picture: see overlay.slang.
+    bool create_overlay_pipeline() {
+        VkSamplerCreateInfo sampler_info{};
+        sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        sampler_info.magFilter = VK_FILTER_LINEAR;
+        sampler_info.minFilter = VK_FILTER_LINEAR;
+        sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        sampler_info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        if (const VkResult result =
+                vkCreateSampler(device_.device, &sampler_info, nullptr, &between_texels_);
+            result != VK_SUCCESS) {
+            return fail("vkCreateSampler", result);
+        }
+        const std::array bindings = {
+            VkDescriptorSetLayoutBinding{
+                .binding = 0,
+                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                .descriptorCount = 1,
+                .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                .pImmutableSamplers = nullptr,
+            },
+            VkDescriptorSetLayoutBinding{
+                .binding = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER,
+                .descriptorCount = 1,
+                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+                .pImmutableSamplers = &between_texels_,
+            },
+            VkDescriptorSetLayoutBinding{
+                .binding = 2,
+                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                .descriptorCount = kFieldPages,
+                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+                .pImmutableSamplers = nullptr,
+            },
+        };
+        // A page that has not been made yet is never read, and is not bound.
+        const std::array<VkDescriptorBindingFlags, 3> binding_flags = {
+            0,
+            0,
+            VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT,
+        };
+        VkDescriptorSetLayoutBindingFlagsCreateInfo flags_info{};
+        flags_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+        flags_info.bindingCount = static_cast<std::uint32_t>(binding_flags.size());
+        flags_info.pBindingFlags = binding_flags.data();
+        VkDescriptorSetLayoutCreateInfo set_info{};
+        set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        set_info.pNext = &flags_info;
+        set_info.bindingCount = static_cast<std::uint32_t>(bindings.size());
+        set_info.pBindings = bindings.data();
+        if (const VkResult result = vkCreateDescriptorSetLayout(device_.device, &set_info, nullptr,
+                                                                &overlay_set_layout_);
+            result != VK_SUCCESS) {
+            return fail("vkCreateDescriptorSetLayout", result);
+        }
+        const VkPushConstantRange push{
+            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+            .offset = 0,
+            .size = sizeof(PictureData),
+        };
+        VkPipelineLayoutCreateInfo layout_info{};
+        layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        layout_info.setLayoutCount = 1;
+        layout_info.pSetLayouts = &overlay_set_layout_;
+        layout_info.pushConstantRangeCount = 1;
+        layout_info.pPushConstantRanges = &push;
+        if (const VkResult result =
+                vkCreatePipelineLayout(device_.device, &layout_info, nullptr, &overlay_layout_);
+            result != VK_SUCCESS) {
+            return fail("vkCreatePipelineLayout", result);
+        }
+
+        VkShaderModuleCreateInfo module_info{};
+        module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        module_info.codeSize = shaders::kOverlay.size() * sizeof(std::uint32_t);
+        module_info.pCode = shaders::kOverlay.data();
+        VkShaderModule shader = VK_NULL_HANDLE;
+        if (const VkResult result =
+                vkCreateShaderModule(device_.device, &module_info, nullptr, &shader);
+            result != VK_SUCCESS) {
+            return fail("vkCreateShaderModule", result);
+        }
+        const std::array stages = {
+            VkPipelineShaderStageCreateInfo{
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .stage = VK_SHADER_STAGE_VERTEX_BIT,
+                .module = shader,
+                .pName = "vertex_overlay",
+                .pSpecializationInfo = nullptr,
+            },
+            VkPipelineShaderStageCreateInfo{
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+                .module = shader,
+                .pName = "fragment_overlay",
+                .pSpecializationInfo = nullptr,
+            },
+        };
+        // The corners come from the quads, not from vertex buffers.
+        VkPipelineVertexInputStateCreateInfo vertex_input{};
+        vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+        VkPipelineInputAssemblyStateCreateInfo assembly{};
+        assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+        assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportStateCreateInfo viewport{};
+        viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+        viewport.viewportCount = 1;
+        viewport.scissorCount = 1;
+        const std::array dynamic = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dynamic_state{};
+        dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+        dynamic_state.dynamicStateCount = static_cast<std::uint32_t>(dynamic.size());
+        dynamic_state.pDynamicStates = dynamic.data();
+        VkPipelineRasterizationStateCreateInfo raster{};
+        raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+        raster.polygonMode = VK_POLYGON_MODE_FILL;
+        raster.cullMode = VK_CULL_MODE_NONE;
+        raster.lineWidth = 1.0F;
+        const VkPipelineMultisampleStateCreateInfo multisample{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+            .sampleShadingEnable = VK_FALSE,
+            .minSampleShading = 0.0F,
+            .pSampleMask = nullptr,
+            .alphaToCoverageEnable = VK_FALSE,
+            .alphaToOneEnable = VK_FALSE,
+        };
+        VkPipelineDepthStencilStateCreateInfo depth{};
+        depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        // Each quad over what is under it, by how much it covers; in linear
+        // light, since the picture keeps its colours gamma-encoded.
+        VkPipelineColorBlendAttachmentState blend_attachment{};
+        blend_attachment.blendEnable = VK_TRUE;
+        blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blend_attachment.colorBlendOp = VK_BLEND_OP_ADD;
+        blend_attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blend_attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+        blend_attachment.colorWriteMask = 0xFU;
+        VkPipelineColorBlendStateCreateInfo blend{};
+        blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        blend.attachmentCount = 1;
+        blend.pAttachments = &blend_attachment;
+        VkPipelineRenderingCreateInfo rendering{};
+        rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachmentFormats = &kColorFormat;
+
+        VkGraphicsPipelineCreateInfo pipeline_info{};
+        pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        pipeline_info.pNext = &rendering;
+        pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
+        pipeline_info.pStages = stages.data();
+        pipeline_info.pVertexInputState = &vertex_input;
+        pipeline_info.pInputAssemblyState = &assembly;
+        pipeline_info.pViewportState = &viewport;
+        pipeline_info.pRasterizationState = &raster;
+        pipeline_info.pMultisampleState = &multisample;
+        pipeline_info.pDepthStencilState = &depth;
+        pipeline_info.pColorBlendState = &blend;
+        pipeline_info.pDynamicState = &dynamic_state;
+        pipeline_info.layout = overlay_layout_;
+        const VkResult result = vkCreateGraphicsPipelines(
+            device_.device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &overlay_pipeline_);
+        vkDestroyShaderModule(device_.device, shader, nullptr);
+        if (result != VK_SUCCESS) {
+            return fail("vkCreateGraphicsPipelines", result);
+        }
+        return true;
+    }
+
     bool create_frames() {
         VkCommandPoolCreateInfo pool_info{};
         pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -991,7 +1242,9 @@ private:
             return fail("vkCreateCommandPool", result);
         }
 
+        // Each frame has a set for each view, and one for the overlay.
         constexpr auto kSets = static_cast<std::uint32_t>(kFramesInFlight * kViews);
+        constexpr auto kOverlaySets = static_cast<std::uint32_t>(kFramesInFlight);
         const std::array pool_sizes = {
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
@@ -999,16 +1252,20 @@ private:
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = kSets,
+                .descriptorCount = kSets + kOverlaySets,
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                .descriptorCount = kSets,
+                .descriptorCount = kSets + (kOverlaySets * kFieldPages),
+            },
+            VkDescriptorPoolSize{
+                .type = VK_DESCRIPTOR_TYPE_SAMPLER,
+                .descriptorCount = kOverlaySets,
             },
         };
         VkDescriptorPoolCreateInfo descriptor_pool_info{};
         descriptor_pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        descriptor_pool_info.maxSets = kSets;
+        descriptor_pool_info.maxSets = kSets + kOverlaySets;
         descriptor_pool_info.poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size());
         descriptor_pool_info.pPoolSizes = pool_sizes.data();
         if (const VkResult result = vkCreateDescriptorPool(device_.device, &descriptor_pool_info,
@@ -1092,7 +1349,217 @@ private:
             vkUpdateDescriptorSets(device_.device, static_cast<std::uint32_t>(writes.size()),
                                    writes.data(), 0, nullptr);
         }
+
+        frame.quads =
+            create_buffer(sizeof(QuadData) * kMaxQuads, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                          VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+        if (frame.quads.buffer == VK_NULL_HANDLE) {
+            return false;
+        }
+        VkDescriptorSetAllocateInfo overlay_info{};
+        overlay_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        overlay_info.descriptorPool = descriptor_pool_;
+        overlay_info.descriptorSetCount = 1;
+        overlay_info.pSetLayouts = &overlay_set_layout_;
+        if (const VkResult result =
+                vkAllocateDescriptorSets(device_.device, &overlay_info, &frame.overlay_set);
+            result != VK_SUCCESS) {
+            return fail("vkAllocateDescriptorSets", result);
+        }
+        const VkDescriptorBufferInfo quads_info{
+            .buffer = frame.quads.buffer,
+            .offset = 0,
+            .range = VK_WHOLE_SIZE,
+        };
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = frame.overlay_set;
+        write.dstBinding = 0;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.pBufferInfo = &quads_info;
+        vkUpdateDescriptorSets(device_.device, 1, &write, 0, nullptr);
         return true;
+    }
+
+    // Makes a page of fields, and has every frame's overlay set read it. No
+    // frame may be drawing while the sets change.
+    bool make_page(std::uint32_t page) {
+        vkDeviceWaitIdle(device_.device);
+        Target& made = pages_.at(page);
+        if (!create_image(made, kFieldFormat,
+                          {.width = kFieldPageTexels, .height = kFieldPageTexels},
+                          VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                          VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
+            destroy_target(made);
+            return false;
+        }
+        page_ready_.at(page) = false;
+        const VkDescriptorImageInfo image_info{
+            .sampler = VK_NULL_HANDLE,
+            .imageView = made.view,
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+        for (const Frame& frame : frames_) {
+            VkWriteDescriptorSet write{};
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = frame.overlay_set;
+            write.dstBinding = 2;
+            write.dstArrayElement = page;
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            write.pImageInfo = &image_info;
+            vkUpdateDescriptorSets(device_.device, 1, &write, 0, nullptr);
+        }
+        return true;
+    }
+
+    // Records the putting of the texels that are waiting into their pages,
+    // through the frame's staging buffer, made bigger first if it has to be:
+    // the frame has finished with it by now. A page put into for the first
+    // time is cleared to nothing first.
+    bool put_waiting_texels(Frame& frame) {
+        if (texels_waiting_.empty()) {
+            return true;
+        }
+        VkDeviceSize needed = 0;
+        for (const Texels& waiting : texels_waiting_) {
+            needed += waiting.texels.size();
+        }
+        if (needed > frame.staging_room) {
+            destroy_buffer(frame.staging);
+            frame.staging = create_buffer(needed, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                          VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+            if (frame.staging.buffer == VK_NULL_HANDLE || frame.staging.mapped == nullptr) {
+                frame.staging_room = 0;
+                return fail("the buffer for glyphs' fields could not be made");
+            }
+            frame.staging_room = needed;
+        }
+        VkCommandBuffer commands = frame.commands;
+        std::array<bool, kFieldPages> touched{};
+        for (const Texels& waiting : texels_waiting_) {
+            touched.at(waiting.page) = true;
+        }
+        for (std::uint32_t page = 0; page < kFieldPages; ++page) {
+            if (!touched.at(page)) {
+                continue;
+            }
+            VkImage image = pages_.at(page).image;
+            if (page_ready_.at(page)) {
+                change_layout(commands, image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            } else {
+                change_layout(commands, image, VK_IMAGE_LAYOUT_UNDEFINED,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                const VkClearColorValue nothing{};
+                const VkImageSubresourceRange all = whole(VK_IMAGE_ASPECT_COLOR_BIT);
+                vkCmdClearColorImage(commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                     &nothing, 1, &all);
+                change_layout(commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            }
+        }
+        VkDeviceSize offset = 0;
+        for (const Texels& waiting : texels_waiting_) {
+            std::memcpy(static_cast<std::byte*>(frame.staging.mapped) + offset,
+                        waiting.texels.data(), waiting.texels.size());
+            VkBufferImageCopy region{};
+            region.bufferOffset = offset;
+            region.imageSubresource = kWholeColor;
+            region.imageOffset = {
+                .x = static_cast<std::int32_t>(waiting.x),
+                .y = static_cast<std::int32_t>(waiting.y),
+                .z = 0,
+            };
+            region.imageExtent = {.width = waiting.width, .height = waiting.height, .depth = 1};
+            vkCmdCopyBufferToImage(commands, frame.staging.buffer, pages_.at(waiting.page).image,
+                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            offset += waiting.texels.size();
+        }
+        vmaFlushAllocation(allocator_, frame.staging.allocation, 0, VK_WHOLE_SIZE);
+        for (std::uint32_t page = 0; page < kFieldPages; ++page) {
+            if (touched.at(page)) {
+                change_layout(commands, pages_.at(page).image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                page_ready_.at(page) = true;
+            }
+        }
+        texels_waiting_.clear();
+        return true;
+    }
+
+    // Records the drawing of the quads over the screen's picture, which is
+    // left as it was drawn into.
+    void record_overlay(const Frame& frame, const std::vector<Quad>& overlay) {
+        if (overlay.empty()) {
+            return;
+        }
+        std::size_t count = overlay.size();
+        if (count > kMaxQuads) {
+            if (!said_too_many_quads_) {
+                std::fprintf(stderr, "render: %zu quads over the picture; only %u are drawn\n",
+                             count, kMaxQuads);
+                said_too_many_quads_ = true;
+            }
+            count = kMaxQuads;
+        }
+        auto* quads = static_cast<QuadData*>(frame.quads.mapped);
+        for (std::size_t i = 0; i < count; ++i) {
+            const Quad& quad = overlay[i];
+            quads[i] = {
+                .box = {quad.left, quad.top, quad.right, quad.bottom},
+                .field = {quad.u0, quad.v0, quad.u1, quad.v1},
+                .color = {quad.color.r, quad.color.g, quad.color.b, quad.color.a},
+                .kind = static_cast<std::uint32_t>(quad.kind),
+                .page = quad.page,
+                .weight = quad.weight,
+                .unused = 0.0F,
+            };
+        }
+        vmaFlushAllocation(allocator_, frame.quads.allocation, 0, VK_WHOLE_SIZE);
+
+        VkCommandBuffer commands = frame.commands;
+        VkRenderingAttachmentInfo color{};
+        color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        color.imageView = screen_.color.view;
+        color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo rendering{};
+        rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        rendering.renderArea = {
+            .offset = {.x = 0, .y = 0},
+            .extent = {.width = extent_.width, .height = extent_.height},
+        };
+        rendering.layerCount = 1;
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachments = &color;
+        // The resolve of the world's samples has to be in the picture first.
+        change_layout(commands, screen_.color.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        vkCmdBeginRendering(commands, &rendering);
+        const VkViewport viewport{
+            .x = 0.0F,
+            .y = 0.0F,
+            .width = static_cast<float>(extent_.width),
+            .height = static_cast<float>(extent_.height),
+            .minDepth = 0.0F,
+            .maxDepth = 1.0F,
+        };
+        vkCmdSetViewport(commands, 0, 1, &viewport);
+        vkCmdSetScissor(commands, 0, 1, &rendering.renderArea);
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, overlay_pipeline_);
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, overlay_layout_, 0, 1,
+                                &frame.overlay_set, 0, nullptr);
+        const PictureData picture{
+            .size = {static_cast<float>(extent_.width), static_cast<float>(extent_.height)},
+            .unused = {},
+        };
+        vkCmdPushConstants(commands, overlay_layout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
+                           sizeof(picture), &picture);
+        vkCmdDraw(commands, 6, static_cast<std::uint32_t>(count), 0, 0);
+        vkCmdEndRendering(commands);
     }
 
     // A buffer the CPU can reach through `mapped`.
@@ -1126,13 +1593,18 @@ private:
 
     bool create_target(Target& target, VkFormat format, VkImageUsageFlags usage,
                        VkSampleCountFlagBits samples, VkImageAspectFlags aspect) {
+        return create_image(target, format, extent_, usage, samples, aspect);
+    }
+
+    bool create_image(Target& target, VkFormat format, Extent size, VkImageUsageFlags usage,
+                      VkSampleCountFlagBits samples, VkImageAspectFlags aspect) {
         const VkImageCreateInfo image_info{
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
             .imageType = VK_IMAGE_TYPE_2D,
             .format = format,
-            .extent = {.width = extent_.width, .height = extent_.height, .depth = 1},
+            .extent = {.width = size.width, .height = size.height, .depth = 1},
             .mipLevels = 1,
             .arrayLayers = 1,
             .samples = samples,
@@ -1237,8 +1709,18 @@ private:
         drawn_ = false;
 
         if (options_.window) {
+            // The frame is copied to the screen as it is: the screen has to
+            // take gamma-encoded colours, as the frame holds them.
             auto swapchain = vkb::SwapchainBuilder(device_)
                                  .set_old_swapchain(swapchain_)
+                                 .set_desired_format({
+                                     .format = VK_FORMAT_B8G8R8A8_SRGB,
+                                     .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+                                 })
+                                 .add_fallback_format({
+                                     .format = VK_FORMAT_R8G8B8A8_SRGB,
+                                     .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+                                 })
                                  .set_desired_extent(size.width, size.height)
                                  .set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR)
                                  .add_image_usage_flags(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
@@ -1248,6 +1730,11 @@ private:
             }
             vkb::destroy_swapchain(swapchain_);
             swapchain_ = swapchain.value();
+            if (swapchain_.image_format != VK_FORMAT_B8G8R8A8_SRGB &&
+                swapchain_.image_format != VK_FORMAT_R8G8B8A8_SRGB) {
+                return fail("the screen takes no gamma-encoded colours (" +
+                            std::to_string(swapchain_.image_format) + ")");
+            }
             swapchain_stale_ = false;
             images_ = swapchain_.get_images().value();
             // The screen decides its own size; it can differ from what was asked.
@@ -1609,11 +2096,12 @@ private:
         draw_calls(commands, view.doorways, doorways);
         vkCmdEndRendering(commands);
 
-        // Ready to be copied from, to the screen or by read_pixels; or to be
-        // read where it is seen through doorways.
-        change_layout(commands, targets.color.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                      which == kScreen ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
-                                       : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        // The picture seen through doorways is ready to be read there; the
+        // screen's has what goes over it still to come.
+        if (which != kScreen) {
+            change_layout(commands, targets.color.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
     }
 
     // How a draw is coloured, numbered as mesh.slang's Draw has it: lit, or
@@ -1859,6 +2347,27 @@ private:
     VkPipeline wire_pipeline_ = VK_NULL_HANDLE;
     // For doorways, which show what is seen through them.
     VkPipeline window_pipeline_ = VK_NULL_HANDLE;
+    // For what is drawn over the picture: see overlay.slang.
+    VkDescriptorSetLayout overlay_set_layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout overlay_layout_ = VK_NULL_HANDLE;
+    VkPipeline overlay_pipeline_ = VK_NULL_HANDLE;
+    VkSampler between_texels_ = VK_NULL_HANDLE;
+    // The pages of fields glyphs are drawn from, each made when it is first
+    // put into; whether each has been put into since it was made, which
+    // leaves it ready to be read; and texels waiting to be put in them.
+    std::array<Target, kFieldPages> pages_{};
+    std::array<bool, kFieldPages> page_ready_{};
+    struct Texels {
+        std::uint32_t page = 0;
+        std::uint32_t x = 0;
+        std::uint32_t y = 0;
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        std::vector<std::uint8_t> texels;
+    };
+    std::vector<Texels> texels_waiting_;
+    // Whether it has been said that there were more quads than room for.
+    bool said_too_many_quads_ = false;
     // A cube from -1 to 1 on every axis, for the boxes of a cut.
     MeshId cube_;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
@@ -1933,8 +2442,18 @@ void Renderer::replace_mesh(MeshId id, const MeshData& mesh) {
     vulkan_->replace_mesh(id, mesh);
 }
 
+void Renderer::put_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y,
+                                std::uint32_t width, std::uint32_t height,
+                                std::span<const std::uint8_t> texels) {
+    vulkan_->put_field_texels(page, x, y, width, height, texels);
+}
+
 bool Renderer::draw(const Scene& scene) {
     return vulkan_->draw(scene);
+}
+
+Extent Renderer::picture_size() const {
+    return vulkan_->picture_size();
 }
 
 Image Renderer::read_pixels() {

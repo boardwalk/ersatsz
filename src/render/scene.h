@@ -177,6 +177,43 @@ struct Through {
     View view;
 };
 
+// A colour in linear light, and how much it covers, from 0 to 1, by which it
+// is not multiplied.
+struct Rgba {
+    float r = 1.0F;
+    float g = 1.0F;
+    float b = 1.0F;
+    float a = 1.0F;
+};
+
+// A page of the distance fields that glyphs are drawn from is this many
+// texels square, and there are at most this many: see
+// Renderer::put_field_texels. The same as text/fonts.h has them.
+constexpr std::uint32_t kFieldPageTexels = 2048;
+constexpr std::uint32_t kFieldPages = 8;
+
+// Something drawn flat over the finished picture of the world: a rectangle
+// in one colour, or a glyph of text drawn from its distance field. Measured
+// in the picture's pixels from its top left.
+struct Quad {
+    enum class Kind : std::uint8_t { Fill = 0, Glyph = 1 };
+    Kind kind = Kind::Fill;
+    float left = 0.0F;
+    float top = 0.0F;
+    float right = 0.0F;
+    float bottom = 0.0F;
+    Rgba color;
+    // A glyph's field: which page it is on, and its corners there, in texels.
+    std::uint32_t page = 0;
+    float u0 = 0.0F;
+    float v0 = 0.0F;
+    float u1 = 0.0F;
+    float v1 = 0.0F;
+    // A glyph drawn heavier than its outline: its edge moved out this many
+    // pixels.
+    float weight = 0.0F;
+};
+
 struct Scene {
     Camera camera;
     // What is seen through the view's doorways, if anything.
@@ -203,6 +240,8 @@ struct Scene {
     // nothing else. Each of red, green and blue goes from 0 to 1 and back
     // along one axis of the scene, every `kPositionWave` units.
     bool positions = false;
+    // What is drawn flat over the picture, in order, each over those before.
+    std::vector<Quad> overlay;
 };
 
 } // namespace render

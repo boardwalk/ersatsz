@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -76,9 +77,20 @@ public:
     // Makes a mesh that was added be this one from now on.
     void replace_mesh(MeshId id, const MeshData& mesh);
 
+    // Puts texels into a page of the distance fields that glyphs are drawn
+    // from: `width` by `height` of them, a byte each, a row at a time, at `x`
+    // and `y` on the page. A page is all nothing until it is put into, and
+    // what is put into it is there from the next frame drawn.
+    void put_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y, std::uint32_t width,
+                          std::uint32_t height, std::span<const std::uint8_t> texels);
+
     // Draws the scene and, with a window, shows it. False if drawing failed;
     // error() then says why.
     bool draw(const Scene& scene);
+
+    // The size of the picture drawn, in pixels: the window's, or with no
+    // window, the size asked for.
+    [[nodiscard]] Extent picture_size() const;
 
     // The frame most recently drawn.
     [[nodiscard]] Image read_pixels();

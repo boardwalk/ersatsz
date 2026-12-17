@@ -55,6 +55,8 @@
 //                   as they can. With no one at the keyboard, the bot plays.
 //   --size WxH      the size of the picture when there is no window
 //   --wires         draw the edges of every triangle over the picture
+//   --text-sample   draw a sheet of text over the picture, to see and check
+//                   how text is drawn
 //   --validate      have Vulkan's validation layers check every call, and
 //                   fail if they report anything
 //   --gpu NAME      use the graphics device whose name contains NAME
@@ -109,6 +111,7 @@
 #include "client/png.h"
 #include "client/recording.h"
 #include "client/stage.h"
+#include "client/text_sample.h"
 #include "client/view_check.h"
 #include "render/renderer.h"
 #include "settings/settings.h"
@@ -166,6 +169,8 @@ struct Options {
     bool land_check = false;
     bool headless = false;
     bool validate = false;
+    // Whether a sheet of text is drawn over the picture: see add_text_sample.
+    bool text_sample = false;
     // Whether the edges of the world's triangles are drawn over it.
     bool wires = false;
     bool bot = false;
@@ -290,6 +295,8 @@ Options parse_options(int argc, char** argv) {
             options.land_check = true;
         } else if (name == "--wires") {
             options.wires = true;
+        } else if (name == "--text-sample") {
+            options.text_sample = true;
         } else if (name == "--headless") {
             options.headless = true;
         } else if (name == "--validate") {
@@ -711,9 +718,21 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
     return true;
 }
 
-// Draws what the stage shows now. False, having said why, if it could not.
-bool draw(render::Renderer& renderer, const client::Stage& stage) {
-    if (!renderer.draw(stage.scene())) {
+// What is drawn over the stage's picture, and in what.
+struct Interface {
+    client::Type type;
+    bool text_sample = false;
+};
+
+// Draws what the stage shows now, and what goes over it. False, having said
+// why, if it could not.
+bool draw(render::Renderer& renderer, const client::Stage& stage, Interface& interface) {
+    render::Scene scene = stage.scene();
+    if (interface.text_sample) {
+        client::add_text_sample(interface.type, renderer.picture_size(), scene.overlay);
+    }
+    client::put_fields(renderer, interface.type.fonts);
+    if (!renderer.draw(scene)) {
         std::fprintf(stderr, "ersatsz: %s\n", renderer.error().c_str());
         return false;
     }
@@ -738,9 +757,10 @@ void hold_to_rate(Uint64& began) {
 
 // Draws what the stage shows now, timing it. False, having said why, if it
 // could not.
-bool timed_draw(render::Renderer& renderer, const client::Stage& stage, FrameTimer& frames) {
+bool timed_draw(render::Renderer& renderer, const client::Stage& stage, Interface& interface,
+                FrameTimer& frames) {
     const Uint64 before = SDL_GetTicksNS();
-    const bool drew = draw(renderer, stage);
+    const bool drew = draw(renderer, stage, interface);
     frames.drawing += SDL_GetTicksNS() - before;
     const render::Waited waited = renderer.waited();
     frames.waited.gpu += waited.gpu;
@@ -807,6 +827,11 @@ void record(const Session& session, const Asked& asked, client::RecordedFrame no
 // a frame could not be drawn.
 bool play(const Options& options, render::Renderer& renderer, client::Stage& stage,
           SDL_Window* window, TickTimer& timer, Uint64& frame, const Session& session) {
+    Interface interface{.type = {}, .text_sample = options.text_sample};
+    if (!client::start_type(interface.type)) {
+        std::fprintf(stderr, "ersatsz: the interface's font could not be read\n");
+        return false;
+    }
     bool wires = options.wires;
     Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
     FrameTimer frames{.since = SDL_GetTicksNS(), .frames = 0, .drawing = 0, .waited = {}};
@@ -824,7 +849,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         const std::optional<client::RecordedFrame> now =
             advance(options, session, stage, timer, clock, frame, over, std::move(events));
         if (over && options.headless) {
-            return draw(renderer, stage);
+            return draw(renderer, stage, interface);
         }
         if (!options.headless) {
             show_status(window, stage, timer, frames, frame);
@@ -832,7 +857,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
 
         // With no window, only the last frame is wanted.
         const bool last = options.frame_limit != 0 && frame == options.frame_limit;
-        if ((!options.headless || last) && !timed_draw(renderer, stage, frames)) {
+        if ((!options.headless || last) && !timed_draw(renderer, stage, interface, frames)) {
             return false;
         }
         if (asked.screenshot) {

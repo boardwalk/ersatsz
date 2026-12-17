@@ -101,6 +101,29 @@ commit.
 - **`CHECK_CHECKSUM` (`ed311261c726b2e0`) has only been checked on x86-64
   Linux.**
 
+- **`build.py check` now runs its programs all at once** (debug 3.0 s,
+  release 2.5 s, against 9.9 s and 9.1 s one at a time). Not yet tried on
+  a machine with software Vulkan, where five clients drawing at once may
+  be slow.
+
+## Interface text
+
+- **How heavy text looks was judged by eye from one picture**, on one
+  screen: 0.1 px of added weight at 10 px to the em, none from 24 px, and
+  the coverage adjusted by the text's brightness (overlay.slang's
+  `as_usual`). To be looked at again with real interface text.
+- **A glyph not made ahead is made on the drawing thread** the first time
+  it is drawn, which costs a little time in that frame. Only printable
+  ASCII and Latin-1 are made ahead.
+- **The first glyph on each page of fields waits for the graphics card to
+  go idle,** so that every frame's binding of the pages can change. Once a
+  page, at most 8 times a session.
+- **Glyphs past 8 pages are not drawn,** with one message. Unlikely with
+  one face and Latin text.
+- **Large text is drawn from fields made at 48 texels to the em,** so
+  sharp corners round off in headings. Display text at 96 is step 5 of the
+  plan.
+
 ## Not checked since the land was made level
 
 - The buried part of a placed piece showing from under the ground.

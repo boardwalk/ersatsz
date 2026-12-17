@@ -194,6 +194,20 @@ LIBRARIES = [
         std="c++20",
         uses=("Vulkan-Headers",),
     ),
+    # Reads TrueType fonts: the outlines text is drawn from, their advances
+    # and their kerning. One header; src/text compiles its implementation.
+    # stb publishes no releases, so this is a commit.
+    Library(
+        name="stb",
+        version="21866938dc8288aec83f31bb02e655a0d3847cd7",
+        sha256="53acae7521c3456309e5ca44a738819040e2c458b1a8e808d2950abbea5e146c",
+        url="https://github.com/nothings/stb/archive/{version}.tar.gz",
+        archive_dir="stb-{version}",
+        marker="stb_truetype.h",
+        sources=(),
+        include_dirs=(),
+        public_include_dirs=(".",),
+    ),
     # Vulkan Memory Allocator: one header. src/render compiles its implementation.
     Library(
         name="VulkanMemoryAllocator",
@@ -206,6 +220,50 @@ LIBRARIES = [
         include_dirs=(),
         public_include_dirs=("include",),
         uses=("Vulkan-Headers",),
+    ),
+]
+
+
+
+@dataclass(frozen=True)
+class Font:
+    """A typeface built into the client, fetched as one file into
+    vendor/fonts/ with its licence beside it. src/<module> includes it as the
+    header "fonts/<name>.h", which holds the file's bytes as fonts::k<Name>."""
+
+    name: str
+    file: str
+    url: str
+    sha256: str
+    licence_file: str
+    licence_url: str
+    licence_sha256: str
+
+    @property
+    def path(self) -> Path:
+        return FONTS_DIR / self.file
+
+    @property
+    def licence(self) -> Path:
+        return FONTS_DIR / self.licence_file
+
+
+FONTS_DIR = ROOT / "vendor" / "fonts"
+
+# Noto Sans 2.015, as the Noto project builds it, without hinting: the
+# interface's text. The project's own releases are archives of every weight
+# and width; its site keeps each font as one file, which is pinned here by
+# the commit that last changed it.
+NOTO = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/28b15b4b43b7bed62b5cf6e6b0b5ff5846270535/fonts"
+FONTS = [
+    Font(
+        name="noto_sans",
+        file="NotoSans-Regular.ttf",
+        url=f"{NOTO}/NotoSans/unhinted/ttf/NotoSans-Regular.ttf",
+        sha256="f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8",
+        licence_file="NotoSans-OFL.txt",
+        licence_url=f"{NOTO}/LICENSE",
+        licence_sha256="f2095b08bed08b23a6fe26112fcd679a2bee3f002eef077eb05d215ed1051bd8",
     ),
 ]
 
@@ -237,6 +295,9 @@ RENDER_CHECK_SIZE = "640x360"
 RENDER_CHECKS = {
     "dungeon": ["--scene", "dungeon", "--frames", "520"],
     "land": ["--scene", "land", "--frames", "30"],
+    # Text over the world, light on dark and dark on light, at the sizes
+    # the interface draws it.
+    "text": ["--scene", "land", "--frames", "30", "--text-sample"],
     "tumble": ["--scene", "tumble", "--frames", "240"],
     # The way out of a made dungeon, with what is seen through its doorway.
     "doorway": [
@@ -277,6 +338,7 @@ MODULES = [
     Module("headless", program="ersatsz-headless", uses=("world", "physics", "sim", "bot")),
     Module("game"),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
+    Module("text", libraries=("stb",)),
     Module("tumble", libraries=("Jolt",)),
     Module(
         "client",
@@ -292,6 +354,7 @@ MODULES = [
             "bot",
             "game",
             "tumble",
+            "text",
         ),
         sdl=True,
     ),
@@ -299,6 +362,13 @@ MODULES = [
     Module("mapgen", program="ersatsz-mapgen", uses=("world", "image"), shipped=False),
     Module("scriptcheck", program="ersatsz-scriptcheck", libraries=("Luau",), shipped=False),
     Module("settingscheck", program="ersatsz-settingscheck", uses=("settings",), shipped=False),
+    Module(
+        "textcheck",
+        program="ersatsz-textcheck",
+        uses=("text",),
+        libraries=("stb",),
+        shipped=False,
+    ),
     Module(
         "physicscheck",
         program="ersatsz-physicscheck",
@@ -473,6 +543,26 @@ def fetch(name: str, url: str, sha256: str, dest: Path, marker: str, bare: bool 
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(unpacked if bare else unpacked / name, dest)
     shutil.rmtree(unpacked, ignore_errors=True)
+
+
+def fetch_file(url: str, sha256: str, dest: Path) -> None:
+    """Download one file to dest, unless it is already there."""
+    if dest.exists():
+        return
+    print(f"Fetching {url}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    partial = dest.with_suffix(dest.suffix + ".part")
+    urllib.request.urlretrieve(url, partial)
+    digest = hashlib.sha256(partial.read_bytes()).hexdigest()
+    if digest != sha256:
+        partial.unlink()
+        fail(f"{dest.name} has SHA-256 {digest}, expected {sha256}")
+    partial.rename(dest)
+
+
+def fetch_font(font: Font) -> None:
+    fetch_file(font.url, font.sha256, font.path)
+    fetch_file(font.licence_url, font.licence_sha256, font.licence)
 
 
 def fetch_sdl() -> None:
@@ -676,7 +766,7 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         "  description = SLANG $in",
         "",
         "rule embed",
-        f"  command = {shell_join([sys.executable, 'tools/embed_spirv.py'])} $in $out",
+        f"  command = {shell_join([sys.executable, 'tools/embed.py'])} $space $in $out",
         "  description = EMBED $in",
         "",
     ]
@@ -731,21 +821,31 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         ]
 
     # Shaders: src/<module>/<name>.slang becomes the header "shaders/<name>.h",
-    # which holds the compiled SPIR-V as an array.
+    # which holds the compiled SPIR-V as an array; and each font becomes
+    # "fonts/<name>.h", holding its bytes.
     generated = out_dir / "gen"
-    shader_headers = []
+    generated_headers = []
     for source in sorted(SRC.rglob("*.slang")):
         spirv = (out_dir / "obj" / source.relative_to(SRC)).with_suffix(".spv")
         header = generated / "shaders" / (source.stem + ".h")
         lines += [
             f"build {ninja_path(spirv)}: slang {ninja_path(source)}",
-            f"build {ninja_path(header)}: embed {ninja_path(spirv)} | tools/embed_spirv.py",
+            f"build {ninja_path(header)}: embed {ninja_path(spirv)} | tools/embed.py",
+            "  space = shaders",
         ]
-        shader_headers.append(header)
-    after_shaders = ""
-    if shader_headers:
+        generated_headers.append(header)
+    for font in FONTS:
+        fetch_font(font)
+        header = generated / "fonts" / (font.name + ".h")
+        lines += [
+            f"build {ninja_path(header)}: embed {ninja_path(font.path)} | tools/embed.py",
+            "  space = fonts",
+        ]
+        generated_headers.append(header)
+    after_generated = ""
+    if generated_headers:
         compile_flags.append(f"-I{generated.relative_to(ROOT)}")
-        after_shaders = " || " + " ".join(map(ninja_path, shader_headers))
+        after_generated = " || " + " ".join(map(ninja_path, generated_headers))
 
     objects: dict[str, list[Path]] = {}
     for module in MODULES:
@@ -757,7 +857,7 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
             flags += ["-isystem", str(sdl.include_dir)]
         flags += use_flags(module.libraries)
         objects[module.name] = [
-            compile_line(source, SRC, flags, after_shaders) for source in sources
+            compile_line(source, SRC, flags, after_generated) for source in sources
         ]
     lines.append("")
 
@@ -819,55 +919,65 @@ def command_run(args: argparse.Namespace) -> None:
 
 def command_check(args: argparse.Namespace) -> None:
     plan = command_build(args)
-    # Programs that check themselves and only have to succeed.
-    for name in ("worldcheck", "settingscheck"):
-        result = subprocess.run([plan.programs[name]], capture_output=True, text=True)
-        print(result.stdout + result.stderr, end="")
+    # Every program the check runs is started at once, since none depends on
+    # another, and what each says is shown, and judged, in this order.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+
+        def start(command: list[str | Path], **options) -> concurrent.futures.Future:
+            return pool.submit(subprocess.run, command, capture_output=True, text=True, **options)
+
+        # Programs that check themselves and only have to succeed.
+        selves = {
+            name: start([plan.programs[name]])
+            for name in ("worldcheck", "settingscheck", "textcheck")
+        }
+        # The map generator checks the map it makes: a small one is enough here.
+        made = start(
+            [plan.programs["mapgen"], "--across", "128", "--steps", "40", "--pixels", "64",
+             "--out", str(plan.out_dir / "map")]
+        )  # fmt: skip
+        checks = [
+            ("simulation", "CHECK_CHECKSUM", CHECK_CHECKSUM, [plan.programs["headless"], str(CHECK_TICKS)]),
+            ("script", "SCRIPT_CHECKSUM", SCRIPT_CHECKSUM, [plan.programs["scriptcheck"]]),
+            ("physics", "PHYSICS_CHECKSUM", PHYSICS_CHECKSUM, [plan.programs["physicscheck"]]),
+        ]  # fmt: skip
+        sums = [start(command) for _, _, _, command in checks]
+        frames = start_rendering(plan, start)
+
+        for name, future in selves.items():
+            result = future.result()
+            print(result.stdout + result.stderr, end="")
+            if result.returncode != 0:
+                fail(f"{plan.programs[name].name} failed (exit code {result.returncode})")
+        result = made.result()
+        print("".join(result.stdout.splitlines(keepends=True)[-2:]) + result.stderr, end="")
         if result.returncode != 0:
-            fail(f"{plan.programs[name].name} failed (exit code {result.returncode})")
-    # The map generator checks the map it makes: a small one is enough here.
-    made = subprocess.run(
-        [plan.programs["mapgen"], "--across", "128", "--steps", "40", "--pixels", "64",
-         "--out", str(plan.out_dir / "map")],
-        capture_output=True, text=True,
-    )  # fmt: skip
-    print("".join(made.stdout.splitlines(keepends=True)[-2:]) + made.stderr, end="")
-    if made.returncode != 0:
-        fail(f"ersatsz-mapgen failed (exit code {made.returncode})")
-    checks = [
-        ("simulation", "CHECK_CHECKSUM", CHECK_CHECKSUM, [plan.programs["headless"], str(CHECK_TICKS)]),
-        ("script", "SCRIPT_CHECKSUM", SCRIPT_CHECKSUM, [plan.programs["scriptcheck"]]),
-        ("physics", "PHYSICS_CHECKSUM", PHYSICS_CHECKSUM, [plan.programs["physicscheck"]]),
-    ]  # fmt: skip
-    wrong = 0
-    for what, constant, expected, command in checks:
-        result = subprocess.run(command, capture_output=True, text=True)
-        print(result.stdout + result.stderr, end="")
-        match = re.search(r"checksum ([0-9a-f]{16})", result.stdout)
-        if result.returncode != 0 or match is None:
-            fail(f"{Path(command[0]).name} failed (exit code {result.returncode})")
-        if match.group(1) != expected:
-            wrong += 1
-            print(
-                f"build.py: the {what} checksum is {match.group(1)}, expected {expected}. This "
-                f"machine disagrees with the recorded value; see {constant} in build.py."
-            )
-    if wrong:
-        sys.exit(1)
-    print(f"checksums match ({args.config})")
-    check_rendering(plan, args.config)
+            fail(f"ersatsz-mapgen failed (exit code {result.returncode})")
+        wrong = 0
+        for (what, constant, expected, command), future in zip(checks, sums):
+            result = future.result()
+            print(result.stdout + result.stderr, end="")
+            match = re.search(r"checksum ([0-9a-f]{16})", result.stdout)
+            if result.returncode != 0 or match is None:
+                fail(f"{Path(command[0]).name} failed (exit code {result.returncode})")
+            if match.group(1) != expected:
+                wrong += 1
+                print(
+                    f"build.py: the {what} checksum is {match.group(1)}, expected {expected}. This "
+                    f"machine disagrees with the recorded value; see {constant} in build.py."
+                )
+        if wrong:
+            sys.exit(1)
+        print(f"checksums match ({args.config})")
+        check_rendering(frames, args.config)
 
 
-def check_rendering(plan: Plan, config: str) -> None:
-    """Draw a frame of each scene off screen and compare it with its reference
-    picture, with Vulkan's validation layers watching.
-
-    This needs a Vulkan 1.3 device, which may be a software one such as Mesa's
-    lavapipe, and the validation layers. A machine without them can set
-    ERSATSZ_SKIP_RENDER_CHECK to say so; the check never skips itself."""
+def start_rendering(plan: Plan, start) -> dict[str, tuple[Path, concurrent.futures.Future]] | None:
+    """Start drawing a frame of each scene off screen, with Vulkan's validation
+    layers watching: for each, where the frame goes and the run drawing it.
+    Nothing if rendering is not to be checked: see check_rendering."""
     if os.environ.get("ERSATSZ_SKIP_RENDER_CHECK"):
-        print("rendering not checked: ERSATSZ_SKIP_RENDER_CHECK is set")
-        return
+        return None
     # Graphics drivers and the Vulkan loader keep memory they allocate once
     # until the process ends, and unload themselves before the sanitizer looks,
     # so it reports leaks it cannot attribute. Leak checking is off for this
@@ -876,6 +986,7 @@ def check_rendering(plan: Plan, config: str) -> None:
     environment["ASAN_OPTIONS"] = ":".join(
         filter(None, [environment.get("ASAN_OPTIONS"), "detect_leaks=0"])
     )
+    frames = {}
     for name, arguments in RENDER_CHECKS.items():
         frame = plan.out_dir / f"render-check-{name}.png"
         frame.unlink(missing_ok=True)
@@ -883,7 +994,23 @@ def check_rendering(plan: Plan, config: str) -> None:
             plan.programs["client"], "--headless", "--validate", *arguments,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
         ]  # fmt: skip
-        result = subprocess.run(command, capture_output=True, text=True, env=environment)
+        frames[name] = (frame, start(command, env=environment))
+    return frames
+
+
+def check_rendering(
+    frames: dict[str, tuple[Path, concurrent.futures.Future]] | None, config: str
+) -> None:
+    """Compare the frames start_rendering drew with their reference pictures.
+
+    Drawing needs a Vulkan 1.3 device, which may be a software one such as
+    Mesa's lavapipe, and the validation layers. A machine without them can set
+    ERSATSZ_SKIP_RENDER_CHECK to say so; the check never skips itself."""
+    if frames is None:
+        print("rendering not checked: ERSATSZ_SKIP_RENDER_CHECK is set")
+        return
+    for name, (frame, future) in frames.items():
+        result = future.result()
         print(result.stdout + result.stderr, end="")
         if result.returncode != 0:
             fail(
@@ -907,6 +1034,10 @@ def command_package(args: argparse.Namespace) -> None:
             if module.program and module.shipped:
                 program = plan.programs[module.name]
                 tar.add(program, arcname=f"{name}/{program.name}")
+        # The client carries these fonts inside it, and their licences ask
+        # to travel with them.
+        for font in FONTS:
+            tar.add(font.licence, arcname=f"{name}/licences/{font.licence_file}")
     print(f"wrote {archive.relative_to(ROOT)}")
 
 
