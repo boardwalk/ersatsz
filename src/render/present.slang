@@ -1,5 +1,6 @@
 // Puts a frame together for the screen: the world's picture, in linear light
-// where 1 is white and more is brighter, brought to what the screen can show;
+// where 1 is white and more is brighter, stretched to the picture's size if
+// it was drawn smaller, and brought to what the screen can show;
 // then the interface over it, at white; then encoded as the screen takes it.
 //
 // The interface's picture holds its colours multiplied by how much it covers,
@@ -22,8 +23,11 @@ struct Output
     float unused;
 };
 
+// The world, drawn at the render scale of the picture's size; the
+// interface, drawn at the picture's.
 [[vk::binding(0, 0)]] Texture2D<float4> world;
 [[vk::binding(1, 0)]] Texture2D<float4> interface;
+[[vk::binding(2, 0)]] SamplerState between_texels;
 [[vk::push_constant]] ConstantBuffer<Output> output;
 
 // One triangle that covers the picture.
@@ -81,8 +85,14 @@ float3 hdr10(float3 light)
 float4 fragment_present(float4 position : SV_Position) : SV_Target
 {
     const int3 pixel = int3(int2(position.xy), 0);
-    const float3 light = world.Load(pixel).rgb;
     const float4 over = interface.Load(pixel);
+    // The world where this pixel's middle falls on it, stretched to cover
+    // the picture: a stand-in until an upscaler brings it up. At the
+    // picture's own size that is just its pixel.
+    uint width, height;
+    interface.GetDimensions(width, height);
+    const float2 along = position.xy / float2(float(width), float(height));
+    const float3 light = world.SampleLevel(between_texels, along, 0.0).rgb;
     const float headroom = output.headroom;
     const float3 lit = float3(shown(light.r, headroom), shown(light.g, headroom),
                               shown(light.b, headroom));

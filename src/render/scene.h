@@ -249,6 +249,10 @@ struct Scene {
     bool positions = false;
     // What is drawn flat over the picture, in order, each over those before.
     std::vector<Quad> overlay;
+    // How much of the picture's size, each way, the world is drawn at, from
+    // a third to all of it; it is stretched to fill the picture. What is
+    // drawn over it is always drawn at the picture's own size.
+    float render_scale = 1.0F;
 };
 
 } // namespace render

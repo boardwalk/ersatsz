@@ -51,6 +51,8 @@ constexpr std::array kHdr10Formats = {
 // BT.2408's reference white, in nits: what a desktop with HDR on shows its
 // own white as, where SDL says that white is 1.
 constexpr float kReferenceWhite = 203.0F;
+// The least of the picture's size, each way, that the world is drawn at.
+constexpr float kLeastRenderScale = 1.0F / 3.0F;
 // What the screen is sent without HDR, as the log says it.
 constexpr const char* kSentSrgb = "8-bit sRGB";
 // Depth, and beside it a small number for each pixel, which is used to count
@@ -494,20 +496,12 @@ public:
     bool draw(const Scene& scene) {
         waited_ = {};
         if (options_.window) {
-            const Extent size = options_.window->size_in_pixels();
-            if (size.width == 0 || size.height == 0) {
-                return true; // minimised: nothing to draw on
-            }
-            if (options_.window->hdr) {
-                see_hdr(options_.window->hdr());
-            }
-            const bool resized =
-                size.width != window_size_.width || size.height != window_size_.height;
-            if ((resized || swapchain_stale_) && !resize(size)) {
-                return false;
+            const Fit fit = fit_window(*options_.window);
+            if (fit != Fit::Ready) {
+                return fit == Fit::Minimised; // nothing to draw on, or failed
             }
         }
-        if (!put_meshes()) {
+        if (!scale_world(scene.render_scale) || !put_meshes()) {
             return false;
         }
 
@@ -1344,6 +1338,14 @@ private:
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
                 .pImmutableSamplers = nullptr,
             },
+            // The world is read between its texels where it is drawn smaller.
+            VkDescriptorSetLayoutBinding{
+                .binding = 2,
+                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER,
+                .descriptorCount = 1,
+                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+                .pImmutableSamplers = &between_texels_,
+            },
         };
         VkDescriptorSetLayoutCreateInfo set_info{};
         set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -1594,7 +1596,7 @@ private:
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_SAMPLER,
-                .descriptorCount = kOverlaySets,
+                .descriptorCount = kOverlaySets + kPresentSets,
             },
         };
         VkDescriptorPoolCreateInfo descriptor_pool_info{};
@@ -1930,11 +1932,6 @@ private:
         buffer = {};
     }
 
-    bool create_target(Target& target, VkFormat format, VkImageUsageFlags usage,
-                       VkSampleCountFlagBits samples, VkImageAspectFlags aspect) {
-        return create_image(target, format, extent_, usage, samples, aspect);
-    }
-
     bool create_image(Target& target, VkFormat format, Extent size, VkImageUsageFlags usage,
                       VkSampleCountFlagBits samples, VkImageAspectFlags aspect) {
         const VkImageCreateInfo image_info{
@@ -1986,29 +1983,33 @@ private:
     }
 
     void destroy_targets() {
+        destroy_world_targets();
+        destroy_target(interface_);
+    }
+
+    void destroy_world_targets() {
         for (Targets* targets : {&screen_, &through_}) {
             destroy_target(targets->samples);
             destroy_target(targets->depth);
             destroy_target(targets->color);
         }
-        destroy_target(interface_);
     }
 
     // Makes the images a view is drawn into. Its picture is read by a
     // shader: by the other view's, for what is seen through doorways, or
     // by the one that puts the frame together.
     bool create_targets(Targets& targets) {
-        return create_target(targets.samples, world_format_,
-                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                                 VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
-                             kSamples, VK_IMAGE_ASPECT_COLOR_BIT) &&
-               create_target(targets.depth, kDepthFormat,
-                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                 VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
-                             kSamples, kDepthAspects) &&
-               create_target(targets.color, world_format_,
-                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+        return create_image(targets.samples, world_format_, world_extent_,
+                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+                            kSamples, VK_IMAGE_ASPECT_COLOR_BIT) &&
+               create_image(targets.depth, kDepthFormat, world_extent_,
+                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
+                            kSamples, kDepthAspects) &&
+               create_image(targets.color, world_format_, world_extent_,
+                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                            VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
     }
 
     // Has every frame's sets read what is seen through doorways from the
@@ -2039,7 +2040,7 @@ private:
     }
 
     // Makes everything whose size is the window's: the swapchain, if there is
-    // a window, and the images we draw into.
+    // a window, and the images we draw into, the world's at its own size.
     bool resize(Extent size) {
         vkDeviceWaitIdle(device_.device);
         destroy_targets();
@@ -2102,10 +2103,69 @@ private:
             }
         }
 
-        if (!create_targets(screen_) || !create_targets(through_) ||
-            !create_target(interface_, kInterfaceFormat,
-                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                           VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
+        if (!create_image(interface_, kInterfaceFormat, extent_,
+                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                          VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
+            return false;
+        }
+        return make_world();
+    }
+
+    // The size the world is drawn at: the picture's, times the render scale
+    // each way, and at least a pixel.
+    [[nodiscard]] Extent world_size() const {
+        const auto scaled = [this](std::uint32_t pixels) {
+            const float made = std::round(static_cast<float>(pixels) * render_scale_);
+            return std::max(static_cast<std::uint32_t>(made), std::uint32_t{1});
+        };
+        return {.width = scaled(extent_.width), .height = scaled(extent_.height)};
+    }
+
+    // Whether a frame can be drawn for the window: it can; or the window is
+    // minimised, which leaves nothing to draw on; or the screen could not
+    // be made ready, and error() says why.
+    enum class Fit : std::uint8_t { Ready, Minimised, Failed };
+
+    // Makes the swapchain fit `window` as it is now: its size, and
+    // whether HDR is on.
+    Fit fit_window(const Window& window) {
+        const Extent size = window.size_in_pixels();
+        if (size.width == 0 || size.height == 0) {
+            return Fit::Minimised;
+        }
+        if (window.hdr) {
+            see_hdr(window.hdr());
+        }
+        const bool resized = size.width != window_size_.width || size.height != window_size_.height;
+        if ((resized || swapchain_stale_) && !resize(size)) {
+            return Fit::Failed;
+        }
+        return Fit::Ready;
+    }
+
+    // Draws the world at `scale` of the picture's size from now on, making
+    // its images again if that changes their size.
+    bool scale_world(float scale) {
+        scale = std::clamp(scale, kLeastRenderScale, 1.0F);
+        if (scale == render_scale_) {
+            return true;
+        }
+        render_scale_ = scale;
+        const Extent wanted = world_size();
+        if (wanted.width == world_extent_.width && wanted.height == world_extent_.height) {
+            return true;
+        }
+        vkDeviceWaitIdle(device_.device);
+        return make_world();
+    }
+
+    // Makes the images the world is drawn into, at the size it is drawn at
+    // now. Nothing may be drawing.
+    bool make_world() {
+        drawn_ = false;
+        destroy_world_targets();
+        world_extent_ = world_size();
+        if (!create_targets(screen_) || !create_targets(through_)) {
             return false;
         }
         bind_through();
@@ -2445,13 +2505,13 @@ private:
         VkCommandBuffer commands = frame.commands;
         const VkRect2D area{
             .offset = {.x = 0, .y = 0},
-            .extent = {.width = extent_.width, .height = extent_.height},
+            .extent = {.width = world_extent_.width, .height = world_extent_.height},
         };
         const VkViewport viewport{
             .x = 0.0F,
             .y = 0.0F,
-            .width = static_cast<float>(extent_.width),
-            .height = static_cast<float>(extent_.height),
+            .width = static_cast<float>(world_extent_.width),
+            .height = static_cast<float>(world_extent_.height),
             .minDepth = 0.0F,
             .maxDepth = 1.0F,
         };
@@ -2841,8 +2901,11 @@ private:
 
     // What a frame is drawn into: the world, for the screen and for what is
     // seen through its doorways, in the first of kWorldFormats the device
-    // can draw it in; and the interface.
+    // can draw it in; and the interface. The picture is `extent_`, and the
+    // world is drawn at `world_extent_`, the render scale of that.
     Extent extent_;
+    Extent world_extent_;
+    float render_scale_ = 1.0F;
     VkFormat world_format_ = VK_FORMAT_UNDEFINED;
     Targets screen_;
     Targets through_;

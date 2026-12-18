@@ -166,6 +166,10 @@ const settings::Section kScreen("screen", "How the game is shown in its window."
 const settings::Number kMostFrames(kScreen, "max_frame_rate", 0.0F, 0.0F, 1000.0F,
                                    "the most frames a second drawn; 0 for as many as the "
                                    "screen shows");
+const settings::Number kRenderScale(kScreen, "render_scale", 1.0F, 1.0F / 3.0F, 1.0F,
+                                    "how much of the window's size, each way, the world is\n"
+                                    "drawn at before it is stretched to fill it; the interface\n"
+                                    "is drawn at the window's own size");
 const settings::Truth kHdr(kScreen, "hdr", true,
                            "send the screen HDR where the desktop has HDR on for it;\n"
                            "false for 8-bit sRGB always");
@@ -805,6 +809,7 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
 // why, if it could not.
 bool draw(render::Renderer& renderer, const client::Stage& stage, Interface& interface) {
     render::Scene scene = stage.scene();
+    scene.render_scale = kRenderScale.get();
     if (interface.host) {
         interface.host->poll();
         const render::Extent picture = renderer.picture_size();

@@ -91,12 +91,15 @@ commit.
   multisampling, light past white is averaged before that bend, which in
   bzr brightened edges by up to 95 levels; upscaling replaces
   multisampling (below).
-- **The world is drawn at the window's size.** Planned, in order: a
-  smaller size to draw at, with the camera jittered; motion vectors,
-  including the far land's and what is seen through portals; then FSR 3.1,
-  ported from bzr (its `fsr3.cpp` and `fsr3.slang`, with AMD's shader
-  headers from the FSR SDK 2.4.0 kit), in place of multisampling. FSR 4
-  when AMD ships it for Linux.
+- **A world drawn smaller is only stretched.** `screen.render_scale`
+  (2026-12-17, a third to all) draws the world at less than the window's size, and the
+  last pass stretches it, between texels, to fill the window; the
+  interface stays sharp. Still to come: the camera jittered and depth the
+  upscaler can read; motion vectors, including the far land's and what is
+  seen through portals; then FSR 3.1, ported from bzr (its `fsr3.cpp` and
+  `fsr3.slang`, with AMD's shader headers from the FSR SDK 2.4.0 kit), in
+  place of multisampling and the stretch. FSR 4 when AMD ships it for
+  Linux.
 - **The 8-bit picture is not dithered,** so a smooth gradient could show
   bands. None seen yet.
 
