@@ -1,5 +1,6 @@
 #include "render/renderer.h"
 
+#include "render/fsr3.h"
 #include "render/shaders.h"
 #include "render/shapes.h"
 #include "render/vk.h"
@@ -28,9 +29,8 @@ namespace render {
 namespace {
 
 // The world is drawn as light, where 1 is white and more is brighter, in the
-// first of these formats that the device can draw, blend, multisample and
-// read: a small float of 32 bits a pixel, as an 8-bit image is, or else one
-// of 64.
+// first of these formats that the device can draw, blend and read: a small
+// float of 32 bits a pixel, as an 8-bit image is, or else one of 64.
 constexpr std::array kWorldFormats = {
     VK_FORMAT_B10G11R11_UFLOAT_PACK32,
     VK_FORMAT_R16G16B16A16_SFLOAT,
@@ -67,8 +67,6 @@ constexpr std::uint32_t kCountBits = 0x7F;
 // The shader is given the boxes of a cut's place this much smaller on every
 // side than they are, in the scene's units: see mesh.slang.
 constexpr float kJustIn = 0.002F;
-// Each pixel is drawn at four points and averaged, which smooths edges.
-constexpr VkSampleCountFlagBits kSamples = VK_SAMPLE_COUNT_4_BIT;
 
 // The CPU prepares one frame while the GPU may still be drawing the one
 // before, so everything that changes from frame to frame exists twice.
@@ -139,7 +137,7 @@ struct OutputData {
     std::uint32_t mode = 0;
     float white = 0.0F;
     float headroom = 1.0F;
-    float unused = 0.0F;
+    float sharpness = 0.0F;
 };
 
 // How present.slang encodes a frame: as light, for an sRGB image to encode,
@@ -159,12 +157,12 @@ struct Target {
     VkImageView view = VK_NULL_HANDLE;
 };
 
-// What a view is drawn into: four samples a pixel, their depth, and the
-// finished picture.
+// What a view is drawn into: its picture and its depth, and the depth alone,
+// as FSR 3 reads it.
 struct Targets {
-    Target samples;
-    Target depth;
     Target color;
+    Target depth;
+    VkImageView depth_alone = VK_NULL_HANDLE;
 };
 
 struct Frame {
@@ -369,6 +367,7 @@ public:
     ~Vulkan() {
         if (device_.device != VK_NULL_HANDLE) {
             vkDeviceWaitIdle(device_.device);
+            fsr3_.stop();
             destroy_targets();
             for (VkSemaphore semaphore : presentable_) {
                 vkDestroySemaphore(device_.device, semaphore, nullptr);
@@ -430,6 +429,7 @@ public:
     bool start() {
         if (!create_instance() || !create_device() || !create_pipeline() ||
             !create_overlay_pipeline() || !create_frames() || !create_present() ||
+            !fsr3_.start(device_.device, device_.physical_device, allocator_, error_) ||
             !resize(options_.window ? options_.window->size_in_pixels() : options_.size)) {
             return false;
         }
@@ -501,9 +501,16 @@ public:
                 return fit == Fit::Minimised; // nothing to draw on, or failed
             }
         }
-        if (!scale_world(scene.render_scale) || !put_meshes()) {
+        // A picture of positions is checked pixel by pixel, so it is shown
+        // as it is drawn, at the picture's size.
+        as_drawn_ = scene.positions;
+        if (!scale_world(as_drawn_ ? 1.0F : scene.render_scale) || !put_meshes()) {
             return false;
         }
+        // RCAS is told how many stops short of its most, as AMD's FSR 3 tells
+        // it; a picture shown as drawn is not sharpened at all.
+        const float stops = 2.0F - (2.0F * std::clamp(scene.sharpening, 0.0F, 1.0F));
+        sharpening_ = as_drawn_ ? 0.0F : std::exp2(-stops);
 
         Frame& frame = frames_.at(frame_index_);
         const Clock::time_point before_fence = Clock::now();
@@ -538,7 +545,9 @@ public:
 
         // What is seen through doorways first, since the screen's view reads
         // its picture. The views share the instance buffer, one after the
-        // other.
+        // other, and the frame's jitter, so that the doorways' picture lines
+        // up with the screen's.
+        fsr3_.choose_jitter(world_extent_, extent_, !as_drawn_);
         std::uint32_t slot = 0;
         const bool seen = scene.through.has_value();
         if (seen) {
@@ -551,12 +560,33 @@ public:
             write_frame_data(frame, scene, scene.camera, scene.view, kScreen, slot);
         vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
         record_scene(frame, scene, scene.view, calls, kScreen, seen);
-        record_overlay(frame, scene.overlay);
-        // Both ready to be put together, for the screen or by read_pixels.
-        for (VkImage image : {screen_.color.image, interface_.image}) {
-            change_layout(frame.commands, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        // The world brought up to the picture's size, from its light and
+        // its depth.
+        change_layout(frame.commands, screen_.color.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        change_layout(frame.commands, screen_.depth.image,
+                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, kDepthAspects);
+        const Camera& camera = scene.camera;
+        if (as_drawn_) {
+            fsr3_.forget();
+        } else {
+            fsr3_.record(frame.commands,
+                         {
+                             .view_projection = view_projection(camera),
+                             .eye = camera.position,
+                             .origin = scene.origin,
+                             .near = camera.near,
+                             .far = camera.far,
+                             .fov_y_radians = camera.fov_y_radians,
+                         },
+                         scene.jumped);
         }
+        record_overlay(frame, scene.overlay);
+        // That and the interface ready to be put together, for the screen
+        // or by read_pixels.
+        change_layout(frame.commands, interface_.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (options_.window) {
             VkImage image = images_.at(screen_image);
             change_layout(frame.commands, image, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -593,7 +623,7 @@ public:
         if (pixels.buffer == VK_NULL_HANDLE ||
             !create_image(picture, kPictureFormat, extent_,
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                          VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
+                          VK_IMAGE_ASPECT_COLOR_BIT)) {
             destroy_target(picture);
             destroy_buffer(pixels);
             return image;
@@ -732,6 +762,8 @@ private:
         features.depthClamp = VK_TRUE;
         // Triangles drawn as their edges alone, to show how things are made.
         features.fillModeNonSolid = VK_TRUE;
+        // FSR 3 writes images of one and two channels from its shaders.
+        features.shaderStorageImageExtendedFormats = VK_TRUE;
 
         vkb::PhysicalDeviceSelector selector(instance_);
         selector.set_minimum_version(1, 3)
@@ -776,9 +808,11 @@ private:
         device_ = device.value();
         VkFormatProperties depth_format{};
         vkGetPhysicalDeviceFormatProperties(device_.physical_device, kDepthFormat, &depth_format);
-        if ((depth_format.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) ==
-            0) {
-            return fail("this graphics device cannot keep depth and counts in one image");
+        constexpr VkFormatFeatureFlags kDepthNeeds =
+            VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        if ((depth_format.optimalTilingFeatures & kDepthNeeds) != kDepthNeeds) {
+            return fail("this graphics device cannot keep depth and counts in one image, and "
+                        "read the depth");
         }
         const auto* const world_format = std::ranges::find_if(
             kWorldFormats, [this](VkFormat format) { return can_draw_world_in(format); });
@@ -806,8 +840,7 @@ private:
     }
 
     // Whether the world can be drawn in `format`: drawn into and blended,
-    // with as many samples a pixel as it is drawn with, and read by shaders
-    // between texels.
+    // and read by shaders between texels.
     [[nodiscard]] bool can_draw_world_in(VkFormat format) const {
         VkFormatProperties properties{};
         vkGetPhysicalDeviceFormatProperties(device_.physical_device, format, &properties);
@@ -817,17 +850,9 @@ private:
             VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT,
             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
         };
-        for (const VkFormatFeatureFlagBits feature : kNeeded) {
-            if ((properties.optimalTilingFeatures & feature) == 0) {
-                return false;
-            }
-        }
-        VkImageFormatProperties samples{};
-        return vkGetPhysicalDeviceImageFormatProperties(
-                   device_.physical_device, format, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
-                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT, 0,
-                   &samples) == VK_SUCCESS &&
-               (samples.sampleCounts & kSamples) != 0;
+        return std::ranges::all_of(kNeeded, [&properties](VkFormatFeatureFlagBits feature) {
+            return (properties.optimalTilingFeatures & feature) != 0;
+        });
     }
 
     bool create_pipeline() {
@@ -999,7 +1024,7 @@ private:
             .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .rasterizationSamples = kSamples,
+            .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
             .sampleShadingEnable = VK_FALSE,
             .minSampleShading = 0.0F,
             .pSampleMask = nullptr,
@@ -1066,21 +1091,21 @@ private:
             },
             Kind{
                 .pipeline = &cut_pipeline_,
-                .vertex = "vertex_cut",
+                .vertex = "vertex_main",
                 .fragment = "fragment_cut",
                 .writes_colour = true,
                 .clamps = false,
             },
             Kind{
                 .pipeline = &count_pipeline_,
-                .vertex = "vertex_cut",
+                .vertex = "vertex_main",
                 .fragment = "fragment_cut",
                 .writes_colour = false,
                 .clamps = true,
             },
             Kind{
                 .pipeline = &mark_pipeline_,
-                .vertex = "vertex_cut",
+                .vertex = "vertex_main",
                 .fragment = "fragment_cut",
                 .writes_colour = true,
                 .clamps = true,
@@ -1319,8 +1344,8 @@ private:
     }
 
     // What puts a frame together for the screen: see present.slang. Its
-    // set reads the world's picture and the interface's, which change with
-    // the window's size; its pipelines are made as each format written to
+    // set reads the world's picture as FSR 3 leaves it, and the interface's,
+    // which change with the window's size; its pipelines are made as each format written to
     // is first needed.
     bool create_present() {
         const std::array bindings = {
@@ -1337,14 +1362,6 @@ private:
                 .descriptorCount = 1,
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
                 .pImmutableSamplers = nullptr,
-            },
-            // The world is read between its texels where it is drawn smaller.
-            VkDescriptorSetLayoutBinding{
-                .binding = 2,
-                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = &between_texels_,
             },
         };
         VkDescriptorSetLayoutCreateInfo set_info{};
@@ -1384,10 +1401,11 @@ private:
         VkDescriptorSetAllocateInfo allocate{};
         allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
         allocate.descriptorPool = descriptor_pool_;
-        allocate.descriptorSetCount = 1;
-        allocate.pSetLayouts = &present_set_layout_;
+        const std::array layouts = {present_set_layout_, present_set_layout_};
+        allocate.descriptorSetCount = static_cast<std::uint32_t>(layouts.size());
+        allocate.pSetLayouts = layouts.data();
         if (const VkResult result =
-                vkAllocateDescriptorSets(device_.device, &allocate, &present_set_);
+                vkAllocateDescriptorSets(device_.device, &allocate, present_sets_.data());
             result != VK_SUCCESS) {
             return fail("vkAllocateDescriptorSets", result);
         }
@@ -1490,9 +1508,16 @@ private:
         return pipeline;
     }
 
-    // Has the set that puts a frame together read the pictures just made.
+    // Has the sets that put a frame together read the pictures just made:
+    // the one the world was brought up to, or the one it was drawn into,
+    // and the interface.
     void bind_present() {
         const std::array images = {
+            VkDescriptorImageInfo{
+                .sampler = VK_NULL_HANDLE,
+                .imageView = fsr3_.output(),
+                .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+            },
             VkDescriptorImageInfo{
                 .sampler = VK_NULL_HANDLE,
                 .imageView = screen_.color.view,
@@ -1504,14 +1529,16 @@ private:
                 .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             },
         };
-        std::array<VkWriteDescriptorSet, 2> writes{};
+        std::array<VkWriteDescriptorSet, 4> writes{};
         for (std::uint32_t i = 0; i < writes.size(); ++i) {
+            const std::uint32_t set = i / 2;
+            const std::uint32_t binding = i % 2;
             writes.at(i).sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes.at(i).dstSet = present_set_;
-            writes.at(i).dstBinding = i;
+            writes.at(i).dstSet = present_sets_.at(set);
+            writes.at(i).dstBinding = binding;
             writes.at(i).descriptorCount = 1;
             writes.at(i).descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-            writes.at(i).pImageInfo = &images.at(i);
+            writes.at(i).pImageInfo = &images.at(binding == 0 ? set : 2);
         }
         vkUpdateDescriptorSets(device_.device, static_cast<std::uint32_t>(writes.size()),
                                writes.data(), 0, nullptr);
@@ -1549,7 +1576,7 @@ private:
         vkCmdSetScissor(commands, 0, 1, &rendering.renderArea);
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, present_layout_, 0, 1,
-                                &present_set_, 0, nullptr);
+                                &present_sets_.at(as_drawn_ ? 1 : 0), 0, nullptr);
         // ST 2084 runs to 10000 nits. Without HDR, white is white and the
         // world is shown no brighter.
         const bool hdr10 = encoding == Encoding::Hdr10;
@@ -1557,7 +1584,7 @@ private:
             .mode = static_cast<std::uint32_t>(encoding),
             .white = hdr10 ? paper_white() / 10000.0F : 0.0F,
             .headroom = hdr10 ? headroom() : 1.0F,
-            .unused = 0.0F,
+            .sharpness = sharpening_,
         };
         vkCmdPushConstants(commands, present_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                            sizeof(output), &output);
@@ -1576,11 +1603,12 @@ private:
         }
 
         // Each frame has a set for each view, and one for the overlay; and
-        // one set, which every frame shares, puts the pictures together.
+        // two sets, which every frame shares, put the pictures together.
+        // FSR 3 has sets of its own.
         constexpr auto kSets = static_cast<std::uint32_t>(kFramesInFlight * kViews);
         constexpr auto kOverlaySets = static_cast<std::uint32_t>(kFramesInFlight);
-        constexpr std::uint32_t kPresentSets = 1;
-        constexpr std::uint32_t kPresentImages = 2;
+        constexpr std::uint32_t kPresentSets = 2;
+        constexpr std::uint32_t kPresentImages = kPresentSets * 2;
         const std::array pool_sizes = {
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
@@ -1596,7 +1624,7 @@ private:
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_SAMPLER,
-                .descriptorCount = kOverlaySets + kPresentSets,
+                .descriptorCount = kOverlaySets,
             },
         };
         VkDescriptorPoolCreateInfo descriptor_pool_info{};
@@ -1726,7 +1754,7 @@ private:
         if (!create_image(made, kFieldFormat,
                           {.width = kFieldPageTexels, .height = kFieldPageTexels},
                           VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                          VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
+                          VK_IMAGE_ASPECT_COLOR_BIT)) {
             destroy_target(made);
             return false;
         }
@@ -1933,7 +1961,7 @@ private:
     }
 
     bool create_image(Target& target, VkFormat format, Extent size, VkImageUsageFlags usage,
-                      VkSampleCountFlagBits samples, VkImageAspectFlags aspect) {
+                      VkImageAspectFlags aspect) {
         const VkImageCreateInfo image_info{
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .pNext = nullptr,
@@ -1943,7 +1971,7 @@ private:
             .extent = {.width = size.width, .height = size.height, .depth = 1},
             .mipLevels = 1,
             .arrayLayers = 1,
-            .samples = samples,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
             .tiling = VK_IMAGE_TILING_OPTIMAL,
             .usage = usage,
             .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
@@ -1989,7 +2017,10 @@ private:
 
     void destroy_world_targets() {
         for (Targets* targets : {&screen_, &through_}) {
-            destroy_target(targets->samples);
+            if (targets->depth_alone != VK_NULL_HANDLE) {
+                vkDestroyImageView(device_.device, targets->depth_alone, nullptr);
+            }
+            targets->depth_alone = VK_NULL_HANDLE;
             destroy_target(targets->depth);
             destroy_target(targets->color);
         }
@@ -1997,19 +2028,28 @@ private:
 
     // Makes the images a view is drawn into. Its picture is read by a
     // shader: by the other view's, for what is seen through doorways, or
-    // by the one that puts the frame together.
+    // by FSR 3, which reads its depth as well.
     bool create_targets(Targets& targets) {
-        return create_image(targets.samples, world_format_, world_extent_,
-                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                                VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
-                            kSamples, VK_IMAGE_ASPECT_COLOR_BIT) &&
-               create_image(targets.depth, kDepthFormat, world_extent_,
-                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
-                            kSamples, kDepthAspects) &&
-               create_image(targets.color, world_format_, world_extent_,
-                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                            VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+        if (!create_image(targets.color, world_format_, world_extent_,
+                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                          VK_IMAGE_ASPECT_COLOR_BIT) ||
+            !create_image(targets.depth, kDepthFormat, world_extent_,
+                          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                          kDepthAspects)) {
+            return false;
+        }
+        VkImageViewCreateInfo view_info{};
+        view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        view_info.image = targets.depth.image;
+        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view_info.format = kDepthFormat;
+        view_info.subresourceRange = whole(VK_IMAGE_ASPECT_DEPTH_BIT);
+        if (const VkResult result =
+                vkCreateImageView(device_.device, &view_info, nullptr, &targets.depth_alone);
+            result != VK_SUCCESS) {
+            return fail("vkCreateImageView", result);
+        }
+        return true;
     }
 
     // Has every frame's sets read what is seen through doorways from the
@@ -2105,7 +2145,8 @@ private:
 
         if (!create_image(interface_, kInterfaceFormat, extent_,
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                          VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
+                          VK_IMAGE_ASPECT_COLOR_BIT) ||
+            !fsr3_.make_images(extent_, error_)) {
             return false;
         }
         return make_world();
@@ -2169,6 +2210,7 @@ private:
             return false;
         }
         bind_through();
+        fsr3_.read_from(screen_.color.view, screen_.depth_alone);
         bind_present();
         return true;
     }
@@ -2408,17 +2450,21 @@ private:
         return calls;
     }
 
+    // The scene to clip space, as `camera` sees it, without the jitter.
+    [[nodiscard]] Mat4 view_projection(const Camera& camera) const {
+        const float aspect = static_cast<float>(extent_.width) / static_cast<float>(extent_.height);
+        return perspective(camera.fov_y_radians, aspect, camera.near, camera.far) *
+               look_at(camera.position, camera.target, Vec3(0.0F, 1.0F, 0.0F));
+    }
+
     // Copies a view of the scene, from `camera`, into this frame's buffers,
     // as the view `which`, with its instances from `slot` on, and returns
     // what to draw.
     ViewCalls write_frame_data(Frame& frame, const Scene& scene, const Camera& camera,
                                const View& view, std::size_t which, std::uint32_t& slot) {
-        const float aspect = static_cast<float>(extent_.width) / static_cast<float>(extent_.height);
         const Vec3 light = scene.light_direction;
         Globals globals;
-        globals.view_projection =
-            perspective(camera.fov_y_radians, aspect, camera.near, camera.far) *
-            look_at(camera.position, camera.target, Vec3(0.0F, 1.0F, 0.0F));
+        globals.view_projection = fsr3_.jittered(view_projection(camera));
         globals.light_direction = {light.x, light.y, light.z, scene.positions ? 1.0F : 0.0F};
         globals.distance = {scene.curve_radius, scene.curve_from, scene.haze, 0.0F};
         globals.background = {scene.background.r, scene.background.g, scene.background.b, 1.0F};
@@ -2524,23 +2570,17 @@ private:
         vkCmdBindIndexBuffer(commands, indices_.buffer, 0, VK_INDEX_TYPE_UINT32);
 
         // Last frame's pixels are not needed, so every image starts undefined.
-        change_layout(commands, targets.samples.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         change_layout(commands, targets.color.image, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         change_layout(commands, targets.depth.image, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kDepthAspects);
 
-        // Draw into the multisampled image; its average lands in the picture.
         VkRenderingAttachmentInfo color{};
         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        color.imageView = targets.samples.view;
+        color.imageView = targets.color.view;
         color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
-        color.resolveImageView = targets.color.view;
-        color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        color.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         // A view that is cut into starts as the colour of what is left out,
         // and one from inside the ground as the colour of the ground.
         const Color nothing = drawn.cut ? drawn.cut->face : drawn.inside.value_or(scene.background);
@@ -2548,13 +2588,15 @@ private:
         color.clearValue.color.float32[1] = nothing.g;
         color.clearValue.color.float32[2] = nothing.b;
         color.clearValue.color.float32[3] = 1.0F;
-        // Depth and the counts are two parts of one image.
+        // Depth and the counts are two parts of one image. The screen's
+        // depth is kept for FSR 3.
         VkRenderingAttachmentInfo depth{};
         depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         depth.imageView = targets.depth.view;
         depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depth.storeOp =
+            which == kScreen ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
         // Depth runs from 1 at the nearest the camera sees down to 0 at the
         // furthest: see perspective() in math.h.
         depth.clearValue.depthStencil = {.depth = 0.0F, .stencil = 0};
@@ -2846,7 +2888,8 @@ private:
     VkDescriptorSetLayout present_set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout present_layout_ = VK_NULL_HANDLE;
     VkShaderModule present_shader_ = VK_NULL_HANDLE;
-    VkDescriptorSet present_set_ = VK_NULL_HANDLE;
+    // Put the world brought up by FSR 3, or as drawn, with the interface.
+    std::array<VkDescriptorSet, 2> present_sets_{};
     std::vector<std::pair<VkFormat, VkPipeline>> present_pipelines_;
     VkPipeline screen_pipeline_ = VK_NULL_HANDLE;
     // The pages of fields glyphs are drawn from, each made when it is first
@@ -2902,11 +2945,13 @@ private:
     // What a frame is drawn into: the world, for the screen and for what is
     // seen through its doorways, in the first of kWorldFormats the device
     // can draw it in; and the interface. The picture is `extent_`, and the
-    // world is drawn at `world_extent_`, the render scale of that.
+    // world is drawn at `world_extent_`, the render scale of that, which
+    // FSR 3 brings up to the picture's size.
     Extent extent_;
     Extent world_extent_;
     float render_scale_ = 1.0F;
     VkFormat world_format_ = VK_FORMAT_UNDEFINED;
+    Fsr3 fsr3_;
     Targets screen_;
     Targets through_;
     Target interface_;
@@ -2928,6 +2973,8 @@ private:
 
     bool drawn_ = false;           // the world's and the interface's pictures hold a frame
     bool swapchain_stale_ = false; // the screen changed; make a new swapchain
+    bool as_drawn_ = false;        // the last frame is shown as drawn, not brought up by FSR 3
+    float sharpening_ = 0.0F;      // how much the world is sharpened once it is brought up
     // How long the last frame drawn waited.
     Waited waited_;
 };

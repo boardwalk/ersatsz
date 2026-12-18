@@ -248,6 +248,11 @@ public:
         const world::Position view = world::position_of(world::first_cell(focus_.sector));
 
         render::Scene scene;
+        scene.origin = {
+            std::int64_t{view.sector.x} * world::kSectorSize,
+            std::int64_t{view.sector.y} * world::kSectorSize,
+            std::int64_t{view.sector.z} * world::kSectorSize,
+        };
         if (flying_) {
             OrbitCamera camera = flying_camera_;
             camera.target = to_render(focus_.offset);

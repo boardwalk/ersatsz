@@ -1,7 +1,7 @@
 // Puts a frame together for the screen: the world's picture, in linear light
-// where 1 is white and more is brighter, stretched to the picture's size if
-// it was drawn smaller, and brought to what the screen can show;
-// then the interface over it, at white; then encoded as the screen takes it.
+// where 1 is white and more is brighter, as FSR 3 left it at the picture's
+// size (fsr3.slang), sharpened and brought to what the screen can show; then
+// the interface over it, at white; then encoded as the screen takes it.
 //
 // The interface's picture holds its colours multiplied by how much it covers,
 // which is what blending it over nothing leaves: so it goes over the world as
@@ -20,15 +20,50 @@ struct Output
     float white;
     // How many times brighter than white the world can be shown.
     float headroom;
-    float unused;
+    // How much the world is sharpened: RCAS's own measure, 1 the most and
+    // 0 none.
+    float sharpness;
 };
 
-// The world, drawn at the render scale of the picture's size; the
-// interface, drawn at the picture's.
+// The world and the interface, both at the picture's size.
 [[vk::binding(0, 0)]] Texture2D<float4> world;
 [[vk::binding(1, 0)]] Texture2D<float4> interface;
-[[vk::binding(2, 0)]] SamplerState between_texels;
 [[vk::push_constant]] ConstantBuffer<Output> output;
+
+// RCAS, from AMD's FidelityFX Super Resolution 1, as the FidelityFX SDK has
+// it, at full precision: each pixel sharpened as far as its four neighbours
+// allow without going past the lightest or darkest of them. It is made for
+// values from 0 to 1, so it is given the world's light squeezed into those,
+// in a way that can be undone, as FSR 3 itself squeezes light.
+#define FFX_GPU 1
+#define FFX_HLSL 1
+#define FFX_HLSL_SM 60
+#define FFX_HALF 0
+#define FFX_IMPLICIT_SHADER_REGISTER_BINDING_HLSL 0
+#include "ffx_core.h"
+
+float3 squeezed(float3 light)
+{
+    return light / (1.0 + max(max(light.r, light.g), light.b));
+}
+
+float3 unsqueezed(float3 value)
+{
+    return value / max(1.0 - max(max(value.r, value.g), value.b), 1.0e-5);
+}
+
+FfxFloat32x4 FsrRcasLoadF(FfxInt32x2 at)
+{
+    uint width, height;
+    world.GetDimensions(width, height);
+    const int2 inside = clamp(at, int2(0, 0), int2(int(width), int(height)) - 1);
+    return float4(squeezed(max(world.Load(int3(inside, 0)).rgb, 0.0)), 1.0);
+}
+
+void FsrRcasInputF(inout FfxFloat32 r, inout FfxFloat32 g, inout FfxFloat32 b) {}
+
+#define FSR_RCAS_F 1
+#include "fsr1/ffx_fsr1.h"
 
 // One triangle that covers the picture.
 [[shader("vertex")]]
@@ -84,15 +119,12 @@ float3 hdr10(float3 light)
 [[shader("fragment")]]
 float4 fragment_present(float4 position : SV_Position) : SV_Target
 {
-    const int3 pixel = int3(int2(position.xy), 0);
-    const float4 over = interface.Load(pixel);
-    // The world where this pixel's middle falls on it, stretched to cover
-    // the picture: a stand-in until an upscaler brings it up. At the
-    // picture's own size that is just its pixel.
-    uint width, height;
-    interface.GetDimensions(width, height);
-    const float2 along = position.xy / float2(float(width), float(height));
-    const float3 light = world.SampleLevel(between_texels, along, 0.0).rgb;
+    const uint2 pixel = uint2(position.xy);
+    const float4 over = interface.Load(int3(int2(pixel), 0));
+    float3 sharpened;
+    FsrRcasF(sharpened.r, sharpened.g, sharpened.b, pixel,
+             uint4(asuint(output.sharpness), 0, 0, 0));
+    const float3 light = unsqueezed(sharpened);
     const float headroom = output.headroom;
     const float3 lit = float3(shown(light.r, headroom), shown(light.g, headroom),
                               shown(light.b, headroom));

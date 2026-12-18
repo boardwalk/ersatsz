@@ -52,8 +52,6 @@ commit.
   way out leads to the stone beside its own dungeon, close by, so this does
   not show yet; a portal that leads far would show the land round the
   camera, not round where it leads.
-- **The doorway is cut by the middle of each pixel** where a view is cut
-  into, so its edge against the cut is not smoothed as the world's is.
 - **Haze through a doorway is measured from the camera carried through,**
   not from the doorway. It makes no difference at the haze's distance.
 
@@ -87,19 +85,22 @@ commit.
   (`tell_brightness` in renderer.cpp).
 - **Light past white has no chosen look.** Nothing in the world is
   brighter than white yet. `present.slang` bends what would be, channel
-  by channel, toward the brightest the screen shows: a stand-in. With 4x
-  multisampling, light past white is averaged before that bend, which in
-  bzr brightened edges by up to 95 levels; upscaling replaces
-  multisampling (below).
-- **A world drawn smaller is only stretched.** `screen.render_scale`
-  (2026-12-17, a third to all) draws the world at less than the window's size, and the
-  last pass stretches it, between texels, to fill the window; the
-  interface stays sharp. Still to come: the camera jittered and depth the
-  upscaler can read; motion vectors, including the far land's and what is
-  seen through portals; then FSR 3.1, ported from bzr (its `fsr3.cpp` and
-  `fsr3.slang`, with AMD's shader headers from the FSR SDK 2.4.0 kit), in
-  place of multisampling and the stretch. FSR 4 when AMD ships it for
-  Linux.
+  by channel, toward the brightest the screen shows: a stand-in. FSR 3
+  gathers frames in a squeezed form of the light, as AMD's HDR input
+  asks, so the edges brightened by averaging past white that bzr saw with
+  multisampling should not come back; not seen either way.
+- **FSR 3 is told only how the camera moves.** Built 2026-12-17 in place
+  of 4x multisampling, it works out how each pixel moved from its depth,
+  as if nothing else moved. So whatever moves on its own trails: the
+  character, things drawn between ticks, the far land as its shape
+  follows the camera, and what is seen through a doorway; and nothing
+  starts it gathering again when the camera goes through a portal. The
+  doorway check shows it, as streaks across the character's head and a
+  ghost of its edge beside it. Next: each of those draws its own motion.
+- **The render scale is set by hand.** Next after motion: time the frame
+  on the graphics card and choose the scale from that, with
+  `render_scale = 0` meaning so and the default. FSR 4 when AMD ships it
+  for Linux.
 - **The 8-bit picture is not dithered,** so a smooth gradient could show
   bands. None seen yet.
 
@@ -130,9 +131,19 @@ commit.
   Linux.**
 
 - **`build.py check` now runs its programs all at once** (debug 3.0 s,
-  release 2.5 s, against 9.9 s and 9.1 s one at a time). Not yet tried on
-  a machine with software Vulkan, where five clients drawing at once may
-  be slow.
+  release 2.5 s, against 9.9 s and 9.1 s one at a time).
+- **The render checks are slow on software Vulkan.** With FSR 3 a
+  headless run draws its last 8 frames, not one. On llvmpipe here (32
+  threads) the seven take 5.6 s together, the doorway alone 5.4 s,
+  against 1.1 s on the Radeon (2026-12-17). A machine with fewer threads
+  would take longer.
+
+## Packages
+
+- **`build.py package` carries only the fonts' and FidelityFX's
+  licences.** SDL, Luau, Jolt, the Vulkan Memory Allocator, volk and
+  vk-bootstrap are built into the programs too, and their licences ask
+  for their notices to go with them.
 
 ## Interface
 

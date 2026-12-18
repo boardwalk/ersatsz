@@ -56,9 +56,6 @@ jobs:
       - name: Checksums and rendering (release)
         run: uv run build.py --config release check
 
-      - name: Checksums and rendering (address and undefined-behaviour sanitizers)
-        run: uv run build.py --config asan check
-
       - name: Package
         run: uv run build.py package
 

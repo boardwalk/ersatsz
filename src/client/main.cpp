@@ -51,8 +51,9 @@
 //   --screenshot F  save the last frame as a PNG
 //   --headless      no window: one tick for every frame, so the same frame
 //                   number always shows the same thing, and only the last
-//                   frame is drawn, off screen, so that the ticks go as fast
-//                   as they can. With no one at the keyboard, the bot plays.
+//                   few frames are drawn, off screen, so that the ticks go
+//                   as fast as they can. With no one at the keyboard, the
+//                   bot plays.
 //   --size WxH      the size of the picture when there is no window
 //   --wires         draw the edges of every triangle over the picture
 //   --interface S   draw the interface from the script S.luau in
@@ -157,6 +158,10 @@ constexpr Uint64 kNanosecondsPerSecond = 1'000'000'000;
 // the map is.
 constexpr const char* kInterfaceFolder = "assets/interface";
 constexpr Uint64 kTickNanoseconds = kNanosecondsPerSecond / 60;
+// With no window, only the last frames are drawn: this many, over which FSR 3
+// gathers the picture as it does as a window shows them. At full size its
+// jitter goes all the way round in as many.
+constexpr Uint64 kFramesGathered = 8;
 // After a long stall, catch up by at most this much instead of freezing to replay it all.
 constexpr Uint64 kMaxCatchUpNanoseconds = kNanosecondsPerSecond / 4;
 // How many recordings of play are kept: the newest.
@@ -168,8 +173,12 @@ const settings::Number kMostFrames(kScreen, "max_frame_rate", 0.0F, 0.0F, 1000.0
                                    "screen shows");
 const settings::Number kRenderScale(kScreen, "render_scale", 1.0F, 1.0F / 3.0F, 1.0F,
                                     "how much of the window's size, each way, the world is\n"
-                                    "drawn at before it is stretched to fill it; the interface\n"
-                                    "is drawn at the window's own size");
+                                    "drawn at before FSR 3 brings it up to fill it; the\n"
+                                    "interface is drawn at the window's own size");
+const settings::Number kSharpening(kScreen, "sharpening", 0.8F, 0.0F, 1.0F,
+                                   "how much the world is sharpened once it fills the window,\n"
+                                   "as AMD's FSR 3 measures it: 1 the most, 0 the least,\n"
+                                   "which is still a little");
 const settings::Truth kHdr(kScreen, "hdr", true,
                            "send the screen HDR where the desktop has HDR on for it;\n"
                            "false for 8-bit sRGB always");
@@ -810,6 +819,7 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
 bool draw(render::Renderer& renderer, const client::Stage& stage, Interface& interface) {
     render::Scene scene = stage.scene();
     scene.render_scale = kRenderScale.get();
+    scene.sharpening = kSharpening.get();
     if (interface.host) {
         interface.host->poll();
         const render::Extent picture = renderer.picture_size();
@@ -984,8 +994,8 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
             return draw(renderer, stage, interface);
         }
 
-        // With no window, only the last frame is wanted.
-        const bool last = options.frame_limit != 0 && frame == options.frame_limit;
+        // With no window, only the last frames are wanted.
+        const bool last = options.frame_limit != 0 && frame + kFramesGathered > options.frame_limit;
         if ((!options.headless || last) && !timed_draw(renderer, stage, interface, frames)) {
             return false;
         }

@@ -128,29 +128,6 @@ VertexOutput vertex_main(VertexInput input)
     return output;
 }
 
-// The same, for the world in a view that is cut into.
-struct CutVertex
-{
-    float4 position : SV_Position;
-    float3 normal;
-    float3 color;
-    float3 world;
-    nointerpolation float shown;
-};
-
-[shader("vertex")]
-CutVertex vertex_cut(VertexInput input)
-{
-    VertexOutput as_usual = vertex_main(input);
-    CutVertex output;
-    output.position = as_usual.position;
-    output.normal = as_usual.normal;
-    output.color = as_usual.color;
-    output.world = as_usual.world;
-    output.shown = as_usual.shown;
-    return output;
-}
-
 float4 shade(float3 normal, float3 color, float3 world)
 {
     if (draw.flat > 3.5)
@@ -264,92 +241,23 @@ float beyond(float3 place)
     return distance(place, globals.eye.xyz) - entry(place);
 }
 
-// How many points of each pixel are drawn; the same as the renderer's.
-static const int kSamples = 4;
-// Where in a pixel those points are, from the middle of it, as Vulkan lays
-// them down. A graphics card that puts them elsewhere still gets every
-// fragment in a pixel cut at the same places as every other, which is what
-// matters; only the smoothing of the cut's edge would be a little off.
-static const float2 kPoints[kSamples] = {
-    float2(-0.125, -0.375),
-    float2(0.375, -0.125),
-    float2(-0.375, 0.125),
-    float2(0.125, 0.375),
-};
-
-struct Kept
-{
-    float4 color : SV_Target;
-    // Which of the pixel's drawn points the fragment is kept at.
-    uint points : SV_Coverage;
-};
-
 // The world in a view that is cut into: kept only where it is beyond the
-// place where its line of sight enters.
+// place where its line of sight enters. Decided at the middle of the pixel,
+// where every fragment drawn there is worked out, so that the front and the
+// back of a solid thing are cut at the very same place, which counting them
+// depends on.
 [shader("fragment")]
-Kept fragment_cut(CutVertex input)
+float4 fragment_cut(VertexOutput input) : SV_Target
 {
-    // Most fragments are well clear of the cut, one way or the other, and
-    // the middle of the pixel answers for all of it. Where the cut runs
-    // through the pixel, each drawn point is looked at on its own. So the
-    // edge the cut makes is as smooth as the edge of a triangle, and the
-    // front and the back of a solid thing are cut at the very same points,
-    // which counting them depends on.
-    //
-    // Where the triangle is at a point of the pixel is worked out, not
-    // asked for. A fragment's position carries one over how far away it is,
-    // and across a flat triangle both that and the place divided by how far
-    // away it is change evenly over the screen. So both are known exactly
-    // anywhere in the pixel from how they change from pixel to pixel, even
-    // where the middle of the pixel is off the triangle's edge.
-    float near = input.position.w;
-    float3 scaled = input.world * near;
-    float2 near_slope = float2(ddx(near), ddy(near));
-    float3 scaled_across = ddx(scaled);
-    float3 scaled_down = ddy(scaled);
-    float clear = beyond(input.world);
-    float changes = fwidth(clear);
-    // Left out only once every pixel round about has worked out how what
-    // it needs changes from pixel to pixel.
-    if (left_out(input.position.xy, input.shown))
+    if (left_out(input.position.xy, input.shown) || beyond(input.world) <= 0.0)
     {
         discard;
     }
-
-    Kept kept;
-    kept.points = 0;
-    if (abs(clear) > 2.0 * changes)
-    {
-        if (clear <= 0.0)
-        {
-            discard;
-        }
-        kept.points = (1u << uint(kSamples)) - 1u;
-    }
-    else
-    {
-        for (int i = 0; i < kSamples; ++i)
-        {
-            float2 at = kPoints[i];
-            float3 place = (scaled + (scaled_across * at.x) + (scaled_down * at.y)) /
-                           (near + dot(near_slope, at));
-            if (beyond(place) > 0.0)
-            {
-                kept.points |= 1u << uint(i);
-            }
-        }
-        if (kept.points == 0)
-        {
-            discard;
-        }
-    }
-    kept.color = shade(input.normal, input.color, input.world);
-    return kept;
+    return shade(input.normal, input.color, input.world);
 }
 
 // A doorway: what is seen through it, at the same pixel. In a view that is
-// cut into, it is cut like the world, though only as the middle of each
-// pixel has it.
+// cut into, it is cut like the world.
 [shader("fragment")]
 float4 fragment_window(VertexOutput input) : SV_Target
 {

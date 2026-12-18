@@ -14,6 +14,7 @@
 - [CPU decides, GPU draws](cpu-decides-gpu-draws.md) — keep logic out of shaders unless truly per-pixel; GPU budget is reserved for distant world rendering
 - [Checks at the end](checks-at-the-end.md) — no lint, format or full checks between iterations; run them once when the work is completely done
 - [Check budget](check-budget.md) — 2026-12-15: no check over 10 s; unit tests and single-frame pictures, lock graphs on plans, no bot walks; time each group
+- [Sanitizers on request](sanitizers-on-request.md) — 2026-12-17: asan/tsan only when asked; CI checks debug and release only
 - [Discuss before reworking](discuss-before-reworking.md) — on design-shaping notes, reply with diagnosis, rules and choices, and wait for a steer before changing code
 - [Keep it forgiving](keep-it-forgiving.md) — never override the user's tuning or tune harder; bot runs don't measure difficulty
 - [Verifying builds](verifying-builds.md) — build.py commands, checksum and screenshot checks, `--viewcheck` and `--landcheck` by hand (no walk since 2026-12-15), what has run on which machine, how CI results reach me
@@ -34,4 +35,4 @@
 - [Draw between ticks](draw-between-ticks.md) — 2026-12-16: fixed tick stays, no 60 fps cap; seen-only things run per frame, simulated ones blended; `src/game` holds what ticks
 - [Interface toolkit](interface-toolkit.md) — 2026-12-17: own Luau toolkit like bzr's ui.lua, distance-field text, linear blending; all 5 steps built, reviewed, fixed and merged to main
 - [Luau typing](luau-typing.md) — 2026-12-17: interface scripts strictly type-checked and linted by ersatsz-luaucheck in check and lint; require ./name and @host/@settings; types generated from C++; tests excluded
-- [Picture pipeline](picture-pipeline.md) — 2026-12-17: HDR built (float world, 8-bit interface, present pass, HDR10, screen.hdr); next render size, motion vectors, FSR 3.1 ported from bzr's shaders, not the SDK
+- [Picture pipeline](picture-pipeline.md) — 2026-12-17: HDR built; render scale; FSR 3.1 ported from AMD's shaders in place of MSAA (camera motion only); next object motion, then auto render scale

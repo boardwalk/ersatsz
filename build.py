@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import hashlib
+import io
 import os
 import platform
 import re
@@ -284,6 +285,39 @@ FONTS = [
         licence_sha256="f2095b08bed08b23a6fe26112fcd679a2bee3f002eef077eb05d215ed1051bd8",
     ),
 ]
+
+# AMD's FidelityFX SDK 2.4.0: the GPU half of FSR 3.1's upscaler and FSR 1's
+# RCAS, which src/render/fsr3.slang and src/render/present.slang include.
+# Fetched one file at a time, from the release's commit, into
+# vendor/FidelityFX as the SDK's Kits/FidelityFX lays them out, since their
+# own includes reach each other by relative paths. The SDK's archive is some
+# 200 MB of prebuilt libraries and samples. Each file is under the MIT
+# licence, which it carries at its top.
+FIDELITYFX_DIR = ROOT / "vendor" / "FidelityFX"
+FIDELITYFX = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX"
+FIDELITYFX_UPSCALER = "upscalers/fsr3/include/gpu"
+FIDELITYFX_CORE = "api/internal/gpu"
+FIDELITYFX_FILES = {
+    f"{FIDELITYFX_CORE}/ffx_common_types.h": "30b4f299e48eddaa64d9ad56c259fc13688fa5bc5735475c84d9ae10fd94907c",
+    f"{FIDELITYFX_CORE}/ffx_core.h": "db3268fc71b7663ca4b51504998602dde9e91262385efbf81acdc9a790133a4d",
+    f"{FIDELITYFX_CORE}/ffx_core_hlsl.h": "c14a6bcb12f40284412b54c584bc86d424e5231fc579211008bcda547c3d5d05",
+    f"{FIDELITYFX_CORE}/ffx_core_gpu_common.h": "2df061c94b04bb4dedb6931a9e8241c1aa94eae826c506a75851a7f72ea4f4e8",
+    f"{FIDELITYFX_CORE}/ffx_core_gpu_common_half.h": "1f7368a8cd327c87c6b8031cf8c2aa32a6c46bb39d8fadf151212dcfd5d61900",
+    f"{FIDELITYFX_CORE}/ffx_core_portability.h": "217281792d09b88ad122055a6361a9303ccbce22238172fa6b30df7978d38968",
+    f"{FIDELITYFX_UPSCALER}/spd/ffx_spd.h": "4d3b02d58b215f7d0d3fcdc4cabfa8f2cd03a8efdde12f770c2142b1ccc81033",
+    f"{FIDELITYFX_UPSCALER}/fsr1/ffx_fsr1.h": "328ee880b26f400f7d8e59ffcdf55b83ae71d6de759e72f106a3c8cfc0d4cc8e",
+    f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_common.h": "b4ee5b5dbf10df0e81d704cfff92507231fb3e3b93f06b9bfa8490f316e7bb66",
+    f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_prepare_inputs.h": "12e14745f8da1df56546873726c6f5ea10e26a944ebaff982fa10f18084280bb",
+    f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_luma_pyramid.h": "3f3362c5115688ad5a868c497c4ce45d0e0019cac51dac277e2f918dac76c242",
+    f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_shading_change_pyramid.h": "69c7d21737ff16affe10fe27053b762debe535f304a451832dc20beadfe56301",
+    f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_shading_change.h": "09097c77256ce5a0a43c286eb3d6e2a5568be7905d9b7374058135df18c2210e",
+    f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_prepare_reactivity.h": "1346c7dd03c39430bcac4e482fb4a33b3e45af76ecfb214cd61b833b036c59ee",
+    f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_luma_instability.h": "ea921c3af883fa5ef20d214749b269d793668ea916d97a749dd86c3320ad1d46",
+    f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_sample.h": "4446848fedae924d28235839c5d2884c3daaa9f02d34f64912a96b670d285f03",
+    f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_upsample.h": "ccff9b22f7051b864d46d1d11a8efd0a0b8dd96d0cb2b94515e61df579deaf60",
+    f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_reproject.h": "2d6f878fd59444d767ff02214256ed93e8fd3a5b4b423bd1a90c9821b757b327",
+    f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_accumulate.h": "d3d47fbf9c83bddbeb6f0d0f05f648b739a7edfaee287ea38fb18bf53ed478a3",
+}  # fmt: skip
 
 # What src/headless prints after CHECK_TICKS ticks, as `build.py check` expects
 # it: a checksum of every tick of runs whose inputs are fixed in advance,
@@ -604,6 +638,22 @@ def fetch_font(font: Font) -> None:
     fetch_file(font.licence_url, font.licence_sha256, font.licence)
 
 
+def fetch_fidelityfx() -> None:
+    for path, sha256 in FIDELITYFX_FILES.items():
+        fetch_file(f"{FIDELITYFX}/{path}", sha256, FIDELITYFX_DIR / path)
+
+
+def fidelityfx_licence() -> bytes:
+    """The MIT licence AMD's files carry at their tops, as text."""
+    first = FIDELITYFX_DIR / next(iter(FIDELITYFX_FILES))
+    lines = []
+    for line in first.read_text().splitlines():
+        if not line.startswith("//"):
+            break
+        lines.append(line.removeprefix("//").removeprefix(" ").rstrip())
+    return ("\n".join(lines).strip() + "\n").encode()
+
+
 def fetch_sdl() -> None:
     name = f"SDL3-{SDL_VERSION}"
     url = f"https://github.com/libsdl-org/SDL/releases/download/release-{SDL_VERSION}/{name}.tar.gz"
@@ -795,10 +845,13 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         "",
         # A .slang file becomes one SPIR-V module holding all of its entry
         # points under their own names. Matrices are laid out column by column,
-        # as our C++ code stores them.
+        # as our C++ code stores them. AMD's headers are found as the SDK's own
+        # shaders find them.
         "rule slang",
         f"  command = {shell_join([str(fetch_slang(host_target()))])} $in -target spirv "
         "-fvk-use-entrypoint-name -matrix-layout-column-major -warnings-as-errors all "
+        f"-I {ninja_path(FIDELITYFX_DIR / FIDELITYFX_UPSCALER)} "
+        f"-I {ninja_path(FIDELITYFX_DIR / FIDELITYFX_CORE)} "
         "-depfile $out.d -o $out",
         "  depfile = $out.d",
         "  deps = gcc",
@@ -867,6 +920,7 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         shaders.append(spirv)
     for font in FONTS:
         fetch_font(font)
+    fetch_fidelityfx()
     compile_flags += [
         f"--embed-dir={obj_dir.relative_to(ROOT)}",
         f"--embed-dir={FONTS_DIR.relative_to(ROOT)}",
@@ -1064,6 +1118,11 @@ def command_package(args: argparse.Namespace) -> None:
         # to travel with them.
         for font in FONTS:
             tar.add(font.licence, arcname=f"{name}/licences/{font.licence_file}")
+        # And the shaders AMD's FidelityFX code is compiled into.
+        licence = fidelityfx_licence()
+        entry = tarfile.TarInfo(f"{name}/licences/FidelityFX-MIT.txt")
+        entry.size = len(licence)
+        tar.addfile(entry, io.BytesIO(licence))
         # The interface's scripts are read where the game is run from, as
         # the map is, and so can be changed while it runs.
         for script in sorted(INTERFACE_SCRIPTS.glob("*.luau")):

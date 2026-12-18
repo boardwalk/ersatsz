@@ -2,6 +2,7 @@
 
 #include "render/math.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -223,6 +224,14 @@ struct Quad {
 
 struct Scene {
     Camera camera;
+    // Where the scene is measured from, in whole metres from wherever the
+    // program measures that from: only how far it moves between frames
+    // matters, which tells how far everything drawn moved.
+    std::array<std::int64_t, 3> origin{};
+    // Whether the camera jumped here from somewhere else since the last
+    // frame, as it does through a portal: nothing seen before is gathered
+    // onto this frame.
+    bool jumped = false;
     // What is seen through the view's doorways, if anything.
     std::optional<Through> through;
     // What shows where a line of sight comes to nothing: the sky.
@@ -245,14 +254,20 @@ struct Scene {
     bool wires = false;
     // For checking pictures: colours every surface by where it is and by
     // nothing else. Each of red, green and blue goes from 0 to 1 and back
-    // along one axis of the scene, every `kPositionWave` units.
+    // along one axis of the scene, every `kPositionWave` units. Shown just
+    // as it is drawn, at the picture's size, not brought up by FSR 3.
     bool positions = false;
     // What is drawn flat over the picture, in order, each over those before.
     std::vector<Quad> overlay;
     // How much of the picture's size, each way, the world is drawn at, from
-    // a third to all of it; it is stretched to fill the picture. What is
-    // drawn over it is always drawn at the picture's own size.
+    // a third to all of it; FSR 3 brings it up to the picture's size,
+    // gathering each frame onto those before it. What is drawn over it is
+    // always drawn at the picture's own size.
     float render_scale = 1.0F;
+    // How much the world is sharpened after that, from 0 to 1 as AMD's FSR
+    // 3 measures it: 1 the most, and each 0.1 down a fifth of a stop less,
+    // so that 0 is still a little. 0.8 is what AMD's own sample uses.
+    float sharpening = 0.8F;
 };
 
 } // namespace render
