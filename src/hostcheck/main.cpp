@@ -1,0 +1,268 @@
+// Checks the host with several players: that they join in seats of their
+// own, as the characters they ask for or as new ones, and are refused a
+// character someone is playing; that each is asked for what its own player
+// asks; that characters stop each other; and, in a world that is kept,
+// that a new player comes in beside the one who is there, that one who
+// leaves is kept and comes back where they were, and that the world and
+// its characters are there when it is opened again. The world's land is
+// that of a map made level, kept in a folder of its own under the
+// system's temporary folder, which is taken away after.
+//
+//     ersatsz-hostcheck MAP
+//
+// MAP is a map as ersatsz-mapgen writes one: a small one is enough.
+
+#include "host/host.h"
+#include "host/link.h"
+#include "physics/runtime.h"
+#include "sim/sim.h"
+#include "world/dungeon.h"
+#include "world/map.h"
+#include "world/map_land.h"
+#include "world/pieces.h"
+#include "world/position.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <exception>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace {
+
+int checks = 0;
+int failures = 0;
+
+void expect(bool ok, const char* what) {
+    checks += 1;
+    if (!ok) {
+        failures += 1;
+        std::printf("FAILED: %s\n", what);
+    }
+}
+
+// What the host has told since it was last asked, taken off the link.
+struct Heard {
+    std::vector<host::Welcome> welcomes;
+    std::vector<host::Refused> refused;
+    std::vector<host::Characters> lists;
+    std::vector<host::Going> goings;
+    std::size_t placed = 0;
+    std::size_t worlds = 0;
+};
+
+Heard heard(host::Host& host) {
+    host.hear();
+    Heard all;
+    std::deque<host::Told>& told = host.link()->told;
+    for (; !told.empty(); told.pop_front()) {
+        const host::Told& each = told.front();
+        if (const auto* welcome = std::get_if<host::Welcome>(&each)) {
+            all.welcomes.push_back(*welcome);
+        } else if (const auto* no = std::get_if<host::Refused>(&each)) {
+            all.refused.push_back(*no);
+        } else if (const auto* list = std::get_if<host::Characters>(&each)) {
+            all.lists.push_back(*list);
+        } else if (const auto* going = std::get_if<host::Going>(&each)) {
+            all.goings.push_back(*going);
+        } else if (std::holds_alternative<host::Placed>(each)) {
+            all.placed += 1;
+        } else {
+            all.worlds += 1;
+        }
+    }
+    return all;
+}
+
+Heard asked(host::Host& host, const host::Asked& what) {
+    host.link()->asked.push_back(what);
+    return heard(host);
+}
+
+// The characters there are, as the host lists them.
+std::vector<host::Character> listed(host::Host& host) {
+    const Heard all = asked(host, host::List{});
+    return all.lists.size() == 1 ? all.lists.front().characters : std::vector<host::Character>();
+}
+
+float apart(const world::Position& a, const world::Position& b) {
+    const world::Vec3 between = world::from_to(a, b);
+    return std::hypot(between.x, between.y, between.z);
+}
+
+// A floor twenty metres by ten, to stand on, and a start near its west end.
+world::Dungeon floor_level() {
+    world::Dungeon level;
+    const world::Cell base(5000, 20, -3000);
+    level.pieces.push_back(world::on_grid(
+        world::Shape::Box, {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
+        world::Surface::Stone, world::Side::East));
+    level.start = world::position_of(base + world::Cell(4, 0, 10));
+    return level;
+}
+
+// A level on its own: every player is new, and each has its own seat,
+// character and input.
+void checks_level() {
+    host::Host host(floor_level(), std::nullopt, nullptr, false);
+    expect(heard(host).worlds == 1, "the host tells the world first");
+    const Heard first = asked(host, host::Join{.seat = 1, .character = std::nullopt});
+    const Heard second = asked(host, host::Join{.seat = 2, .character = std::nullopt});
+    expect(first.welcomes.size() == 1 && second.welcomes.size() == 1 &&
+               first.welcomes.front().number == 1 && second.welcomes.front().number == 2 &&
+               first.welcomes.front().seat == 1 && second.welcomes.front().seat == 2 &&
+               first.welcomes.front().character != second.welcomes.front().character,
+           "two players join, each a new character with a seat and a number of its own");
+    if (first.welcomes.empty() || second.welcomes.empty()) {
+        return;
+    }
+    const sim::CharacterId walker = first.welcomes.front().character;
+    const sim::CharacterId stander = second.welcomes.front().character;
+    expect(asked(host, host::Join{.seat = 1, .character = std::nullopt}).refused.size() == 1 &&
+               asked(host, host::Join{.seat = 3, .character = 2}).refused.size() == 1,
+           "a seat with a player in it, and a character someone is playing, are refused");
+    const std::vector<host::Character> all = listed(host);
+    expect(all.size() == 2 && all.at(0).playing && all.at(1).playing && all.at(1).number == 2,
+           "the characters being played are listed");
+
+    // They start 1.2 m apart. The first walks east into the second, which
+    // stands; then the second walks on east and the first stands.
+    const world::Position stood = host.simulation().character(stander).feet;
+    for (int tick = 0; tick < 90; ++tick) {
+        host.link()->asked.emplace_back(host::Input{.seat = 1, .input = {.move_x = 127}});
+        host.tick();
+    }
+    const float short_of = world::from_to(host.simulation().character(walker).feet, stood).x;
+    expect(short_of > (2.0F * sim::kCharacterRadius) - 0.01F && short_of < 0.9F &&
+               apart(stood, host.simulation().character(stander).feet) < 0.01F,
+           "each character is asked for what its own player asks, and one stops another");
+    const world::Position waited = host.simulation().character(walker).feet;
+    for (int tick = 0; tick < 60; ++tick) {
+        host.link()->asked.emplace_back(host::Input{.seat = 2, .input = {.move_x = 127}});
+        host.tick();
+    }
+    // The first had been pushing on: it comes to rest within half a metre.
+    expect(world::from_to(stood, host.simulation().character(stander).feet).x > 4.0F &&
+               apart(waited, host.simulation().character(walker).feet) < 0.5F,
+           "and one that is asked for nothing comes to rest");
+    static_cast<void>(asked(host, host::Leave{.seat = 1}));
+    const std::vector<host::Character> left = listed(host);
+    expect(left.size() == 1 && left.front().number == 2 &&
+               asked(host, host::Join{.seat = 1, .character = 1}).welcomes.size() == 1,
+           "a player who leaves is gone, and their seat and their number can be had again");
+}
+
+// A world that is kept, on the level land of a map.
+void checks_world(const std::shared_ptr<const world::MapLand>& map,
+                  const std::filesystem::path& keep) {
+    const host::WorldSetup setup = {.start = std::nullopt, .keep = keep, .block = 4, .levels = 11};
+    world::Position left_at;
+    {
+        std::optional<host::Opened> opened = host::open_world(*map, setup);
+        expect(opened.has_value(), "a world is begun where none is kept");
+        if (!opened) {
+            return;
+        }
+        host::Host host(std::move(opened->level), std::move(opened->state), map, false);
+        static_cast<void>(heard(host));
+        const Heard first = asked(host, host::Join{.seat = 1, .character = std::nullopt});
+        expect(first.welcomes.size() == 1 && first.welcomes.front().number == 1 &&
+                   first.placed == 2 && first.goings.size() == 1 && first.goings.front().site == 1U,
+               "the first player is character 1, with two sites placed ahead and one to go to");
+        const Heard second = asked(host, host::Join{.seat = 2, .character = std::nullopt});
+        expect(second.welcomes.size() == 1 && second.welcomes.front().number == 2,
+               "a second joins as a new character, 2");
+        if (first.welcomes.empty() || second.welcomes.empty()) {
+            return;
+        }
+        const sim::CharacterId one = first.welcomes.front().character;
+        const sim::CharacterId two = second.welcomes.front().character;
+        const float beside =
+            apart(host.simulation().character(one).feet, host.simulation().character(two).feet);
+        expect(beside > 0.7F && beside < 2.0F, "and comes into the world beside the first");
+        // The second walks off south for five seconds, and leaves.
+        for (int tick = 0; tick < 300; ++tick) {
+            host.link()->asked.emplace_back(host::Input{.seat = 2, .input = {.move_z = 127}});
+            host.tick();
+        }
+        left_at = host.simulation().character(two).feet;
+        static_cast<void>(asked(host, host::Leave{.seat = 2}));
+        const std::vector<host::Character> all = listed(host);
+        expect(apart(left_at, host.simulation().character(one).feet) > 20.0F && all.size() == 2 &&
+                   all.at(0).playing && !all.at(1).playing && all.at(1).played == 5,
+               "one who leaves is listed as not playing, with how long they played");
+        const Heard back = asked(host, host::Join{.seat = 5, .character = 2});
+        expect(back.welcomes.size() == 1 && back.welcomes.front().number == 2 &&
+                   apart(left_at,
+                         host.simulation().character(back.welcomes.front().character).feet) < 0.01F,
+               "and comes back as that character where they left, in whatever seat");
+        expect(asked(host, host::Join{.seat = 6, .character = 1}).refused.size() == 1 &&
+                   asked(host, host::Join{.seat = 6, .character = 9}).welcomes.size() == 1,
+               "a character being played is refused, and a number nothing is kept under is new");
+        for (int tick = 0; tick < 60; ++tick) {
+            host.tick();
+        }
+    }
+    // Opened again: what the host kept as it went.
+    std::optional<host::Opened> again = host::open_world(*map, setup);
+    expect(again && again->state.places->sites().size() >= 2,
+           "the sites placed are there when the world is opened again");
+    if (!again) {
+        return;
+    }
+    host::Host host(std::move(again->level), std::move(again->state), map, false);
+    const std::vector<host::Character> kept = listed(host);
+    expect(kept.size() == 3 && kept.at(0).number == 1 && kept.at(1).number == 2 &&
+               kept.at(2).number == 9 && !kept.at(0).playing && kept.at(1).played >= 6,
+           "and so are its characters, none of them being played");
+    const Heard back = asked(host, host::Join{.seat = 1, .character = 2});
+    expect(back.welcomes.size() == 1 &&
+               apart(left_at, host.simulation().character(back.welcomes.front().character).feet) <
+                   0.5F,
+           "one of them comes back where the host left them");
+}
+
+int run(const char* map_path) {
+    const physics::Runtime runtime;
+    checks_level();
+    std::optional<world::Map> read = world::load_map(map_path);
+    if (!read || !world::makes_land(*read)) {
+        std::printf("FAILED: %s is not a map that makes land\n", map_path);
+        return 1;
+    }
+    // Level, as the world scene has it until land is made for the game.
+    const auto map =
+        std::make_shared<const world::MapLand>(world::flattened(std::move(*read), 100));
+    const std::filesystem::path keep =
+        std::filesystem::temp_directory_path() /
+        ("ersatsz-hostcheck-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    checks_world(map, keep);
+    std::error_code error;
+    std::filesystem::remove_all(keep, error);
+    std::printf("ersatsz-hostcheck: %d of %d checks passed\n", checks - failures, checks);
+    return failures == 0 ? 0 : 1;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        if (argc != 2) {
+            std::fprintf(stderr, "usage: ersatsz-hostcheck MAP\n");
+            return 2;
+        }
+        return run(argv[1]);
+    } catch (const std::exception& error) {
+        std::printf("FAILED: %s\n", error.what());
+        return 1;
+    }
+}

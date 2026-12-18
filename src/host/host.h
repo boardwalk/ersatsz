@@ -48,26 +48,24 @@ constexpr std::int32_t kLandReach = 768;
 sim::Ground land_ground_of(const world::Land& land);
 
 // What the world has beside its level: what has been placed in it, what
-// had been unlocked in it when it was opened, the player, their way through
-// it; and the store they are kept in, if they are kept, with how many of
-// the sites placed are in it. Each is where it is for as long as the host
-// is.
+// had been unlocked in it when it was opened; the store that and its
+// players are kept in, if they are kept, with how many of the sites placed
+// are in it; and where a new character comes into it, if that was asked
+// for. Each is where it is for as long as the host is.
 struct WorldState {
     std::unique_ptr<world::Places> places;
     world::Unlocked unlocked;
-    std::unique_ptr<world::Player> player;
-    std::unique_ptr<world::Journey> journey;
     std::unique_ptr<store::Store> store;
     std::size_t kept_sites = 0;
+    std::optional<world::Cell> start;
 };
 
-// How the world is opened: which player plays; where they come into the
-// world if they are new and that is asked for; the folder the world and the
-// players are kept in, if they are kept, in a store in the folder called
-// world there (store/store.h; ersatsz-store shows what is in it); and the
-// land's blocks, as world::mapped_land takes them.
+// How the world is opened: where a new character comes into it, if that is
+// asked for and nobody is playing for it to come in beside; the folder the
+// world and its characters are kept in, if they are kept, in a store in the
+// folder called world there (store/store.h; ersatsz-store shows what is in
+// it); and the land's blocks, as world::mapped_land takes them.
 struct WorldSetup {
-    std::uint64_t player = 1;
     std::optional<world::Cell> start;
     std::optional<std::filesystem::path> keep;
     int block = 4;
@@ -81,31 +79,28 @@ struct WorldSetup {
 [[nodiscard]] std::string kept_world(const std::filesystem::path& keep);
 [[nodiscard]] bool keep_world(const std::filesystem::path& keep, std::string_view world);
 
-// The world as it is kept, with a player in it, and the level they are in.
+// The world as it is kept, and its level: the land of the map.
 struct Opened {
     WorldState state;
     world::Dungeon level;
 };
 
-// Reads what has been placed in the world and the player from where they
-// are kept, or begins them anew: a new player comes in at the start asked
-// for, or if none was, the first at a place chosen on the world that is kept
-// in assets and every other somewhere chosen by chance. Then places the
-// player's way ahead of them. Nothing, and says why, if what is kept cannot
-// be read, or there is no land there.
+// Reads what has been placed and unlocked in the world from where it is
+// kept, or begins it anew. Nobody is in it yet: a host has players join.
+// Nothing, and says why, if what is kept cannot be read, or there is no
+// land there.
 std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& setup);
 
 class Host {
 public:
-    // A host of `level`, with one player in it; in the world scene with
+    // A host of `level`, with nobody in it yet; in the world scene with
     // `world` round it, its land made from `map`, which the host keeps for
-    // as long as it is. With `bot`, a bot plays and what the player asks of
-    // the character is not heard. What was placed as the world was opened
-    // is kept at once, and the client is told the level and what has been
-    // placed in it.
+    // as long as it is. With `bot`, a bot plays for every player, and what
+    // they ask of their characters is not heard. The client is told the
+    // level and what has been placed in it.
     Host(world::Dungeon level, std::optional<WorldState> world,
          std::shared_ptr<const world::MapLand> map, bool bot);
-    // The world is kept as the host goes, where it is kept: with the
+    // The world is kept as the host goes, where it is kept: with each
     // character where it has been asked to be put and has not been yet, if
     // it has been asked.
     ~Host();
@@ -119,45 +114,85 @@ public:
         return link_;
     }
 
-    // Takes what has been asked, in order. What is asked of the character is
-    // for the next tick; where the character is put, it is put at once. A
+    // Takes what has been asked, in order. What is asked of a character is
+    // for the next tick; everything else is done at once: players join and
+    // leave, the characters are listed, a character is put somewhere. A
     // client in the host's own program has it hear as soon as it has asked
-    // for the character to be put somewhere, and goes on from there.
+    // for something it goes on from.
+    //
+    // A player joins as a character that is kept where it was, holding
+    // what it held; or as a new one, which comes into the world beside the
+    // player who has been in longest, or with nobody in, where the world
+    // was asked to begin, the first character at a place chosen on the
+    // world that is kept in assets and every other somewhere chosen by
+    // chance. In a level on its own every character is new and comes in
+    // at the level's start.
     void hear();
 
-    // One tick, having heard what was asked. In the world scene, a second
-    // at a time, where the character is goes on the player's trail; when it
-    // goes into the dungeon it was to go into, or comes out of the way out
-    // of one, the next site is looked for, aside while the world goes on,
-    // and the world is kept; and once one has been found, it is placed, and
-    // the client told.
+    // One tick, having heard what was asked. Characters are solid to each
+    // other. In the world scene, a second at a time, where each character
+    // is goes on its player's trail; when it goes into the dungeon it was
+    // to go into, or comes out of the way out of one, the next site is
+    // looked for, aside while the world goes on, and the world is kept;
+    // and once one has been found, it is placed, and the client told.
     void tick();
 
-    // The simulation the player's character is in. A client in the host's
-    // own program draws from it as it stands: there is nothing between them
-    // for the client to make up for with a simulation of its own.
+    // The simulation the players' characters are in. A client in the
+    // host's own program draws from it as it stands: there is nothing
+    // between them for the client to make up for with a simulation of its
+    // own.
     [[nodiscard]] const sim::Simulation& simulation() const {
         return *simulation_;
     }
 
 private:
-    // Puts the character down at `feet` as one new to the world: in the
-    // world scene, holding the keys it held; in a level on its own, with
-    // none, and every key back where it lay and every door shut.
-    void start_again(const world::Position& feet);
-    // In the world scene, keeps what has been placed and unlocked and the
-    // player, with their feet at `feet`, if they are kept: gives them to
-    // the store, which writes them behind.
-    void keep(const world::Position& feet);
+    // A player who is in: the character they play, as it is kept, and
+    // their way through the world, in a world; their seat and which
+    // character of the simulation is theirs; what they ask of it in the
+    // next tick; and what is followed of it from tick to tick.
+    struct Playing {
+        world::Player player;
+        std::unique_ptr<world::Journey> journey;
+        Seat seat = 0;
+        sim::CharacterId character = 0;
+        sim::Input input;
+        std::optional<bot::Walker> walker;
+        // Where their way had got to when the client was last told.
+        std::optional<Going> going;
+        // The next site of their way, while it is being looked for.
+        std::future<std::optional<world::SiteAndWay>> searching;
+        // How many times the character had gone through a portal at the
+        // last tick, and how many ticks it has been followed for.
+        std::uint32_t portals = 0;
+        std::uint64_t ticks = 0;
+    };
+
+    [[nodiscard]] Playing* in_seat(Seat seat);
+    [[nodiscard]] std::vector<Character> characters() const;
+    void join(const Join& asked);
+    [[nodiscard]] std::unique_ptr<world::Journey> journey_of(world::Player& player);
+    // A new character's place in the world, with its way placed ahead of
+    // it: beside whoever has been in longest, or where the world begins.
+    void begin(Playing& playing);
+    void leave(Seat seat);
+    [[nodiscard]] world::Position feet(const Playing& playing) const;
+    // Puts a player's character down at `feet` as one new to the world: in
+    // the world scene, holding the keys it held; in a level on its own,
+    // with none, and every key back where it lay and every door shut.
+    void start_again(Playing& playing, const world::Position& feet);
+    // In the world scene, keeps what has been placed and unlocked and every
+    // player who is in, if they are kept: gives them to the store, which
+    // writes them behind.
+    void keep();
     // The sites that have been placed in the world, oldest first: none
     // outside the world scene.
     [[nodiscard]] const std::deque<world::PlacedSite>& sites() const;
     void hole_new_sites();
-    void tell_going();
-    void came_through_portal();
-    void follow_player();
-    void look_for_next();
-    void place_what_was_found();
+    void tell_going(Playing& playing);
+    void came_through_portal(Playing& playing);
+    void follow(Playing& playing);
+    void look_for_next(Playing& playing);
+    void place_what_was_found(Playing& playing);
 
     // The land of the map that the level's land is made from, if it is made
     // from one. It comes before everything that uses it, so that it is the
@@ -168,23 +203,18 @@ private:
     world::Dungeon level_;
     std::optional<WorldState> world_;
     std::shared_ptr<Link> link_;
-    // What the player asks of the character in the next tick, and where
-    // their way had got to when the client was last told.
-    sim::Input input_;
-    std::optional<Going> going_;
+    bool bot_;
     // How many of the sites placed have a hole in the level's land, and
     // have been told to the client.
     std::size_t holed_ = 0;
-    // The next site of the player's way, while it is being looked for.
-    std::future<std::optional<world::SiteAndWay>> searching_;
     physics::Runtime runtime_;
-    // What is simulated: the player's character, on the level's ground.
+    // What is simulated: the players' characters, on the level's ground.
     std::unique_ptr<sim::Simulation> simulation_;
-    std::optional<bot::Walker> walker_;
-    // How many times the character had gone through a portal at the last
-    // tick, and how many ticks it has been followed for.
-    std::uint32_t portals_ = 0;
-    std::uint64_t ticks_ = 0;
+    // The players who are in, in the order they joined: each stays where it
+    // is, since its way through the world is told which player it is for.
+    std::vector<std::unique_ptr<Playing>> playing_;
+    // The number of the last character put into the simulation.
+    sim::CharacterId last_character_ = 0;
 };
 
 } // namespace host

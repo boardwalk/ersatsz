@@ -107,6 +107,9 @@ std::uint8_t back_turn(const world::Portal& portal) {
     return static_cast<std::uint8_t>(4U - (portal.turn % 4U));
 }
 
+// The seat the stage's one player is in.
+constexpr host::Seat kSeat = 1;
+
 // A site that is placed while the game goes on comes into view over this
 // many seconds, so that if it is in sight it does not leap into it.
 constexpr float kFadeIn = 2.0F;
@@ -142,11 +145,11 @@ public:
     // has been placed in it is added as the host tells of it. With `bot`,
     // the host has a bot play, and the player is not heard. The character
     // is drawn from the host's simulation as it stands.
-    DungeonStage(render::Renderer& renderer, std::unique_ptr<host::Host> host,
-                 host::Welcome welcome, bool bot, bool steady)
+    DungeonStage(render::Renderer& renderer, std::unique_ptr<host::Host> host, world::Dungeon level,
+                 const host::Welcome& welcome, bool bot, bool steady)
         : renderer_(renderer), steady_(steady), bot_(bot), host_(std::move(host)),
           link_(host_->link()), who_(welcome.character), start_(welcome.start),
-          level_(std::move(welcome.level)), portals_(level_.portals.begin(), level_.portals.end()),
+          level_(std::move(level)), portals_(level_.portals.begin(), level_.portals.end()),
           locks_(level_.locks.begin(), level_.locks.end()),
           focus_(world::moved(level_.start, {0.0F, kFocusHeight, 0.0F})),
           capsule_(
@@ -169,7 +172,7 @@ public:
     ~DungeonStage() override {
         try {
             if (flying_) {
-                link_->asked.emplace_back(host::Place{.feet = feet_now()});
+                link_->asked.emplace_back(host::Place{.seat = kSeat, .feet = feet_now()});
             }
         } catch (const std::exception& error) {
             std::fprintf(stderr, "ersatsz: could not keep the world: %s\n", error.what());
@@ -214,7 +217,8 @@ public:
             const sim::Simulation& simulation = host_->simulation();
             const world::Position before = simulation.character(who_).feet;
             const std::uint32_t portals = simulation.portals(who_);
-            link_->asked.emplace_back(host::Input{bot_ ? sim::Input{} : player_input()});
+            link_->asked.emplace_back(
+                host::Input{.seat = kSeat, .input = bot_ ? sim::Input{} : player_input()});
             host_->tick();
             latest_ = simulation.character(who_);
             listen(true);
@@ -614,7 +618,7 @@ private:
     // Has the host put the character down at `feet`, as one new to the
     // world there.
     void start_again(const world::Position& feet) {
-        link_->asked.emplace_back(host::Place{.feet = feet});
+        link_->asked.emplace_back(host::Place{.seat = kSeat, .feet = feet});
         host_->hear();
         cut_camera();
     }
@@ -772,7 +776,9 @@ private:
         for (; !link_->told.empty(); link_->told.pop_front()) {
             const host::Told& told = link_->told.front();
             if (const host::Going* going = std::get_if<host::Going>(&told)) {
-                going_ = *going;
+                if (going->seat == kSeat) {
+                    going_ = *going;
+                }
             } else if (const host::Placed* placed = std::get_if<host::Placed>(&told)) {
                 const world::PlacedSite& site = placed->site;
                 if (level_.land) {
@@ -1071,13 +1077,25 @@ private:
 namespace {
 
 // The stage of the client of a host in this program, which goes with it:
-// the host's welcome is the first thing it has told.
+// the world is the first thing the host has told, and the stage's one
+// player joins it as `character`, or as a new one. Nothing if they are not
+// let in.
 std::unique_ptr<Stage> stage_of(render::Renderer& renderer, std::unique_ptr<host::Host> host,
-                                bool bot, bool steady) {
+                                std::optional<std::uint64_t> character, bool bot, bool steady) {
     std::deque<host::Told>& told = host->link()->told;
-    host::Welcome welcome = std::get<host::Welcome>(std::move(told.front()));
+    world::Dungeon level = std::get<host::World>(std::move(told.front())).level;
     told.pop_front();
-    return std::make_unique<DungeonStage>(renderer, std::move(host), std::move(welcome), bot,
+    host->link()->asked.emplace_back(host::Join{.seat = kSeat, .character = character});
+    host->hear();
+    const auto welcomed = std::ranges::find_if(
+        told, [](const host::Told& each) { return std::holds_alternative<host::Welcome>(each); });
+    if (welcomed == told.end()) {
+        std::fprintf(stderr, "ersatsz: the player could not join the world\n");
+        return nullptr;
+    }
+    const host::Welcome welcome = std::get<host::Welcome>(*welcomed);
+    told.erase(welcomed);
+    return std::make_unique<DungeonStage>(renderer, std::move(host), std::move(level), welcome, bot,
                                           steady);
 }
 
@@ -1085,8 +1103,8 @@ std::unique_ptr<Stage> stage_of(render::Renderer& renderer, std::unique_ptr<host
 std::unique_ptr<Stage> level_stage(render::Renderer& renderer, world::Dungeon level, bool bot,
                                    bool steady) {
     return stage_of(renderer,
-                    std::make_unique<host::Host>(std::move(level), std::nullopt, nullptr, bot), bot,
-                    steady);
+                    std::make_unique<host::Host>(std::move(level), std::nullopt, nullptr, bot),
+                    std::nullopt, bot, steady);
 }
 
 } // namespace
@@ -1132,7 +1150,6 @@ std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldS
     // that for as long as it is.
     auto map = std::make_shared<const world::MapLand>(std::move(*read));
     std::optional<host::Opened> opened = host::open_world(*map, {
-                                                                    .player = setup.player,
                                                                     .start = setup.start,
                                                                     .keep = setup.keep,
                                                                     .block = world::kLandBlock,
@@ -1144,7 +1161,7 @@ std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldS
     return stage_of(renderer,
                     std::make_unique<host::Host>(std::move(opened->level), std::move(opened->state),
                                                  std::move(map), setup.bot),
-                    setup.bot, setup.steady);
+                    setup.player, setup.bot, setup.steady);
 }
 
 } // namespace client

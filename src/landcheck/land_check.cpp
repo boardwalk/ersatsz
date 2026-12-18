@@ -432,7 +432,6 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     }
     const world::MapLand map(std::move(*read));
     std::optional<host::Opened> opened = host::open_world(map, {
-                                                                   .player = 1,
                                                                    .start = start,
                                                                    .keep = std::nullopt,
                                                                    .block = block,
@@ -441,9 +440,20 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     if (!opened || !opened->level.land) {
         return false;
     }
-    world::Dungeon& level = opened->level;
-    for (const world::PlacedSite& site : opened->state.places->sites()) {
-        level.land->holes.push_back(site.hole);
+    // A player joins, so that their way is placed ahead of them: the land
+    // is checked with the holes of those sites in it, and the character
+    // stands where they come in.
+    world::Dungeon level = opened->level;
+    host::Host host(std::move(opened->level), std::move(opened->state),
+                    std::shared_ptr<const world::MapLand>(std::shared_ptr<void>(), &map), false);
+    host.link()->asked.emplace_back(host::Join{.seat = 1, .character = 1});
+    host.hear();
+    for (const host::Told& told : host.link()->told) {
+        if (const host::Placed* placed = std::get_if<host::Placed>(&told)) {
+            level.land->holes.push_back(placed->site.hole);
+        } else if (const host::Welcome* welcome = std::get_if<host::Welcome>(&told)) {
+            level.start = welcome->start;
+        }
     }
     if (!check_land_surface(*level.land)) {
         return false;

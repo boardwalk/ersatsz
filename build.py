@@ -474,6 +474,12 @@ MODULES = [
     ),
     Module("settingscheck", program="ersatsz-settingscheck", uses=("settings",), shipped=False),
     Module("storecheck", program="ersatsz-storecheck", uses=("record", "store"), shipped=False),
+    Module(
+        "hostcheck",
+        program="ersatsz-hostcheck",
+        uses=("record", "store", "world", "physics", "sim", "bot", "host"),
+        shipped=False,
+    ),
     # Looks into a store and changes it, as text.
     Module("storetool", program="ersatsz-store", uses=("record", "store"), shipped=False),
     Module(
@@ -1084,6 +1090,13 @@ def command_check(args: argparse.Namespace) -> None:
         print("".join(result.stdout.splitlines(keepends=True)[-2:]) + result.stderr, end="")
         if result.returncode != 0:
             fail(f"ersatsz-mapgen failed (exit code {result.returncode})")
+        # The host is checked on the land of the map that has just been made.
+        result = start(
+            [plan.programs["hostcheck"], str(plan.out_dir / "map" / "world.map")]
+        ).result()
+        print(result.stdout + result.stderr, end="")
+        if result.returncode != 0:
+            fail(f"ersatsz-hostcheck failed (exit code {result.returncode})")
         wrong = 0
         for (what, constant, expected, command), future in zip(checks, sums):
             result = future.result()

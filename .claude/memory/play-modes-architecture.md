@@ -198,3 +198,49 @@ store, loads one, and gets or puts one key: "sounds excellent. We should
 definitely have that." My choices within it, put to them and not
 objected to: our own codec, and field names as text.
 
+**Step 4, split screen: the user's answers, 2026-12-18.**
+- Joining: "Players are going to want to play their own character, and
+  they will want to drop in and drop out." After pushing a button to join,
+  a player selects an existing character or creates a new one, on "a
+  character select screen of sorts ... something simple you create with
+  our UI framework. It would be a pretty good test of that functionality."
+  A character that has already joined cannot be selected, "or at least
+  your selection would be rejected and you would be given a chance to
+  choose again."
+- A brand-new second player comes into the world beside player 1 (my
+  recommendation, which they chose); a kept one comes back where they were.
+- Not asked, my defaults: every device is its own player and joins with a
+  button (Start on a gamepad, Enter on the keyboard); the game still
+  starts with one player in, `--player N`'s character, whose devices are
+  whichever is used first; two players side by side, more in quarters, as
+  a setting; characters are the kept players, shown by number until they
+  have names; characters are solid to each other in the host.
+- My build order within the step: (a) the host holds several players,
+  who join, leave and are listed over the link; (b) the renderer draws
+  several panes, each with its own targets and FSR history; (c) the
+  client has a seat for each player, routes devices, and has the
+  character select.
+
+**Step 4 (a) built and committed 2026-12-18: the host holds
+several players.** `host/link.h`: a client's players are in seats (a
+number the client picks). Asked: `List`, `Join{seat, character?}` (a
+number, or none for a new character; a number nothing is kept under makes
+a new one with it), `Leave{seat}`, `Input{seat, input}`, `Place{seat,
+feet}`. Told: `World{level}` first, `Characters`, `Welcome{seat, number,
+character, start}`, `Refused{seat}`, `Placed{site}`, `Going{seat, ...}`.
+`open_world` no longer reads a player: the level is the map's land, the
+same for everyone, and `Host` has players join (`Host::Playing`: the kept
+player, its journey, seat, sim character, input, bot, site search). A new
+character comes in beside whoever has been in longest, or with nobody in
+by the old rule; a kept one where it was. The host ticks with characters
+solid to each other. The stage still has one seat (`kSeat`), joining
+`--player N`. `ersatsz-hostcheck MAP` (17 checks, 0.13 s) is run by
+`build.py check` on the small map that step generates
+(`build/<config>/map/world.map`), level-only and in a kept world; a
+planted fault letting a character be played twice was caught. A one-player
+bot run keeps the same world record for record and ends on the same
+picture as before. Next: (b) the renderer draws several panes (today one
+`Scene`, one set of targets, one FSR context, `followed_` for the screen
+and the doorway view); (c) seats in the client, devices, character
+select.
+
