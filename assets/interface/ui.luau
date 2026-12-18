@@ -69,7 +69,9 @@
 --   ui.list{ gap = 0, ...rows }                 rows one under another that
 --                                               scroll, in a box `height` high,
 --                                               or with `max_height`, as high
---                                               as its rows up to that
+--                                               as its rows up to that; a bar
+--                                               down its right side shows how
+--                                               far, when there is further
 --
 -- Any widget may also have `on_click = function(node) end`, which makes it
 -- one that can be clicked, and focused (see Input). The widgets that take
@@ -123,7 +125,9 @@
 --     and the window takes every move till then. The left button on a widget
 --     that can be clicked presses it, and letting go over it clicks it; on a
 --     slider it moves it; on a window's title it drags the window. The wheel
---     over a list scrolls it. Otherwise the mouse goes on to the game.
+--     over a list scrolls it, and so does its bar: dragged by its thumb, or
+--     pressed off the thumb, which brings the thumb's middle there to be
+--     dragged from. Otherwise the mouse goes on to the game.
 --   - The keyboard goes to a field with the focus, if there is one, which a
 --     click on it gives it.
 --   - Otherwise the keyboard and the gamepad go to the topmost modal window,
@@ -136,7 +140,8 @@
 --
 -- A widget knows how it stands in its state (ui.state): `hovered` while the
 -- mouse is over it or over what is in it, `pressed` while it is held down
--- with the mouse over it, and `focused` while it has the focus. The toolkit
+-- with the mouse over it, and `focused` while it has the focus. A list has
+-- `bar` while the mouse is over its bar or holds it. The toolkit
 -- marks them; a widget looks at them as it is drawn. The focus is shown only
 -- when the keyboard or the gamepad last moved it.
 --
@@ -164,6 +169,7 @@ export type State = {
     hovered: boolean?,
     pressed: boolean?,
     focused: boolean?,
+    bar: boolean?,
     -- A slider's value while it is moved; which half of a menu was pressed;
     -- a field's text, its cursor and how far it is scrolled while it is typed
     -- in; how far a list is scrolled.
@@ -457,7 +463,17 @@ ui.theme = {
     slider = { width = 160, track = 4, thumb = 12 },
     menu = { least = 120, arrow = 22 },
     field = { width = 180, ground = { 0.04, 0.05, 0.06 }, cursor = 1 },
-    list = { height = 160, bar = 4, step = 40, track = { 1, 1, 1, 0.06 }, thumb = { 1, 1, 1, 0.32 } },
+    -- A list's bar is drawn `bar` wide, and takes the mouse `grab` wide.
+    list = {
+        height = 160,
+        bar = 4,
+        grab = 12,
+        step = 40,
+        track = { 1, 1, 1, 0.06 },
+        thumb = { 1, 1, 1, 0.32 },
+        hovered = { 1, 1, 1, 0.5 },
+        held = { 1, 1, 1, 0.7 },
+    },
     window = {
         ground = { 0.07, 0.08, 0.1, 0.97 },
         pad = 8,
@@ -633,7 +649,7 @@ local function measure(node: Node): (number, number)
         node.content = h
         local most = node.max_height
         local high = node.height or (if most then math.min(h, most) else ui.theme.list.height)
-        node.nw, node.nh = node.width or (w + 2 * ui.theme.list.bar), high
+        node.nw, node.nh = node.width or (w + ui.theme.list.grab), high
         return node.nw, node.nh
     end
     node.nw, node.nh = node.width or (w + 2 * pad), node.height or (h + 2 * pad)
@@ -653,6 +669,14 @@ local function scrolled(list: Node): number
     local scroll = math.clamp(list.state.scroll or 0, 0, most)
     list.state.scroll = scroll
     return scroll
+end
+
+-- The thumb of the bar of a list with more rows than show: its top, and how
+-- long it is.
+local function thumb_of(list: Node): (number, number)
+    local content = list.content or 0
+    local length = math.min(list.h, math.max(ui.theme.list.bar * 4, list.h * list.h / content))
+    return list.y + (list.h - length) * scrolled(list) / (content - list.h), length
 end
 
 local function arrange(node: Node, left_at: number, top_at: number, width: number, height: number)
@@ -680,11 +704,11 @@ local function arrange(node: Node, left_at: number, top_at: number, width: numbe
         return
     end
     if node.kind == "list" then
-        -- Its rows down a column as wide as the list less its scrollbar,
-        -- moved up by how far it is scrolled.
+        -- Its rows down a column as wide as the list less its bar, moved up
+        -- by how far it is scrolled.
         local at = y - scrolled(node)
         local gap = node.gap or 0
-        local across = w - 2 * ui.theme.list.bar
+        local across = w - ui.theme.list.grab
         for _, child in children do
             arrange(child, x, at, across, child.nh)
             at += child.nh + gap
@@ -848,9 +872,10 @@ drawers.list = function(node: Node)
         local bar = theme.bar
         local x = node.x + node.w - bar
         fill(x, node.y, bar, node.h, theme.track)
-        local length = math.max(bar * 4, node.h * node.h / content)
-        local top = node.y + (node.h - length) * scrolled(node) / (content - node.h)
-        fill(x, top, bar, length, theme.thumb)
+        local top, length = thumb_of(node)
+        local state = node.state
+        local color = if not state.bar then theme.thumb elseif state.pressed then theme.held else theme.hovered
+        fill(x, top, bar, length, color)
     end
 end
 
@@ -1406,13 +1431,15 @@ end
 
 -- What holds the mouse while a button is held: the button, the window it
 -- was pressed in, and what in it: a node, the title being dragged from
--- (dx, dy) or the close button.
+-- (dx, dy), the close button, or the bar of the list that is the node, by
+-- its thumb dy down from the thumb's top.
 type Held = {
     button: string,
     win: Window,
     node: Node?,
     drag: boolean?,
     close: boolean?,
+    bar: boolean?,
     dx: number,
     dy: number,
 }
@@ -1479,17 +1506,38 @@ local function pressable_in(path: { Node }): Node?
     return nil
 end
 
--- Marks what is under the mouse hovered, and nothing else.
+-- The list whose bar is under a point, of the nodes under it: one with more
+-- rows than show, and the outermost, its bar being drawn over what is in it.
+local function bar_at(path: { Node }, x: number): Node?
+    for _, node in path do
+        if node.kind == "list" and (node.content or 0) > node.h and x >= node.x + node.w - ui.theme.list.grab then
+            return node
+        end
+    end
+    return nil
+end
+
+-- Marks what is under the mouse hovered, and nothing else; and a list's bar
+-- under it or held by it.
 local function hover()
     for _, state in hovered do
         state.hovered = nil
+        state.bar = nil
     end
     hovered = {}
     for _, win in open do
         win.close_hovered = nil
     end
     local x, y = mouse_x, mouse_y
-    if x == nil or y == nil or held then
+    if x == nil or y == nil then
+        return
+    end
+    if held then
+        local list = held.node
+        if held.bar and list then
+            list.state.bar = true
+            table.insert(hovered, list.state)
+        end
         return
     end
     local win = window_at(x, y)
@@ -1497,9 +1545,14 @@ local function hover()
         if win.title and win.on_close and inside(x, y, win:close_box()) then
             win.close_hovered = true
         end
-        for _, node in path_at(win, x, y) do
+        local path = path_at(win, x, y)
+        for _, node in path do
             node.state.hovered = true
             table.insert(hovered, node.state)
+        end
+        local list = bar_at(path, x)
+        if list then
+            list.state.bar = true
         end
     end
 end
@@ -1658,6 +1711,7 @@ let_go = function(win: Window)
         held = nil
         if node then
             node.state.pressed = nil
+            node.state.bar = nil
             if node.release then
                 node.release(node)
             end
@@ -1706,8 +1760,18 @@ local function command(win: Window, e: host.Event)
     end
 end
 
+-- Scrolls a list in a window to where its bar's thumb has its top at a
+-- height. The window is laid out again, not the list alone: a list held
+-- through a refresh is the one from before it, whose state the new one has.
+local function slide_bar(win: Window, list: Node, top: number)
+    local _, length = thumb_of(list)
+    local along = (top - list.y) / math.max(1, list.h - length)
+    list.state.scroll = math.round(along * ((list.content or 0) - list.h))
+    win:lay_out()
+end
+
 -- The left button pressed in a window: on its title, to drag it or close
--- it; or on what is in it.
+-- it; on a list's bar, to scroll it; or on what is in it.
 local function press_in(win: Window, e: host.MouseDown)
     if win.title and e.y < win.box_y + win:title_height() then
         local closing = win.on_close ~= nil and inside(e.x, e.y, win:close_box())
@@ -1721,7 +1785,17 @@ local function press_in(win: Window, e: host.MouseDown)
         }
         return
     end
-    local target = pressable_in(path_at(win, e.x, e.y))
+    local path = path_at(win, e.x, e.y)
+    local list = bar_at(path, e.x)
+    if list then
+        local top, length = thumb_of(list)
+        local dy = if e.y >= top and e.y < top + length then e.y - top else length / 2
+        held = { button = e.name, win = win, node = list, bar = true, dx = 0, dy = dy }
+        list.state.pressed = true
+        slide_bar(win, list, e.y - dy)
+        return
+    end
+    local target = pressable_in(path)
     held = { button = e.name, win = win, node = target, dx = 0, dy = 0 }
     if target then
         target.state.pressed = true
@@ -1739,6 +1813,8 @@ local function held_move(holding: Held, e: host.MouseMove)
         local x = math.clamp(e.x - holding.dx, 40 - win.box_w, picture_width - 40)
         local y = math.clamp(e.y - holding.dy, 0, math.max(0, picture_height - win:title_height()))
         win:move(x, y)
+    elseif node and holding.bar then
+        slide_bar(holding.win, node, e.y - holding.dy)
     elseif node then
         node.state.pressed = over(node, e.x, e.y) or nil
         if node.drag then
@@ -1760,7 +1836,7 @@ local function held_up(holding: Held, e: host.MouseUp)
         if node.release then
             node.release(node)
         end
-        if over(node, e.x, e.y) then
+        if over(node, e.x, e.y) and not holding.bar then
             click(node)
         end
     end
