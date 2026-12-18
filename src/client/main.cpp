@@ -166,6 +166,9 @@ const settings::Section kScreen("screen", "How the game is shown in its window."
 const settings::Number kMostFrames(kScreen, "max_frame_rate", 0.0F, 0.0F, 1000.0F,
                                    "the most frames a second drawn; 0 for as many as the "
                                    "screen shows");
+const settings::Truth kHdr(kScreen, "hdr", true,
+                           "send the screen HDR where the desktop has HDR on for it;\n"
+                           "false for 8-bit sRGB always");
 const settings::Section kInterfaceSection("interface", "The interface drawn over the game.");
 const settings::Number kInterfaceScale(kInterfaceSection, "scale", 1.0F, 0.5F, 3.0F,
                                        "how big the interface is drawn, beside the size the\n"
@@ -350,6 +353,18 @@ render::Window describe(SDL_Window* window) {
         return {
             .width = static_cast<std::uint32_t>(width),
             .height = static_cast<std::uint32_t>(height),
+        };
+    };
+    described.hdr = [window]() -> render::Hdr {
+        const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
+        if (!kHdr.get() ||
+            !SDL_GetBooleanProperty(properties, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false)) {
+            return {};
+        }
+        return {
+            .on = true,
+            .white = SDL_GetFloatProperty(properties, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 0.0F),
+            .headroom = SDL_GetFloatProperty(properties, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 0.0F),
         };
     };
     return described;

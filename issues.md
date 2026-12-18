@@ -75,6 +75,31 @@ commit.
   them,** so above 60 fps they move in steps. It is one of the debugging
   scenes; the game's own scenes draw the character between ticks.
 
+## The picture
+
+- **HDR has not been judged by eye.** Built 2026-12-17: with `screen.hdr`
+  on and the desktop's HDR on, the screen is sent HDR10, white at 203
+  nits times the desktop's white, and told the frame's brightest is the
+  white times the headroom SDL says (here 1572 nits). In bzr, KWin dimmed
+  white to 0.71 when told a brightest the frame did not reach; bzr's last
+  version told the brightest anyway. Compare the interface's white with
+  HDR on and off; if HDR's is dimmer, tell the screen the white instead
+  (`tell_brightness` in renderer.cpp).
+- **Light past white has no chosen look.** Nothing in the world is
+  brighter than white yet. `present.slang` bends what would be, channel
+  by channel, toward the brightest the screen shows: a stand-in. With 4x
+  multisampling, light past white is averaged before that bend, which in
+  bzr brightened edges by up to 95 levels; upscaling replaces
+  multisampling (below).
+- **The world is drawn at the window's size.** Planned, in order: a
+  smaller size to draw at, with the camera jittered; motion vectors,
+  including the far land's and what is seen through portals; then FSR 3.1,
+  ported from bzr (its `fsr3.cpp` and `fsr3.slang`, with AMD's shader
+  headers from the FSR SDK 2.4.0 kit), in place of multisampling. FSR 4
+  when AMD ships it for Linux.
+- **The 8-bit picture is not dithered,** so a smooth gradient could show
+  bands. None seen yet.
+
 ## Simulation
 
 - **When a site is placed depends on the clock.** The search for the next

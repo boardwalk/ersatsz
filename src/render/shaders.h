@@ -33,6 +33,9 @@ inline constexpr unsigned char kMesh[] = {
 inline constexpr unsigned char kOverlay[] = {
 #embed "render/overlay.spv"
 };
+inline constexpr unsigned char kPresent[] = {
+#embed "render/present.spv"
+};
 // NOLINTEND(modernize-avoid-c-arrays)
 #pragma clang diagnostic pop
 
@@ -40,7 +43,9 @@ inline constexpr unsigned char kOverlay[] = {
 
 inline constexpr auto kMesh = detail::words(detail::kMesh);
 inline constexpr auto kOverlay = detail::words(detail::kOverlay);
+inline constexpr auto kPresent = detail::words(detail::kPresent);
 
-static_assert(kMesh[0] == 0x07230203 && kOverlay[0] == 0x07230203, "not SPIR-V");
+static_assert(kMesh[0] == 0x07230203 && kOverlay[0] == 0x07230203 && kPresent[0] == 0x07230203,
+              "not SPIR-V");
 
 } // namespace shaders

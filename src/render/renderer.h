@@ -15,9 +15,11 @@
 struct VkInstance_T;
 struct VkSurfaceKHR_T;
 
-// Draws Scenes with Vulkan. Every frame is drawn into an image the renderer
-// owns; with a window that image is then copied to the screen, and without one
-// it can be read back. So what a test reads is what a player would see.
+// Draws Scenes with Vulkan. Every frame is drawn into images the renderer
+// owns, the world into one and the interface into another, and a last pass
+// puts the two together for the screen. Reading a frame back puts them
+// together the same way, as 8-bit sRGB, so what a test reads is what a
+// player would see on a screen without HDR.
 namespace render {
 
 struct Extent {
@@ -31,6 +33,20 @@ struct Image {
     std::vector<std::uint8_t> rgba;
 };
 
+// Whether a window's picture is to be sent to the screen as HDR, and how
+// bright the desktop shows things there.
+struct Hdr {
+    // Whether HDR is wanted and the desktop has it on for the window's
+    // screen. The picture is sent as HDR10 if the screen also takes that.
+    bool on = false;
+    // The desktop's own white, where 1 is the 80 nits of scRGB's white, as
+    // SDL says it; 0 if not known.
+    float white = 0.0F;
+    // How many times brighter than its white the screen can show; 0 if
+    // not known.
+    float headroom = 0.0F;
+};
+
 // What the renderer needs from a window. Whoever owns the window fills this
 // in, which keeps the windowing library out of the renderer.
 struct Window {
@@ -39,6 +55,9 @@ struct Window {
     // Makes the surface Vulkan presents to, or returns null.
     std::function<VkSurfaceKHR_T*(VkInstance_T*)> create_surface;
     std::function<Extent()> size_in_pixels;
+    // Asked before every frame, so that HDR follows the desktop and the
+    // setting as they change. Leave empty never to send HDR.
+    std::function<Hdr()> hdr;
 };
 
 struct Options {
@@ -92,7 +111,7 @@ public:
     // window, the size asked for.
     [[nodiscard]] Extent picture_size() const;
 
-    // The frame most recently drawn.
+    // The frame most recently drawn, as a screen without HDR shows it.
     [[nodiscard]] Image read_pixels();
 
     [[nodiscard]] const std::string& error() const;

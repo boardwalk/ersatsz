@@ -34,3 +34,4 @@
 - [Draw between ticks](draw-between-ticks.md) — 2026-12-16: fixed tick stays, no 60 fps cap; seen-only things run per frame, simulated ones blended; `src/game` holds what ticks
 - [Interface toolkit](interface-toolkit.md) — 2026-12-17: own Luau toolkit like bzr's ui.lua, distance-field text, linear blending; all 5 steps built, reviewed, fixed and merged to main
 - [Luau typing](luau-typing.md) — 2026-12-17: interface scripts strictly type-checked and linted by ersatsz-luaucheck in check and lint; require ./name and @host/@settings; types generated from C++; tests excluded
+- [Picture pipeline](picture-pipeline.md) — 2026-12-17: HDR built (float world, 8-bit interface, present pass, HDR10, screen.hdr); next render size, motion vectors, FSR 3.1 ported from bzr's shaders, not the SDK

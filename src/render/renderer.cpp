@@ -17,6 +17,7 @@
 #include <cstring>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -26,8 +27,32 @@ namespace render {
 
 namespace {
 
-// Every frame is drawn into images of these formats, whatever the screen uses.
-constexpr VkFormat kColorFormat = VK_FORMAT_R8G8B8A8_SRGB;
+// The world is drawn as light, where 1 is white and more is brighter, in the
+// first of these formats that the device can draw, blend, multisample and
+// read: a small float of 32 bits a pixel, as an 8-bit image is, or else one
+// of 64.
+constexpr std::array kWorldFormats = {
+    VK_FORMAT_B10G11R11_UFLOAT_PACK32,
+    VK_FORMAT_R16G16B16A16_SFLOAT,
+};
+// The interface is drawn over nothing, in 8 bits, since it is never brighter
+// than white. Its colours are multiplied by how much they cover, which is
+// what blending over nothing leaves.
+constexpr VkFormat kInterfaceFormat = VK_FORMAT_R8G8B8A8_SRGB;
+// A frame read back is put together as a screen without HDR shows it.
+constexpr VkFormat kPictureFormat = VK_FORMAT_R8G8B8A8_SRGB;
+// What a screen without HDR takes, either of them; and what one with HDR
+// takes, as HDR10, with either of the others.
+constexpr std::array kSrgbFormats = {VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB};
+constexpr std::array kHdr10Formats = {
+    VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+    VK_FORMAT_A2R10G10B10_UNORM_PACK32,
+};
+// BT.2408's reference white, in nits: what a desktop with HDR on shows its
+// own white as, where SDL says that white is 1.
+constexpr float kReferenceWhite = 203.0F;
+// What the screen is sent without HDR, as the log says it.
+constexpr const char* kSentSrgb = "8-bit sRGB";
 // Depth, and beside it a small number for each pixel, which is used to count
 // how many solid things a cut goes through there.
 constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT_S8_UINT;
@@ -106,6 +131,18 @@ struct PictureData {
     std::array<float, 2> size{};
     std::array<float, 2> unused{};
 };
+
+// What present.slang's Output looks like in memory.
+struct OutputData {
+    std::uint32_t mode = 0;
+    float white = 0.0F;
+    float headroom = 1.0F;
+    float unused = 0.0F;
+};
+
+// How present.slang encodes a frame: as light, for an sRGB image to encode,
+// or as HDR10.
+enum class Encoding : std::uint8_t { Srgb = 0, Hdr10 = 1 };
 
 struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
@@ -334,6 +371,7 @@ public:
             for (VkSemaphore semaphore : presentable_) {
                 vkDestroySemaphore(device_.device, semaphore, nullptr);
             }
+            swapchain_.destroy_image_views(views_);
             vkb::destroy_swapchain(swapchain_);
             destroy_buffer(vertices_);
             destroy_buffer(indices_);
@@ -362,6 +400,12 @@ public:
             vkDestroyPipelineLayout(device_.device, overlay_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_.device, overlay_set_layout_, nullptr);
             vkDestroySampler(device_.device, between_texels_, nullptr);
+            for (const auto& [format, pipeline] : present_pipelines_) {
+                vkDestroyPipeline(device_.device, pipeline, nullptr);
+            }
+            vkDestroyShaderModule(device_.device, present_shader_, nullptr);
+            vkDestroyPipelineLayout(device_.device, present_layout_, nullptr);
+            vkDestroyDescriptorSetLayout(device_.device, present_set_layout_, nullptr);
             for (Target& page : pages_) {
                 destroy_target(page);
             }
@@ -383,7 +427,7 @@ public:
 
     bool start() {
         if (!create_instance() || !create_device() || !create_pipeline() ||
-            !create_overlay_pipeline() || !create_frames() ||
+            !create_overlay_pipeline() || !create_frames() || !create_present() ||
             !resize(options_.window ? options_.window->size_in_pixels() : options_.size)) {
             return false;
         }
@@ -454,6 +498,9 @@ public:
             if (size.width == 0 || size.height == 0) {
                 return true; // minimised: nothing to draw on
             }
+            if (options_.window->hdr) {
+                see_hdr(options_.window->hdr());
+            }
             const bool resized =
                 size.width != window_size_.width || size.height != window_size_.height;
             if ((resized || swapchain_stale_) && !resize(size)) {
@@ -511,11 +558,19 @@ public:
         vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
         record_scene(frame, scene, scene.view, calls, kScreen, seen);
         record_overlay(frame, scene.overlay);
-        // Ready to be copied from, to the screen or by read_pixels.
-        change_layout(frame.commands, screen_.color.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        // Both ready to be put together, for the screen or by read_pixels.
+        for (VkImage image : {screen_.color.image, interface_.image}) {
+            change_layout(frame.commands, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
         if (options_.window) {
-            record_copy_to_screen(frame.commands, images_.at(screen_image));
+            VkImage image = images_.at(screen_image);
+            change_layout(frame.commands, image, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            record_present(frame.commands, views_.at(screen_image), screen_pipeline_,
+                           hdr10_ ? Encoding::Hdr10 : Encoding::Srgb);
+            change_layout(frame.commands, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         }
         vkEndCommandBuffer(frame.commands);
 
@@ -533,43 +588,37 @@ public:
             return image;
         }
         vkQueueWaitIdle(queue_);
+        VkPipeline pipeline = present_pipeline(kPictureFormat);
+        if (pipeline == VK_NULL_HANDLE) {
+            return image;
+        }
         const VkDeviceSize size = VkDeviceSize{extent_.width} * extent_.height * 4;
         Buffer pixels = create_buffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                       VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT);
-        if (pixels.buffer == VK_NULL_HANDLE) {
+        Target picture;
+        if (pixels.buffer == VK_NULL_HANDLE ||
+            !create_image(picture, kPictureFormat, extent_,
+                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                          VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
+            destroy_target(picture);
+            destroy_buffer(pixels);
             return image;
         }
 
-        VkCommandBufferAllocateInfo allocate{};
-        allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        allocate.commandPool = utility_pool_;
-        allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocate.commandBufferCount = 1;
-        VkCommandBuffer commands = VK_NULL_HANDLE;
-        vkAllocateCommandBuffers(device_.device, &allocate, &commands);
-
-        VkCommandBufferBeginInfo begin{};
-        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        vkBeginCommandBuffer(commands, &begin);
-        VkBufferImageCopy region{};
-        region.imageSubresource = kWholeColor;
-        region.imageExtent = {.width = extent_.width, .height = extent_.height, .depth = 1};
-        // draw() leaves the image ready to be copied from.
-        vkCmdCopyImageToBuffer(commands, screen_.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                               pixels.buffer, 1, &region);
-        vkEndCommandBuffer(commands);
-
-        VkCommandBufferSubmitInfo command_info{};
-        command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-        command_info.commandBuffer = commands;
-        VkSubmitInfo2 submit_info{};
-        submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-        submit_info.commandBufferInfoCount = 1;
-        submit_info.pCommandBufferInfos = &command_info;
-        vkQueueSubmit2(queue_, 1, &submit_info, VK_NULL_HANDLE);
-        vkQueueWaitIdle(queue_);
-        vkFreeCommandBuffers(device_.device, utility_pool_, 1, &commands);
+        // draw() leaves the world's picture and the interface's ready to be
+        // put together.
+        run_once([&](VkCommandBuffer commands) {
+            change_layout(commands, picture.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            record_present(commands, picture.view, pipeline, Encoding::Srgb);
+            change_layout(commands, picture.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            VkBufferImageCopy region{};
+            region.imageSubresource = kWholeColor;
+            region.imageExtent = {.width = extent_.width, .height = extent_.height, .depth = 1};
+            vkCmdCopyImageToBuffer(commands, picture.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                   pixels.buffer, 1, &region);
+        });
 
         image.size = extent_;
         image.rgba.resize(static_cast<std::size_t>(size));
@@ -577,6 +626,7 @@ public:
         if (pixels.mapped != nullptr) {
             std::memcpy(image.rgba.data(), pixels.mapped, image.rgba.size());
         }
+        destroy_target(picture);
         destroy_buffer(pixels);
         return image;
     }
@@ -636,6 +686,12 @@ private:
         if (options_.window) {
             for (const std::string& extension : options_.window->instance_extensions) {
                 builder.enable_extension(extension);
+            }
+            // Without it a surface offers sRGB alone, and never HDR10.
+            const auto system = vkb::SystemInfo::get_system_info(vkGetInstanceProcAddr);
+            if (system && system.value().is_extension_available(
+                              VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME)) {
+                builder.enable_extension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
             }
         } else {
             builder.set_headless();
@@ -714,6 +770,10 @@ private:
                         "\". The ones that would do:" + names);
         }
         device_name_ = chosen->name;
+        // For telling the screen how bright an HDR picture is; HDR goes
+        // without it.
+        hdr_metadata_ = surface_ != VK_NULL_HANDLE &&
+                        chosen->enable_extension_if_present(VK_EXT_HDR_METADATA_EXTENSION_NAME);
 
         auto device = vkb::DeviceBuilder(*chosen).build();
         if (!device) {
@@ -726,6 +786,12 @@ private:
             0) {
             return fail("this graphics device cannot keep depth and counts in one image");
         }
+        const auto* const world_format = std::ranges::find_if(
+            kWorldFormats, [this](VkFormat format) { return can_draw_world_in(format); });
+        if (world_format == kWorldFormats.end()) {
+            return fail("this graphics device cannot draw the world in a format that keeps light");
+        }
+        world_format_ = *world_format;
         volkLoadDevice(device_.device);
         queue_ = device_.get_queue(vkb::QueueType::graphics).value();
         queue_family_ = device_.get_queue_index(vkb::QueueType::graphics).value();
@@ -743,6 +809,31 @@ private:
             return fail("vmaCreateAllocator", result);
         }
         return true;
+    }
+
+    // Whether the world can be drawn in `format`: drawn into and blended,
+    // with as many samples a pixel as it is drawn with, and read by shaders
+    // between texels.
+    [[nodiscard]] bool can_draw_world_in(VkFormat format) const {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(device_.physical_device, format, &properties);
+        constexpr std::array kNeeded = {
+            VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT,
+            VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT,
+            VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT,
+            VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
+        };
+        for (const VkFormatFeatureFlagBits feature : kNeeded) {
+            if ((properties.optimalTilingFeatures & feature) == 0) {
+                return false;
+            }
+        }
+        VkImageFormatProperties samples{};
+        return vkGetPhysicalDeviceImageFormatProperties(
+                   device_.physical_device, format, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT, 0,
+                   &samples) == VK_SUCCESS &&
+               (samples.sampleCounts & kSamples) != 0;
     }
 
     bool create_pipeline() {
@@ -954,7 +1045,7 @@ private:
         pipeline_info.pDynamicState = &dynamic_state;
         pipeline_info.layout = pipeline_layout_;
 
-        rendering.pColorAttachmentFormats = &kColorFormat;
+        rendering.pColorAttachmentFormats = &world_format_;
         rendering.depthAttachmentFormat = kDepthFormat;
         rendering.stencilAttachmentFormat = kDepthFormat;
 
@@ -1189,7 +1280,9 @@ private:
         VkPipelineDepthStencilStateCreateInfo depth{};
         depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
         // Each quad over what is under it, by how much it covers; in linear
-        // light, since the picture keeps its colours gamma-encoded.
+        // light, since the image keeps its colours gamma-encoded. Over
+        // nothing to begin with, so what is left is the colours multiplied
+        // by how much they cover, and how much that is altogether.
         VkPipelineColorBlendAttachmentState blend_attachment{};
         blend_attachment.blendEnable = VK_TRUE;
         blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
@@ -1206,7 +1299,7 @@ private:
         VkPipelineRenderingCreateInfo rendering{};
         rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
         rendering.colorAttachmentCount = 1;
-        rendering.pColorAttachmentFormats = &kColorFormat;
+        rendering.pColorAttachmentFormats = &kInterfaceFormat;
 
         VkGraphicsPipelineCreateInfo pipeline_info{};
         pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -1231,6 +1324,245 @@ private:
         return true;
     }
 
+    // What puts a frame together for the screen: see present.slang. Its
+    // set reads the world's picture and the interface's, which change with
+    // the window's size; its pipelines are made as each format written to
+    // is first needed.
+    bool create_present() {
+        const std::array bindings = {
+            VkDescriptorSetLayoutBinding{
+                .binding = 0,
+                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                .descriptorCount = 1,
+                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+                .pImmutableSamplers = nullptr,
+            },
+            VkDescriptorSetLayoutBinding{
+                .binding = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                .descriptorCount = 1,
+                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+                .pImmutableSamplers = nullptr,
+            },
+        };
+        VkDescriptorSetLayoutCreateInfo set_info{};
+        set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        set_info.bindingCount = static_cast<std::uint32_t>(bindings.size());
+        set_info.pBindings = bindings.data();
+        if (const VkResult result = vkCreateDescriptorSetLayout(device_.device, &set_info, nullptr,
+                                                                &present_set_layout_);
+            result != VK_SUCCESS) {
+            return fail("vkCreateDescriptorSetLayout", result);
+        }
+        const VkPushConstantRange push{
+            .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+            .offset = 0,
+            .size = sizeof(OutputData),
+        };
+        VkPipelineLayoutCreateInfo layout_info{};
+        layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        layout_info.setLayoutCount = 1;
+        layout_info.pSetLayouts = &present_set_layout_;
+        layout_info.pushConstantRangeCount = 1;
+        layout_info.pPushConstantRanges = &push;
+        if (const VkResult result =
+                vkCreatePipelineLayout(device_.device, &layout_info, nullptr, &present_layout_);
+            result != VK_SUCCESS) {
+            return fail("vkCreatePipelineLayout", result);
+        }
+        VkShaderModuleCreateInfo module_info{};
+        module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        module_info.codeSize = shaders::kPresent.size() * sizeof(std::uint32_t);
+        module_info.pCode = shaders::kPresent.data();
+        if (const VkResult result =
+                vkCreateShaderModule(device_.device, &module_info, nullptr, &present_shader_);
+            result != VK_SUCCESS) {
+            return fail("vkCreateShaderModule", result);
+        }
+        VkDescriptorSetAllocateInfo allocate{};
+        allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        allocate.descriptorPool = descriptor_pool_;
+        allocate.descriptorSetCount = 1;
+        allocate.pSetLayouts = &present_set_layout_;
+        if (const VkResult result =
+                vkAllocateDescriptorSets(device_.device, &allocate, &present_set_);
+            result != VK_SUCCESS) {
+            return fail("vkAllocateDescriptorSets", result);
+        }
+        return true;
+    }
+
+    // The pipeline that puts a frame together into an image of `format`,
+    // made the first time it is asked for; null if it cannot be made.
+    VkPipeline present_pipeline(VkFormat format) {
+        for (const auto& [made_for, pipeline] : present_pipelines_) {
+            if (made_for == format) {
+                return pipeline;
+            }
+        }
+        const std::array stages = {
+            VkPipelineShaderStageCreateInfo{
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .stage = VK_SHADER_STAGE_VERTEX_BIT,
+                .module = present_shader_,
+                .pName = "vertex_present",
+                .pSpecializationInfo = nullptr,
+            },
+            VkPipelineShaderStageCreateInfo{
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+                .module = present_shader_,
+                .pName = "fragment_present",
+                .pSpecializationInfo = nullptr,
+            },
+        };
+        VkPipelineVertexInputStateCreateInfo vertex_input{};
+        vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+        VkPipelineInputAssemblyStateCreateInfo assembly{};
+        assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+        assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportStateCreateInfo viewport{};
+        viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+        viewport.viewportCount = 1;
+        viewport.scissorCount = 1;
+        const std::array dynamic = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dynamic_state{};
+        dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+        dynamic_state.dynamicStateCount = static_cast<std::uint32_t>(dynamic.size());
+        dynamic_state.pDynamicStates = dynamic.data();
+        VkPipelineRasterizationStateCreateInfo raster{};
+        raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+        raster.polygonMode = VK_POLYGON_MODE_FILL;
+        raster.cullMode = VK_CULL_MODE_NONE;
+        raster.lineWidth = 1.0F;
+        const VkPipelineMultisampleStateCreateInfo multisample{
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+            .sampleShadingEnable = VK_FALSE,
+            .minSampleShading = 0.0F,
+            .pSampleMask = nullptr,
+            .alphaToCoverageEnable = VK_FALSE,
+            .alphaToOneEnable = VK_FALSE,
+        };
+        VkPipelineDepthStencilStateCreateInfo depth{};
+        depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        VkPipelineColorBlendAttachmentState blend_attachment{};
+        blend_attachment.colorWriteMask = 0xFU;
+        VkPipelineColorBlendStateCreateInfo blend{};
+        blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        blend.attachmentCount = 1;
+        blend.pAttachments = &blend_attachment;
+        VkPipelineRenderingCreateInfo rendering{};
+        rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachmentFormats = &format;
+
+        VkGraphicsPipelineCreateInfo pipeline_info{};
+        pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        pipeline_info.pNext = &rendering;
+        pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
+        pipeline_info.pStages = stages.data();
+        pipeline_info.pVertexInputState = &vertex_input;
+        pipeline_info.pInputAssemblyState = &assembly;
+        pipeline_info.pViewportState = &viewport;
+        pipeline_info.pRasterizationState = &raster;
+        pipeline_info.pMultisampleState = &multisample;
+        pipeline_info.pDepthStencilState = &depth;
+        pipeline_info.pColorBlendState = &blend;
+        pipeline_info.pDynamicState = &dynamic_state;
+        pipeline_info.layout = present_layout_;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        if (const VkResult result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1,
+                                                              &pipeline_info, nullptr, &pipeline);
+            result != VK_SUCCESS) {
+            fail("vkCreateGraphicsPipelines", result);
+            return VK_NULL_HANDLE;
+        }
+        present_pipelines_.emplace_back(format, pipeline);
+        return pipeline;
+    }
+
+    // Has the set that puts a frame together read the pictures just made.
+    void bind_present() {
+        const std::array images = {
+            VkDescriptorImageInfo{
+                .sampler = VK_NULL_HANDLE,
+                .imageView = screen_.color.view,
+                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            },
+            VkDescriptorImageInfo{
+                .sampler = VK_NULL_HANDLE,
+                .imageView = interface_.view,
+                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            },
+        };
+        std::array<VkWriteDescriptorSet, 2> writes{};
+        for (std::uint32_t i = 0; i < writes.size(); ++i) {
+            writes.at(i).sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes.at(i).dstSet = present_set_;
+            writes.at(i).dstBinding = i;
+            writes.at(i).descriptorCount = 1;
+            writes.at(i).descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            writes.at(i).pImageInfo = &images.at(i);
+        }
+        vkUpdateDescriptorSets(device_.device, static_cast<std::uint32_t>(writes.size()),
+                               writes.data(), 0, nullptr);
+    }
+
+    // Records putting the frame together into `target`, which is ready to
+    // be drawn into, with `pipeline`, made for its format.
+    void record_present(VkCommandBuffer commands, VkImageView target, VkPipeline pipeline,
+                        Encoding encoding) const {
+        VkRenderingAttachmentInfo color{};
+        color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        color.imageView = target;
+        color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo rendering{};
+        rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        rendering.renderArea = {
+            .offset = {.x = 0, .y = 0},
+            .extent = {.width = extent_.width, .height = extent_.height},
+        };
+        rendering.layerCount = 1;
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachments = &color;
+        vkCmdBeginRendering(commands, &rendering);
+        const VkViewport viewport{
+            .x = 0.0F,
+            .y = 0.0F,
+            .width = static_cast<float>(extent_.width),
+            .height = static_cast<float>(extent_.height),
+            .minDepth = 0.0F,
+            .maxDepth = 1.0F,
+        };
+        vkCmdSetViewport(commands, 0, 1, &viewport);
+        vkCmdSetScissor(commands, 0, 1, &rendering.renderArea);
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, present_layout_, 0, 1,
+                                &present_set_, 0, nullptr);
+        // ST 2084 runs to 10000 nits. Without HDR, white is white and the
+        // world is shown no brighter.
+        const bool hdr10 = encoding == Encoding::Hdr10;
+        const OutputData output{
+            .mode = static_cast<std::uint32_t>(encoding),
+            .white = hdr10 ? paper_white() / 10000.0F : 0.0F,
+            .headroom = hdr10 ? headroom() : 1.0F,
+            .unused = 0.0F,
+        };
+        vkCmdPushConstants(commands, present_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                           sizeof(output), &output);
+        vkCmdDraw(commands, 3, 1, 0, 0);
+        vkCmdEndRendering(commands);
+    }
+
     bool create_frames() {
         VkCommandPoolCreateInfo pool_info{};
         pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -1241,9 +1573,12 @@ private:
             return fail("vkCreateCommandPool", result);
         }
 
-        // Each frame has a set for each view, and one for the overlay.
+        // Each frame has a set for each view, and one for the overlay; and
+        // one set, which every frame shares, puts the pictures together.
         constexpr auto kSets = static_cast<std::uint32_t>(kFramesInFlight * kViews);
         constexpr auto kOverlaySets = static_cast<std::uint32_t>(kFramesInFlight);
+        constexpr std::uint32_t kPresentSets = 1;
+        constexpr std::uint32_t kPresentImages = 2;
         const std::array pool_sizes = {
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
@@ -1255,7 +1590,7 @@ private:
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                .descriptorCount = kSets + (kOverlaySets * kFieldPages),
+                .descriptorCount = kSets + (kOverlaySets * kFieldPages) + kPresentImages,
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_SAMPLER,
@@ -1264,7 +1599,7 @@ private:
         };
         VkDescriptorPoolCreateInfo descriptor_pool_info{};
         descriptor_pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        descriptor_pool_info.maxSets = kSets + kOverlaySets;
+        descriptor_pool_info.maxSets = kSets + kOverlaySets + kPresentSets;
         descriptor_pool_info.poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size());
         descriptor_pool_info.pPoolSizes = pool_sizes.data();
         if (const VkResult result = vkCreateDescriptorPool(device_.device, &descriptor_pool_info,
@@ -1488,12 +1823,9 @@ private:
         return true;
     }
 
-    // Records the drawing of the quads over the screen's picture, which is
-    // left as it was drawn into.
+    // Records the drawing of the quads into the interface's picture, over
+    // nothing, which leaves it as it was drawn into.
     void record_overlay(const Frame& frame, const std::vector<Quad>& overlay) {
-        if (overlay.empty()) {
-            return;
-        }
         std::size_t count = overlay.size();
         if (count > kMaxQuads) {
             if (!said_too_many_quads_) {
@@ -1516,15 +1848,19 @@ private:
                 .softness = quad.softness,
             };
         }
-        vmaFlushAllocation(allocator_, frame.quads.allocation, 0, VK_WHOLE_SIZE);
+        if (count > 0) {
+            vmaFlushAllocation(allocator_, frame.quads.allocation, 0, VK_WHOLE_SIZE);
+        }
 
         VkCommandBuffer commands = frame.commands;
         VkRenderingAttachmentInfo color{};
         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        color.imageView = screen_.color.view;
+        color.imageView = interface_.view;
         color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        // Nothing, which covers nothing.
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        color.clearValue.color = {.float32 = {0.0F, 0.0F, 0.0F, 0.0F}};
         VkRenderingInfo rendering{};
         rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
         rendering.renderArea = {
@@ -1534,10 +1870,14 @@ private:
         rendering.layerCount = 1;
         rendering.colorAttachmentCount = 1;
         rendering.pColorAttachments = &color;
-        // The resolve of the world's samples has to be in the picture first.
-        change_layout(commands, screen_.color.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        // Last frame's interface is not needed.
+        change_layout(commands, interface_.image, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         vkCmdBeginRendering(commands, &rendering);
+        if (count == 0) {
+            vkCmdEndRendering(commands);
+            return;
+        }
         const VkViewport viewport{
             .x = 0.0F,
             .y = 0.0F,
@@ -1651,12 +1991,14 @@ private:
             destroy_target(targets->depth);
             destroy_target(targets->color);
         }
+        destroy_target(interface_);
     }
 
-    // Makes the images a view is drawn into: `seen` for one that is seen
-    // through doorways, whose picture the other view reads.
-    bool create_targets(Targets& targets, bool seen) {
-        return create_target(targets.samples, kColorFormat,
+    // Makes the images a view is drawn into. Its picture is read by a
+    // shader: by the other view's, for what is seen through doorways, or
+    // by the one that puts the frame together.
+    bool create_targets(Targets& targets) {
+        return create_target(targets.samples, world_format_,
                              VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                                  VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
                              kSamples, VK_IMAGE_ASPECT_COLOR_BIT) &&
@@ -1664,11 +2006,9 @@ private:
                              VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                                  VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT,
                              kSamples, kDepthAspects) &&
-               create_target(
-                   targets.color, kColorFormat,
-                   VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                       (seen ? VK_IMAGE_USAGE_SAMPLED_BIT : VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
-                   VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+               create_target(targets.color, world_format_,
+                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                             VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
     }
 
     // Has every frame's sets read what is seen through doorways from the
@@ -1708,34 +2048,48 @@ private:
         drawn_ = false;
 
         if (options_.window) {
-            // The frame is copied to the screen as it is: the screen has to
-            // take gamma-encoded colours, as the frame holds them.
+            // HDR10 if it is wanted and the screen takes it; otherwise sRGB,
+            // which the image encodes as the frame is written into it.
+            const std::optional<VkSurfaceFormatKHR> hdr10 =
+                hdr_.on ? offered(kHdr10Formats, VK_COLOR_SPACE_HDR10_ST2084_EXT) : std::nullopt;
+            const std::optional<VkSurfaceFormatKHR> srgb =
+                offered(kSrgbFormats, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR);
+            if (!hdr10 && !srgb) {
+                return fail("the screen takes no gamma-encoded colours");
+            }
+            const VkSurfaceFormatKHR format = hdr10.value_or(srgb.value_or(VkSurfaceFormatKHR{}));
             auto swapchain = vkb::SwapchainBuilder(device_)
                                  .set_old_swapchain(swapchain_)
-                                 .set_desired_format({
-                                     .format = VK_FORMAT_B8G8R8A8_SRGB,
-                                     .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
-                                 })
-                                 .add_fallback_format({
-                                     .format = VK_FORMAT_R8G8B8A8_SRGB,
-                                     .colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
-                                 })
+                                 .set_desired_format(format)
                                  .set_desired_extent(size.width, size.height)
                                  .set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR)
-                                 .add_image_usage_flags(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
                                  .build();
             if (!swapchain) {
                 return fail("could not make a swapchain: " + swapchain.error().message());
             }
+            swapchain_.destroy_image_views(views_);
+            views_.clear();
             vkb::destroy_swapchain(swapchain_);
             swapchain_ = swapchain.value();
-            if (swapchain_.image_format != VK_FORMAT_B8G8R8A8_SRGB &&
-                swapchain_.image_format != VK_FORMAT_R8G8B8A8_SRGB) {
-                return fail("the screen takes no gamma-encoded colours (" +
+            if (swapchain_.image_format != format.format ||
+                swapchain_.color_space != format.colorSpace) {
+                return fail("the swapchain did not take the format asked for (" +
                             std::to_string(swapchain_.image_format) + ")");
             }
             swapchain_stale_ = false;
             images_ = swapchain_.get_images().value();
+            auto views = swapchain_.get_image_views();
+            if (!views) {
+                return fail("could not view the swapchain's images: " + views.error().message());
+            }
+            views_ = views.value();
+            screen_pipeline_ = present_pipeline(format.format);
+            if (screen_pipeline_ == VK_NULL_HANDLE) {
+                return false;
+            }
+            hdr10_ = hdr10.has_value();
+            say_hdr();
+            tell_brightness();
             // The screen decides its own size; it can differ from what was asked.
             extent_ = {.width = swapchain_.extent.width, .height = swapchain_.extent.height};
 
@@ -1748,11 +2102,104 @@ private:
             }
         }
 
-        if (!create_targets(screen_, false) || !create_targets(through_, true)) {
+        if (!create_targets(screen_) || !create_targets(through_) ||
+            !create_target(interface_, kInterfaceFormat,
+                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                           VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) {
             return false;
         }
         bind_through();
+        bind_present();
         return true;
+    }
+
+    // The first of `formats` that the window's surface offers in `space`.
+    template <std::size_t Count>
+    [[nodiscard]] std::optional<VkSurfaceFormatKHR>
+    offered(const std::array<VkFormat, Count>& formats, VkColorSpaceKHR space) const {
+        std::uint32_t count = 0;
+        vkGetPhysicalDeviceSurfaceFormatsKHR(device_.physical_device, surface_, &count, nullptr);
+        std::vector<VkSurfaceFormatKHR> surface(count);
+        vkGetPhysicalDeviceSurfaceFormatsKHR(device_.physical_device, surface_, &count,
+                                             surface.data());
+        for (const VkFormat format : formats) {
+            const bool found =
+                std::ranges::any_of(surface, [format, space](const VkSurfaceFormatKHR& offer) {
+                    return offer.format == format && offer.colorSpace == space;
+                });
+            if (found) {
+                return VkSurfaceFormatKHR{.format = format, .colorSpace = space};
+            }
+        }
+        return std::nullopt;
+    }
+
+    // Takes what the window says of HDR. Whether it is on decides the
+    // swapchain's format, and so makes a new one when it changes; how
+    // bright the desktop shows things only changes how a frame is encoded
+    // and what the screen is told.
+    void see_hdr(const Hdr& hdr) {
+        if (hdr.on != hdr_.on) {
+            swapchain_stale_ = true;
+        }
+        const bool brighter = hdr.white != hdr_.white || hdr.headroom != hdr_.headroom;
+        hdr_ = hdr;
+        if (brighter && !swapchain_stale_) {
+            say_hdr();
+            tell_brightness();
+        }
+    }
+
+    // How bright white is shown with HDR, in nits: the desktop's own white.
+    [[nodiscard]] float paper_white() const {
+        return kReferenceWhite * (hdr_.white > 0.0F ? hdr_.white : 1.0F);
+    }
+
+    // How many times brighter than white the world can be shown with HDR.
+    [[nodiscard]] float headroom() const {
+        return std::max(hdr_.headroom, 1.0F);
+    }
+
+    // Says on the error stream what the screen is sent, when that changes.
+    void say_hdr() {
+        std::string now = kSentSrgb;
+        if (hdr10_) {
+            std::array<char, 96> said{};
+            std::snprintf(said.data(), said.size(), "HDR10, white at %.0f nits, up to %.0f",
+                          static_cast<double>(paper_white()),
+                          static_cast<double>(paper_white() * headroom()));
+            now = said.data();
+        } else if (hdr_.on) {
+            now += ": HDR is on, but the screen's surface offers no HDR10";
+        }
+        if (now != said_hdr_) {
+            std::fprintf(stderr, "render: sending %s\n", now.c_str());
+        }
+        said_hdr_ = now;
+    }
+
+    // Tells the screen how bright an HDR10 frame is: its brightest, and its
+    // white as the most a whole frame averages, in BT.2020's primaries and
+    // D65's white.
+    void tell_brightness() const {
+        if (!hdr10_ || !hdr_metadata_ || vkSetHdrMetadataEXT == nullptr) {
+            return;
+        }
+        const float white = paper_white();
+        const float brightest = white * headroom();
+        const VkHdrMetadataEXT metadata{
+            .sType = VK_STRUCTURE_TYPE_HDR_METADATA_EXT,
+            .pNext = nullptr,
+            .displayPrimaryRed = {.x = 0.708F, .y = 0.292F},
+            .displayPrimaryGreen = {.x = 0.170F, .y = 0.797F},
+            .displayPrimaryBlue = {.x = 0.131F, .y = 0.046F},
+            .whitePoint = {.x = 0.3127F, .y = 0.3290F},
+            .maxLuminance = brightest,
+            .minLuminance = 0.0F,
+            .maxContentLightLevel = brightest,
+            .maxFrameAverageLightLevel = white,
+        };
+        vkSetHdrMetadataEXT(device_.device, 1, &swapchain_.swapchain, &metadata);
     }
 
     // Runs a few commands and waits for them to be done.
@@ -1988,10 +2435,10 @@ private:
         return calls;
     }
 
-    // Records the drawing of a view, `which`, into its images, and leaves its
-    // picture ready to be read: copied from, for the screen, or read by a
-    // shader, for what is seen through doorways. `seen` is whether there is
-    // a picture of what is seen through this view's doorways.
+    // Records the drawing of a view, `which`, into its images. What is seen
+    // through doorways is left ready to be read by the screen's view; the
+    // screen's is left to draw() to make ready. `seen` is whether there is a
+    // picture of what is seen through this view's doorways.
     void record_scene(const Frame& frame, const Scene& scene, const View& drawn,
                       const ViewCalls& view, std::size_t which, bool seen) {
         const Targets& targets = which == kScreen ? screen_ : through_;
@@ -2256,23 +2703,6 @@ private:
         draw_calls(commands, view.whole, with(pipeline_));
     }
 
-    void record_copy_to_screen(VkCommandBuffer commands, VkImage screen) const {
-        change_layout(commands, screen, VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        const auto width = static_cast<std::int32_t>(extent_.width);
-        const auto height = static_cast<std::int32_t>(extent_.height);
-        VkImageBlit region{};
-        region.srcSubresource = kWholeColor;
-        region.srcOffsets[1] = {.x = width, .y = height, .z = 1};
-        region.dstSubresource = kWholeColor;
-        region.dstOffsets[1] = {.x = width, .y = height, .z = 1};
-        // A blit, not a plain copy, because the screen may use another format.
-        vkCmdBlitImage(commands, screen_.color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, screen,
-                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_NEAREST);
-        change_layout(commands, screen, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                      VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-    }
-
     bool submit(const Frame& frame, std::uint32_t screen_image) {
         VkCommandBufferSubmitInfo command_info{};
         command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
@@ -2351,6 +2781,14 @@ private:
     VkPipelineLayout overlay_layout_ = VK_NULL_HANDLE;
     VkPipeline overlay_pipeline_ = VK_NULL_HANDLE;
     VkSampler between_texels_ = VK_NULL_HANDLE;
+    // For putting a frame together: see present.slang. A pipeline for each
+    // format written to, and the one for the screen's.
+    VkDescriptorSetLayout present_set_layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout present_layout_ = VK_NULL_HANDLE;
+    VkShaderModule present_shader_ = VK_NULL_HANDLE;
+    VkDescriptorSet present_set_ = VK_NULL_HANDLE;
+    std::vector<std::pair<VkFormat, VkPipeline>> present_pipelines_;
+    VkPipeline screen_pipeline_ = VK_NULL_HANDLE;
     // The pages of fields glyphs are drawn from, each made when it is first
     // put into; whether each has been put into since it was made, which
     // leaves it ready to be read; and texels waiting to be put in them.
@@ -2401,21 +2839,31 @@ private:
     Buffer vertices_;
     Buffer indices_;
 
-    // What a frame is drawn into: for the screen, and for what is seen
-    // through its doorways.
+    // What a frame is drawn into: the world, for the screen and for what is
+    // seen through its doorways, in the first of kWorldFormats the device
+    // can draw it in; and the interface.
     Extent extent_;
+    VkFormat world_format_ = VK_FORMAT_UNDEFINED;
     Targets screen_;
     Targets through_;
+    Target interface_;
 
     // The screen, when there is a window.
     Extent window_size_;
     vkb::Swapchain swapchain_;
     std::vector<VkImage> images_;
+    std::vector<VkImageView> views_;
     // One for each image: signalled when that image is ready to be shown.
     std::vector<VkSemaphore> presentable_;
+    // What the window last said of HDR; whether the screen is sent HDR10;
+    // whether it can be told how bright that is; and what was last said
+    // of what it is sent.
+    Hdr hdr_;
+    bool hdr10_ = false;
+    bool hdr_metadata_ = false;
+    std::string said_hdr_ = kSentSrgb;
 
-    // Meshes replaced where they were since the buffers were last filled.
-    bool drawn_ = false;           // `color_` holds a finished frame
+    bool drawn_ = false;           // the world's and the interface's pictures hold a frame
     bool swapchain_stale_ = false; // the screen changed; make a new swapchain
     // How long the last frame drawn waited.
     Waited waited_;
