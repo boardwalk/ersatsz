@@ -25,11 +25,19 @@ that are only tests may be excluded.
 - The C++ registration tables carry each function's Luau type. `host_types()` and
   `settings_types()` write `assets/interface/types/*.luau`; the checker fails if
   those files are stale, and `ersatsz-luaucheck --write` updates them.
-- Event fields are always present now; the `repeat` field is called `repeated` in
-  scripts.
+- The API is shaped for the checker (2026-12-17, user's go-ahead):
+  - `Event` is a union tagged by `kind`, one type per kind (`KeyDown`, `MouseMove`, ...),
+    each with only its own fields, from `kEventKinds` in host.cpp. The `repeat` field
+    is `repeated`.
+  - `Facts` is a record declared by `interface::kFacts` (host.h); the host refuses
+    undeclared, wrongly typed or missing facts.
+  - Effects carry `color = {...}` as a field, not as numbered entries.
 - Luau gotchas: intersections of table types fail checks, so props types are
-  written out flat. Misspelt fields in table literals are not caught. A function
-  that reassigns its own parameters confuses the solver.
+  written out flat. Misspelt fields in literals are not caught by Luau, so the checker
+  adds an ExtraField rule (tested by tests/luaucheck). Untagged unions of tables with
+  optional fields refuse literals, so tag them, one member per tag value. Narrowing
+  through `a or b` on two tags can leave fields `unknown`, so take tags apart. A
+  function that reassigns its own parameters confuses the solver.
 
 **Why:** catch mistakes in scripts before they run, as the C++ lints do.
 

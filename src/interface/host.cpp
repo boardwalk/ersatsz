@@ -12,14 +12,17 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <utility>
+#include <variant>
 
 namespace interface {
 
@@ -132,6 +135,60 @@ struct Effect {
     float x = 0.0F;
     float y = 0.0F;
 };
+
+// What the scripts are given of an event of each kind besides its kind (see
+// Event), and the Luau type that says so.
+enum EventField : std::uint8_t {
+    kName = 1U << 0U,
+    kText = 1U << 1U,
+    kAt = 1U << 2U, // x and y
+    kValue = 1U << 3U,
+    kKeys = 1U << 4U, // repeated, shift, ctrl and alt
+};
+struct EventKind {
+    std::string_view kind;
+    std::string_view type;
+    unsigned fields;
+};
+constexpr std::array kEventKinds{
+    EventKind{.kind = "mouse_move", .type = "MouseMove", .fields = kAt},
+    EventKind{.kind = "mouse_down", .type = "MouseDown", .fields = kName | kAt},
+    EventKind{.kind = "mouse_up", .type = "MouseUp", .fields = kName | kAt},
+    EventKind{.kind = "wheel", .type = "Wheel", .fields = kAt},
+    EventKind{.kind = "key_down", .type = "KeyDown", .fields = kName | kKeys},
+    EventKind{.kind = "key_up", .type = "KeyUp", .fields = kName | kKeys},
+    EventKind{.kind = "pad_down", .type = "PadDown", .fields = kName},
+    EventKind{.kind = "pad_up", .type = "PadUp", .fields = kName},
+    EventKind{.kind = "pad_axis", .type = "PadAxis", .fields = kName | kValue},
+    EventKind{.kind = "text", .type = "Text", .fields = kText},
+};
+
+const EventKind* event_kind(std::string_view kind) {
+    const auto* found = std::ranges::find(kEventKinds, kind, &EventKind::kind);
+    return found == kEventKinds.end() ? nullptr : found;
+}
+
+// Why the facts are not those kFacts says, or nothing if they are.
+std::optional<std::string> wrong_facts(const Facts& facts) {
+    for (const Fact& fact : facts) {
+        const auto* kind = std::ranges::find(kFacts, fact.name, &FactKind::name);
+        if (kind == kFacts.end()) {
+            return "the client gave a fact interface::kFacts does not have: " + fact.name;
+        }
+        const bool number = std::holds_alternative<double>(fact.value);
+        if (number != (kind->of == FactKind::Of::Number)) {
+            return "the client gave " + fact.name + " as " + (number ? "a number" : "lines") +
+                   ", which interface::kFacts says it is not";
+        }
+    }
+    for (const FactKind& kind : kFacts) {
+        if (kind.always && std::ranges::find(facts, kind.name, &Fact::name) == facts.end()) {
+            return "the client gave no " + std::string(kind.name) +
+                   ", which interface::kFacts says is always there";
+        }
+    }
+    return std::nullopt;
+}
 
 } // namespace
 
@@ -259,7 +316,9 @@ struct Host::Running {
         drawn.clear();
         clips.clear();
         scale = scale_;
-        if (lua_State* L = state.get(); L != nullptr) {
+        if (const std::optional<std::string> wrong = wrong_facts(facts)) {
+            fail(*wrong);
+        } else if (lua_State* L = state.get(); L != nullptr) {
             lua_getref(L, entry_ref);
             lua_getfield(L, -1, "frame");
             lua_remove(L, -2);
@@ -307,8 +366,12 @@ struct Host::Running {
         return taken;
     }
 
+    // The event as the scripts are given it: its kind, and the fields of its
+    // kind (kEventKinds). The client makes no other kinds.
     static void push_event(lua_State* L, const Event& event) {
-        lua_createtable(L, 0, 8);
+        const EventKind* kind = event_kind(event.kind);
+        const unsigned fields = kind == nullptr ? 0U : kind->fields;
+        lua_createtable(L, 0, 5);
         const auto text = [&](const char* key, const std::string& value) {
             lua_pushlstring(L, value.data(), value.size());
             lua_setfield(L, -2, key);
@@ -322,15 +385,25 @@ struct Host::Running {
             lua_setfield(L, -2, key);
         };
         text("kind", event.kind);
-        text("name", event.name);
-        text("text", event.text);
-        number("x", event.x);
-        number("y", event.y);
-        number("value", event.value);
-        truth("repeated", event.repeat);
-        truth("shift", event.shift);
-        truth("ctrl", event.ctrl);
-        truth("alt", event.alt);
+        if ((fields & kName) != 0U) {
+            text("name", event.name);
+        }
+        if ((fields & kText) != 0U) {
+            text("text", event.text);
+        }
+        if ((fields & kAt) != 0U) {
+            number("x", event.x);
+            number("y", event.y);
+        }
+        if ((fields & kValue) != 0U) {
+            number("value", event.value);
+        }
+        if ((fields & kKeys) != 0U) {
+            truth("repeated", event.repeated);
+            truth("shift", event.shift);
+            truth("ctrl", event.ctrl);
+            truth("alt", event.alt);
+        }
     }
 
     // The error, over the top left of the picture.
@@ -375,8 +448,6 @@ struct Host::Running {
         for (const Fact& fact : facts) {
             if (const double* number = std::get_if<double>(&fact.value)) {
                 lua_pushnumber(L, *number);
-            } else if (const std::string* line = std::get_if<std::string>(&fact.value)) {
-                lua_pushlstring(L, line->data(), line->size());
             } else {
                 const auto& lines = std::get<std::vector<std::string>>(fact.value);
                 lua_createtable(L, static_cast<int>(lines.size()), 0);
@@ -617,6 +688,17 @@ struct Host::Running {
         return 0;
     }
 
+    // The colour of the effect at `index`: its color field.
+    static render::Rgba effect_color(lua_State* L, int index) {
+        lua_getfield(L, index, "color");
+        if (lua_isnil(L, -1)) {
+            luaL_error(L, "an effect has a color");
+        }
+        const render::Rgba color = color_at(L, -1);
+        lua_pop(L, 1);
+        return color;
+    }
+
     // A number of points from a field of the table at `index`, or `otherwise`
     // if it has none, made pixels.
     static float field_at(lua_State* L, int index, const char* name, float otherwise, float scale) {
@@ -661,7 +743,7 @@ struct Host::Running {
         if (!lua_isnil(L, -1)) {
             const float width = std::max(0.0F, field_at(L, -1, "width", 4.0F, scale));
             effects.push_back(kept({
-                .color = color_at(L, -1),
+                .color = effect_color(L, -1),
                 .weight = under + (width / 2.0F),
                 .softness = width,
                 .x = 0.0F,
@@ -672,7 +754,7 @@ struct Host::Running {
         lua_getfield(L, index, "shadow");
         if (!lua_isnil(L, -1)) {
             effects.push_back(kept({
-                .color = color_at(L, -1),
+                .color = effect_color(L, -1),
                 .weight = under,
                 .softness = std::max(0.0F, field_at(L, -1, "softness", 0.0F, scale)),
                 .x = field_at(L, -1, "x", 1.0F, scale),
@@ -683,7 +765,7 @@ struct Host::Running {
         if (outline > 0.0F) {
             lua_getfield(L, index, "outline");
             effects.push_back(kept({
-                .color = color_at(L, -1),
+                .color = effect_color(L, -1),
                 .weight = under,
                 .softness = 0.0F,
                 .x = 0.0F,
@@ -809,37 +891,58 @@ std::string host_types() {
     std::string types = R"(--!strict
 -- What require("@host") gives the interface's scripts, for the type checker
 -- and for editors. Written by `ersatsz-luaucheck --write` from
--- src/interface/host.cpp: change it there.
+-- src/interface/host.cpp and host.h: change it there.
 
 -- A colour as it is picked, {r, g, b, a}, each from 0 to 1; a is 1 if it is
 -- left out.
 export type Color = { number }
--- What host.text may draw under a line of text: each a colour, with its
--- sizes in points.
-export type Outline = { [number]: number, width: number? }
-export type Shadow = { [number]: number, x: number?, y: number?, softness: number? }
-export type Glow = { [number]: number, width: number? }
+-- What host.text may draw under a line of text, with sizes in points.
+export type Outline = { color: Color, width: number? }
+export type Shadow = { color: Color, x: number?, y: number?, softness: number? }
+export type Glow = { color: Color, width: number? }
 export type Effects = { outline: Outline?, shadow: Shadow?, glow: Glow? }
 
--- What the client says of how things stand, by name.
-export type Fact = number | string | { string }
-export type Facts = { [string]: Fact }
+-- What the client says of how things stand (interface::kFacts).
+export type Facts = {
+)";
+    for (const FactKind& fact : kFacts) {
+        types += "    -- ";
+        types += fact.about;
+        types += "\n    ";
+        types += fact.name;
+        types += fact.of == FactKind::Of::Number ? ": number" : ": { string }";
+        types += fact.always ? ",\n" : "?,\n";
+    }
+    types += R"(}
 
--- An event from the player's devices. Every field is there; those that say
--- nothing of this kind are "", 0 or false.
-export type Event = {
-    kind: string,
-    name: string,
-    text: string,
-    x: number,
-    y: number,
-    value: number,
-    repeated: boolean,
-    shift: boolean,
-    ctrl: boolean,
-    alt: boolean,
-}
-
+-- An event from the player's devices, a type for each kind, with only the
+-- fields of that kind: see interface::Event.
+)";
+    for (const EventKind& kind : kEventKinds) {
+        types += "export type ";
+        types += kind.type;
+        types += " = { kind: \"";
+        types += kind.kind;
+        types += '"';
+        const auto field = [&](unsigned which, std::string_view text) {
+            if ((kind.fields & which) != 0U) {
+                types += text;
+            }
+        };
+        field(kName, ", name: string");
+        field(kText, ", text: string");
+        field(kAt, ", x: number, y: number");
+        field(kValue, ", value: number");
+        field(kKeys, ", repeated: boolean, shift: boolean, ctrl: boolean, alt: boolean");
+        types += " }\n";
+    }
+    types += "export type Event =\n";
+    for (const EventKind& kind : kEventKinds) {
+        types += &kind == kEventKinds.data() ? "    " : "    | ";
+        types += kind.type;
+        types += '\n';
+    }
+    types += R"(
 -- What an entry gives back.
 export type Entry = {
     frame: (facts: Facts, width: number, height: number) -> (),

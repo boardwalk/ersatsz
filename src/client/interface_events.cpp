@@ -79,7 +79,7 @@ std::optional<interface::Event> interface_event(const SDL_Event& event, float po
     case SDL_EVENT_KEY_UP:
         given.kind = event.key.down ? "key_down" : "key_up";
         given.name = key_name(event.key.key);
-        given.repeat = event.key.repeat;
+        given.repeated = event.key.repeat;
         given.shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
         given.ctrl = (event.key.mod & SDL_KMOD_CTRL) != 0;
         given.alt = (event.key.mod & SDL_KMOD_ALT) != 0;

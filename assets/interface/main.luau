@@ -3,16 +3,8 @@
 -- (settings_panel.luau), which F1 or the gamepad's start button opens and
 -- closes.
 --
--- The client gives each frame (src/client/main.cpp, interface_facts):
---   frame        the frame's number, which --frames takes to play a
---                recording up to it
---   fps          frames a second, over the last half second
---   drawing_ms   how long drawing a frame took, of which gpu_ms waiting on
---                the graphics card and screen_ms on the screen
---   tick_ms      how long a tick of the game takes
---   status       a few lines from the scene: where the character is, and how
---                the game is going
--- The first four are not there until half a second has gone by.
+-- What the client gives each frame is host.Facts (types/host.luau, written
+-- from interface::kFacts).
 
 local host = require("@host")
 local ui = require("./ui")
@@ -21,36 +13,20 @@ local settings_panel = require("./settings_panel")
 local SIZE = 13
 
 -- What the client last told the interface.
-local facts: host.Facts = {}
-
--- A fact that is a number, if the client gave it; 0 if not.
-local function number(name: string): number
-    local value = facts[name]
-    return if type(value) == "number" then value else 0
-end
+local facts: host.Facts = { frame = 0, status = {} }
 
 local function lines_of(): { string }
     local lines: { string } = {}
-    if facts.fps ~= nil then
-        table.insert(lines, string.format("frame %d   %.0f fps", number("frame"), number("fps")))
-        table.insert(
-            lines,
-            string.format(
-                "drawing %.1f ms: %.1f on the GPU, %.1f on the screen",
-                number("drawing_ms"),
-                number("gpu_ms"),
-                number("screen_ms")
-            )
-        )
-        table.insert(lines, string.format("a tick takes %.3f ms", number("tick_ms")))
+    local fps, drawing, gpu, screen, tick = facts.fps, facts.drawing_ms, facts.gpu_ms, facts.screen_ms, facts.tick_ms
+    if fps and drawing and gpu and screen and tick then
+        table.insert(lines, string.format("frame %d   %.0f fps", facts.frame, fps))
+        table.insert(lines, string.format("drawing %.1f ms: %.1f on the GPU, %.1f on the screen", drawing, gpu, screen))
+        table.insert(lines, string.format("a tick takes %.3f ms", tick))
     else
-        table.insert(lines, string.format("frame %d", number("frame")))
+        table.insert(lines, string.format("frame %d", facts.frame))
     end
-    local status = facts.status
-    if type(status) == "table" then
-        for _, line in status do
-            table.insert(lines, line)
-        end
+    for _, line in facts.status do
+        table.insert(lines, line)
     end
     return lines
 end
@@ -79,16 +55,20 @@ local entry: host.Entry = {
         ui.frame(width, height)
     end,
     event = function(e: host.Event): boolean
-        if (e.kind == "key_down" and e.name == "f1" and not e.repeated) or (e.kind == "pad_down" and e.name == "start") then
-            settings_panel.toggle()
-            return true
-        end
-        if e.kind == "key_down" and e.name == "f2" and not e.repeated then
-            if readout:is_open() then
-                readout:close()
-            else
-                readout:open()
+        if e.kind == "key_down" and not e.repeated then
+            if e.name == "f1" then
+                settings_panel.toggle()
+                return true
+            elseif e.name == "f2" then
+                if readout:is_open() then
+                    readout:close()
+                else
+                    readout:open()
+                end
+                return true
             end
+        elseif e.kind == "pad_down" and e.name == "start" then
+            settings_panel.toggle()
             return true
         end
         return ui.event(e)

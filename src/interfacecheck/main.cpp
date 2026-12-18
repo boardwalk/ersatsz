@@ -66,9 +66,18 @@ std::size_t count(const std::vector<render::Quad>& drawn, render::Quad::Kind kin
     return found;
 }
 
+// The least the client gives: the facts that are always there.
+interface::Facts least_facts() {
+    return {
+        {.name = "frame", .value = 0.0},
+        {.name = "status", .value = std::vector<std::string>{}},
+    };
+}
+
 // One frame of the interface from `folder`'s `entry`, looking for changes
 // first.
-std::vector<render::Quad> frame(interface::Host& host, const interface::Facts& facts = {}) {
+std::vector<render::Quad> frame(interface::Host& host,
+                                const interface::Facts& facts = least_facts()) {
     host.look();
     std::vector<render::Quad> drawn;
     host.frame(facts, 640.0F, 360.0F, 1.0F, drawn);
@@ -82,8 +91,8 @@ local shapes = require("./shapes")
 return {
     frame = function(facts, width, height)
         shapes.box(0, 0, width, height)
-        for _, line in facts.lines do
-            host.text(10, 20, line, facts.size, { 1, 1, 1 })
+        for _, line in facts.status do
+            host.text(10, 20, line, 16, { 1, 1, 1 })
         end
     end,
 }
@@ -98,8 +107,8 @@ return {
 )");
     interface::Host host(folder, "main", fonts, face);
     const interface::Facts facts = {
-        {.name = "lines", .value = std::vector<std::string>{"ab", "c"}},
-        {.name = "size", .value = 16.0},
+        {.name = "frame", .value = 1.0},
+        {.name = "status", .value = std::vector<std::string>{"ab", "c"}},
     };
     std::vector<render::Quad> drawn = frame(host, facts);
     expect(host.error().empty() && drawn.size() == 4 &&
@@ -186,7 +195,7 @@ local seen = {}
 return {
     frame = function(_facts, width, height)
         host.fill(0.3, 0, width, height, { 1, 1, 1 })
-        host.text(1.25, 10, seen.kind .. " " .. seen.name .. " " .. tostring(seen.repeated), 10, { 1, 1, 1 })
+        host.text(1.25, 10, seen.kind .. " " .. seen.name .. " " .. tostring(seen.repeated) .. " " .. tostring(seen.x), 10, { 1, 1, 1 })
     end,
     event = function(e)
         seen = e
@@ -195,21 +204,22 @@ return {
 }
 )");
     host.look();
-    interface::Event given{.kind = "key_down", .name = "a", .text = "", .repeat = true};
+    interface::Event given{.kind = "key_down", .name = "a", .text = "", .repeated = true};
     expect(host.event(given), "an event the entry takes is taken");
     given.name = "b";
     expect(!host.event(given), "and one it does not is not");
     std::vector<render::Quad> scaled;
-    host.frame({}, 640.0F, 360.0F, 2.0F, scaled);
+    host.frame(least_facts(), 640.0F, 360.0F, 2.0F, scaled);
     expect(host.error().empty() && !scaled.empty() && scaled[0].left == 1.0F &&
                scaled[0].right == 640.0F && scaled[0].bottom == 360.0F,
            "at twice the scale, the scripts' picture is half the size, its rectangles' edges on "
            "the picture's pixels");
-    const text::Line expected = text::lay_out(fonts, face, "key_down b true", 20.0F, 2.5F, 20.0F);
+    const text::Line expected =
+        text::lay_out(fonts, face, "key_down b true nil", 20.0F, 2.5F, 20.0F);
     expect(scaled.size() == 1 + expected.glyphs.size() &&
                scaled[1].left == expected.glyphs[0].left && scaled[1].top == expected.glyphs[0].top,
            "and its text is drawn at twice the size, in twice as far: the entry is given the "
-           "event as a table");
+           "event as a table, with only the fields of its kind");
 
     write(folder / "main.luau", R"(
 local host = require("@host")
@@ -252,9 +262,9 @@ return {
     frame = function()
         host.text(0, 30, "Hi", 12, { 1, 1, 1 })
         host.text(0, 30, "Hi", 12, { 1, 1, 1 }, {
-            outline = { 0, 0, 0, width = 1 },
-            shadow = { 0, 0, 0, x = 2, y = 3, softness = 1 },
-            glow = { 1, 1, 0, width = 40 },
+            outline = { color = { 0, 0, 0 }, width = 1 },
+            shadow = { color = { 0, 0, 0 }, x = 2, y = 3, softness = 1 },
+            glow = { color = { 1, 1, 0 }, width = 40 },
         })
     end,
 }
@@ -288,15 +298,37 @@ local host = require("@host")
 return {
     frame = function()
         host.text(0, 30, "Hi", 12, { 1, 1, 1 })
-        host.text(0, 30, "Hi", 12, { 1, 1, 1 }, { outline = { 0, 0, 0 } })
+        host.text(0, 30, "Hi", 12, { 1, 1, 1 }, { outline = { color = { 0, 0, 0 } } })
     end,
 }
 )");
     host.look();
     drawn.clear();
-    host.frame({}, 1280.0F, 720.0F, 2.0F, drawn);
+    host.frame(least_facts(), 1280.0F, 720.0F, 2.0F, drawn);
     expect(host.error().empty() && drawn.size() == 6 && drawn[2].weight == drawn[0].weight + 2.0F,
            "an effect's size left out is points, as one given is");
+
+    write(folder / "main.luau", R"(
+local host = require("@host")
+return { frame = function() host.text(0, 30, "Hi", 12, { 1, 1, 1 }, { outline = { width = 1 } }) end }
+)");
+    drawn = frame(host);
+    expect(has(host.error(), "an effect has a color"), "an effect without a colour is an error");
+
+    write(folder / "main.luau", "return { frame = function() end }\n");
+    host.look();
+    interface::Facts facts_given = least_facts();
+    facts_given.push_back({.name = "fsp", .value = 60.0});
+    drawn = frame(host, facts_given);
+    expect(has(host.error(), "does not have: fsp"), "a fact interface::kFacts lacks is refused");
+    facts_given = least_facts();
+    facts_given[0].value = std::vector<std::string>{"12"};
+    drawn = frame(host, facts_given);
+    expect(has(host.error(), "frame as lines"), "and so is one of the wrong kind");
+    drawn = frame(host, {least_facts()[0]});
+    expect(has(host.error(), "no status"), "and a frame without one that is always there");
+    drawn = frame(host);
+    expect(host.error().empty(), "and the facts that are always there are enough");
 
     write(folder / "main.luau", R"(
 local host = require("@host")

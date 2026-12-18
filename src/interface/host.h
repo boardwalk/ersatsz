@@ -4,6 +4,8 @@
 #include "text/fonts.h"
 #include "text/layout.h"
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -22,7 +24,8 @@
 //     }
 //
 // frame is called once a frame drawn, with what the client says of how things
-// stand (Facts, as a table of them by name) and the size of the picture, and
+// stand (Facts, as a table of them by name: see kFacts) and the size of the
+// picture, and
 // draws what it shows by calling the host:
 //
 //     local host = require("@host")
@@ -51,12 +54,13 @@
 // covers, 1 if it is left out. What is drawn later is drawn over what was
 // drawn before.
 //
-// Text may be drawn with effects under it, each a colour, {r, g, b, a}, with
-// its sizes in points as fields; any left out is not drawn:
+// Text may be drawn with effects under it, each with its colour and its
+// sizes in points; any left out is not drawn, and any size left out is as
+// here:
 //
-//     { outline = { 0, 0, 0, width = 1 },
-//       shadow = { 0, 0, 0, 0.6, x = 1, y = 1, softness = 0 },
-//       glow = { 1, 0.8, 0.3, width = 4 } }
+//     { outline = { color = { 0, 0, 0 }, width = 1 },
+//       shadow = { color = { 0, 0, 0, 0.6 }, x = 1, y = 1, softness = 0 },
+//       glow = { color = { 1, 0.8, 0.3 }, width = 4 } }
 //
 // an outline round each letter; a shadow of the outlined letters, moved by
 // x and y, its edge `softness` softer; and a glow round them, fading out over
@@ -86,13 +90,69 @@
 // on the picture instead of the interface until it is put right.
 namespace interface {
 
-// What the client tells the interface, by name: a number, a line of text, or
-// several lines.
+// What the client tells the interface, by name: a number or some lines.
 struct Fact {
     std::string name;
-    std::variant<double, std::string, std::vector<std::string>> value;
+    std::variant<double, std::vector<std::string>> value;
 };
 using Facts = std::vector<Fact>;
+
+// The facts the client gives: each one's name, what it is, whether it is
+// always there, and what it says. The host refuses a fact that is not one of
+// these or not of its kind, and a frame without one that is always there;
+// the scripts' type for them (Facts, in host_types) is written from these.
+struct FactKind {
+    enum class Of : std::uint8_t { Number, Lines };
+    std::string_view name;
+    Of of;
+    bool always;
+    std::string_view about;
+};
+inline constexpr std::array kFacts{
+    FactKind{
+        .name = "frame",
+        .of = FactKind::Of::Number,
+        .always = true,
+        .about = "the frame's number, which --frames takes to play a recording up to it",
+    },
+    FactKind{
+        .name = "status",
+        .of = FactKind::Of::Lines,
+        .always = true,
+        .about = "a few lines from the scene: where the character is, and how the game is going",
+    },
+    FactKind{
+        .name = "fps",
+        .of = FactKind::Of::Number,
+        .always = false,
+        .about = "frames a second, over the last half second; it and the times below come "
+                 "after that",
+    },
+    FactKind{
+        .name = "drawing_ms",
+        .of = FactKind::Of::Number,
+        .always = false,
+        .about = "how long drawing a frame took, of which these two",
+    },
+    FactKind{
+        .name = "gpu_ms",
+        .of = FactKind::Of::Number,
+        .always = false,
+        .about = "waiting on the graphics card",
+    },
+    FactKind{
+        .name = "screen_ms",
+        .of = FactKind::Of::Number,
+        .always = false,
+        .about = "waiting on the screen",
+    },
+    FactKind{
+        .name = "tick_ms",
+        .of = FactKind::Of::Number,
+        .always = false,
+        .about = "how long a tick of the game takes",
+    },
+};
 
 // An event from the player's devices, as the interface is given it. `kind`
 // is one of
@@ -102,9 +162,8 @@ using Facts = std::vector<Fact>;
 //   wheel                    x, y: notches across and away from the player
 //   key_down, key_up         name: the key, as SDL names it, in lower case
 //                            with '_' for ' ': "a", "return", "left_shift";
-//                            repeat (to the scripts, "repeated"): when a held
-//                            key repeats; shift, ctrl, alt: whether they were
-//                            held
+//                            repeated: when a held key repeats; shift, ctrl,
+//                            alt: whether they were held
 //   pad_down, pad_up         name: the gamepad's button by where it is:
 //                            "south", "east", "west", "north", "dpad_up",
 //                            "dpad_down", "dpad_left", "dpad_right", "start",
@@ -114,7 +173,8 @@ using Facts = std::vector<Fact>;
 //                            1, down and right positive, a trigger 0 to 1
 //   text                     text: what was typed, as UTF-8, only while the
 //                            scripts want text (host.text_input)
-// Fields that say nothing of a kind are "", 0 or false.
+// The scripts are given only the fields of the event's kind, each a type of
+// its own (MouseMove, KeyDown, ...: see host_types).
 struct Event {
     std::string kind;
     std::string name;
@@ -122,7 +182,7 @@ struct Event {
     float x = 0.0F;
     float y = 0.0F;
     float value = 0.0F;
-    bool repeat = false;
+    bool repeated = false;
     bool shift = false;
     bool ctrl = false;
     bool alt = false;
@@ -171,7 +231,7 @@ private:
 };
 
 // The Luau types of what require("@host") gives, and of what the host gives
-// the scripts and asks of them (an entry, the facts, an event), as a Luau
+// the scripts and asks of them (an entry, the facts, the events), as a Luau
 // module: what the type checker and editors are given for "@host".
 std::string host_types();
 

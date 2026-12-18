@@ -894,10 +894,8 @@ local RIGHT: { [string]: boolean } = { right = true, dpad_right = true }
 
 -- Whether an event moves something left (-1) or right (1), and which.
 local function sideways(e: host.Event): number
-    if e.kind ~= "key_down" and e.kind ~= "pad_down" then
-        return 0
-    end
-    return if LEFT[e.name] then -1 elseif RIGHT[e.name] then 1 else 0
+    local name = if e.kind == "key_down" then e.name elseif e.kind == "pad_down" then e.name else nil
+    return if name == nil then 0 elseif LEFT[name] then -1 elseif RIGHT[name] then 1 else 0
 end
 
 function ui.button(props: ButtonProps | string): Node
@@ -1710,7 +1708,7 @@ end
 
 -- The left button pressed in a window: on its title, to drag it or close
 -- it; or on what is in it.
-local function press_in(win: Window, e: host.Event)
+local function press_in(win: Window, e: host.MouseDown)
     if win.title and e.y < win.box_y + win:title_height() then
         local closing = win.on_close ~= nil and inside(e.x, e.y, win:close_box())
         held = {
@@ -1734,7 +1732,7 @@ local function press_in(win: Window, e: host.Event)
 end
 
 -- The mouse moved while a button holds it.
-local function held_move(holding: Held, e: host.Event)
+local function held_move(holding: Held, e: host.MouseMove)
     local node = holding.node
     if holding.drag then
         local win = holding.win
@@ -1750,7 +1748,7 @@ local function held_move(holding: Held, e: host.Event)
 end
 
 -- The button holding the mouse let go.
-local function held_up(holding: Held, e: host.Event)
+local function held_up(holding: Held, e: host.MouseUp)
     held = nil
     local win, node = holding.win, holding.node
     if holding.close then
@@ -1769,7 +1767,7 @@ local function held_up(holding: Held, e: host.Event)
 end
 
 -- The wheel over a window: the deepest list under the mouse scrolled.
-local function wheel(win: Window, x: number, y: number, e: host.Event)
+local function wheel(win: Window, x: number, y: number, e: host.Wheel)
     local path = path_at(win, x, y)
     for i = #path, 1, -1 do
         local list = path[i]
@@ -1781,38 +1779,41 @@ local function wheel(win: Window, x: number, y: number, e: host.Event)
     end
 end
 
-local function mouse_event(e: host.Event): boolean
-    local kind = e.kind
+local function mouse_move(e: host.MouseMove): boolean
     mouse_x, mouse_y = e.x, e.y
-    if kind == "mouse_move" then
-        if held then
-            held_move(held, e)
-            return true
-        end
-        hover()
-        return false
-    elseif kind == "mouse_down" then
-        if held then
-            return true
-        end
-        local win = window_at(e.x, e.y)
-        local typing = focused_node()
-        if typing and typing.typing and not (win and e.name == "left" and over(typing, e.x, e.y)) then
-            focus_on(nil)
-        end
-        if win == nil then
-            return false
-        end
-        focus_shown = false
-        if e.name == "left" then
-            press_in(win, e)
-        else
-            held = { button = e.name, win = win, dx = 0, dy = 0 }
-        end
-        hover()
+    if held then
+        held_move(held, e)
         return true
     end
-    -- Let go.
+    hover()
+    return false
+end
+
+local function mouse_down(e: host.MouseDown): boolean
+    mouse_x, mouse_y = e.x, e.y
+    if held then
+        return true
+    end
+    local win = window_at(e.x, e.y)
+    local typing = focused_node()
+    if typing and typing.typing and not (win and e.name == "left" and over(typing, e.x, e.y)) then
+        focus_on(nil)
+    end
+    if win == nil then
+        return false
+    end
+    focus_shown = false
+    if e.name == "left" then
+        press_in(win, e)
+    else
+        held = { button = e.name, win = win, dx = 0, dy = 0 }
+    end
+    hover()
+    return true
+end
+
+local function mouse_up(e: host.MouseUp): boolean
+    mouse_x, mouse_y = e.x, e.y
     if held == nil then
         return false
     end
@@ -1826,10 +1827,13 @@ end
 -- Gives the toolkit an event from the player's devices: true if the
 -- interface takes it.
 function ui.event(e: host.Event): boolean
-    local kind = e.kind
-    if kind == "mouse_move" or kind == "mouse_down" or kind == "mouse_up" then
-        return mouse_event(e)
-    elseif kind == "wheel" then
+    if e.kind == "mouse_move" then
+        return mouse_move(e)
+    elseif e.kind == "mouse_down" then
+        return mouse_down(e)
+    elseif e.kind == "mouse_up" then
+        return mouse_up(e)
+    elseif e.kind == "wheel" then
         local x, y = mouse_x, mouse_y
         local win = if x ~= nil and y ~= nil then window_at(x, y) else nil
         if win and x ~= nil and y ~= nil then
@@ -1837,23 +1841,24 @@ function ui.event(e: host.Event): boolean
         end
         return win ~= nil
     end
+    -- A field being typed in takes the whole keyboard.
     local typing = focused_node()
     if typing and typing.typing and typing.handle_key then
-        if kind == "key_down" or kind == "key_up" or kind == "text" then
-            if kind ~= "key_up" then
-                typing.handle_key(typing, e)
-            end
+        if e.kind == "key_down" or e.kind == "text" then
+            typing.handle_key(typing, e)
+            return true
+        elseif e.kind == "key_up" then
             return true
         end
     end
-    if kind == "text" then
+    if e.kind == "text" then
         return false
     end
     local win = modal_window()
     if win == nil then
         return false
     end
-    if kind == "key_down" or kind == "pad_down" then
+    if e.kind == "key_down" or e.kind == "pad_down" then
         focus_shown = true
     end
     command(win, e)

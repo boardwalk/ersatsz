@@ -47,18 +47,7 @@ local gallery = ui.window({
     end,
 })
 gallery:open()
-ui.event({
-    kind = "key_down",
-    name = "tab",
-    text = "",
-    x = 0,
-    y = 0,
-    value = 0,
-    repeated = false,
-    shift = false,
-    ctrl = false,
-    alt = false,
-})
+ui.event({ kind = "key_down", name = "tab", repeated = false, shift = false, ctrl = false, alt = false })
 
 local entry: host.Entry = {
     frame = function(_facts: host.Facts, width: number, height: number)

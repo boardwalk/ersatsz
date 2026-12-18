@@ -1,36 +1,58 @@
 --!strict
 -- What require("@host") gives the interface's scripts, for the type checker
 -- and for editors. Written by `ersatsz-luaucheck --write` from
--- src/interface/host.cpp: change it there.
+-- src/interface/host.cpp and host.h: change it there.
 
 -- A colour as it is picked, {r, g, b, a}, each from 0 to 1; a is 1 if it is
 -- left out.
 export type Color = { number }
--- What host.text may draw under a line of text: each a colour, with its
--- sizes in points.
-export type Outline = { [number]: number, width: number? }
-export type Shadow = { [number]: number, x: number?, y: number?, softness: number? }
-export type Glow = { [number]: number, width: number? }
+-- What host.text may draw under a line of text, with sizes in points.
+export type Outline = { color: Color, width: number? }
+export type Shadow = { color: Color, x: number?, y: number?, softness: number? }
+export type Glow = { color: Color, width: number? }
 export type Effects = { outline: Outline?, shadow: Shadow?, glow: Glow? }
 
--- What the client says of how things stand, by name.
-export type Fact = number | string | { string }
-export type Facts = { [string]: Fact }
-
--- An event from the player's devices. Every field is there; those that say
--- nothing of this kind are "", 0 or false.
-export type Event = {
-    kind: string,
-    name: string,
-    text: string,
-    x: number,
-    y: number,
-    value: number,
-    repeated: boolean,
-    shift: boolean,
-    ctrl: boolean,
-    alt: boolean,
+-- What the client says of how things stand (interface::kFacts).
+export type Facts = {
+    -- the frame's number, which --frames takes to play a recording up to it
+    frame: number,
+    -- a few lines from the scene: where the character is, and how the game is going
+    status: { string },
+    -- frames a second, over the last half second; it and the times below come after that
+    fps: number?,
+    -- how long drawing a frame took, of which these two
+    drawing_ms: number?,
+    -- waiting on the graphics card
+    gpu_ms: number?,
+    -- waiting on the screen
+    screen_ms: number?,
+    -- how long a tick of the game takes
+    tick_ms: number?,
 }
+
+-- An event from the player's devices, a type for each kind, with only the
+-- fields of that kind: see interface::Event.
+export type MouseMove = { kind: "mouse_move", x: number, y: number }
+export type MouseDown = { kind: "mouse_down", name: string, x: number, y: number }
+export type MouseUp = { kind: "mouse_up", name: string, x: number, y: number }
+export type Wheel = { kind: "wheel", x: number, y: number }
+export type KeyDown = { kind: "key_down", name: string, repeated: boolean, shift: boolean, ctrl: boolean, alt: boolean }
+export type KeyUp = { kind: "key_up", name: string, repeated: boolean, shift: boolean, ctrl: boolean, alt: boolean }
+export type PadDown = { kind: "pad_down", name: string }
+export type PadUp = { kind: "pad_up", name: string }
+export type PadAxis = { kind: "pad_axis", name: string, value: number }
+export type Text = { kind: "text", text: string }
+export type Event =
+    MouseMove
+    | MouseDown
+    | MouseUp
+    | Wheel
+    | KeyDown
+    | KeyUp
+    | PadDown
+    | PadUp
+    | PadAxis
+    | Text
 
 -- What an entry gives back.
 export type Entry = {
