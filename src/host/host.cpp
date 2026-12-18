@@ -17,7 +17,7 @@ namespace host {
 
 namespace {
 
-// What has been placed in the world near a square, for a partition. The
+// What has been placed in the world near a square, for a simulation. The
 // places must outlive what is given back.
 sim::Nearby placed_near(const world::Places& places) {
     return [&places](world::Cell low, world::Cell high) {
@@ -65,6 +65,10 @@ std::string player_file(std::uint64_t number) {
     return "player-" + std::to_string(number) + ".txt";
 }
 constexpr const char* kPlacesFile = "places.txt";
+constexpr const char* kLocksFile = "locks.txt";
+
+// Which character in the simulation is the player's: there is one player.
+constexpr sim::CharacterId kCharacter = 1;
 
 // The trails of every other player kept in a folder: those that can be
 // read.
@@ -133,6 +137,24 @@ bool read_places(WorldState& state) {
     return true;
 }
 
+// Reads what has been unlocked in the world from where it is kept, if
+// anything has been. False, and says why, if it cannot be read.
+bool read_unlocked(WorldState& state) {
+    const std::optional<std::string> text = read_file(state.keep / kLocksFile);
+    if (!text) {
+        return true;
+    }
+    std::optional<world::Unlocked> read = world::read_unlocked(*text);
+    if (!read) {
+        std::fprintf(stderr,
+                     "ersatsz: what has been unlocked in the world, in %s, cannot be read\n",
+                     (state.keep / kLocksFile).string().c_str());
+        return false;
+    }
+    state.unlocked = std::move(*read);
+    return true;
+}
+
 // The player kept in the folder of `state` as `number`, if there is one.
 // False, and says why, if they cannot be read.
 bool read_player(const WorldState& state, std::uint64_t number,
@@ -171,7 +193,8 @@ std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& se
     std::optional<world::Player> kept;
     if (setup.keep) {
         state.keep = *setup.keep;
-        if (!read_places(state) || !read_player(state, setup.player, kept)) {
+        if (!read_places(state) || !read_unlocked(state) ||
+            !read_player(state, setup.player, kept)) {
             return std::nullopt;
         }
     }
@@ -214,20 +237,31 @@ Host::Host(world::Dungeon level, std::optional<WorldState> world,
       link_(std::make_shared<Link>()) {
     link_->told.emplace_back(Welcome{
         .level = level_,
+        .character = kCharacter,
         .start = world_ ? world_->player->start : level_.start,
     });
     hole_new_sites();
-    partition_ = new_partition(level_.start);
+    // The ground of a land is made where the character is, chunk by chunk.
+    const sim::Ground ground =
+        level_.land && level_.land->levels >= 2 ? land_ground_of(*level_.land) : sim::Ground();
+    simulation_ =
+        std::make_unique<sim::Simulation>(level_.pieces, ground, level_.portals, level_.locks,
+                                          world_ ? placed_near(*world_->places) : sim::Nearby());
     if (world_) {
-        const world::Player& player = *world_->player;
-        partition_->carry(player.keys, player.doors);
+        // A key the player holds lies nowhere, whatever was kept of it.
+        std::vector<std::uint64_t> taken = world_->unlocked.taken;
+        std::ranges::copy(world_->player->keys, std::back_inserter(taken));
+        simulation_->carry(std::move(taken), world_->unlocked.opened);
+        simulation_->add(kCharacter, level_.start, world_->player->keys);
+    } else {
+        simulation_->add(kCharacter, level_.start);
     }
     const std::vector<world::Position>& circuit =
         world_ ? world_->journey->circuit() : level_.circuit;
     if (bot && !circuit.empty()) {
         walker_.emplace(circuit);
     }
-    keep(partition_->character().feet);
+    keep(simulation_->character(kCharacter).feet);
     tell_going();
 }
 
@@ -239,7 +273,7 @@ Host::~Host() {
                 put = place->feet;
             }
         }
-        keep(put.value_or(partition_->character().feet));
+        keep(put.value_or(simulation_->character(kCharacter).feet));
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ersatsz: could not keep the world: %s\n", error.what());
     }
@@ -258,10 +292,10 @@ void Host::hear() {
 
 void Host::tick() {
     hear();
-    partition_->step(walker_ ? walker_->input(*partition_) : input_);
+    simulation_->step({{kCharacter, walker_ ? walker_->input(*simulation_, kCharacter) : input_}});
     input_ = {};
-    if (partition_->portals() != portals_) {
-        portals_ = partition_->portals();
+    if (simulation_->portals(kCharacter) != portals_) {
+        portals_ = simulation_->portals(kCharacter);
         came_through_portal();
     }
     follow_player();
@@ -270,25 +304,30 @@ void Host::tick() {
 }
 
 void Host::start_again(const world::Position& feet) {
-    std::vector<std::uint64_t> keys = partition_->keys();
-    std::vector<std::uint64_t> doors = partition_->doors();
-    partition_.reset();
-    partition_ = new_partition(feet);
+    std::vector<std::uint64_t> keys = simulation_->keys(kCharacter);
+    simulation_->remove(kCharacter);
     portals_ = 0;
     if (world_) {
-        partition_->carry(std::move(keys), std::move(doors));
+        simulation_->add(kCharacter, feet, std::move(keys));
+    } else {
+        simulation_->carry({}, {});
+        simulation_->add(kCharacter, feet);
     }
 }
 
 void Host::keep(const world::Position& feet) {
-    if (!world_ || world_->keep.empty() || !partition_) {
+    if (!world_ || world_->keep.empty() || !simulation_) {
         return;
     }
     world::Player& player = *world_->player;
     player.feet = feet;
-    player.keys = partition_->keys();
-    player.doors = partition_->doors();
+    player.keys = simulation_->keys(kCharacter);
+    const world::Unlocked unlocked = {
+        .taken = simulation_->keys_taken(),
+        .opened = simulation_->doors_opened(),
+    };
     if (!write_file(world_->keep, kPlacesFile, world_->places->written()) ||
+        !write_file(world_->keep, kLocksFile, world::written(unlocked)) ||
         !write_file(world_->keep, player_file(player.number), world::written(player))) {
         std::fprintf(stderr, "ersatsz: could not keep the world in %s\n",
                      world_->keep.string().c_str());
@@ -325,30 +364,21 @@ void Host::hole_new_sites() {
     }
 }
 
-// The ground of a land is made where the character is, chunk by chunk.
-std::unique_ptr<sim::Partition> Host::new_partition(const world::Position& feet) const {
-    const sim::Ground ground =
-        level_.land && level_.land->levels >= 2 ? land_ground_of(*level_.land) : sim::Ground();
-    return std::make_unique<sim::Partition>(level_.pieces, feet, ground, level_.portals,
-                                            level_.locks,
-                                            world_ ? placed_near(*world_->places) : sim::Nearby());
-}
-
 // In the world scene: when a portal has put the character somewhere, and
 // that is the way out of the site it was going to, the world is kept.
 void Host::came_through_portal() {
-    if (!world_ || !world_->journey->came_out(partition_->character().feet)) {
+    if (!world_ || !world_->journey->came_out(simulation_->character(kCharacter).feet)) {
         return;
     }
     look_for_next();
-    keep(partition_->character().feet);
+    keep(simulation_->character(kCharacter).feet);
 }
 
 void Host::follow_player() {
     if (!world_) {
         return;
     }
-    const world::Position& feet = partition_->character().feet;
+    const world::Position feet = simulation_->character(kCharacter).feet;
     ticks_ += 1;
     if (ticks_ % sim::kTicksPerSecond == 0) {
         world::walked(world_->player->trail, feet);
@@ -366,7 +396,7 @@ void Host::look_for_next() {
         return;
     }
     if (std::optional<world::Journey::Search> search =
-            world_->journey->wanted(partition_->character().feet)) {
+            world_->journey->wanted(simulation_->character(kCharacter).feet)) {
         searching_ =
             std::async(std::launch::async, [search = std::move(*search)] { return search.look(); });
     }
@@ -387,7 +417,7 @@ void Host::place_what_was_found() {
     } else {
         std::printf("ersatsz: no site could be placed next\n");
     }
-    keep(partition_->character().feet);
+    keep(simulation_->character(kCharacter).feet);
     look_for_next();
 }
 

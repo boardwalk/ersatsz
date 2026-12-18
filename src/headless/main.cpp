@@ -12,8 +12,8 @@
 //      dungeon and a walk across made-up land, make the checksum that
 //      `build.py check` compares with the recorded one, so every machine and
 //      configuration has to agree on it.
-//   2. The same course built a long way off, in another part of the world.
-//      A partition measures from its own origin, so every hash must match.
+//   2. The same course built a long way off across the world. A partition
+//      measures from its own origin, so every hash must match.
 //   3. A run that keeps going back eight ticks and replaying them, as a client
 //      does when a late input arrives.
 //   4. Snapshots loaded into brand new partitions and stepped on from there,
@@ -22,6 +22,16 @@
 //      through, stepped across it.
 //   5. The course as if it had been placed in the world, there only as the
 //      character comes near, gone back over and loaded from snapshots.
+//   6. The course with a second character beside the first, asked for the
+//      same but off the line the key is on: the first has to go exactly as
+//      it did alone, and the second, which holds no key, go through the
+//      door the first has opened, which is open to everyone. That run is
+//      made far off, gone back over and loaded from snapshots as well.
+//   7. The course with a second character standing in the way just over
+//      the line into the next sector, and characters solid to each other:
+//      the first is stopped by it from the sector before, and does not
+//      shove it; and goes through it once they are solid no longer. Made
+//      far off, gone back over and loaded from snapshots as well.
 //
 // The wander and the walk are gone back over and loaded from snapshots too.
 //
@@ -60,11 +70,12 @@ namespace {
 constexpr std::size_t kRollbackTicks = 8;
 // Going back after every tick would cost eight more ticks for each one.
 constexpr std::size_t kRollbackEvery = 3;
-constexpr std::size_t kNewPartitionEvery = 300;
-constexpr std::size_t kNewPartitionTicks = 120;
+constexpr std::size_t kNewSimulationEvery = 300;
+constexpr std::size_t kNewSimulationTicks = 120;
 
-// The second dungeon is this many sectors east, up and south of the first.
-constexpr world::Sector kFarAway(60'000, -5, -40'000);
+// The second dungeon is this many sectors east and south of the first, and
+// no higher or lower: a partition measures heights from the sea.
+constexpr world::Sector kFarAway(60'000, 0, -40'000);
 
 constexpr std::uint64_t kFnvOffset = 0xcbf29ce484222325ULL;
 constexpr std::uint64_t kFnvPrime = 0x100000001b3ULL;
@@ -77,6 +88,13 @@ std::uint64_t hash_bytes(std::uint64_t hash, std::uint64_t value, unsigned byte_
     return hash;
 }
 
+// The characters of a run beside the first: where each starts, and whether
+// they stand there, asked for nothing, or are asked for what the first is.
+struct Others {
+    std::vector<world::Position> starts;
+    bool stand = false;
+};
+
 // Somewhere to run: a dungeon, or a level in the land.
 struct Site {
     world::Dungeon dungeon;
@@ -85,16 +103,40 @@ struct Site {
     sim::Ground ground;
     // What has been placed there, if anything.
     sim::Nearby nearby;
+    // Any characters beside the first, and the rules of every tick.
+    Others others = {};
+    sim::Rules rules = {};
 };
 
 Site site_at(world::Cell base) {
     return {.dungeon = world::first_dungeon(base), .ground = {}, .nearby = {}};
 }
 
-// The same partition, from scratch, each time one is wanted.
-sim::Partition partition_of(const Site& site) {
-    return {site.dungeon.pieces,  site.dungeon.start, site.ground,
-            site.dungeon.portals, site.dungeon.locks, site.nearby};
+// The first character of each run: any others are numbered on from it.
+constexpr sim::CharacterId kWho = 1;
+
+// The same simulation, from scratch, each time one is wanted: with the
+// first character at the start, and any others where they start.
+sim::Simulation simulation_of(const Site& site) {
+    sim::Simulation simulation(site.dungeon.pieces, site.ground, site.dungeon.portals,
+                               site.dungeon.locks, site.nearby);
+    simulation.add(kWho, site.dungeon.start);
+    sim::CharacterId next = kWho;
+    for (const world::Position& start : site.others.starts) {
+        simulation.add(++next, start);
+    }
+    return simulation;
+}
+
+// What is asked of the first character of a site, and the same of every
+// other unless they stand.
+sim::Inputs asked_of_all(const Site& site, sim::Input input) {
+    sim::Inputs inputs;
+    inputs[kWho] = input;
+    for (sim::CharacterId who = kWho + 1; who <= kWho + site.others.starts.size(); ++who) {
+        inputs[who] = site.others.stand ? sim::Input{} : input;
+    }
+    return inputs;
 }
 
 // A dungeon as if it had been placed in the world: none of it given at the
@@ -289,13 +331,13 @@ struct Journal {
     std::uint32_t falls = 0;
     world::Vec3 walked; // from the start to where the run ended
     // How many times the character went from one sector into another, which
-    // is how many times the partition began to measure from somewhere new.
+    // is how many times it was handed from one partition to the next.
     std::uint32_t sectors_entered = 0;
 };
 
 // Counts a tick on which the character came to be in another sector.
-void count_sector(Journal& journal, world::Sector& in, const sim::Partition& partition) {
-    const world::Sector now = partition.character().feet.sector;
+void count_sector(Journal& journal, world::Sector& in, const sim::Simulation& simulation) {
+    const world::Sector now = simulation.character(kWho).feet.sector;
     if (now != in) {
         journal.sectors_entered += 1;
         in = now;
@@ -305,18 +347,18 @@ void count_sector(Journal& journal, world::Sector& in, const sim::Partition& par
 // The run that the rest are held to, with these inputs.
 Journal walked_run(const Site& site, std::size_t ticks, sim::Input (*inputs)(std::size_t)) {
     Journal journal;
-    sim::Partition partition = partition_of(site);
-    world::Sector in = partition.character().feet.sector;
+    sim::Simulation simulation = simulation_of(site);
+    world::Sector in = simulation.character(kWho).feet.sector;
     for (std::size_t tick = 0; tick < ticks; ++tick) {
         const sim::Input input = inputs(tick);
         journal.inputs.push_back(input);
-        journal.snapshots.push_back(partition.save());
-        partition.step(input);
-        journal.hashes.push_back(partition.hash());
-        count_sector(journal, in, partition);
+        journal.snapshots.push_back(simulation.save());
+        simulation.step(asked_of_all(site, input), site.rules);
+        journal.hashes.push_back(simulation.hash());
+        count_sector(journal, in, simulation);
     }
-    journal.falls = partition.falls();
-    journal.walked = world::from_to(site.dungeon.start, partition.character().feet);
+    journal.falls = simulation.falls(kWho);
+    journal.walked = world::from_to(site.dungeon.start, simulation.character(kWho).feet);
     return journal;
 }
 
@@ -325,9 +367,9 @@ struct Mismatches {
     std::size_t first_tick = 0;
 };
 
-void compare(Mismatches& mismatches, const sim::Partition& partition, const Journal& journal,
+void compare(Mismatches& mismatches, const sim::Simulation& simulation, const Journal& journal,
              std::size_t tick) {
-    if (partition.hash() != journal.hashes.at(tick)) {
+    if (simulation.hash() != journal.hashes.at(tick)) {
         if (mismatches.count == 0) {
             mismatches.first_tick = tick;
         }
@@ -349,10 +391,10 @@ bool report(const char* what, const Mismatches& mismatches) {
 // The same inputs in the same place somewhere else.
 Mismatches far_away_run(const Site& site, const Journal& journal) {
     Mismatches mismatches;
-    sim::Partition partition = partition_of(site);
+    sim::Simulation simulation = simulation_of(site);
     for (std::size_t tick = 0; tick < journal.inputs.size(); ++tick) {
-        partition.step(journal.inputs.at(tick));
-        compare(mismatches, partition, journal, tick);
+        simulation.step(asked_of_all(site, journal.inputs.at(tick)), site.rules);
+        compare(mismatches, simulation, journal, tick);
     }
     return mismatches;
 }
@@ -360,40 +402,40 @@ Mismatches far_away_run(const Site& site, const Journal& journal) {
 // Every few ticks, goes back and replays the last eight.
 Mismatches rollback_run(const Site& site, const Journal& journal) {
     Mismatches mismatches;
-    sim::Partition partition = partition_of(site);
+    sim::Simulation simulation = simulation_of(site);
     for (std::size_t tick = 0; tick < journal.inputs.size(); ++tick) {
-        partition.step(journal.inputs.at(tick));
-        compare(mismatches, partition, journal, tick);
+        simulation.step(asked_of_all(site, journal.inputs.at(tick)), site.rules);
+        compare(mismatches, simulation, journal, tick);
         if (tick % kRollbackEvery != 0 || tick < kRollbackTicks) {
             continue;
         }
         const std::size_t back_to = tick + 1 - kRollbackTicks;
-        if (!partition.restore(journal.snapshots.at(back_to))) {
+        if (!simulation.restore(journal.snapshots.at(back_to))) {
             mismatches.count += 1;
             continue;
         }
         for (std::size_t replayed = back_to; replayed <= tick; ++replayed) {
-            partition.step(journal.inputs.at(replayed));
-            compare(mismatches, partition, journal, replayed);
+            simulation.step(asked_of_all(site, journal.inputs.at(replayed)), site.rules);
+            compare(mismatches, simulation, journal, replayed);
         }
     }
     return mismatches;
 }
 
-// Loads snapshots into partitions that have never run.
-Mismatches new_partition_run(const Site& site, const Journal& journal) {
+// Loads snapshots into simulations that have never run.
+Mismatches new_simulation_run(const Site& site, const Journal& journal) {
     Mismatches mismatches;
-    for (std::size_t from = kNewPartitionEvery; from < journal.inputs.size();
-         from += kNewPartitionEvery) {
-        sim::Partition partition = partition_of(site);
-        if (!partition.restore(journal.snapshots.at(from))) {
+    for (std::size_t from = kNewSimulationEvery; from < journal.inputs.size();
+         from += kNewSimulationEvery) {
+        sim::Simulation simulation = simulation_of(site);
+        if (!simulation.restore(journal.snapshots.at(from))) {
             mismatches.count += 1;
             continue;
         }
-        const std::size_t until = std::min(from + kNewPartitionTicks, journal.inputs.size());
+        const std::size_t until = std::min(from + kNewSimulationTicks, journal.inputs.size());
         for (std::size_t tick = from; tick < until; ++tick) {
-            partition.step(journal.inputs.at(tick));
-            compare(mismatches, partition, journal, tick);
+            simulation.step(asked_of_all(site, journal.inputs.at(tick)), site.rules);
+            compare(mismatches, simulation, journal, tick);
         }
     }
     return mismatches;
@@ -404,9 +446,11 @@ Mismatches new_partition_run(const Site& site, const Journal& journal) {
 std::vector<std::size_t> event_ticks(const Journal& journal) {
     std::vector<std::size_t> ticks;
     for (std::size_t tick = 0; tick + 1 < journal.snapshots.size(); ++tick) {
-        const sim::Controller& before = journal.snapshots.at(tick).controller;
-        const sim::Controller& after = journal.snapshots.at(tick + 1).controller;
-        if (before.keys != after.keys || before.doors != after.doors ||
+        const sim::Snapshot& was = journal.snapshots.at(tick);
+        const sim::Snapshot& is = journal.snapshots.at(tick + 1);
+        const sim::Controller& before = was.characters.front().controller;
+        const sim::Controller& after = is.characters.front().controller;
+        if (before.keys != after.keys || was.opened != is.opened ||
             before.portals != after.portals) {
             ticks.push_back(tick);
         }
@@ -415,23 +459,23 @@ std::vector<std::size_t> event_ticks(const Journal& journal) {
 }
 
 // Loads the snapshot from a second before each of some ticks into a
-// partition that has never run, and steps on from there across the tick and
+// simulation that has never run, and steps on from there across the tick and
 // a second past it.
-Mismatches new_partition_run_across(const Site& site, const Journal& journal,
-                                    const std::vector<std::size_t>& ticks) {
+Mismatches new_simulation_run_across(const Site& site, const Journal& journal,
+                                     const std::vector<std::size_t>& ticks) {
     constexpr std::size_t kEitherSide = 60;
     Mismatches mismatches;
     for (const std::size_t event : ticks) {
         const std::size_t from = event > kEitherSide ? event - kEitherSide : 0;
-        sim::Partition partition = partition_of(site);
-        if (!partition.restore(journal.snapshots.at(from))) {
+        sim::Simulation simulation = simulation_of(site);
+        if (!simulation.restore(journal.snapshots.at(from))) {
             mismatches.count += 1;
             continue;
         }
         const std::size_t until = std::min(event + kEitherSide, journal.inputs.size());
         for (std::size_t tick = from; tick < until; ++tick) {
-            partition.step(journal.inputs.at(tick));
-            compare(mismatches, partition, journal, tick);
+            simulation.step(asked_of_all(site, journal.inputs.at(tick)), site.rules);
+            compare(mismatches, simulation, journal, tick);
         }
     }
     return mismatches;
@@ -459,11 +503,12 @@ bool stands_on_turned() {
             .tops = {},
         };
         const world::Position top = world::moved(slab.at, world::placed(slab, {3.0F, 1.0F, 3.0F}));
-        sim::Partition partition({slab}, world::moved(top, {0.0F, 1.5F, 0.0F}));
+        sim::Simulation simulation({slab});
+        simulation.add(kWho, world::moved(top, {0.0F, 1.5F, 0.0F}));
         for (int tick = 0; tick < 180; ++tick) {
-            partition.step({});
+            simulation.step({});
         }
-        const sim::CharacterView stood = partition.character();
+        const sim::CharacterView stood = simulation.character(kWho);
         const bool on_top = stood.on_ground &&
                             world::inside(slab, world::moved(stood.feet, {0.0F, -0.1F, 0.0F})) &&
                             !world::inside(slab, world::moved(stood.feet, {0.0F, 0.05F, 0.0F}));
@@ -497,15 +542,16 @@ struct Walked {
 
 Walked walk(const world::Dungeon& dungeon, const world::Position& start,
             const std::vector<world::Position>& places, std::size_t ticks) {
-    sim::Partition partition(dungeon.pieces, start, {}, dungeon.portals, dungeon.locks);
+    sim::Simulation simulation(dungeon.pieces, {}, dungeon.portals, dungeon.locks);
+    simulation.add(kWho, start);
     bot::Walker walker(places);
     for (std::size_t tick = 0; tick < ticks && walker.places_reached() < places.size(); ++tick) {
-        partition.step(walker.input(partition));
+        simulation.step({{kWho, walker.input(simulation, kWho)}});
     }
     return {
-        .round = walker.places_reached() >= places.size() && partition.falls() == 0,
-        .portals = partition.portals(),
-        .doors = partition.doors().size(),
+        .round = walker.places_reached() >= places.size() && simulation.falls(kWho) == 0,
+        .portals = simulation.portals(kWho),
+        .doors = simulation.doors_opened().size(),
     };
 }
 
@@ -606,14 +652,117 @@ bool plays_placed(const Site& given, std::size_t ticks, std::size_t events) {
     const Site placed = placed_site(given.dungeon);
     const Journal near = walked_run(placed, ticks, course_walk);
     bool good = report("placed, going back and replaying", rollback_run(placed, near));
-    good = report("placed, loading into a new partition", new_partition_run(placed, near)) && good;
+    good = report("placed, loading into a new partition", new_simulation_run(placed, near)) && good;
     const std::vector<std::size_t> near_events = event_ticks(near);
     good = report("placed, across a key, a door and a portal, loading into a new partition",
-                  new_partition_run_across(placed, near, near_events)) &&
+                  new_simulation_run_across(placed, near, near_events)) &&
            good;
     if (near.falls != 0 || near_events.size() != events) {
         std::fprintf(stderr, "ersatsz-headless: the walk along the placed course did not go as "
                              "the walk along the course given at the start\n");
+        good = false;
+    }
+    return good;
+}
+
+// The course with a second character two metres south of the first, off
+// the line the key and the doorways are on.
+Site duo_site(world::Cell base) {
+    Site site = course_site(base);
+    site.others.starts.push_back(world::moved(site.dungeon.start, {0.0F, 0.0F, 2.0F}));
+    return site;
+}
+
+// Two characters on the course, asked for the same: the first goes exactly
+// as it did alone, `alone`, and the second, which never comes to the key
+// and holds none, goes through the door the first has opened and on to the
+// end of the course. The run comes out the same far off, when it goes
+// back, and when it starts from a snapshot.
+bool plays_together(std::size_t ticks, const Journal& alone, const Journal& together) {
+    const Site here = duo_site(kCourseBase);
+    bool good = report("two together, in another part of the world",
+                       far_away_run(duo_site(kCourseBase + world::first_cell(kFarAway)), together));
+    good = report("two together, going back and replaying", rollback_run(here, together)) && good;
+    good =
+        report("two together, loading into a new partition", new_simulation_run(here, together)) &&
+        good;
+    for (std::size_t tick = 0; tick < ticks; ++tick) {
+        if (together.snapshots.at(tick).characters.at(0) !=
+            alone.snapshots.at(tick).characters.at(0)) {
+            std::fprintf(stderr,
+                         "ersatsz-headless: with another beside it, the character does not go "
+                         "as it did alone, from tick %zu\n",
+                         tick);
+            good = false;
+            break;
+        }
+    }
+    const sim::Snapshot& end = together.snapshots.back();
+    const sim::Controller& second = end.characters.at(1).controller;
+    const world::Lock& lock = here.dungeon.locks.front();
+    sim::Simulation simulation = simulation_of(here);
+    if (!simulation.restore(end)) {
+        return false;
+    }
+    const float past_door =
+        world::from_to(world::position_of(lock.door.low), simulation.character(kWho + 1).feet).x;
+    if (end.opened != std::vector<std::uint64_t>{lock.id} || end.taken != end.opened ||
+        !second.keys.empty() || second.portals != 0 || past_door < 20.0F) {
+        std::fprintf(stderr, "ersatsz-headless: a door one character opened was not open to "
+                             "another that has not its key\n");
+        good = false;
+    }
+    return good;
+}
+
+// The course with a second character standing on the first one's way, 30
+// cm into the sector after the one it starts in, and characters solid to
+// each other.
+constexpr std::size_t kMeetTicks = 480;
+Site meet_site(world::Cell base) {
+    Site site = course_site(base);
+    // How far along the course the line between the two sectors is.
+    const world::Cell line(4096 - kCourseBase.x, 0, kCourseWide / 2);
+    site.others.starts.push_back(world::moved(world::position_of(base + line), {0.3F, 0.0F, 0.0F}));
+    site.others.stand = true;
+    site.rules.characters_collide = true;
+    return site;
+}
+
+// A character walks into one that stands in its way over a sector's line:
+// it is stopped by it, from the sector before, and does not shove it. Once
+// they are solid no longer, it goes on through. The run comes out the same
+// far off, when it goes back, and when it starts from a snapshot.
+bool plays_meeting(const Journal& met) {
+    const Site here = meet_site(kCourseBase);
+    bool good = report("two meeting, in another part of the world",
+                       far_away_run(meet_site(kCourseBase + world::first_cell(kFarAway)), met));
+    good = report("two meeting, going back and replaying", rollback_run(here, met)) && good;
+    good =
+        report("two meeting, loading into a new partition", new_simulation_run(here, met)) && good;
+    sim::Simulation simulation = simulation_of(here);
+    if (!simulation.restore(met.snapshots.back())) {
+        return false;
+    }
+    const sim::CharacterView walker = simulation.character(kWho);
+    const sim::CharacterView stander = simulation.character(kWho + 1);
+    const float apart = world::from_to(walker.feet, stander.feet).x;
+    const world::Vec3 shoved = world::from_to(here.others.starts.front(), stander.feet);
+    if (walker.feet.sector == stander.feet.sector || apart < 2.0F * sim::kCharacterRadius ||
+        apart > (2.0F * sim::kCharacterRadius) + 0.1F || std::hypot(shoved.x, shoved.z) > 0.01F) {
+        std::fprintf(stderr,
+                     "ersatsz-headless: a character was not stopped by one standing in its way "
+                     "in the next sector: %.3f m short of it, which it moved %.3f m\n",
+                     static_cast<double>(apart),
+                     static_cast<double>(std::hypot(shoved.x, shoved.z)));
+        good = false;
+    }
+    for (int tick = 0; tick < 60; ++tick) {
+        simulation.step({{kWho, course_walk(0)}});
+    }
+    if (world::from_to(simulation.character(kWho).feet, stander.feet).x > -1.0F) {
+        std::fprintf(stderr, "ersatsz-headless: a character did not go through another once "
+                             "they were solid no longer\n");
         good = false;
     }
     return good;
@@ -626,14 +775,18 @@ int run(std::size_t ticks) {
     const Journal journal = walked_run(here, ticks, course_walk);
     bool good = report("in another part of the world", far_away_run(far_away, journal));
     good = report("going back and replaying", rollback_run(here, journal)) && good;
-    good = report("loading into a new partition", new_partition_run(here, journal)) && good;
+    good = report("loading into a new partition", new_simulation_run(here, journal)) && good;
     // The snapshots that takes are wherever they fall. These are from just
     // before a key is picked up, a door opened and a portal gone through.
     const std::vector<std::size_t> events = event_ticks(journal);
     good = report("across a key, a door and a portal, loading into a new partition",
-                  new_partition_run_across(here, journal, events)) &&
+                  new_simulation_run_across(here, journal, events)) &&
            good;
     good = plays_placed(here, ticks, events.size()) && good;
+    const Journal together = walked_run(duo_site(kCourseBase), ticks, course_walk);
+    good = plays_together(ticks, journal, together) && good;
+    const Journal met = walked_run(meet_site(kCourseBase), kMeetTicks, course_walk);
+    good = plays_meeting(met) && good;
 
     // About the first dungeon, coming up against what it is made of.
     const Site first = site_at(world::kFirstDungeonBase);
@@ -641,7 +794,7 @@ int run(std::size_t ticks) {
     good = report("in the first dungeon, going back and replaying", rollback_run(first, wander)) &&
            good;
     good = report("in the first dungeon, loading into a new partition",
-                  new_partition_run(first, wander)) &&
+                  new_simulation_run(first, wander)) &&
            good;
 
     // Across the land, the ground comes and goes as the character does. A
@@ -650,11 +803,12 @@ int run(std::size_t ticks) {
     const Site land = land_site();
     const Journal walk = walked_run(land, kLandTicks, land_walk);
     good = report("across the land, going back and replaying", rollback_run(land, walk)) && good;
-    good = report("across the land, loading into a new partition", new_partition_run(land, walk)) &&
-           good;
+    good =
+        report("across the land, loading into a new partition", new_simulation_run(land, walk)) &&
+        good;
 
     std::uint64_t sum = kFnvOffset;
-    for (const Journal* run : {&journal, &wander, &walk}) {
+    for (const Journal* run : {&journal, &together, &met, &wander, &walk}) {
         for (const std::uint64_t value : run->hashes) {
             sum = hash_bytes(sum, value, 8);
         }

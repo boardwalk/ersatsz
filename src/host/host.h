@@ -45,11 +45,13 @@ constexpr std::int32_t kLandReach = 768;
 // must outlive the ground.
 sim::Ground land_ground_of(const world::Land& land);
 
-// What the world has beside its level: what has been placed in it, the
-// player, their way through it, and the folder they are kept in, if they are
-// kept. Each is where it is for as long as the host is.
+// What the world has beside its level: what has been placed in it, what
+// had been unlocked in it when it was opened, the player, their way through
+// it, and the folder they are kept in, if they are kept. Each is where it
+// is for as long as the host is.
 struct WorldState {
     std::unique_ptr<world::Places> places;
+    world::Unlocked unlocked;
     std::unique_ptr<world::Player> player;
     std::unique_ptr<world::Journey> journey;
     std::filesystem::path keep;
@@ -119,21 +121,20 @@ public:
     // the client told.
     void tick();
 
-    // The partition the character is in. A client in the host's own program
-    // draws from it as it stands: there is nothing between them for the
-    // client to make up for with a partition of its own.
-    [[nodiscard]] const sim::Partition& partition() const {
-        return *partition_;
+    // The simulation the player's character is in. A client in the host's
+    // own program draws from it as it stands: there is nothing between them
+    // for the client to make up for with a simulation of its own.
+    [[nodiscard]] const sim::Simulation& simulation() const {
+        return *simulation_;
     }
 
 private:
-    [[nodiscard]] std::unique_ptr<sim::Partition> new_partition(const world::Position& feet) const;
-    // Puts the character down at `feet` in a new partition: in the world
-    // scene, holding the keys it held, with the doors it opened open. The
-    // partition it was in goes first: there is one at a time.
+    // Puts the character down at `feet` as one new to the world: in the
+    // world scene, holding the keys it held; in a level on its own, with
+    // none, and every key back where it lay and every door shut.
     void start_again(const world::Position& feet);
-    // In the world scene, keeps what has been placed and the player, with
-    // their feet at `feet`, if they are kept.
+    // In the world scene, keeps what has been placed and unlocked and the
+    // player, with their feet at `feet`, if they are kept.
     void keep(const world::Position& feet);
     // The sites that have been placed in the world, oldest first: none
     // outside the world scene.
@@ -164,9 +165,8 @@ private:
     // The next site of the player's way, while it is being looked for.
     std::future<std::optional<world::SiteAndWay>> searching_;
     physics::Runtime runtime_;
-    // The world the character is in. It is made again, somewhere else, when
-    // the character starts again.
-    std::unique_ptr<sim::Partition> partition_;
+    // What is simulated: the player's character, on the level's ground.
+    std::unique_ptr<sim::Simulation> simulation_;
     std::optional<bot::Walker> walker_;
     // How many times the character had gone through a portal at the last
     // tick, and how many ticks it has been followed for.

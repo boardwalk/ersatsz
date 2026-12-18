@@ -108,17 +108,33 @@ struct Player {
     std::size_t done = 0;
     // Where they have been.
     Trail trail;
-    // Where they were when last kept, and the keys they held and the doors
-    // they had opened, by the ids of their locks.
+    // Where they were when last kept, and the keys they held, by the ids of
+    // their locks.
     std::optional<Position> feet;
     std::vector<std::uint64_t> keys;
-    std::vector<std::uint64_t> doors;
 };
 
 // A player as text, to be kept; and read back. Nothing if the text is not a
 // player as written here. A player written before trails were kept reads
-// back with none, as having gone into what they had been through.
+// back with none, as having gone into what they had been through; and the
+// doors that one written while doors were a player's own had opened are
+// not read: doors are the world's.
 [[nodiscard]] std::string written(const Player& player);
 [[nodiscard]] std::optional<Player> read_player(std::string_view text);
+
+// What has been done to the locks of the world: the keys that have been
+// taken from where they lay, and the doors that have been opened, by the
+// ids of their locks, lowest first. They are the world's and not a
+// player's: a door that is open is open to everyone, and a key that has
+// been taken lies there for no one.
+struct Unlocked {
+    std::vector<std::uint64_t> taken;
+    std::vector<std::uint64_t> opened;
+};
+
+// What has been unlocked as text, to be kept; and read back. Nothing if the
+// text is not that as written here.
+[[nodiscard]] std::string written(const Unlocked& unlocked);
+[[nodiscard]] std::optional<Unlocked> read_unlocked(std::string_view text);
 
 } // namespace world

@@ -93,3 +93,39 @@ up to 0.1 m of overlap each for one tick when running head on; not yet
 run). Doorway blocking, standing on or shoving another player: noted by
 the user, to be tuned once split screen is playable.
 
+**Step 2 built and committed 2026-12-18.** `sim::Partition` is now
+`sim::Simulation`: partitions, one for each column of sectors that has a
+character over it, measured from the column's corner at sea level, made
+when a character comes over a column and dropped when the last leaves.
+(I first made them single sectors, cubes, to keep the arithmetic bit for
+bit; the user asked what that implied and chose columns: characters are
+seldom stacked, so cubes gain no threads and add borders. They accept
+that precision falls with height, and noted rightly that it cannot desync
+anything, since every machine measures a column from the same origin.)
+Characters have ids (`sim::CharacterId`), are added and removed, and
+`step` takes `sim::Inputs` by id and `sim::Rules`. A character that ends
+a tick over another column, on foot or by a portal, is handed to that
+column's partition at the end of the tick. What changes is the characters
+and what has been done to the locks: keys taken and doors opened are the
+world's ([[world-is-the-world]]), in the snapshot and the hash, changed as
+a tick begins by the characters in id order, kept by the host in
+`locks.txt` beside `places.txt` (`world::Unlocked`); a player keeps only
+the keys held, and the player file is version 3 with no doors. The ground
+follows from where the characters are. `Rules::characters_collide`: each
+character comes up against every other as it stood when the tick began,
+over its own column or one next to it, through stand-in Jolt characters
+with our ids; one stops another and does not shove it (the user: fine for
+now, not baked in). Jolt gives virtual characters ids from a global
+counter unless told: ours are set, or saved contacts would differ from
+run to run. Checked: with cubes, a 30,000-frame bot run of the world
+scene matched the old build bit for bit for 10,615 ticks, then differed
+only because the bot no longer jumps after a portal (the ground there is
+gathered at the end of the tick now); with columns and world locks the
+same run and the first dungeon's wander are still bit for bit the same,
+and the headless land walk, at 2.7 km up, comes out 67 m not 71 m from
+coarser heights. The headless check has two more runs (two together, the
+second through the door the first opened; two meeting across a sector
+line), and `CHECK_CHECKSUM` is `9fcbd3995e69a6cf`. The host still has one
+player and gives no rules. Not done: stepping partitions on several
+threads.
+

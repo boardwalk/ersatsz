@@ -140,12 +140,13 @@ public:
     // The stage of the one client of `host`, which is in this program, as
     // the host has welcomed it: the level is drawn as it was told, and what
     // has been placed in it is added as the host tells of it. With `bot`,
-    // the host has a bot play, and the player is not heard.
+    // the host has a bot play, and the player is not heard. The character
+    // is drawn from the host's simulation as it stands.
     DungeonStage(render::Renderer& renderer, std::unique_ptr<host::Host> host,
                  host::Welcome welcome, bool bot, bool steady)
         : renderer_(renderer), steady_(steady), bot_(bot), host_(std::move(host)),
-          link_(host_->link()), start_(welcome.start), level_(std::move(welcome.level)),
-          portals_(level_.portals.begin(), level_.portals.end()),
+          link_(host_->link()), who_(welcome.character), start_(welcome.start),
+          level_(std::move(welcome.level)), portals_(level_.portals.begin(), level_.portals.end()),
           locks_(level_.locks.begin(), level_.locks.end()),
           focus_(world::moved(level_.start, {0.0F, kFocusHeight, 0.0F})),
           capsule_(
@@ -210,13 +211,14 @@ public:
     void tick() override {
         if (!flying_) {
             last_ = latest_;
-            const world::Position before = host_->partition().character().feet;
-            const std::uint32_t portals = host_->partition().portals();
+            const sim::Simulation& simulation = host_->simulation();
+            const world::Position before = simulation.character(who_).feet;
+            const std::uint32_t portals = simulation.portals(who_);
             link_->asked.emplace_back(host::Input{bot_ ? sim::Input{} : player_input()});
             host_->tick();
-            latest_ = host_->partition().character();
+            latest_ = simulation.character(who_);
             listen(true);
-            if (host_->partition().portals() != portals) {
+            if (simulation.portals(who_) != portals) {
                 went_through(before);
             }
         }
@@ -428,15 +430,15 @@ public:
         if (flying_) {
             status.emplace_back("flying");
         }
-        const sim::Partition& partition = host_->partition();
-        const std::string keys = "keys held: " + std::to_string(partition.keys().size());
+        const sim::Simulation& simulation = host_->simulation();
+        const std::string keys = "keys held: " + std::to_string(simulation.keys(who_).size());
         if (going_) {
             status.push_back(going_->site ? "going to site " + std::to_string(*going_->site) +
                                                 ", " + std::to_string(going_->done) + " done"
                                           : "nowhere to go");
             status.push_back(keys);
         } else {
-            if (partition.portals() > 0) {
+            if (simulation.portals(who_) > 0) {
                 status.emplace_back("out by the way out: done");
             }
             if (!level_.locks.empty()) {
@@ -481,7 +483,7 @@ private:
     // Draws the character from now on where the game has it, with nothing to
     // draw it along from: once it has jumped somewhere.
     void snap() {
-        latest_ = host_->partition().character();
+        latest_ = host_->simulation().character(who_);
         last_ = latest_;
         drawn_now_ = latest_;
     }
@@ -528,7 +530,7 @@ private:
     // under the point the camera looks at.
     [[nodiscard]] world::Position feet_now() const {
         return flying_ ? world::moved(focus_, {0.0F, -kFocusHeight, 0.0F})
-                       : host_->partition().character().feet;
+                       : host_->simulation().character(who_).feet;
     }
 
     // Flying. The character leaves the world for as long as it flies: the
@@ -609,9 +611,8 @@ private:
         start_again(feet);
     }
 
-    // Puts the character down at `feet` in a new partition: in the world
-    // scene, holding the keys it held, with the doors it opened open. The
-    // partition it was in goes first: there is one at a time.
+    // Has the host put the character down at `feet`, as one new to the
+    // world there.
     void start_again(const world::Position& feet) {
         link_->asked.emplace_back(host::Place{.feet = feet});
         host_->hear();
@@ -810,11 +811,11 @@ private:
     // in a colour of its own so that a key can be told for its door.
     [[nodiscard]] std::vector<render::Instance> lock_instances(const world::Position& view) const {
         std::vector<render::Instance> instances;
-        const sim::Partition& partition = host_->partition();
+        const sim::Simulation& simulation = host_->simulation();
         for (const world::Lock& made : locks_) {
             // Coloured by which of its dungeon's locks it is.
             const render::Color color = kLockColours.at((made.id & 0xffffU) % kLockColours.size());
-            if (!partition.opened(made.id)) {
+            if (!simulation.opened(made.id)) {
                 const world::Vec3 half = world::to_metres(made.door.size) * 0.5F;
                 const world::Position middle =
                     world::moved(world::position_of(made.door.low), half);
@@ -826,7 +827,7 @@ private:
                     .far_form = {},
                 });
             }
-            if (!partition.holds(made.id)) {
+            if (!simulation.taken(made.id)) {
                 const world::Position middle = world::moved(made.key, {0.0F, kKeyHeight, 0.0F});
                 instances.push_back({
                     .mesh = cube_,
@@ -934,7 +935,7 @@ private:
         constexpr float kFrom = 0.3F;
         const world::Position knee = world::moved(character.feet, {0.0F, kFrom, 0.0F});
         if (const std::optional<float> drop =
-                flying_ ? std::nullopt : host_->partition().ground_below(knee, 24.0F)) {
+                flying_ ? std::nullopt : host_->simulation().ground_below(who_, knee, 24.0F)) {
             instances.push_back({
                 .mesh = sphere_,
                 .transform =
@@ -1006,10 +1007,12 @@ private:
     // being made from it on another thread when the stage is done with.
     std::unique_ptr<host::Host> host_;
     std::shared_ptr<host::Link> link_;
-    // What the host has told: where going back takes the character; the
+    // What the host has told: which character is the player's, and where
+    // going back takes it; the
     // level as it is drawn and looked into, with the sites that have been
     // placed in it; every portal and every lock, the level's own and the
     // sites'; and, in a world, where the player's way has got to.
+    sim::CharacterId who_;
     world::Position start_;
     world::Dungeon level_;
     std::deque<world::Portal> portals_;

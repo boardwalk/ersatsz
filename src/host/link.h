@@ -23,8 +23,9 @@ struct Input {
     sim::Input input;
 };
 
-// The character put down at `feet`, in a new partition: where flying, which
-// is a way of getting about and not part of the game, leaves it.
+// The character put down at `feet`, as one new to the world there: where
+// flying, which is a way of getting about and not part of the game, leaves
+// it.
 struct Place {
     world::Position feet;
 };
@@ -34,9 +35,11 @@ using Asked = std::variant<Input, Place>;
 // ---- What a client is told ----
 
 // The first thing told: the level the player is in, as it is before
-// anything has been placed in it, and where going back takes the character.
+// anything has been placed in it; which character in the simulation is the
+// player's; and where going back takes it.
 struct Welcome {
     world::Dungeon level;
+    sim::CharacterId character = 0;
     world::Position start;
 };
 

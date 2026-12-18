@@ -308,8 +308,8 @@ std::vector<KeptFile> kept_files(const std::filesystem::path& folder) {
     for (std::filesystem::directory_iterator file(folder, error);
          !error && file != std::filesystem::directory_iterator(); file.increment(error)) {
         const std::string name = file->path().filename().string();
-        const bool keeps =
-            name == "places.txt" || (name.starts_with("player-") && name.ends_with(".txt"));
+        const bool keeps = name == "places.txt" || name == "locks.txt" ||
+                           (name.starts_with("player-") && name.ends_with(".txt"));
         if (!keeps || !file->is_regular_file(error)) {
             continue;
         }

@@ -2,7 +2,7 @@
 
 - [Project overview](project-overview.md) — ersatsz: custom C++ engine skeleton with CI; Godot prototype in git history only; per-machine memory setting
 - [Engine direction](engine-direction.md) — decided 2026-12-11: bottom-up C++ engine, shared-input rollback, partitioned deterministic sim; uv + Ninja, pinned Clang, SDL3 from source; scripting is Luau, physics is Jolt
-- [Simulation architecture](sim-architecture.md) — partitions as deterministic state machines, next-tick messages, inputs as the journal; one partition with a character, its origin following the character, ground and placed sites gathered around it; no hand-off or messages yet
+- [Simulation architecture](sim-architecture.md) — partitions as deterministic state machines, next-tick messages, inputs as the journal; since 2026-12-18 `sim::Simulation`: a partition per column of sectors, characters by id handed between them, ground gathered round them (see play-modes-architecture)
 - [World coordinates](world-coordinates.md) — agreed and built 2026-12-11: 256 m sectors, 21 bits per axis in a 64-bit id, float offset, home at the midpoint, column partitions; half-metre grid of pieces (boxes, ramps), not blocks
 - [Design direction](design-direction.md) — grid-aligned platforming + forgiving hack-and-slash, seamless world; dungeons are 2D-Zelda-in-3D made by rule at run time (plans with matching keys and doors, an exit portal, room pieces in an envelope), platforming secondary there; readability is a priority
 - [Next directions](next-directions.md) — four directions floated 2026-12-11; enclosure done and committed 2026-12-12; user then leaned towards extreme render distance with LOD next, undecided when written
@@ -36,4 +36,5 @@
 - [Interface toolkit](interface-toolkit.md) — 2026-12-17: own Luau toolkit like bzr's ui.lua, distance-field text, linear blending; all 5 steps built, reviewed, fixed and merged to main
 - [Luau typing](luau-typing.md) — 2026-12-17: interface scripts strictly type-checked and linted by ersatsz-luaucheck in check and lint; require ./name and @host/@settings; types generated from C++; tests excluded
 - [Picture pipeline](picture-pipeline.md) — 2026-12-17: HDR built; render scale; FSR 3.1 ported from AMD's shaders in place of MSAA; object motion built; next auto render scale
-- [Play modes architecture](play-modes-architecture.md) — 2026-12-18: one binary, optional server, split screen for N; the user's answers on characters, hosting, store, scale, secrets; host-and-link plan approved, 7 steps, step 1 built
+- [Play modes architecture](play-modes-architecture.md) — 2026-12-18: one binary, optional server, split screen for N; the user's answers on characters, hosting, store, scale, secrets; host-and-link plan approved, 7 steps, steps 1 and 2 built; players collide as a per-tick rule
+- [The world is the world](world-is-the-world.md) — 2026-12-18: nothing in the world may differ by who looks at it; doors and lying keys are world state, not per player

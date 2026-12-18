@@ -12,7 +12,7 @@
 // portal on it counts as reached when the portal has taken the character
 // away, since it never gets to stand there.
 //
-// It reads the character and asks the partition where the ground is, and
+// It reads a character and asks the simulation where the ground is, and
 // gives back the input a player would. It proves that a route can be travelled. It says nothing
 // about how hard that is for a person.
 namespace bot {
@@ -22,8 +22,8 @@ public:
     // The places must outlive the walker.
     explicit Walker(const std::vector<world::Position>& circuit);
 
-    // The input for the partition's next tick.
-    [[nodiscard]] sim::Input input(const sim::Partition& partition);
+    // The input for the next tick of the character `who` in a simulation.
+    [[nodiscard]] sim::Input input(const sim::Simulation& simulation, sim::CharacterId who);
 
     // How many places it has reached so far.
     [[nodiscard]] std::uint64_t places_reached() const {

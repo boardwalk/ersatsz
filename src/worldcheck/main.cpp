@@ -2952,12 +2952,11 @@ void check_kept(const world::Places& places, world::Player player) {
            "and what is not places as written does not read");
     player.feet = world::moved(player.start, {0.25F, 0.0F, -0.125F});
     player.keys = {1, 65537};
-    player.doors = {65537};
     const std::optional<world::Player> again = world::read_player(world::written(player));
     expect(again && again->number == 7 && again->sites == player.sites && again->done == 1 &&
                again->entered == player.entered && again->feet &&
                again->feet->offset == player.feet->offset && again->keys == player.keys &&
-               again->doors == player.doors && again->trail.played == player.trail.played &&
+               again->trail.played == player.trail.played &&
                again->trail.stays.size() == player.trail.stays.size() &&
                !player.trail.stays.empty() &&
                again->trail.stays.back().at == player.trail.stays.back().at &&
@@ -2970,6 +2969,17 @@ void check_kept(const world::Places& places, world::Player player) {
     expect(before && before->entered == 1 && before->done == 1 && before->trail.stays.empty(),
            "a player written before trails were kept reads back, as having gone into what they "
            "had been through");
+    const std::optional<world::Player> with_doors = world::read_player(
+        "ersatsz-player 2\nnumber 3\nstart 0 0 0 1 2 3\nsites 0\nentered 0\ndone 0\nfeet 0\n"
+        "keys 1 7\ndoors 1 7\ntrail 0 0\n");
+    expect(with_doors && with_doors->keys == std::vector<std::uint64_t>{7},
+           "and one written while doors were a player's own, with their keys");
+    const world::Unlocked unlocked = {.taken = {1, 65537}, .opened = {65537}};
+    const std::optional<world::Unlocked> undone = world::read_unlocked(world::written(unlocked));
+    expect(undone && undone->taken == unlocked.taken && undone->opened == unlocked.opened &&
+               !world::read_unlocked("") && !world::read_unlocked("ersatsz-locks 2\ntaken 0\n"),
+           "what has been unlocked in the world reads back as it was written, and nothing else "
+           "reads as it");
 }
 
 } // namespace

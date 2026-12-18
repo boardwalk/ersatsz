@@ -30,7 +30,9 @@ namespace {
 constexpr std::string_view kPlacesHeading = "ersatsz-places";
 constexpr std::string_view kPlayerHeading = "ersatsz-player";
 constexpr std::uint32_t kWritten = 1;
-constexpr std::uint32_t kPlayerWritten = 2;
+constexpr std::uint32_t kPlayerWritten = 3;
+constexpr std::string_view kUnlockedHeading = "ersatsz-locks";
+constexpr std::uint32_t kUnlockedWritten = 1;
 
 // The ids of a site's locks and groups: its number, and which of them.
 constexpr std::uint64_t id_of(std::uint32_t number, std::size_t which) {
@@ -392,9 +394,6 @@ std::string written(const Player& player) {
     out.word("keys");
     out.list(player.keys);
     out.line();
-    out.word("doors");
-    out.list(player.doors);
-    out.line();
     // Where they have been, a line for each stay: where, since, how long.
     out.word("trail");
     out.whole(player.trail.played);
@@ -413,7 +412,7 @@ std::optional<Player> read_player(std::string_view text) {
     Reader in(text);
     in.expect(kPlayerHeading);
     const auto version = in.number<std::uint32_t>();
-    if (version != 1 && version != kPlayerWritten) {
+    if (version < 1 || version > kPlayerWritten) {
         return std::nullopt;
     }
     Player player;
@@ -447,7 +446,11 @@ std::optional<Player> read_player(std::string_view text) {
         }
     };
     ids("keys", player.keys);
-    ids("doors", player.doors);
+    if (version < 3) {
+        // The doors they had opened, when doors were a player's own.
+        std::vector<std::uint64_t> doors;
+        ids("doors", doors);
+    }
     if (version >= 2) {
         in.expect("trail");
         player.trail.played = in.number<std::uint32_t>();
@@ -466,6 +469,42 @@ std::optional<Player> read_player(std::string_view text) {
         return std::nullopt;
     }
     return player;
+}
+
+std::string written(const Unlocked& unlocked) {
+    Writer out;
+    out.word(kUnlockedHeading);
+    out.whole(kUnlockedWritten);
+    out.line();
+    out.word("taken");
+    out.list(unlocked.taken);
+    out.line();
+    out.word("opened");
+    out.list(unlocked.opened);
+    out.line();
+    return std::move(out).text();
+}
+
+std::optional<Unlocked> read_unlocked(std::string_view text) {
+    Reader in(text);
+    in.expect(kUnlockedHeading);
+    if (in.number<std::uint32_t>() != kUnlockedWritten) {
+        return std::nullopt;
+    }
+    Unlocked unlocked;
+    const auto ids = [&in](std::string_view name, std::vector<std::uint64_t>& read) {
+        in.expect(name);
+        read.resize(in.count());
+        for (std::uint64_t& id : read) {
+            id = in.number<std::uint64_t>();
+        }
+    };
+    ids("taken", unlocked.taken);
+    ids("opened", unlocked.opened);
+    if (!in.good()) {
+        return std::nullopt;
+    }
+    return unlocked;
 }
 
 } // namespace world

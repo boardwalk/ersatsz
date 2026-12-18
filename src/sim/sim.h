@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -16,12 +17,28 @@
 // Nothing under src/sim may include platform, rendering or SDL headers; the
 // build does not even put them on its include path.
 //
-// So far that is one partition holding the ground and one character who runs
-// and jumps on it. A partition is a piece of the world that steps on its own:
-// its state and this tick's inputs give its next state, the same bits on
-// every machine. It does its arithmetic in floats measured from its own
-// origin, never from the middle of the world, so what happens in it does not
-// depend on where in the world it is.
+// So far that is characters who run and jump on the ground, each asked for
+// what its player asks. The simulation is in partitions, one for each column
+// of sectors, one above another, that has a character in it: characters are
+// seldom one above another, and often side by side. A partition is a piece
+// of the world that steps on its own: its state and this tick's inputs give
+// its next state, the same bits on every machine, and while it steps it
+// neither reads what changes in another nor writes there. It does its
+// arithmetic in floats measured from its own origin, the lowest corner of
+// its column at the height of the sea, never from the middle of the world,
+// so what happens in it does not depend on where across the world it is. A
+// character that ends a tick over another column is handed to that
+// column's partition, which steps it on the next: it loses no time at the
+// line.
+//
+// What changes is the characters, and what has been done to the locks:
+// which keys have been taken from where they lay, and which doors opened.
+// Those are the world's, the same for every character: a door that is open
+// is open to all of them. The ground and what has been placed follow from
+// the world and from where the characters are. What a character does to
+// another, or to a lock, it does between one tick's stepping and the next,
+// or to the other as it stood when the tick began, so that it makes no
+// difference which partition anything is in or which is stepped first.
 namespace sim {
 
 constexpr std::uint32_t kTicksPerSecond = 60;
@@ -35,6 +52,24 @@ struct Input {
     std::uint8_t buttons = 0;
 };
 constexpr std::uint8_t kJump = 1;
+
+// Which character: a number given it by whoever puts it in the simulation,
+// that no other character there has.
+using CharacterId = std::uint32_t;
+
+// What each character is asked for on one tick. One that is asked for
+// nothing does as it would with nothing held.
+using Inputs = std::map<CharacterId, Input>;
+
+// The rules a tick is taken by. They are for the game to decide, and may be
+// other rules on the next tick.
+struct Rules {
+    // Whether characters are solid to each other. Each comes up against
+    // the others where they stood as the tick began, whichever partition
+    // they are in, and is not moved by them: one can stop another, or be
+    // stood on, and cannot shove it.
+    bool characters_collide = false;
+};
 
 // How the character moves. These are first guesses, chosen to be forgiving,
 // and are meant to be changed by playing.
@@ -75,10 +110,9 @@ constexpr float kFallDepth = 12.0F;
 // from the one the character is in: 16 m each.
 constexpr std::int32_t kGroundChunks = 2;
 
-// What the character controller remembers from tick to tick, beside what the
-// physics engine holds. Positions are measured from the partition's origin,
-// which is the lowest corner of the sector the character was in as the tick
-// began.
+// What a character's controller remembers from tick to tick, beside what
+// the physics engine holds. Positions are measured from its partition's
+// origin.
 struct Controller {
     std::uint8_t buttons = 0;             // held on the tick before
     std::uint8_t late_jump = 0;           // ticks left in which a jump is still allowed
@@ -89,10 +123,10 @@ struct Controller {
     std::uint32_t portals = 0;            // times it has gone through a portal
     world::Vec3 facing{1.0F, 0.0F, 0.0F}; // a horizontal direction of length 1
     world::Vec3 safe;                     // where the feet go after a fall
-    // The locks whose keys it holds, and whose doors have been opened, by
-    // their ids, lowest first.
+    // The locks whose keys it holds, by their ids, lowest first.
     std::vector<std::uint64_t> keys;
-    std::vector<std::uint64_t> doors;
+
+    bool operator==(const Controller&) const = default;
 };
 
 // The ground that stands on one chunk's square of the grid: pieces, all the
@@ -129,18 +163,30 @@ struct Placed {
 // gives can change as things are placed, but only between ticks.
 using Nearby = std::function<Placed(world::Cell low, world::Cell high)>;
 
-// Everything that changes in a partition. The ground is not here: it follows
-// from the world's pieces, and from which chunk the ground that is made as
-// wanted is gathered round.
+// Everything that changes in a simulation: what has been done to its locks,
+// and its characters. The ground is not here: it follows from the world's
+// pieces and from where the characters are.
 struct Snapshot {
     std::uint64_t tick = 0;
-    Controller controller;
-    std::string physics;               // the physics engine's state, then the character's
-    world::Sector origin;              // the sector everything above is measured from
-    std::optional<world::Cell> ground; // the chunk the made ground is round, if any is made
+    // The locks whose keys have been taken from where they lay, and whose
+    // doors have been opened, by their ids, lowest first.
+    std::vector<std::uint64_t> taken;
+    std::vector<std::uint64_t> opened;
+    struct Character {
+        CharacterId id = 0;
+        // The column its partition is of, which it is measured from: a
+        // sector with nothing for its height.
+        world::Sector column;
+        Controller controller;
+        std::string body; // the physics engine's state of it
+
+        bool operator==(const Character&) const = default;
+    };
+    // Lowest id first.
+    std::vector<Character> characters;
 };
 
-// The character, for drawing and for tests.
+// A character, for drawing and for tests.
 struct CharacterView {
     world::Position feet; // the bottom of the capsule
     world::Vec3 velocity;
@@ -151,87 +197,93 @@ struct CharacterView {
     world::Vec3 ground_up{0.0F, 1.0F, 0.0F};
 };
 
-class Partition {
+class Simulation {
 public:
-    // A partition with ground made from `pieces` and a character standing at
-    // `spawn`. For now a partition takes every piece it is given.
+    // A simulation with ground made from `pieces`, and no character yet.
     //
-    // Its arithmetic is measured from the lowest corner of one sector, its
-    // origin, which is always the sector the character is in as a tick
-    // begins: when the character has gone into another, everything is
-    // measured again from there before the tick is taken. So nothing in a
-    // partition is ever far from its origin, wherever in the world it has
-    // got to, and where it is measured from depends on where the character
-    // is and on nothing that happened before. Measuring again from another
-    // sector is also what it will take to hand something from one partition
-    // to the next, when there is more than one.
+    // With `ground`, there is also ground wherever a character goes: the
+    // ground of the chunks within two of the one each character is in, and
+    // no other. What ground there is depends on where the characters are
+    // and on nothing that happened before.
     //
-    // With `ground`, there is also ground wherever the character goes: at
-    // every tick, the ground of the chunks within two of the one the
-    // character is in, and no other. What ground there is depends on where
-    // the character is and on nothing that happened before.
-    //
-    // With `portals`, the character goes through any of them whose doorway
+    // With `portals`, a character goes through any of them whose doorway
     // its middle goes through in a tick: as the tick ends it is put where
     // that one leads, and goes on as it was going, turned as the portal
     // turns.
     //
     // With `locks`, there is a door for each that is solid until it is
-    // opened. As a tick begins, the character picks up any key it has come
-    // to, and any door it has come up to whose key it holds is opened, and
-    // is gone from then on. No two locks may have the same id.
+    // opened, and a key that lies where it was put until it is taken. As a
+    // tick begins, lowest id first, each character takes any key it has
+    // come to that still lies there, and opens any door it has come up to
+    // whose key it holds: from then on the key is gone and the door is not
+    // there, for every character. No two locks may have the same id.
     //
     // With `nearby`, what has been placed is there as well as the pieces,
-    // portals and locks given here, in the same square as the ground made as
-    // wanted, and gathered whenever that is: so it is only what is near the
-    // character, however much has been placed. Something placed where it is
-    // gathered already is there only once the character has moved on a
-    // chunk. Whoever places things keeps a record of when, for a partition
-    // that is played again to be given the same.
-    Partition(const std::vector<world::Piece>& pieces, const world::Position& spawn,
-              Ground ground = {}, std::vector<world::Portal> portals = {},
-              std::vector<world::Lock> locks = {}, Nearby nearby = {});
-    ~Partition();
-    Partition(const Partition&) = delete;
-    Partition& operator=(const Partition&) = delete;
+    // portals and locks given here, over the same chunks as the ground made
+    // as wanted, and gathered whenever that is: so it is only what is near
+    // a character, however much has been placed. Something placed where
+    // the ground is gathered already is there only once a character there
+    // has moved on a chunk. Whoever places things keeps a record of when,
+    // for a simulation that is played again to be given the same.
+    explicit Simulation(const std::vector<world::Piece>& pieces, Ground ground = {},
+                        std::vector<world::Portal> portals = {},
+                        std::vector<world::Lock> locks = {}, Nearby nearby = {});
+    ~Simulation();
+    Simulation(const Simulation&) = delete;
+    Simulation& operator=(const Simulation&) = delete;
+    Simulation(Simulation&&) noexcept;
+    Simulation& operator=(Simulation&&) noexcept;
 
-    // Has the character hold these keys and these doors be open, by the
-    // ids of their locks, as if it had always been so: for a character that
-    // comes back into the world. Only before the first tick.
-    void carry(std::vector<std::uint64_t> keys, std::vector<std::uint64_t> doors);
+    // Has these keys be taken and these doors be open, by the ids of their
+    // locks, and no others, as if it had always been so: for a world that
+    // is come back to. Between ticks.
+    void carry(std::vector<std::uint64_t> taken, std::vector<std::uint64_t> opened);
+
+    // Puts a character in, standing at `spawn`, holding these keys, by the
+    // ids of their locks: for a character that comes into the world, or
+    // back into it. Between ticks.
+    void add(CharacterId id, const world::Position& spawn, std::vector<std::uint64_t> keys = {});
+    // Takes a character out. Between ticks.
+    void remove(CharacterId id);
 
     // Advances by one tick.
-    void step(const Input& input);
+    void step(const Inputs& inputs, const Rules& rules = {});
 
     [[nodiscard]] std::uint64_t tick() const;
-    [[nodiscard]] CharacterView character() const;
-    // Times the character has been put back after falling out of the world.
-    [[nodiscard]] std::uint32_t falls() const;
-    // Times the character has gone through a portal.
-    [[nodiscard]] std::uint32_t portals() const;
-    // The keys the character holds, and the doors that have been opened, by
-    // the ids of their locks, lowest first.
-    [[nodiscard]] const std::vector<std::uint64_t>& keys() const;
-    [[nodiscard]] const std::vector<std::uint64_t>& doors() const;
-    // Whether the character holds the key of a lock, and whether its door
-    // has been opened.
-    [[nodiscard]] bool holds(std::uint64_t lock) const;
+    [[nodiscard]] CharacterView character(CharacterId id) const;
+    // Times a character has been put back after falling out of the world.
+    [[nodiscard]] std::uint32_t falls(CharacterId id) const;
+    // Times a character has gone through a portal.
+    [[nodiscard]] std::uint32_t portals(CharacterId id) const;
+    // The keys a character holds, by the ids of their locks, lowest first,
+    // and whether it holds the key of a lock.
+    [[nodiscard]] const std::vector<std::uint64_t>& keys(CharacterId id) const;
+    [[nodiscard]] bool holds(CharacterId id, std::uint64_t lock) const;
+    // The locks whose keys have been taken from where they lay, and whose
+    // doors have been opened, by their ids, lowest first; and whether a
+    // lock's key has been taken, and its door opened.
+    [[nodiscard]] const std::vector<std::uint64_t>& keys_taken() const;
+    [[nodiscard]] const std::vector<std::uint64_t>& doors_opened() const;
+    [[nodiscard]] bool taken(std::uint64_t lock) const;
     [[nodiscard]] bool opened(std::uint64_t lock) const;
 
-    // How far straight down the ground is from a point, if it is within
-    // `reach`. Zero if the point is inside something.
-    [[nodiscard]] std::optional<float> ground_below(const world::Position& from, float reach) const;
+    // How far straight down the ground is from a point near a character,
+    // in the ground gathered round it, if it is within `reach`. Zero if the
+    // point is inside something.
+    [[nodiscard]] std::optional<float> ground_below(CharacterId id, const world::Position& from,
+                                                    float reach) const;
 
     [[nodiscard]] Snapshot save() const;
 
-    // Makes this partition equal to the snapshot, whatever it holds now. The
-    // partition must have been made from the same pieces. False if the
+    // Makes this simulation equal to the snapshot, whatever is in it now.
+    // The simulation must have been made from the same pieces. False if the
     // physics engine refuses the snapshot.
     [[nodiscard]] bool restore(const Snapshot& snapshot);
 
     // A hash of everything a snapshot holds but where in the world it is
-    // measured from. Two machines that agree on this agree on the partition,
-    // and so do two runs of the same thing in different parts of the world.
+    // measured from. Two machines that agree on this agree on the
+    // simulation, and so do two runs of the same thing in different parts
+    // of the world.
     [[nodiscard]] std::uint64_t hash() const;
 
 private:

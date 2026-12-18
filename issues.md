@@ -109,6 +109,38 @@ commit.
   15 ticks, and time past that is not made up: the world runs slower than
   the clock. Alone that is harmless; shared, a machine behind the others'
   ticks would have to catch up or be put right, and nothing does that yet.
+- **Partitions step one after another, on one thread.** Each has what it
+  needs to step by itself: its own characters, and the others as they
+  stood when the tick began. But the scratch memory the physics engine is
+  given is shared, and the ground's shapes are made as they are gathered;
+  stepping them on several threads needs scratch memory for each thread.
+- **A partition measures heights from the sea,** being a whole column of
+  sectors, so the higher the ground the coarser its arithmetic: steps of
+  0.24 mm at the 2.7 km the headless check's made-up land stands at,
+  against 0.015 mm near the sea. The same inputs there took the walk 67 m
+  where they had taken it 71 m, by a ledge cleared or not. Nothing is
+  wrong with either; content tuned finely will not behave to the bit the
+  same at another height.
+- **Nothing in the game makes characters solid to each other.** The
+  simulation takes it as a rule with each tick (`sim::Rules`), and only
+  the headless check sets it: the host has one player, and gives no rules.
+  When they are solid, one stops another and cannot shove it; whether it
+  should, or should stand on it, has not been tried by anyone playing.
+- **A dungeon that has been gone through stays gone through.** Doors and
+  keys are the world's: a door once opened is open to everyone, for good,
+  and its key lies there for no one. Nothing shuts a door or puts a key
+  back, so the next player finds nothing to do there. Left as it is on
+  purpose (2026-12-18): what the game makes of it is for later.
+- **Doors that players had opened before 2026-12-18 are shut again.** They
+  were kept with each player; what is unlocked is now kept with the world,
+  in `locks.txt`, and a player's old doors are not carried over. The
+  players still hold the keys. A recording from before plays with those
+  doors shut.
+- **A partition is made each time a character comes over a column of
+  sectors with none in it,** and dropped when its last character leaves:
+  0.04 ms on average and 1.1 ms at worst in the headless check
+  (2026-12-18). A character going to and fro over a line makes one each
+  time.
 
 ## Checks
 

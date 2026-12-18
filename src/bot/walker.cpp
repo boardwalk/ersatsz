@@ -24,16 +24,16 @@ constexpr float kStep = 0.6F;
 
 Walker::Walker(const std::vector<world::Position>& circuit) : circuit_(circuit) {}
 
-sim::Input Walker::input(const sim::Partition& partition) {
-    const sim::CharacterView character = partition.character();
+sim::Input Walker::input(const sim::Simulation& simulation, sim::CharacterId who) {
+    const sim::CharacterView character = simulation.character(who);
     if (circuit_.empty()) {
         return {};
     }
     world::Vec3 to = world::from_to(character.feet, circuit_.at(next_));
     float distance = std::sqrt((to.x * to.x) + (to.z * to.z));
     // Carried off by a portal on the way to a place: that is having got there.
-    const bool carried = partition.portals() != portals_;
-    portals_ = partition.portals();
+    const bool carried = simulation.portals(who) != portals_;
+    portals_ = simulation.portals(who);
     if (carried || (character.on_ground && distance < kArrive && std::abs(to.y) < 0.5F)) {
         reached_ += 1;
         next_ = (next_ + 1) % circuit_.size();
@@ -52,7 +52,7 @@ sim::Input Walker::input(const sim::Partition& partition) {
     // go for a tick on landing so that the next press counts as a new one.
     const world::Position ahead =
         world::moved(character.feet, {x * kLookAhead, kLookFrom, z * kLookAhead});
-    const std::optional<float> ground = partition.ground_below(ahead, kLookFrom + kDrop);
+    const std::optional<float> ground = simulation.ground_below(who, ahead, kLookFrom + kDrop);
     const bool drop = !ground.has_value();
     const bool step_up = ground.has_value() && *ground < kLookFrom - kStep;
     if (character.on_ground) {

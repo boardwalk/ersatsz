@@ -450,11 +450,13 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     }
     // A character at the start, left alone for two seconds.
     const physics::Runtime runtime;
-    sim::Partition partition(level.pieces, level.start, host::land_ground_of(*level.land));
+    constexpr sim::CharacterId kWho = 1;
+    sim::Simulation simulation(level.pieces, host::land_ground_of(*level.land));
+    simulation.add(kWho, level.start);
     for (int tick = 0; tick < 120; ++tick) {
-        partition.step({});
+        simulation.step({});
     }
-    const world::Position feet = partition.character().feet;
+    const world::Position feet = simulation.character(kWho).feet;
     const world::Cell cell = world::cell_of(feet);
     const float top = static_cast<float>(world::land_top(*level.land, feet)) /
                       static_cast<float>(world::kStepsPerMetre);
@@ -464,11 +466,11 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     // sliding. So it is held if it has not fallen through and its feet are
     // no more than its bottom's roundness allows above the ground below
     // them, on a slope of anything up to seventy degrees.
-    const bool stands = partition.falls() == 0 && height - top > -0.1F && height - top < 0.7F;
+    const bool stands = simulation.falls(kWho) == 0 && height - top > -0.1F && height - top < 0.7F;
     std::printf("ersatsz: a character at the start %s, %.2f m above the top of the ground%s\n",
                 stands ? "is held up by the ground" : "is not held up by the ground",
                 static_cast<double>(height - top),
-                partition.character().on_ground ? "" : ", not at rest");
+                simulation.character(kWho).on_ground ? "" : ", not at rest");
     return stands;
 }
 
