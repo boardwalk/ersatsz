@@ -914,6 +914,9 @@ end
 local Window = {}
 Window.__index = Window
 
+-- What a window holds let go of as it closes (see Input).
+local let_go
+
 -- Windows open, in the order they were opened; and the picture's size.
 local open = {}
 local opened = 0
@@ -960,6 +963,12 @@ end
 
 function Window:close()
     local at = table.find(open, self)
+    if at == nil then
+        return
+    end
+    let_go(self)
+    -- Let go of, it may have closed itself.
+    at = table.find(open, self)
     if at then
         table.remove(open, at)
     end
@@ -1063,8 +1072,9 @@ end
 -- ---- Input ----
 
 -- Where the mouse is, if it has been seen; what holds the mouse while a
--- button is held, if anything does; and the states marked hovered and
--- focused.
+-- button is held, if anything does (the button, the window it was pressed
+-- in, and what in it: a node, a title being dragged or a close button); and
+-- the states marked hovered and focused.
 local mouse_x, mouse_y = nil, nil
 local held = nil
 local hovered = {}
@@ -1302,6 +1312,25 @@ local function focused_in(win)
     return nil
 end
 
+-- A window closing lets go of the mouse, if it holds it, as if its button
+-- were let go away from what it pressed; and of the focus, as if a click
+-- were made elsewhere, which keeps what a field has had typed in it.
+let_go = function(win)
+    if held and held.win == win then
+        local node = held.node
+        held = nil
+        if node then
+            ui.state(node).pressed = nil
+            if node.release then
+                node.release(node)
+            end
+        end
+    end
+    if focused_in(win) then
+        focus_on(nil)
+    end
+end
+
 local KEY_MOVES = { up = { 0, -1 }, down = { 0, 1 }, left = { -1, 0 }, right = { 1, 0 } }
 local PAD_MOVES = { dpad_up = { 0, -1 }, dpad_down = { 0, 1 }, dpad_left = { -1, 0 }, dpad_right = { 1, 0 } }
 local KEY_CLICKS = { ["return"] = true, space = true, keypad_enter = true }
@@ -1340,14 +1369,14 @@ end
 local function press_in(win, e)
     if win.title and e.y < win.box_y + win:title_height() then
         if win.on_close and inside(e.x, e.y, win:close_box()) then
-            held = { button = e.name, close = win }
+            held = { button = e.name, win = win, close = win }
         else
-            held = { button = e.name, drag = win, dx = e.x - win.box_x, dy = e.y - win.box_y }
+            held = { button = e.name, win = win, drag = win, dx = e.x - win.box_x, dy = e.y - win.box_y }
         end
         return
     end
     local target = pressable_in(path_at(win, e.x, e.y))
-    held = { button = e.name, node = target }
+    held = { button = e.name, win = win, node = target }
     if target then
         ui.state(target).pressed = true
         if target.press then
@@ -1430,7 +1459,7 @@ local function mouse_event(e)
         if e.name == "left" then
             press_in(win, e)
         else
-            held = { button = e.name }
+            held = { button = e.name, win = win }
         end
         hover()
         return true

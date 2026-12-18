@@ -112,6 +112,12 @@ void check(const std::filesystem::path& folder) {
     settings::load(file);
     expect(at_defaults() && text_of(file) == broken,
            "a file that cannot be run is not used, and is left as it is");
+    settings::Given four;
+    four.value = 4.0;
+    expect(settings::set(kSize, four, true).has_value() && kSize.get() == 4.0F &&
+               text_of(file) == broken,
+           "a setting kept while the file cannot be run is in force, and the file is left as it "
+           "is");
 
     const std::string looping = "while true do end\nreturn {}\n";
     write(file, looping);
@@ -123,6 +129,17 @@ void check(const std::filesystem::path& folder) {
     settings::load(file);
     expect(kSize.get() == 6.0F && has(text_of(file), "        size = 6, -- default 2.5\n"),
            "what the script works out is used, and written as the value it came to");
+    settings::Given square;
+    square.value = std::string("square");
+    expect(!settings::set(kShape, square, true).has_value() &&
+               has(text_of(file), "        size = 6, -- default 2.5\n") &&
+               has(text_of(file), R"(        shape = "square", -- default "round")"),
+           "a setting kept is written to the file, with what the file gave");
+    const std::string edited = "return { shapes = { size = 5, shape = \"square\" } }\n";
+    write(file, edited);
+    expect(settings::set(kSize, four, true).has_value() && text_of(file) == edited,
+           "a setting kept after the file has changed, before it is read again, leaves it as it "
+           "is");
 
     // Read again while running: a change is taken, the section says so, and
     // a setting that waits for the next start waits.

@@ -408,7 +408,9 @@ std::vector<std::pair<const Section*, std::vector<const Setting*>>> listing();
 // once, or for a setting read only at start, at the next start. With
 // `keep`, the file is written so too, if there is one, with every other
 // setting as the file last gave it. Gives why not, with nothing changed, if
-// `given` is not a value the setting can be.
+// `given` is not a value the setting can be; and why the file was not
+// written, with the setting in force, if the file could not be run when it
+// was last read, or has changed since: what is in it is not lost.
 std::optional<std::string> set(const Setting& setting, const Given& given, bool keep);
 
 // Goes up whenever a setting's value in force changes, by the file or set.

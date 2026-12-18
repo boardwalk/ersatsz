@@ -279,8 +279,11 @@ struct File {
     std::filesystem::path path;
     Stamp stamp;
     Clock::time_point next_look;
-    // What it last gave, when it could be run.
+    // What it last gave, when it could be run; and whether it could be the
+    // last time it was read, or was missing. If not, it is not written while
+    // the client runs: what is in it would be lost.
     Document document;
+    bool readable = false;
 };
 
 std::optional<File>& the_file() {
@@ -510,10 +513,14 @@ void report_values() {
 void reload(const std::filesystem::path& path) {
     bool missing = false;
     const std::optional<Document> document = read(path, missing);
+    std::optional<File>& file = the_file();
+    if (file.has_value()) {
+        file->readable = document.has_value() || missing;
+    }
     if (!document) {
         return;
     }
-    if (std::optional<File>& file = the_file(); file.has_value()) {
+    if (file.has_value()) {
         file->document = *document;
     }
     stage(&*document);
@@ -653,6 +660,7 @@ void load(const std::optional<std::filesystem::path>& file) {
             .stamp = stamp_of(*file),
             .next_look = {},
             .document = document.value_or(Document()),
+            .readable = document.has_value() || missing,
         };
     }
     report_values();
@@ -703,6 +711,13 @@ std::optional<std::string> set(const Setting& setting, const Given& given, bool 
     std::optional<File>& file = the_file();
     if (!keep || !file) {
         return std::nullopt;
+    }
+    if (!file->readable) {
+        return "in force, but not kept: the settings file could not be run when it was last "
+               "read, so it is left as it is";
+    }
+    if (stamp_of(file->path) != file->stamp) {
+        return "in force, but not kept: the settings file has changed since it was last read";
     }
     file->document[setting.section().name()][setting.key()] = given;
     // Written as at start, from the file's values made ready; and seen, so

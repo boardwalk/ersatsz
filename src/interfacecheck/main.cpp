@@ -129,9 +129,30 @@ return {
                count(drawn, render::Quad::Kind::Fill) == 1,
            "an error in a frame is reported, and drawn instead");
 
+    write(folder / "shapes.luau", "return { box = function() error({ code = 1 }) end }\n");
+    drawn = frame(host, facts);
+    expect(has(host.error(), "an error that is a table"),
+           "an error that is not a message is reported as what it is");
+    write(folder / "shapes.luau", "error()\nreturn {}\n");
+    drawn = frame(host, facts);
+    expect(has(host.error(), "an error that is a nil"),
+           "and so is one that is nothing, as the scripts start");
+
     write(folder / "shapes.luau", "return { box = function() while true do end end }\n");
     drawn = frame(host, facts);
     expect(has(host.error(), "ran too long"), "a script that runs too long is stopped");
+    write(folder / "shapes.luau", R"(
+return {
+    box = function()
+        while true do
+            pcall(function() while true do end end)
+        end
+    end,
+}
+)");
+    drawn = frame(host, facts);
+    expect(has(host.error(), "ran too long"),
+           "a script that runs too long is stopped, though it catches its error");
 
     write(folder / "shapes.luau", "return require(\"main\")\n");
     drawn = frame(host, facts);
@@ -261,6 +282,21 @@ return {
                    glow.weight + ((1.0F + glow.softness) / 2.0F) <= reach + 1e-4F,
                "a glow is kept within what the fields reach");
     }
+
+    write(folder / "main.luau", R"(
+local host = require("host")
+return {
+    frame = function()
+        host.text(0, 30, "Hi", 12, { 1, 1, 1 })
+        host.text(0, 30, "Hi", 12, { 1, 1, 1 }, { outline = { 0, 0, 0 } })
+    end,
+}
+)");
+    host.look();
+    drawn.clear();
+    host.frame({}, 1280.0F, 720.0F, 2.0F, drawn);
+    expect(host.error().empty() && drawn.size() == 6 && drawn[2].weight == drawn[0].weight + 2.0F,
+           "an effect's size left out is points, as one given is");
 
     write(folder / "main.luau", R"(
 local host = require("host")

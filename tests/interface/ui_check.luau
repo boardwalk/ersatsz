@@ -351,7 +351,20 @@ local function check_widgets()
     local cx, cy = win:close_box()
     click_at(cx + 2, cy + 2)
     expect(said.closed == win, "its close button calls on_close")
+
+    -- Closed while a slider is held, and while a field is typed in.
+    said.released = nil
+    slider = child(1)
+    ui.event({ kind = "mouse_down", name = "left", x = slider.x + 6 + 50, y = slider.y + 5 })
     win:close()
+    expect(said.released == 5, "a window closed while a slider is held lets it go")
+    expect(not ui.event({ kind = "mouse_move", x = 1, y = 1 }), "and the mouse goes on to the game")
+    win:open()
+    click_at(child(4).x + 2, child(4).y + 2)
+    ui.event({ kind = "text", text = "?" })
+    win:close()
+    expect(name == "abé!?", "a window closed while a field is typed in keeps what was typed")
+    expect(not ui.event({ kind = "text", text = "x" }), "and the keyboard goes on to the game")
 end
 
 check_rows_and_columns()

@@ -114,6 +114,15 @@ struct Box {
     float bottom = 0.0F;
 };
 
+// What a script's error on the top of the stack says: its message, or, for
+// an error that is not one (error(), error({...})), what it is.
+std::string error_text(lua_State* L) {
+    if (const char* message = lua_tostring(L, -1); message != nullptr) {
+        return message;
+    }
+    return std::string("an error that is a ") + luaL_typename(L, -1) + ", not a message";
+}
+
 // Something drawn under a line of text: its glyphs again in a colour,
 // heavier and softer (render::Quad), moved by x and y pixels.
 struct Effect {
@@ -220,7 +229,7 @@ struct Host::Running {
         const int status = lua_pcall(L, 1, 1, 0);
         deadline.reset();
         if (status != LUA_OK) {
-            fail(lua_tostring(L, -1));
+            fail(error_text(L));
             state.reset();
             return;
         }
@@ -264,7 +273,7 @@ struct Host::Running {
                 overlay.insert(overlay.end(), drawn.begin(), drawn.end());
                 return;
             }
-            fail(lua_tostring(L, -1));
+            fail(error_text(L));
             lua_pop(L, 1);
         }
         show_error(overlay);
@@ -288,7 +297,7 @@ struct Host::Running {
         const int status = lua_pcall(L, 1, 1, 0);
         deadline.reset();
         if (status != LUA_OK) {
-            fail(lua_tostring(L, -1));
+            fail(error_text(L));
             lua_pop(L, 1);
             return false;
         }
@@ -384,14 +393,15 @@ struct Host::Running {
     }
 
     // Stops a script that has run past the time it was given; never while
-    // memory is being collected, when it may not.
+    // memory is being collected, when it may not. The deadline stays until
+    // the host's call returns, so that a script that catches the error is
+    // stopped again, and again, until it has nothing left to run.
     static void interrupt(lua_State* L, int gc) {
         if (gc >= 0) {
             return;
         }
-        Running& running = of(L);
+        const Running& running = of(L);
         if (running.deadline && Clock::now() > *running.deadline) {
-            running.deadline.reset();
             luaL_error(L, "a script ran too long, and was stopped");
         }
     }
@@ -596,11 +606,11 @@ struct Host::Running {
         return 0;
     }
 
-    // A number from a field of the table at `index`, in points made pixels;
-    // `otherwise` if it has none.
+    // A number of points from a field of the table at `index`, or `otherwise`
+    // if it has none, made pixels.
     static float field_at(lua_State* L, int index, const char* name, float otherwise, float scale) {
         lua_getfield(L, index, name);
-        float value = otherwise;
+        float value = otherwise * scale;
         if (lua_isnumber(L, -1) != 0) {
             value = static_cast<float>(lua_tonumber(L, -1)) * scale;
         } else if (!lua_isnil(L, -1)) {
