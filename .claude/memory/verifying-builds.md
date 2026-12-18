@@ -39,8 +39,9 @@ As of 2026-12-11.
 - Say which of these a result comes from; do not claim cross-platform results that were not run.
 
 **CI**
-- The remote is a self-hosted Forgejo at https://forge.ersatsz.com with one runner on the x86-64 Linux machine (label `docker`; the user believes it uses podman). `.forgejo/workflows/ci.yml` runs in the Steam Runtime 4 SDK image, installs LLVM and uv with `tools/linux-setup.sh`, then checks formatting, builds, lints, runs `build.py check` in three configurations, and on pushes to main publishes a rolling `latest` release with `tools/publish_release.py`. The image has no Node.js, so the steps are plain commands, not ready-made actions.
+- The remote is a self-hosted Forgejo at https://forge.ersatsz.com with one runner on the x86-64 Linux machine (label `docker`). It runs on this machine: `forgejo-runner` in a podman container; on 2026-12-18 a run failed because this machine's root disk was full (CI log ci-linux-91), so check `df -h /` when CI fails before building. `.forgejo/workflows/ci.yml` runs in the Steam Runtime 4 SDK image, installs LLVM and uv with `tools/linux-setup.sh`, then checks formatting, builds, lints, runs `build.py check` in three configurations, and on pushes to main publishes a rolling `latest` release with `tools/publish_release.py`. The image has no Node.js, so the steps are plain commands, not ready-made actions.
 - The first run passed on 2026-12-11 in about 70 seconds, and x86 printed the same checksum as the ARM Mac.
+- After changing `build.py` itself, run every CI step it touches (`build.py lint`, `format --check`, the asan check, `package`), not only the tools they call: on 2026-12-18 CI failed on `build.py lint` asking Ninja for an absolute target, which running clang-tidy by hand had not exercised.
 - I have no API token, so I cannot see CI results. The user saves the log as `ci.log` in the repository root (ignored by git) or pastes failing output.
 - For the CI bring-up the user had me push to main. That was for that task; ask before pushing otherwise.
 

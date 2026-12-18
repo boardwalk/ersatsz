@@ -1111,7 +1111,9 @@ def command_lint(args: argparse.Namespace) -> None:
     print(f"clang-tidy: {len(sources)} files clean")
     # The scripts, by Luau's own checker and linter: see src/luaucheck.
     luaucheck = plan.programs["luaucheck"]
-    run([require_tool("ninja"), "-f", str(plan.ninja_file), str(luaucheck)], quiet=True)
+    # Ninja names its targets by their paths from the root, where it runs.
+    target = luaucheck.relative_to(ROOT).as_posix()
+    run([require_tool("ninja"), "-f", str(plan.ninja_file), target], quiet=True)
     run([str(luaucheck)])
 
 
