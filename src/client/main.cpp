@@ -94,6 +94,7 @@
 #include "client/recording.h"
 #include "client/stage.h"
 #include "client/type.h"
+#include "host/host.h"
 #include "interface/host.h"
 #include "render/renderer.h"
 #include "settings/settings.h"
@@ -716,12 +717,15 @@ std::optional<client::RecordedFrame> next_frame(const Options& options, const Se
 // began, not as it is kept now, which playing it leaves alone.
 class ReplayFolder {
 public:
-    explicit ReplayFolder(const std::vector<client::KeptFile>& kept)
+    explicit ReplayFolder(const std::string& world)
         : path_(std::filesystem::temp_directory_path() /
                 ("ersatsz-replay-" + std::to_string(std::random_device()()))) {
         std::filesystem::create_directories(path_);
-        for (const client::KeptFile& file : kept) {
-            std::ofstream(path_ / file.name, std::ios::binary) << file.text;
+        if (!world.empty() && !host::keep_world(path_, world)) {
+            std::fprintf(stderr,
+                         "ersatsz: the world the recording began in could not be kept in "
+                         "%s to play it\n",
+                         path_.string().c_str());
         }
     }
     ~ReplayFolder() {
@@ -1005,15 +1009,14 @@ int run(const Options& options) {
     client::Recorder recorder;
     Session session;
     if (replay) {
-        replay_folder.emplace(replay->kept);
+        replay_folder.emplace(replay->world);
         keep = replay_folder->path();
         session.replay = &*replay;
     } else if (const std::optional<std::filesystem::path> own = own_folder();
                own && !options.headless) {
         const std::filesystem::path path =
             client::next_recording(*own / "recordings", kRecordingsKept);
-        if (recorder.start(path,
-                           keep ? client::kept_files(*keep) : std::vector<client::KeptFile>())) {
+        if (recorder.start(path, keep ? host::kept_world(*keep) : std::string())) {
             session.recorder = &recorder;
             session.recorded_to = path;
             std::printf("ersatsz: recording to %s\n", path.string().c_str());

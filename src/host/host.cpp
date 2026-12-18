@@ -1,14 +1,20 @@
 #include "host/host.h"
 
+#include "record/cbor.h"
+#include "record/fields.h"
+#include "record/value.h"
+#include "store/dump.h"
+#include "world/kept.h"
 #include "world/map.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <exception>
-#include <fstream>
+#include <format>
 #include <iterator>
 #include <random>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <variant>
@@ -32,62 +38,140 @@ sim::Nearby placed_near(const world::Places& places) {
     };
 }
 
-// Writes text to a file in a folder, by way of a file beside it so that
-// what was there is never half written over. Whether it was written.
-bool write_file(const std::filesystem::path& folder, const std::string& name,
-                const std::string& text) {
-    std::error_code error;
-    std::filesystem::create_directories(folder, error);
-    const std::filesystem::path path = folder / name;
-    const std::filesystem::path aside = folder / (name + ".new");
-    {
-        std::ofstream file(aside, std::ios::binary | std::ios::trunc);
-        file << text;
-        if (!file.good()) {
-            return false;
-        }
-    }
-    std::filesystem::rename(aside, path, error);
-    return !error;
-}
-
-// The text of a file in a folder, if there is one.
-std::optional<std::string> read_file(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        return std::nullopt;
-    }
-    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-}
-
-// What a player is kept as, in the folder.
-std::string player_file(std::uint64_t number) {
-    return "player-" + std::to_string(number) + ".txt";
-}
-constexpr const char* kPlacesFile = "places.txt";
-constexpr const char* kLocksFile = "locks.txt";
-
 // Which character in the simulation is the player's: there is one player.
 constexpr sim::CharacterId kCharacter = 1;
 
-// The trails of every other player kept in a folder: those that can be
-// read.
-std::vector<world::Trail> others_trails(const std::filesystem::path& keep, std::uint64_t number) {
-    std::vector<world::Trail> trails;
-    std::error_code error;
-    for (std::filesystem::directory_iterator file(keep, error);
-         !error && file != std::filesystem::directory_iterator(); file.increment(error)) {
-        const std::string name = file->path().filename().string();
-        if (!name.starts_with("player-") || !name.ends_with(".txt") ||
-            name == player_file(number)) {
-            continue;
-        }
-        if (const std::optional<std::string> text = read_file(file->path())) {
-            if (std::optional<world::Player> other = world::read_player(*text)) {
-                trails.push_back(std::move(other->trail));
-            }
+// The keys the world is kept under, in its store. A number in a key is
+// written with ten digits, so that keys are in the order of their numbers.
+//
+//   world/format     which way of keeping the world this is: kFormat
+//   world/unlocked   the keys taken and the doors opened: world::Unlocked
+//   site/N           site N as it was placed: world::Placement
+//   player/N         player N: world::Player
+//
+// The way of keeping the world. It goes up when what is kept can no longer
+// be read as it is, and then a world kept the old way is left where it is
+// and a new one begun; adding a field to what is kept does not need that
+// (see record/fields.h).
+constexpr std::uint64_t kFormat = 1;
+constexpr const char* kWorldFolder = "world";
+constexpr std::string_view kFormatKey = "world/format";
+constexpr std::string_view kUnlockedKey = "world/unlocked";
+constexpr std::string_view kSites = "site/";
+constexpr std::string_view kPlayers = "player/";
+
+std::string numbered(std::string_view kind, std::uint64_t number) {
+    return std::format("{}{:010}", kind, number);
+}
+
+template <typename T> std::string record_of(const T& thing) {
+    return record::cbor_of(record::value_of(thing));
+}
+
+// Makes a thing what a record kept in the store says it is. False if it is
+// not such a record.
+template <typename T> bool read_record(std::string_view bytes, T& thing) {
+    const std::optional<record::Value> value = record::value_of_cbor(bytes);
+    return value && record::read(*value, thing);
+}
+
+// Opens the store a world is kept in, in the folder called world of the
+// folder things are kept in. One kept another way than this is moved aside,
+// and a new one begun. Nothing, and says why, if it cannot be opened.
+std::unique_ptr<store::Store> open_store(const std::filesystem::path& keep) {
+    const std::filesystem::path folder = keep / kWorldFolder;
+    std::string why;
+    std::unique_ptr<store::Store> store = store::Store::open(folder, &why);
+    std::uint64_t format = kFormat;
+    if (store) {
+        bool empty = true;
+        store->scan("", [&](std::string_view, std::string_view) {
+            empty = false;
+            return false;
+        });
+        const std::optional<std::string> kept = store->get(kFormatKey);
+        if (!empty && !(kept && read_record(*kept, format))) {
+            format = 0;
         }
     }
+    if (store && format != kFormat) {
+        store.reset();
+        const std::filesystem::path aside = keep / std::format("world-format-{}", format);
+        std::error_code error;
+        std::filesystem::remove_all(aside, error);
+        std::filesystem::rename(folder, aside, error);
+        std::printf("ersatsz: the world in %s is kept another way than this program keeps one, "
+                    "and has been moved to %s; a new world is begun\n",
+                    folder.string().c_str(), aside.string().c_str());
+        store = error ? nullptr : store::Store::open(folder, &why);
+    }
+    if (!store) {
+        std::fprintf(stderr, "ersatsz: the world kept in %s cannot be opened: %s\n",
+                     folder.string().c_str(), why.c_str());
+    }
+    return store;
+}
+
+// Reads what has been placed and unlocked in the world from where it is
+// kept, if anything has been. False, and says why, if it cannot be read.
+bool read_world(WorldState& state) {
+    bool good = true;
+    state.store->scan(kSites, [&](std::string_view key, std::string_view bytes) {
+        world::Placement placement;
+        // The sites have to come as they were placed, none missing.
+        good = read_record(bytes, placement) &&
+               key == numbered(kSites, state.places->sites().size() + 1);
+        try {
+            if (good) {
+                state.places->add(placement);
+            }
+        } catch (const std::exception&) {
+            // A site its dungeon cannot be made in, as a newer rule has it.
+            good = false;
+        }
+        return good;
+    });
+    if (const std::optional<std::string> bytes = state.store->get(kUnlockedKey)) {
+        good = good && read_record(*bytes, state.unlocked);
+    }
+    if (!good) {
+        std::fprintf(stderr, "ersatsz: what is kept of the world cannot be read\n");
+    }
+    state.kept_sites = state.places->sites().size();
+    return good;
+}
+
+// The player kept as `number`, if there is one. False, and says why, if
+// they cannot be read.
+bool read_player(const WorldState& state, std::uint64_t number,
+                 std::optional<world::Player>& kept) {
+    const std::optional<std::string> bytes = state.store->get(numbered(kPlayers, number));
+    if (!bytes) {
+        return true;
+    }
+    world::Player player;
+    if (!read_record(*bytes, player) || !world::sound(player) ||
+        std::ranges::any_of(player.sites, [&](std::uint32_t site) {
+            return site > state.places->sites().size();
+        })) {
+        std::fprintf(stderr, "ersatsz: what is kept of player %llu cannot be read\n",
+                     static_cast<unsigned long long>(number));
+        return false;
+    }
+    kept = std::move(player);
+    return true;
+}
+
+// The trails of every other player that is kept: those that can be read.
+std::vector<world::Trail> others_trails(store::Store& store, std::uint64_t number) {
+    std::vector<world::Trail> trails;
+    store.scan(kPlayers, [&](std::string_view key, std::string_view bytes) {
+        world::Player other;
+        if (key != numbered(kPlayers, number) && read_record(bytes, other)) {
+            trails.push_back(std::move(other.trail));
+        }
+        return true;
+    });
     return trails;
 }
 
@@ -120,60 +204,6 @@ world::Cell new_start(const world::MapLand& map, std::uint64_t number, int attem
     return cell;
 }
 
-// Reads what has been placed in the world from where it is kept, if
-// anything has been. False, and says why, if it cannot be read.
-bool read_places(WorldState& state) {
-    const std::optional<std::string> text = read_file(state.keep / kPlacesFile);
-    if (!text) {
-        return true;
-    }
-    std::optional<world::Places> read = world::Places::read(*text);
-    if (!read) {
-        std::fprintf(stderr, "ersatsz: what has been placed in the world, in %s, cannot be read\n",
-                     (state.keep / kPlacesFile).string().c_str());
-        return false;
-    }
-    *state.places = std::move(*read);
-    return true;
-}
-
-// Reads what has been unlocked in the world from where it is kept, if
-// anything has been. False, and says why, if it cannot be read.
-bool read_unlocked(WorldState& state) {
-    const std::optional<std::string> text = read_file(state.keep / kLocksFile);
-    if (!text) {
-        return true;
-    }
-    std::optional<world::Unlocked> read = world::read_unlocked(*text);
-    if (!read) {
-        std::fprintf(stderr,
-                     "ersatsz: what has been unlocked in the world, in %s, cannot be read\n",
-                     (state.keep / kLocksFile).string().c_str());
-        return false;
-    }
-    state.unlocked = std::move(*read);
-    return true;
-}
-
-// The player kept in the folder of `state` as `number`, if there is one.
-// False, and says why, if they cannot be read.
-bool read_player(const WorldState& state, std::uint64_t number,
-                 std::optional<world::Player>& kept) {
-    const std::optional<std::string> text = read_file(state.keep / player_file(number));
-    if (!text) {
-        return true;
-    }
-    kept = world::read_player(*text);
-    if (!kept || std::ranges::any_of(kept->sites, [&](std::uint32_t site) {
-            return site == 0 || site > state.places->sites().size();
-        })) {
-        std::fprintf(stderr, "ersatsz: player %llu, in %s, cannot be read\n",
-                     static_cast<unsigned long long>(number), state.keep.string().c_str());
-        return false;
-    }
-    return true;
-}
-
 } // namespace
 
 sim::Ground land_ground_of(const world::Land& land) {
@@ -187,14 +217,27 @@ sim::Ground land_ground_of(const world::Land& land) {
     };
 }
 
+std::string kept_world(const std::filesystem::path& keep) {
+    // Looking must not make a store where there is none.
+    if (!std::filesystem::exists(keep / kWorldFolder / "data.mdb")) {
+        return {};
+    }
+    const std::unique_ptr<store::Store> store = store::Store::open(keep / kWorldFolder);
+    return store ? store::dump(*store) : std::string();
+}
+
+bool keep_world(const std::filesystem::path& keep, std::string_view world) {
+    const std::unique_ptr<store::Store> store = store::Store::open(keep / kWorldFolder);
+    return store && store::load(*store, world) && store->flush();
+}
+
 std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& setup) {
     WorldState state;
     state.places = std::make_unique<world::Places>();
     std::optional<world::Player> kept;
     if (setup.keep) {
-        state.keep = *setup.keep;
-        if (!read_places(state) || !read_unlocked(state) ||
-            !read_player(state, setup.player, kept)) {
+        state.store = open_store(*setup.keep);
+        if (!state.store || !read_world(state) || !read_player(state, setup.player, kept)) {
             return std::nullopt;
         }
     }
@@ -217,7 +260,7 @@ std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& se
         }
         state.journey = std::make_unique<world::Journey>(
             *level.land, *state.places, player,
-            setup.keep ? others_trails(state.keep, setup.player) : std::vector<world::Trail>());
+            state.store ? others_trails(*state.store, setup.player) : std::vector<world::Trail>());
         static_cast<void>(state.journey->place_ahead());
         if (kept || setup.start || !player.sites.empty()) {
             break;
@@ -316,7 +359,7 @@ void Host::start_again(const world::Position& feet) {
 }
 
 void Host::keep(const world::Position& feet) {
-    if (!world_ || world_->keep.empty() || !simulation_) {
+    if (!world_ || !world_->store || !simulation_) {
         return;
     }
     world::Player& player = *world_->player;
@@ -326,12 +369,19 @@ void Host::keep(const world::Position& feet) {
         .taken = simulation_->keys_taken(),
         .opened = simulation_->doors_opened(),
     };
-    if (!write_file(world_->keep, kPlacesFile, world_->places->written()) ||
-        !write_file(world_->keep, kLocksFile, world::written(unlocked)) ||
-        !write_file(world_->keep, player_file(player.number), world::written(player))) {
-        std::fprintf(stderr, "ersatsz: could not keep the world in %s\n",
-                     world_->keep.string().c_str());
+    // The sites that have been placed since the world was last kept, what
+    // is unlocked and the player, all at once or not at all. The store
+    // takes them and writes them behind: nothing here waits for the disk.
+    store::Batch batch;
+    batch.put(std::string(kFormatKey), record_of(kFormat));
+    const std::deque<world::PlacedSite>& placed = world_->places->sites();
+    for (; world_->kept_sites < placed.size(); ++world_->kept_sites) {
+        const world::PlacedSite& site = placed.at(world_->kept_sites);
+        batch.put(numbered(kSites, site.number), record_of(site.placement));
     }
+    batch.put(std::string(kUnlockedKey), record_of(unlocked));
+    batch.put(numbered(kPlayers, player.number), record_of(player));
+    world_->store->write(std::move(batch));
 }
 
 const std::deque<world::PlacedSite>& Host::sites() const {

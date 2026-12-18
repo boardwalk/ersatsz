@@ -173,6 +173,21 @@ LIBRARIES = [
         # Jolt's own allocators would hide its memory from the sanitizers.
         sanitizer_defines=("JPH_DISABLE_TEMP_ALLOCATOR", "JPH_DISABLE_CUSTOM_ALLOCATOR"),
     ),
+    # What the store keeps its keys and values in: a file mapped into memory,
+    # in which nothing that a reader or a stopped machine could still need is
+    # ever written over. Two C files; its tools, tests and the encryption it
+    # can be given are left out.
+    Library(
+        name="lmdb",
+        version="1.0.2",
+        sha256="17e4cb8e80874fccc1ff6f7d5fdb62f029624967d001ff40c47c0fb7a5b42d7d",
+        url="https://github.com/LMDB/lmdb/archive/refs/tags/LMDB_{version}.tar.gz",
+        archive_dir="lmdb-LMDB_{version}",
+        marker="libraries/liblmdb/lmdb.h",
+        sources=("libraries/liblmdb/mdb.c", "libraries/liblmdb/midl.c"),
+        include_dirs=("libraries/liblmdb",),
+        public_include_dirs=("libraries/liblmdb",),
+    ),
     # Vulkan. The headers, volk and vk-bootstrap are released together and
     # share a version number. VK_NO_PROTOTYPES because every call goes through
     # volk, which finds the machine's Vulkan library when the program starts;
@@ -392,7 +407,15 @@ MODULES = [
     Module("physics", libraries=("Jolt",)),
     Module("sim", libraries=("Jolt",)),
     Module("bot"),
-    Module("headless", program="ersatsz-headless", uses=("world", "physics", "sim", "bot")),
+    Module(
+        "headless",
+        program="ersatsz-headless",
+        uses=("record", "world", "physics", "sim", "bot"),
+    ),
+    # What is kept and sent, as values, as bytes and as text; and the store
+    # it is kept in.
+    Module("record"),
+    Module("store", libraries=("lmdb",)),
     Module("host"),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
     Module("text", libraries=("stb",)),
@@ -412,6 +435,8 @@ MODULES = [
             "physics",
             "sim",
             "bot",
+            "record",
+            "store",
             "host",
             "tumble",
             "text",
@@ -423,17 +448,22 @@ MODULES = [
     Module(
         "viewcheck",
         program="ersatsz-viewcheck",
-        uses=("view", "render", "image", "world"),
+        uses=("view", "render", "image", "record", "world"),
         shipped=False,
     ),
     Module(
         "landcheck",
         program="ersatsz-landcheck",
-        uses=("view", "render", "image", "world", "physics", "sim", "bot", "host"),
+        uses=(
+            "view", "render", "image", "record", "store", "world", "physics", "sim", "bot",
+            "host",
+        ),  # fmt: skip
         shipped=False,
     ),
-    Module("worldcheck", program="ersatsz-worldcheck", uses=("world",), shipped=False),
-    Module("mapgen", program="ersatsz-mapgen", uses=("world", "image"), shipped=False),
+    Module("worldcheck", program="ersatsz-worldcheck", uses=("record", "world"), shipped=False),
+    Module(
+        "mapgen", program="ersatsz-mapgen", uses=("record", "world", "image"), shipped=False
+    ),
     Module("scriptcheck", program="ersatsz-scriptcheck", libraries=("Luau",), shipped=False),
     Module(
         "luaucheck",
@@ -443,6 +473,9 @@ MODULES = [
         shipped=False,
     ),
     Module("settingscheck", program="ersatsz-settingscheck", uses=("settings",), shipped=False),
+    Module("storecheck", program="ersatsz-storecheck", uses=("record", "store"), shipped=False),
+    # Looks into a store and changes it, as text.
+    Module("storetool", program="ersatsz-store", uses=("record", "store"), shipped=False),
     Module(
         "textcheck",
         program="ersatsz-textcheck",
@@ -1024,7 +1057,10 @@ def command_check(args: argparse.Namespace) -> None:
         # Programs that check themselves and only have to succeed.
         selves = {
             name: start([plan.programs[name]])
-            for name in ("worldcheck", "settingscheck", "textcheck", "interfacecheck", "luaucheck")
+            for name in (
+                "worldcheck", "settingscheck", "storecheck", "textcheck", "interfacecheck",
+                "luaucheck",
+            )  # fmt: skip
         }
         # The map generator checks the map it makes: a small one is enough here.
         made = start(

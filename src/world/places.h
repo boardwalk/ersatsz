@@ -17,9 +17,10 @@
 // The land is made from the map, the same for everyone. Sites are put down
 // on it as players come near, and stay where they were put, for whoever
 // comes after: each is numbered in the order it was placed. What is kept of
-// a site is where it is and its dungeon's seed; its dungeon is made again
-// from those whenever the places are read back, inside the envelope that was
-// kept, so a dungeon made by a newer rule still fits where the site is.
+// a site is where it is and its dungeon's seed (see world/kept.h); its
+// dungeon is made again from those whenever it is read back, inside the
+// envelope that was kept, so a dungeon made by a newer rule still fits
+// where the site is.
 //
 // So the world depends on the order in which things were placed, and not
 // only on the map: whatever is played again has to be given them in the
@@ -67,8 +68,10 @@ struct PlacedNear {
 
 class Places {
 public:
-    // Places a site and makes it. What is given back stays where it is for
-    // as long as the places do.
+    // Places a site and makes it: one newly found, or one that was kept,
+    // which have to be given in the order they were placed. What is given
+    // back stays where it is for as long as the places do. Throws if its
+    // dungeon cannot be made in it, as a newer rule might have it.
     const PlacedSite& add(const Placement& placement);
 
     // Every site, in the order placed. Site n is at n - 1.
@@ -85,11 +88,6 @@ public:
     // ground: see site_extent and site_marks.
     [[nodiscard]] std::vector<Box> extents() const;
     [[nodiscard]] std::vector<Box> marks() const;
-
-    // The places as text, to be kept; and read back. Nothing if the text is
-    // not places as written here.
-    [[nodiscard]] std::string written() const;
-    [[nodiscard]] static std::optional<Places> read(std::string_view text);
 
 private:
     std::deque<PlacedSite> sites_;
@@ -114,13 +112,10 @@ struct Player {
     std::vector<std::uint64_t> keys;
 };
 
-// A player as text, to be kept; and read back. Nothing if the text is not a
-// player as written here. A player written before trails were kept reads
-// back with none, as having gone into what they had been through; and the
-// doors that one written while doors were a player's own had opened are
-// not read: doors are the world's.
-[[nodiscard]] std::string written(const Player& player);
-[[nodiscard]] std::optional<Player> read_player(std::string_view text);
+// Whether a player that has been read back is one a player can be: with
+// no more sites done than gone into, nor gone into than there are, and a
+// trail that keeps within how long they have played.
+[[nodiscard]] bool sound(const Player& player);
 
 // What has been done to the locks of the world: the keys that have been
 // taken from where they lay, and the doors that have been opened, by the
@@ -131,10 +126,5 @@ struct Unlocked {
     std::vector<std::uint64_t> taken;
     std::vector<std::uint64_t> opened;
 };
-
-// What has been unlocked as text, to be kept; and read back. Nothing if the
-// text is not that as written here.
-[[nodiscard]] std::string written(const Unlocked& unlocked);
-[[nodiscard]] std::optional<Unlocked> read_unlocked(std::string_view text);
 
 } // namespace world

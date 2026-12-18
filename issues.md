@@ -16,10 +16,15 @@ commit.
 - **A journey that finds nothing stays stuck.** If no site can be found,
   that player gets no more for the rest of the session, and nothing tells
   them. Not seen on level land.
-- **More than one player works only by sharing a folder.** Other players'
-  trails are read once, when the game starts; the file of places is
-  written whole each time; two games at once would overwrite each other's
-  sites. The server is meant to replace this.
+- **More than one player works only by sharing a store, one game at a
+  time.** Other players' trails are read once, when the game starts, and
+  each game has the whole world in memory: two games at once on one store
+  would each place a site under the same number, and the later would write
+  over the earlier. The server is meant to replace this.
+- **Every site in the world is read and made when the world is opened,**
+  dungeon and all, though each is kept by itself now (`site/N` in the
+  store). Reading only those near a player needs the sites found by where
+  they are, which is the same index the first entry here wants.
 - **On level land, sites get more and more noticed.** With nothing to hide
   behind, a tower is in sight from everywhere near. In a ten-minute bot run
   sites 3 to 5 were placed where they would be noticed for 79, 156 and
@@ -126,16 +131,27 @@ commit.
   the headless check sets it: the host has one player, and gives no rules.
   When they are solid, one stops another and cannot shove it; whether it
   should, or should stand on it, has not been tried by anyone playing.
+- **The character sometimes stops dead on the made-up land,** on the
+  ground, often going downhill, and stays exactly where it is until it
+  jumps. Found 2026-12-18 in the headless check's walk, which it held for
+  0.8 s. In a trial of 200 walks of 30 s it happened 4 to 7 times, at each
+  of four heights from 174 m to 2,734 m: about once in 15 to 25 minutes of
+  walking, and no likelier high up. Not tried on the land of the map or in
+  a dungeon, and not looked into.
 - **A dungeon that has been gone through stays gone through.** Doors and
   keys are the world's: a door once opened is open to everyone, for good,
   and its key lies there for no one. Nothing shuts a door or puts a key
   back, so the next player finds nothing to do there. Left as it is on
   purpose (2026-12-18): what the game makes of it is for later.
-- **Doors that players had opened before 2026-12-18 are shut again.** They
-  were kept with each player; what is unlocked is now kept with the world,
-  in `locks.txt`, and a player's old doors are not carried over. The
-  players still hold the keys. A recording from before plays with those
-  doors shut.
+- **A world or a recording kept before 2026-12-18 is not read.** The
+  world was text files then and is a store now (the folder `world` where
+  things are kept; `ersatsz-store dump` shows it). The old files are left
+  where they were and the world begins again; an old recording is refused.
+  Decided so: nothing kept yet matters.
+- **A world kept another way than the program keeps one is moved aside,
+  not brought over.** There is a number for the way it is kept
+  (`world/format`), and when it differs the store is renamed and a new one
+  begun. Steps that bring an old world over are for when one matters.
 - **A partition is made each time a character comes over a column of
   sectors with none in it,** and dropped when its last character leaves:
   0.04 ms on average and 1.1 ms at worst in the headless check
@@ -165,8 +181,8 @@ commit.
 ## Packages
 
 - **`build.py package` carries only the fonts' and FidelityFX's
-  licences.** SDL, Luau, Jolt, the Vulkan Memory Allocator, volk and
-  vk-bootstrap are built into the programs too, and their licences ask
+  licences.** SDL, Luau, Jolt, LMDB, the Vulkan Memory Allocator, volk
+  and vk-bootstrap are built into the programs too, and their licences ask
   for their notices to go with them.
 
 ## Interface

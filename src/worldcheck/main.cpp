@@ -2,9 +2,14 @@
 // and the spaces between them: the parts with exact answers that everything
 // else leans on.
 
+#include "record/cbor.h"
+#include "record/fields.h"
+#include "record/text.h"
+#include "record/value.h"
 #include "world/beds.h"
 #include "world/dungeon.h"
 #include "world/journey.h"
+#include "world/kept.h"
 #include "world/land.h"
 #include "world/land_cut.h"
 #include "world/made_dungeon.h"
@@ -2932,27 +2937,48 @@ void check_places() {
     check_kept(places, player);
 }
 
+// A thing kept as a record, as bytes, and read back from them.
+template <typename T> std::optional<T> kept_and_read(const T& thing) {
+    const std::optional<record::Value> value =
+        record::value_of_cbor(record::cbor_of(record::value_of(thing)));
+    T back;
+    if (!value || !record::read(*value, back)) {
+        return std::nullopt;
+    }
+    return back;
+}
+
 // Places and a player, kept and read back.
 void check_kept(const world::Places& places, world::Player player) {
-    const std::string text = places.written();
-    const std::optional<world::Places> back = world::Places::read(text);
-    bool same = back && back->sites().size() == places.sites().size();
-    for (std::size_t at = 0; same && at < places.sites().size(); ++at) {
-        const world::PlacedSite& was = places.sites().at(at);
-        const world::PlacedSite& is = back->sites().at(at);
-        same = was.placement.seed == is.placement.seed &&
+    world::Places back;
+    bool same = true;
+    for (const world::PlacedSite& was : places.sites()) {
+        const std::optional<world::Placement> kept = kept_and_read(was.placement);
+        same = same && kept.has_value();
+        if (!same) {
+            break;
+        }
+        const world::PlacedSite& is = back.add(*kept);
+        same = was.placement.seed == is.placement.seed && was.number == is.number &&
                was.placement.site.envelope.low == is.placement.site.envelope.low &&
                was.placement.site.cutting.rims == is.placement.site.cutting.rims &&
-               same_pieces(was.dungeon.pieces, is.dungeon.pieces);
+               was.placement.site.cutting.approach.offset ==
+                   is.placement.site.cutting.approach.offset &&
+               was.placement.site.tower.size() == is.placement.site.tower.size() &&
+               same_pieces(was.dungeon.pieces, is.dungeon.pieces) &&
+               record::value_of(is.placement) == record::value_of(was.placement);
     }
-    expect(same && back->written() == text,
-           "what has been placed reads back as it was written, dungeons and all");
-    expect(!world::Places::read("") && !world::Places::read(text.substr(0, text.size() / 2)) &&
-               !world::Places::read("ersatsz-places 2\nsites 0\n"),
-           "and what is not places as written does not read");
+    expect(same && !places.sites().empty(),
+           "a site that has been placed reads back as it was kept, and makes the same dungeon");
+    world::Placement not_a_site;
+    const std::optional<record::Value> wrong_tower =
+        record::value_of_text(R"({"site": {"tower": [1]}})");
+    expect(!record::read(record::Value(std::uint64_t{1}), not_a_site) && wrong_tower &&
+               !record::read(*wrong_tower, not_a_site),
+           "and what is not a site as kept does not read as one");
     player.feet = world::moved(player.start, {0.25F, 0.0F, -0.125F});
     player.keys = {1, 65537};
-    const std::optional<world::Player> again = world::read_player(world::written(player));
+    const std::optional<world::Player> again = kept_and_read(player);
     expect(again && again->number == 7 && again->sites == player.sites && again->done == 1 &&
                again->entered == player.entered && again->feet &&
                again->feet->offset == player.feet->offset && again->keys == player.keys &&
@@ -2961,25 +2987,21 @@ void check_kept(const world::Places& places, world::Player player) {
                !player.trail.stays.empty() &&
                again->trail.stays.back().at == player.trail.stays.back().at &&
                again->trail.stays.back().seconds == player.trail.stays.back().seconds &&
-               world::written(*again) == world::written(player),
-           "a player reads back as they were written, trail and all");
-    const std::optional<world::Player> before = world::read_player(
-        "ersatsz-player 1\nnumber 3\nstart 0 0 0 1 2 3\nsites 2 1 2\ndone 1\nfeet 0\n"
-        "keys 0\ndoors 0\n");
-    expect(before && before->entered == 1 && before->done == 1 && before->trail.stays.empty(),
-           "a player written before trails were kept reads back, as having gone into what they "
-           "had been through");
-    const std::optional<world::Player> with_doors = world::read_player(
-        "ersatsz-player 2\nnumber 3\nstart 0 0 0 1 2 3\nsites 0\nentered 0\ndone 0\nfeet 0\n"
-        "keys 1 7\ndoors 1 7\ntrail 0 0\n");
-    expect(with_doors && with_doors->keys == std::vector<std::uint64_t>{7},
-           "and one written while doors were a player's own, with their keys");
+               world::sound(*again) && record::value_of(*again) == record::value_of(player),
+           "a player reads back as they were kept, trail and all");
+    world::Player unsound = player;
+    unsound.done = unsound.entered + 1;
+    world::Player overlong = player;
+    overlong.trail.stays.back().seconds = overlong.trail.played + 1;
+    expect(!world::sound(unsound) && !world::sound(overlong),
+           "a player with more done than gone into, or a stay longer than they have played, is "
+           "not a sound one");
     const world::Unlocked unlocked = {.taken = {1, 65537}, .opened = {65537}};
-    const std::optional<world::Unlocked> undone = world::read_unlocked(world::written(unlocked));
+    const std::optional<world::Unlocked> undone = kept_and_read(unlocked);
     expect(undone && undone->taken == unlocked.taken && undone->opened == unlocked.opened &&
-               !world::read_unlocked("") && !world::read_unlocked("ersatsz-locks 2\ntaken 0\n"),
-           "what has been unlocked in the world reads back as it was written, and nothing else "
-           "reads as it");
+               record::text_of(record::value_of(unlocked)) ==
+                   R"({"taken": [1, 65537], "opened": [65537]})",
+           "what has been unlocked in the world reads back as it was kept");
 }
 
 } // namespace

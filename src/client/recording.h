@@ -18,13 +18,6 @@ namespace client {
 // Nothing else: a session played again with other settings, another build or
 // other options goes its own way.
 
-// A file the world was kept in, by its name in the folder, and what was in
-// it.
-struct KeptFile {
-    std::string name;
-    std::string text;
-};
-
 // One frame of a session: the events that came to the stage before it, the
 // ticks the world then went on by, the seconds what is only seen went on by,
 // how far from the last tick to the next the world was drawn, from 0 to 1,
@@ -45,9 +38,10 @@ bool recorded(const SDL_Event& event);
 // game stops without warning.
 class Recorder {
 public:
-    // Starts a recording at `path`, of a world kept as `kept`. False, with
-    // nothing started, if the file cannot be made.
-    bool start(const std::filesystem::path& path, const std::vector<KeptFile>& kept);
+    // Starts a recording at `path`, of a world kept as `world` says, as
+    // text (host::kept_world). False, with nothing started, if the file
+    // cannot be made.
+    bool start(const std::filesystem::path& path, const std::string& world);
 
     // Adds the next frame.
     void frame(const RecordedFrame& frame);
@@ -59,16 +53,14 @@ private:
 
 // A session read back.
 struct Recording {
-    std::vector<KeptFile> kept;
+    // The world as it was kept when the session began, as text.
+    std::string world;
     std::vector<RecordedFrame> frames;
 };
 
 // Reads a recording: as much as was written of it. Nothing if it is not
 // one.
 std::optional<Recording> read_recording(const std::filesystem::path& path);
-
-// The files a world is kept in, as they are in `folder` now.
-std::vector<KeptFile> kept_files(const std::filesystem::path& folder);
 
 // Where the next recording goes in `folder`, by when it is: the oldest
 // recordings there are deleted so that there are no more than `kept` with

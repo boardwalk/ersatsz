@@ -1,0 +1,49 @@
+// See kept.h.
+
+#include "world/kept.h"
+
+#include <utility>
+
+namespace world {
+
+namespace {
+
+template <typename Part> record::Value three(Part x, Part y, Part z) {
+    record::List list;
+    list.items = {record::value_of(x), record::value_of(y), record::value_of(z)};
+    return record::Value(std::move(list));
+}
+
+template <typename Part> bool three_of(const record::Value& value, Part& x, Part& y, Part& z) {
+    const auto* list = value.as<record::List>();
+    return list != nullptr && list->items.size() == 3 && record::read(list->items[0], x) &&
+           record::read(list->items[1], y) && record::read(list->items[2], z);
+}
+
+} // namespace
+
+record::Value kept(const Cell& cell) {
+    return three(cell.x, cell.y, cell.z);
+}
+
+bool kept_as(const record::Value& value, Cell& cell) {
+    return three_of(value, cell.x, cell.y, cell.z);
+}
+
+record::Value kept(const Sector& sector) {
+    return three(sector.x, sector.y, sector.z);
+}
+
+bool kept_as(const record::Value& value, Sector& sector) {
+    return three_of(value, sector.x, sector.y, sector.z);
+}
+
+record::Value kept(const Vec3& metres) {
+    return three(metres.x, metres.y, metres.z);
+}
+
+bool kept_as(const record::Value& value, Vec3& metres) {
+    return three_of(value, metres.x, metres.y, metres.z);
+}
+
+} // namespace world

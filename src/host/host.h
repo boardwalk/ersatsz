@@ -4,6 +4,7 @@
 #include "host/link.h"
 #include "physics/runtime.h"
 #include "sim/sim.h"
+#include "store/store.h"
 #include "world/dungeon.h"
 #include "world/journey.h"
 #include "world/land.h"
@@ -21,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The host: the world as it goes on, a tick at a time, and all that is kept
@@ -47,20 +49,23 @@ sim::Ground land_ground_of(const world::Land& land);
 
 // What the world has beside its level: what has been placed in it, what
 // had been unlocked in it when it was opened, the player, their way through
-// it, and the folder they are kept in, if they are kept. Each is where it
-// is for as long as the host is.
+// it; and the store they are kept in, if they are kept, with how many of
+// the sites placed are in it. Each is where it is for as long as the host
+// is.
 struct WorldState {
     std::unique_ptr<world::Places> places;
     world::Unlocked unlocked;
     std::unique_ptr<world::Player> player;
     std::unique_ptr<world::Journey> journey;
-    std::filesystem::path keep;
+    std::unique_ptr<store::Store> store;
+    std::size_t kept_sites = 0;
 };
 
 // How the world is opened: which player plays; where they come into the
 // world if they are new and that is asked for; the folder the world and the
-// players are kept in, if they are kept; and the land's blocks, as
-// world::mapped_land takes them.
+// players are kept in, if they are kept, in a store in the folder called
+// world there (store/store.h; ersatsz-store shows what is in it); and the
+// land's blocks, as world::mapped_land takes them.
 struct WorldSetup {
     std::uint64_t player = 1;
     std::optional<world::Cell> start;
@@ -68,6 +73,13 @@ struct WorldSetup {
     int block = 4;
     int levels = 11;
 };
+
+// The world as it is kept in a folder now, as text (see store/dump.h):
+// nothing if none is kept there. And the other way: keeps in a folder the
+// world that such text is, beside any there is there already; false if the
+// text is no world's, or it cannot be kept there.
+[[nodiscard]] std::string kept_world(const std::filesystem::path& keep);
+[[nodiscard]] bool keep_world(const std::filesystem::path& keep, std::string_view world);
 
 // The world as it is kept, with a player in it, and the level they are in.
 struct Opened {
@@ -134,7 +146,8 @@ private:
     // none, and every key back where it lay and every door shut.
     void start_again(const world::Position& feet);
     // In the world scene, keeps what has been placed and unlocked and the
-    // player, with their feet at `feet`, if they are kept.
+    // player, with their feet at `feet`, if they are kept: gives them to
+    // the store, which writes them behind.
     void keep(const world::Position& feet);
     // The sites that have been placed in the world, oldest first: none
     // outside the world scene.

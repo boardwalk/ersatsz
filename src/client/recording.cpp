@@ -16,7 +16,7 @@ namespace {
 static_assert(std::endian::native == std::endian::little,
               "recordings are written as the machine holds numbers, which is little-endian");
 
-constexpr std::string_view kMagic = "ersatsz recording 2\n";
+constexpr std::string_view kMagic = "ersatsz recording 3\n";
 // Written out at least this often, in frames, so that little is lost if the
 // game stops without warning.
 constexpr std::uint64_t kFlushEvery = 60;
@@ -220,17 +220,13 @@ bool recorded(const SDL_Event& event) {
     }
 }
 
-bool Recorder::start(const std::filesystem::path& path, const std::vector<KeptFile>& kept) {
+bool Recorder::start(const std::filesystem::path& path, const std::string& world) {
     file_.open(path, std::ios::binary | std::ios::trunc);
     if (!file_) {
         return false;
     }
     Out out;
-    out.put(static_cast<std::uint32_t>(kept.size()));
-    for (const KeptFile& one : kept) {
-        out.put_text(one.name);
-        out.put_text(one.text);
-    }
+    out.put_text(world);
     file_ << kMagic << out.bytes();
     file_.flush();
     return file_.good();
@@ -267,13 +263,7 @@ std::optional<Recording> read_recording(const std::filesystem::path& path) {
     }
     In in(std::string_view(bytes).substr(kMagic.size()));
     Recording recording;
-    const auto files = in.take<std::uint32_t>();
-    for (std::uint32_t i = 0; i < files && !in.short_of(); ++i) {
-        KeptFile one;
-        one.name = in.take_text();
-        one.text = in.take_text();
-        recording.kept.push_back(std::move(one));
-    }
+    recording.world = in.take_text();
     if (in.short_of()) {
         return std::nullopt;
     }
@@ -300,28 +290,6 @@ std::optional<Recording> read_recording(const std::filesystem::path& path) {
         recording.frames.push_back(std::move(frame));
     }
     return recording;
-}
-
-std::vector<KeptFile> kept_files(const std::filesystem::path& folder) {
-    std::vector<KeptFile> kept;
-    std::error_code error;
-    for (std::filesystem::directory_iterator file(folder, error);
-         !error && file != std::filesystem::directory_iterator(); file.increment(error)) {
-        const std::string name = file->path().filename().string();
-        const bool keeps = name == "places.txt" || name == "locks.txt" ||
-                           (name.starts_with("player-") && name.ends_with(".txt"));
-        if (!keeps || !file->is_regular_file(error)) {
-            continue;
-        }
-        std::ifstream in(file->path(), std::ios::binary);
-        kept.push_back({
-            .name = name,
-            .text =
-                std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()),
-        });
-    }
-    std::ranges::sort(kept, {}, &KeptFile::name);
-    return kept;
 }
 
 std::filesystem::path next_recording(const std::filesystem::path& folder, std::size_t kept) {

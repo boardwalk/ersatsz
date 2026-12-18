@@ -129,3 +129,72 @@ line), and `CHECK_CHECKSUM` is `9fcbd3995e69a6cf`. The host still has one
 player and gives no rules. Not done: stepping partitions on several
 threads.
 
+**Step 3 built and committed 2026-12-18.** The user said
+"Let's start on step 3" after I asked about LMDB by name.
+- LMDB 1.0.2 is pinned in `build.py` (`vendor/lmdb`, two C files). LMDB
+  1.0.0 came out 2026-06-30, later than I knew of; the 0.9 line ends at
+  0.9.36 and has another file format. I chose 1.0 so as not to change
+  format later, and told the user; they did not object.
+- From `lmdb.h` itself: `MDB_NOSYNC` can corrupt the file if the machine
+  stops, unless the filesystem keeps writes in order; `MDB_NOMETASYNC`
+  keeps the file whole and may undo the last commit. So the store opens
+  with `MDB_NOMETASYNC | MDB_NOTLS` and never `MDB_NOSYNC`, and nothing
+  that ticks waits because a thread of the store's own does the writing.
+  On Windows the file is reserved, not filled, to the map's size (read in
+  `mdb.c`, not run).
+- `src/store`: `store::Store` (open, `write(Batch)` taken at once and
+  written behind, `flush`, `get` and `scan` by prefix, which wait for what
+  was given), keys 1 to 500 bytes, map of 64 GiB; `store/dump.h` shows a
+  store as text and loads one.
+- `src/record` is CBOR (see the decision below): `record::Value` (nothing,
+  truth, whole, real of 4 or 8 bytes, text, bytes, list, map by name),
+  `record/cbor.h` (our own codec, written deterministically, checked
+  against RFC 8949's examples and once against Python's cbor2),
+  `record/text.h` (the RFC's diagnostic notation, both ways, exact), and
+  `record/fields.h`: a struct lists its fields once in a `describe`
+  function, or gives `kept`/`kept_as` for another shape. `world/kept.h`
+  has those for the world's things.
+- `ersatsz-store dump|load|get|put|erase FOLDER ...` (src/storetool, not
+  shipped) looks into any store and changes it as text.
+- The host keeps the world in the folder `world` of where things are kept:
+  `world/format` (1), `world/unlocked`, `site/NNNNNNNNNN`,
+  `player/NNNNNNNNNN`. A site is written once, when placed. A store of
+  another format is renamed `world-format-N` and a new one begun. The text
+  formats are gone; a recording (format 3) holds the world as a dump.
+  The user: the existing kept data "doesn't matter".
+- `ersatsz-storecheck` is in `build.py check` (31 checks, 0.7 s): it also
+  stops a copy of itself dead while it writes, and a planted fault that
+  wrote a batch key by key was caught every time.
+- Checked: a 30,000-frame bot run of the world scene kept in the store
+  ends where, and on the picture, the run kept in text files did; the
+  world resumes from the store; a recording made by hand from a dump
+  replays (no display here, so the client's own recording was not run).
+- Not done: reading only the sites near a player; steps that bring an old
+  format over; LMDB's licence in the package (with the others, in
+  `issues.md`).
+
+**The user's concerns about the format of kept data, 2026-12-18** (said
+before the second half of step 3, on seeing my own protobuf-like `record`
+encoding): the existing kept data does not matter and need not be brought
+over. They are worried that data will not be observable, "a binary blob,
+which is the LMDB, and ... binary blobs inside the binary blob"; they want
+it thought through "quite deeply": whether to build tooling to convert
+text to binary and back, or use "an existing library and format that fits
+our needs so we don't need to invent something"; and they expect to need
+"Any types" eventually. My recommendation in reply:
+CBOR (RFC 8949), self-describing, with field names as text, written by a
+small codec of our own for a strict subset, a general value type for Any,
+and one tool that dumps and loads the store as text.
+
+**Decided by the user 2026-12-18: "Let's do CBOR."** They had said they
+were not against a schema format, since this is "basically a single
+writer project" and the schema would always be in the repo; they do not
+hate protobuf but find its code generation "kind of gross" and full of
+"Googleisms". I set out FlatBuffers, Cap'n Proto, protobuf and Avro as
+the schema formats with a text form, and "the C++ struct is the schema"
+as a third kind, and recommended CBOR with each struct's fields described
+once in C++; they chose that over FlatBuffers. Of the tool that dumps a
+store, loads one, and gets or puts one key: "sounds excellent. We should
+definitely have that." My choices within it, put to them and not
+objected to: our own codec, and field names as text.
+
