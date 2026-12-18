@@ -8,12 +8,18 @@
 // toolkit's tests, under tests/interface, are not checked. Run from the
 // repository's root.
 //
+// Luau lets a table carry fields its type does not name; the checker adds
+// a rule of its own against that (see ExtraFields), which the scripts under
+// tests/luaucheck check: each line of one that ends in a comment "extra:"
+// and a field's name must be reported for that field, and no other line.
+//
 //     ersatsz-luaucheck           check
 //     ersatsz-luaucheck --write   write the files under types first
 
 #include "interface/host.h"
 #include "interface/settings_script.h"
 
+#include "Luau/Ast.h"
 #include "Luau/BuiltinDefinitions.h"
 #include "Luau/Config.h"
 #include "Luau/ConfigResolver.h"
@@ -21,6 +27,9 @@
 #include "Luau/FileResolver.h"
 #include "Luau/Frontend.h"
 #include "Luau/Linter.h"
+#include "Luau/Module.h"
+#include "Luau/ToString.h"
+#include "Luau/Type.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -30,6 +39,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,6 +48,7 @@
 namespace {
 
 constexpr const char* kFolder = "assets/interface";
+constexpr const char* kTests = "tests/luaucheck";
 
 std::optional<std::string> contents(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -152,6 +163,179 @@ bool report(const Luau::Frontend& frontend, const std::string& name,
     return clean;
 }
 
+// ---- Extra fields ----
+//
+// Luau lets a table carry fields its type does not name, so a misspelt
+// field in a table written in place (ui.button({ on_clik = ... })) checks
+// clean. This is TypeScript's rule for object literals, which Luau lacks:
+// a table written where a table type is expected may have only the fields
+// that type names, unless the type takes any string key. Where the type
+// expected could be one of several tables, a field any of them names is
+// allowed; where it could be anything else that takes fields (any, unknown,
+// a type not yet known), the table is not checked.
+
+// The tables a type could be, or nullopt if it could be something whose
+// fields cannot be told.
+std::optional<std::vector<const Luau::TableType*>> tables_of(Luau::TypeId type) {
+    std::vector<const Luau::TableType*> tables;
+    std::vector<Luau::TypeId> left{type};
+    while (!left.empty()) {
+        const Luau::TypeId part = Luau::follow(left.back());
+        left.pop_back();
+        if (const auto* table = Luau::get<Luau::TableType>(part)) {
+            tables.push_back(table);
+        } else if (const auto* meta = Luau::get<Luau::MetatableType>(part)) {
+            left.push_back(meta->table);
+        } else if (const auto* either = Luau::get<Luau::UnionType>(part)) {
+            left.insert(left.end(), either->options.begin(), either->options.end());
+        } else if (const auto* both = Luau::get<Luau::IntersectionType>(part)) {
+            left.insert(left.end(), both->parts.begin(), both->parts.end());
+        } else if (Luau::get<Luau::PrimitiveType>(part) == nullptr &&
+                   Luau::get<Luau::SingletonType>(part) == nullptr &&
+                   Luau::get<Luau::FunctionType>(part) == nullptr) {
+            // Neither a table nor something a table cannot be.
+            return std::nullopt;
+        }
+    }
+    return tables;
+}
+
+// Whether a table type takes a field by name: it names it, or it takes
+// keys of a type that is not only numbers.
+bool takes(const Luau::TableType& table, const std::string& field) {
+    if (table.props.contains(field)) {
+        return true;
+    }
+    if (!table.indexer) {
+        return false;
+    }
+    const Luau::TypeId key = Luau::follow(table.indexer->indexType);
+    const auto* primitive = Luau::get<Luau::PrimitiveType>(key);
+    return primitive == nullptr || primitive->type != Luau::PrimitiveType::Number;
+}
+
+// A field a table written in place has that its type does not name.
+struct Extra {
+    Luau::Location at;
+    std::string field;
+    std::string type;
+};
+
+class ExtraFields : public Luau::AstVisitor {
+public:
+    explicit ExtraFields(const Luau::Module& module) : module_(module) {}
+
+    bool visit(Luau::AstExprTable* node) override {
+        const Luau::TypeId* expected = module_.astExpectedTypes.find(node);
+        if (expected == nullptr) {
+            return true;
+        }
+        const std::optional<std::vector<const Luau::TableType*>> tables = tables_of(*expected);
+        if (!tables || tables->empty()) {
+            return true;
+        }
+        for (const Luau::AstExprTable::Item& item : node->items) {
+            const auto* key =
+                item.key == nullptr ? nullptr : item.key->as<Luau::AstExprConstantString>();
+            if (key == nullptr) {
+                continue;
+            }
+            const std::string field(key->value.data, key->value.size);
+            if (std::ranges::none_of(
+                    *tables, [&](const Luau::TableType* table) { return takes(*table, field); })) {
+                found_.push_back(
+                    Extra{.at = key->location, .field = field, .type = Luau::toString(*expected)});
+            }
+        }
+        return true;
+    }
+
+    std::vector<Extra> take() {
+        return std::move(found_);
+    }
+
+private:
+    const Luau::Module& module_;
+    std::vector<Extra> found_;
+};
+
+std::vector<Extra> extra_fields(const Luau::Frontend& frontend, const std::string& name) {
+    const Luau::ModulePtr module = frontend.moduleResolver.getModule(name);
+    if (!module || module->root == nullptr) {
+        return {};
+    }
+    ExtraFields fields(*module);
+    module->root->visit(&fields);
+    return fields.take();
+}
+
+// Whether a script's tables written in place have only the fields their
+// types name, saying which do not if not.
+bool report_extra_fields(const Luau::Frontend& frontend, const std::string& name) {
+    const std::vector<Extra> found = extra_fields(frontend, name);
+    for (const Extra& extra : found) {
+        say(name, extra.at, "ExtraField", "'" + extra.field + "' is not a field of " + extra.type);
+    }
+    return found.empty();
+}
+
+// Whether a script of the rule's own checks has reported what its marks
+// say, and only that, saying what differs if not.
+bool check_marks(const Luau::Frontend& frontend, const std::string& name,
+                 const std::string& source) {
+    constexpr std::string_view kMark = "-- extra: ";
+    std::set<std::pair<unsigned, std::string>> marked;
+    unsigned line = 0;
+    for (std::size_t at = 0; at <= source.size(); ++line) {
+        std::size_t end = source.find('\n', at);
+        end = end == std::string::npos ? source.size() : end;
+        const std::string_view text(source.data() + at, end - at);
+        if (const std::size_t mark = text.find(kMark); mark != std::string_view::npos) {
+            marked.emplace(line, std::string(text.substr(mark + kMark.size())));
+        }
+        at = end + 1;
+    }
+    std::set<std::pair<unsigned, std::string>> reported;
+    for (const Extra& extra : extra_fields(frontend, name)) {
+        reported.emplace(extra.at.begin.line, extra.field);
+    }
+    bool same = true;
+    for (const auto& [at, field] : marked) {
+        if (!reported.contains({at, field})) {
+            same = false;
+            std::printf("%s:%u: '%s' was not reported\n", name.c_str(), at + 1, field.c_str());
+        }
+    }
+    for (const auto& [at, field] : reported) {
+        if (!marked.contains({at, field})) {
+            same = false;
+            std::printf("%s:%u: '%s' was reported, unmarked\n", name.c_str(), at + 1,
+                        field.c_str());
+        }
+    }
+    return same;
+}
+
+// Checks the scripts that check ExtraFields: how many there are, and in how
+// many it is not as their marks say.
+std::pair<std::size_t, int> check_tests(Luau::Frontend& frontend) {
+    std::size_t tests = 0;
+    int failures = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(kTests)) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".luau") {
+            continue;
+        }
+        const std::string test = entry.path().lexically_normal().generic_string();
+        ++tests;
+        const Luau::CheckResult result = frontend.check(test);
+        const bool reported = report(frontend, test, result);
+        if (!check_marks(frontend, test, contents(test).value_or("")) || !reported) {
+            ++failures;
+        }
+    }
+    return {tests, failures};
+}
+
 int run(bool write) {
     // Every finished rollout of Luau's, as its own analyzer and editors have.
     for (Luau::FValue<bool>* flag = Luau::FValue<bool>::list; flag != nullptr; flag = flag->next) {
@@ -195,6 +379,8 @@ int run(bool write) {
     Configs configs(config);
     Luau::FrontendOptions frontend_options;
     frontend_options.runLintChecks = true;
+    // The types the checker expected of each expression, for ExtraFields.
+    frontend_options.retainFullTypeGraphs = true;
     Luau::Frontend frontend(Luau::SolverMode::New, &resolver, &configs, frontend_options);
     Luau::registerBuiltinGlobals(frontend, frontend.globals);
     Luau::freeze(frontend.globals.globalTypes);
@@ -208,15 +394,20 @@ int run(bool write) {
     std::ranges::sort(scripts);
     for (const std::string& script : scripts) {
         const Luau::CheckResult result = frontend.check(script);
-        if (!report(frontend, script, result)) {
+        const bool reported = report(frontend, script, result);
+        if (!report_extra_fields(frontend, script) || !reported) {
             ++failures;
         }
     }
+    const auto [tests, failed_tests] = check_tests(frontend);
+    failures += failed_tests;
     if (failures != 0) {
-        std::printf("ersatsz-luaucheck: problems in %d of %zu scripts\n", failures, scripts.size());
+        std::printf("ersatsz-luaucheck: problems in %d of %zu scripts\n", failures,
+                    scripts.size() + tests);
         return 1;
     }
-    std::printf("ersatsz-luaucheck: %zu scripts clean\n", scripts.size());
+    std::printf("ersatsz-luaucheck: %zu scripts clean, and the checker's own %zu\n", scripts.size(),
+                tests);
     return 0;
 }
 

@@ -131,10 +131,18 @@ commit.
 
 ## Luau types
 
-- **A misspelt field in a table given to a widget is not caught.** Luau
-  lets a table literal carry fields its type does not have, so
-  `ui.button({ on_clik = ... })` checks clean and the button does nothing.
-  A wrong type in a field that is spelt right is caught.
+- **A misspelt field is not caught in a table assigned to a variable
+  declared earlier** (`props = { widht = 3 }`). Luau lets a table carry
+  fields its type does not have; the checker's ExtraField rule refuses them
+  where Luau records the type a table is expected to be, which it does for
+  arguments, typed locals, returns and nested tables, but not there.
+- **Luau refuses a table written in place where an untagged union of
+  table types with optional fields is expected:** `{ name = "x" }` for
+  `{ name: string? } | { size: number? }`. Fields must match exactly, and
+  without a tag Luau cannot tell which table to take the literal's field
+  types from, so `name` stays `string`. A union tagged by a field such as
+  `kind`, as the settings' types are, works; so does one whose fields are
+  not optional.
 - **Props types are written out whole, field by field.** Luau checked
   tables given against intersections of table types wrongly (it refused
   ones that fitted), so `ui.luau` repeats the common fields in each.
