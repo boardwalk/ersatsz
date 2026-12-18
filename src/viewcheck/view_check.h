@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-namespace client {
+namespace viewcheck {
 
 // Checks how dungeons are shown against the rule in client/dungeon_view.h.
 //
@@ -21,4 +21,4 @@ namespace client {
 // and returns whether every picture was right.
 bool check_views(render::Renderer& renderer, std::uint64_t cases);
 
-} // namespace client
+} // namespace viewcheck

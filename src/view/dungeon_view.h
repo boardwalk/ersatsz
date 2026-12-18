@@ -43,7 +43,7 @@
 // they can be any shape, touch, overlap and bury one another's faces. The one
 // thing a solid mesh has to be is closed, and only so that a cut can tell
 // when it is going through one. Nothing here knows how big a cell is.
-namespace client {
+namespace view {
 
 // The tiles that a land's surface is drawn in when it is drawn round
 // `round`, a list for each size of block, by their north-west corners: every
@@ -147,4 +147,4 @@ void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, Dung
                                        const world::Position& measured_from,
                                        const std::vector<render::Instance>& others);
 
-} // namespace client
+} // namespace view

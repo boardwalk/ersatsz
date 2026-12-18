@@ -1,9 +1,15 @@
-#include "client/land_check.h"
+#include "landcheck/land_check.h"
 
-#include "client/dungeon_view.h"
+#include "game/game.h"
+#include "physics/runtime.h"
 #include "render/scene.h"
+#include "sim/sim.h"
+#include "view/dungeon_view.h"
 #include "world/land.h"
+#include "world/map.h"
+#include "world/places.h"
 #include "world/position.h"
+#include "world/site.h"
 
 #include <algorithm>
 #include <array>
@@ -16,7 +22,7 @@
 #include <optional>
 #include <vector>
 
-namespace client {
+namespace landcheck {
 
 namespace {
 
@@ -258,7 +264,7 @@ Found look_at(const world::Land& land, std::size_t level, const std::vector<worl
     const std::vector<Hole> holes = holes_of(land);
     Found found;
     for (const world::Cell corner : tiles) {
-        const render::MeshData mesh = land_tile(land, level, corner);
+        const render::MeshData mesh = view::land_tile(land, level, corner);
         const Square tile{
             .x = static_cast<double>(corner.x - land.centre.x) * kCell,
             .z = static_cast<double>(corner.z - land.centre.z) * kCell,
@@ -368,7 +374,7 @@ double apart(const std::vector<Edge>& far_sides, const std::vector<Edge>& next_s
 } // namespace
 
 bool check_land_surface(const world::Land& land) {
-    const std::vector<std::vector<world::Cell>> tiles = land_tiles(land, land.centre);
+    const std::vector<std::vector<world::Cell>> tiles = view::land_tiles(land, land.centre);
     // Each size of block on a thread of its own.
     std::vector<std::future<Found>> looking;
     looking.reserve(tiles.size());
@@ -418,4 +424,52 @@ bool check_land_surface(const world::Land& land) {
     return right;
 }
 
-} // namespace client
+bool check_world_land(const char* map_path, std::optional<world::Cell> start, int block,
+                      int levels) {
+    std::optional<world::Map> read = world::load_map(map_path);
+    if (!read || !world::makes_land(*read)) {
+        return false;
+    }
+    const world::MapLand map(std::move(*read));
+    std::optional<game::Opened> opened = game::open_world(map, {
+                                                                   .player = 1,
+                                                                   .start = start,
+                                                                   .keep = std::nullopt,
+                                                                   .block = block,
+                                                                   .levels = levels,
+                                                               });
+    if (!opened || !opened->level.land) {
+        return false;
+    }
+    world::Dungeon& level = opened->level;
+    for (const world::PlacedSite& site : opened->state.places->sites()) {
+        level.land->holes.push_back(site.hole);
+    }
+    if (!check_land_surface(*level.land)) {
+        return false;
+    }
+    // A character at the start, left alone for two seconds.
+    const physics::Runtime runtime;
+    sim::Partition partition(level.pieces, level.start, game::land_ground_of(*level.land));
+    for (int tick = 0; tick < 120; ++tick) {
+        partition.step({});
+    }
+    const world::Position feet = partition.character().feet;
+    const world::Cell cell = world::cell_of(feet);
+    const float top = static_cast<float>(world::land_top(*level.land, feet)) /
+                      static_cast<float>(world::kStepsPerMetre);
+    const float height = world::from_to(world::position_of({cell.x, 0, cell.z}), feet).y;
+    // On steep ground its feet are over the ground and not on it: it is the
+    // round of its bottom that touches, uphill of its middle, and it may be
+    // sliding. So it is held if it has not fallen through and its feet are
+    // no more than its bottom's roundness allows above the ground below
+    // them, on a slope of anything up to seventy degrees.
+    const bool stands = partition.falls() == 0 && height - top > -0.1F && height - top < 0.7F;
+    std::printf("ersatsz: a character at the start %s, %.2f m above the top of the ground%s\n",
+                stands ? "is held up by the ground" : "is not held up by the ground",
+                static_cast<double>(height - top),
+                partition.character().on_ground ? "" : ", not at rest");
+    return stands;
+}
+
+} // namespace landcheck

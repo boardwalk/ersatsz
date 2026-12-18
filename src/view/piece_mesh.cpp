@@ -1,4 +1,4 @@
-#include "client/piece_mesh.h"
+#include "view/piece_mesh.h"
 
 #include <algorithm>
 #include <array>
@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-namespace client {
+namespace view {
 
 namespace {
 
@@ -265,7 +265,7 @@ public:
 
     // Shades the tops of the blocks of ground as one surface.
     void smooth() {
-        client::smooth(mesh_, smoothed_);
+        view::smooth(mesh_, smoothed_);
     }
 
 private:
@@ -366,4 +366,4 @@ render::MeshData pieces_mesh(const std::vector<world::Piece>& pieces, world::Cel
     return mesh;
 }
 
-} // namespace client
+} // namespace view

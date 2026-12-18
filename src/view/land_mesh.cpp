@@ -1,6 +1,6 @@
-#include "client/land_mesh.h"
+#include "view/land_mesh.h"
 
-#include "client/piece_mesh.h"
+#include "view/piece_mesh.h"
 #include "world/land.h"
 #include "world/pieces.h"
 
@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace client {
+namespace view {
 
 namespace {
 
@@ -510,4 +510,4 @@ render::MeshData land_surface(const LandPatch& patch, world::Cell origin) {
     return Surface(patch, origin).mesh();
 }
 
-} // namespace client
+} // namespace view

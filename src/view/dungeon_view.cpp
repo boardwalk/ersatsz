@@ -1,7 +1,7 @@
-#include "client/dungeon_view.h"
+#include "view/dungeon_view.h"
 
-#include "client/land_mesh.h"
-#include "client/piece_mesh.h"
+#include "view/land_mesh.h"
+#include "view/piece_mesh.h"
 #include "world/land.h"
 #include "world/spaces.h"
 
@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-namespace client {
+namespace view {
 
 namespace {
 
@@ -471,4 +471,4 @@ render::View view_beyond(const DungeonMeshes& meshes, const render::Cut::Plane& 
     return view;
 }
 
-} // namespace client
+} // namespace view

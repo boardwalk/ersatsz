@@ -1,12 +1,13 @@
 -- The interface in the game's window: how things stand, in a panel at the
--- top left, which F2 hides and shows again; and the settings panel
--- (settings_panel.luau), which F1 or the gamepad's start button opens and
--- closes.
+-- top left, shown while the setting interface.readout says so; and the
+-- settings panel (settings_panel.luau), which F1 or the gamepad's start
+-- button opens and closes.
 --
 -- What the client gives each frame is host.Facts (types/host.luau, written
 -- from interface::kFacts).
 
 local host = require("@host")
+local settings = require("@settings")
 local ui = require("./ui")
 local settings_panel = require("./settings_panel")
 
@@ -45,11 +46,43 @@ local readout = ui.window({
         return ui.column(column)
     end,
 })
-readout:open()
+
+-- Whether the setting interface.readout asks for the readout: not unless
+-- it is set true.
+local function readout_wanted(): boolean
+    for _, section in settings.list() do
+        if section.name == "interface" then
+            for _, setting in section.settings do
+                if setting.kind == "truth" and setting.key == "readout" then
+                    return setting.value
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- The readout shown or hidden as the settings were when last looked at.
+local seen: number? = nil
+local function follow_readout()
+    local changes = settings.changes()
+    if changes == seen then
+        return
+    end
+    seen = changes
+    if readout_wanted() then
+        if not readout:is_open() then
+            readout:open()
+        end
+    elseif readout:is_open() then
+        readout:close()
+    end
+end
 
 local entry: host.Entry = {
     frame = function(given: host.Facts, width: number, height: number)
         facts = given
+        follow_readout()
         readout:refresh()
         settings_panel.frame()
         ui.frame(width, height)
@@ -58,13 +91,6 @@ local entry: host.Entry = {
         if e.kind == "key_down" and not e.repeated then
             if e.name == "f1" then
                 settings_panel.toggle()
-                return true
-            elseif e.name == "f2" then
-                if readout:is_open() then
-                    readout:close()
-                else
-                    readout:open()
-                end
                 return true
             end
         elseif e.kind == "pad_down" and e.name == "start" then

@@ -1,5 +1,5 @@
-#include "client/land_mesh.h"
-#include "client/piece_mesh.h"
+#include "view/land_mesh.h"
+#include "view/piece_mesh.h"
 #include "world/beds.h"
 #include "world/land.h"
 #include "world/land_cut.h"
@@ -19,7 +19,7 @@
 // wall crosses is one slope, and a square that one does cross is drawn in
 // parts, each the ground of the terrace it belongs to, with the wall
 // standing upright between them on the line where the bed of rock ends.
-namespace client {
+namespace view {
 
 namespace {
 
@@ -692,4 +692,4 @@ render::MeshData map_surface(const LandPatch& patch, world::Cell origin) {
     return MapSurface(patch, origin).mesh();
 }
 
-} // namespace client
+} // namespace view

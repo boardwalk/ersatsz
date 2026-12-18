@@ -2,6 +2,7 @@
 
 #include "render/renderer.h"
 #include "render/scene.h"
+#include "world/land.h"
 #include "world/position.h"
 
 #include <SDL3/SDL.h>
@@ -71,13 +72,12 @@ std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t
                                        world::Cell shape, bool bot);
 
 // A made-up stretch of land, with a character to run and jump around it. Its
-// ground is blocks `block` cells on a side, and it is drawn in `levels` sizes
-// of block, each reaching twice as far as the one before. The ground follows
+// ground is blocks world::kLandBlock cells on a side, and it is drawn in
+// `levels` sizes of block, each reaching twice as far as the one before. The ground follows
 // the character and the camera; `steady` has the drawing of it keep exactly
 // in step, at the cost of a pause now and then, so that the same frame always
 // shows the same thing.
-std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, int levels,
-                                       bool steady);
+std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool steady);
 
 // How the world scene is set up.
 struct WorldSetup {
@@ -86,8 +86,7 @@ struct WorldSetup {
     // drawn: see make_land_stage.
     std::string map;
     bool level = true;
-    int block = 4;
-    int levels = 11;
+    int levels = world::kLandLevels;
     bool steady = false;
     // Which player plays, and where they come into the world if they are
     // new and that is asked for.

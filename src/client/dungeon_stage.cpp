@@ -1,14 +1,13 @@
 #include "client/camera.h"
 #include "client/devices.h"
-#include "client/dungeon_view.h"
-#include "client/land_check.h"
-#include "client/piece_mesh.h"
 #include "client/stage.h"
 #include "ease/ease.h"
 #include "game/game.h"
 #include "physics/runtime.h"
 #include "render/shapes.h"
 #include "sim/sim.h"
+#include "view/dungeon_view.h"
+#include "view/piece_mesh.h"
 #include "world/dungeon.h"
 #include "world/land.h"
 #include "world/made_dungeon.h"
@@ -146,7 +145,7 @@ public:
           capsule_(
               renderer.add_mesh(render::capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight))),
           cube_(renderer.add_mesh(render::cube())), sphere_(renderer.add_mesh(render::sphere())),
-          meshes_(add_meshes(renderer, level_)) {
+          meshes_(view::add_meshes(renderer, level_)) {
         show_new_sites(false);
         snap();
         camera_.behind(latest_.facing);
@@ -441,7 +440,7 @@ private:
     // in both, and counts as in the one looked into already. So does a point
     // that is in no place at all, inside something solid, where the point the
     // camera looks at can be for a moment.
-    [[nodiscard]] Place place_of(const world::Position& point) const {
+    [[nodiscard]] view::Place place_of(const world::Position& point) const {
         if (here_ && world::inside(level_.spaces[*here_], point)) {
             return here_;
         }
@@ -450,7 +449,7 @@ private:
                 return i;
             }
         }
-        return world::inside(level_.sky, point) ? Place() : here_;
+        return world::inside(level_.sky, point) ? view::Place() : here_;
     }
 
     // Draws the character from now on where the game has it, with nothing to
@@ -1014,12 +1013,12 @@ private:
     Devices devices_;
 
     // Which place the camera looks into.
-    Place here_;
+    view::Place here_;
 
     render::MeshId capsule_;
     render::MeshId cube_;
     render::MeshId sphere_;
-    DungeonMeshes meshes_;
+    view::DungeonMeshes meshes_;
 };
 
 } // namespace
@@ -1052,13 +1051,13 @@ std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t
     return level_stage(renderer, world::made_dungeon(seed, envelope).dungeon, bot, true);
 }
 
-std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int block, int levels,
-                                       bool steady) {
+std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool steady) {
     // Three kilometres east of home and one south, for no reason but to be
     // somewhere.
     return level_stage(renderer,
                        world::trial_land(world::Cell(6000, 0, 2000),
-                                         levels == 1 ? 192 : game::kLandReach, block, levels),
+                                         levels == 1 ? 192 : game::kLandReach, world::kLandBlock,
+                                         levels),
                        false, steady);
 }
 
@@ -1080,7 +1079,7 @@ std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldS
                                                                     .player = setup.player,
                                                                     .start = setup.start,
                                                                     .keep = setup.keep,
-                                                                    .block = setup.block,
+                                                                    .block = world::kLandBlock,
                                                                     .levels = setup.levels,
                                                                 });
     if (!opened) {
@@ -1091,54 +1090,6 @@ std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldS
                                              std::move(map), setup.bot);
     return std::make_unique<DungeonStage>(renderer, std::move(level), std::move(game),
                                           setup.steady);
-}
-
-bool check_world_land(const char* map_path, std::optional<world::Cell> start, int block,
-                      int levels) {
-    std::optional<world::Map> read = world::load_map(map_path);
-    if (!read || !world::makes_land(*read)) {
-        return false;
-    }
-    const world::MapLand map(std::move(*read));
-    std::optional<game::Opened> opened = game::open_world(map, {
-                                                                   .player = 1,
-                                                                   .start = start,
-                                                                   .keep = std::nullopt,
-                                                                   .block = block,
-                                                                   .levels = levels,
-                                                               });
-    if (!opened || !opened->level.land) {
-        return false;
-    }
-    world::Dungeon& level = opened->level;
-    for (const world::PlacedSite& site : opened->state.places->sites()) {
-        level.land->holes.push_back(site.hole);
-    }
-    if (!check_land_surface(*level.land)) {
-        return false;
-    }
-    // A character at the start, left alone for two seconds.
-    const physics::Runtime runtime;
-    sim::Partition partition(level.pieces, level.start, game::land_ground_of(*level.land));
-    for (int tick = 0; tick < 120; ++tick) {
-        partition.step({});
-    }
-    const world::Position feet = partition.character().feet;
-    const world::Cell cell = world::cell_of(feet);
-    const float top = static_cast<float>(world::land_top(*level.land, feet)) /
-                      static_cast<float>(world::kStepsPerMetre);
-    const float height = world::from_to(world::position_of({cell.x, 0, cell.z}), feet).y;
-    // On steep ground its feet are over the ground and not on it: it is the
-    // round of its bottom that touches, uphill of its middle, and it may be
-    // sliding. So it is held if it has not fallen through and its feet are
-    // no more than its bottom's roundness allows above the ground below
-    // them, on a slope of anything up to seventy degrees.
-    const bool stands = partition.falls() == 0 && height - top > -0.1F && height - top < 0.7F;
-    std::printf("ersatsz: a character at the start %s, %.2f m above the top of the ground%s\n",
-                stands ? "is held up by the ground" : "is not held up by the ground",
-                static_cast<double>(height - top),
-                partition.character().on_ground ? "" : ", not at rest");
-    return stands;
 }
 
 } // namespace client

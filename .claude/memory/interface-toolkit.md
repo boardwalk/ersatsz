@@ -47,7 +47,7 @@ interface toolkit, for debugging and for polished game interfaces alike.
    keyboard, gamepad. **Built and committed 2026-12-17.**
    - Recordings hold only what reaches the stage (`client::stage_share`):
      releases always pass, and a taken stick reaches the stage at rest.
-   - Windows can be `input = false` or `modal`. F2 toggles the readout.
+   - Windows can be `input = false` or `modal`. The readout follows the live setting `interface.readout`, off by default (user's choice; F2 removed 2026-12-18); main.luau reads it through `@settings` when `settings.changes()` moves.
    - The interface is scaled by pixel density × the `interface.scale`
      setting.
    - No `sim::Input` route yet: nothing acts on the game (see `issues.md`).

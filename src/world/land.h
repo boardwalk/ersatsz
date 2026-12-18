@@ -126,6 +126,11 @@ struct LandSheet {
 // The most sizes of block a land is drawn in: with the first reaching 384 m,
 // the last reaches 786 km.
 constexpr std::int32_t kMostLandLevels = 12;
+// How the game draws its land unless told otherwise: in 11 sizes of block,
+// reaching 393 km; and the nearest blocks, which are what is stood on, 4
+// cells on a side.
+constexpr std::int32_t kLandLevels = 11;
+constexpr std::int32_t kLandBlock = 4;
 
 // The land of one size of block is drawn in square tiles this many blocks
 // across, each made once and kept for as long as it is wanted: so when the

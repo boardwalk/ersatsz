@@ -68,8 +68,6 @@ struct Options {
     // Have Vulkan's validation layers check every call. Creating the renderer
     // fails if they are not installed.
     bool validation = false;
-    // Use the graphics device whose name contains this, instead of the best one.
-    std::string device;
 };
 
 // How long drawing a frame waited, in nanoseconds: on the graphics card, to

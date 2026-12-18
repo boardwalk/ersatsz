@@ -1,4 +1,4 @@
-#include "client/png.h"
+#include "view/png.h"
 
 #include "image/png.h"
 
@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace client {
+namespace view {
 
 bool save_png(const render::Image& image, const char* path) {
     const std::size_t pixels = static_cast<std::size_t>(image.size.width) * image.size.height;
@@ -22,4 +22,4 @@ bool save_png(const render::Image& image, const char* path) {
     return image::save_png(image.size.width, image.size.height, rgb, path);
 }
 
-} // namespace client
+} // namespace view

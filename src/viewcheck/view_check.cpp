@@ -1,8 +1,8 @@
-#include "client/view_check.h"
+#include "viewcheck/view_check.h"
 
-#include "client/dungeon_view.h"
-#include "client/piece_mesh.h"
-#include "client/png.h"
+#include "view/dungeon_view.h"
+#include "view/piece_mesh.h"
+#include "view/png.h"
 #include "world/awkward.h"
 #include "world/dungeon.h"
 #include "world/land.h"
@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 
-namespace client {
+namespace viewcheck {
 
 namespace {
 
@@ -160,17 +160,17 @@ public:
     }
 
     // The boxes of a place: of a space, or with none given, of the open air.
-    [[nodiscard]] const std::vector<render::Box>& boxes(Place place) const {
+    [[nodiscard]] const std::vector<render::Box>& boxes(view::Place place) const {
         return places_[place ? *place : places_.size() - 1];
     }
 
     // Whether a place is open to the sky, and so inside the open air.
-    [[nodiscard]] bool open(Place place) const {
+    [[nodiscard]] bool open(view::Place place) const {
         return place && world::open_to_sky(dungeon_, *place);
     }
 
     // Whether a point is in a place.
-    [[nodiscard]] bool in(Place place, Vec3 point) const {
+    [[nodiscard]] bool in(view::Place place, Vec3 point) const {
         return std::ranges::any_of(boxes(place), [&point](const render::Box& box) {
             return point.x >= box.low.x && point.x < box.high.x && point.y >= box.low.y &&
                    point.y < box.high.y && point.z >= box.low.z && point.z < box.high.z;
@@ -290,9 +290,9 @@ public:
     // Looking from `eye` into space `place`, or with none given, into the
     // open air. The view is cut into unless the camera is in the place, or
     // in the open air when the place is inside that.
-    Rule(const Grid& grid, Vec3 eye, Place place)
+    Rule(const Grid& grid, Vec3 eye, view::Place place)
         : grid_(grid), eye_(eye), place_(place),
-          cut_(!grid.in(place, eye) && !(grid.open(place) && grid.in(Place(), eye))) {}
+          cut_(!grid.in(place, eye) && !(grid.open(place) && grid.in(view::Place(), eye))) {}
 
     [[nodiscard]] Seen follow(Vec3 direction) const {
         Seen seen = met(direction);
@@ -453,7 +453,7 @@ private:
 
     const Grid& grid_;
     Vec3 eye_;
-    Place place_;
+    view::Place place_;
     // Whether the view is cut into: it looks into a place the camera is not
     // in.
     bool cut_;
@@ -477,7 +477,7 @@ float brightness(std::uint8_t byte) {
 
 // One picture to check.
 struct Case {
-    Place place;
+    view::Place place;
     world::Position eye;
     world::Position target;
 };
@@ -490,7 +490,7 @@ struct Verdict {
 class Checker {
 public:
     Checker(render::Renderer& renderer, const world::Dungeon& dungeon)
-        : renderer_(renderer), dungeon_(dungeon), meshes_(add_meshes(renderer, dungeon)),
+        : renderer_(renderer), dungeon_(dungeon), meshes_(view::add_meshes(renderer, dungeon)),
           grid_(dungeon) {}
 
     // A camera anywhere, looking at a point in a space or in the open air.
@@ -515,7 +515,8 @@ public:
         // One of the spaces, or one past the last of them for the open air.
         const std::size_t chosen =
             std::uniform_int_distribution<std::size_t>(0, dungeon_.spaces.size())(random);
-        const Place place = chosen < dungeon_.spaces.size() ? Place(chosen) : Place();
+        const view::Place place =
+            chosen < dungeon_.spaces.size() ? view::Place(chosen) : view::Place();
         const std::vector<render::Box>& boxes = grid_.boxes(place);
         const render::Box& box =
             boxes[std::uniform_int_distribution<std::size_t>(0, boxes.size() - 1)(random)];
@@ -606,7 +607,7 @@ public:
             }
         }
         if (wrong(verdict)) {
-            save_png(marked, path.c_str());
+            view::save_png(marked, path.c_str());
             std::fputs(notes.c_str(), stdout);
         }
         return verdict;
@@ -624,7 +625,7 @@ private:
         if (seen.surface) {
             return position_colour(where);
         }
-        const render::Color nothing = seen.entered ? kBackground : kDark;
+        const render::Color nothing = seen.entered ? kBackground : view::kDark;
         return {nothing.r, nothing.g, nothing.b};
     }
 
@@ -674,7 +675,7 @@ private:
 
     render::Renderer& renderer_;
     const world::Dungeon& dungeon_;
-    DungeonMeshes meshes_;
+    view::DungeonMeshes meshes_;
     Grid grid_;
 };
 
@@ -740,4 +741,4 @@ bool check_views(render::Renderer& renderer, std::uint64_t cases) {
     return all_right;
 }
 
-} // namespace client
+} // namespace viewcheck

@@ -1,28 +1,16 @@
 // The game as a player runs it: a window, input, and a world ticking at a
 // fixed rate.
 //
-//   ersatsz [--scene NAME] [--bot] [--frames N] [--screenshot FILE.png]
-//           [--headless] [--size WxH] [--validate] [--gpu NAME] [--block N]
+//   ersatsz [--scene NAME[:SEED]] [--frames N] [--screenshot FILE.png]
+//           [--headless] [--size WxH] [--validate]
 //
 //   --scene NAME    what to run: world (the default), the game, its land
-//                   made from the map of the world; or, left over from
-//                   building it, dungeon, one dungeon; made, a dungeon made
-//                   by rule from a seed; land, a made-up stretch of ground
-//                   to try its shapes on; or tumble, the physics test scene
-//   --seed N        which dungeon the made scene makes: 1 unless told
-//                   otherwise
-//   --shape E,F,S   the envelope the made scene's dungeon is made in: E
-//                   columns of 20 m eastwards, F floors of 4 m, S columns
-//                   southwards. 4,8,4 unless told otherwise; 2,5,1 at least,
-//                   and 31 floors at most
-//   --map FILE      the map the world is made from: assets/world.map unless
-//                   told otherwise, looked for from where the game is run
-//   --block N       in the land, make the ground of blocks N cells on a side:
-//                   2, 4 (the default) or 8
-//   --levels N      in the land, draw the ground in N sizes of block, the
-//                   first reaching 384 m and each after it twice as far as
-//                   the one before: 11 (the default) reaches 393 km, and each
-//                   one fewer half as far; 12 at most
+//                   made from the map of the world in assets/world.map,
+//                   looked for from where the game is run; or, left over
+//                   from building it, dungeon, one dungeon; made, a dungeon
+//                   made by rule, from seed 1 unless given as made:SEED;
+//                   land, a made-up stretch of ground to try its shapes on;
+//                   or tumble, the physics test scene
 //   --bot           let a bot play the dungeon; in the world scene, walk the
 //                   player's way from site to site
 //   --player N      in the world scene, play as player N: 1 unless told
@@ -55,14 +43,12 @@
 //                   as fast as they can. With no one at the keyboard, the
 //                   bot plays.
 //   --size WxH      the size of the picture when there is no window
-//   --wires         draw the edges of every triangle over the picture
 //   --interface S   draw the interface from the script S.luau in
 //                   assets/interface, not main.luau; with --headless, draw
 //                   one, which otherwise is not drawn. text_sample draws a
 //                   sheet of text, to see and check how text is drawn
 //   --validate      have Vulkan's validation layers check every call, and
 //                   fail if they report anything
-//   --gpu NAME      use the graphics device whose name contains NAME
 //   --camera Y,P,D  put the camera Y radians round, P radians above the
 //                   horizon and D metres from what it looks at with the
 //                   character standing still, for a picture; it stays
@@ -70,12 +56,9 @@
 //   --start E,S     in the world scene, a new player comes in E km east and
 //                   S km south of the middle of the world; one who is kept
 //                   comes back where they were
-//   --viewcheck N   draw N pictures of each dungeon from cameras put anywhere,
-//                   check each against the rule for how dungeons are shown,
-//                   and exit: 0 if all were right
-//   --landcheck     check that the land of the world scene is drawn as one
-//                   surface with no gaps in it, at every size of block, and
-//                   exit: 0 if it is. Draws nothing
+//
+// How dungeons are shown, and the land of the world scene, are checked by
+// programs of their own: ersatsz-viewcheck and ersatsz-landcheck.
 //
 // In the dungeon, move with W, A, S and D or the arrow keys and jump with
 // space; or use a gamepad's left stick and its bottom face button, with the
@@ -94,12 +77,8 @@
 // started. The readout at the top left says where it is, in the terms
 // --start takes.
 //
-// F3 draws the edges of every triangle over the picture, to show how the
-// world is made, and F3 again stops; --wires starts that way.
-//
 // F12 saves what is on screen as the next unused screenshots/ersatsz-NNNN.png
-// under the folder the client was started from. Together the options let the
-// client be checked without anyone at the keyboard.
+// in the game's own folder for the user. Closing the window quits.
 //
 // Every session played in a window is recorded, to be played again with
 // --replay: the newest 20 are kept, in recordings in the game's own folder
@@ -112,16 +91,14 @@
 // frame.
 
 #include "client/interface_events.h"
-#include "client/land_check.h"
-#include "client/png.h"
 #include "client/recording.h"
 #include "client/stage.h"
 #include "client/type.h"
-#include "client/view_check.h"
 #include "interface/host.h"
 #include "render/renderer.h"
 #include "settings/settings.h"
 #include "sim/sim.h"
+#include "view/png.h"
 #include "world/land.h"
 #include "world/position.h"
 
@@ -157,6 +134,8 @@ constexpr Uint64 kNanosecondsPerSecond = 1'000'000'000;
 // Where the interface's scripts are, from the folder the game is run in, as
 // the map is.
 constexpr const char* kInterfaceFolder = "assets/interface";
+// Where the map of the world is, for the scene that is made from it.
+constexpr const char* kMap = "assets/world.map";
 constexpr Uint64 kTickNanoseconds = kNanosecondsPerSecond / 60;
 // With no window, only the last frames are drawn: this many, over which FSR 3
 // gathers the picture as it does as a window shows them. At full size its
@@ -182,45 +161,44 @@ const settings::Number kSharpening(kScreen, "sharpening", 0.8F, 0.0F, 1.0F,
 const settings::Truth kHdr(kScreen, "hdr", true,
                            "send the screen HDR where the desktop has HDR on for it;\n"
                            "false for 8-bit sRGB always");
+const settings::Number kLandLevels(kScreen, "land_levels", static_cast<float>(world::kLandLevels),
+                                   1.0F, static_cast<float>(world::kMostLandLevels),
+                                   "how far the land is drawn, in sizes of block: the first\n"
+                                   "reaches 384 m and each after it twice as far, so 11\n"
+                                   "reaches 393 km and each one fewer half as far",
+                                   settings::Reload::AtStart);
+const settings::Truth kWires(kScreen, "wires", false,
+                             "draw the edges of every triangle over the picture, to show\n"
+                             "how the world is made");
 const settings::Section kInterfaceSection("interface", "The interface drawn over the game.");
 const settings::Number kInterfaceScale(kInterfaceSection, "scale", 1.0F, 0.5F, 3.0F,
                                        "how big the interface is drawn, beside the size the\n"
                                        "screen asks for");
+// Read by the interface's main.luau, which draws the readout.
+const settings::Truth kReadout(kInterfaceSection, "readout", false,
+                               "show how things stand at the top left: frames a second, how\n"
+                               "long a frame takes to draw and a tick to run, and where the\n"
+                               "character is");
 
 struct Options {
     Uint64 frame_limit = 0; // zero means run until the window is closed
     const char* screenshot_path = nullptr;
-    // If not zero, check this many pictures of each dungeon against the rule
-    // for how dungeons are shown, and do nothing else.
-    std::uint64_t view_checks = 0;
-    // Whether to check the drawn land of the world scene for gaps, and do
-    // nothing else.
-    bool land_check = false;
     bool headless = false;
     bool validate = false;
     // The interface's script to start from, if one was asked for.
     std::optional<std::string> interface;
-    // Whether the edges of the world's triangles are drawn over it.
-    bool wires = false;
     bool bot = false;
     // Whether the world scene's land is as the map makes it, not level.
     bool map_land = false;
     std::string scene = "world";
-    // Which dungeon the made scene makes, and in an envelope of how many
-    // columns eastwards, floors, and columns southwards.
+    // Which dungeon the made scene makes.
     std::uint64_t seed = 1;
-    std::array<double, 3> shape{4.0, 8.0, 4.0};
     // Who plays the world scene, and where the world is kept, if asked.
     std::uint64_t player = 1;
     std::optional<std::string> keep;
     std::optional<std::string> settings;
     // The recording to play again, if one is asked for.
     std::optional<std::string> replay;
-    // Where the map of the world is, for the scene that is made from it.
-    std::string map = "assets/world.map";
-    int block = 4;
-    int levels = 11;
-    std::string gpu;
     render::Extent size{.width = 1280, .height = 720};
     // Where the camera is put, if anywhere is asked for: how far round, how
     // far above the horizon, and how far off.
@@ -270,30 +248,25 @@ bool parse_size(const std::string& text, render::Extent& size) {
 // Says whether it was.
 bool parse_valued(std::string_view name, const char* value, Options& options) {
     if (name == "--scene") {
-        options.scene = value;
+        // A seed after the name, as in made:7.
+        const std::string_view scene = value;
+        const std::size_t colon = scene.find(':');
+        options.scene = scene.substr(0, colon);
+        if (colon != std::string_view::npos) {
+            char* end = nullptr;
+            options.seed = std::strtoull(value + colon + 1, &end, 10);
+            return end != value + colon + 1 && *end == '\0';
+        }
     } else if (name == "--camera") {
         options.placed = parse_numbers(value, options.camera);
         return options.placed;
     } else if (name == "--start") {
         options.started = parse_numbers(value, options.start);
         return options.started;
-    } else if (name == "--map") {
-        options.map = value;
     } else if (name == "--screenshot") {
         options.screenshot_path = value;
-    } else if (name == "--gpu") {
-        options.gpu = value;
     } else if (name == "--size") {
         return parse_size(value, options.size);
-    } else if (name == "--block") {
-        // Sizes of block that go into 4 m.
-        const long cells = std::strtol(value, nullptr, 10);
-        options.block = cells == 2 || cells == 8 ? static_cast<int>(cells) : 4;
-    } else if (name == "--levels") {
-        options.levels = static_cast<int>(
-            std::clamp(std::strtol(value, nullptr, 10), 1L, long{world::kMostLandLevels}));
-    } else if (name == "--seed") {
-        options.seed = std::strtoull(value, nullptr, 10);
     } else if (name == "--player") {
         options.player = std::max<std::uint64_t>(std::strtoull(value, nullptr, 10), 1);
     } else if (name == "--keep") {
@@ -304,13 +277,8 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
         options.replay = value;
     } else if (name == "--interface") {
         options.interface = value;
-    } else if (name == "--shape") {
-        return parse_numbers(value, options.shape);
     } else if (name == "--frames") {
         options.frame_limit = std::strtoull(value, nullptr, 10);
-    } else if (name == "--viewcheck") {
-        options.view_checks = std::strtoull(value, nullptr, 10);
-        options.headless = true;
     } else {
         return false;
     }
@@ -322,11 +290,7 @@ Options parse_options(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view name = argv[i];
         const char* value = i + 1 < argc ? argv[i + 1] : nullptr;
-        if (name == "--landcheck") {
-            options.land_check = true;
-        } else if (name == "--wires") {
-            options.wires = true;
-        } else if (name == "--headless") {
+        if (name == "--headless") {
             options.headless = true;
         } else if (name == "--validate") {
             options.validate = true;
@@ -410,37 +374,23 @@ bool interface_takes(interface::Host* host, const SDL_Event& event) {
     return given && host->event(*given);
 }
 
-// The keys the client itself answers, whatever the interface does: F12 and
-// F3; and Escape, if the interface does not take it, which quits.
-void answer_keys(const SDL_Event& event, bool taken, client::Stage& stage, bool& wires,
-                 Asked& asked) {
-    if (event.type != SDL_EVENT_KEY_DOWN || event.key.repeat) {
-        return;
-    }
-    if (event.key.key == SDLK_ESCAPE && !taken) {
-        asked.quit = true;
-    }
-    if (event.key.key == SDLK_F12) {
+// The key the client itself answers, whatever the interface does: F12.
+void answer_keys(const SDL_Event& event, Asked& asked) {
+    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.key == SDLK_F12) {
         asked.screenshot = true;
-    }
-    if (event.key.key == SDLK_F3) {
-        wires = !wires;
-        stage.show_wires(wires);
     }
 }
 
-// `wires` is whether the edges of triangles are being drawn, which F3 changes.
 // The interface, if there is one, has each event before the stage, and the
 // stage is given what it leaves (client::stage_share). The events for the
 // stage go in `for_stage`, if there is one: none do while a recording is
 // played.
-Asked handle_events(client::Stage& stage, bool& wires, interface::Host* host,
-                    std::vector<SDL_Event>* for_stage) {
+Asked handle_events(interface::Host* host, std::vector<SDL_Event>* for_stage) {
     Asked asked;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         const bool taken = interface_takes(host, event);
-        answer_keys(event, taken, stage, wires, asked);
+        answer_keys(event, asked);
         if (event.type == SDL_EVENT_QUIT) {
             asked.quit = true;
         }
@@ -468,10 +418,28 @@ Asked handle_events(client::Stage& stage, bool& wires, interface::Host* host,
     return asked;
 }
 
+// The game's own folder for the user, made if it was not there:
+// ~/.local/share/ersatsz on Linux, and its like elsewhere. SDL puts it in a
+// folder for whoever made the game unless it is given none, as here.
+std::optional<std::filesystem::path> own_folder() {
+    char* own = SDL_GetPrefPath("", "ersatsz");
+    if (own == nullptr) {
+        return std::nullopt;
+    }
+    std::filesystem::path path(own);
+    SDL_free(own);
+    return path;
+}
+
 // Saves the frame just drawn as the next unused numbered file in the folder
-// screenshots, and says where.
+// screenshots in the game's own folder for the user, and says where.
 void save_screenshot(render::Renderer& renderer) {
-    const std::filesystem::path folder = "screenshots";
+    const std::optional<std::filesystem::path> own = own_folder();
+    if (!own) {
+        std::fprintf(stderr, "ersatsz: there is no folder of the game's own to save in\n");
+        return;
+    }
+    const std::filesystem::path folder = *own / "screenshots";
     std::error_code failed;
     std::filesystem::create_directories(folder, failed);
     for (int number = 1; number < 10000; ++number) {
@@ -482,7 +450,7 @@ void save_screenshot(render::Renderer& renderer) {
             continue;
         }
         const std::string path = std::filesystem::absolute(file, failed).string();
-        if (client::save_png(renderer.read_pixels(), path.c_str())) {
+        if (view::save_png(renderer.read_pixels(), path.c_str())) {
             std::printf("ersatsz: saved %s\n", path.c_str());
         } else {
             std::fprintf(stderr, "ersatsz: could not save %s\n", path.c_str());
@@ -581,19 +549,6 @@ std::optional<world::Cell> world_start(const Options& options) {
     return world::Cell(cells(options.start[0]), 0, cells(options.start[1]));
 }
 
-// The game's own folder for the user, made if it was not there:
-// ~/.local/share/ersatsz on Linux, and its like elsewhere. SDL puts it in a
-// folder for whoever made the game unless it is given none, as here.
-std::optional<std::filesystem::path> own_folder() {
-    char* own = SDL_GetPrefPath("", "ersatsz");
-    if (own == nullptr) {
-        return std::nullopt;
-    }
-    std::filesystem::path path(own);
-    SDL_free(own);
-    return path;
-}
-
 // Whether a bot plays, which it does when asked and with no one at the
 // keyboard: that is, with --headless, unless a recording is played.
 bool bot_plays(const Options& options) {
@@ -641,24 +596,21 @@ std::unique_ptr<client::Stage> make_stage(const Options& options, render::Render
     if (options.scene == "dungeon") {
         return client::make_dungeon_stage(renderer, bot_plays(options));
     }
+    const int levels = static_cast<int>(std::lround(kLandLevels.get()));
     if (options.scene == "made") {
-        const auto whole = [](double count) {
-            return static_cast<std::int32_t>(std::clamp(count, 0.0, 64.0));
-        };
-        return client::make_made_stage(
-            renderer, options.seed,
-            world::Cell(whole(options.shape[0]), whole(options.shape[1]), whole(options.shape[2])),
-            bot_plays(options));
+        // In an envelope of 4 columns eastwards, 8 floors and 4 columns
+        // southwards.
+        return client::make_made_stage(renderer, options.seed, world::Cell(4, 8, 4),
+                                       bot_plays(options));
     }
     if (options.scene == "land") {
-        return client::make_land_stage(renderer, options.block, options.levels, options.headless);
+        return client::make_land_stage(renderer, levels, options.headless);
     }
     if (options.scene == "world") {
         return client::make_world_stage(renderer, {
-                                                      .map = options.map,
+                                                      .map = kMap,
                                                       .level = !options.map_land,
-                                                      .block = options.block,
-                                                      .levels = options.levels,
+                                                      .levels = levels,
                                                       .steady = options.headless,
                                                       .player = options.player,
                                                       .start = world_start(options),
@@ -678,9 +630,7 @@ std::unique_ptr<client::Stage> placed_stage(const Options& options, render::Rend
                                             const std::optional<std::filesystem::path>& keep) {
     std::unique_ptr<client::Stage> stage = make_stage(options, renderer, keep);
     if (stage == nullptr && options.scene == "world") {
-        std::fprintf(stderr, "ersatsz: there is no map of the world at %s\n", options.map.c_str());
-    } else if (stage == nullptr && options.scene == "made") {
-        std::fprintf(stderr, "ersatsz: that shape is too small for a dungeon, or too high\n");
+        std::fprintf(stderr, "ersatsz: there is no map of the world at %s\n", kMap);
     } else if (stage == nullptr) {
         std::fprintf(stderr, "ersatsz: there is no scene called %s\n", options.scene.c_str());
     } else if (options.placed) {
@@ -959,6 +909,15 @@ void follow_window(SDL_Window* window, Interface& interface) {
     }
 }
 
+// Has the stage draw the edges of triangles as the setting says, now that
+// `wires` says whether it does.
+void follow_wires(client::Stage& stage, bool& wires) {
+    if (kWires.get() != wires) {
+        wires = kWires.get();
+        stage.show_wires(wires);
+    }
+}
+
 // Ticks and draws frames until told to stop, the frames asked for are done
 // or the recording played is over, counting them in `frame`. A recording
 // played in a window stays on its last frame until the window is closed;
@@ -970,7 +929,8 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     if (!start_interface(options, interface)) {
         return false;
     }
-    bool wires = options.wires;
+    bool wires = kWires.get();
+    stage.show_wires(wires);
     Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
     FrameTimer frames{.since = SDL_GetTicksNS(), .frames = 0, .drawing = 0, .waited = {}};
     std::optional<Readout> readout;
@@ -979,12 +939,13 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     bool running = true;
     while (running) {
         settings::poll();
+        follow_wires(stage, wires);
         Asked asked;
         std::vector<SDL_Event> events;
         follow_window(window, interface);
         if (!options.headless) {
             hold_to_rate(began);
-            asked = handle_events(stage, wires, interface.host ? &*interface.host : nullptr,
+            asked = handle_events(interface.host ? &*interface.host : nullptr,
                                   session.replay == nullptr ? &events : nullptr);
         }
         const std::optional<client::RecordedFrame> now =
@@ -1019,7 +980,6 @@ int run(const Options& options) {
     SDL_Window* window = nullptr;
     render::Options render_options;
     render_options.validation = options.validate;
-    render_options.device = options.gpu;
     render_options.size = options.size;
     if (!options.headless) {
         window = open_window();
@@ -1036,11 +996,6 @@ int run(const Options& options) {
     if (renderer == nullptr) {
         std::fprintf(stderr, "ersatsz: %s\n", error.c_str());
         return 1;
-    }
-    if (options.view_checks != 0) {
-        const bool right = client::check_views(*renderer, options.view_checks);
-        const bool clean = !options.validate || renderer->validation_messages() == 0;
-        return right && clean ? 0 : 1;
     }
     // A recording played keeps its world in a folder of its own. Playing in
     // a window is recorded, with the world as it is kept before the stage
@@ -1071,8 +1026,6 @@ int run(const Options& options) {
         return 2;
     }
 
-    stage->show_wires(options.wires);
-
     TickTimer timer;
     Uint64 frame = 0;
     if (!play(options, *renderer, *stage, window, timer, frame, session)) {
@@ -1080,7 +1033,7 @@ int run(const Options& options) {
     }
 
     if (options.screenshot_path != nullptr &&
-        !client::save_png(renderer->read_pixels(), options.screenshot_path)) {
+        !view::save_png(renderer->read_pixels(), options.screenshot_path)) {
         std::fprintf(stderr, "ersatsz: could not save %s\n", options.screenshot_path);
         return 1;
     }
@@ -1099,14 +1052,7 @@ int run(const Options& options) {
 int main(int argc, char** argv) {
     int result = 1;
     try {
-        const Options options = parse_options(argc, argv);
-        if (options.land_check) {
-            // Nothing is drawn for this, so there is nothing to open.
-            const bool right = client::check_world_land(options.map.c_str(), world_start(options),
-                                                        options.block, options.levels);
-            return right ? 0 : 1;
-        }
-        result = run(options);
+        result = run(parse_options(argc, argv));
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ersatsz: %s\n", error.what());
     }

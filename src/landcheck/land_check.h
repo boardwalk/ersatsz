@@ -1,8 +1,11 @@
 #pragma once
 
 #include "world/dungeon.h"
+#include "world/position.h"
 
-namespace client {
+#include <optional>
+
+namespace landcheck {
 
 // Checks that what is drawn of a land is one surface with no gaps in it.
 //
@@ -36,4 +39,4 @@ bool check_land_surface(const world::Land& land);
 bool check_world_land(const char* map_path, std::optional<world::Cell> start, int block,
                       int levels);
 
-} // namespace client
+} // namespace landcheck

@@ -846,22 +846,10 @@ private:
         } else {
             selector.require_present(false);
         }
-        auto devices = selector.select_devices();
-        if (!devices || devices.value().empty()) {
+        auto chosen = selector.select();
+        if (!chosen) {
             return fail("no graphics device here supports what the renderer needs: " +
-                        (devices ? std::string("none found") : devices.error().message()));
-        }
-        const auto chosen =
-            std::ranges::find_if(devices.value(), [this](const vkb::PhysicalDevice& device) {
-                return device.name.find(options_.device) != std::string::npos;
-            });
-        if (chosen == devices.value().end()) {
-            std::string names;
-            for (const vkb::PhysicalDevice& device : devices.value()) {
-                names += "\n  " + device.name;
-            }
-            return fail("no graphics device is named like \"" + options_.device +
-                        "\". The ones that would do:" + names);
+                        chosen.error().message());
         }
         device_name_ = chosen->name;
         // For telling the screen how bright an HDR picture is; HDR goes
@@ -869,7 +857,7 @@ private:
         hdr_metadata_ = surface_ != VK_NULL_HANDLE &&
                         chosen->enable_extension_if_present(VK_EXT_HDR_METADATA_EXTENSION_NAME);
 
-        auto device = vkb::DeviceBuilder(*chosen).build();
+        auto device = vkb::DeviceBuilder(chosen.value()).build();
         if (!device) {
             return fail("could not open " + device_name_ + ": " + device.error().message());
         }

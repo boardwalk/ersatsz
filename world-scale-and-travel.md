@@ -123,7 +123,7 @@ Numbers from the code as it stands, to answer against. None of them is a decisio
 
 **What the land is made of.** Valleys come 8 km, 2 km, 500 m, 128 m and 32 m apart. Walls of rock are 5 to 25 m high (small beds) or 80 to 180 m (great beds). Nothing in the land is between half a metre and five metres, which is the size of what the character does. Of eight places picked at random on land, about half were open plain with no walls in view.
 
-**What there is besides land.** One dungeon placed by hand, under a field of its own; and, since 2026-12-14, bare dungeons made by rule from a seed, in a scene of their own (`--scene made --seed N`). Neither is in the land of the map. No towns, roads, ruins, water in the valleys, plants or creatures outdoors.
+**What there is besides land.** One dungeon placed by hand, under a field of its own; and, since 2026-12-14, bare dungeons made by rule from a seed, in a scene of their own (`--scene made:N`). Neither is in the land of the map. No towns, roads, ruins, water in the valleys, plants or creatures outdoors.
 
 ## Questionnaire
 

@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <optional>
 
-namespace client {
+namespace view {
 
 // A square stretch of a land, in blocks of one size: the made-up land of
 // world/land.h, or the land of a map.
@@ -45,4 +45,4 @@ struct LandPatch {
 // gives for one: see client/map_mesh.cpp.
 [[nodiscard]] render::MeshData map_surface(const LandPatch& patch, world::Cell origin);
 
-} // namespace client
+} // namespace view

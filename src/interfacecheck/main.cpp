@@ -38,6 +38,10 @@ const settings::Truth kShown(kShapes, "shown", true, "whether it is shown");
 const settings::Choice<Shape> kShape(kShapes, "shape", Shape::Round,
                                      {{"round", Shape::Round}, {"square", Shape::Square}},
                                      "what it looks like");
+// The client's own setting for main.luau's readout, here on, so that the
+// readout is checked.
+const settings::Section kInterface("interface", "The interface drawn over the game.");
+const settings::Truth kReadout(kInterface, "readout", true, "show how things stand");
 
 int checks = 0;
 int failures = 0;

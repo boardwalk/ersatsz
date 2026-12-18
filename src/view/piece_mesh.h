@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace client {
+namespace view {
 
 // The colour of what is not shown: what a place under a roof is seen
 // against, and the face of something solid where a view is cut through it.
@@ -45,4 +45,4 @@ void add_mesh_face(render::MeshData& mesh, std::vector<render::Vec3> corners, re
 // as on one surface.
 void smooth_normals(render::MeshData& mesh, const std::vector<std::size_t>& vertices);
 
-} // namespace client
+} // namespace view

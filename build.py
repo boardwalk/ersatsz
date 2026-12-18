@@ -398,6 +398,8 @@ MODULES = [
     Module("text", libraries=("stb",)),
     Module("interface", libraries=("Luau",)),
     Module("tumble", libraries=("Jolt",)),
+    # What the world is drawn as: its meshes, and what is shown of it.
+    Module("view"),
     Module(
         "client",
         program="ersatsz",
@@ -414,8 +416,21 @@ MODULES = [
             "tumble",
             "text",
             "interface",
+            "view",
         ),
         sdl=True,
+    ),
+    Module(
+        "viewcheck",
+        program="ersatsz-viewcheck",
+        uses=("view", "render", "image", "world"),
+        shipped=False,
+    ),
+    Module(
+        "landcheck",
+        program="ersatsz-landcheck",
+        uses=("view", "render", "image", "world", "physics", "sim", "bot", "game"),
+        shipped=False,
     ),
     Module("worldcheck", program="ersatsz-worldcheck", uses=("world",), shipped=False),
     Module("mapgen", program="ersatsz-mapgen", uses=("world", "image"), shipped=False),

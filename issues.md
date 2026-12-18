@@ -112,10 +112,10 @@ commit.
 
 ## Checks
 
-- **`--viewcheck 40` takes 18 s** at `--size 480x270`, and over a minute at
+- **`ersatsz-viewcheck 40` takes 18 s** at `--size 480x270`, and over a minute at
   the default size: over the 10 s limit. It is run by hand, not by
   `build.py check`.
-- **`--landcheck` takes 6.8 s** of wall time and 15.8 s of processor time.
+- **`ersatsz-landcheck` takes 6.8 s** of wall time and 15.8 s of processor time.
 - **About 1.6 s of the world check is the map checks** (valleys, ground,
   beds, what is stood on), which test terrain code that is parked while
   the land is level.
