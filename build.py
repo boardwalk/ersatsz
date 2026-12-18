@@ -248,10 +248,9 @@ LIBRARIES = [
 @dataclass(frozen=True)
 class Font:
     """A typeface built into the client, fetched as one file into
-    vendor/fonts/ with its licence beside it. src/<module> includes it as the
-    header "fonts/<name>.h", which holds the file's bytes as fonts::k<Name>."""
+    vendor/fonts/ with its licence beside it. The compiler is given that
+    folder to #embed from (see src/text/noto_sans.h)."""
 
-    name: str
     file: str
     url: str
     sha256: str
@@ -277,7 +276,6 @@ FONTS_DIR = ROOT / "vendor" / "fonts"
 NOTO = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/28b15b4b43b7bed62b5cf6e6b0b5ff5846270535/fonts"
 FONTS = [
     Font(
-        name="noto_sans",
         file="NotoSans-Regular.ttf",
         url=f"{NOTO}/NotoSans/unhinted/ttf/NotoSans-Regular.ttf",
         sha256="f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8",
@@ -806,10 +804,6 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         "  deps = gcc",
         "  description = SLANG $in",
         "",
-        "rule embed",
-        f"  command = {shell_join([sys.executable, 'tools/embed.py'])} $space $in $out",
-        "  description = EMBED $in",
-        "",
     ]
 
     def compile_line(source: Path, base: Path, flags: list[str], after: str = "") -> Path:
@@ -861,32 +855,23 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
             for source in sources
         ]
 
-    # Shaders: src/<module>/<name>.slang becomes the header "shaders/<name>.h",
-    # which holds the compiled SPIR-V as an array; and each font becomes
-    # "fonts/<name>.h", holding its bytes.
-    generated = out_dir / "gen"
-    generated_headers = []
+    # Shaders: src/<module>/<name>.slang becomes <module>/<name>.spv under
+    # obj, and fonts are fetched into vendor/fonts; the C++ #embeds both (see
+    # src/render/shaders.h and src/text/noto_sans.h). Every compile waits for
+    # the shaders, which its depfile names once it has embedded them.
+    obj_dir = out_dir / "obj"
+    shaders = []
     for source in sorted(SRC.rglob("*.slang")):
-        spirv = (out_dir / "obj" / source.relative_to(SRC)).with_suffix(".spv")
-        header = generated / "shaders" / (source.stem + ".h")
-        lines += [
-            f"build {ninja_path(spirv)}: slang {ninja_path(source)}",
-            f"build {ninja_path(header)}: embed {ninja_path(spirv)} | tools/embed.py",
-            "  space = shaders",
-        ]
-        generated_headers.append(header)
+        spirv = (obj_dir / source.relative_to(SRC)).with_suffix(".spv")
+        lines.append(f"build {ninja_path(spirv)}: slang {ninja_path(source)}")
+        shaders.append(spirv)
     for font in FONTS:
         fetch_font(font)
-        header = generated / "fonts" / (font.name + ".h")
-        lines += [
-            f"build {ninja_path(header)}: embed {ninja_path(font.path)} | tools/embed.py",
-            "  space = fonts",
-        ]
-        generated_headers.append(header)
-    after_generated = ""
-    if generated_headers:
-        compile_flags.append(f"-I{generated.relative_to(ROOT)}")
-        after_generated = " || " + " ".join(map(ninja_path, generated_headers))
+    compile_flags += [
+        f"--embed-dir={obj_dir.relative_to(ROOT)}",
+        f"--embed-dir={FONTS_DIR.relative_to(ROOT)}",
+    ]
+    after_shaders = " || " + " ".join(map(ninja_path, shaders)) if shaders else ""
 
     objects: dict[str, list[Path]] = {}
     for module in MODULES:
@@ -898,7 +883,7 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
             flags += ["-isystem", str(sdl.include_dir)]
         flags += use_flags(module.libraries)
         objects[module.name] = [
-            compile_line(source, SRC, flags, after_generated) for source in sources
+            compile_line(source, SRC, flags, after_shaders) for source in sources
         ]
     lines.append("")
 

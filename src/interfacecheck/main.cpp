@@ -10,11 +10,11 @@
 //
 //     ersatsz-interfacecheck
 
-#include "fonts/noto_sans.h"
 #include "interface/host.h"
 #include "settings/settings.h"
 #include "text/fonts.h"
 #include "text/layout.h"
+#include "text/noto_sans.h"
 
 #include <cmath>
 #include <cstdio>

@@ -1,9 +1,8 @@
 #include "render/renderer.h"
 
+#include "render/shaders.h"
 #include "render/shapes.h"
 #include "render/vk.h"
-#include "shaders/mesh.h"
-#include "shaders/overlay.h"
 
 #include <VkBootstrap.h>
 

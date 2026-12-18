@@ -1,6 +1,6 @@
 #include "client/type.h"
 
-#include "fonts/noto_sans.h"
+#include "text/noto_sans.h"
 
 #include <optional>
 #include <string>

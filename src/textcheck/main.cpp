@@ -11,9 +11,9 @@
 // the text's colour are left out: what is checked is that the field and the
 // outline agree.
 
-#include "fonts/noto_sans.h"
 #include "text/face.h"
 #include "text/field.h"
+#include "text/noto_sans.h"
 
 #include <stb_truetype.h>
 
