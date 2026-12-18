@@ -2,7 +2,8 @@
 #include "client/devices.h"
 #include "client/stage.h"
 #include "ease/ease.h"
-#include "game/game.h"
+#include "host/host.h"
+#include "host/link.h"
 #include "physics/runtime.h"
 #include "render/shapes.h"
 #include "sim/sim.h"
@@ -31,6 +32,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace client {
@@ -135,18 +137,22 @@ Push stick(const Devices& devices, SDL_GamepadAxis x_axis, SDL_GamepadAxis y_axi
 
 class DungeonStage final : public Stage {
 public:
-    // The stage of `game`, its level drawn as `level` is: as the game's was
-    // before it was given anything placed in the world, which the stage adds
-    // as it shows it.
-    DungeonStage(render::Renderer& renderer, world::Dungeon level, std::unique_ptr<game::Game> game,
-                 bool steady)
-        : renderer_(renderer), steady_(steady), game_(std::move(game)), level_(std::move(level)),
+    // The stage of the one client of `host`, which is in this program, as
+    // the host has welcomed it: the level is drawn as it was told, and what
+    // has been placed in it is added as the host tells of it. With `bot`,
+    // the host has a bot play, and the player is not heard.
+    DungeonStage(render::Renderer& renderer, std::unique_ptr<host::Host> host,
+                 host::Welcome welcome, bool bot, bool steady)
+        : renderer_(renderer), steady_(steady), bot_(bot), host_(std::move(host)),
+          link_(host_->link()), start_(welcome.start), level_(std::move(welcome.level)),
+          portals_(level_.portals.begin(), level_.portals.end()),
+          locks_(level_.locks.begin(), level_.locks.end()),
           focus_(world::moved(level_.start, {0.0F, kFocusHeight, 0.0F})),
           capsule_(
               renderer.add_mesh(render::capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight))),
           cube_(renderer.add_mesh(render::cube())), sphere_(renderer.add_mesh(render::sphere())),
           meshes_(view::add_meshes(renderer, level_)) {
-        show_new_sites(false);
+        listen(false);
         snap();
         camera_.behind(latest_.facing);
         cut_camera();
@@ -157,9 +163,13 @@ public:
         }
     }
 
+    // Left while flying, the character is to be where it has flown to: the
+    // host, which goes with the stage, keeps it there.
     ~DungeonStage() override {
         try {
-            game_->keep(feet_now());
+            if (flying_) {
+                link_->asked.emplace_back(host::Place{.feet = feet_now()});
+            }
         } catch (const std::exception& error) {
             std::fprintf(stderr, "ersatsz: could not keep the world: %s\n", error.what());
         }
@@ -178,7 +188,7 @@ public:
             event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && !event.key.repeat;
         const bool button = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
                             event.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH;
-        if ((key || button) && !game_->bot_plays()) {
+        if ((key || button) && !bot_) {
             if (flying_) {
                 put_down();
             } else {
@@ -189,23 +199,25 @@ public:
             event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_R && !event.key.repeat;
         const bool away_button = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
                                  event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK;
-        if ((away_key || away_button) && !game_->bot_plays()) {
+        if ((away_key || away_button) && !bot_) {
             go_back();
         }
     }
 
-    // Flying, the game waits: the character has left it.
+    // Asks the host for what the player asks of the character, and has it
+    // tick: the host is this program's own, and goes on as the stage does.
+    // Flying, it waits: the character has left the world.
     void tick() override {
         if (!flying_) {
             last_ = latest_;
-            const game::Stepped stepped =
-                game_->step(game_->bot_plays() ? sim::Input{} : player_input());
-            latest_ = game_->partition().character();
-            if (game_->sites().size() > shown_) {
-                show_new_sites(true);
-            }
-            if (stepped.crossed) {
-                went_through(stepped.before);
+            const world::Position before = host_->partition().character().feet;
+            const std::uint32_t portals = host_->partition().portals();
+            link_->asked.emplace_back(host::Input{bot_ ? sim::Input{} : player_input()});
+            host_->tick();
+            latest_ = host_->partition().character();
+            listen(true);
+            if (host_->partition().portals() != portals) {
+                went_through(before);
             }
         }
         devices_.ticked();
@@ -322,9 +334,9 @@ public:
         const render::Vec3 ahead = render::normalize(to_render(world::from_to(eye, target)));
         std::optional<world::Portal> nearest;
         float nearest_away = kSeenThroughFrom;
-        for (const world::Portal* portal : game_->portals()) {
+        for (const world::Portal& portal : portals_) {
             const world::Position middle =
-                world::moved(portal->at, {0.0F, world::kPortalHigh * 0.5F, 0.0F});
+                world::moved(portal.at, {0.0F, world::kPortalHigh * 0.5F, 0.0F});
             const render::Vec3 to_middle = to_render(world::from_to(eye, middle));
             const float away = std::sqrt(render::dot(to_middle, to_middle));
             if (away >= nearest_away) {
@@ -337,7 +349,7 @@ public:
             if (away > kDoorwayReach && off > kWidestSeen + std::atan(kDoorwayReach / away)) {
                 continue;
             }
-            nearest = *portal;
+            nearest = portal;
             nearest_away = away;
         }
         return nearest;
@@ -416,7 +428,21 @@ public:
         if (flying_) {
             status.emplace_back("flying");
         }
-        std::ranges::move(game_->status(), std::back_inserter(status));
+        const sim::Partition& partition = host_->partition();
+        const std::string keys = "keys held: " + std::to_string(partition.keys().size());
+        if (going_) {
+            status.push_back(going_->site ? "going to site " + std::to_string(*going_->site) +
+                                                ", " + std::to_string(going_->done) + " done"
+                                          : "nowhere to go");
+            status.push_back(keys);
+        } else {
+            if (partition.portals() > 0) {
+                status.emplace_back("out by the way out: done");
+            }
+            if (!level_.locks.empty()) {
+                status.push_back(keys + " of " + std::to_string(level_.locks.size()));
+            }
+        }
         return status;
     }
 
@@ -455,7 +481,7 @@ private:
     // Draws the character from now on where the game has it, with nothing to
     // draw it along from: once it has jumped somewhere.
     void snap() {
-        latest_ = game_->partition().character();
+        latest_ = host_->partition().character();
         last_ = latest_;
         drawn_now_ = latest_;
     }
@@ -502,7 +528,7 @@ private:
     // under the point the camera looks at.
     [[nodiscard]] world::Position feet_now() const {
         return flying_ ? world::moved(focus_, {0.0F, -kFocusHeight, 0.0F})
-                       : game_->partition().character().feet;
+                       : host_->partition().character().feet;
     }
 
     // Flying. The character leaves the world for as long as it flies: the
@@ -536,7 +562,7 @@ private:
             flying_ = false;
             camera_.round_to(flying_camera_.yaw);
         }
-        start_again(game_->start());
+        start_again(start_);
     }
 
     // Takes the character off the ground to fly, the camera looking the way
@@ -587,7 +613,8 @@ private:
     // scene, holding the keys it held, with the doors it opened open. The
     // partition it was in goes first: there is one at a time.
     void start_again(const world::Position& feet) {
-        game_->start_again(feet);
+        link_->asked.emplace_back(host::Place{.feet = feet});
+        host_->hear();
         cut_camera();
     }
 
@@ -627,9 +654,9 @@ private:
         const world::Position middle = world::moved(character.feet, kMiddle);
         const world::Position later = world::moved(
             middle, world::Vec3(character.velocity.x, 0.0F, character.velocity.z) * kHeadingInto);
-        for (const world::Portal* portal : game_->portals()) {
-            if (world::goes_through(*portal, middle, later)) {
-                return portal;
+        for (const world::Portal& portal : portals_) {
+            if (world::goes_through(portal, middle, later)) {
+                return &portal;
             }
         }
         return nullptr;
@@ -692,10 +719,10 @@ private:
     void went_through(const world::Position& before) {
         const world::Position feet = latest_.feet;
         const world::Portal* gone = nullptr;
-        for (const world::Portal* portal : game_->portals()) {
-            if (world::goes_through(*portal, world::moved(before, kMiddle),
-                                    world::moved(world::back_through(*portal, feet), kMiddle))) {
-                gone = portal;
+        for (const world::Portal& portal : portals_) {
+            if (world::goes_through(portal, world::moved(before, kMiddle),
+                                    world::moved(world::back_through(portal, feet), kMiddle))) {
+                gone = &portal;
                 break;
             }
         }
@@ -735,20 +762,29 @@ private:
         focus_ = camera_.shot().aim;
     }
 
-    // Puts the sites that have been placed and are not in the level yet
-    // into it, to be drawn and to be looked into: the land's surface is
-    // taken away over their cuttings. They come into view over kFadeIn if
-    // they `fade`, or at once.
-    void show_new_sites(bool fade) {
+    // Takes what the host has told. A site that has been placed is put into
+    // the level, to be drawn and to be looked into, with its portals and its
+    // locks: the land's surface is taken away over its cutting. It comes
+    // into view over kFadeIn if it is to `fade`, or at once.
+    void listen(bool fade) {
         const std::size_t first = meshes_.pieces.size();
-        const std::deque<world::PlacedSite>& sites = game_->sites();
-        for (; shown_ < sites.size(); ++shown_) {
-            const world::PlacedSite& site = sites.at(shown_);
-            if (level_.land) {
-                level_.land->holes.push_back(site.hole);
+        for (; !link_->told.empty(); link_->told.pop_front()) {
+            const host::Told& told = link_->told.front();
+            if (const host::Going* going = std::get_if<host::Going>(&told)) {
+                going_ = *going;
+            } else if (const host::Placed* placed = std::get_if<host::Placed>(&told)) {
+                const world::PlacedSite& site = placed->site;
+                if (level_.land) {
+                    level_.land->holes.push_back(site.hole);
+                }
+                world::add_spaces(level_, site.dungeon);
+                add_site_meshes(renderer_, level_, meshes_, site.dungeon, site.hole);
+                std::ranges::copy(site.dungeon.portals, std::back_inserter(portals_));
+                std::ranges::copy(site.dungeon.locks, std::back_inserter(locks_));
             }
-            world::add_spaces(level_, site.dungeon);
-            add_site_meshes(renderer_, level_, meshes_, site.dungeon, site.hole);
+        }
+        if (meshes_.pieces.size() == first) {
+            return;
         }
         for (std::size_t piece = first; fade && piece < meshes_.pieces.size(); ++piece) {
             meshes_.pieces.at(piece).shown = 0.0F;
@@ -774,9 +810,8 @@ private:
     // in a colour of its own so that a key can be told for its door.
     [[nodiscard]] std::vector<render::Instance> lock_instances(const world::Position& view) const {
         std::vector<render::Instance> instances;
-        const sim::Partition& partition = game_->partition();
-        for (const world::Lock* each : game_->locks()) {
-            const world::Lock& made = *each;
+        const sim::Partition& partition = host_->partition();
+        for (const world::Lock& made : locks_) {
             // Coloured by which of its dungeon's locks it is.
             const render::Color color = kLockColours.at((made.id & 0xffffU) % kLockColours.size());
             if (!partition.opened(made.id)) {
@@ -809,18 +844,17 @@ private:
     // way it faces.
     [[nodiscard]] std::vector<render::Instance>
     portal_instances(const world::Position& view) const {
-        const std::vector<const world::Portal*> portals = game_->portals();
         std::vector<render::Instance> instances;
-        instances.reserve(portals.size());
+        instances.reserve(portals_.size());
         const render::Vec3 half(kDoorwayThick * 0.5F, world::kPortalHigh * 0.5F,
                                 world::kPortalWide * 0.5F);
-        for (const world::Portal* portal : portals) {
+        for (const world::Portal& portal : portals_) {
             // Turned about the upright so that its thin side, along east to
             // begin with, faces the way it faces.
             const float turn =
-                static_cast<float>(portal->facing) * -0.5F * std::numbers::pi_v<float>;
+                static_cast<float>(portal.facing) * -0.5F * std::numbers::pi_v<float>;
             const world::Position middle =
-                world::moved(portal->at, {0.0F, world::kPortalHigh * 0.5F, 0.0F});
+                world::moved(portal.at, {0.0F, world::kPortalHigh * 0.5F, 0.0F});
             instances.push_back({
                 .mesh = cube_,
                 .transform = render::transform(
@@ -900,7 +934,7 @@ private:
         constexpr float kFrom = 0.3F;
         const world::Position knee = world::moved(character.feet, {0.0F, kFrom, 0.0F});
         if (const std::optional<float> drop =
-                flying_ ? std::nullopt : game_->partition().ground_below(knee, 24.0F)) {
+                flying_ ? std::nullopt : host_->partition().ground_below(knee, 24.0F)) {
             instances.push_back({
                 .mesh = sphere_,
                 .transform =
@@ -964,15 +998,23 @@ private:
     render::Renderer& renderer_;
     // Whether what is drawn keeps exactly in step with what happens.
     bool steady_;
-    // The game. It comes before everything that uses what it keeps, the land
-    // of a map among them, so that it is the last of them to go: land may
-    // still be being made from it on another thread when the stage is done
-    // with.
-    std::unique_ptr<game::Game> game_;
-    // The level as it is drawn and looked into, and how many of the sites
-    // that have been placed are in it.
+    // Whether the host has a bot play, so that the player is not heard.
+    bool bot_;
+    // The host, which is this program's own, and the way to it. The host
+    // comes before everything that uses what it keeps, the land of a map
+    // among them, so that it is the last of them to go: land may still be
+    // being made from it on another thread when the stage is done with.
+    std::unique_ptr<host::Host> host_;
+    std::shared_ptr<host::Link> link_;
+    // What the host has told: where going back takes the character; the
+    // level as it is drawn and looked into, with the sites that have been
+    // placed in it; every portal and every lock, the level's own and the
+    // sites'; and, in a world, where the player's way has got to.
+    world::Position start_;
     world::Dungeon level_;
-    std::size_t shown_ = 0;
+    std::deque<world::Portal> portals_;
+    std::deque<world::Lock> locks_;
+    std::optional<host::Going> going_;
     // The meshes of pieces coming into view, and how far along they are,
     // from 0 to 1.
     struct Appearing {
@@ -1025,12 +1067,23 @@ private:
 
 namespace {
 
-// A stage of a level on its own, with no world round it: the game has a copy
-// of the level, and the stage draws the level.
+// The stage of the client of a host in this program, which goes with it:
+// the host's welcome is the first thing it has told.
+std::unique_ptr<Stage> stage_of(render::Renderer& renderer, std::unique_ptr<host::Host> host,
+                                bool bot, bool steady) {
+    std::deque<host::Told>& told = host->link()->told;
+    host::Welcome welcome = std::get<host::Welcome>(std::move(told.front()));
+    told.pop_front();
+    return std::make_unique<DungeonStage>(renderer, std::move(host), std::move(welcome), bot,
+                                          steady);
+}
+
+// A stage of a level on its own, with no world round it.
 std::unique_ptr<Stage> level_stage(render::Renderer& renderer, world::Dungeon level, bool bot,
                                    bool steady) {
-    auto game = std::make_unique<game::Game>(level, std::nullopt, nullptr, bot);
-    return std::make_unique<DungeonStage>(renderer, std::move(level), std::move(game), steady);
+    return stage_of(renderer,
+                    std::make_unique<host::Host>(std::move(level), std::nullopt, nullptr, bot), bot,
+                    steady);
 }
 
 } // namespace
@@ -1056,7 +1109,7 @@ std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, b
     // somewhere.
     return level_stage(renderer,
                        world::trial_land(world::Cell(6000, 0, 2000),
-                                         levels == 1 ? 192 : game::kLandReach, world::kLandBlock,
+                                         levels == 1 ? 192 : host::kLandReach, world::kLandBlock,
                                          levels),
                        false, steady);
 }
@@ -1072,10 +1125,10 @@ std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldS
     if (setup.level) {
         read = world::flattened(std::move(*read), kLevelLand);
     }
-    // The level's land points into the land of the map, so the game keeps
+    // The level's land points into the land of the map, so the host keeps
     // that for as long as it is.
     auto map = std::make_shared<const world::MapLand>(std::move(*read));
-    std::optional<game::Opened> opened = game::open_world(*map, {
+    std::optional<host::Opened> opened = host::open_world(*map, {
                                                                     .player = setup.player,
                                                                     .start = setup.start,
                                                                     .keep = setup.keep,
@@ -1085,11 +1138,10 @@ std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldS
     if (!opened) {
         return nullptr;
     }
-    world::Dungeon level = opened->level;
-    auto game = std::make_unique<game::Game>(std::move(opened->level), std::move(opened->state),
-                                             std::move(map), setup.bot);
-    return std::make_unique<DungeonStage>(renderer, std::move(level), std::move(game),
-                                          setup.steady);
+    return stage_of(renderer,
+                    std::make_unique<host::Host>(std::move(opened->level), std::move(opened->state),
+                                                 std::move(map), setup.bot),
+                    setup.bot, setup.steady);
 }
 
 } // namespace client

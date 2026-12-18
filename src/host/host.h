@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bot/walker.h"
+#include "host/link.h"
 #include "physics/runtime.h"
 #include "sim/sim.h"
 #include "world/dungeon.h"
@@ -22,13 +23,17 @@
 #include <string>
 #include <vector>
 
-// The game as it goes on: what happens, a tick at a time, given what the
-// player asks of it each tick. Every machine that plays the same world has
-// to step it the same, so nothing here draws, hears a device or reads the
-// clock. What is only seen, the camera and anything else that moves on
-// screen without changing what happens, goes on in the client, as often as
-// it draws, reading this.
-namespace game {
+// The host: the world as it goes on, a tick at a time, and all that is kept
+// of it. There is always one. A player's program has its own when it plays
+// by itself, and reaches it over a link in memory (host/link.h); the same
+// link is to reach a host on another machine. What a client knows of the
+// world it has been told over the link, and what it wants it asks there.
+//
+// Every machine that plays the same world has to step it the same, so
+// nothing here draws, hears a device or reads the clock. What is only seen,
+// the camera and anything else that moves on screen without changing what
+// happens, goes on in the client, as often as it draws.
+namespace host {
 
 // How far the finest blocks of a land are drawn from what the camera looks
 // at, in cells: 384 m. Each size after reaches twice as far.
@@ -42,7 +47,7 @@ sim::Ground land_ground_of(const world::Land& land);
 
 // What the world has beside its level: what has been placed in it, the
 // player, their way through it, and the folder they are kept in, if they are
-// kept. Each is where it is for as long as the game is.
+// kept. Each is where it is for as long as the host is.
 struct WorldState {
     std::unique_ptr<world::Places> places;
     std::unique_ptr<world::Player> player;
@@ -76,70 +81,65 @@ struct Opened {
 // be read, or there is no land there.
 std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& setup);
 
-// What happened in a tick that is seen.
-struct Stepped {
-    // Whether the character went through a portal, and where its feet were
-    // before it did.
-    bool crossed = false;
-    world::Position before;
-};
-
-class Game {
+class Host {
 public:
-    // A game in `level`; in the world scene with `world` round it, its land
-    // made from `map`, which the game keeps for as long as it is. With
-    // `bot`, a bot plays and what the player asks is not heard. What was
-    // placed as the world was opened is kept at once.
-    Game(world::Dungeon level, std::optional<WorldState> world,
+    // A host of `level`, with one player in it; in the world scene with
+    // `world` round it, its land made from `map`, which the host keeps for
+    // as long as it is. With `bot`, a bot plays and what the player asks of
+    // the character is not heard. What was placed as the world was opened
+    // is kept at once, and the client is told the level and what has been
+    // placed in it.
+    Host(world::Dungeon level, std::optional<WorldState> world,
          std::shared_ptr<const world::MapLand> map, bool bot);
-    ~Game() = default;
-    Game(const Game&) = delete;
-    Game& operator=(const Game&) = delete;
-    Game(Game&&) = delete;
-    Game& operator=(Game&&) = delete;
+    // The world is kept as the host goes, where it is kept: with the
+    // character where it has been asked to be put and has not been yet, if
+    // it has been asked.
+    ~Host();
+    Host(const Host&) = delete;
+    Host& operator=(const Host&) = delete;
+    Host(Host&&) = delete;
+    Host& operator=(Host&&) = delete;
 
-    // One tick, with what the player asks of the character. In the world
-    // scene, a second at a time, where the character is goes on the
-    // player's trail; when it goes into the dungeon it was to go into, or
-    // comes out of the way out of one, the next site is looked for, aside
-    // while the game goes on, and the world is kept; and once one has been
-    // found, it is placed.
-    Stepped step(const sim::Input& input);
+    // The way to the host for its one client, which is in its own program.
+    [[nodiscard]] const std::shared_ptr<Link>& link() const {
+        return link_;
+    }
 
+    // Takes what has been asked, in order. What is asked of the character is
+    // for the next tick; where the character is put, it is put at once. A
+    // client in the host's own program has it hear as soon as it has asked
+    // for the character to be put somewhere, and goes on from there.
+    void hear();
+
+    // One tick, having heard what was asked. In the world scene, a second
+    // at a time, where the character is goes on the player's trail; when it
+    // goes into the dungeon it was to go into, or comes out of the way out
+    // of one, the next site is looked for, aside while the world goes on,
+    // and the world is kept; and once one has been found, it is placed, and
+    // the client told.
+    void tick();
+
+    // The partition the character is in. A client in the host's own program
+    // draws from it as it stands: there is nothing between them for the
+    // client to make up for with a partition of its own.
+    [[nodiscard]] const sim::Partition& partition() const {
+        return *partition_;
+    }
+
+private:
+    [[nodiscard]] std::unique_ptr<sim::Partition> new_partition(const world::Position& feet) const;
     // Puts the character down at `feet` in a new partition: in the world
     // scene, holding the keys it held, with the doors it opened open. The
     // partition it was in goes first: there is one at a time.
     void start_again(const world::Position& feet);
-
     // In the world scene, keeps what has been placed and the player, with
     // their feet at `feet`, if they are kept.
     void keep(const world::Position& feet);
-
-    // The level as the game has it: with a hole in its land over each site
-    // that has been placed.
-    [[nodiscard]] const world::Dungeon& level() const {
-        return level_;
-    }
-    [[nodiscard]] const sim::Partition& partition() const {
-        return *partition_;
-    }
-    [[nodiscard]] bool bot_plays() const {
-        return walker_.has_value();
-    }
     // The sites that have been placed in the world, oldest first: none
     // outside the world scene.
     [[nodiscard]] const std::deque<world::PlacedSite>& sites() const;
-    // Every portal, and every lock: the level's own, and those of the sites.
-    [[nodiscard]] std::vector<const world::Portal*> portals() const;
-    [[nodiscard]] std::vector<const world::Lock*> locks() const;
-    // Where going back takes the character.
-    [[nodiscard]] world::Position start() const;
-    // How the game is going, a few words to a line.
-    [[nodiscard]] std::vector<std::string> status() const;
-
-private:
-    [[nodiscard]] std::unique_ptr<sim::Partition> new_partition(const world::Position& feet) const;
     void hole_new_sites();
+    void tell_going();
     void came_through_portal();
     void follow_player();
     void look_for_next();
@@ -149,9 +149,17 @@ private:
     // from one. It comes before everything that uses it, so that it is the
     // last of them to go.
     std::shared_ptr<const world::MapLand> map_;
+    // The level as the host has it: with a hole in its land over each site
+    // that has been placed.
     world::Dungeon level_;
     std::optional<WorldState> world_;
-    // How many of the sites placed have a hole in the level's land.
+    std::shared_ptr<Link> link_;
+    // What the player asks of the character in the next tick, and where
+    // their way had got to when the client was last told.
+    sim::Input input_;
+    std::optional<Going> going_;
+    // How many of the sites placed have a hole in the level's land, and
+    // have been told to the client.
     std::size_t holed_ = 0;
     // The next site of the player's way, while it is being looked for.
     std::future<std::optional<world::SiteAndWay>> searching_;
@@ -166,4 +174,4 @@ private:
     std::uint64_t ticks_ = 0;
 };
 
-} // namespace game
+} // namespace host

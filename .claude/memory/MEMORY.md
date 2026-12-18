@@ -32,7 +32,8 @@
 - [bzr camera source](bzr-camera-source.md) — the camera and settings to port live in /home/boardwalk/Code/bzr: files, branches, which defaults count
 - [Camera rework](camera-rework.md) — 2026-12-16: camera rebuilt from bzr's world rig with live Luau settings; decisions and order in camera.md; all 7 steps built
 - [No development gates as checks](no-development-gates-as-checks.md) — 2026-12-16: measures used while building stay in the scratchpad; a permanent check must catch a real regression
-- [Draw between ticks](draw-between-ticks.md) — 2026-12-16: fixed tick stays, no 60 fps cap; seen-only things run per frame, simulated ones blended; `src/game` holds what ticks
+- [Draw between ticks](draw-between-ticks.md) — 2026-12-16: fixed tick stays, no 60 fps cap; seen-only things run per frame, simulated ones blended; `src/host` (was `src/game`) holds what ticks
 - [Interface toolkit](interface-toolkit.md) — 2026-12-17: own Luau toolkit like bzr's ui.lua, distance-field text, linear blending; all 5 steps built, reviewed, fixed and merged to main
 - [Luau typing](luau-typing.md) — 2026-12-17: interface scripts strictly type-checked and linted by ersatsz-luaucheck in check and lint; require ./name and @host/@settings; types generated from C++; tests excluded
 - [Picture pipeline](picture-pipeline.md) — 2026-12-17: HDR built; render scale; FSR 3.1 ported from AMD's shaders in place of MSAA; object motion built; next auto render scale
+- [Play modes architecture](play-modes-architecture.md) — 2026-12-18: one binary, optional server, split screen for N; the user's answers on characters, hosting, store, scale, secrets; host-and-link plan approved, 7 steps, step 1 built

@@ -1,6 +1,6 @@
 #include "landcheck/land_check.h"
 
-#include "game/game.h"
+#include "host/host.h"
 #include "physics/runtime.h"
 #include "render/scene.h"
 #include "sim/sim.h"
@@ -431,7 +431,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
         return false;
     }
     const world::MapLand map(std::move(*read));
-    std::optional<game::Opened> opened = game::open_world(map, {
+    std::optional<host::Opened> opened = host::open_world(map, {
                                                                    .player = 1,
                                                                    .start = start,
                                                                    .keep = std::nullopt,
@@ -450,7 +450,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     }
     // A character at the start, left alone for two seconds.
     const physics::Runtime runtime;
-    sim::Partition partition(level.pieces, level.start, game::land_ground_of(*level.land));
+    sim::Partition partition(level.pieces, level.start, host::land_ground_of(*level.land));
     for (int tick = 0; tick < 120; ++tick) {
         partition.step({});
     }

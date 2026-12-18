@@ -1,17 +1,19 @@
-#include "game/game.h"
+#include "host/host.h"
 
 #include "world/map.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <exception>
 #include <fstream>
 #include <iterator>
 #include <random>
 #include <system_error>
 #include <utility>
+#include <variant>
 
-namespace game {
+namespace host {
 
 namespace {
 
@@ -206,9 +208,14 @@ std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& se
     return Opened{.state = std::move(state), .level = std::move(level)};
 }
 
-Game::Game(world::Dungeon level, std::optional<WorldState> world,
+Host::Host(world::Dungeon level, std::optional<WorldState> world,
            std::shared_ptr<const world::MapLand> map, bool bot)
-    : map_(std::move(map)), level_(std::move(level)), world_(std::move(world)) {
+    : map_(std::move(map)), level_(std::move(level)), world_(std::move(world)),
+      link_(std::make_shared<Link>()) {
+    link_->told.emplace_back(Welcome{
+        .level = level_,
+        .start = world_ ? world_->player->start : level_.start,
+    });
     hole_new_sites();
     partition_ = new_partition(level_.start);
     if (world_) {
@@ -221,22 +228,48 @@ Game::Game(world::Dungeon level, std::optional<WorldState> world,
         walker_.emplace(circuit);
     }
     keep(partition_->character().feet);
+    tell_going();
 }
 
-Stepped Game::step(const sim::Input& input) {
-    const world::Position before = partition_->character().feet;
-    partition_->step(walker_ ? walker_->input(*partition_) : input);
-    const bool crossed = partition_->portals() != portals_;
-    if (crossed) {
+Host::~Host() {
+    try {
+        std::optional<world::Position> put;
+        for (const Asked& asked : link_->asked) {
+            if (const Place* place = std::get_if<Place>(&asked)) {
+                put = place->feet;
+            }
+        }
+        keep(put.value_or(partition_->character().feet));
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "ersatsz: could not keep the world: %s\n", error.what());
+    }
+}
+
+void Host::hear() {
+    for (; !link_->asked.empty(); link_->asked.pop_front()) {
+        const Asked& asked = link_->asked.front();
+        if (const Input* input = std::get_if<Input>(&asked)) {
+            input_ = input->input;
+        } else if (const Place* place = std::get_if<Place>(&asked)) {
+            start_again(place->feet);
+        }
+    }
+}
+
+void Host::tick() {
+    hear();
+    partition_->step(walker_ ? walker_->input(*partition_) : input_);
+    input_ = {};
+    if (partition_->portals() != portals_) {
         portals_ = partition_->portals();
         came_through_portal();
     }
     follow_player();
     place_what_was_found();
-    return {.crossed = crossed, .before = before};
+    tell_going();
 }
 
-void Game::start_again(const world::Position& feet) {
+void Host::start_again(const world::Position& feet) {
     std::vector<std::uint64_t> keys = partition_->keys();
     std::vector<std::uint64_t> doors = partition_->doors();
     partition_.reset();
@@ -247,7 +280,7 @@ void Game::start_again(const world::Position& feet) {
     }
 }
 
-void Game::keep(const world::Position& feet) {
+void Host::keep(const world::Position& feet) {
     if (!world_ || world_->keep.empty() || !partition_) {
         return;
     }
@@ -262,74 +295,38 @@ void Game::keep(const world::Position& feet) {
     }
 }
 
-const std::deque<world::PlacedSite>& Game::sites() const {
+const std::deque<world::PlacedSite>& Host::sites() const {
     static const std::deque<world::PlacedSite> kNone;
     return world_ ? world_->places->sites() : kNone;
 }
 
-std::vector<const world::Portal*> Game::portals() const {
-    std::vector<const world::Portal*> portals;
-    portals.reserve(level_.portals.size());
-    for (const world::Portal& portal : level_.portals) {
-        portals.push_back(&portal);
+// Tells the client where the player's way has got to, if it has not been
+// told as much already.
+void Host::tell_going() {
+    if (!world_) {
+        return;
     }
-    for (const world::PlacedSite& site : sites()) {
-        for (const world::Portal& portal : site.dungeon.portals) {
-            portals.push_back(&portal);
-        }
+    const Going going{.site = world_->journey->going_to(), .done = world_->player->done};
+    if (going_ != going) {
+        going_ = going;
+        link_->told.emplace_back(going);
     }
-    return portals;
-}
-
-std::vector<const world::Lock*> Game::locks() const {
-    std::vector<const world::Lock*> locks;
-    locks.reserve(level_.locks.size());
-    for (const world::Lock& lock : level_.locks) {
-        locks.push_back(&lock);
-    }
-    for (const world::PlacedSite& site : sites()) {
-        for (const world::Lock& lock : site.dungeon.locks) {
-            locks.push_back(&lock);
-        }
-    }
-    return locks;
-}
-
-world::Position Game::start() const {
-    return world_ ? world_->player->start : level_.start;
-}
-
-std::vector<std::string> Game::status() const {
-    std::vector<std::string> status;
-    if (!world_ && partition_->portals() > 0) {
-        status.emplace_back("out by the way out: done");
-    }
-    if (world_) {
-        const world::Player& player = *world_->player;
-        const std::optional<std::uint32_t> next = world_->journey->going_to();
-        status.push_back(next ? "going to site " + std::to_string(*next) + ", " +
-                                    std::to_string(player.done) + " done"
-                              : "nowhere to go");
-        status.push_back("keys held: " + std::to_string(partition_->keys().size()));
-    } else if (!level_.locks.empty()) {
-        status.push_back("keys held: " + std::to_string(partition_->keys().size()) + " of " +
-                         std::to_string(level_.locks.size()));
-    }
-    return status;
 }
 
 // The ground is made with the land's surface taken away over the cuttings
-// of the sites that have been placed.
-void Game::hole_new_sites() {
+// of the sites that have been placed; and the client is told of each.
+void Host::hole_new_sites() {
     for (; holed_ < sites().size(); ++holed_) {
+        const world::PlacedSite& site = sites().at(holed_);
         if (level_.land) {
-            level_.land->holes.push_back(sites().at(holed_).hole);
+            level_.land->holes.push_back(site.hole);
         }
+        link_->told.emplace_back(Placed{.site = site});
     }
 }
 
 // The ground of a land is made where the character is, chunk by chunk.
-std::unique_ptr<sim::Partition> Game::new_partition(const world::Position& feet) const {
+std::unique_ptr<sim::Partition> Host::new_partition(const world::Position& feet) const {
     const sim::Ground ground =
         level_.land && level_.land->levels >= 2 ? land_ground_of(*level_.land) : sim::Ground();
     return std::make_unique<sim::Partition>(level_.pieces, feet, ground, level_.portals,
@@ -339,7 +336,7 @@ std::unique_ptr<sim::Partition> Game::new_partition(const world::Position& feet)
 
 // In the world scene: when a portal has put the character somewhere, and
 // that is the way out of the site it was going to, the world is kept.
-void Game::came_through_portal() {
+void Host::came_through_portal() {
     if (!world_ || !world_->journey->came_out(partition_->character().feet)) {
         return;
     }
@@ -347,7 +344,7 @@ void Game::came_through_portal() {
     keep(partition_->character().feet);
 }
 
-void Game::follow_player() {
+void Host::follow_player() {
     if (!world_) {
         return;
     }
@@ -364,7 +361,7 @@ void Game::follow_player() {
 
 // Looks for the next site of the player's way, if one is wanted and is not
 // being looked for already.
-void Game::look_for_next() {
+void Host::look_for_next() {
     if (!world_ || searching_.valid()) {
         return;
     }
@@ -378,7 +375,7 @@ void Game::look_for_next() {
 // Once a site that was being looked for has been found, places it, with a
 // hole in the land over its cutting, and keeps the world; and looks for the
 // one after, if that is wanted.
-void Game::place_what_was_found() {
+void Host::place_what_was_found() {
     if (!world_ || !searching_.valid() ||
         searching_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
         return;
@@ -394,4 +391,4 @@ void Game::place_what_was_found() {
     look_for_next();
 }
 
-} // namespace game
+} // namespace host

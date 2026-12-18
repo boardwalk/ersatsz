@@ -1,0 +1,95 @@
+---
+name: play-modes-architecture
+description: "2026-12-18: one binary for local, remote, server and split-screen play; the user's answers on characters, hosting, Steam, scale, the store, migrations and secrets; the approved 7-step plan and what is built of it"
+metadata:
+  type: project
+---
+
+On 2026-12-18 the user opened the architecture subproject: local play with
+data kept locally, remote play on a server (optional), split screen for N
+players in either, one binary for all modes unless there is a good reason
+to split. It needs a way to persist data and a way to talk between peers.
+Authentication and encryption may be deferred but must not be made hard.
+A Windows build probably comes after this subproject.
+
+**The user's decisions (their answers to my questions, 2026-12-18):**
+- Local and server characters are separate. A server never accepts
+  character or world data from a client. Open: a client on a server also
+  keeping its player's data locally, to resume without a server ("a
+  database location setting being set or unset").
+- Other players can join a player's own game if the player allows it: an
+  old-school LAN-style mode that falls out of the architecture. No weight
+  on NAT traversal.
+- Steam is not assumed; fitting it roughly is a secondary nicety.
+- A whole world fits in one process; the simulation must use many cores;
+  local memory and clocks may be assumed. A couple dozen players at least.
+- Store: if it is a key-value store of our own binary records, use a fast
+  key-value store (RocksDB "or something in that general family"), not
+  SQLite. Player state is flushed lazily; no waiting on fsync; crash safe
+  means recent data may be lost but never corrupted.
+- Split screen: generic N (2 or 4, limit later). Players can wander apart.
+  Client and server each simulate a set of neighbourhoods based on the
+  players resident.
+- Old data need not be kept for a while, but how migrations will work
+  should be known.
+- Secrets stay outside simulated state as long as possible; a server deals
+  information out on a need-to-know basis; where the line is, is open. The
+  server seeds a client's random numbers periodically so players cannot
+  predict ahead.
+
+**The plan (mine; the user approved it 2026-12-18: "Your plan matches my thoughts. Let's get started"):** there is
+always a host that owns the world, kept data and store, and the client only
+talks to it by messages: in memory for local play, over the network for
+remote; server is the same binary with no window. Kept records (versioned,
+numbered fields, survive builds) are kept apart from simulation snapshots
+(raw, one build only). Store API: ordered keys, atomic batches, prefix
+scans, sites keyed by sector. A `Link` interface with an in-memory link
+(made-up delay and loss) first; real transport chosen later. Handshake with
+a build check, one framing layer, identity given by the host at the
+handshake. See [[sim-architecture]], [[world-as-pipeline]],
+[[engine-direction]], [[discuss-before-reworking]].
+
+**Added after the user's answers, part of what they approved:** a local
+client reads the host's partitions directly and runs no simulation of its
+own; only a remote client predicts and rolls back. The host is the only
+source of anything unpredictable (inputs, seeds, placed sites, secrets), as
+events it stamps with a tick. Identity is a key pair the client keeps.
+Transport leans to our own UDP with a Noise handshake, decided at step 6.
+Store: I recommended LMDB over RocksDB (write-behind store, so speed is not
+the constraint; crash safety without fsync; two C files); the user did not
+object, and its flags and Windows behaviour are unchecked. Migrations:
+numbered fields, a version per record kind upgraded on read, a store-wide
+format number with ordered steps at open, newer stores refused, and until
+old data matters a mismatch starts a fresh store.
+
+**Order:** 1 split host from client in process; 2 partitions fixed to
+sector columns with hand-off, several characters, inputs per player; 3 the
+store, places and players moved onto it; 4 split screen; 5 in-memory link
+with delay and rollback; 6 real transport, server mode, joining a player's
+game; 7 encryption and accounts.
+
+**Step 1 built 2026-12-18.** `src/game` became
+`src/host`: `host::Host` (was `game::Game`) with one client and one player.
+`host/link.h` has what is asked (`Input`, `Place`) and told (`Welcome` with
+the level and the start, `Placed` a site, `Going` the journey's state), and
+`Link`, two queues in memory. The stage owns the host, sends an `Input` and
+calls `tick()`, reads `host.partition()` directly, and builds its own lists
+of portals and locks and its status lines from what it is told. `Place` is
+flying's put-down and go-back; the stage has the host `hear()` at once.
+Left while flying, a pending `Place` is kept by the host's destructor.
+Committed the same day. Checked against the build before: kept files and pictures identical for
+world-scene bot runs and eight replayed recordings; quitting while flying
+was not exercised. Not yet done: messages as bytes, more than one client,
+the host owned by the program and not the stage.
+
+**Players colliding, decided by the user 2026-12-18:** player characters
+collide with each other. Whether that is always on is a gameplay decision
+for later (it may be on only in a PVP mode). The one requirement now: the
+simulation must be able to turn it on or off within a step, like any other
+gameplay logic. My plan for it, which they did not object to: every
+character collides against where each other character was at the end of
+the last tick, inside a partition and across borders alike (one code path,
+up to 0.1 m of overlap each for one tick when running head on; not yet
+run). Doorway blocking, standing on or shoving another player: noted by
+the user, to be tuned once split screen is playable.
+
