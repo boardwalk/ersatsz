@@ -1,10 +1,12 @@
 #pragma once
 
+#include <string>
+
 struct lua_State;
 
 namespace interface {
 
-// Pushes the table the interface's scripts are given as require("settings"),
+// Pushes the table the interface's scripts are given as require("@settings"),
 // to show the client's settings (settings/settings.h) and change them:
 //
 //   settings.list()      every section, in order: {name, help, settings},
@@ -18,5 +20,9 @@ namespace interface {
 //   settings.changes()   a count that goes up whenever a setting in force
 //                        changes, by the file or by set
 void push_settings(lua_State* L);
+
+// The Luau types of that table and of what it gives, as a Luau module: what
+// the type checker and editors are given for "@settings".
+std::string settings_types();
 
 } // namespace interface

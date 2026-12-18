@@ -8,7 +8,7 @@
 - [Next directions](next-directions.md) — four directions floated 2026-12-11; enclosure done and committed 2026-12-12; user then leaned towards extreme render distance with LOD next, undecided when written
 - [Seeing into spaces](seeing-into-spaces.md) — how dungeons are shown: cut the view against the declared boxes of the place looked into, rooms and the open air alike (stencil count + arithmetic in the shader); world is ordinary closed meshes; checked by `--viewcheck`; only the camera decides; full history, dead ends and the user's steers
 - [User background](user-background.md) — experienced game dev, Rust and C++; wants code-first, bottom-up, step-by-step
-- [Work on main](work-on-main.md) — commit on main; no feature branches unless told; exception: the interface toolkit on the `interface` branch
+- [Work on main](work-on-main.md) — commit on main; no feature branches unless told; the interface branch (2026-12-17) was a one-off, now merged
 - [Geometry constraints](geometry-constraints.md) — thousands of varied pieces, nothing pairwise, rendering must not depend on grid size or on exact joined-up surfaces; 2026-12-13 the placement rule was dropped: a piece is a shape, a position and a whole-number turn
 - [Easing library](easing-library.md) — src/ease: curves and followers for gradual change; unused since the dissolve went, kept by the user's decision; use and extend it, don't write one-off smoothing
 - [CPU decides, GPU draws](cpu-decides-gpu-draws.md) — keep logic out of shaders unless truly per-pixel; GPU budget is reserved for distant world rendering
@@ -32,4 +32,5 @@
 - [Camera rework](camera-rework.md) — 2026-12-16: camera rebuilt from bzr's world rig with live Luau settings; decisions and order in camera.md; all 7 steps built
 - [No development gates as checks](no-development-gates-as-checks.md) — 2026-12-16: measures used while building stay in the scratchpad; a permanent check must catch a real regression
 - [Draw between ticks](draw-between-ticks.md) — 2026-12-16: fixed tick stays, no 60 fps cap; seen-only things run per frame, simulated ones blended; `src/game` holds what ticks
-- [Interface toolkit](interface-toolkit.md) — 2026-12-17: own Luau toolkit like bzr's ui.lua, distance-field text, linear blending; all 5 steps built on the `interface` branch; next the one review before merging
+- [Interface toolkit](interface-toolkit.md) — 2026-12-17: own Luau toolkit like bzr's ui.lua, distance-field text, linear blending; all 5 steps built, reviewed, fixed and merged to main
+- [Luau typing](luau-typing.md) — 2026-12-17: interface scripts strictly type-checked and linted by ersatsz-luaucheck in check and lint; require ./name and @host/@settings; types generated from C++; tests excluded

@@ -77,8 +77,8 @@ std::vector<render::Quad> frame(interface::Host& host, const interface::Facts& f
 
 void check_drawing(const std::filesystem::path& folder, text::Fonts& fonts, text::FaceId face) {
     write(folder / "main.luau", R"(
-local host = require("host")
-local shapes = require("shapes")
+local host = require("@host")
+local shapes = require("./shapes")
 return {
     frame = function(facts, width, height)
         shapes.box(0, 0, width, height)
@@ -89,7 +89,7 @@ return {
 }
 )");
     write(folder / "shapes.luau", R"(
-local host = require("host")
+local host = require("@host")
 return {
     box = function(left, top, right, bottom)
         host.fill(left, top, right, bottom, { 0.5, 0.5, 0.5, 0.5 })
@@ -110,7 +110,7 @@ return {
            "linear");
 
     write(folder / "shapes.luau", R"(
-local host = require("host")
+local host = require("@host")
 return {
     box = function(left, top, right, bottom)
         host.fill(left, top, right, bottom, { 0.5, 0.5, 0.5, 0.5 })
@@ -154,7 +154,7 @@ return {
     expect(has(host.error(), "ran too long"),
            "a script that runs too long is stopped, though it catches its error");
 
-    write(folder / "shapes.luau", "return require(\"main\")\n");
+    write(folder / "shapes.luau", "return require(\"./main\")\n");
     drawn = frame(host, facts);
     expect(has(host.error(), "main.luau requires itself"), "a script that requires itself fails");
 
@@ -168,7 +168,7 @@ local ok = pcall(function() string.upper = nil end)
 return { box = function() if ok then error("the library changed") end end }
 )");
     write(folder / "main.luau", R"(
-local shapes = require("shapes")
+local shapes = require("./shapes")
 return {
     frame = function()
         if shared ~= nil then error("a global was shared") end
@@ -181,12 +181,12 @@ return {
            "scripts keep their globals to themselves, and cannot change the libraries");
 
     write(folder / "main.luau", R"(
-local host = require("host")
+local host = require("@host")
 local seen = {}
 return {
     frame = function(_facts, width, height)
         host.fill(0.3, 0, width, height, { 1, 1, 1 })
-        host.text(1.25, 10, seen.kind .. " " .. seen.name .. " " .. tostring(seen["repeat"]), 10, { 1, 1, 1 })
+        host.text(1.25, 10, seen.kind .. " " .. seen.name .. " " .. tostring(seen.repeated), 10, { 1, 1, 1 })
     end,
     event = function(e)
         seen = e
@@ -212,7 +212,7 @@ return {
            "event as a table");
 
     write(folder / "main.luau", R"(
-local host = require("host")
+local host = require("@host")
 return {
     frame = function()
         host.clip(10, 20, 50, 60)
@@ -247,7 +247,7 @@ return {
                "a glyph cut by the clip box has its field cut with it");
     }
     write(folder / "main.luau", R"(
-local host = require("host")
+local host = require("@host")
 return {
     frame = function()
         host.text(0, 30, "Hi", 12, { 1, 1, 1 })
@@ -284,7 +284,7 @@ return {
     }
 
     write(folder / "main.luau", R"(
-local host = require("host")
+local host = require("@host")
 return {
     frame = function()
         host.text(0, 30, "Hi", 12, { 1, 1, 1 })
@@ -299,7 +299,7 @@ return {
            "an effect's size left out is points, as one given is");
 
     write(folder / "main.luau", R"(
-local host = require("host")
+local host = require("@host")
 return { frame = function() host.unclip() end }
 )");
     drawn = frame(host);
@@ -346,7 +346,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
            "gallery.luau draws");
 }
 
-// require("settings"): the settings listed, and set, with the file written.
+// require("@settings"): the settings listed, and set, with the file written.
 void check_settings(const std::filesystem::path& folder, text::Fonts& fonts, text::FaceId face) {
     // Kept apart from the scripts, whose folder is watched for changes.
     const std::filesystem::path kept = folder / "kept";
@@ -355,7 +355,7 @@ void check_settings(const std::filesystem::path& folder, text::Fonts& fonts, tex
     const std::filesystem::path file = kept / "settings.luau";
     settings::load(file);
     write(folder / "main.luau", R"(
-local settings = require("settings")
+local settings = require("@settings")
 local found = nil
 for _, section in settings.list() do
     if section.name == "shapes" then

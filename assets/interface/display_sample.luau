@@ -3,7 +3,8 @@
 -- (build.py), with --interface display_sample. Text from 40 pixels to the em
 -- is drawn from finer fields (text/field.h); the effects are host.text's.
 
-local ui = require("ui")
+local host = require("@host")
+local ui = require("./ui")
 
 local white = { 0.96, 0.96, 0.94 }
 local dark = { 0.02, 0.02, 0.03 }
@@ -33,8 +34,10 @@ local sample = ui.window({
 })
 sample:open()
 
-return {
-    frame = function(_facts, width, height)
+local entry: host.Entry = {
+    frame = function(_facts: host.Facts, width: number, height: number)
         ui.frame(width, height)
     end,
 }
+
+return entry

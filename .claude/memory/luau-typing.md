@@ -1,0 +1,39 @@
+---
+name: luau-typing
+description: "2026-12-17: interface scripts strictly type-checked and linted by ersatsz-luaucheck; require is ./name and @host/@settings; types generated from the C++ registrations; tests excluded"
+metadata:
+  node_type: memory
+  type: project
+  originSessionId: afa0f28f-d9f1-4bc2-bbd7-c21b4ed0d35c
+  modified: 2026-12-18T01:32:20.461Z
+---
+
+Decided and built 2026-12-17. The user wants as many scripts as reasonably possible
+strictly checked, "just like we have lints for C++", without going overboard. Scripts
+that are only tests may be excluded.
+
+- `ersatsz-luaucheck` (`src/luaucheck`) uses Luau's Analysis and Config. These are
+  built as a separate `LuauAnalysis` library, only for this program; the game never
+  type-checks.
+- It checks every `.luau` under `assets/interface`, using that folder's `.luaurc`:
+  strict mode, all lints, and `lintErrors`. `tests/interface` is not checked.
+- It runs in `build.py check` and after clang-tidy in `build.py lint`. It takes
+  about 0.04 s.
+- `require` follows Luau's convention: `./name` for scripts and `@host` /
+  `@settings` for what the game gives. This was chosen so the checker, the game and
+  editors (luau-lsp) all resolve the same way.
+- The C++ registration tables carry each function's Luau type. `host_types()` and
+  `settings_types()` write `assets/interface/types/*.luau`; the checker fails if
+  those files are stale, and `ersatsz-luaucheck --write` updates them.
+- Event fields are always present now; the `repeat` field is called `repeated` in
+  scripts.
+- Luau gotchas: intersections of table types fail checks, so props types are
+  written out flat. Misspelt fields in table literals are not caught. A function
+  that reassigns its own parameters confuses the solver.
+
+**Why:** catch mistakes in scripts before they run, as the C++ lints do.
+
+**How to apply:** new scripts must pass strict mode. Entries declare
+`local entry: host.Entry = {...}`. Add new host functions with their type in
+`kFunctions`, then run `--write`. Open items are under "Luau types" in `issues.md`.
+See [[interface-toolkit]].

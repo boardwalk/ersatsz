@@ -25,7 +25,7 @@
 // stand (Facts, as a table of them by name) and the size of the picture, and
 // draws what it shows by calling the host:
 //
-//     local host = require("host")
+//     local host = require("@host")
 //     host.fill(left, top, right, bottom, color)  a rectangle in one colour
 //     host.text(x, baseline, words, size, color, effects)
 //                                                 a line of text, its baseline
@@ -64,12 +64,17 @@
 // a quarter of an em for text smaller than 40 pixels to the em and an
 // eighth for larger (text/field.h), and is kept within that.
 //
-// require(NAME) runs the folder's NAME.luau once and gives back what it gave
-// back, as Luau's require does; require("host") gives the host, and
-// require("settings") the client's settings (interface/settings_script.h). Every script
-// runs in a sandbox: the libraries cannot be changed, and each script's
-// globals are its own. The libraries are Luau's, without the ones that reach
-// outside: there is no reading or writing of files.
+// require("./NAME") runs the folder's NAME.luau once and gives back what it
+// gave back, as Luau's require does; require("@host") gives the host, and
+// require("@settings") the client's settings (interface/settings_script.h).
+// These are the paths of Luau's own require, so Luau's type checker and
+// editors find the same scripts (src/luaucheck). Every script runs in a
+// sandbox: the libraries cannot be changed, and each script's globals are its
+// own. The libraries are Luau's, without the ones that reach outside: there
+// is no reading or writing of files.
+//
+// What the host gives, and what it is given, have Luau types, which
+// host_types() writes out.
 //
 // An entry may also give an event function, called with each event from the
 // player's devices before the game sees it (Event, as a table), which gives
@@ -97,8 +102,9 @@ using Facts = std::vector<Fact>;
 //   wheel                    x, y: notches across and away from the player
 //   key_down, key_up         name: the key, as SDL names it, in lower case
 //                            with '_' for ' ': "a", "return", "left_shift";
-//                            repeat: when a held key repeats; shift, ctrl,
-//                            alt: whether they were held
+//                            repeat (to the scripts, "repeated"): when a held
+//                            key repeats; shift, ctrl, alt: whether they were
+//                            held
 //   pad_down, pad_up         name: the gamepad's button by where it is:
 //                            "south", "east", "west", "north", "dpad_up",
 //                            "dpad_down", "dpad_left", "dpad_right", "start",
@@ -108,7 +114,7 @@ using Facts = std::vector<Fact>;
 //                            1, down and right positive, a trigger 0 to 1
 //   text                     text: what was typed, as UTF-8, only while the
 //                            scripts want text (host.text_input)
-// Fields that say nothing are left out.
+// Fields that say nothing of a kind are "", 0 or false.
 struct Event {
     std::string kind;
     std::string name;
@@ -160,7 +166,14 @@ public:
 private:
     struct Running;
     std::unique_ptr<Running> running_;
+
+    friend std::string host_types();
 };
+
+// The Luau types of what require("@host") gives, and of what the host gives
+// the scripts and asks of them (an entry, the facts, an event), as a Luau
+// module: what the type checker and editors are given for "@host".
+std::string host_types();
 
 // Adds a line of text, laid out by text::lay_out, to an overlay in `color`.
 void add_text(const text::Line& line, render::Rgba color, std::vector<render::Quad>& overlay);

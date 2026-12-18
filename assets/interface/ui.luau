@@ -1,4 +1,4 @@
--- The interface's toolkit: `local ui = require("ui")`.
+-- The interface's toolkit: `local ui = require("./ui")`.
 --
 -- A script describes what a window shows as a tree of widgets, from a function
 -- of its own state (the view). The toolkit lays the tree out, keeps it, and
@@ -149,8 +149,293 @@
 --   ui.lay_out(tree, x, y, width, height)       lays a tree out in a box, as
 --                                               a window does: each node gets
 --                                               its x, y, w and h
+--
+-- Types, for scripts to name: ui.Node, the widgets' props (ui.ButtonProps
+-- and the rest), ui.Window and ui.WindowProps, ui.State and ui.Color.
 
-local host = require("host")
+local host = require("@host")
+
+export type Color = host.Color
+-- What tells the children of a row, a column, a stack or a list apart.
+export type Key = string | number
+
+-- What a widget remembers between refreshes, and how it stands (see Input).
+export type State = {
+    hovered: boolean?,
+    pressed: boolean?,
+    focused: boolean?,
+    -- A slider's value while it is moved; which half of a menu was pressed;
+    -- a field's text, its cursor and how far it is scrolled while it is typed
+    -- in; how far a list is scrolled.
+    value: number?,
+    back: boolean?,
+    edit: string?,
+    cursor: number?,
+    offset: number?,
+    scroll: number?,
+}
+
+-- A widget in a tree: what it was given, and what the toolkit keeps of it.
+export type Node = {
+    kind: string,
+    state: State,
+    -- Its box, laid out, and the size it would have.
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    nw: number,
+    nh: number,
+    parent: Node?,
+    children: { Node }?,
+    -- As it was given.
+    key: Key?,
+    width: number?,
+    height: number?,
+    max_height: number?,
+    fill: boolean?,
+    fill_across: boolean?,
+    ground: Color?,
+    gap: number?,
+    pad: number?,
+    left: number?,
+    top: number?,
+    text: string,
+    size: number?,
+    color: Color?,
+    align: string?,
+    outline: host.Outline?,
+    shadow: host.Shadow?,
+    glow: host.Glow?,
+    disabled: boolean?,
+    checked: boolean?,
+    value: number?,
+    min: number?,
+    max: number?,
+    step: number?,
+    choices: { string }?,
+    selected: number?,
+    on_click: ((Node) -> ())?,
+    -- The toolkit's own, for widgets that take input: see below.
+    focusable: boolean?,
+    typing: boolean?,
+    press: ((Node, number, number) -> ())?,
+    drag: ((Node, number, number) -> ())?,
+    release: ((Node) -> ())?,
+    focus: ((Node) -> ())?,
+    handle_key: ((Node, host.Event) -> boolean)?,
+    blur: ((Node) -> ())?,
+    words_width: number?,
+    content: number?,
+}
+
+-- What each kind of widget may be given: what every widget may (Common),
+-- and what its kind may. Each is written out whole, since Luau checks a
+-- table given against an intersection of table types less well.
+export type Common = {
+    key: Key?,
+    width: number?,
+    height: number?,
+    fill: boolean?,
+    fill_across: boolean?,
+    ground: Color?,
+    left: number?,
+    top: number?,
+    disabled: boolean?,
+    on_click: ((Node) -> ())?,
+}
+export type GroupProps = {
+    key: Key?,
+    width: number?,
+    height: number?,
+    fill: boolean?,
+    fill_across: boolean?,
+    ground: Color?,
+    left: number?,
+    top: number?,
+    disabled: boolean?,
+    on_click: ((Node) -> ())?,
+    gap: number?,
+    pad: number?,
+    [number]: Node,
+}
+export type ListProps = {
+    key: Key?,
+    width: number?,
+    height: number?,
+    fill: boolean?,
+    fill_across: boolean?,
+    ground: Color?,
+    left: number?,
+    top: number?,
+    disabled: boolean?,
+    on_click: ((Node) -> ())?,
+    gap: number?,
+    max_height: number?,
+    [number]: Node,
+}
+export type TextProps = {
+    key: Key?,
+    width: number?,
+    height: number?,
+    fill: boolean?,
+    fill_across: boolean?,
+    ground: Color?,
+    left: number?,
+    top: number?,
+    disabled: boolean?,
+    on_click: ((Node) -> ())?,
+    [number]: string,
+    text: string?,
+    size: number?,
+    color: Color?,
+    align: ("left" | "center" | "right")?,
+    outline: host.Outline?,
+    shadow: host.Shadow?,
+    glow: host.Glow?,
+}
+export type ButtonProps = {
+    key: Key?,
+    width: number?,
+    height: number?,
+    fill: boolean?,
+    fill_across: boolean?,
+    ground: Color?,
+    left: number?,
+    top: number?,
+    disabled: boolean?,
+    on_click: ((Node) -> ())?,
+    [number]: string,
+    text: string?,
+    size: number?,
+    color: Color?,
+}
+export type CheckboxProps = {
+    key: Key?,
+    width: number?,
+    height: number?,
+    fill: boolean?,
+    fill_across: boolean?,
+    ground: Color?,
+    left: number?,
+    top: number?,
+    disabled: boolean?,
+    on_click: ((Node) -> ())?,
+    [number]: string,
+    text: string?,
+    size: number?,
+    color: Color?,
+    checked: boolean?,
+    on_change: ((boolean) -> ())?,
+}
+export type SliderProps = {
+    key: Key?,
+    width: number?,
+    height: number?,
+    fill: boolean?,
+    fill_across: boolean?,
+    ground: Color?,
+    left: number?,
+    top: number?,
+    disabled: boolean?,
+    on_click: ((Node) -> ())?,
+    value: number?,
+    min: number?,
+    max: number?,
+    step: number?,
+    on_change: ((number) -> ())?,
+    on_release: ((number) -> ())?,
+}
+export type MenuProps = {
+    key: Key?,
+    width: number?,
+    height: number?,
+    fill: boolean?,
+    fill_across: boolean?,
+    ground: Color?,
+    left: number?,
+    top: number?,
+    disabled: boolean?,
+    on_click: ((Node) -> ())?,
+    choices: { string }?,
+    selected: number?,
+    size: number?,
+    color: Color?,
+    on_change: ((number, string) -> ())?,
+}
+export type FieldProps = {
+    key: Key?,
+    width: number?,
+    height: number?,
+    fill: boolean?,
+    fill_across: boolean?,
+    ground: Color?,
+    left: number?,
+    top: number?,
+    disabled: boolean?,
+    on_click: ((Node) -> ())?,
+    text: string?,
+    size: number?,
+    color: Color?,
+    on_commit: ((string) -> ())?,
+    on_edit: ((string) -> ())?,
+}
+
+-- A window, as ui.window makes it: what it was given, what the toolkit keeps
+-- of it, and what can be done with it.
+export type WindowProps = {
+    view: (() -> Node)?,
+    x: number?,
+    y: number?,
+    anchor: string?,
+    margin: number?,
+    width: number?,
+    height: number?,
+    ground: Color?,
+    pad: number?,
+    title: string?,
+    on_close: ((Window) -> ())?,
+    level: number?,
+    input: boolean?,
+    modal: boolean?,
+    on_back: ((Window) -> ())?,
+}
+export type Window = {
+    view: (() -> Node)?,
+    x: number?,
+    y: number?,
+    anchor: string,
+    margin: number?,
+    width: number?,
+    height: number?,
+    ground: Color?,
+    pad: number?,
+    title: string?,
+    on_close: ((Window) -> ())?,
+    level: number?,
+    input: boolean?,
+    modal: boolean?,
+    on_back: ((Window) -> ())?,
+    -- When it was opened, if it is open; what it shows; where it is.
+    order: number?,
+    tree: Node,
+    box_x: number,
+    box_y: number,
+    box_w: number,
+    box_h: number,
+    close_hovered: boolean?,
+    open: (self: Window) -> (),
+    close: (self: Window) -> (),
+    is_open: (self: Window) -> boolean,
+    refresh: (self: Window) -> (),
+    move: (self: Window, x: number?, y: number?, width: number?, height: number?) -> (),
+    box: (self: Window) -> (number, number, number, number),
+    lay_out: (self: Window) -> (),
+    title_height: (self: Window) -> number,
+    close_box: (self: Window) -> (number, number, number, number),
+    draw: (self: Window) -> (),
+}
+
 local ui = {}
 
 ui.theme = {
@@ -184,11 +469,12 @@ ui.theme = {
 
 -- ---- Measuring ----
 
-local widths, widths_count = {}, 0
-local lines = {}
+local widths: { [number]: { [string]: number } } = {}
+local widths_count = 0
+local lines: { [number]: { ascent: number, descent: number } } = {}
 
 -- How wide `words` are at `size`: asked of the host once and kept.
-function ui.measure(words, size)
+function ui.measure(words: string, size: number): number
     if widths_count > 4096 then
         widths, widths_count = {}, 0
     end
@@ -207,7 +493,7 @@ function ui.measure(words, size)
 end
 
 -- How far a line of text at `size` reaches above its baseline and below it.
-local function line_of(size)
+local function line_of(size: number): (number, number)
     local line = lines[size]
     if not line then
         local ascent, descent = host.metrics(size)
@@ -219,65 +505,72 @@ end
 
 -- ---- Widgets ----
 
-local function widget(kind, props, positional)
-    local node = { kind = kind }
-    for k, v in props do
-        if type(k) ~= "number" then
-            node[k] = v
+-- A node of a kind, with what it was given: everything in `props` but its
+-- list of children or words.
+local function widget(kind: string, props: any): Node
+    local node: Node = { kind = kind, state = {}, x = 0, y = 0, w = 0, h = 0, nw = 0, nh = 0, text = "" }
+    if props then
+        for k, v in props do
+            if type(k) ~= "number" then
+                (node :: any)[k] = v
+            end
         end
-    end
-    if positional then
-        positional(node, props)
     end
     return node
 end
 
-local function children_of(node, props)
-    node.children = {}
-    for _, child in ipairs(props) do
-        if child then
-            table.insert(node.children, child)
+-- A row, a column, a stack or a list, with its children: those in `props`
+-- that are not false.
+local function group(kind: string, props: any): Node
+    local node = widget(kind, props)
+    local children: { Node } = {}
+    if props then
+        for _, child in ipairs(props) do
+            if child then
+                table.insert(children, child :: Node)
+            end
         end
     end
+    node.children = children
+    return node
 end
 
 -- A widget whose words may be given first, or as `text`.
-local function worded(kind, props)
+local function worded(kind: string, props: any): Node
     if type(props) == "string" then
         props = { props }
     end
-    return widget(kind, props or {}, function(node, p)
-        node.text = tostring(node.text or p[1] or "")
-    end)
+    local node = widget(kind, props)
+    node.text = tostring(if props then props.text or props[1] or "" else "")
+    return node
 end
 
-function ui.row(props)
-    return widget("row", props or {}, children_of)
+function ui.row(props: GroupProps?): Node
+    return group("row", props)
 end
 
-function ui.column(props)
-    return widget("column", props or {}, children_of)
+function ui.column(props: GroupProps?): Node
+    return group("column", props)
 end
 
-function ui.stack(props)
-    return widget("stack", props or {}, children_of)
+function ui.stack(props: GroupProps?): Node
+    return group("stack", props)
 end
 
-function ui.list(props)
-    return widget("list", props or {}, children_of)
+function ui.list(props: ListProps?): Node
+    return group("list", props)
 end
 
-function ui.text(props)
+function ui.text(props: TextProps | string): Node
     return worded("text", props)
 end
 
-function ui.space(props)
-    return widget("space", props or {})
+function ui.space(props: Common?): Node
+    return widget("space", props)
 end
 
--- The table a node remembers things in between refreshes.
-function ui.state(node)
-    node.state = node.state or {}
+-- What a node remembers between refreshes.
+function ui.state(node: Node): State
     return node.state
 end
 
@@ -286,33 +579,35 @@ end
 -- measure(node) gives each node its natural size, from its children up;
 -- arrange(node, x, y, w, h) gives it its box, from the top down.
 
-local natural = {}
+local natural: { [string]: (Node) -> (number, number) } = {}
 
-local function line_height(size)
+local function line_height(size: number): number
     local ascent, descent = line_of(size)
     return math.ceil(ascent + descent)
 end
 
-function natural.text(node)
+natural.text = function(node: Node): (number, number)
     local size = node.size or ui.theme.text.size
-    node.words_width = ui.measure(node.text, size)
-    return node.width or math.ceil(node.words_width), node.height or line_height(size)
+    local words_width = ui.measure(node.text, size)
+    node.words_width = words_width
+    return node.width or math.ceil(words_width), node.height or line_height(size)
 end
 
-function natural.space(node)
+natural.space = function(node: Node): (number, number)
     return node.width or 0, node.height or 0
 end
 
-local function measure(node)
+local function measure(node: Node): (number, number)
     local of = natural[node.kind]
     if of then
         node.nw, node.nh = of(node)
         return node.nw, node.nh
     end
+    local children = node.children or {}
     local pad = node.pad or 0
     local w, h = 0, 0
     if node.kind == "stack" then
-        for _, child in node.children do
+        for _, child in children do
             local cw, ch = measure(child)
             w = math.max(w, (child.left or 0) + cw)
             h = math.max(h, (child.top or 0) + ch)
@@ -320,15 +615,15 @@ local function measure(node)
     else
         local along_x = node.kind == "row"
         local gap = node.gap or (if node.kind == "list" then 0 else ui.theme.gap)
-        for i, child in node.children do
+        for i, child in children do
             local cw, ch = measure(child)
             local along, across = if along_x then cw else ch, if along_x then ch else cw
-            local before = if i > 1 then gap else 0
+            local space = if i > 1 then gap else 0
             if along_x then
-                w += along + before
+                w += along + space
                 h = math.max(h, across)
             else
-                h += along + before
+                h += along + space
                 w = math.max(w, across)
             end
         end
@@ -336,8 +631,8 @@ local function measure(node)
     if node.kind == "list" then
         -- What the rows come to, for scrolling; the list is its own height.
         node.content = h
-        local high = node.height
-            or (if node.max_height then math.min(h, node.max_height) else ui.theme.list.height)
+        local most = node.max_height
+        local high = node.height or (if most then math.min(h, most) else ui.theme.list.height)
         node.nw, node.nh = node.width or (w + 2 * ui.theme.list.bar), high
         return node.nw, node.nh
     end
@@ -346,32 +641,35 @@ local function measure(node)
 end
 
 -- Gives a node its box, its edges on whole points.
-local function place(node, x, y, w, h)
+local function place(node: Node, x: number, y: number, w: number, h: number)
     local left, top = math.round(x), math.round(y)
     node.x, node.y = left, top
     node.w, node.h = math.round(x + w) - left, math.round(y + h) - top
 end
 
 -- How far a list is scrolled, kept within its rows.
-local function scrolled(list)
-    local state = ui.state(list)
+local function scrolled(list: Node): number
     local most = math.max(0, (list.content or 0) - list.h)
-    state.scroll = math.clamp(state.scroll or 0, 0, most)
-    return state.scroll
+    local scroll = math.clamp(list.state.scroll or 0, 0, most)
+    list.state.scroll = scroll
+    return scroll
 end
 
-local function arrange(node, x, y, w, h)
-    place(node, x, y, w, h)
-    if not node.children then
+local function arrange(node: Node, left_at: number, top_at: number, width: number, height: number)
+    place(node, left_at, top_at, width, height)
+    local children = node.children
+    if not children then
         return
     end
+    -- Inside its pad.
     local pad = node.pad or 0
-    x, y, w, h = node.x + pad, node.y + pad, math.max(0, node.w - 2 * pad), math.max(0, node.h - 2 * pad)
-    for _, child in node.children do
+    local x: number, y: number = node.x + pad, node.y + pad
+    local w: number, h: number = math.max(0, node.w - 2 * pad), math.max(0, node.h - 2 * pad)
+    for _, child in children do
         child.parent = node
     end
     if node.kind == "stack" then
-        for _, child in node.children do
+        for _, child in children do
             local left, top = child.left or 0, child.top or 0
             if child.fill then
                 arrange(child, x + left, y + top, w - left, h - top)
@@ -387,7 +685,7 @@ local function arrange(node, x, y, w, h)
         local at = y - scrolled(node)
         local gap = node.gap or 0
         local across = w - 2 * ui.theme.list.bar
-        for _, child in node.children do
+        for _, child in children do
             arrange(child, x, at, across, child.nh)
             at += child.nh + gap
         end
@@ -396,7 +694,7 @@ local function arrange(node, x, y, w, h)
     local along_x = node.kind == "row"
     local gap = node.gap or ui.theme.gap
     local total, fills = 0, 0
-    for i, child in node.children do
+    for i, child in children do
         total += (if along_x then child.nw else child.nh) + (if i > 1 then gap else 0)
         if child.fill then
             fills += 1
@@ -405,7 +703,7 @@ local function arrange(node, x, y, w, h)
     local room = (if along_x then w else h) - total
     local share = if fills > 0 then math.max(0, room) / fills else 0
     local at = 0
-    for _, child in node.children do
+    for _, child in children do
         local size = (if along_x then child.nw else child.nh) + (if child.fill then share else 0)
         if along_x then
             -- Across a row, a child is centred on the row's height unless it
@@ -422,7 +720,7 @@ local function arrange(node, x, y, w, h)
     end
 end
 
-function ui.lay_out(tree, x, y, width, height)
+function ui.lay_out(tree: Node, x: number, y: number, width: number?, height: number?): Node
     measure(tree)
     arrange(tree, x, y, width or tree.nw, height or tree.nh)
     return tree
@@ -431,54 +729,56 @@ end
 -- ---- Keeping state across refreshes ----
 
 -- Whether every child has a key, and no two the same.
-local function keyed(children)
-    local seen = {}
+local function keyed(children: { Node }): boolean
+    local seen: { [Key]: boolean } = {}
     for _, child in children do
-        if child.key == nil or seen[child.key] then
+        local key = child.key
+        if key == nil or seen[key] then
             return false
         end
-        seen[child.key] = true
+        seen[key] = true
     end
     return true
 end
 
 -- Gives the new tree the state of the nodes of the old one that kept their
 -- place in it.
-local function carry(old, new)
+local function carry(old: Node?, new: Node)
     if old == nil or old.kind ~= new.kind or old.key ~= new.key then
         return
     end
     new.state = old.state
-    if not (old.children and new.children) then
+    local before, after = old.children, new.children
+    if not (before and after) then
         return
     end
-    if keyed(old.children) and keyed(new.children) then
-        local was = {}
-        for _, child in old.children do
-            was[child.key] = child
+    if keyed(before) and keyed(after) then
+        local was: { [Key]: Node } = {}
+        for _, child in before do
+            was[child.key :: Key] = child
         end
-        for _, child in new.children do
-            carry(was[child.key], child)
+        for _, child in after do
+            carry(was[child.key :: Key], child)
         end
     else
-        for i, child in new.children do
-            carry(old.children[i], child)
+        for i, child in after do
+            carry(before[i], child)
         end
     end
 end
 
 -- ---- Drawing ----
 
-local drawers = {}
+local drawers: { [string]: (Node) -> () } = {}
 -- Whether the keyboard or the gamepad moved the focus last, which shows it.
 local focus_shown = false
 
-local function fill(x, y, w, h, color)
+local function fill(x: number, y: number, w: number, h: number, color: Color)
     host.fill(x, y, x + w, y + h, color)
 end
 
 -- A line `thick` points wide just inside a box.
-local function outline(x, y, w, h, thick, color)
+local function frame_box(x: number, y: number, w: number, h: number, thick: number, color: Color)
     fill(x, y, w, thick, color)
     fill(x, y + h - thick, w, thick, color)
     fill(x, y + thick, thick, h - 2 * thick, color)
@@ -487,14 +787,14 @@ end
 
 -- Words on a line centred down a box, from `x`, with effects under them
 -- if they are given.
-local function words(text, x, node, size, color, effects)
+local function words(text: string, x: number, node: Node, size: number, color: Color, effects: host.Effects?)
     local ascent, descent = line_of(size)
     local baseline = node.y + (node.h - ascent - descent) / 2 + ascent
     host.text(x, baseline, text, size, color, effects)
 end
 
 -- The effects a text node asks for, as host.text takes them: nil for none.
-local function effects_of(node)
+local function effects_of(node: Node): host.Effects?
     if node.outline or node.shadow or node.glow then
         return { outline = node.outline, shadow = node.shadow, glow = node.glow }
     end
@@ -502,8 +802,8 @@ local function effects_of(node)
 end
 
 -- How a control's ground looks as it stands.
-local function control_ground(node)
-    local theme, state = ui.theme.control, ui.state(node)
+local function control_ground(node: Node): Color
+    local theme, state = ui.theme.control, node.state
     if node.disabled then
         return theme.disabled
     elseif state.pressed then
@@ -514,53 +814,47 @@ local function control_ground(node)
     return theme.ground
 end
 
-local function show_focus(node)
-    if focus_shown and ui.state(node).focused then
-        outline(node.x - 2, node.y - 2, node.w + 4, node.h + 4, 2, ui.theme.focus)
+local function show_focus(node: Node)
+    if focus_shown and node.state.focused then
+        frame_box(node.x - 2, node.y - 2, node.w + 4, node.h + 4, 2, ui.theme.focus)
     end
 end
 
-local draw
+local draw: (Node) -> ()
 
-function drawers.text(node)
+drawers.text = function(node: Node)
     local size = node.size or ui.theme.text.size
     local x = node.x
+    local words_width = node.words_width or 0
     if node.align == "center" then
-        x += (node.w - node.words_width) / 2
+        x += (node.w - words_width) / 2
     elseif node.align == "right" then
-        x += node.w - node.words_width
+        x += node.w - words_width
     end
     words(node.text, x, node, size, node.color or ui.theme.text.color, effects_of(node))
 end
 
-function drawers.list(node)
+drawers.list = function(node: Node)
     local theme = ui.theme.list
     host.clip(node.x, node.y, node.x + node.w, node.y + node.h)
-    for _, child in node.children do
+    for _, child in node.children or {} do
         if child.y < node.y + node.h and child.y + child.h > node.y then
             draw(child)
         end
     end
     host.unclip()
-    if (node.content or 0) > node.h then
+    local content = node.content or 0
+    if content > node.h then
         local bar = theme.bar
         local x = node.x + node.w - bar
         fill(x, node.y, bar, node.h, theme.track)
-        local length = math.max(bar * 4, node.h * node.h / node.content)
-        local top = node.y + (node.h - length) * scrolled(node) / (node.content - node.h)
+        local length = math.max(bar * 4, node.h * node.h / content)
+        local top = node.y + (node.h - length) * scrolled(node) / (content - node.h)
         fill(x, top, bar, length, theme.thumb)
     end
 end
 
-local function draw_children(node)
-    if node.children then
-        for _, child in node.children do
-            draw(child)
-        end
-    end
-end
-
-draw = function(node)
+draw = function(node: Node)
     if node.ground then
         fill(node.x, node.y, node.w, node.h, node.ground)
     end
@@ -568,77 +862,81 @@ draw = function(node)
     if drawer then
         drawer(node)
     else
-        draw_children(node)
+        for _, child in node.children or {} do
+            draw(child)
+        end
     end
 end
 
 -- ---- Widgets that take input ----
 --
 -- Besides on_click, a widget may have, for the toolkit's own use:
---   focusable          it can take the focus
---   press(node, x, y)  the left button is pressed on it
---   drag(node, x, y)   the mouse moves while it holds it
---   release(node)      the button that pressed it is let go
---   handle_key(node, e) an event from the keyboard or the gamepad while it has
---                      the focus: true if it used it
---   typing             it takes the whole keyboard while it has the focus
---   blur(node)         it loses the focus
+--   focusable            it can take the focus
+--   press(node, x, y)    the left button is pressed on it
+--   drag(node, x, y)     the mouse moves while it holds it
+--   release(node)        the button that pressed it is let go
+--   focus(node)          it takes the focus
+--   handle_key(node, e)  an event from the keyboard or the gamepad while it
+--                        has the focus: true if it used it
+--   typing               it takes the whole keyboard while it has the focus
+--   blur(node)           it loses the focus
 
-local function text_size(node)
+local function text_size(node: Node): number
     return node.size or ui.theme.text.size
 end
 
-local function text_color(node)
+local function text_color(node: Node): Color
     return if node.disabled then ui.theme.dim else node.color or ui.theme.text.color
 end
 
-local LEFT = { left = true, dpad_left = true }
-local RIGHT = { right = true, dpad_right = true }
+local LEFT: { [string]: boolean } = { left = true, dpad_left = true }
+local RIGHT: { [string]: boolean } = { right = true, dpad_right = true }
 
 -- Whether an event moves something left (-1) or right (1), and which.
-local function sideways(e)
+local function sideways(e: host.Event): number
     if e.kind ~= "key_down" and e.kind ~= "pad_down" then
         return 0
     end
     return if LEFT[e.name] then -1 elseif RIGHT[e.name] then 1 else 0
 end
 
-function ui.button(props)
+function ui.button(props: ButtonProps | string): Node
     local node = worded("button", props)
     node.focusable = true
     return node
 end
 
-function natural.button(node)
+natural.button = function(node: Node): (number, number)
     local theme = ui.theme.control
     local width = ui.measure(node.text, text_size(node)) + 2 * theme.pad
     return node.width or math.max(theme.least, math.ceil(width)), node.height or theme.height
 end
 
-function drawers.button(node)
+drawers.button = function(node: Node)
     fill(node.x, node.y, node.w, node.h, control_ground(node))
     local size = text_size(node)
     words(node.text, node.x + (node.w - ui.measure(node.text, size)) / 2, node, size, text_color(node))
     show_focus(node)
 end
 
-function ui.checkbox(props)
+function ui.checkbox(props: CheckboxProps): Node
     local node = worded("checkbox", props)
+    local on_change, checked = props.on_change, props.checked
     node.on_click = function()
-        if node.on_change then
-            node.on_change(not node.checked)
+        if on_change then
+            on_change(not checked)
         end
     end
     return node
 end
 
-function natural.checkbox(node)
+natural.checkbox = function(node: Node): (number, number)
     local theme = ui.theme.checkbox
     local width = theme.box + theme.gap + ui.measure(node.text, text_size(node))
     return node.width or math.ceil(width), node.height or math.max(theme.box, line_height(text_size(node)))
 end
 
-function drawers.checkbox(node)
+drawers.checkbox = function(node: Node)
     local box = ui.theme.checkbox.box
     local top = node.y + math.round((node.h - box) / 2)
     fill(node.x, top, box, box, control_ground(node))
@@ -646,13 +944,13 @@ function drawers.checkbox(node)
         fill(node.x + 4, top + 4, box - 8, box - 8, if node.disabled then ui.theme.dim else ui.theme.accent)
     end
     words(node.text, node.x + box + ui.theme.checkbox.gap, node, text_size(node), text_color(node))
-    if focus_shown and ui.state(node).focused then
-        outline(node.x - 2, top - 2, box + 4, box + 4, 2, ui.theme.focus)
+    if focus_shown and node.state.focused then
+        frame_box(node.x - 2, top - 2, box + 4, box + 4, 2, ui.theme.focus)
     end
 end
 
 -- A slider's value from where along it a point is, stepped.
-local function slider_value(node, x)
+local function slider_value(node: Node, x: number): number
     local theme = ui.theme.slider
     local least, most = node.min or 0, node.max or 1
     local along = math.clamp((x - node.x - theme.thumb / 2) / math.max(1, node.w - theme.thumb), 0, 1)
@@ -664,118 +962,121 @@ local function slider_value(node, x)
     return math.clamp(value, math.min(least, most), math.max(least, most))
 end
 
--- Moves a slider to a value, saying so if that changes it.
-local function slide(node, value)
-    local state = ui.state(node)
-    if state.value ~= value then
-        state.value = value
-        if node.on_change then
-            node.on_change(value)
+function ui.slider(props: SliderProps?): Node
+    local node = widget("slider", props)
+    local on_change = if props then props.on_change else nil
+    local on_release = if props then props.on_release else nil
+    -- Moves it to a value, saying so if that changes it.
+    local function slide(value: number)
+        if node.state.value ~= value then
+            node.state.value = value
+            if on_change then
+                on_change(value)
+            end
         end
     end
-end
-
-function ui.slider(props)
-    local node = widget("slider", props or {})
-    node.focusable = true
-    node.press = function(_, x)
-        ui.state(node).value = node.value
-        slide(node, slider_value(node, x))
+    local function release()
+        local value = node.state.value
+        if on_release and value ~= nil then
+            on_release(value)
+        end
+        node.state.value = nil
     end
-    node.drag = function(_, x)
-        slide(node, slider_value(node, x))
+    node.focusable = true
+    node.press = function(_: Node, x: number)
+        node.state.value = node.value
+        slide(slider_value(node, x))
+    end
+    node.drag = function(_: Node, x: number)
+        slide(slider_value(node, x))
     end
     node.release = function()
-        local state = ui.state(node)
-        if node.on_release and state.value ~= nil then
-            node.on_release(state.value)
-        end
-        state.value = nil
+        release()
     end
-    node.handle_key = function(_, e)
+    node.handle_key = function(_: Node, e: host.Event): boolean
         local way = sideways(e)
         if way == 0 or node.disabled then
             return false
         end
         local least, most = node.min or 0, node.max or 1
-        local step = if (node.step or 0) > 0 then node.step else (most - least) / 20
-        local value = math.clamp((node.value or least) + way * step, math.min(least, most), math.max(least, most))
-        slide(node, value)
-        node.release()
+        local given = node.step or 0
+        local step = if given > 0 then given else (most - least) / 20
+        slide(math.clamp((node.value or least) + way * step, math.min(least, most), math.max(least, most)))
+        release()
         return true
     end
     return node
 end
 
-function natural.slider(node)
+natural.slider = function(node: Node): (number, number)
     return node.width or ui.theme.slider.width, node.height or ui.theme.control.height
 end
 
-function drawers.slider(node)
+drawers.slider = function(node: Node)
     local theme = ui.theme.slider
     local least, most = node.min or 0, node.max or 1
-    local value = ui.state(node).value or node.value or least
+    local value = node.state.value or node.value or least
     local along = if most ~= least then math.clamp((value - least) / (most - least), 0, 1) else 0
     local middle = node.y + node.h / 2
     local track_top = math.round(middle - theme.track / 2)
     fill(node.x, track_top, node.w, theme.track, ui.theme.control.ground)
     local thumb_x = math.round(node.x + (node.w - theme.thumb) * along)
-    fill(node.x, track_top, thumb_x - node.x, theme.track, if node.disabled then ui.theme.dim else ui.theme.accent)
+    local mark = if node.disabled then ui.theme.dim else ui.theme.accent
+    fill(node.x, track_top, thumb_x - node.x, theme.track, mark)
     local thumb_top = math.round(middle - theme.thumb / 2)
     fill(thumb_x, thumb_top, theme.thumb, theme.thumb, control_ground(node))
-    outline(thumb_x, thumb_top, theme.thumb, theme.thumb, 1, if node.disabled then ui.theme.dim else ui.theme.accent)
+    frame_box(thumb_x, thumb_top, theme.thumb, theme.thumb, 1, mark)
     show_focus(node)
 end
 
--- Steps a menu on by `way`, round from the last to the first.
-local function step_menu(node, way)
-    local choices = node.choices or {}
-    if #choices == 0 or node.disabled then
-        return
+function ui.menu(props: MenuProps?): Node
+    local node = widget("menu", props)
+    local on_change = if props then props.on_change else nil
+    -- Steps it on by `way`, round from the last to the first.
+    local function step(way: number)
+        local choices = node.choices or {}
+        if #choices == 0 or node.disabled then
+            return
+        end
+        local index = ((node.selected or 1) - 1 + way) % #choices + 1
+        if on_change then
+            on_change(index, choices[index])
+        end
     end
-    local index = ((node.selected or 1) - 1 + way) % #choices + 1
-    if node.on_change then
-        node.on_change(index, choices[index])
-    end
-end
-
-function ui.menu(props)
-    local node = widget("menu", props or {})
     node.focusable = true
     node.on_click = function()
-        local state = ui.state(node)
-        local back = state.back
-        state.back = nil
-        step_menu(node, if back then -1 else 1)
+        local back = node.state.back
+        node.state.back = nil
+        step(if back then -1 else 1)
     end
-    node.press = function(_, x)
-        ui.state(node).back = x < node.x + node.w / 2
+    node.press = function(_: Node, x: number)
+        node.state.back = x < node.x + node.w / 2
     end
-    node.handle_key = function(_, e)
+    node.handle_key = function(_: Node, e: host.Event): boolean
         local way = sideways(e)
         if way == 0 then
             return false
         end
-        step_menu(node, way)
+        step(way)
         return true
     end
     return node
 end
 
-function natural.menu(node)
+natural.menu = function(node: Node): (number, number)
     local theme = ui.theme.menu
     local widest = 0
     for _, choice in node.choices or {} do
-        widest = math.max(widest, ui.measure(tostring(choice), text_size(node)))
+        widest = math.max(widest, ui.measure(choice, text_size(node)))
     end
     return node.width or math.max(theme.least, math.ceil(widest) + 2 * theme.arrow), node.height or ui.theme.control.height
 end
 
-function drawers.menu(node)
+drawers.menu = function(node: Node)
     local theme = ui.theme.menu
     fill(node.x, node.y, node.w, node.h, control_ground(node))
     local size, color = text_size(node), text_color(node)
-    local choice = tostring((node.choices or {})[node.selected or 1] or "")
+    local choice = (node.choices or {})[node.selected or 1] or ""
     words("‹", node.x + (theme.arrow - ui.measure("‹", size)) / 2, node, size, color)
     words("›", node.x + node.w - (theme.arrow + ui.measure("›", size)) / 2, node, size, color)
     words(choice, node.x + (node.w - ui.measure(choice, size)) / 2, node, size, color)
@@ -784,12 +1085,12 @@ end
 
 -- Where the characters of UTF-8 text begin and end, as byte counts before a
 -- place in it.
-local function continues(text, at)
+local function continues(text: string, at: number): boolean
     local byte = string.byte(text, at + 1)
     return byte ~= nil and byte >= 0x80 and byte < 0xC0
 end
 
-local function before(text, at)
+local function back_one(text: string, at: number): number
     if at <= 0 then
         return 0
     end
@@ -800,7 +1101,7 @@ local function before(text, at)
     return at
 end
 
-local function after(text, at)
+local function on_one(text: string, at: number): number
     if at >= #text then
         return #text
     end
@@ -811,55 +1112,61 @@ local function after(text, at)
     return at
 end
 
--- A field's text changed, while it is typed in.
-local function edited(node, text, cursor)
-    local state = ui.state(node)
-    state.edit, state.cursor = text, cursor
-    if node.on_edit then
-        node.on_edit(text)
+local focus_on: (Node?) -> ()
+local focus_next: (Node, number) -> ()
+
+function ui.field(props: FieldProps?): Node
+    local node = widget("field", props)
+    node.text = if props then props.text or "" else ""
+    local on_commit = if props then props.on_commit else nil
+    local on_edit = if props then props.on_edit else nil
+    -- Its text changed, while it is typed in.
+    local function edited(text: string, cursor: number)
+        node.state.edit, node.state.cursor = text, cursor
+        if on_edit then
+            on_edit(text)
+        end
     end
-end
-
-local focus_on
-local focus_next
-
-function ui.field(props)
-    local node = widget("field", props or {})
-    node.text = tostring(node.text or "")
     node.focusable = true
     node.typing = true
     node.press = function()
         focus_on(node)
     end
+    node.focus = function()
+        if node.state.edit == nil then
+            node.state.edit, node.state.cursor = node.text, #node.text
+            host.text_input(true)
+        end
+    end
     node.blur = function()
-        local state = ui.state(node)
+        local state = node.state
         local text = state.edit
         state.edit, state.cursor, state.offset = nil, nil, nil
         host.text_input(false)
-        if text ~= nil and node.on_commit then
-            node.on_commit(text)
+        if text ~= nil and on_commit then
+            on_commit(text)
         end
     end
-    node.handle_key = function(_, e)
-        local state = ui.state(node)
+    node.handle_key = function(_: Node, e: host.Event): boolean
+        local state = node.state
+        local text, cursor = state.edit or node.text, state.cursor or #node.text
         if state.edit == nil then
-            state.edit, state.cursor = node.text, #node.text
+            state.edit, state.cursor = text, cursor
             host.text_input(true)
         end
-        local text, cursor = state.edit, state.cursor
         if e.kind == "text" then
-            edited(node, string.sub(text, 1, cursor) .. e.text .. string.sub(text, cursor + 1), cursor + #e.text)
+            edited(string.sub(text, 1, cursor) .. e.text .. string.sub(text, cursor + 1), cursor + #e.text)
         elseif e.kind ~= "key_down" then
             return true
         elseif e.name == "backspace" and cursor > 0 then
-            local from = before(text, cursor)
-            edited(node, string.sub(text, 1, from) .. string.sub(text, cursor + 1), from)
+            local from = back_one(text, cursor)
+            edited(string.sub(text, 1, from) .. string.sub(text, cursor + 1), from)
         elseif e.name == "delete" and cursor < #text then
-            edited(node, string.sub(text, 1, cursor) .. string.sub(text, after(text, cursor) + 1), cursor)
+            edited(string.sub(text, 1, cursor) .. string.sub(text, on_one(text, cursor) + 1), cursor)
         elseif e.name == "left" then
-            state.cursor = before(text, cursor)
+            state.cursor = back_one(text, cursor)
         elseif e.name == "right" then
-            state.cursor = after(text, cursor)
+            state.cursor = on_one(text, cursor)
         elseif e.name == "home" then
             state.cursor = 0
         elseif e.name == "end" then
@@ -877,31 +1184,30 @@ function ui.field(props)
     return node
 end
 
-function natural.field(node)
+natural.field = function(node: Node): (number, number)
     return node.width or ui.theme.field.width, node.height or ui.theme.control.height
 end
 
-function drawers.field(node)
-    local theme, state = ui.theme.field, ui.state(node)
+drawers.field = function(node: Node)
+    local theme, state = ui.theme.field, node.state
     fill(node.x, node.y, node.w, node.h, theme.ground)
-    local editing = state.edit ~= nil
-    outline(node.x, node.y, node.w, node.h, 1, if editing then ui.theme.accent else control_ground(node))
+    local edit = state.edit
+    frame_box(node.x, node.y, node.w, node.h, 1, if edit ~= nil then ui.theme.accent else control_ground(node))
     local size, pad = text_size(node), ui.theme.control.pad / 2
-    local text = if editing then state.edit else node.text
+    local text = edit or node.text
     local room = node.w - 2 * pad
     -- Scrolled along so that the cursor is always in the box.
     local offset = state.offset or 0
     local cursor_x = 0
-    if editing then
-        cursor_x = ui.measure(string.sub(text, 1, state.cursor), size)
-        offset = math.clamp(offset, cursor_x - room + theme.cursor, cursor_x)
-        offset = math.max(0, offset)
+    if edit ~= nil then
+        cursor_x = ui.measure(string.sub(edit, 1, state.cursor or #edit), size)
+        offset = math.max(0, math.clamp(offset, cursor_x - room + theme.cursor, cursor_x))
         state.offset = offset
     end
     host.clip(node.x + pad, node.y, node.x + node.w - pad, node.y + node.h)
     words(text, node.x + pad - offset, node, size, text_color(node))
     host.unclip()
-    if editing then
+    if edit ~= nil then
         local ascent, descent = line_of(size)
         local top = node.y + (node.h - ascent - descent) / 2
         fill(math.round(node.x + pad + cursor_x - offset), top, theme.cursor, ascent + descent, ui.theme.text.color)
@@ -911,19 +1217,16 @@ end
 
 -- ---- Windows ----
 
-local Window = {}
-Window.__index = Window
-
 -- What a window holds let go of as it closes (see Input).
-local let_go
+local let_go: (Window) -> ()
 
 -- Windows open, in the order they were opened; and the picture's size.
-local open = {}
+local open: { Window } = {}
 local opened = 0
 local picture_width, picture_height = 0, 0
 
 -- Where an anchor puts a window, as fractions of the room around it.
-local ANCHORS = {
+local ANCHORS: { [string]: { number } } = {
     top_left = { 0, 0 },
     top = { 0.5, 0 },
     top_right = { 1, 0 },
@@ -935,54 +1238,18 @@ local ANCHORS = {
     bottom_right = { 1, 1 },
 }
 
-function ui.window(props)
-    local win = setmetatable({}, Window)
-    for k, v in props do
-        win[k] = v
-    end
-    local anchor = win.anchor or "center"
-    if win.x == nil and ANCHORS[anchor] == nil then
-        error(`ui.window: "{anchor}" is not an anchor`, 2)
-    end
-    return win
-end
-
-function Window:is_open()
+local function is_open(self: Window): boolean
     return self.order ~= nil
 end
 
-function Window:open()
-    if self:is_open() then
-        return
-    end
-    opened += 1
-    self.order = opened
-    table.insert(open, self)
-    self:refresh()
-end
-
-function Window:close()
-    local at = table.find(open, self)
-    if at == nil then
-        return
-    end
-    let_go(self)
-    -- Let go of, it may have closed itself.
-    at = table.find(open, self)
-    if at then
-        table.remove(open, at)
-    end
-    self.order = nil
-end
-
 -- How high the window's title bar is: none without a title.
-function Window:title_height()
+local function title_height(self: Window): number
     return if self.title then ui.theme.window.title.height else 0
 end
 
 -- The window's box, worked out again: its size from what it says or from
 -- what is in it, and its place from what it says or from its anchor.
-function Window:lay_out()
+local function lay_out(self: Window)
     local tree = self.tree
     local theme = ui.theme.window
     local pad = self.pad or theme.pad
@@ -994,9 +1261,12 @@ function Window:lay_out()
         local least = ui.measure(self.title, theme.title.size) + 2 * pad + (if self.on_close then title else 0)
         w = math.max(w, math.ceil(least))
     end
-    local x, y = self.x, self.y
-    if x == nil or y == nil then
-        local anchor = ANCHORS[self.anchor or "center"]
+    local given_x, given_y = self.x, self.y
+    local x: number, y: number
+    if given_x ~= nil and given_y ~= nil then
+        x, y = given_x, given_y
+    else
+        local anchor = ANCHORS[self.anchor]
         local margin = self.margin or theme.margin
         x = margin + (picture_width - 2 * margin - w) * anchor[1]
         y = margin + (picture_height - 2 * margin - h) * anchor[2]
@@ -1006,7 +1276,7 @@ function Window:lay_out()
     arrange(tree, self.box_x + pad, self.box_y + title + pad, self.box_w - 2 * pad, self.box_h - title - 2 * pad)
 end
 
-function Window:refresh()
+local function refresh(self: Window)
     if not self:is_open() then
         return
     end
@@ -1016,7 +1286,30 @@ function Window:refresh()
     self:lay_out()
 end
 
-function Window:move(x, y, width, height)
+local function open_window(self: Window)
+    if self:is_open() then
+        return
+    end
+    opened += 1
+    self.order = opened
+    table.insert(open, self)
+    self:refresh()
+end
+
+local function close(self: Window)
+    if table.find(open, self) == nil then
+        return
+    end
+    let_go(self)
+    -- Let go of, it may have closed itself.
+    local at = table.find(open, self)
+    if at then
+        table.remove(open, at)
+    end
+    self.order = nil
+end
+
+local function move(self: Window, x: number?, y: number?, width: number?, height: number?)
     self.x, self.y = x, y
     self.width, self.height = width or self.width, height or self.height
     if self:is_open() then
@@ -1024,72 +1317,125 @@ function Window:move(x, y, width, height)
     end
 end
 
-function Window:box()
+local function box(self: Window): (number, number, number, number)
     return self.box_x, self.box_y, self.box_w, self.box_h
 end
 
 -- Where the window's close button is: a square at the right of its title.
-function Window:close_box()
+local function close_box(self: Window): (number, number, number, number)
     local size = self:title_height()
     return self.box_x + self.box_w - size, self.box_y, size, size
 end
 
-function Window:draw()
+local function draw_window(self: Window)
     local theme = ui.theme.window
     fill(self.box_x, self.box_y, self.box_w, self.box_h, self.ground or theme.ground)
-    if self.title then
-        local title = theme.title
+    local title = self.title
+    if title then
+        local bar = theme.title
         local height = self:title_height()
-        fill(self.box_x, self.box_y, self.box_w, height, title.ground)
-        local ascent, descent = line_of(title.size)
+        fill(self.box_x, self.box_y, self.box_w, height, bar.ground)
+        local ascent, descent = line_of(bar.size)
         local baseline = self.box_y + (height - ascent - descent) / 2 + ascent
-        host.text(self.box_x + (self.pad or theme.pad), baseline, self.title, title.size, ui.theme.text.color)
+        host.text(self.box_x + (self.pad or theme.pad), baseline, title, bar.size, ui.theme.text.color)
         if self.on_close then
             local x, y, w, h = self:close_box()
             if self.close_hovered then
                 fill(x, y, w, h, ui.theme.control.hovered)
             end
             local mark = "×"
-            host.text(x + (w - ui.measure(mark, title.size)) / 2, baseline, mark, title.size, ui.theme.text.color)
+            host.text(x + (w - ui.measure(mark, bar.size)) / 2, baseline, mark, bar.size, ui.theme.text.color)
         end
     end
     draw(self.tree)
 end
 
+function ui.window(props: WindowProps): Window
+    local anchor = props.anchor or "center"
+    if props.x == nil and ANCHORS[anchor] == nil then
+        error(`ui.window: "{anchor}" is not an anchor`, 2)
+    end
+    return {
+        view = props.view,
+        x = props.x,
+        y = props.y,
+        anchor = anchor,
+        margin = props.margin,
+        width = props.width,
+        height = props.height,
+        ground = props.ground,
+        pad = props.pad,
+        title = props.title,
+        on_close = props.on_close,
+        level = props.level,
+        input = props.input,
+        modal = props.modal,
+        on_back = props.on_back,
+        order = nil,
+        tree = widget("space", nil),
+        box_x = 0,
+        box_y = 0,
+        box_w = 0,
+        box_h = 0,
+        close_hovered = nil,
+        open = open_window,
+        close = close,
+        is_open = is_open,
+        refresh = refresh,
+        move = move,
+        box = box,
+        lay_out = lay_out,
+        title_height = title_height,
+        close_box = close_box,
+        draw = draw_window,
+    }
+end
+
 -- Windows open, the one drawn first first.
-local function bottom_up()
+local function bottom_up(): { Window }
     local order = table.clone(open)
-    table.sort(order, function(a, b)
+    table.sort(order, function(a: Window, b: Window): boolean
         local la, lb = a.level or ui.theme.window.level, b.level or ui.theme.window.level
         if la ~= lb then
             return la < lb
         end
-        return a.order < b.order
+        return (a.order or 0) < (b.order or 0)
     end)
     return order
 end
 
 -- ---- Input ----
 
--- Where the mouse is, if it has been seen; what holds the mouse while a
--- button is held, if anything does (the button, the window it was pressed
--- in, and what in it: a node, a title being dragged or a close button); and
--- the states marked hovered and focused.
-local mouse_x, mouse_y = nil, nil
-local held = nil
-local hovered = {}
-local focused = nil
+-- What holds the mouse while a button is held: the button, the window it
+-- was pressed in, and what in it: a node, the title being dragged from
+-- (dx, dy) or the close button.
+type Held = {
+    button: string,
+    win: Window,
+    node: Node?,
+    drag: boolean?,
+    close: boolean?,
+    dx: number,
+    dy: number,
+}
 
-local function inside(x, y, left, top, w, h)
+-- Where the mouse is, if it has been seen; what holds it, if anything does;
+-- and the states marked hovered and focused.
+local mouse_x: number?, mouse_y: number? = nil, nil
+local held: Held? = nil
+local hovered: { State } = {}
+local focused: State? = nil
+
+local function inside(x: number, y: number, left: number, top: number, w: number, h: number): boolean
     return x >= left and y >= top and x < left + w and y < top + h
 end
 
-local function over(node, x, y)
+local function over(node: Node, x: number, y: number): boolean
     return inside(x, y, node.x, node.y, node.w, node.h)
 end
 
 -- The topmost window open that takes input and is under a point.
-local function window_at(x, y)
+local function window_at(x: number, y: number): Window?
     local order = bottom_up()
     for i = #order, 1, -1 do
         local win = order[i]
@@ -1102,16 +1448,17 @@ end
 
 -- The nodes under a point, from the window's tree down to the deepest: of
 -- children over each other, the one drawn last.
-local function path_at(win, x, y)
-    local path = {}
-    local node = win.tree
+local function path_at(win: Window, x: number, y: number): { Node }
+    local path: { Node } = {}
+    local node: Node? = win.tree
     while node and over(node, x, y) do
         table.insert(path, node)
-        local next_node = nil
-        if node.children then
-            for i = #node.children, 1, -1 do
-                if over(node.children[i], x, y) then
-                    next_node = node.children[i]
+        local next_node: Node? = nil
+        local children = node.children
+        if children then
+            for i = #children, 1, -1 do
+                if over(children[i], x, y) then
+                    next_node = children[i]
                     break
                 end
             end
@@ -1121,11 +1468,11 @@ local function path_at(win, x, y)
     return path
 end
 
-local function takes_input(node)
+local function takes_input(node: Node): boolean
     return (node.on_click ~= nil or node.focusable == true) and not node.disabled
 end
 
-local function pressable_in(path)
+local function pressable_in(path: { Node }): Node?
     for i = #path, 1, -1 do
         if takes_input(path[i]) then
             return path[i]
@@ -1143,24 +1490,24 @@ local function hover()
     for _, win in open do
         win.close_hovered = nil
     end
-    if mouse_x == nil or held then
+    local x, y = mouse_x, mouse_y
+    if x == nil or y == nil or held then
         return
     end
-    local win = window_at(mouse_x, mouse_y)
+    local win = window_at(x, y)
     if win then
-        if win.title and win.on_close and inside(mouse_x, mouse_y, win:close_box()) then
+        if win.title and win.on_close and inside(x, y, win:close_box()) then
             win.close_hovered = true
         end
-        for _, node in path_at(win, mouse_x, mouse_y) do
-            local state = ui.state(node)
-            state.hovered = true
-            table.insert(hovered, state)
+        for _, node in path_at(win, x, y) do
+            node.state.hovered = true
+            table.insert(hovered, node.state)
         end
     end
 end
 
 -- The topmost modal window open.
-local function modal_window()
+local function modal_window(): Window?
     local order = bottom_up()
     for i = #order, 1, -1 do
         if order[i].modal then
@@ -1171,44 +1518,50 @@ local function modal_window()
 end
 
 -- The widgets of a tree that take input, in order.
-local function inputs(node, list)
-    list = list or {}
+local function inputs(node: Node, list: { Node }?): { Node }
+    local found = list or {}
     if takes_input(node) then
-        table.insert(list, node)
+        table.insert(found, node)
     end
-    if node.children then
-        for _, child in node.children do
-            inputs(child, list)
-        end
+    for _, child in node.children or {} do
+        inputs(child, found)
     end
-    return list
+    return found
 end
 
--- The node with the focus, in any window open.
-local function focused_node()
+-- The node with the focus in a window, if it has it.
+local function focused_in(win: Window): Node?
     if focused == nil then
         return nil
     end
+    for _, node in inputs(win.tree) do
+        if node.state == focused then
+            return node
+        end
+    end
+    return nil
+end
+
+-- The node with the focus, in any window open.
+local function focused_node(): Node?
     for _, win in open do
-        for _, node in inputs(win.tree) do
-            if node.state == focused then
-                return node
-            end
+        local node = focused_in(win)
+        if node then
+            return node
         end
     end
     return nil
 end
 
 -- Scrolls the lists a node is in until it shows.
-local function reveal(node)
+local function reveal(node: Node)
     local child, list = node, node.parent
     while list do
         if list.kind == "list" then
-            local state = ui.state(list)
             if child.y < list.y then
-                state.scroll = scrolled(list) - (list.y - child.y)
+                list.state.scroll = scrolled(list) - (list.y - child.y)
             elseif child.y + child.h > list.y + list.h then
-                state.scroll = scrolled(list) + (child.y + child.h - list.y - list.h)
+                list.state.scroll = scrolled(list) + (child.y + child.h - list.y - list.h)
             end
             arrange(list, list.x, list.y, list.w, list.h)
         end
@@ -1216,7 +1569,7 @@ local function reveal(node)
     end
 end
 
-focus_on = function(node)
+focus_on = function(node: Node?)
     local was = focused_node()
     if was == node and node ~= nil then
         return
@@ -1224,27 +1577,27 @@ focus_on = function(node)
     if focused then
         focused.focused = nil
     end
-    focused = if node then ui.state(node) else nil
+    focused = if node then node.state else nil
     if was and was.blur then
         was.blur(was)
     end
     if node then
-        focused.focused = true
+        node.state.focused = true
         reveal(node)
-        if node.typing then
-            node.handle_key(node, { kind = "focus" })
+        if node.focus then
+            node.focus(node)
         end
     end
 end
 
 -- The focus moved through a window's widgets in order, `step` on.
-local function focus_along(win, step)
+local function focus_along(win: Window, step: number)
     local list = inputs(win.tree)
     if #list == 0 then
         return
     end
     for i, node in list do
-        if node.state == focused and focused ~= nil then
+        if focused ~= nil and node.state == focused then
             focus_on(list[(i - 1 + step) % #list + 1])
             return
         end
@@ -1254,7 +1607,7 @@ end
 
 -- The focus moved on from a node through the widgets of its window, or
 -- taken away if it is in none.
-focus_next = function(node, step)
+focus_next = function(node: Node, step: number)
     for _, win in open do
         if table.find(inputs(win.tree), node) then
             focus_along(win, step)
@@ -1267,20 +1620,15 @@ end
 -- The focus moved to the nearest widget that way (dx, dy) from the one
 -- focused: the nearest by how far it is that way and twice how far it is
 -- aside.
-local function focus_toward(win, dx, dy)
+local function focus_toward(win: Window, dx: number, dy: number)
     local list = inputs(win.tree)
-    local from = nil
-    for _, node in list do
-        if node.state == focused and focused ~= nil then
-            from = node
-        end
-    end
+    local from = focused_in(win)
     if from == nil then
         focus_on(list[1])
         return
     end
     local fx, fy = from.x + from.w / 2, from.y + from.h / 2
-    local best, best_score = nil, math.huge
+    local best: Node?, best_score = nil, math.huge
     for _, node in list do
         local ax, ay = node.x + node.w / 2 - fx, node.y + node.h / 2 - fy
         local ahead = ax * dx + ay * dy
@@ -1297,30 +1645,21 @@ local function focus_toward(win, dx, dy)
     end
 end
 
-local function click(node)
+local function click(node: Node?)
     if node and node.on_click and not node.disabled then
         node.on_click(node)
     end
 end
 
-local function focused_in(win)
-    for _, node in inputs(win.tree) do
-        if node.state == focused and focused ~= nil then
-            return node
-        end
-    end
-    return nil
-end
-
 -- A window closing lets go of the mouse, if it holds it, as if its button
 -- were let go away from what it pressed; and of the focus, as if a click
 -- were made elsewhere, which keeps what a field has had typed in it.
-let_go = function(win)
+let_go = function(win: Window)
     if held and held.win == win then
         local node = held.node
         held = nil
         if node then
-            ui.state(node).pressed = nil
+            node.state.pressed = nil
             if node.release then
                 node.release(node)
             end
@@ -1331,31 +1670,36 @@ let_go = function(win)
     end
 end
 
-local KEY_MOVES = { up = { 0, -1 }, down = { 0, 1 }, left = { -1, 0 }, right = { 1, 0 } }
-local PAD_MOVES = { dpad_up = { 0, -1 }, dpad_down = { 0, 1 }, dpad_left = { -1, 0 }, dpad_right = { 1, 0 } }
-local KEY_CLICKS = { ["return"] = true, space = true, keypad_enter = true }
+local KEY_MOVES: { [string]: { number } } = { up = { 0, -1 }, down = { 0, 1 }, left = { -1, 0 }, right = { 1, 0 } }
+local PAD_MOVES: { [string]: { number } } = {
+    dpad_up = { 0, -1 },
+    dpad_down = { 0, 1 },
+    dpad_left = { -1, 0 },
+    dpad_right = { 1, 0 },
+}
+local KEY_CLICKS: { [string]: boolean } = { ["return"] = true, space = true, keypad_enter = true }
 
 -- What a key or a gamepad's button does in the modal window.
-local function command(win, e)
+local function command(win: Window, e: host.Event)
     local node = focused_in(win)
     if node and node.handle_key and node.handle_key(node, e) then
         return
     end
     if e.kind == "key_down" then
-        local move = KEY_MOVES[e.name]
+        local way = KEY_MOVES[e.name]
         if e.name == "tab" then
             focus_along(win, if e.shift then -1 else 1)
-        elseif move then
-            focus_toward(win, move[1], move[2])
-        elseif KEY_CLICKS[e.name] and not e["repeat"] then
+        elseif way then
+            focus_toward(win, way[1], way[2])
+        elseif KEY_CLICKS[e.name] and not e.repeated then
             click(node)
         elseif e.name == "escape" and win.on_back then
             win.on_back(win)
         end
     elseif e.kind == "pad_down" then
-        local move = PAD_MOVES[e.name]
-        if move then
-            focus_toward(win, move[1], move[2])
+        local way = PAD_MOVES[e.name]
+        if way then
+            focus_toward(win, way[1], way[2])
         elseif e.name == "south" then
             click(node)
         elseif e.name == "east" and win.on_back then
@@ -1366,19 +1710,23 @@ end
 
 -- The left button pressed in a window: on its title, to drag it or close
 -- it; or on what is in it.
-local function press_in(win, e)
+local function press_in(win: Window, e: host.Event)
     if win.title and e.y < win.box_y + win:title_height() then
-        if win.on_close and inside(e.x, e.y, win:close_box()) then
-            held = { button = e.name, win = win, close = win }
-        else
-            held = { button = e.name, win = win, drag = win, dx = e.x - win.box_x, dy = e.y - win.box_y }
-        end
+        local closing = win.on_close ~= nil and inside(e.x, e.y, win:close_box())
+        held = {
+            button = e.name,
+            win = win,
+            drag = not closing,
+            close = closing,
+            dx = e.x - win.box_x,
+            dy = e.y - win.box_y,
+        }
         return
     end
     local target = pressable_in(path_at(win, e.x, e.y))
-    held = { button = e.name, win = win, node = target }
+    held = { button = e.name, win = win, node = target, dx = 0, dy = 0 }
     if target then
-        ui.state(target).pressed = true
+        target.state.pressed = true
         if target.press then
             target.press(target, e.x, e.y)
         end
@@ -1386,59 +1734,59 @@ local function press_in(win, e)
 end
 
 -- The mouse moved while a button holds it.
-local function held_move(e)
-    if held.drag then
-        local win = held.drag
-        local x = math.clamp(e.x - held.dx, 40 - win.box_w, picture_width - 40)
-        local y = math.clamp(e.y - held.dy, 0, math.max(0, picture_height - win:title_height()))
+local function held_move(holding: Held, e: host.Event)
+    local node = holding.node
+    if holding.drag then
+        local win = holding.win
+        local x = math.clamp(e.x - holding.dx, 40 - win.box_w, picture_width - 40)
+        local y = math.clamp(e.y - holding.dy, 0, math.max(0, picture_height - win:title_height()))
         win:move(x, y)
-    elseif held.node then
-        ui.state(held.node).pressed = over(held.node, e.x, e.y) or nil
-        if held.node.drag then
-            held.node.drag(held.node, e.x, e.y)
+    elseif node then
+        node.state.pressed = over(node, e.x, e.y) or nil
+        if node.drag then
+            node.drag(node, e.x, e.y)
         end
     end
 end
 
 -- The button holding the mouse let go.
-local function held_up(e)
-    local was = held
+local function held_up(holding: Held, e: host.Event)
     held = nil
-    if was.close then
-        if inside(e.x, e.y, was.close:close_box()) then
-            was.close.on_close(was.close)
+    local win, node = holding.win, holding.node
+    if holding.close then
+        if win.on_close and inside(e.x, e.y, win:close_box()) then
+            win.on_close(win)
         end
-    elseif was.node then
-        local target = was.node
-        ui.state(target).pressed = nil
-        if target.release then
-            target.release(target)
+    elseif node then
+        node.state.pressed = nil
+        if node.release then
+            node.release(node)
         end
-        if over(target, e.x, e.y) then
-            click(target)
+        if over(node, e.x, e.y) then
+            click(node)
         end
     end
 end
 
 -- The wheel over a window: the deepest list under the mouse scrolled.
-local function wheel(win, e)
-    local path = path_at(win, mouse_x, mouse_y)
+local function wheel(win: Window, x: number, y: number, e: host.Event)
+    local path = path_at(win, x, y)
     for i = #path, 1, -1 do
         local list = path[i]
         if list.kind == "list" then
-            ui.state(list).scroll = scrolled(list) - e.y * ui.theme.list.step
+            list.state.scroll = scrolled(list) - e.y * ui.theme.list.step
             arrange(list, list.x, list.y, list.w, list.h)
             return
         end
     end
 end
 
-local function mouse_event(e)
+local function mouse_event(e: host.Event): boolean
     local kind = e.kind
     mouse_x, mouse_y = e.x, e.y
     if kind == "mouse_move" then
         if held then
-            held_move(e)
+            held_move(held, e)
             return true
         end
         hover()
@@ -1459,7 +1807,7 @@ local function mouse_event(e)
         if e.name == "left" then
             press_in(win, e)
         else
-            held = { button = e.name, win = win }
+            held = { button = e.name, win = win, dx = 0, dy = 0 }
         end
         hover()
         return true
@@ -1469,7 +1817,7 @@ local function mouse_event(e)
         return false
     end
     if held.button == e.name then
-        held_up(e)
+        held_up(held, e)
         hover()
     end
     return true
@@ -1477,19 +1825,20 @@ end
 
 -- Gives the toolkit an event from the player's devices: true if the
 -- interface takes it.
-function ui.event(e)
+function ui.event(e: host.Event): boolean
     local kind = e.kind
     if kind == "mouse_move" or kind == "mouse_down" or kind == "mouse_up" then
         return mouse_event(e)
     elseif kind == "wheel" then
-        local win = if mouse_x ~= nil then window_at(mouse_x, mouse_y) else nil
-        if win then
-            wheel(win, e)
+        local x, y = mouse_x, mouse_y
+        local win = if x ~= nil and y ~= nil then window_at(x, y) else nil
+        if win and x ~= nil and y ~= nil then
+            wheel(win, x, y, e)
         end
         return win ~= nil
     end
     local typing = focused_node()
-    if typing and typing.typing then
+    if typing and typing.typing and typing.handle_key then
         if kind == "key_down" or kind == "key_up" or kind == "text" then
             if kind ~= "key_up" then
                 typing.handle_key(typing, e)
@@ -1513,7 +1862,7 @@ end
 
 -- Draws every window open over a picture `width` by `height` points, laying
 -- each out again if the picture's size has changed.
-function ui.frame(width, height)
+function ui.frame(width: number, height: number)
     if width ~= picture_width or height ~= picture_height then
         picture_width, picture_height = width, height
         for _, win in open do

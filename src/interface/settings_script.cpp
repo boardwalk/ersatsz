@@ -138,20 +138,82 @@ int changes(lua_State* L) {
     return 1;
 }
 
+// A function given to the scripts, and its type, as Luau writes it.
+struct Function {
+    const char* name;
+    lua_CFunction function;
+    const char* type;
+};
+constexpr std::array<Function, 3> kFunctions = {
+    Function{.name = "list", .function = list, .type = "() -> { Section }"},
+    Function{
+        .name = "set",
+        .function = set,
+        .type = "(section: string, key: string, value: number | boolean | string, keep: "
+                "boolean?) -> (boolean, string?)",
+    },
+    Function{.name = "changes", .function = changes, .type = "() -> number"},
+};
+
 } // namespace
 
 void push_settings(lua_State* L) {
     lua_newtable(L);
-    const std::array<std::pair<const char*, lua_CFunction>, 3> functions = {
-        std::pair<const char*, lua_CFunction>{"list", list},
-        std::pair<const char*, lua_CFunction>{"set", set},
-        std::pair<const char*, lua_CFunction>{"changes", changes},
-    };
-    for (const auto& [name, function] : functions) {
-        lua_pushcfunction(L, function, name);
-        lua_setfield(L, -2, name);
+    for (const Function& function : kFunctions) {
+        lua_pushcfunction(L, function.function, function.name);
+        lua_setfield(L, -2, function.name);
     }
     lua_setreadonly(L, -1, 1);
+}
+
+std::string settings_types() {
+    std::string types = R"(--!strict
+-- What require("@settings") gives the interface's scripts, for the type
+-- checker and for editors. Written by `ersatsz-luaucheck --write` from
+-- src/interface/settings_script.cpp: change it there.
+
+-- A setting, by its kind.
+export type NumberSetting = {
+    kind: "number",
+    key: string,
+    help: string,
+    at_start: boolean,
+    value: number,
+    default: number,
+    min: number,
+    max: number,
+}
+export type TruthSetting = {
+    kind: "truth",
+    key: string,
+    help: string,
+    at_start: boolean,
+    value: boolean,
+    default: boolean,
+}
+export type ChoiceSetting = {
+    kind: "choice",
+    key: string,
+    help: string,
+    at_start: boolean,
+    value: string,
+    default: string,
+    names: { string },
+}
+export type Setting = NumberSetting | TruthSetting | ChoiceSetting
+export type Section = { name: string, help: string, settings: { Setting } }
+
+export type Settings = {
+)";
+    for (const Function& function : kFunctions) {
+        types += "    ";
+        types += function.name;
+        types += ": ";
+        types += function.type;
+        types += ",\n";
+    }
+    types += "}\n\nreturn (nil :: any) :: Settings\n";
+    return types;
 }
 
 } // namespace interface

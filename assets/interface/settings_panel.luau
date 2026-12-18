@@ -4,13 +4,13 @@
 -- in force at once (at the next start for a setting read only then) and is
 -- written to the settings file; a slider's is written once it is let go.
 --
---   local panel = require("settings_panel")
+--   local panel = require("./settings_panel")
 --   panel.toggle()                 opens it, or closes it
 --   panel.frame()                  once a frame: brings it up to date when
 --                                  the settings change by their file
 
-local ui = require("ui")
-local settings = require("settings")
+local ui = require("./ui")
+local settings = require("@settings")
 
 local panel = {}
 
@@ -21,31 +21,38 @@ local HELP_SIZE = 12
 
 -- The section shown, by name; and the settings' count of changes when the
 -- window was last brought up to date.
-local shown = nil
+local shown: string? = nil
 local seen = -1
 
-local function words_of(key)
+-- The window, once it is made: what changes a setting shows it again.
+local win: ui.Window? = nil
+
+local function refresh()
+    if win then
+        win:refresh()
+    end
+end
+
+local function words_of(key: string): string
     return (string.gsub(key, "_", " "))
 end
 
-local function number_text(value)
+local function number_text(value: number): string
     return string.format("%.3g", value)
 end
 
-local function index_of(list, value)
-    return table.find(list, value) or 1
+local function index_of(list: { string }, value: string?): number
+    return if value then table.find(list, value) or 1 else 1
 end
 
-local win
-
 -- The control that changes a setting, by its kind.
-local function control(section, setting)
-    local function set(value, keep)
+local function control(section: string, setting: settings.Setting): ui.Node
+    local function set(value: number | boolean | string, keep: boolean)
         local ok, why = settings.set(section, setting.key, value, keep)
         if not ok then
             print(`settings panel: {section}.{setting.key}: {why}`)
         end
-        win:refresh()
+        refresh()
     end
     if setting.kind == "number" then
         return ui.row({
@@ -55,10 +62,10 @@ local function control(section, setting)
                 min = setting.min,
                 max = setting.max,
                 width = CONTROL_WIDTH - VALUE_WIDTH - 8,
-                on_change = function(value)
+                on_change = function(value: number)
                     set(value, false)
                 end,
-                on_release = function(value)
+                on_release = function(value: number)
                     set(value, true)
                 end,
             }),
@@ -69,7 +76,7 @@ local function control(section, setting)
             if setting.value then "on" else "off",
             checked = setting.value,
             width = CONTROL_WIDTH,
-            on_change = function(on)
+            on_change = function(on: boolean)
                 set(on, true)
             end,
         })
@@ -78,19 +85,19 @@ local function control(section, setting)
         choices = setting.names,
         selected = index_of(setting.names, setting.value),
         width = CONTROL_WIDTH,
-        on_change = function(_, choice)
+        on_change = function(_: number, choice: string)
             set(choice, true)
         end,
     })
 end
 
 -- A setting: its name and its control, and under them what it does.
-local function row(section, setting)
+local function row(section: string, setting: settings.Setting): ui.Node
     local name = words_of(setting.key)
     if setting.value ~= setting.default then
         name ..= " *"
     end
-    local lines = {
+    local lines: ui.GroupProps = {
         gap = 2,
         key = setting.key,
         ui.row({
@@ -110,33 +117,33 @@ local function row(section, setting)
     return ui.column(lines)
 end
 
-local function view()
+local function view(): ui.Node
     local sections = settings.list()
-    local names = {}
+    local names: { string } = {}
     for _, section in sections do
         table.insert(names, section.name)
     end
     local index = index_of(names, shown)
     local section = sections[index]
     shown = section.name
-    local rows = { max_height = 420, gap = 0 }
+    local rows: ui.ListProps = { max_height = 420, gap = 0 }
     for _, setting in section.settings do
         table.insert(rows, row(section.name, setting))
     end
-    local top = {
+    local top: ui.GroupProps = {
         gap = 10,
         ui.menu({
             choices = names,
             selected = index,
             width = 240,
             fill_across = false,
-            on_change = function(_, name)
+            on_change = function(_: number, name: string)
                 shown = name
-                win:refresh()
+                refresh()
             end,
         }),
     }
-    local about = { gap = 2 }
+    local about: ui.GroupProps = { gap = 2 }
     for line in string.gmatch(section.help, "[^\n]+") do
         table.insert(about, ui.text({ line, color = ui.theme.dim }))
     end
@@ -146,33 +153,34 @@ local function view()
     return ui.column(top)
 end
 
-win = ui.window({
+local window = ui.window({
     title = "Settings",
     width = 580,
     modal = true,
     level = 20,
     view = view,
-    on_close = function(w)
+    on_close = function(w: ui.Window)
         w:close()
     end,
-    on_back = function(w)
+    on_back = function(w: ui.Window)
         w:close()
     end,
 })
+win = window
 
 function panel.toggle()
-    if win:is_open() then
-        win:close()
+    if window:is_open() then
+        window:close()
     else
         seen = settings.changes()
-        win:open()
+        window:open()
     end
 end
 
 function panel.frame()
-    if win:is_open() and settings.changes() ~= seen then
+    if window:is_open() and settings.changes() ~= seen then
         seen = settings.changes()
-        win:refresh()
+        window:refresh()
     end
 end
 

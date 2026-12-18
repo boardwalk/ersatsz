@@ -1,0 +1,8 @@
+{
+    "languageMode": "strict",
+    "lintErrors": true,
+    "aliases": {
+        "host": "./types/host",
+        "settings": "./types/settings"
+    }
+}

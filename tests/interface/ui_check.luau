@@ -3,8 +3,8 @@
 -- scripts. Its frame fails, saying which checks did, if any does; and draws
 -- two windows over each other, whose order the program checks.
 
-local host = require("host")
-local ui = require("ui")
+local host = require("@host")
+local ui = require("./ui")
 
 local failed = {}
 
@@ -112,7 +112,7 @@ local function check_refresh()
     expect(plain.tree.children[2].state and plain.tree.children[2].state.mark, "children without keys keep it by place")
     order = { "x" }
     plain:refresh()
-    expect(plain.tree.state == nil and plain.tree.children[1].state == nil, "what changes kind starts afresh")
+    expect(plain.tree.state.mark == nil and plain.tree.children[1].state.mark == nil, "what changes kind starts afresh")
     win:close()
     plain:close()
 end

@@ -129,6 +129,23 @@ commit.
 - **The settings panel's arrows write the settings file at each step,**
   where a slider dragged by the mouse writes it once it is let go.
 
+## Luau types
+
+- **A misspelt field in a table given to a widget is not caught.** Luau
+  lets a table literal carry fields its type does not have, so
+  `ui.button({ on_clik = ... })` checks clean and the button does nothing.
+  A wrong type in a field that is spelt right is caught.
+- **Props types are written out whole, field by field.** Luau checked
+  tables given against intersections of table types wrongly (it refused
+  ones that fitted), so `ui.luau` repeats the common fields in each.
+- **The toolkit's tests (`tests/interface`) are not type-checked,** on
+  purpose: they build partial events and reach into node state.
+- **The settings file has no type yet.** A hand-edited settings file is
+  checked only by the settings module as it reads it.
+- **No editor has been tried.** `assets/interface/.luaurc` and the files
+  under `assets/interface/types` are what luau-lsp should read, but that
+  is untested.
+
 ## Interface text
 
 - **How heavy text looks was judged by eye from one picture**, on one

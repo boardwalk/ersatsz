@@ -1,6 +1,6 @@
 ---
 name: interface-toolkit
-description: "2026-12-17 GUI decision: own toolkit in Luau shaped like bzr's ui.lua, bzr's distance-field text ported, linear blending with coverage adjusted by text brightness; all 5 steps built on the interface branch, awaiting the user's review"
+description: "2026-12-17 GUI decision: own toolkit in Luau shaped like bzr's ui.lua, bzr's distance-field text ported, linear blending with coverage adjusted by text brightness; all 5 steps built, reviewed and merged to main"
 metadata:
   node_type: memory
   type: project
@@ -65,14 +65,12 @@ interface toolkit, for debugging and for polished game interfaces alike.
 **Why:** the user picks a solution once one is needed, and wants it
 integrated properly. bzr's approach worked well for them.
 
-**State:** all five steps are done. The user has not yet looked at the step 5
-pictures or tried the widgets or the panel by hand. Next is the big review
-of the whole branch, before it merges to main. Don't merge or push.
+**State:** all five steps are done. The review of the branch found five
+bugs, which were fixed in `654c7ff`. The branch was fast-forwarded into
+main on 2026-12-17. The user hasn't yet said whether they tried the widgets
+or the settings panel by hand. Open issues are under "Interface" and
+"Interface text" in `issues.md`.
 
-**How to apply:** on 2026-12-17 the user asked for all five steps to be worked
-through on the `interface` branch, committing at natural points, with one
-big review of the branch before it merges to main. Go on from step to step
-without waiting. Stop for the user only for what needs their eye or hands
-(widget looks, gamepad feel), or for a design-shaping surprise. Record other
-calls in commit messages and `issues.md` for that review. Open issues are under "Interface text" in `issues.md`. See
+**How to apply:** the toolkit is now ordinary code on main. Build interface
+work on `ui.luau` and the host, not beside them. Open issues are under "Interface text" in `issues.md`. See
 [[cpu-decides-gpu-draws]] and [[no-unused-support]].

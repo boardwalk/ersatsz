@@ -4,11 +4,12 @@
     uv run build.py --config release     debug, release, asan or tsan
     uv run build.py run client           build, then run a program
     uv run build.py run headless -- 600  arguments after "--" go to the program
-    uv run build.py check                build, then run the self-checks, verify the
-                                         recorded checksums and compare rendered frames
-                                         with their references
+    uv run build.py check                build, then run the self-checks, check the Luau
+                                         scripts' types, verify the recorded checksums
+                                         and compare rendered frames with their references
     uv run build.py package              build release and archive it into build/dist/
-    uv run build.py lint                 clang-tidy over src/
+    uv run build.py lint                 clang-tidy over src/, then Luau's type checker
+                                         and linter over assets/interface
     uv run build.py format               clang-format src/ in place (--check only reports)
     uv run build.py clean                delete build/
 
@@ -110,10 +111,13 @@ class Library:
     # Other libraries whose headers this one needs. A module that uses this
     # library gets those too.
     uses: tuple[str, ...] = ()
+    # The folder under vendor it is fetched into, if not its name: another
+    # part of a library fetched once.
+    vendor: str = ""
 
     @property
     def dir(self) -> Path:
-        return ROOT / "vendor" / self.name
+        return ROOT / "vendor" / (self.vendor or self.name)
 
 
 LUAU_PARTS = ("Common", "Ast", "Bytecode", "Compiler", "VM")
@@ -133,6 +137,22 @@ LIBRARIES = [
         include_dirs=tuple(f"{part}/include" for part in LUAU_PARTS),
         public_include_dirs=("VM/include", "Compiler/include"),
         flags=("-fno-math-errno",),
+    ),
+    # Luau's type checker and linter, from the same sources, for
+    # ersatsz-luaucheck alone: the game never checks its scripts' types.
+    Library(
+        name="LuauAnalysis",
+        version="0.749",
+        sha256="ba0305786382ea428a79cf6db3a89fef7ae56e129e188cd7d0d791949c21f031",
+        url="https://github.com/luau-lang/luau/archive/refs/tags/{version}.tar.gz",
+        archive_dir="luau-{version}",
+        marker="Sources.cmake",
+        sources=("Analysis/src/*.cpp", "Config/src/*.cpp"),
+        include_dirs=tuple(f"{part}/include" for part in ("Analysis", "Config", *LUAU_PARTS)),
+        public_include_dirs=("Analysis/include", "Config/include", "Ast/include", "Common/include"),
+        flags=("-fno-math-errno",),
+        uses=("Luau",),
+        vendor="Luau",
     ),
     # Physics. JPH_CROSS_PLATFORM_DETERMINISTIC makes it give the same results
     # on every compiler and processor, at a small cost in speed. No processor
@@ -368,6 +388,13 @@ MODULES = [
     Module("worldcheck", program="ersatsz-worldcheck", uses=("world",), shipped=False),
     Module("mapgen", program="ersatsz-mapgen", uses=("world", "image"), shipped=False),
     Module("scriptcheck", program="ersatsz-scriptcheck", libraries=("Luau",), shipped=False),
+    Module(
+        "luaucheck",
+        program="ersatsz-luaucheck",
+        uses=("interface", "text", "settings"),
+        libraries=("LuauAnalysis",),
+        shipped=False,
+    ),
     Module("settingscheck", program="ersatsz-settingscheck", uses=("settings",), shipped=False),
     Module(
         "textcheck",
@@ -943,7 +970,7 @@ def command_check(args: argparse.Namespace) -> None:
         # Programs that check themselves and only have to succeed.
         selves = {
             name: start([plan.programs[name]])
-            for name in ("worldcheck", "settingscheck", "textcheck", "interfacecheck")
+            for name in ("worldcheck", "settingscheck", "textcheck", "interfacecheck", "luaucheck")
         }
         # The map generator checks the map it makes: a small one is enough here.
         made = start(
@@ -1082,6 +1109,10 @@ def command_lint(args: argparse.Namespace) -> None:
     if failed:
         fail(f"clang-tidy: problems in {failed} of {len(sources)} files")
     print(f"clang-tidy: {len(sources)} files clean")
+    # The scripts, by Luau's own checker and linter: see src/luaucheck.
+    luaucheck = plan.programs["luaucheck"]
+    run([require_tool("ninja"), "-f", str(plan.ninja_file), str(luaucheck)], quiet=True)
+    run([str(luaucheck)])
 
 
 def command_format(args: argparse.Namespace) -> None:
@@ -1138,7 +1169,7 @@ def main() -> None:
     run_parser.add_argument("args", nargs=argparse.REMAINDER)
     commands.add_parser("check", help="build, then verify the recorded checksums")
     commands.add_parser("package", help="build release and archive it into build/dist/")
-    commands.add_parser("lint", help="run clang-tidy over src/")
+    commands.add_parser("lint", help="run clang-tidy over src/ and check the Luau scripts")
     format_parser = commands.add_parser("format", help="run clang-format over src/")
     format_parser.add_argument("--check", action="store_true", help="report, do not rewrite")
     commands.add_parser("clean", help="delete build/")

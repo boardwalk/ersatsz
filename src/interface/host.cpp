@@ -225,7 +225,8 @@ struct Host::Running {
 
         deadline = Clock::now() + kStartFor;
         lua_pushcfunction(L, require, "require");
-        lua_pushlstring(L, entry.data(), entry.size());
+        const std::string path = "./" + entry;
+        lua_pushlstring(L, path.data(), path.size());
         const int status = lua_pcall(L, 1, 1, 0);
         deadline.reset();
         if (status != LUA_OK) {
@@ -309,20 +310,16 @@ struct Host::Running {
     static void push_event(lua_State* L, const Event& event) {
         lua_createtable(L, 0, 8);
         const auto text = [&](const char* key, const std::string& value) {
-            if (!value.empty()) {
-                lua_pushlstring(L, value.data(), value.size());
-                lua_setfield(L, -2, key);
-            }
+            lua_pushlstring(L, value.data(), value.size());
+            lua_setfield(L, -2, key);
         };
         const auto number = [&](const char* key, float value) {
             lua_pushnumber(L, static_cast<double>(value));
             lua_setfield(L, -2, key);
         };
         const auto truth = [&](const char* key, bool value) {
-            if (value) {
-                lua_pushboolean(L, 1);
-                lua_setfield(L, -2, key);
-            }
+            lua_pushboolean(L, value ? 1 : 0);
+            lua_setfield(L, -2, key);
         };
         text("kind", event.kind);
         text("name", event.name);
@@ -330,7 +327,7 @@ struct Host::Running {
         number("x", event.x);
         number("y", event.y);
         number("value", event.value);
-        truth("repeat", event.repeat);
+        truth("repeated", event.repeat);
         truth("shift", event.shift);
         truth("ctrl", event.ctrl);
         truth("alt", event.alt);
@@ -406,21 +403,35 @@ struct Host::Running {
         }
     }
 
-    // require(name): what the folder's name.luau gave back, run the first
-    // time it is asked for, in a thread of its own with its own globals.
+    // require("./name"): what the folder's name.luau gave back, run the
+    // first time it is asked for, in a thread of its own with its own
+    // globals. require("@host") and require("@settings"): what the game
+    // gives the scripts.
     static int require(lua_State* L) {
         std::size_t length = 0;
         const char* given = luaL_checklstring(L, 1, &length);
-        const std::string name(given, length);
+        const std::string_view path(given, length);
         lua_getfield(L, LUA_REGISTRYINDEX, kModules);
+        if (path.starts_with('@')) {
+            lua_getfield(L, -1, std::string(path).c_str());
+            if (lua_isnil(L, -1)) {
+                luaL_error(L, "require: there is no %s; the game gives @host and @settings",
+                           std::string(path).c_str());
+            }
+            return 1;
+        }
+        if (!path.starts_with("./") || !plain_name(path.substr(2))) {
+            luaL_error(L,
+                       "require: \"%s\" is not ./NAME, for NAME.luau beside the script, nor "
+                       "@host or @settings",
+                       std::string(path).c_str());
+        }
+        const std::string name(path.substr(2));
         lua_getfield(L, -1, name.c_str());
         if (!lua_isnil(L, -1)) {
             return 1;
         }
         lua_pop(L, 1);
-        if (!plain_name(name)) {
-            luaL_error(L, "require: \"%s\" is not the name of a script", name.c_str());
-        }
         if (running_now(L, name)) {
             luaL_error(L, "require: %s.luau requires itself", name.c_str());
         }
@@ -735,30 +746,118 @@ struct Host::Running {
         return 3;
     }
 
-    // The host's table, kept as the script "host" for require to give.
+    // The host's table, kept as "@host" for require to give, and the
+    // settings' as "@settings".
     static void register_host(lua_State* L) {
         lua_getfield(L, LUA_REGISTRYINDEX, kModules);
         lua_newtable(L);
-        const std::array<std::pair<const char*, lua_CFunction>, 7> functions = {
-            std::pair<const char*, lua_CFunction>{"fill", fill},
-            std::pair<const char*, lua_CFunction>{"text", draw_text},
-            std::pair<const char*, lua_CFunction>{"measure", measure},
-            std::pair<const char*, lua_CFunction>{"metrics", metrics},
-            std::pair<const char*, lua_CFunction>{"clip", clip},
-            std::pair<const char*, lua_CFunction>{"unclip", unclip},
-            std::pair<const char*, lua_CFunction>{"text_input", text_input},
-        };
-        for (const auto& [name, function] : functions) {
-            lua_pushcfunction(L, function, name);
-            lua_setfield(L, -2, name);
+        for (const HostFunction& function : kFunctions) {
+            lua_pushcfunction(L, function.function, function.name);
+            lua_setfield(L, -2, function.name);
         }
         lua_setreadonly(L, -1, 1);
-        lua_setfield(L, -2, "host");
+        lua_setfield(L, -2, "@host");
         push_settings(L);
-        lua_setfield(L, -2, "settings");
+        lua_setfield(L, -2, "@settings");
         lua_pop(L, 1);
     }
+
+    // A function the host gives the scripts, and its type, as Luau writes it.
+    struct HostFunction {
+        const char* name;
+        lua_CFunction function;
+        const char* type;
+    };
+    static constexpr std::array<HostFunction, 7> kFunctions = {
+        HostFunction{
+            .name = "fill",
+            .function = fill,
+            .type =
+                "(left: number, top: number, right: number, bottom: number, color: Color) -> ()",
+        },
+        HostFunction{
+            .name = "text",
+            .function = draw_text,
+            .type = "(x: number, baseline: number, words: string, size: number, color: Color, "
+                    "effects: Effects?) -> number",
+        },
+        HostFunction{
+            .name = "measure",
+            .function = measure,
+            .type = "(words: string, size: number) -> number",
+        },
+        HostFunction{
+            .name = "metrics",
+            .function = metrics,
+            .type = "(size: number) -> (number, number, number)",
+        },
+        HostFunction{
+            .name = "clip",
+            .function = clip,
+            .type = "(left: number, top: number, right: number, bottom: number) -> ()",
+        },
+        HostFunction{.name = "unclip", .function = unclip, .type = "() -> ()"},
+        HostFunction{
+            .name = "text_input",
+            .function = text_input,
+            .type = "(wanted: boolean) -> ()",
+        },
+    };
 };
+
+std::string host_types() {
+    std::string types = R"(--!strict
+-- What require("@host") gives the interface's scripts, for the type checker
+-- and for editors. Written by `ersatsz-luaucheck --write` from
+-- src/interface/host.cpp: change it there.
+
+-- A colour as it is picked, {r, g, b, a}, each from 0 to 1; a is 1 if it is
+-- left out.
+export type Color = { number }
+-- What host.text may draw under a line of text: each a colour, with its
+-- sizes in points.
+export type Outline = { [number]: number, width: number? }
+export type Shadow = { [number]: number, x: number?, y: number?, softness: number? }
+export type Glow = { [number]: number, width: number? }
+export type Effects = { outline: Outline?, shadow: Shadow?, glow: Glow? }
+
+-- What the client says of how things stand, by name.
+export type Fact = number | string | { string }
+export type Facts = { [string]: Fact }
+
+-- An event from the player's devices. Every field is there; those that say
+-- nothing of this kind are "", 0 or false.
+export type Event = {
+    kind: string,
+    name: string,
+    text: string,
+    x: number,
+    y: number,
+    value: number,
+    repeated: boolean,
+    shift: boolean,
+    ctrl: boolean,
+    alt: boolean,
+}
+
+-- What an entry gives back.
+export type Entry = {
+    frame: (facts: Facts, width: number, height: number) -> (),
+    event: ((event: Event) -> boolean)?,
+}
+
+export type Host = {
+)";
+    for (const Host::Running::HostFunction& function : Host::Running::kFunctions) {
+        types += "    ";
+        types += function.name;
+        types += ": ";
+        types += function.type;
+        types += ",\n";
+    }
+    types += "}\n\nreturn (nil :: any) :: Host\n";
+    return types;
+}
 
 Host::Host(std::filesystem::path folder, std::string entry, text::Fonts& fonts, text::FaceId face)
     : running_(std::make_unique<Running>(std::move(folder), std::move(entry), fonts, face)) {

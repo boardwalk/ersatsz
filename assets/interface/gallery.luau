@@ -3,7 +3,8 @@
 -- with --interface gallery. The window is modal, and the focus is moved to
 -- its first widget as the keyboard would, to show it.
 
-local ui = require("ui")
+local host = require("@host")
+local ui = require("./ui")
 
 local volume = 0.6
 local shadows = true
@@ -11,13 +12,12 @@ local subtitles = false
 local quality = 2
 local name = "Wanderer"
 
-local gallery
-gallery = ui.window({
+local gallery = ui.window({
     title = "Widgets",
     modal = true,
     on_close = function() end,
-    view = function()
-        local rows = { gap = 0 }
+    view = function(): ui.Node
+        local rows: ui.ListProps = { gap = 0 }
         for i = 1, 12 do
             table.insert(rows, ui.text({ `Row {i} of a list that scrolls`, key = i, height = 22 }))
         end
@@ -47,13 +47,26 @@ gallery = ui.window({
     end,
 })
 gallery:open()
-ui.event({ kind = "key_down", name = "tab" })
+ui.event({
+    kind = "key_down",
+    name = "tab",
+    text = "",
+    x = 0,
+    y = 0,
+    value = 0,
+    repeated = false,
+    shift = false,
+    ctrl = false,
+    alt = false,
+})
 
-return {
-    frame = function(_facts, width, height)
+local entry: host.Entry = {
+    frame = function(_facts: host.Facts, width: number, height: number)
         ui.frame(width, height)
     end,
-    event = function(e)
+    event = function(e: host.Event): boolean
         return ui.event(e)
     end,
 }
+
+return entry

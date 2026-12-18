@@ -3,7 +3,7 @@
 -- uses to headings. The "text" picture check draws it (build.py), with
 -- --interface text_sample.
 
-local host = require("host")
+local host = require("@host")
 
 local MARGIN = 8
 local SIZES = { 10, 12, 14, 16, 20, 26 }
@@ -16,8 +16,8 @@ local PANELS = {
     { ground = { 0.906, 0.901, 0.881, 0.9 }, ink = { 0.1, 0.1, 0.112 } },
 }
 
-return {
-    frame = function(_facts, width, height)
+local entry: host.Entry = {
+    frame = function(_facts: host.Facts, width: number, height: number)
         local panel = (height - 3 * MARGIN) / 2
         local top = MARGIN
         for _, colours in PANELS do
@@ -31,3 +31,5 @@ return {
         end
     end,
 }
+
+return entry

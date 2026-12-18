@@ -13,4 +13,4 @@ Work and commit on `main` unless the user says otherwise for a specific piece of
 **Why:** solo prototype; the user moved work back off a `graybox` feature branch I had created by default (2026-12-07).
 **How to apply:** don't branch before committing in this repo. Still only commit when asked. See [[project-overview]].
 
-Exception, 2026-12-17: the interface toolkit's 5-step plan is on the `interface` branch, at the user's request. Commit there at natural points (each step's end, or more often) without asking each time. The user reviews the whole branch at the end, before it merges to main. See [[interface-toolkit]].
+Past exception: the interface toolkit's 5-step plan was built on an `interface` branch at the user's request (2026-12-17), with commits at natural points and one review of the whole branch at the end. It was fast-forwarded into main the same day, so the exception is over and work is back on main. If the user asks for a branch for a plan again, that pattern worked: commit as you go, review at the end, merge when they say so. See [[interface-toolkit]].
