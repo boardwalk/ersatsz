@@ -35,7 +35,6 @@ struct Constants {
     std::array<float, 2> unused1{};
     Mat4 clip_to_world;
     Mat4 previous_view_projection;
-    std::array<float, 4> shift{};
     std::array<float, 4> eye{};
     std::array<float, 4> previous_eye{};
 };
@@ -44,7 +43,7 @@ static_assert(offsetof(Constants, device_to_view_depth) == 48 &&
                   offsetof(Constants, tan_half_fov) == 80 && offsetof(Constants, spd_mips) == 96 &&
                   offsetof(Constants, clip_to_world) == 112 &&
                   offsetof(Constants, previous_view_projection) == 176 &&
-                  offsetof(Constants, shift) == 240 && sizeof(Constants) == 288,
+                  offsetof(Constants, eye) == 240 && sizeof(Constants) == 272,
               "Constants is not laid out as fsr3.slang reads it");
 
 // The passes, by their entry points, in the order they run.
@@ -121,10 +120,6 @@ constexpr std::array kSpecs = {
     // The output, light past white and all.
     Spec{.format = VK_FORMAT_R16G16B16A16_SFLOAT, .size = Size::Whole, .levels = false},
 };
-
-// The camera's moving further than this between two frames is taken as a
-// jump, which begins the gathering again.
-constexpr float kJumpMetres = 20.0F;
 
 // The SDK's Halton sequence, which the jitter follows.
 float halton(std::int32_t index, std::int32_t base) {
@@ -227,7 +222,7 @@ std::uint32_t groups(std::int32_t pixels, std::int32_t size) {
 }
 
 // What a binding of fsr3.slang is given.
-enum class Use : std::uint8_t { Constants, Sampler, Color, Depth, Read, Write, State };
+enum class Use : std::uint8_t { Constants, Sampler, Color, Depth, Moved, Read, Write, State };
 
 // A binding, and the image it reads or writes in each set: the first set's,
 // then the second's, which differ for a pair of images taken in turns.
@@ -279,6 +274,7 @@ std::span<const Slot> slots() {
         Slot{.use = Use::Write, .first = History2, .second = History1},
         Slot{.use = Use::Write, .first = Output, .second = Output},
         Slot{.use = Use::State},
+        Slot{.use = Use::Moved},
     };
     return kSlots;
 }
@@ -348,6 +344,7 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
             break;
         case Use::Color:
         case Use::Depth:
+        case Use::Moved:
         case Use::Read:
             add(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
             break;
@@ -501,6 +498,7 @@ bool Fsr3::make_images(Extent size, std::string& error) {
     // The world's images are made again after these, and given to read_from.
     color_ = VK_NULL_HANDLE;
     depth_ = VK_NULL_HANDLE;
+    moved_ = VK_NULL_HANDLE;
     return true;
 }
 
@@ -584,9 +582,10 @@ void Fsr3::destroy_images() {
     }
 }
 
-void Fsr3::read_from(VkImageView color, VkImageView depth) {
+void Fsr3::read_from(VkImageView color, VkImageView depth, VkImageView moved) {
     color_ = color;
     depth_ = depth;
+    moved_ = moved;
     write_sets();
 }
 
@@ -635,6 +634,11 @@ void Fsr3::write_sets() {
                 info.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
                 write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
                 break;
+            case Use::Moved:
+                info.imageView = moved_;
+                info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+                break;
             case Use::Read:
                 info.imageView = image.view;
                 write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
@@ -676,12 +680,18 @@ void Fsr3::choose_jitter(Extent render, Extent size, bool moving) {
     jitter_index_ += 1;
 }
 
+std::array<float, 2> Fsr3::jitter_in_clip() const {
+    return {
+        2.0F * jitter_[0] / static_cast<float>(render_.width),
+        2.0F * jitter_[1] / static_cast<float>(render_.height),
+    };
+}
+
 Mat4 Fsr3::jittered(const Mat4& view_projection) const {
     // The picture moved right and down by the jitter, as the SDK's own
     // programs move it: in clip space, whose y points down the picture, in
     // proportion to w.
-    const float right = 2.0F * jitter_[0] / static_cast<float>(render_.width);
-    const float down = 2.0F * jitter_[1] / static_cast<float>(render_.height);
+    const auto [right, down] = jitter_in_clip();
     Mat4 moved = view_projection;
     for (int column = 0; column < 4; ++column) {
         moved.at(column, 0) += right * view_projection.at(column, 3);
@@ -718,29 +728,15 @@ void Fsr3::record(VkCommandBuffer commands, const Camera& camera, bool jumped) {
         static_cast<std::int32_t>(size_.height),
     };
 
-    // Where the last frame measured from, seen from here; and how far the
-    // camera moved.
-    std::array<float, 4> shift{};
-    float moved = 0.0F;
-    if (h.any) {
-        for (std::size_t axis = 0; axis < 3; ++axis) {
-            shift.at(axis) = static_cast<float>(camera.origin.at(axis) - h.camera.origin.at(axis));
-        }
-        const Vec3 now = camera.eye + Vec3(shift[0], shift[1], shift[2]);
-        const Vec3 step = now - h.camera.eye;
-        moved = std::sqrt(dot(step, step));
-    }
     // Not when the render size changes: FSR 3 is made for one that changes
     // from frame to frame, and is given the last frame's.
     const bool first = h.fresh;
-    const bool reset = first || !h.any || jumped || moved > kJumpMetres;
+    const bool reset = first || !h.any || jumped;
     h.fresh = false;
-    const Camera& before = reset ? camera : h.camera;
     if (reset) {
         h.render = render;
         h.upscale = upscale;
         h.jitter = jitter_;
-        shift = {};
     }
 
     // The constants, as the SDK's dispatch works them out.
@@ -788,10 +784,9 @@ void Fsr3::record(VkCommandBuffer commands, const Camera& camera, bool jumped) {
     k.spd_mips = static_cast<std::uint32_t>(
         std::min(std::floor(std::log2(static_cast<float>(std::max(render[0], render[1])))), 12.0F));
     k.clip_to_world = inverse(camera.view_projection);
-    k.previous_view_projection = before.view_projection;
-    k.shift = shift;
+    k.previous_view_projection = camera.view_projection_before;
     k.eye = {camera.eye.x, camera.eye.y, camera.eye.z, 0.0F};
-    k.previous_eye = {before.eye.x, before.eye.y, before.eye.z, 0.0F};
+    k.previous_eye = {camera.eye_before.x, camera.eye_before.y, camera.eye_before.z, 0.0F};
 
     if (first) {
         std::vector<VkImageMemoryBarrier2> layouts;
@@ -877,7 +872,6 @@ void Fsr3::record(VkCommandBuffer commands, const Camera& camera, bool jumped) {
     h.render = render;
     h.upscale = upscale;
     h.jitter = jitter_;
-    h.camera = camera;
 }
 
 } // namespace render

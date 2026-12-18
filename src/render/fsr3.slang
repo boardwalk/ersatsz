@@ -7,9 +7,10 @@
 // Each frame the world is drawn with its projection moved by a fraction of a
 // pixel, a different fraction each frame, and the passes gather the frames
 // into one at the picture's size, each frame's pixels put back where they have
-// since moved. A pixel's motion is the camera's: worked out from its depth and
-// the camera of this frame and the last (camera_motion). The world's light is
-// given as it is, 1 white and more brighter; FSR 3 squeezes it itself.
+// since moved. How far each pixel moved is drawn with the world (mesh.slang),
+// except where nothing was drawn, the sky, which only the camera's turning
+// moves (sky_motion). The world's light is given as it is, 1 white and more
+// brighter; FSR 3 squeezes it itself.
 //
 // Its images are the picture's size, which the size the world is drawn at
 // never exceeds: what is read of them at that smaller size is kept within it.
@@ -38,12 +39,10 @@ struct Constants
     float2 unused1;
     // The camera: this frame's view and projection without its jitter, the
     // other way, from clip space to the scene's; the last frame's, without
-    // its jitter; what to add to a point to have it as the last frame
-    // measured it; and the eye this frame, and the last frame's in its own
-    // measure (w unused).
+    // its jitter; and the eye this frame and the last (w unused). The last
+    // frame's are measured as this frame's scene is.
     float4x4 clip_to_world;
     float4x4 previous_view_projection;
-    float4 shift;
     float4 eye;
     float4 previous_eye;
 };
@@ -94,6 +93,8 @@ struct Constants
 // SPD's counter (bytes 0 to 3), and the frame's luma as the luma pyramid
 // leaves it (bytes 16 to 31).
 [[vk::binding(35, 0)]] globallycoherent RWByteAddressBuffer state;
+// How far what each pixel of the world shows moved since the last frame.
+[[vk::binding(36, 0)]] Texture2D<float2> input_moved;
 
 // ---- The SDK's core, then what its passes ask of the program ----
 
@@ -168,22 +169,16 @@ int2 in_upscale(int2 at) { return clamp(at, int2(0, 0), fsr.upscale_size - 1); }
 // up to whole groups.
 bool inside(int2 at, int2 size) { return all(at >= int2(0, 0)) && all(at < size); }
 
-// Where the point a pixel shows was on the screen the last frame, as an
-// offset in the picture's share (the SDK's motion), from its depth and the
-// camera of either frame: unprojected without this frame's jitter, moved
-// into the last frame's measure, and projected without the last frame's
-// jitter. What was drawn at the furthest the camera sees, the sky, is as
-// far as can be: only the camera's turning moves it. Clip space's y points
-// down the screen, as the picture's does.
-float2 camera_motion(int2 at)
+// Where the sky at a pixel was on the screen the last frame, as an offset
+// in the picture's share (the SDK's motion): as far off as can be, so that
+// only the camera's turning moves it. Unprojected without this frame's
+// jitter, and projected without the last frame's. Clip space's y points down
+// the screen, as the picture's does.
+float2 sky_motion(int2 pixel)
 {
-    const int2 pixel = in_render(at);
-    const float depth = input_depth.Load(int3(pixel, 0));
     const float2 ndc = ((float2(pixel) + 0.5) / float2(fsr.render_size)) * 2.0 - 1.0;
-    const float4 seen = mul(fsr.clip_to_world, float4(ndc, depth, 1.0));
-    const float3 point = seen.xyz / seen.w;
-    const float3 then = depth <= 0.0 ? fsr.previous_eye.xyz + (point - fsr.eye.xyz)
-                                     : point + fsr.shift.xyz;
+    const float4 seen = mul(fsr.clip_to_world, float4(ndc, 0.0, 1.0));
+    const float3 then = fsr.previous_eye.xyz + ((seen.xyz / seen.w) - fsr.eye.xyz);
     const float4 clip = mul(fsr.previous_view_projection, float4(then, 1.0));
     if (clip.w <= 1.0e-6)
     {
@@ -194,7 +189,11 @@ float2 camera_motion(int2 at)
 
 FfxFloat32 LoadInputDepth(FfxInt32x2 at) { return input_depth.Load(int3(in_render(at), 0)); }
 FfxFloat32x3 LoadInputColor(FfxInt32x2 at) { return input_color.Load(int3(in_render(at), 0)).rgb; }
-FfxFloat32x2 LoadInputMotionVector(FfxInt32x2 at) { return camera_motion(at); }
+FfxFloat32x2 LoadInputMotionVector(FfxInt32x2 at)
+{
+    const int3 pixel = int3(in_render(at), 0);
+    return input_depth.Load(pixel) <= 0.0 ? sky_motion(pixel.xy) : input_moved.Load(pixel);
+}
 
 // No reactive mask, and no transparency and composition mask, yet.
 FfxFloat32 LoadReactiveMask(FfxInt32x2 at) { return 0.0; }

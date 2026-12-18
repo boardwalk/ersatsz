@@ -1,6 +1,7 @@
 #include "client/tumble_view.h"
 
 #include <cmath>
+#include <cstddef>
 
 namespace client {
 
@@ -34,7 +35,7 @@ render::Color color_of(const tumble::BodyView& body) {
 } // namespace
 
 render::Scene tumble_scene(const tumble::World& world, const TumbleMeshes& meshes,
-                           const OrbitCamera& camera) {
+                           const OrbitCamera& camera, const std::vector<render::Mat4>& before) {
     render::Scene scene;
     scene.camera = camera.camera();
     std::vector<render::Instance>& instances = scene.view.solids;
@@ -57,6 +58,11 @@ render::Scene tumble_scene(const tumble::World& world, const TumbleMeshes& meshe
         .color = kCharacter,
         .far_form = {},
     });
+    if (before.size() == instances.size()) {
+        for (std::size_t i = 0; i < instances.size(); ++i) {
+            instances[i].before = before[i];
+        }
+    }
     return scene;
 }
 

@@ -213,6 +213,7 @@ public:
     }
 
     void frame(float seconds, float between) override {
+        drawn_before_ = drawn_now_;
         between_ = between;
         fade_in(seconds);
         const Push look = stick(devices_, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY);
@@ -239,6 +240,14 @@ public:
 
         // The land that is drawn follows the point the camera looks at.
         follow_land(renderer_, level_, meshes_, world::cell_of(focus_), steady_);
+
+        drawn_now_ = drawn();
+        if (flying_) {
+            drawn_now_.feet = feet_now();
+            drawn_now_.facing = flying_facing_;
+        }
+        jumped_ = jump_;
+        jump_ = false;
     }
 
     [[nodiscard]] render::Scene scene() const override {
@@ -248,6 +257,7 @@ public:
         const world::Position view = world::position_of(world::first_cell(focus_.sector));
 
         render::Scene scene;
+        scene.jumped = jumped_;
         scene.origin = {
             std::int64_t{view.sector.x} * world::kSectorSize,
             std::int64_t{view.sector.y} * world::kSectorSize,
@@ -282,13 +292,15 @@ public:
             // The character on this side of the doorway it has gone through,
             // while it is in the doorway, of which only what has not gone
             // through yet shows: the doorway hides the rest.
-            const sim::CharacterView real = drawn();
-            const world::Position feet = world::back_through(*behind_, real.feet);
-            if (in_doorway(*behind_, world::moved(feet, kMiddle))) {
-                std::ranges::move(
-                    body_instances(view, feet,
-                                   world::quarter_turned(real.facing, back_turn(*behind_))),
-                    std::back_inserter(character));
+            const world::Portal& portal = *behind_;
+            if (in_doorway(portal,
+                           world::moved(world::back_through(portal, drawn().feet), kMiddle))) {
+                std::ranges::move(followed([&](const sim::CharacterView& real) {
+                                      return body_instances(
+                                          view, world::back_through(portal, real.feet),
+                                          world::quarter_turned(real.facing, back_turn(portal)));
+                                  }),
+                                  std::back_inserter(character));
             }
         }
         scene.view =
@@ -343,7 +355,16 @@ public:
         const world::Position far_target = world::through(portal, target);
         const world::Position view = world::position_of(world::first_cell(far_target.sector));
 
-        render::Through through{.camera = camera, .view = {}};
+        render::Through through{
+            .camera = camera,
+            .origin =
+                {
+                    std::int64_t{view.sector.x} * world::kSectorSize,
+                    std::int64_t{view.sector.y} * world::kSectorSize,
+                    std::int64_t{view.sector.z} * world::kSectorSize,
+                },
+            .view = {},
+        };
         through.camera.position = to_render(world::from_to(view, far_eye));
         through.camera.target = to_render(world::from_to(view, far_target));
         // The doorway is a plane. What is between the camera and there is on
@@ -366,10 +387,12 @@ public:
         // A character in the doorway, its middle not yet through, is already
         // coming out of the far side: what has gone through of it shows
         // there, the rest cut away with what is on this side.
-        const sim::CharacterView real = drawn();
-        if (!behind_ && !flying_ && in_doorway(portal, world::moved(real.feet, kMiddle))) {
-            std::ranges::move(body_instances(view, world::through(portal, real.feet),
-                                             world::quarter_turned(real.facing, portal.turn)),
+        if (!behind_ && !flying_ && in_doorway(portal, world::moved(drawn().feet, kMiddle))) {
+            std::ranges::move(followed([&](const sim::CharacterView& real) {
+                                  return body_instances(
+                                      view, world::through(portal, real.feet),
+                                      world::quarter_turned(real.facing, portal.turn));
+                              }),
                               std::back_inserter(things));
         }
         through.view = view_beyond(meshes_, plane, far_target, view, things);
@@ -435,6 +458,7 @@ private:
     void snap() {
         latest_ = game_->partition().character();
         last_ = latest_;
+        drawn_now_ = latest_;
     }
 
     // The character as it is drawn: `between_` of the way from where the tick
@@ -520,6 +544,7 @@ private:
     // it looked.
     void take_off() {
         flying_ = true;
+        jump_ = true;
         steering_ = {};
         const sim::CharacterView character = drawn();
         flying_facing_ = character.facing;
@@ -653,6 +678,7 @@ private:
             if (gone) {
                 camera_.carry(*behind_);
                 behind_.reset();
+                jump_ = true;
             }
         }
         focus_ = camera_.shot().aim;
@@ -680,10 +706,18 @@ private:
         }
         behind_ = *gone;
         behind_way_ = way_through(*gone, world::moved(before, kMiddle));
-        last_.feet = world::through(*gone, last_.feet);
-        last_.velocity = world::quarter_turned(last_.velocity, gone->turn);
-        last_.facing = world::quarter_turned(last_.facing, gone->turn);
-        last_.ground_up = world::quarter_turned(last_.ground_up, gone->turn);
+        last_ = carried(last_, *gone);
+        drawn_now_ = carried(drawn_now_, *gone);
+    }
+
+    // `character` carried through `portal`.
+    [[nodiscard]] static sim::CharacterView carried(sim::CharacterView character,
+                                                    const world::Portal& portal) {
+        character.feet = world::through(portal, character.feet);
+        character.velocity = world::quarter_turned(character.velocity, portal.turn);
+        character.facing = world::quarter_turned(character.facing, portal.turn);
+        character.ground_up = world::quarter_turned(character.ground_up, portal.turn);
+        return character;
     }
 
     // Puts the camera at once where it would settle round the character, and
@@ -692,6 +726,7 @@ private:
     // Whether it is outdoors depends on where it looks, so it is put once to
     // find that out, and again framed for it.
     void cut_camera() {
+        jump_ = true;
         snap();
         behind_.reset();
         camera_.cut(subject());
@@ -831,15 +866,34 @@ private:
         };
     }
 
+    // The instances `parts` makes of the character as it is drawn, each
+    // with where it was drawn the frame before, from the same made of the
+    // character as it was drawn then.
+    template <typename Parts>
+    [[nodiscard]] std::vector<render::Instance> followed(const Parts& parts) const {
+        std::vector<render::Instance> now = parts(drawn_now_);
+        const std::vector<render::Instance> before = parts(drawn_before_);
+        if (before.size() == now.size()) {
+            for (std::size_t i = 0; i < now.size(); ++i) {
+                if (before[i].mesh.value == now[i].mesh.value) {
+                    now[i].before = before[i].transform;
+                }
+            }
+        }
+        return now;
+    }
+
     // The character: its body, and a shadow straight below to show where a
     // jump will come down. `view` is where the scene is measured from.
     [[nodiscard]] std::vector<render::Instance>
     character_instances(const world::Position& view) const {
-        sim::CharacterView character = drawn();
-        if (flying_) {
-            character.feet = feet_now();
-            character.facing = flying_facing_;
-        }
+        return followed(
+            [&](const sim::CharacterView& character) { return character_parts(view, character); });
+    }
+
+    // The same, of the character drawn as `character`.
+    [[nodiscard]] std::vector<render::Instance>
+    character_parts(const world::Position& view, const sim::CharacterView& character) const {
         const render::Vec3 feet = to_render(world::from_to(view, character.feet));
         std::vector<render::Instance> instances =
             body_instances(view, character.feet, character.facing);
@@ -937,6 +991,14 @@ private:
     sim::CharacterView last_;
     sim::CharacterView latest_;
     float between_ = 1.0F;
+    // The character as drawn this frame and the one before, where it flies
+    // when it does, and measured on the far side of a portal once it has
+    // gone through; and whether the camera
+    // has jumped since the frame before, and since the last frame began.
+    sim::CharacterView drawn_now_;
+    sim::CharacterView drawn_before_;
+    bool jumped_ = false;
+    bool jump_ = false;
 
     // What the camera looks at: walking, where the camera that follows the
     // character aims; flying, what the flying camera circles.

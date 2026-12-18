@@ -25,14 +25,15 @@ public:
     // Kind).
     static constexpr std::size_t kKinds = 18;
 
-    // A camera, as the passes need it to work out how far each pixel moved.
+    // A camera, as the passes need it: to read depth by, and to work out
+    // how far the sky moved.
     struct Camera {
-        // The scene to clip space, without the jitter.
+        // The scene to clip space, without the jitter, this frame and the
+        // last, both measured as this frame's scene is; and the eye in each.
         Mat4 view_projection;
+        Mat4 view_projection_before;
         Vec3 eye;
-        // Where the scene is measured from, in whole metres from wherever the
-        // program measures that from.
-        std::array<std::int64_t, 3> origin{};
+        Vec3 eye_before;
         float near = 0.0F;
         float far = 0.0F;
         float fov_y_radians = 0.0F;
@@ -54,9 +55,10 @@ public:
     // drawn bigger than, and begins gathering frames again. Nothing may be
     // drawing. read_from is to be called after.
     bool make_images(Extent size, std::string& error);
-    // Has the passes read the world's light and its depth from these from
-    // now on. Nothing may be drawing.
-    void read_from(VkImageView color, VkImageView depth);
+    // Has the passes read the world's light, its depth, and how far what
+    // each of its pixels shows moved, from these from now on. Nothing may
+    // be drawing.
+    void read_from(VkImageView color, VkImageView depth, VkImageView moved);
 
     // Chooses the jitter of a frame about to be drawn at `render`, of a
     // picture `size` big; none unless `moving`, for a frame that will be
@@ -67,14 +69,16 @@ public:
     void forget() {
         history_.any = false;
     }
-    // `view_projection` moved by the frame's jitter.
+    // `view_projection` moved by the frame's jitter; and how far that moves
+    // the picture in clip space, right and down.
     [[nodiscard]] Mat4 jittered(const Mat4& view_projection) const;
+    [[nodiscard]] std::array<float, 2> jitter_in_clip() const;
 
     // Records the passes, for the frame drawn at the size given to
     // choose_jitter, from `camera`. `jumped` says the camera did not come
     // here from where it was, which begins gathering again. The world's
-    // light must be ready to be read, and its depth as well, in its
-    // read-only layout. The output is left ready for fragment shaders.
+    // light and motion must be ready to be read, and its depth as well, in
+    // its read-only layout. The output is left ready for fragment shaders.
     void record(VkCommandBuffer commands, const Camera& camera, bool jumped);
 
     // What the passes leave: the picture at its size, in the general layout.
@@ -109,7 +113,6 @@ private:
         std::array<float, 2> jitter{};
         std::array<std::int32_t, 2> render{};
         std::array<std::int32_t, 2> upscale{};
-        Camera camera;
     };
 
     bool make_image(std::size_t kind, Extent size, std::string& error);
@@ -133,6 +136,7 @@ private:
     Extent size_;
     VkImageView color_ = VK_NULL_HANDLE;
     VkImageView depth_ = VK_NULL_HANDLE;
+    VkImageView moved_ = VK_NULL_HANDLE;
 
     // The frame's jitter, in pixels of the size it is drawn at, and that
     // size; and where the jitter is in its sequence.

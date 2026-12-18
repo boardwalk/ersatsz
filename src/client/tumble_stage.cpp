@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace client {
 
@@ -36,8 +38,20 @@ public:
         world_.step(tick_);
     }
 
+    // What is drawn moves only as the world ticks, and is drawn as the last
+    // tick left it: where it was drawn the frame before is kept, for how far
+    // it moved since.
+    void frame(float /*seconds*/, float /*between*/) override {
+        drawn_before_ = std::move(drawn_now_);
+        drawn_now_.clear();
+        for (const render::Instance& instance :
+             tumble_scene(world_, meshes_, camera_, {}).view.solids) {
+            drawn_now_.push_back(instance.transform);
+        }
+    }
+
     [[nodiscard]] render::Scene scene() const override {
-        return tumble_scene(world_, meshes_, camera_);
+        return tumble_scene(world_, meshes_, camera_, drawn_before_);
     }
 
     [[nodiscard]] std::vector<std::string> status() const override {
@@ -50,6 +64,8 @@ private:
     tumble::World world_;
     OrbitCamera camera_;
     std::uint32_t tick_ = 0;
+    std::vector<render::Mat4> drawn_now_;
+    std::vector<render::Mat4> drawn_before_;
 };
 
 } // namespace

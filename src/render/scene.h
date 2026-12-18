@@ -84,6 +84,11 @@ struct Instance {
     // view a little at a time. A solid thing is drawn front and back at the
     // same pixels, so a cut still finds it closed.
     float shown = 1.0F;
+    // Where it was drawn the frame before, if it has moved since, measured
+    // as this scene is: so that what is gathered from frame to frame
+    // follows it. Its shape is taken to be as it is now. A frame after the
+    // camera jumped needs none.
+    std::optional<Mat4> before = std::nullopt;
 };
 
 // A box with its sides square to the axes.
@@ -175,6 +180,8 @@ struct Camera {
 // doorways in it.
 struct Through {
     Camera camera;
+    // Where it is measured from, as Scene::origin is.
+    std::array<std::int64_t, 3> origin{};
     View view;
 };
 

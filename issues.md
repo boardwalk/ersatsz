@@ -89,15 +89,7 @@ commit.
   gathers frames in a squeezed form of the light, as AMD's HDR input
   asks, so the edges brightened by averaging past white that bzr saw with
   multisampling should not come back; not seen either way.
-- **FSR 3 is told only how the camera moves.** Built 2026-12-17 in place
-  of 4x multisampling, it works out how each pixel moved from its depth,
-  as if nothing else moved. So whatever moves on its own trails: the
-  character, things drawn between ticks, the far land as its shape
-  follows the camera, and what is seen through a doorway; and nothing
-  starts it gathering again when the camera goes through a portal. The
-  doorway check shows it, as streaks across the character's head and a
-  ghost of its edge beside it. Next: each of those draws its own motion.
-- **The render scale is set by hand.** Next after motion: time the frame
+- **The render scale is set by hand.** Next: time the frame
   on the graphics card and choose the scale from that, with
   `render_scale = 0` meaning so and the default. FSR 4 when AMD ships it
   for Linux.

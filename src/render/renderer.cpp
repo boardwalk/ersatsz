@@ -35,6 +35,9 @@ constexpr std::array kWorldFormats = {
     VK_FORMAT_B10G11R11_UFLOAT_PACK32,
     VK_FORMAT_R16G16B16A16_SFLOAT,
 };
+// How far what each pixel of the world shows moved since the frame before,
+// as a share of the picture, right and down.
+constexpr VkFormat kMovedFormat = VK_FORMAT_R16G16_SFLOAT;
 // The interface is drawn over nothing, in 8 bits, since it is never brighter
 // than white. Its colours are multiplied by how much they cover, which is
 // what blending over nothing leaves.
@@ -53,6 +56,9 @@ constexpr std::array kHdr10Formats = {
 constexpr float kReferenceWhite = 203.0F;
 // The least of the picture's size, each way, that the world is drawn at.
 constexpr float kLeastRenderScale = 1.0F / 3.0F;
+// The camera's moving further than this between two frames is taken as a
+// jump: what it saw before is not followed onto what it sees now.
+constexpr float kJumpMetres = 20.0F;
 // What the screen is sent without HDR, as the log says it.
 constexpr const char* kSentSrgb = "8-bit sRGB";
 // Depth, and beside it a small number for each pixel, which is used to count
@@ -89,7 +95,9 @@ constexpr VkShaderStageFlags kDrawStages =
 
 // What the shader's Globals, Instance and Draw look like in memory.
 struct Globals {
-    Mat4 view_projection;
+    Mat4 view_projection; // with the jitter
+    Mat4 view_projection_before;
+    std::array<float, 4> jitter{};          // in clip space, and a pixel's share of it
     std::array<float, 4> light_direction{}; // the fourth is 1 to colour by position
     std::array<float, 4> eye{};             // the fourth is how many boxes follow
     std::array<float, 4> distance{};        // curve radius, where it starts, haze
@@ -102,6 +110,7 @@ struct Globals {
 
 struct InstanceData {
     Mat4 model;
+    Mat4 before;
     std::array<float, 4> color{};
     // How the mesh turns into its far form: where round, east and south;
     // from how far; by how far, or nothing for a mesh that does not.
@@ -157,13 +166,57 @@ struct Target {
     VkImageView view = VK_NULL_HANDLE;
 };
 
-// What a view is drawn into: its picture and its depth, and the depth alone,
-// as FSR 3 reads it.
+// What a view is drawn into: its picture, how far what each pixel shows
+// moved, and its depth, and the depth alone, as FSR 3 reads it.
 struct Targets {
     Target color;
+    Target moved;
     Target depth;
     VkImageView depth_alone = VK_NULL_HANDLE;
 };
+
+// A view's camera from frame to frame.
+struct Followed {
+    bool any = false;
+    Mat4 view_projection; // without the jitter
+    Vec3 eye;
+    std::array<std::int64_t, 3> origin{};
+};
+
+// A view's camera the frame before, measured as this frame's scene is; or
+// this frame's, if it jumped here.
+struct Before {
+    Mat4 view_projection;
+    Vec3 eye;
+    bool jumped = true;
+};
+
+// Takes this frame's camera, which sees the scene measured from `origin`
+// through `view_projection` from `eye`, into `followed`, and gives back the
+// frame before's. `jumped` says it did not come here from there.
+Before follow(Followed& followed, const Mat4& view_projection, Vec3 eye,
+              const std::array<std::int64_t, 3>& origin, bool jumped) {
+    Before before{.view_projection = view_projection, .eye = eye, .jumped = true};
+    if (followed.any && !jumped) {
+        // A point here is this much further along in the last frame's
+        // measure.
+        const Vec3 shift(static_cast<float>(origin[0] - followed.origin[0]),
+                         static_cast<float>(origin[1] - followed.origin[1]),
+                         static_cast<float>(origin[2] - followed.origin[2]));
+        const Vec3 eye_before = followed.eye - shift;
+        const Vec3 step = eye - eye_before;
+        if (dot(step, step) <= kJumpMetres * kJumpMetres) {
+            before = {
+                .view_projection =
+                    followed.view_projection * transform(shift, {}, Vec3(1.0F, 1.0F, 1.0F)),
+                .eye = eye_before,
+                .jumped = false,
+            };
+        }
+    }
+    followed = {.any = true, .view_projection = view_projection, .eye = eye, .origin = origin};
+    return before;
+}
 
 struct Frame {
     VkCommandPool pool = VK_NULL_HANDLE;
@@ -552,35 +605,47 @@ public:
         const bool seen = scene.through.has_value();
         if (seen) {
             const Through& through = *scene.through;
-            const ViewCalls through_calls =
-                write_frame_data(frame, scene, through.camera, through.view, kThrough, slot);
+            const Before before = follow(followed_.at(kThrough), view_projection(through.camera),
+                                         through.camera.position, through.origin, scene.jumped);
+            const ViewCalls through_calls = write_frame_data(frame, scene, through.camera, before,
+                                                             through.view, kThrough, slot);
             record_scene(frame, scene, through.view, through_calls, kThrough, false);
+        } else {
+            // Nothing is followed onto the next picture seen through a
+            // doorway, which may be through another.
+            followed_.at(kThrough).any = false;
         }
+        const Camera& camera = scene.camera;
+        const Mat4 sees = view_projection(camera);
+        const Before before =
+            follow(followed_.at(kScreen), sees, camera.position, scene.origin, scene.jumped);
         const ViewCalls calls =
-            write_frame_data(frame, scene, scene.camera, scene.view, kScreen, slot);
+            write_frame_data(frame, scene, camera, before, scene.view, kScreen, slot);
         vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
         record_scene(frame, scene, scene.view, calls, kScreen, seen);
-        // The world brought up to the picture's size, from its light and
-        // its depth.
-        change_layout(frame.commands, screen_.color.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        // The world brought up to the picture's size, from its light, how
+        // that moved, and its depth.
+        for (const Target* target : {&screen_.color, &screen_.moved}) {
+            change_layout(frame.commands, target->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
         change_layout(frame.commands, screen_.depth.image,
                       VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                       VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, kDepthAspects);
-        const Camera& camera = scene.camera;
         if (as_drawn_) {
             fsr3_.forget();
         } else {
             fsr3_.record(frame.commands,
                          {
-                             .view_projection = view_projection(camera),
+                             .view_projection = sees,
+                             .view_projection_before = before.view_projection,
                              .eye = camera.position,
-                             .origin = scene.origin,
+                             .eye_before = before.eye,
                              .near = camera.near,
                              .far = camera.far,
                              .fov_y_radians = camera.fov_y_radians,
                          },
-                         scene.jumped);
+                         before.jumped);
         }
         record_overlay(frame, scene.overlay);
         // That and the interface ready to be put together, for the screen
@@ -764,6 +829,9 @@ private:
         features.fillModeNonSolid = VK_TRUE;
         // FSR 3 writes images of one and two channels from its shaders.
         features.shaderStorageImageExtendedFormats = VK_TRUE;
+        // The world's light and its motion are written apart, by draws that
+        // write one and not the other.
+        features.independentBlend = VK_TRUE;
 
         vkb::PhysicalDeviceSelector selector(instance_);
         selector.set_minimum_version(1, 3)
@@ -873,9 +941,16 @@ private:
                 .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
                 .pImmutableSamplers = nullptr,
             },
-            // And what is seen through doorways.
+            // And what is seen through doorways, and how that moved.
             VkDescriptorSetLayoutBinding{
                 .binding = 2,
+                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                .descriptorCount = 1,
+                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+                .pImmutableSamplers = nullptr,
+            },
+            VkDescriptorSetLayoutBinding{
+                .binding = 3,
                 .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
                 .descriptorCount = 1,
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -1041,15 +1116,17 @@ private:
         depth.front.writeMask = 0xFFU;
         depth.back = depth.front;
 
-        VkPipelineColorBlendAttachmentState blend_attachment{};
+        // The light, and how far it moved.
+        std::array<VkPipelineColorBlendAttachmentState, 2> blend_attachments{};
         VkPipelineColorBlendStateCreateInfo blend{};
         blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        blend.attachmentCount = 1;
-        blend.pAttachments = &blend_attachment;
+        blend.attachmentCount = static_cast<std::uint32_t>(blend_attachments.size());
+        blend.pAttachments = blend_attachments.data();
 
+        const std::array formats = {world_format_, kMovedFormat};
         VkPipelineRenderingCreateInfo rendering{};
         rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-        rendering.colorAttachmentCount = 1;
+        rendering.colorAttachmentCount = static_cast<std::uint32_t>(formats.size());
 
         VkGraphicsPipelineCreateInfo pipeline_info{};
         pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -1064,7 +1141,7 @@ private:
         pipeline_info.pDynamicState = &dynamic_state;
         pipeline_info.layout = pipeline_layout_;
 
-        rendering.pColorAttachmentFormats = &world_format_;
+        rendering.pColorAttachmentFormats = formats.data();
         rendering.depthAttachmentFormat = kDepthFormat;
         rendering.stencilAttachmentFormat = kDepthFormat;
 
@@ -1127,7 +1204,8 @@ private:
             pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
             pipeline_info.pStages = stages.data();
             raster.depthClampEnable = kind.clamps ? VK_TRUE : VK_FALSE;
-            blend_attachment.colorWriteMask = kind.writes_colour ? 0xFU : 0;
+            blend_attachments[0].colorWriteMask = kind.writes_colour ? 0xFU : 0;
+            blend_attachments[1].colorWriteMask = kind.writes_colour ? 0x3U : 0;
             result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1, &pipeline_info,
                                                nullptr, kind.pipeline);
             if (result != VK_SUCCESS) {
@@ -1149,7 +1227,9 @@ private:
             raster.depthBiasEnable = VK_TRUE;
             raster.depthBiasConstantFactor = 2.0F;
             raster.depthBiasSlopeFactor = 2.0F;
-            blend_attachment.colorWriteMask = 0xFU;
+            // Over what has been drawn of them, whose motion stands.
+            blend_attachments[0].colorWriteMask = 0xFU;
+            blend_attachments[1].colorWriteMask = 0;
             result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1, &pipeline_info,
                                                nullptr, &wire_pipeline_);
         }
@@ -1620,7 +1700,7 @@ private:
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                .descriptorCount = kSets + (kOverlaySets * kFieldPages) + kPresentImages,
+                .descriptorCount = (kSets * 2) + (kOverlaySets * kFieldPages) + kPresentImages,
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_SAMPLER,
@@ -2022,15 +2102,19 @@ private:
             }
             targets->depth_alone = VK_NULL_HANDLE;
             destroy_target(targets->depth);
+            destroy_target(targets->moved);
             destroy_target(targets->color);
         }
     }
 
-    // Makes the images a view is drawn into. Its picture is read by a
-    // shader: by the other view's, for what is seen through doorways, or
-    // by FSR 3, which reads its depth as well.
+    // Makes the images a view is drawn into. Its picture, and how far what
+    // it shows moved, are read by a shader: by the other view's, for what is
+    // seen through doorways, or by FSR 3, which reads its depth as well.
     bool create_targets(Targets& targets) {
         if (!create_image(targets.color, world_format_, world_extent_,
+                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                          VK_IMAGE_ASPECT_COLOR_BIT) ||
+            !create_image(targets.moved, kMovedFormat, world_extent_,
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                           VK_IMAGE_ASPECT_COLOR_BIT) ||
             !create_image(targets.depth, kDepthFormat, world_extent_,
@@ -2052,29 +2136,41 @@ private:
         return true;
     }
 
-    // Has every frame's sets read what is seen through doorways from the
-    // picture just made for it, which is left ready to be read: it holds
-    // nothing until a view seen through a doorway is drawn.
+    // Has every frame's sets read what is seen through doorways, and how it
+    // moved, from the images just made for them, which are left ready to be
+    // read: they hold nothing until a view seen through a doorway is drawn.
     void bind_through() {
         run_once([this](VkCommandBuffer commands) {
-            change_layout(commands, through_.color.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            for (const Target* target : {&through_.color, &through_.moved}) {
+                change_layout(commands, target->image, VK_IMAGE_LAYOUT_UNDEFINED,
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
         });
-        const VkDescriptorImageInfo image_info{
-            .sampler = VK_NULL_HANDLE,
-            .imageView = through_.color.view,
-            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        const std::array images = {
+            VkDescriptorImageInfo{
+                .sampler = VK_NULL_HANDLE,
+                .imageView = through_.color.view,
+                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            },
+            VkDescriptorImageInfo{
+                .sampler = VK_NULL_HANDLE,
+                .imageView = through_.moved.view,
+                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            },
         };
         for (const Frame& frame : frames_) {
             for (VkDescriptorSet set : frame.sets) {
-                VkWriteDescriptorSet write{};
-                write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-                write.dstSet = set;
-                write.dstBinding = 2;
-                write.descriptorCount = 1;
-                write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-                write.pImageInfo = &image_info;
-                vkUpdateDescriptorSets(device_.device, 1, &write, 0, nullptr);
+                std::array<VkWriteDescriptorSet, 2> writes{};
+                for (std::uint32_t i = 0; i < writes.size(); ++i) {
+                    writes.at(i).sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                    writes.at(i).dstSet = set;
+                    writes.at(i).dstBinding = 2 + i;
+                    writes.at(i).descriptorCount = 1;
+                    writes.at(i).descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+                    writes.at(i).pImageInfo = &images.at(i);
+                }
+                vkUpdateDescriptorSets(device_.device, static_cast<std::uint32_t>(writes.size()),
+                                       writes.data(), 0, nullptr);
             }
         }
     }
@@ -2210,7 +2306,7 @@ private:
             return false;
         }
         bind_through();
-        fsr3_.read_from(screen_.color.view, screen_.depth_alone);
+        fsr3_.read_from(screen_.color.view, screen_.depth_alone, screen_.moved.view);
         bind_present();
         return true;
     }
@@ -2435,6 +2531,7 @@ private:
             const FarForm far = instance->far_form.value_or(FarForm{});
             const InstanceData data{
                 .model = instance->transform,
+                .before = instance->before.value_or(instance->transform),
                 .color = {instance->color.r, instance->color.g, instance->color.b, 1.0F},
                 .far_form = {far.round.x, far.round.z, far.from, far.to},
                 .far_shift = {far.shift, instance->shown, 0.0F, 0.0F},
@@ -2457,14 +2554,23 @@ private:
                look_at(camera.position, camera.target, Vec3(0.0F, 1.0F, 0.0F));
     }
 
-    // Copies a view of the scene, from `camera`, into this frame's buffers,
-    // as the view `which`, with its instances from `slot` on, and returns
-    // what to draw.
+    // Copies a view of the scene, from `camera`, which saw it as `before`
+    // had it the frame before, into this frame's buffers, as the view
+    // `which`, with its instances from `slot` on, and returns what to draw.
     ViewCalls write_frame_data(Frame& frame, const Scene& scene, const Camera& camera,
-                               const View& view, std::size_t which, std::uint32_t& slot) {
+                               const Before& before, const View& view, std::size_t which,
+                               std::uint32_t& slot) {
         const Vec3 light = scene.light_direction;
         Globals globals;
         globals.view_projection = fsr3_.jittered(view_projection(camera));
+        globals.view_projection_before = before.view_projection;
+        const auto [right, down] = fsr3_.jitter_in_clip();
+        globals.jitter = {
+            right,
+            down,
+            2.0F / static_cast<float>(world_extent_.width),
+            2.0F / static_cast<float>(world_extent_.height),
+        };
         globals.light_direction = {light.x, light.y, light.z, scene.positions ? 1.0F : 0.0F};
         globals.distance = {scene.curve_radius, scene.curve_from, scene.haze, 0.0F};
         globals.background = {scene.background.r, scene.background.g, scene.background.b, 1.0F};
@@ -2570,8 +2676,10 @@ private:
         vkCmdBindIndexBuffer(commands, indices_.buffer, 0, VK_INDEX_TYPE_UINT32);
 
         // Last frame's pixels are not needed, so every image starts undefined.
-        change_layout(commands, targets.color.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        for (const Target* target : {&targets.color, &targets.moved}) {
+            change_layout(commands, target->image, VK_IMAGE_LAYOUT_UNDEFINED,
+                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        }
         change_layout(commands, targets.depth.image, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kDepthAspects);
 
@@ -2588,6 +2696,12 @@ private:
         color.clearValue.color.float32[1] = nothing.g;
         color.clearValue.color.float32[2] = nothing.b;
         color.clearValue.color.float32[3] = 1.0F;
+        // Where nothing is drawn nothing moved; FSR 3 works out how the sky
+        // did itself.
+        VkRenderingAttachmentInfo moved = color;
+        moved.imageView = targets.moved.view;
+        moved.clearValue = {};
+        const std::array colors = {color, moved};
         // Depth and the counts are two parts of one image. The screen's
         // depth is kept for FSR 3.
         VkRenderingAttachmentInfo depth{};
@@ -2604,8 +2718,8 @@ private:
         rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
         rendering.renderArea = area;
         rendering.layerCount = 1;
-        rendering.colorAttachmentCount = 1;
-        rendering.pColorAttachments = &color;
+        rendering.colorAttachmentCount = static_cast<std::uint32_t>(colors.size());
+        rendering.pColorAttachments = colors.data();
         rendering.pDepthAttachment = &depth;
         rendering.pStencilAttachment = &depth;
         vkCmdBeginRendering(commands, &rendering);
@@ -2644,11 +2758,13 @@ private:
         draw_calls(commands, view.doorways, doorways);
         vkCmdEndRendering(commands);
 
-        // The picture seen through doorways is ready to be read there; the
-        // screen's has what goes over it still to come.
+        // The picture seen through doorways, and how it moved, are ready to
+        // be read there; the screen's have what goes over them still to come.
         if (which != kScreen) {
-            change_layout(commands, targets.color.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            for (const Target* target : {&targets.color, &targets.moved}) {
+                change_layout(commands, target->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
         }
     }
 
@@ -2952,6 +3068,8 @@ private:
     float render_scale_ = 1.0F;
     VkFormat world_format_ = VK_FORMAT_UNDEFINED;
     Fsr3 fsr3_;
+    // Each view's camera from frame to frame, for how far what it sees moved.
+    std::array<Followed, kViews> followed_{};
     Targets screen_;
     Targets through_;
     Target interface_;
