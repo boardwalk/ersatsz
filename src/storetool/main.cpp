@@ -22,10 +22,8 @@
 //                                                 admin is everything
 //   ersatsz-store account FOLDER NAME unflag WORD no longer
 //   ersatsz-store account FOLDER NAME password    gives the account another
-//                                                 password: what
-//                                                 ERSATSZ_PASSWORD is set
-//                                                 to, or a line read from
-//                                                 what the program is
+//                                                 password: a line read
+//                                                 from what the program is
 //                                                 given to read
 //
 // What is changed of an account while a host has the world open and the
@@ -192,12 +190,9 @@ void show(const account::Account& account) {
                 account.kept.bytes.empty() ? "; no password" : "");
 }
 
-// The password to give an account: what ERSATSZ_PASSWORD is set to, or a
-// line of what the program is given to read.
+// The password to give an account: a line of what the program is given to
+// read.
 std::optional<std::string> new_password() {
-    if (const char* given = std::getenv("ERSATSZ_PASSWORD")) {
-        return std::string(given);
-    }
     std::string line;
     return std::getline(std::cin, line) && !line.empty() ? std::optional(line) : std::nullopt;
 }

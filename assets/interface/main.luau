@@ -12,6 +12,7 @@ local settings = require("@settings")
 local ui = require("./ui")
 local settings_panel = require("./settings_panel")
 local join_panel = require("./join_panel")
+local main_menu = require("./main_menu")
 
 local SIZE = 13
 
@@ -88,6 +89,7 @@ local entry: host.Entry = {
         readout:refresh()
         settings_panel.frame()
         join_panel.frame(given)
+        main_menu.frame(given)
         ui.frame(width, height)
     end,
     event = function(e: host.Event): boolean

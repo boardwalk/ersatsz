@@ -1458,7 +1458,7 @@ public:
         return !choosing_ || device_of(event) == choosing_->device;
     }
 
-    void request(std::string_view what, double value) override {
+    void request(std::string_view what, double value, std::string_view /*text*/) override {
         if (!choosing_) {
             return;
         }
@@ -1845,16 +1845,19 @@ std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldS
                     setup.steady);
 }
 
-std::unique_ptr<Stage> make_joined_stage(render::Renderer& renderer, const JoinSetup& setup) {
-    std::unique_ptr<Reach> reach = reach_joined(setup);
+std::unique_ptr<Stage> make_reached_stage(render::Renderer& renderer, std::unique_ptr<Reach> reach,
+                                          std::optional<std::uint64_t> character, bool steady) {
     if (!reach) {
         return nullptr;
     }
     // The character asked for; or the first the player's account has; or
     // a new one.
-    const std::optional<std::uint64_t> player =
-        setup.player ? setup.player : reach->usual_character();
-    return stage_of(renderer, std::move(reach), player, false, setup.steady);
+    const std::optional<std::uint64_t> player = character ? character : reach->usual_character();
+    return stage_of(renderer, std::move(reach), player, false, steady);
+}
+
+std::unique_ptr<Stage> make_joined_stage(render::Renderer& renderer, const JoinSetup& setup) {
+    return make_reached_stage(renderer, reach_joined(setup), setup.player, setup.steady);
 }
 
 } // namespace client

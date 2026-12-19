@@ -16,7 +16,7 @@ namespace {
 static_assert(std::endian::native == std::endian::little,
               "recordings are written as the machine holds numbers, which is little-endian");
 
-constexpr std::string_view kMagic = "ersatsz recording 4\n";
+constexpr std::string_view kMagic = "ersatsz recording 5\n";
 // Written out at least this often, in frames, so that little is lost if the
 // game stops without warning.
 constexpr std::uint64_t kFlushEvery = 60;
@@ -249,6 +249,7 @@ void Recorder::frame(const RecordedFrame& frame) {
     for (const Request& request : frame.requests) {
         out.put_text(request.what);
         out.put(request.value);
+        out.put_text(request.text);
     }
     file_ << out.bytes();
     frames_ += 1;
@@ -294,6 +295,7 @@ std::optional<Recording> read_recording(const std::filesystem::path& path) {
             Request request;
             request.what = in.take_text();
             request.value = in.take<double>();
+            request.text = in.take_text();
             frame.requests.push_back(std::move(request));
         }
         if (!whole || in.short_of()) {

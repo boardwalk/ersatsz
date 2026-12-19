@@ -132,6 +132,17 @@ void remember_login(const std::optional<std::filesystem::path>& own, const std::
         file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, error);
 }
 
+// What was kept for an account on a host is kept no longer: a line after
+// the others that says so.
+void forget_login(const std::optional<std::filesystem::path>& own, const std::string& where,
+                  const std::string& name) {
+    if (!own) {
+        return;
+    }
+    std::ofstream out(logins_file(*own), std::ios::app);
+    out << where << ' ' << name << " -\n";
+}
+
 // A host right here: the stage draws from the host's own simulation, as it
 // stands, and what it asks the host hears at once.
 class Near final : public Reach {
@@ -305,22 +316,54 @@ public:
           expected_(met_before(setup.own, where_)),
           joining_(std::move(socket), host, setup.map, std::random_device()(), keys_in(setup.own),
                    expected_),
-          ahead_(joining_.link()), pace_(setup.pace) {
-        // Until the host has said how things stand, or will not, or has
-        // not answered for the ten seconds it is given, and a little over.
+          ahead_(joining_.link()), pace_(setup.pace) {}
+
+    // One tick of finding the host and having it know the player: until
+    // the host has said how things stand, and has answered who the player
+    // is if it asks; or will not; or has not answered for the ten seconds
+    // it is given, and a little over. False once that is over, either way.
+    [[nodiscard]] bool find(const JoinSetup& setup) {
         constexpr int kLongest = 660;
-        for (int tick = 0; tick < kLongest && !begun() && !over(); ++tick) {
-            this->tick({});
-            wait();
+        if (phase_ != Phase::Finding && phase_ != Phase::Knowing) {
+            return false;
         }
-        // A host met for the first time is the one this place means from
-        // now on.
-        if (begun() && !expected_ && joining_.host_key()) {
-            remember(setup.own, where_, *joining_.host_key());
-        }
-        if (begun()) {
+        tick({});
+        waited_ += 1;
+        if (phase_ == Phase::Finding && begun()) {
+            // A host met for the first time is the one this place means
+            // from now on.
+            if (!expected_ && joining_.host_key()) {
+                remember(setup.own, where_, *joining_.host_key());
+            }
             log_in(setup);
+        } else if (phase_ == Phase::Finding && (over() || waited_ > kLongest)) {
+            failed(why_not());
+        } else if (phase_ == Phase::Knowing && logged_in_) {
+            if (!remembered_) {
+                remember_login(setup.own, where_, name_, proof_);
+            }
+            phase_ = Phase::Found;
+        } else if (phase_ == Phase::Knowing && denied_) {
+            // One kept from before that is not right any more is not kept.
+            if (remembered_) {
+                forget_login(setup.own, where_, name_);
+            }
+            failed(remembered_ ? "the saved password is no longer right: type the new one"
+                               : "that is not the account's password");
+        } else if (phase_ == Phase::Knowing && (over() || waited_ > kLongest)) {
+            failed("the host did not say whether it knows the player");
         }
+        return phase_ == Phase::Finding || phase_ == Phase::Knowing;
+    }
+    [[nodiscard]] bool found() const {
+        return phase_ == Phase::Found;
+    }
+    // What it is about, a few words; and why it came to nothing, if it did.
+    [[nodiscard]] const char* doing() const {
+        return phase_ == Phase::Knowing ? "Saying who you are" : "Finding the host";
+    }
+    [[nodiscard]] const std::string& why() const {
+        return why_;
     }
 
     // What was asked last goes before the goodbye: where a character that
@@ -337,13 +380,9 @@ public:
     Joined(Joined&&) = delete;
     Joined& operator=(Joined&&) = delete;
 
-    // Whether there is a simulation to draw from, and the host knows who
-    // the player is if it asks.
+    // Whether there is a simulation to draw from.
     [[nodiscard]] bool begun() const {
         return ahead_.simulation() != nullptr;
-    }
-    [[nodiscard]] bool known() const {
-        return !accounts_.kept || logged_in_.has_value();
     }
     [[nodiscard]] bool may_fly() const override {
         return !accounts_.kept ||
@@ -354,10 +393,6 @@ public:
         return logged_in_ && !logged_in_->characters.empty()
                    ? std::optional(logged_in_->characters.front())
                    : std::nullopt;
-    }
-    // Why the host does not know the player, if it asks and does not.
-    [[nodiscard]] const std::string& why_unknown() const {
-        return why_unknown_;
     }
     // Why there is no playing with the host, if there is not.
     [[nodiscard]] const char* why_not() const {
@@ -446,55 +481,61 @@ private:
         return joining_.refused() != net::Refusal::None || joining_.gone();
     }
 
+    void failed(std::string why) {
+        why_ = std::move(why);
+        phase_ = Phase::Failed;
+    }
+
     // Says who the player is, to a host that asks: with what was kept of
     // their password the last time, or with the password, which is then
-    // asked for. Until the host has answered.
+    // asked for. A host that does not ask is found already.
     void log_in(const JoinSetup& setup) {
         if (!accounts_.kept) {
+            phase_ = Phase::Found;
             return;
         }
         const std::optional<std::string> name =
             setup.login ? account::name_of(*setup.login) : std::nullopt;
         if (!name) {
-            why_unknown_ = setup.login ? "that is not a name an account can have: three to "
-                                         "twenty-four letters, digits, hyphens and underlines"
-                                       : "the host keeps accounts: say whose you are with --login "
-                                         "NAME";
+            failed(setup.login && !setup.login->empty()
+                       ? "that is not a name an account can have: three to twenty-four "
+                         "letters, digits, hyphens and underlines"
+                       : "the host keeps accounts: it has to be told a name");
             return;
         }
-        std::optional<account::Proof> proof = logged_in_before(setup.own, where_, *name);
-        const bool remembered = proof.has_value();
-        if (!proof) {
-            const std::optional<std::string> password =
-                setup.password ? setup.password() : std::nullopt;
-            if (!password) {
-                why_unknown_ = "the host keeps accounts, and there is no password to say";
-                return;
-            }
+        // A password that is given is the one to go by, and is kept if it
+        // is right; with none, what was kept the last time.
+        const std::optional<std::string> password =
+            setup.password ? setup.password() : std::nullopt;
+        std::optional<account::Proof> proof;
+        if (password) {
             proof = account::proof_of(accounts_.realm, *name, *password);
+        } else {
+            proof = logged_in_before(setup.own, where_, *name);
+            remembered_ = proof.has_value();
         }
-        joining_.link()->asked.emplace_back(host::Login{.name = *name, .proof = *proof});
-        constexpr int kLongest = 660;
-        for (int tick = 0; tick < kLongest && !logged_in_ && !denied_ && !over(); ++tick) {
-            this->tick({});
-            wait();
-        }
-        if (logged_in_ && !remembered) {
-            remember_login(setup.own, where_, *name, *proof);
-        }
-        if (logged_in_) {
+        if (!proof) {
+            failed("the host keeps accounts: it has to be told a password");
             return;
         }
-        if (!denied_) {
-            why_unknown_ = "the host did not say whether it knows the player";
-        } else if (remembered) {
-            why_unknown_ = "what was kept of the password is not the account's any more: take "
-                           "its line out of logins.txt in the game's own folder";
-        } else {
-            why_unknown_ = "that is not the account's password";
-        }
+        name_ = *name;
+        proof_ = *proof;
+        joining_.link()->asked.emplace_back(host::Login{.name = name_, .proof = proof_});
+        phase_ = Phase::Knowing;
+        waited_ = 0;
     }
 
+    // How far finding the host has got; how many ticks the host has been
+    // waited for; and why it came to nothing, if it did.
+    enum class Phase : std::uint8_t { Finding, Knowing, Found, Failed };
+    Phase phase_ = Phase::Finding;
+    int waited_ = 0;
+    std::string why_;
+    // Who the player says they are, with what, and whether that was kept
+    // from the last time.
+    std::string name_;
+    account::Proof proof_{};
+    bool remembered_ = false;
     // Where the host was asked for, as it is remembered, and the key it had
     // when it was met before, if it was.
     std::string where_;
@@ -512,7 +553,6 @@ private:
     host::Accounts accounts_;
     std::optional<host::LoggedIn> logged_in_;
     bool denied_ = false;
-    std::string why_unknown_;
 };
 
 } // namespace
@@ -537,32 +577,86 @@ std::unique_ptr<Reach> reach_to(std::unique_ptr<host::Host> host, const Reaching
     return far;
 }
 
-std::unique_ptr<Reach> reach_joined(const JoinSetup& setup) {
-    const std::optional<net::Address> host = net::address_of(setup.host, setup.port);
-    if (!host) {
-        std::fprintf(stderr, "ersatsz: there is no machine called %s to be found\n",
-                     setup.host.c_str());
+namespace {
+
+// A host being found, with what it is found as.
+class Search final : public Finding {
+public:
+    Search(std::unique_ptr<Joined> joined, JoinSetup setup)
+        : joined_(std::move(joined)), setup_(std::move(setup)) {}
+
+    [[nodiscard]] bool step() override {
+        return joined_ != nullptr && joined_->find(setup_);
+    }
+    [[nodiscard]] std::string doing() const override {
+        return joined_ ? joined_->doing() : "";
+    }
+    [[nodiscard]] std::unique_ptr<Reach> take() override {
+        if (joined_ && joined_->found()) {
+            return std::move(joined_);
+        }
+        if (joined_) {
+            why_ = joined_->why();
+            joined_.reset();
+        }
         return nullptr;
     }
-    std::string why;
-    std::unique_ptr<net::Udp> socket = net::open_udp({.ip = 0, .port = 0}, &why);
+    [[nodiscard]] const std::string& why() const override {
+        return why_;
+    }
+
+private:
+    std::unique_ptr<Joined> joined_;
+    JoinSetup setup_;
+    std::string why_;
+};
+
+} // namespace
+
+bool login_kept(const JoinSetup& setup) {
+    const std::optional<std::string> name =
+        setup.login ? account::name_of(*setup.login) : std::nullopt;
+    return name && logged_in_before(setup.own, setup.host + ":" + std::to_string(setup.port), *name)
+                       .has_value();
+}
+
+std::unique_ptr<Finding> find_host(const JoinSetup& setup, std::string& why) {
+    const std::optional<net::Address> host = net::address_of(setup.host, setup.port);
+    if (!host) {
+        why = "there is no machine called " + setup.host + " to be found";
+        return nullptr;
+    }
+    std::string socket_why;
+    std::unique_ptr<net::Udp> socket = net::open_udp({.ip = 0, .port = 0}, &socket_why);
     if (!socket) {
-        std::fprintf(stderr, "ersatsz: no socket can be had: %s\n", why.c_str());
+        why = "no socket can be had: " + socket_why;
+        return nullptr;
+    }
+    return std::make_unique<Search>(std::make_unique<Joined>(std::move(socket), *host, setup),
+                                    setup);
+}
+
+std::unique_ptr<Reach> reach_joined(const JoinSetup& setup) {
+    std::string why;
+    const std::unique_ptr<Finding> finding = find_host(setup, why);
+    if (!finding) {
+        std::fprintf(stderr, "ersatsz: %s\n", why.c_str());
         return nullptr;
     }
     std::printf("ersatsz: finding the host at %s, port %u\n", setup.host.c_str(),
                 unsigned{setup.port});
     std::fflush(stdout);
-    auto joined = std::make_unique<Joined>(std::move(socket), *host, setup);
-    if (!joined->begun()) {
-        std::fprintf(stderr, "ersatsz: %s\n", joined->why_not());
-        return nullptr;
+    // A tick at a time: with a window nothing else keeps time here.
+    while (finding->step()) {
+        if (!setup.pace) {
+            std::this_thread::sleep_for(Pacer::kTick);
+        }
     }
-    if (!joined->known()) {
-        std::fprintf(stderr, "ersatsz: %s\n", joined->why_unknown().c_str());
-        return nullptr;
+    std::unique_ptr<Reach> reach = finding->take();
+    if (!reach) {
+        std::fprintf(stderr, "ersatsz: %s\n", finding->why().c_str());
     }
-    return joined;
+    return reach;
 }
 
 } // namespace client

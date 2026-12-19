@@ -386,6 +386,26 @@ local function check_widgets()
     win:close()
     expect(name == "abé!?", "a window closed while a field is typed in keeps what was typed")
     expect(not ui.event({ kind = "text", text = "x" }), "and the keyboard goes on to the game")
+    -- A field whose maker does nothing when it is left: it still holds
+    -- what was typed, with the focus somewhere else.
+    local form = ui.window({
+        x = 0,
+        y = 0,
+        input = true,
+        view = function()
+            return ui.column({ ui.field({ key = "first" }), ui.field({ key = "second" }) })
+        end,
+    })
+    form:open()
+    local first, second = form.tree.children[1], form.tree.children[2]
+    click_at(first.x + 2, first.y + 2)
+    ui.event({ kind = "text", text = "kept" })
+    click_at(second.x + 2, second.y + 2)
+    ui.event({ kind = "text", text = "too" })
+    expect(first.text == "kept" and first.state.edit == nil, "a field that is left holds what was typed in it")
+    ui.event({ kind = "key_down", name = "tab", repeated = false, shift = true, ctrl = false, alt = false })
+    expect(second.text == "too" and first.state.edit == "kept", "and so does the next, and the first when it is come back to")
+    form:close()
 end
 
 check_rows_and_columns()

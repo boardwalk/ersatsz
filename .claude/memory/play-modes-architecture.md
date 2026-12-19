@@ -551,4 +551,45 @@ believe, the encryption step"). My split: (a) sealing; (b) accounts.
   `ersatsz-store account FOLDER [NAME [flag|unflag WORD | password]]`.
   hostcheck 56 checks. No login window yet: the stage needs a first
   seat at once.
+- (b) accounts committed as a2cefe3. The user then: taking passwords
+  from the environment or the terminal is "a little gunky. we should
+  build a UI to log in next. It probably makes sense to have a main menu
+  of sorts. Where you can essentially connect to a server Or host a game
+  like --open. Things like headless server runs can be left to command
+  line arguments like we already have."
+- The menu, built 2026-12-18. A window with
+  nothing said of what to play begins at `client::MenuStage`
+  (`menu_stage.cpp`, `--scene menu` to see it): requests `play`, `host`
+  (words: port or address:port), `join_at`/`join_as`/`join_with`
+  (words) then `join`, `cancel`, `quit`. `Stage` gained `over()`,
+  `menu()` (fact `menu`: told, busy, last address, last name) and
+  `request(what, value, text)`; `host.request` takes a third, words;
+  recordings are format 5 and the menu is never recorded.
+  `assets/interface/main_menu.luau`; `ui.field` has `secret`. Finding a
+  host is a tick at a time (`client::Finding`, `find_host`), so the menu
+  draws while it connects; `reach_joined` is that in a loop.
+  `run()` plays the menu, then `chosen_stage` (`make_world_stage`, with
+  `how.open` for hosting, or the joined stage); `joined.txt` keeps the
+  last host and name. `ERSATSZ_PASSWORD` and the terminal prompt are
+  gone: with no window the password is a line of standard input, and the
+  store tool's `password` reads one too. interfacecheck 46 checks; a
+  `menu` picture in check.
+- The user tried the menu in a window 2026-12-19. Two notes, both
+  fixed: a field lost what was typed when the
+  focus left it (`ui.field` now keeps it; a toolkit fault, the gallery
+  had it too); and nothing said a password was saved ("I wouldn't expect
+  people to know that after they've connected once, they can just click
+  join with an empty password field"). Now: the password field has a
+  hint, `saved`, and nothing more (the user: the hint alone is enough)
+  (`ui.field` has `hint`; `Stage::Menu::saved`, `client::login_kept`;
+  the menu's fields tell the stage where and as whom as they are
+  typed); a password that is typed is the one gone by, and replaces the
+  saved one if it is right; a saved one that is refused is forgotten (a
+  line `where name -` in logins.txt) and the menu says to type the new
+  one.
+- The menu's words, the user 2026-12-19: both pages' first field is
+  labelled "Address" (not Port, not Host), the lines explaining the
+  pages are gone, and a bad address to host on says "That's not a valid
+  address." See [[plain-interface-words]]. All of the menu committed
+  2026-12-19.
 

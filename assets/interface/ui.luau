@@ -221,6 +221,8 @@ export type Node = {
     step: number?,
     choices: { string }?,
     selected: number?,
+    secret: boolean?,
+    hint: string?,
     on_click: ((Node) -> ())?,
     -- The toolkit's own, for widgets that take input: see below.
     focusable: boolean?,
@@ -385,6 +387,12 @@ export type FieldProps = {
     color: Color?,
     on_commit: ((string) -> ())?,
     on_edit: ((string) -> ())?,
+    -- Whether what is typed is not to be seen: a star is drawn for each
+    -- letter.
+    secret: boolean?,
+    -- Words shown dimly while the field is empty, to say what goes in it
+    -- or what leaving it empty means.
+    hint: string?,
 }
 
 -- A window, as ui.window makes it: what it was given, what the toolkit keeps
@@ -1141,6 +1149,8 @@ local focus_next: (Node, number) -> ()
 function ui.field(props: FieldProps?): Node
     local node = widget("field", props)
     node.text = if props then props.text or "" else ""
+    node.secret = if props then props.secret else nil
+    node.hint = if props then props.hint else nil
     local on_commit = if props then props.on_commit else nil
     local on_edit = if props then props.on_edit else nil
     -- Its text changed, while it is typed in.
@@ -1166,8 +1176,13 @@ function ui.field(props: FieldProps?): Node
         local text = state.edit
         state.edit, state.cursor, state.offset = nil, nil, nil
         host.text_input(false)
-        if text ~= nil and on_commit then
-            on_commit(text)
+        if text ~= nil then
+            -- What was typed is what the field holds from now on, whether
+            -- or not whoever made it does anything about it.
+            node.text = text
+            if on_commit then
+                on_commit(text)
+            end
         end
     end
     node.handle_key = function(_: Node, e: host.Event): boolean
@@ -1218,17 +1233,28 @@ drawers.field = function(node: Node)
     frame_box(node.x, node.y, node.w, node.h, 1, if edit ~= nil then ui.theme.accent else control_ground(node))
     local size, pad = text_size(node), ui.theme.control.pad / 2
     local text = edit or node.text
+    -- What is secret is shown as a star for each letter, and so is what
+    -- comes before the cursor.
+    local before = if edit ~= nil then string.sub(edit, 1, state.cursor or #edit) else ""
+    if node.secret then
+        text = string.rep("*", utf8.len(text) or #text)
+        before = string.rep("*", utf8.len(before) or #before)
+    end
     local room = node.w - 2 * pad
     -- Scrolled along so that the cursor is always in the box.
     local offset = state.offset or 0
     local cursor_x = 0
     if edit ~= nil then
-        cursor_x = ui.measure(string.sub(edit, 1, state.cursor or #edit), size)
+        cursor_x = ui.measure(before, size)
         offset = math.max(0, math.clamp(offset, cursor_x - room + theme.cursor, cursor_x))
         state.offset = offset
     end
     host.clip(node.x + pad, node.y, node.x + node.w - pad, node.y + node.h)
-    words(text, node.x + pad - offset, node, size, text_color(node))
+    if text == "" and node.hint then
+        words(node.hint, node.x + pad, node, size, ui.theme.dim)
+    else
+        words(text, node.x + pad - offset, node, size, text_color(node))
+    end
     host.unclip()
     if edit ~= nil then
         local ascent, descent = line_of(size)

@@ -40,3 +40,4 @@
 - [The world is the world](world-is-the-world.md) — 2026-12-18: nothing in the world may differ by who looks at it; doors and lying keys are world state, not per player
 - [Game apart from netcode](game-apart-from-netcode.md) — 2026-12-18: flag in issues.md wherever game rules are mixed into the simulate-and-replicate machinery; restructure after the netcode steps, not before
 - [Permissions with accounts](permissions-with-accounts.md) — 2026-12-18: who may fly on a server, and the like, waits for accounts with flags (admin); no special cases before then
+- [Plain interface words](plain-interface-words.md) — 2026-12-19: what the player reads is plain everyday English and little of it; no explanatory lines under forms

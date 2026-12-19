@@ -154,11 +154,21 @@ commit.
 
 ## Accounts
 
-- **There is no way to log in but from where the program is started.**
-  `--login NAME` says who the player is and the password is typed there,
-  or taken from `ERSATSZ_PASSWORD`, the first time; a window for it,
-  made with the interface, is to come, and with it joining before the
-  first player has a character (2026-12-18).
+- **Nobody has used the menu in a window.** The game begins with one
+  when nothing says what to play (2026-12-18): play, host a game, or
+  join one, which asks where the host is and for a name and a password.
+  It was drawn with no window and driven by what the interface would
+  ask, there being no display where it was built: a new account joined
+  through it, and a wrong password came back to it with why.
+- **There is no way back to the menu:** leaving a game is closing the
+  window, and the menu has nothing behind it but the sky's colour.
+- **When playing or hosting cannot begin, the menu says only that it
+  could not,** and to look where the game was started for why: a port
+  that is taken, for one.
+- **With no window the password is a line of what the program is given
+  to read** (`--headless --join HOST --login NAME`), which is for
+  running it from something else; the store tool reads a new password
+  the same way.
 - **What a client sends of a password lets whoever has it log in to that
   host** until the password is changed: it is the password worked on
   slowly with the host's realm and the name, not the password, so it is

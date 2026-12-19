@@ -18,6 +18,8 @@ export type Facts = {
     frame: number,
     -- a few lines from the scene: where the character is, and how the game is going
     status: { string },
+    -- while the game is at its menu: what the menu has to say of what was last asked, 1 if it is busy with it, where a host is to be joined and as whom, and 1 if the password for them is kept from before
+    menu: { string }?,
     -- while a player is choosing a character to join as: what they play with, and what they were told of their last choice, if anything
     joining: { string }?,
     -- the characters they may choose from, a line each of four numbers: the character's, the sites it has been through, the seconds it has been played, and 1 if someone is playing it now
@@ -72,7 +74,7 @@ export type Host = {
     clip: (left: number, top: number, right: number, bottom: number) -> (),
     unclip: () -> (),
     text_input: (wanted: boolean) -> (),
-    request: (what: string, value: number?) -> (),
+    request: (what: string, value: number?, text: string?) -> (),
 }
 
 return (nil :: any) :: Host

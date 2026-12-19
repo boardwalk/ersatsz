@@ -125,6 +125,14 @@ inline constexpr std::array kFacts{
         .about = "a few lines from the scene: where the character is, and how the game is going",
     },
     FactKind{
+        .name = "menu",
+        .of = FactKind::Of::Lines,
+        .always = false,
+        .about = "while the game is at its menu: what the menu has to say of what was last asked, "
+                 "1 if it is busy with it, where a host is to be joined and as whom, and 1 if "
+                 "the password for them is kept from before",
+    },
+    FactKind{
         .name = "joining",
         .of = FactKind::Of::Lines,
         .always = false,
@@ -180,6 +188,7 @@ inline constexpr std::array kFacts{
 struct Request {
     std::string what;
     double value = 0.0;
+    std::string text;
 };
 
 // An event from the player's devices, as the interface is given it. `kind`

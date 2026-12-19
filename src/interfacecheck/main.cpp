@@ -396,6 +396,63 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     drawn = frame(main, {facts[0], facts[1]});
     expect(main.error().empty() && drawn.size() < choosing,
            "and the window is gone once nobody is choosing");
+    // The menu: the first of its choices has the focus, and what is chosen
+    // is asked of the game; joining asks where and as whom first, and what
+    // is typed for a password is not drawn as it is.
+    interface::Facts at_menu = {facts[0], facts[1]};
+    at_menu.push_back(
+        {.name = "menu", .value = std::vector<std::string>{"", "0", "somewhere:7", "ann", "0"}});
+    drawn = frame(main, at_menu);
+    const std::size_t choices = drawn.size();
+    static_cast<void>(main.event({.kind = "pad_down", .name = "south", .text = ""}));
+    requests = main.take_requests();
+    expect(main.error().empty() && choices > readout + 20 && requests.size() == 1 &&
+               requests.front().what == "play",
+           "main.luau shows the menu, whose first choice is to play");
+    const auto key = [&](const char* name) {
+        static_cast<void>(main.event({.kind = "key_down", .name = name, .text = ""}));
+    };
+    key("tab");
+    key("tab");
+    static_cast<void>(main.event({.kind = "pad_down", .name = "south", .text = ""}));
+    drawn = frame(main, at_menu);
+    // With the password kept from the last time, the field for it says
+    // so: five letters more.
+    const std::size_t asked = count(drawn, render::Quad::Kind::Glyph);
+    at_menu.back().value = std::vector<std::string>{"", "0", "somewhere:7", "ann", "1"};
+    const std::size_t kept = count(frame(main, at_menu), render::Quad::Kind::Glyph);
+    at_menu.back().value = std::vector<std::string>{"", "0", "somewhere:7", "ann", "0"};
+    drawn = frame(main, at_menu);
+    expect(main.error().empty() && kept == asked + 5 &&
+               count(drawn, render::Quad::Kind::Glyph) == asked,
+           "a password kept from the last time is said to be, where it would be typed");
+    // To the password, past where the host is and the player's name, which
+    // are as they were last; then to the button.
+    key("tab");
+    key("tab");
+    key("tab");
+    static_cast<void>(main.event({.kind = "text", .name = "", .text = "hush"}));
+    const std::size_t typed = count(frame(main, at_menu), render::Quad::Kind::Glyph);
+    static_cast<void>(main.event({.kind = "text", .name = "", .text = "!"}));
+    const std::size_t more = count(frame(main, at_menu), render::Quad::Kind::Glyph);
+    key("tab");
+    static_cast<void>(main.event({.kind = "pad_down", .name = "south", .text = ""}));
+    requests = main.take_requests();
+    expect(main.error().empty() && requests.size() == 4 && requests[0].what == "join_at" &&
+               requests[0].text == "somewhere:7" && requests[1].what == "join_as" &&
+               requests[1].text == "ann" && requests[2].what == "join_with" &&
+               requests[2].text == "hush!" && requests[3].what == "join" && more == typed + 1,
+           "joining asks the game with where, as whom and the password, a star drawn a letter");
+    at_menu.back().value =
+        std::vector<std::string>{"Finding the host...", "1", "somewhere:7", "ann", "0"};
+    drawn = frame(main, at_menu);
+    key("tab");
+    static_cast<void>(main.event({.kind = "pad_down", .name = "south", .text = ""}));
+    requests = main.take_requests();
+    expect(main.error().empty() && requests.size() == 1 && requests.front().what == "cancel",
+           "and while the game is finding the host there is only not to, after all");
+    drawn = frame(main, {facts[0], facts[1]});
+    expect(main.error().empty() && drawn.size() < choices, "the menu is gone once the game is on");
     interface::Host sample(own, "text_sample", fonts, face);
     drawn = frame(sample);
     expect(sample.error().empty() && count(drawn, render::Quad::Kind::Glyph) > 0,

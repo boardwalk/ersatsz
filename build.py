@@ -380,7 +380,8 @@ RENDER_CHECK_SIZE = "640x360"
 # a key ("key", down, scancode, key), a gamepad coming or going ("pad",
 # added, which), one of its buttons ("button", down, which, button) or
 # sticks ("axis", which, axis, value), as client/recording.cpp writes them;
-# and ("request", what, value) is what the interface asks of the stage. In
+# and ("request", what, value), with words after if it has any, is what the
+# interface asks of the stage. In
 # both, the keyboard is the first player's from when W is pressed, and then
 # a gamepad comes and presses its bottom button to join.
 _JOINS = [
@@ -428,6 +429,8 @@ RENDER_CHECKS = {
         "--scene", "dungeon", "--replay", "{recording}", "--settings", "-", "--interface", "main",
         "--away", "50,20,5",
     ],  # fmt: skip
+    # The menu the game begins with.
+    "menu": ["--scene", "menu", "--frames", "30", "--interface", "main"],
     "tumble": ["--scene", "tumble", "--frames", "240"],
     # The way out of a made dungeon, with what is seen through its doorway.
     "doorway": [
@@ -1205,12 +1208,14 @@ def write_recording(path: Path, frames: int, happenings: list[tuple]) -> None:
     requests: dict[int, list[bytes]] = {}
     for frame, kind, *values in happenings:
         if kind == "request":
-            what, value = values
+            what, value, *words = values
+            text = words[0].encode() if words else b""
             packed = struct.pack("<I", len(what)) + what.encode() + struct.pack("<d", value)
+            packed += struct.pack("<I", len(text)) + text
             requests.setdefault(frame, []).append(packed)
         else:
             events.setdefault(frame, []).append(packers[kind](*values))
-    out = b"ersatsz recording 4\n" + struct.pack("<I", 0)
+    out = b"ersatsz recording 5\n" + struct.pack("<I", 0)
     for frame in range(frames):
         came = events.get(frame, [])
         asked = requests.get(frame, [])

@@ -22,6 +22,7 @@ namespace client {
 struct Request {
     std::string what;
     double value = 0.0;
+    std::string text;
 };
 
 // One frame of a session: the events that came to the stage before it, the

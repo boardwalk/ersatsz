@@ -691,11 +691,12 @@ struct Host::Running {
         return 0;
     }
 
-    // host.request(what, value): asks the game for something.
+    // host.request(what, value, text): asks the game for something.
     static int request(lua_State* L) {
         of(L).requests.push_back({
             .what = luaL_checkstring(L, 1),
             .value = luaL_optnumber(L, 2, 0.0),
+            .text = luaL_optstring(L, 3, ""),
         });
         return 0;
     }
@@ -899,7 +900,7 @@ struct Host::Running {
         HostFunction{
             .name = "request",
             .function = request,
-            .type = "(what: string, value: number?) -> ()",
+            .type = "(what: string, value: number?, text: string?) -> ()",
         },
     };
 };

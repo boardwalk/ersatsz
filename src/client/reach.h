@@ -74,9 +74,47 @@ public:
 [[nodiscard]] std::unique_ptr<Reach> reach_to(std::unique_ptr<host::Host> host,
                                               const Reaching& how);
 
-// The way to a host found over the transport. Nothing, having said why, if
-// it is not found, does not let the client in, or does not say how things
-// stand.
+// A host being found over the transport, a tick at a time, so that whoever
+// looks for it can go on drawing meanwhile.
+class Finding {
+public:
+    Finding() = default;
+    virtual ~Finding() = default;
+    Finding(const Finding&) = delete;
+    Finding& operator=(const Finding&) = delete;
+    Finding(Finding&&) = delete;
+    Finding& operator=(Finding&&) = delete;
+
+    // One tick of it. False once it is over, found or not.
+    [[nodiscard]] virtual bool step() = 0;
+    // What it is about, a few words.
+    [[nodiscard]] virtual std::string doing() const = 0;
+    // The way to the host, once it is over: nothing if the host was not
+    // found, did not let the client in, or does not know the player; and
+    // then why.
+    [[nodiscard]] virtual std::unique_ptr<Reach> take() = 0;
+    [[nodiscard]] virtual const std::string& why() const = 0;
+};
+
+// Whether what was kept of the player's password is there for the host and
+// the account that joining is set up for: then joining needs none typed.
+[[nodiscard]] bool login_kept(const JoinSetup& setup);
+
+// Begins finding a host. Nothing, and `why` says why, if there is no such
+// machine to look for.
+[[nodiscard]] std::unique_ptr<Finding> find_host(const JoinSetup& setup, std::string& why);
+
+// The way to a host found over the transport, found before this gives back.
+// Nothing, having said why, if it is not found, does not let the client
+// in, does not say how things stand, or does not know the player.
 [[nodiscard]] std::unique_ptr<Reach> reach_joined(const JoinSetup& setup);
+
+// The stage of a client of a host reached by `reach`: its first player
+// plays `character`, or the first of their account's, or a new one.
+// Nothing if they are not let in.
+[[nodiscard]] std::unique_ptr<Stage> make_reached_stage(render::Renderer& renderer,
+                                                        std::unique_ptr<Reach> reach,
+                                                        std::optional<std::uint64_t> character,
+                                                        bool steady);
 
 } // namespace client

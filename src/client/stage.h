@@ -71,13 +71,35 @@ public:
         return true;
     }
 
-    // Something the interface asks for: `what`, with a number. A stage
-    // takes no notice of what it does not know.
+    // Something the interface asks for: `what`, with a number and some
+    // words. A stage takes no notice of what it does not know.
     //
     //   join N     the player who is choosing joins as character N, or as
     //              a new one if N is nought
     //   stay_out   the player who is choosing does not join after all
-    virtual void request(std::string_view /*what*/, double /*value*/) {}
+    virtual void request(std::string_view /*what*/, double /*value*/, std::string_view /*text*/) {}
+
+    // Whether the stage is done with: there is something else to go on to,
+    // or nothing. The client stops playing it.
+    [[nodiscard]] virtual bool over() const {
+        return false;
+    }
+
+    // The menu the stage is, if it is one, for the interface to show: what
+    // it has to say of what was last asked, and whether it is busy with it;
+    // where a host is to be joined and as whom, as last said, which begins
+    // as they were the last time; and whether the password that goes with
+    // them is kept from before, so that none need be typed.
+    struct Menu {
+        std::string told;
+        bool busy = false;
+        std::string address;
+        std::string name;
+        bool saved = false;
+    };
+    [[nodiscard]] virtual std::optional<Menu> menu() const {
+        return std::nullopt;
+    }
 
     // How things stand, a few words to a line, for the interface to show.
     [[nodiscard]] virtual std::vector<std::string> status() const = 0;
@@ -212,6 +234,48 @@ struct JoinSetup {
 // host tells it. Nothing, having said why, if the host is not found or
 // does not let the player in.
 std::unique_ptr<Stage> make_joined_stage(render::Renderer& renderer, const JoinSetup& setup);
+
+// Where a host is found by clients, from how it is written: a port, or an
+// address and a port with a colon between. Nothing if the port is not a
+// port.
+[[nodiscard]] std::optional<Listening> listening_of(std::string_view written);
+// Puts where a host is to be joined, from how it is written, into how it is
+// joined: a machine, and a port after a colon if it is not `usual`.
+void join_at(std::string_view written, std::uint16_t usual, JoinSetup& setup);
+
+// The menu the game begins with: nothing is played on it. It is a stage so
+// that the client runs it and the interface shows it like any other; what
+// its player asks for comes as the interface's requests:
+//
+//   play              to play alone
+//   host, words       to play and let others join, where the words say: a
+//                     port, or an address and a port
+//   join_at, words    where the host to join is, as --join takes it
+//   join_as, words    the name of the player's account
+//   join_with, words  its password: with none, the one kept from the last
+//                     time there, if one is
+//   join              to join that host: it is found, and told who the
+//                     player is, while the menu goes on being drawn
+//   cancel            not to, after all
+//   quit              to leave
+//
+// It is over once something has been chosen that can be gone on to.
+class MenuStage : public Stage {
+public:
+    enum class Chose : std::uint8_t { Nothing, Play, Host, Join, Quit };
+    [[nodiscard]] virtual Chose chose() const = 0;
+    // Where others are to find the game, if hosting was chosen.
+    [[nodiscard]] virtual Listening where() const = 0;
+    // The stage of the host that was joined, if joining was chosen.
+    [[nodiscard]] virtual std::unique_ptr<Stage> take_joined() = 0;
+    // What was chosen came to nothing: the menu is back, and says why.
+    virtual void came_to_nothing(std::string why) = 0;
+};
+
+// `join` is how a host is joined, all but where it is and who the player
+// is, which the menu asks for; where and as whom a host was last joined is
+// kept in its folder of the player's own, to be offered again.
+std::unique_ptr<MenuStage> make_menu_stage(render::Renderer& renderer, const JoinSetup& join);
 
 // The game: the land of a map, with what has been placed in it, and a
 // player with their way through it. What has been placed and the player are
