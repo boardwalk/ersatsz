@@ -103,23 +103,58 @@ std::optional<interface::Event> interface_event(const SDL_Event& event, float po
     }
 }
 
-std::optional<SDL_Event> stage_share(const SDL_Event& event, bool taken) {
+namespace {
+
+// What is pressed and let go, as one number: a key by where it is on the
+// keyboard, a button of the mouse, or a button of one of the gamepads.
+// Nothing for an event that is neither.
+std::optional<std::uint64_t> pressed_of(const SDL_Event& event) {
+    constexpr std::uint64_t kKey = 1ULL << 56U;
+    constexpr std::uint64_t kMouse = 2ULL << 56U;
+    constexpr std::uint64_t kPad = 3ULL << 56U;
+    switch (event.type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+        return kKey | static_cast<std::uint64_t>(event.key.scancode);
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        return kMouse | event.button.button;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        return kPad | (static_cast<std::uint64_t>(event.gbutton.which) << 8U) |
+               event.gbutton.button;
+    default:
+        return std::nullopt;
+    }
+}
+
+bool lets_go(const SDL_Event& event) {
+    return event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+           event.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
+}
+
+} // namespace
+
+std::optional<SDL_Event> StageShare::of(const SDL_Event& event, bool taken) {
+    if (const std::optional<std::uint64_t> pressed = pressed_of(event)) {
+        if (lets_go(event)) {
+            return held_.erase(*pressed) > 0 ? std::optional(event) : std::nullopt;
+        }
+        if (taken) {
+            return std::nullopt;
+        }
+        held_.insert(*pressed);
+        return event;
+    }
     if (!taken) {
         return event;
     }
-    switch (event.type) {
-    case SDL_EVENT_KEY_UP:
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-    case SDL_EVENT_GAMEPAD_BUTTON_UP:
-        return event;
-    case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
+    if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
         SDL_Event at_rest = event;
         at_rest.gaxis.value = 0;
         return at_rest;
     }
-    default:
-        return std::nullopt;
-    }
+    return std::nullopt;
 }
 
 } // namespace client

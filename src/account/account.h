@@ -10,9 +10,10 @@
 #include <string_view>
 #include <vector>
 
-// Accounts: who a player is to a host that others play on. An account is a
+// Accounts: who a player is to a host that keeps a world. An account is a
 // name and a password, made the first time someone says a name the host
-// has not heard, and from then on theirs wherever they play from.
+// has not heard, and from then on theirs wherever they play from. Every
+// player has one, and plays the characters that are its own.
 //
 // The password never leaves the player's machine. What the client sends is
 // a proof: the password worked on slowly, with the name and with a number
@@ -36,6 +37,15 @@ using Kept = std::array<std::uint8_t, 32>;
 // is no name: three to twenty-four letters, digits, hyphens and
 // underlines.
 [[nodiscard]] std::optional<std::string> name_of(std::string_view written);
+
+// A character's name as it is kept, from one as written, with the spaces
+// round it gone: capitals stay as they are. Nothing if it is no name: two
+// to sixteen letters, with a space, a hyphen or an apostrophe between two
+// of them here and there. And whether two names are the same to a host,
+// which they are if only their capitals differ: no two characters on a host
+// have the same.
+[[nodiscard]] std::optional<std::string> character_name_of(std::string_view written);
+[[nodiscard]] bool same_name(std::string_view one, std::string_view other);
 
 // The proof that goes with a password, for a name as it is kept, on a host
 // with this realm. Takes a tenth of a second or so, and thirty-two

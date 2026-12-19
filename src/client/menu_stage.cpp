@@ -54,13 +54,11 @@ namespace {
 class Menu final : public MenuStage {
 public:
     Menu(render::Renderer& renderer, JoinSetup join) : renderer_(renderer), join_(std::move(join)) {
-        // Where and as whom a host was last joined.
+        // Where a host was last joined.
         if (join_.own) {
             std::ifstream last(last_file());
             std::getline(last, address_);
-            std::getline(last, name_);
         }
-        look_for_kept();
     }
 
     void handle(const SDL_Event& /*event*/) override {}
@@ -74,21 +72,20 @@ public:
         if (!reach) {
             told_ = sentence(finding_->why());
             finding_.reset();
-            // A password that was kept and was not right is kept no more.
-            look_for_kept();
             return;
         }
         finding_.reset();
-        joined_ = make_reached_stage(renderer_, std::move(reach), std::nullopt, join_.steady);
+        joined_ =
+            make_reached_stage(renderer_, std::move(reach), join_.who, join_.own, join_.steady);
         if (!joined_) {
-            told_ = "The host did not let you in.";
+            told_ = "The server did not let you in.";
             return;
         }
         if (join_.own) {
             std::error_code error;
             std::filesystem::create_directories(*join_.own, error);
             std::ofstream last(last_file(), std::ios::trunc);
-            last << address_ << '\n' << name_ << '\n';
+            last << address_ << '\n';
         }
         chose_ = Chose::Join;
     }
@@ -106,8 +103,6 @@ public:
             .told = finding_ ? finding_->doing() + "..." : told_,
             .busy = finding_ != nullptr,
             .address = address_,
-            .name = name_,
-            .saved = saved_,
         };
     }
 
@@ -132,15 +127,8 @@ public:
             } else {
                 told_ = "That's not a valid address.";
             }
-        } else if (what == "join_at") {
-            address_ = text;
-            look_for_kept();
-        } else if (what == "join_as") {
-            name_ = text;
-            look_for_kept();
-        } else if (what == "join_with") {
-            password_ = text;
         } else if (what == "join") {
+            address_ = text;
             join();
         }
     }
@@ -172,32 +160,14 @@ private:
         return said.empty() || said.back() == '.' ? said : said + ".";
     }
 
-    // How joining is set up for the host and the name there are now.
-    [[nodiscard]] JoinSetup setup_now() const {
-        JoinSetup setup = join_;
-        join_at(address_, remote::kPort, setup);
-        setup.login = name_;
-        return setup;
-    }
-
-    // Whether the password for the host and the name there are now is kept
-    // from before.
-    void look_for_kept() {
-        saved_ = login_kept(setup_now());
-    }
-
-    // Begins finding the host that was asked for, as who was said.
+    // Begins finding the host that was asked for.
     void join() {
         if (address_.empty()) {
-            told_ = "Say where the host is.";
+            told_ = "Type an address.";
             return;
         }
-        JoinSetup setup = setup_now();
-        // The password is this once's: it goes no further than what the
-        // host is shown of it. With none typed, the one kept is gone by.
-        setup.password = [password = std::exchange(password_, {})]() -> std::optional<std::string> {
-            return password.empty() ? std::nullopt : std::optional(password);
-        };
+        JoinSetup setup = join_;
+        join_at(address_, remote::kPort, setup);
         std::string why;
         finding_ = find_host(setup, why);
         told_ = finding_ ? std::string() : sentence(why);
@@ -205,13 +175,10 @@ private:
 
     render::Renderer& renderer_;
     JoinSetup join_;
-    // What the menu has to say; where a host is to be joined, and as whom,
-    // with what; a host that is being found; and what was chosen.
+    // What the menu has to say; where a host is to be joined; a host that
+    // is being found; and what was chosen.
     std::string told_;
     std::string address_;
-    std::string name_;
-    std::string password_;
-    bool saved_ = false;
     std::unique_ptr<Finding> finding_;
     Chose chose_ = Chose::Nothing;
     Listening where_;

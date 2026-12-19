@@ -154,41 +154,89 @@ commit.
 
 ## Accounts
 
-- **Nobody has used the menu in a window.** The game begins with one
-  when nothing says what to play (2026-12-18): play, host a game, or
-  join one, which asks where the host is and for a name and a password.
-  It was drawn with no window and driven by what the interface would
-  ask, there being no display where it was built: a new account joined
-  through it, and a wrong password came back to it with why.
-- **There is no way back to the menu:** leaving a game is closing the
-  window, and the menu has nothing behind it but the sky's colour.
+- **Everyone who plays in a world that is kept has an account, and plays
+  that account's characters, each with a name** (2026-12-19, the user:
+  "the MMORPG model of an account with multiple characters"; the twist
+  is several players on one client). Each seat says who it is and then
+  chooses or names a character, in a window as it joins; the first as
+  the game begins. Nobody has done it in a window yet: there was no
+  display where it was built. It was driven by what the interface would
+  ask and looked at in pictures: an account made, remembered, chosen
+  again by a second player, a character being played refused, a new one
+  named and in.
+- **Logging in and naming a character need the keyboard.** A player with
+  only a gamepad can choose an account that is remembered here and a
+  character it has, and no more: there is no keyboard on the screen.
+  The user chose this for a first version (2026-12-19).
+- **While someone types who they are, the keyboard is theirs:** a player
+  who plays with it stands still until they are done, as with the
+  settings panel.
+- **A password is asked for even when playing alone,** on one's own
+  machine, where it keeps nobody out who can read the folder. The user
+  chose one rule everywhere over none there (2026-12-19).
+- **Remembering is per machine and for whoever is at it:** an account
+  that was remembered is anyone's who sits down there, on that host,
+  until its password is changed. It is asked for with a box that starts
+  unticked, and nothing forgets one but a password that has stopped
+  being right; there is nothing in the window to forget one with.
+- **Who the first player is, said where the game was started
+  (`--login`, `--character`), is never remembered;** and with a window
+  and no password remembered, the window asks.
+- **A character's name is two to sixteen letters,** with a space, a
+  hyphen or an apostrophe between two of them, and no two on a host are
+  the same but for capitals. Only the letters a to z: the names of most
+  of the world's people are not names here yet. An account's name is
+  shown as it is kept, in small letters.
+- **A character cannot be renamed, deleted or given to another
+  account,** but by hand with the store tool; and an account has as
+  many as it likes.
+- **An account can be in twice at once,** from two seats or two
+  machines, as two of its characters.
+- **A new account's first character comes into the world where chance
+  puts it,** unless someone is already in: see players being hard to
+  bring together, under the network.
+- **The menu comes back only from before anyone has joined:** going
+  back from saying who the first player is. Once someone is in, leaving
+  a game is closing the window. The menu has nothing behind it but the
+  sky's colour, and neither has the window that asks who plays first.
 - **When playing or hosting cannot begin, the menu says only that it
   could not,** and to look where the game was started for why: a port
   that is taken, for one.
 - **With no window the password is a line of what the program is given
-  to read** (`--headless --join HOST --login NAME`), which is for
-  running it from something else; the store tool reads a new password
-  the same way.
+  to read** (`--headless --login NAME`), which is for running it from
+  something else; the store tool reads a new password the same way.
 - **What a client sends of a password lets whoever has it log in to that
   host** until the password is changed: it is the password worked on
   slowly with the host's realm and the name, not the password, so it is
   no use on another host or for another name and gives the password up
   only to someone who works through guesses as slowly; but it is all the
-  host asks for. It is kept in `logins.txt` for the player alone to
-  read. A way of showing one knows it without sending it is for later.
+  host asks for. It is what `logins.txt` keeps of an account that asked
+  to be remembered, for the machine's owner alone to read. A way of
+  showing one knows it without sending it is for later.
 - **A host that is met for the first time, and is not the host, is told
   it** like the real one: see the transport's first meeting.
 - **Five wrong tries and a client is refused until it comes again;**
-  nothing counts tries by account or by where they come from.
+  nothing counts tries by account or by where they come from, and the
+  client in the host's own program may try for ever.
 - **Anyone can make an account,** as many as they like, on a host that
   lets clients in.
-- **What the store tool changes of an account while its player is in,
-  the host may write over** when the account next gains a character.
-- **Whoever runs the host is every account's better:** the client in the
-  host's own program lists and plays every character there is, and so
-  does the player who lets others in with `--open`.
-- **A level on its own keeps no accounts,** and anyone who joins one may
-  do anything there.
+- **What the store tool changes of an account while a host has the
+  world open, the host may write over** when the account next gains a
+  character.
+- **Whoever runs the host may do everything there,** as may anyone
+  sitting at that machine, whatever their account is let do: flying and
+  being put somewhere are asked of the account only on other machines.
+  They have their own accounts' characters and no others, like anyone;
+  but they can read and change what is kept.
+- **A recording of play has the world's accounts without what their
+  passwords are known by,** and played again, anyone is any account
+  they say: so a login that failed when it was recorded does not fail
+  when it is played, and the play goes on from what was asked next.
+- **A character that was named and then backed out of before the host
+  answered is made all the same,** and leaves at once: it is the
+  account's, and its name is taken.
+- **A level on its own keeps no accounts:** whoever joins one is in at
+  once as a new character with no name, and may do anything there.
 - **An account that may not fly may not go back to its start either**
   (R, or a gamepad's back button): both are being put somewhere.
 - **Following the simulation needs no account:** anyone who finds a host
@@ -485,6 +533,25 @@ once the network steps are done.
 - The buried part of a placed piece showing from under the ground.
 - The ground beside a cutting hiding the character on its ramp, with the
   camera off to one side.
+
+## Queued
+
+Agreed 2026-12-19, in this order:
+
+- **Recordings at the wire.** A recording is for showing a gameplay or
+  rendering bug, and should know nothing of the interface. It is to hold
+  what the client was told by its host, as the bytes that go between
+  machines, and not what the interface asked of the stage: no requests,
+  no kept world, no accounts. Design being settled.
+- **Facts and requests with names.** What the client tells the
+  interface's scripts is lines by position (`joining[6]`), described in
+  six places, and what the scripts ask is a name, a number and some
+  words, so logging in is three requests. To be: facts as records with
+  named fields and lists, declared once and typed for the scripts;
+  requests declared the same way, one to an action; the stage giving its
+  facts in one call in place of `joining()`, `menu()` and `status()`; and
+  the toolkit giving a window's first control the focus, in place of the
+  Tab key the panels make up.
 
 ## Noted for later
 

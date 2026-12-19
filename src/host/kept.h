@@ -16,11 +16,14 @@ namespace host {
 [[nodiscard]] record::Value kept(const Change& change);
 [[nodiscard]] bool kept_as(const record::Value& value, Change& change);
 
-template <typename Fields> void describe(Fields& /*fields*/, List& /*list*/) {}
+template <typename Fields> void describe(Fields& fields, List& list) {
+    fields("seat", list.seat);
+}
 
 template <typename Fields> void describe(Fields& fields, Join& join) {
     fields("seat", join.seat);
     fields("character", join.character);
+    fields("name", join.name);
 }
 
 template <typename Fields> void describe(Fields& fields, Leave& leave) {
@@ -58,18 +61,21 @@ template <typename Fields> void describe(Fields& fields, Recipe& recipe) {
 
 template <typename Fields> void describe(Fields& fields, Character& character) {
     fields("number", character.number);
+    fields("name", character.name);
     fields("done", character.done);
     fields("played", character.played);
     fields("playing", character.playing);
 }
 
 template <typename Fields> void describe(Fields& fields, Characters& characters) {
+    fields("seat", characters.seat);
     fields("characters", characters.characters);
 }
 
 template <typename Fields> void describe(Fields& fields, Welcome& welcome) {
     fields("seat", welcome.seat);
     fields("number", welcome.number);
+    fields("name", welcome.name);
     fields("character", welcome.character);
     fields("start", welcome.start);
     fields("feet", welcome.feet);
@@ -77,6 +83,7 @@ template <typename Fields> void describe(Fields& fields, Welcome& welcome) {
 
 template <typename Fields> void describe(Fields& fields, Refused& refused) {
     fields("seat", refused.seat);
+    fields("why", refused.why);
 }
 
 template <typename Fields> void describe(Fields& fields, Going& going) {
@@ -92,12 +99,14 @@ template <typename Fields> void describe(Fields& fields, Began& began) {
 
 template <typename Fields> void describe(Fields& /*fields*/, Dropped& /*dropped*/) {}
 
-template <typename Fields> void describe(Fields& /*fields*/, Denied& /*denied*/) {}
+template <typename Fields> void describe(Fields& fields, Denied& denied) {
+    fields("seat", denied.seat);
+}
 
 template <typename Fields> void describe(Fields& fields, LoggedIn& logged_in) {
+    fields("seat", logged_in.seat);
     fields("name", logged_in.name);
     fields("flags", logged_in.flags);
-    fields("characters", logged_in.characters);
 }
 
 // A realm and a proof go as bytes.

@@ -42,6 +42,39 @@ std::optional<std::string> name_of(std::string_view written) {
     return name;
 }
 
+std::optional<std::string> character_name_of(std::string_view written) {
+    constexpr std::size_t kShortest = 2;
+    constexpr std::size_t kLongest = 16;
+    const auto letter = [](char each) {
+        return (each >= 'a' && each <= 'z') || (each >= 'A' && each <= 'Z');
+    };
+    const std::size_t first = written.find_first_not_of(' ');
+    if (first == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const std::string_view name = written.substr(first, written.find_last_not_of(' ') - first + 1);
+    if (name.size() < kShortest || name.size() > kLongest) {
+        return std::nullopt;
+    }
+    for (std::size_t at = 0; at < name.size(); ++at) {
+        const bool between = name[at] == ' ' || name[at] == '-' || name[at] == '\'';
+        // What is between letters has a letter on each side of it.
+        const bool lettered =
+            at > 0 && at + 1 < name.size() && letter(name[at - 1]) && letter(name[at + 1]);
+        if (!letter(name[at]) && !(between && lettered)) {
+            return std::nullopt;
+        }
+    }
+    return std::string(name);
+}
+
+bool same_name(std::string_view one, std::string_view other) {
+    const auto small = [](char each) {
+        return each >= 'A' && each <= 'Z' ? static_cast<char>(each - 'A' + 'a') : each;
+    };
+    return std::ranges::equal(one, other, {}, small, small);
+}
+
 Proof proof_of(const Realm& realm, std::string_view name, std::string_view password) {
     // The salt is the realm and the name: another for every account of
     // every host.

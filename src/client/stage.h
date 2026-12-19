@@ -50,14 +50,28 @@ public:
     // fill the picture.
     [[nodiscard]] virtual std::vector<render::Pane> panes() const = 0;
 
-    // A player who is choosing a character to join as, if one is, for the
-    // interface to show: what they play with; what they were told of their
-    // last choice, if anything; and the characters there are, a line each
-    // of four numbers, the character's, the sites it has been through, the
-    // seconds it has been played, and 1 if someone is playing it now.
+    // A player who is saying who they are and choosing a character to join
+    // as, if one is, for the interface to show: what they play with; what
+    // they were told of what they last asked, if anything; which page of it
+    // they are at, and whether something asked is still being answered; the
+    // account they have said is theirs, once the host knows them; the name
+    // an account was last asked for by; the accounts remembered on this
+    // machine, by name; and that account's characters, a line each of four
+    // numbers and a name: the character's number, the sites it has been
+    // through, the seconds it has been played, 1 if someone is playing it
+    // now, and what it is called.
+    //
+    // The pages: accounts, to choose one that is remembered; login, to say
+    // a name and a password; characters, to choose one of the account's;
+    // and name, to say what a new one is called.
     struct Joining {
         std::string device;
         std::string told;
+        std::string page;
+        bool busy = false;
+        std::string account;
+        std::string name;
+        std::vector<std::string> accounts;
         std::vector<std::string> characters;
     };
     [[nodiscard]] virtual std::optional<Joining> joining() const {
@@ -66,7 +80,8 @@ public:
 
     // Whether the interface may have an event before the stage does: not,
     // while a player is choosing, one from any device but theirs, so that
-    // the others play on.
+    // the others play on; but the keyboard's while there is something to
+    // type, whoever is choosing.
     [[nodiscard]] virtual bool interface_may_take(const SDL_Event& /*event*/) const {
         return true;
     }
@@ -74,9 +89,21 @@ public:
     // Something the interface asks for: `what`, with a number and some
     // words. A stage takes no notice of what it does not know.
     //
-    //   join N     the player who is choosing joins as character N, or as
-    //              a new one if N is nought
-    //   stay_out   the player who is choosing does not join after all
+    // What the player who is choosing asks:
+    //
+    //   login_page          to say a name and a password
+    //   login_saved, words  to be the account of that name that is
+    //                       remembered here
+    //   login_as, words     the name of their account
+    //   login_with, words   its password, which goes no further than this
+    //                       program
+    //   login N             to be that account; and remembered here, if N
+    //                       is not nought
+    //   join N              to join as their account's character N
+    //   name_page           to say what a new character is called
+    //   join_new, words     to join as a new character of that name
+    //   back                to go back a page
+    //   stay_out            not to join after all
     virtual void request(std::string_view /*what*/, double /*value*/, std::string_view /*text*/) {}
 
     // Whether the stage is done with: there is something else to go on to,
@@ -87,15 +114,11 @@ public:
 
     // The menu the stage is, if it is one, for the interface to show: what
     // it has to say of what was last asked, and whether it is busy with it;
-    // where a host is to be joined and as whom, as last said, which begins
-    // as they were the last time; and whether the password that goes with
-    // them is kept from before, so that none need be typed.
+    // and where a host was last joined.
     struct Menu {
         std::string told;
         bool busy = false;
         std::string address;
-        std::string name;
-        bool saved = false;
     };
     [[nodiscard]] virtual std::optional<Menu> menu() const {
         return std::nullopt;
@@ -153,6 +176,28 @@ struct Reaching {
     std::optional<std::filesystem::path> own;
 };
 
+// Who the first player is, when that is said where the game was started
+// and not asked in its window: the name of their account; something that
+// gives its password, wanted only if what was kept of it is not remembered
+// on this machine; and what their character is called, which is the first
+// their account has if it is not said, or a new one called as the account
+// is.
+struct First {
+    std::optional<std::string> login;
+    std::function<std::optional<std::string>()> password;
+    std::optional<std::string> character;
+};
+
+// What a stage on a host that keeps accounts goes by, beside the host: who
+// the first player is, if that is said; whether there is anyone to ask who
+// a player is, which there is with a window; and whether a recording is
+// being played, in which nothing is proved and nothing remembered.
+struct Who {
+    First first;
+    bool asks = true;
+    bool replayed = false;
+};
+
 // The first dungeon, with a character to run and jump around it. With `bot`,
 // a bot plays instead of the player's devices.
 //
@@ -181,35 +226,36 @@ std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, b
 
 // How the world scene is set up.
 struct WorldSetup {
-    // The map the land is made from; whether it is made level everywhere,
-    // 100 m above the sea, and not as the map makes it; and how it is
-    // drawn: see make_land_stage.
+    // Who plays.
+    Who who;
+    // The map the land is made from.
     std::string map;
-    bool level = true;
-    int levels = world::kLandLevels;
-    bool steady = false;
-    // Which player plays, and where they come into the world if they are
-    // new and that is asked for.
-    std::uint64_t player = 1;
-    std::optional<world::Cell> start;
     // The folder what has been placed in the world and the players are kept
     // in, if they are kept.
     std::optional<std::filesystem::path> keep;
-    bool bot = false;
     // How the host is reached.
     Reaching how;
+    // How the land is drawn: see make_land_stage.
+    int levels = world::kLandLevels;
+    // Where a character comes into the world if it is new and that is
+    // asked for.
+    std::optional<world::Cell> start;
+    // Whether the land is made level everywhere, 100 m above the sea, and
+    // not as the map makes it; whether its drawing keeps in step, as
+    // make_land_stage has it; and whether a bot plays.
+    bool level = true;
+    bool steady = false;
+    bool bot = false;
 };
 
 // A host on another machine, or run by another program on this one, found
 // over the transport: where it is, by name or address as written, and its
 // port; where the map of the world is read from, for a level made from
-// it; which character to play, or the first the player's account has, or
-// a new one; and whether the stage is to
-// keep time by itself, a tick a sixtieth of a second, as it must with no
-// window to keep it.
+// it; who plays; and whether the stage is to keep time by itself, a tick a
+// sixtieth of a second, as it must with no window to keep it.
 //
 // `own` is the folder the player's own keys are kept in, by which the host
-// knows the player for the same one each time, and where the keys of the
+// knows the machine for the same one each time, and where the keys of the
 // hosts met are remembered: a host met before that has another key now is
 // not joined. With none, keys are made for this once and any host is
 // taken for itself.
@@ -217,17 +263,10 @@ struct JoinSetup {
     std::string host;
     std::uint16_t port = 0;
     std::string map;
-    std::optional<std::uint64_t> player;
+    Who who;
     bool steady = false;
     bool pace = false;
     std::optional<std::filesystem::path> own;
-    // Who the player is, to a host that keeps accounts: the account's name,
-    // and something that gives its password when it is wanted, which is
-    // only when the host is one that asks and the player's own folder has
-    // not what was kept of it the last time. With no name, such a host is
-    // not joined.
-    std::optional<std::string> login;
-    std::function<std::optional<std::string>()> password;
 };
 
 // The stage of a client of such a host: whatever level the host has, as the
@@ -250,16 +289,14 @@ void join_at(std::string_view written, std::uint16_t usual, JoinSetup& setup);
 //   play              to play alone
 //   host, words       to play and let others join, where the words say: a
 //                     port, or an address and a port
-//   join_at, words    where the host to join is, as --join takes it
-//   join_as, words    the name of the player's account
-//   join_with, words  its password: with none, the one kept from the last
-//                     time there, if one is
-//   join              to join that host: it is found, and told who the
-//                     player is, while the menu goes on being drawn
+//   join, words       to join the host where the words say, as --join
+//                     takes it: it is found while the menu goes on being
+//                     drawn
 //   cancel            not to, after all
 //   quit              to leave
 //
-// It is over once something has been chosen that can be gone on to.
+// It is over once something has been chosen that can be gone on to. Who
+// plays is asked after it, by the stage gone on to.
 class MenuStage : public Stage {
 public:
     enum class Chose : std::uint8_t { Nothing, Play, Host, Join, Quit };
@@ -272,14 +309,14 @@ public:
     virtual void came_to_nothing(std::string why) = 0;
 };
 
-// `join` is how a host is joined, all but where it is and who the player
-// is, which the menu asks for; where and as whom a host was last joined is
-// kept in its folder of the player's own, to be offered again.
+// `join` is how a host is joined, all but where it is, which the menu asks
+// for; where a host was last joined is kept in its folder of the player's
+// own, to be offered again.
 std::unique_ptr<MenuStage> make_menu_stage(render::Renderer& renderer, const JoinSetup& join);
 
 // The game: the land of a map, with what has been placed in it, and a
-// player with their way through it. What has been placed and the player are
-// read from where they are kept, if they are; a new player comes in at
+// player with their way through it. What has been placed and the players'
+// characters are read from where they are kept, if they are; a new one comes in at
 // `start`, or if that is nothing the first at a place chosen on the world
 // that is kept in assets and every other somewhere chosen by chance.
 // Whenever the player goes into the dungeon of the site they are going to,

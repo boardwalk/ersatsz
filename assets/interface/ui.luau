@@ -222,7 +222,6 @@ export type Node = {
     choices: { string }?,
     selected: number?,
     secret: boolean?,
-    hint: string?,
     on_click: ((Node) -> ())?,
     -- The toolkit's own, for widgets that take input: see below.
     focusable: boolean?,
@@ -390,9 +389,6 @@ export type FieldProps = {
     -- Whether what is typed is not to be seen: a star is drawn for each
     -- letter.
     secret: boolean?,
-    -- Words shown dimly while the field is empty, to say what goes in it
-    -- or what leaving it empty means.
-    hint: string?,
 }
 
 -- A window, as ui.window makes it: what it was given, what the toolkit keeps
@@ -1150,7 +1146,6 @@ function ui.field(props: FieldProps?): Node
     local node = widget("field", props)
     node.text = if props then props.text or "" else ""
     node.secret = if props then props.secret else nil
-    node.hint = if props then props.hint else nil
     local on_commit = if props then props.on_commit else nil
     local on_edit = if props then props.on_edit else nil
     -- Its text changed, while it is typed in.
@@ -1250,11 +1245,7 @@ drawers.field = function(node: Node)
         state.offset = offset
     end
     host.clip(node.x + pad, node.y, node.x + node.w - pad, node.y + node.h)
-    if text == "" and node.hint then
-        words(node.hint, node.x + pad, node, size, ui.theme.dim)
-    else
-        words(text, node.x + pad - offset, node, size, text_color(node))
-    end
+    words(text, node.x + pad - offset, node, size, text_color(node))
     host.unclip()
     if edit ~= nil then
         local ascent, descent = line_of(size)

@@ -381,9 +381,9 @@ RENDER_CHECK_SIZE = "640x360"
 # added, which), one of its buttons ("button", down, which, button) or
 # sticks ("axis", which, axis, value), as client/recording.cpp writes them;
 # and ("request", what, value), with words after if it has any, is what the
-# interface asks of the stage. In
-# both, the keyboard is the first player's from when W is pressed, and then
-# a gamepad comes and presses its bottom button to join.
+# interface asks of the stage. The keyboard is the first player's from when
+# W is pressed, and then a gamepad comes and presses its bottom button to
+# join: in a level on its own, which keeps nothing, they are in at once.
 _JOINS = [
     (5, "key", 1, 26, 119),
     (20, "key", 0, 26, 119),
@@ -392,12 +392,10 @@ _JOINS = [
     (32, "button", 0, 7, 0),
 ]
 RECORDINGS = {
-    # They ask to be the character the first is playing, and are told no.
-    "join": (60, [*_JOINS, (40, "request", "join", 1)]),
-    # They join as a new character, and run to their right for a second.
+    # They join, and run to their right for a second.
     "split": (
         150,
-        [*_JOINS, (40, "request", "join", 0), (60, "axis", 7, 0, 32767), (120, "axis", 7, 0, 0)],
+        [*_JOINS, (60, "axis", 7, 0, 32767), (120, "axis", 7, 0, 0)],
     ),
 }
 RECORDINGS["split_far"] = RECORDINGS["split"]
@@ -412,12 +410,8 @@ RENDER_CHECKS = {
     "display": ["--scene", "land", "--frames", "30", "--interface", "display_sample"],
     # Every widget of the interface's toolkit, in a window over the world.
     "widgets": ["--scene", "land", "--frames", "30", "--interface", "gallery"],
-    # The window a player who is joining chooses a character in, over the
-    # first dungeon; and two players in it side by side, each in their own
-    # half of the picture.
-    "join": [
-        "--scene", "dungeon", "--replay", "{recording}", "--settings", "-", "--interface", "main",
-    ],  # fmt: skip
+    # Two players in the first dungeon side by side, each in their own half
+    # of the picture.
     "split": [
         "--scene", "dungeon", "--replay", "{recording}", "--settings", "-", "--interface", "main",
     ],  # fmt: skip

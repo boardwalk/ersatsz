@@ -446,7 +446,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     world::Dungeon level = opened->level;
     host::Host host(std::move(opened->level), std::move(opened->state),
                     std::shared_ptr<const world::MapLand>(std::shared_ptr<void>(), &map), false);
-    host.link()->asked.emplace_back(host::Join{.seat = 1, .character = 1});
+    host.link()->asked.emplace_back(host::Join{.seat = 1, .character = {}, .name = {}});
     host.hear();
     for (const host::Told& told : host.link()->told) {
         if (const host::Placed* placed = std::get_if<host::Placed>(&told)) {

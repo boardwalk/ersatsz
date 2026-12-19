@@ -2,6 +2,7 @@
 
 #include "record/cbor.h"
 #include "record/fields.h"
+#include "record/text.h"
 #include "record/value.h"
 #include "store/dump.h"
 #include "world/kept.h"
@@ -39,7 +40,7 @@ namespace {
 // be read as it is, and then a world kept the old way is left where it is
 // and a new one begun; adding a field to what is kept does not need that
 // (see record/fields.h).
-constexpr std::uint64_t kFormat = 2;
+constexpr std::uint64_t kFormat = 3;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kUnlockedKey = "world/unlocked";
@@ -248,7 +249,24 @@ std::string kept_world(const std::filesystem::path& keep) {
         return {};
     }
     const std::unique_ptr<store::Store> store = store::Store::open(keep / kWorldFolder);
-    return store ? store::dump(*store) : std::string();
+    std::string world;
+    if (!store) {
+        return world;
+    }
+    store->scan("", [&](std::string_view key, std::string_view value) {
+        // What an account's password is known by stays where it is: the
+        // account is then anybody's who says its name, as one whose
+        // password was taken away.
+        account::Account account;
+        const bool whose = key.starts_with(account::kAccounts) && read_record(value, account);
+        account.kept = {};
+        world += record::text_of(record::Value(std::string(key)));
+        world += ": ";
+        world += store::shown(whose ? record_of(account) : std::string(value));
+        world += '\n';
+        return true;
+    });
+    return world;
 }
 
 bool keep_world(const std::filesystem::path& keep, std::string_view world) {
@@ -306,7 +324,7 @@ std::shared_ptr<Link> Host::connect(bool trusted) {
     const std::shared_ptr<Link> link = clients_.emplace_back(std::move(client)).link;
     link->told.emplace_back(std::move(told));
     link->told.emplace_back(Accounts{
-        .kept = keeps_accounts() && !trusted,
+        .kept = keeps_accounts(),
         .realm = world_ ? world_->realm : account::Realm(),
     });
     for (std::size_t site = 0; site < holed_; ++site) {
@@ -321,36 +339,59 @@ Host::Client* Host::client_of(const Link& link) {
     return found == clients_.end() ? nullptr : &*found;
 }
 
-// A client says who its players are. A name the host has not heard is a
-// new account, whose password is the one this proof is of; one whose
-// password was taken away, with the store tool, has this one from now on.
+std::optional<account::Account> Host::kept_account(std::string_view name) const {
+    if (!world_ || !world_->store) {
+        return std::nullopt;
+    }
+    account::Account account;
+    const std::optional<std::string> kept = world_->store->get(account::key_of(name));
+    return kept && read_record(*kept, account) ? std::optional(std::move(account)) : std::nullopt;
+}
+
+// What is kept of an account is read each time it is wanted: two seats may
+// be the same account's, and each adds to its characters.
+std::optional<account::Account> Host::account_of(const Client& client, Seat seat) const {
+    const auto said = client.accounts.find(seat);
+    return said == client.accounts.end() ? std::nullopt : kept_account(said->second);
+}
+
+bool Host::may(const Client& client, Seat seat, std::string_view flag) const {
+    if (!keeps_accounts() || client.trusted) {
+        return true;
+    }
+    const std::optional<account::Account> account = account_of(client, seat);
+    return account && account->has(flag);
+}
+
+// A seat says who its player is. A name the host has not heard is a new
+// account, whose password is the one this proof is of; one whose password
+// was taken away, with the store tool, has this one from now on. A seat
+// that had said who it was is the new account's and not the old one's.
 void Host::login(Client& client, const Login& login) {
     constexpr int kMostDenied = 5;
-    if (!world_ || !world_->store || client.trusted) {
-        // Nobody is asked here: it may do as it likes.
-        client.link->told.emplace_back(LoggedIn{
-            .name = login.name,
-            .flags = {std::string(account::kAdmin)},
-            .characters = {},
-        });
+    const auto denied = [&] {
+        // Whoever runs the host may try as often as they like.
+        client.denied += client.trusted ? 0 : 1;
+        client.link->told.emplace_back(Denied{.seat = login.seat});
+    };
+    // Whoever is playing in a seat stays who they are.
+    if (in_seat(*client.link, login.seat) != nullptr) {
+        denied();
         return;
     }
+    client.accounts.erase(login.seat);
     const std::optional<std::string> name = account::name_of(login.name);
-    if (client.account || client.denied >= kMostDenied || !name) {
-        client.denied += 1;
-        client.link->told.emplace_back(Denied{});
+    if (!keeps_accounts() || !name || client.denied >= kMostDenied ||
+        client.accounts.size() >= kMostSeats) {
+        denied();
         return;
     }
-    account::Account account{.name = *name, .kept = {}, .characters = {}, .flags = {}};
-    const std::optional<std::string> kept = world_->store->get(account::key_of(*name));
-    const bool known = kept && read_record(*kept, account);
+    account::Account account = kept_account(*name).value_or(account::Account());
     account::Kept known_by{};
-    const bool has_password = known && account.kept.bytes.size() == known_by.size();
-    if (has_password) {
+    if (account.kept.bytes.size() == known_by.size()) {
         std::ranges::copy(account.kept.bytes, known_by.begin());
         if (!account::proves(login.proof, known_by)) {
-            client.denied += 1;
-            client.link->told.emplace_back(Denied{});
+            denied();
             return;
         }
     } else {
@@ -360,11 +401,11 @@ void Host::login(Client& client, const Login& login) {
         keep_account(account);
     }
     client.link->told.emplace_back(LoggedIn{
+        .seat = login.seat,
         .name = account.name,
         .flags = account.flags,
-        .characters = account.characters,
     });
-    client.account = std::move(account);
+    client.accounts[login.seat] = account.name;
 }
 
 void Host::keep_account(const account::Account& account) {
@@ -392,16 +433,35 @@ std::uint64_t Host::new_number(const std::vector<Character>& all) const {
     return highest + 1;
 }
 
-// Whether a client's player may join as what was asked: a client with an
-// account plays the account's characters, or a new one that becomes the
-// account's; one that has yet to say who it is, nobody.
-bool Host::may_join(const Client& client, const Join& asked) const {
-    if (!keeps_accounts() || client.trusted) {
-        return true;
+// On a host that keeps accounts, a seat that has said who it is plays one
+// of its account's characters, or a new one with a name that is a name and
+// is no other character's, which becomes the account's; one that has yet to
+// say who it is, nobody. On a host that keeps none, every character is new.
+std::optional<std::string> Host::why_not(const Client& client, const Join& asked,
+                                         const std::vector<Character>& all,
+                                         std::string& name) const {
+    if (!keeps_accounts()) {
+        return asked.character ? std::optional(std::string()) : std::nullopt;
     }
-    return client.account &&
-           (!asked.character || std::ranges::find(client.account->characters, *asked.character) !=
-                                    client.account->characters.end());
+    const std::optional<account::Account> account = account_of(client, asked.seat);
+    if (!account) {
+        return std::string();
+    }
+    if (asked.character) {
+        const bool theirs =
+            std::ranges::find(account->characters, *asked.character) != account->characters.end();
+        return theirs ? std::nullopt : std::optional(std::string());
+    }
+    const std::optional<std::string> written = account::character_name_of(asked.name);
+    if (!written) {
+        return std::string(Refused::kNoName);
+    }
+    if (std::ranges::any_of(
+            all, [&](const Character& each) { return account::same_name(each.name, *written); })) {
+        return std::string(Refused::kNameTaken);
+    }
+    name = *written;
+    return std::nullopt;
 }
 
 void Host::disconnect(const Link& link) {
@@ -484,7 +544,7 @@ void Host::lift(Playing& playing) {
 
 // The characters that are kept, and those being played that are not kept
 // yet, lowest number first.
-std::vector<Character> Host::characters(const Client* client) const {
+std::vector<Character> Host::characters() const {
     std::vector<Character> all;
     if (world_ && world_->store) {
         world_->store->scan(kPlayers, [&](std::string_view, std::string_view bytes) {
@@ -492,6 +552,7 @@ std::vector<Character> Host::characters(const Client* client) const {
             if (read_record(bytes, kept)) {
                 all.push_back({
                     .number = kept.number,
+                    .name = kept.name,
                     .done = kept.done,
                     .played = kept.trail.played,
                     .playing = false,
@@ -504,22 +565,24 @@ std::vector<Character> Host::characters(const Client* client) const {
         const world::Player& player = playing->player;
         auto found = std::ranges::find(all, player.number, &Character::number);
         if (found == all.end()) {
-            found = all.insert(all.end(), Character{.number = player.number});
+            found = all.insert(all.end(), Character());
+            found->number = player.number;
         }
+        found->name = player.name;
         found->done = player.done;
         found->played = player.trail.played;
         found->playing = true;
     }
     std::ranges::sort(all, {}, &Character::number);
-    // Of a client with an account, only the account's own.
-    if (client != nullptr && keeps_accounts() && !client->trusted) {
-        std::erase_if(all, [&](const Character& each) {
-            return !client->account ||
-                   std::ranges::find(client->account->characters, each.number) ==
-                       client->account->characters.end();
-        });
-    }
     return all;
+}
+
+std::vector<Character> Host::characters(const account::Account& account) const {
+    std::vector<Character> theirs = characters();
+    std::erase_if(theirs, [&](const Character& each) {
+        return std::ranges::find(account.characters, each.number) == account.characters.end();
+    });
+    return theirs;
 }
 
 void Host::hear() {
@@ -544,8 +607,13 @@ bool Host::hear_player(Link& link, const Asked& asked) {
     if (client == nullptr) {
         return true;
     }
-    if (std::holds_alternative<List>(asked)) {
-        link.told.emplace_back(Characters{.characters = characters(client)});
+    if (const List* list = std::get_if<List>(&asked)) {
+        // Those of the seat's account; of a seat that has said none, none.
+        const std::optional<account::Account> account = account_of(*client, list->seat);
+        link.told.emplace_back(Characters{
+            .seat = list->seat,
+            .characters = account ? characters(*account) : std::vector<Character>(),
+        });
     } else if (const Login* who = std::get_if<Login>(&asked)) {
         login(*client, *who);
     } else if (const Join* join_as = std::get_if<Join>(&asked)) {
@@ -559,13 +627,14 @@ bool Host::hear_player(Link& link, const Asked& asked) {
     } else if (const Lift* lifting = std::get_if<Lift>(&asked)) {
         // Flying is for whoever runs the host, and those it lets.
         if (Playing* playing = in_seat(link, lifting->seat);
-            playing != nullptr && may(*client, account::kAdmin)) {
+            playing != nullptr && may(*client, lifting->seat, account::kAdmin)) {
             lift(*playing);
         }
     } else if (const Place* place = std::get_if<Place>(&asked)) {
         // Somewhere that is nowhere is not asked for by anything of ours.
         if (Playing* playing = in_seat(link, place->seat);
-            playing != nullptr && somewhere(place->feet) && may(*client, account::kAdmin)) {
+            playing != nullptr && somewhere(place->feet) &&
+            may(*client, place->seat, account::kAdmin)) {
             start_again(*playing, place->feet);
         }
     } else {
@@ -624,18 +693,25 @@ void Host::join(Link& client, const Join& asked) {
     const auto seats = static_cast<std::size_t>(
         std::ranges::count_if(playing_, [&](const auto& each) { return each->client == &client; }));
     Client* whose = client_of(client);
-    if (number == 0 || number > kMostNumber || seats >= kMostSeats || whose == nullptr ||
-        !may_join(*whose, asked)) {
-        client.told.emplace_back(Refused{.seat = asked.seat});
-        return;
+    std::string name;
+    std::optional<std::string> why =
+        whose == nullptr ? std::optional(std::string()) : why_not(*whose, asked, all, name);
+    if (number == 0 || number > kMostNumber || seats >= kMostSeats) {
+        why = std::string();
     }
     const bool taken = there(number) != all.end() && there(number)->playing;
+    if (!why && taken) {
+        why = std::string(Refused::kPlaying);
+    }
     // One that is kept and cannot be read is not played: a new character
     // in its place would be kept over it.
     std::optional<world::Player> kept;
-    const bool readable = !world_ || !world_->store || taken || read_player(*world_, number, kept);
-    if (in_seat(client, asked.seat) != nullptr || taken || !readable) {
-        client.told.emplace_back(Refused{.seat = asked.seat});
+    const bool readable = why || !world_ || !world_->store || read_player(*world_, number, kept);
+    if (!why && (in_seat(client, asked.seat) != nullptr || !readable)) {
+        why = std::string();
+    }
+    if (why) {
+        client.told.emplace_back(Refused{.seat = asked.seat, .why = *why});
         return;
     }
     auto playing = std::make_unique<Playing>();
@@ -643,6 +719,7 @@ void Host::join(Link& client, const Join& asked) {
     playing->seat = asked.seat;
     playing->character = ++last_character_;
     playing->player.number = number;
+    playing->player.name = name;
     Playing& joined = *playing_.emplace_back(std::move(playing));
     if (kept) {
         joined.player = std::move(*kept);
@@ -679,14 +756,16 @@ void Host::join(Link& client, const Join& asked) {
     client.told.emplace_back(Welcome{
         .seat = joined.seat,
         .number = number,
+        .name = player.name,
         .character = joined.character,
         .start = player.start,
         .feet = at,
     });
     // A new character is the account's from now on.
-    if (whose->account && !asked.character) {
-        whose->account->characters.push_back(number);
-        keep_account(*whose->account);
+    if (std::optional<account::Account> account = account_of(*whose, asked.seat);
+        account && !asked.character) {
+        account->characters.push_back(number);
+        keep_account(*account);
     }
     hole_new_sites();
     tell_going(joined);
@@ -748,8 +827,10 @@ void Host::begin(Playing& playing) {
         const world::Cell from = asked.value_or(new_start(*map_, number, attempt));
         const std::int32_t ground =
             world::land_top(*level_.land, world::position_of({from.x, 0, from.z}));
+        const std::string name = player.name;
         player = world::Player{};
         player.number = number;
+        player.name = name;
         player.start = world::position_of(
             {from.x, world::floor_divide(ground, world::kStepsPerCell) + 1, from.z});
         playing.journey = journey_of(player);
@@ -766,6 +847,10 @@ void Host::begin(Playing& playing) {
 }
 
 void Host::leave(const Link& client, Seat seat) {
+    // Whoever sits there next says who they are.
+    if (Client* whose = client_of(client)) {
+        whose->accounts.erase(seat);
+    }
     Playing* playing = in_seat(client, seat);
     if (playing == nullptr) {
         return;

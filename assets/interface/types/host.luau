@@ -18,11 +18,13 @@ export type Facts = {
     frame: number,
     -- a few lines from the scene: where the character is, and how the game is going
     status: { string },
-    -- while the game is at its menu: what the menu has to say of what was last asked, 1 if it is busy with it, where a host is to be joined and as whom, and 1 if the password for them is kept from before
+    -- while the game is at its menu: what the menu has to say of what was last asked, 1 if it is busy with it, and where a host was last joined
     menu: { string }?,
-    -- while a player is choosing a character to join as: what they play with, and what they were told of their last choice, if anything
+    -- while a player is saying who they are and choosing a character to join as: what they play with, if that is known; what they were told of what they last asked; the page they are at, accounts, login, characters or name; 1 if the game is busy with what they asked; the account they are, once known; and the name an account was last asked for by
     joining: { string }?,
-    -- the characters they may choose from, a line each of four numbers: the character's, the sites it has been through, the seconds it has been played, and 1 if someone is playing it now
+    -- the accounts remembered on this machine that they may choose from, by name
+    accounts: { string }?,
+    -- their account's characters, a line each of four numbers and a name: the character's number, the sites it has been through, the seconds it has been played, 1 if someone is playing it now, and what it is called
     characters: { string }?,
     -- frames a second, over the last half second; it and the times below come after that
     fps: number?,

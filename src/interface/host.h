@@ -45,9 +45,10 @@
 //     host.unclip()                               puts back the box before
 //     host.text_input(wanted)                     whether the scripts want
 //                                                 text typed: see Event
-//     host.request(what, value)                   asks the game for something,
-//                                                 by name, with a number if it
-//                                                 takes one: see Request
+//     host.request(what, value, words)            asks the game for something,
+//                                                 by name, with a number and
+//                                                 some words if it takes
+//                                                 them: see Request
 //
 // The scripts measure in points, each `scale` of the picture's pixels (see
 // Host::frame), from the picture's top left; text sizes are points to the
@@ -129,23 +130,31 @@ inline constexpr std::array kFacts{
         .of = FactKind::Of::Lines,
         .always = false,
         .about = "while the game is at its menu: what the menu has to say of what was last asked, "
-                 "1 if it is busy with it, where a host is to be joined and as whom, and 1 if "
-                 "the password for them is kept from before",
+                 "1 if it is busy with it, and where a host was last joined",
     },
     FactKind{
         .name = "joining",
         .of = FactKind::Of::Lines,
         .always = false,
-        .about = "while a player is choosing a character to join as: what they play with, and "
-                 "what they were told of their last choice, if anything",
+        .about = "while a player is saying who they are and choosing a character to join as: "
+                 "what they play with, if that is known; what they were told of what they last "
+                 "asked; the page they are at, accounts, login, characters or name; 1 if the "
+                 "game is busy with what they asked; the account they are, once known; and the "
+                 "name an account was last asked for by",
+    },
+    FactKind{
+        .name = "accounts",
+        .of = FactKind::Of::Lines,
+        .always = false,
+        .about = "the accounts remembered on this machine that they may choose from, by name",
     },
     FactKind{
         .name = "characters",
         .of = FactKind::Of::Lines,
         .always = false,
-        .about = "the characters they may choose from, a line each of four numbers: the "
-                 "character's, the sites it has been through, the seconds it has been played, "
-                 "and 1 if someone is playing it now",
+        .about = "their account's characters, a line each of four numbers and a name: the "
+                 "character's number, the sites it has been through, the seconds it has been "
+                 "played, 1 if someone is playing it now, and what it is called",
     },
     FactKind{
         .name = "fps",
@@ -181,7 +190,8 @@ inline constexpr std::array kFacts{
 };
 
 // Something the scripts ask of the game: what, by a name the game knows,
-// and a number to go with it, nought if it needs none. It is the one way the
+// with a number to go with it, nought if it needs none, and some words,
+// none if it needs none. It is the one way the
 // interface acts on the game, and the client gives it to the game as it
 // gives it the players' devices: so a recording has it, and what was done
 // through the interface happens again when the recording is played.

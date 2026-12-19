@@ -196,6 +196,7 @@ bool kept_as(const record::Value& value, Accounts& accounts) {
 
 record::Value kept(const Login& login) {
     record::Map map;
+    map.set("seat", record::Value(std::uint64_t{login.seat}));
     map.set("name", record::Value(login.name));
     map.set("proof", record::Value(account::bytes_of(login.proof)));
     return record::Value(std::move(map));
@@ -203,12 +204,14 @@ record::Value kept(const Login& login) {
 
 bool kept_as(const record::Value& value, Login& login) {
     const auto* map = value.as<record::Map>();
+    const record::Value* seat = map != nullptr ? map->find("seat") : nullptr;
     const record::Value* name = map != nullptr ? map->find("name") : nullptr;
     const record::Value* proof = map != nullptr ? map->find("proof") : nullptr;
     const auto* bytes = proof != nullptr ? proof->as<record::Bytes>() : nullptr;
     const std::optional<account::Proof> read =
         bytes != nullptr ? account::proof_from(*bytes) : std::nullopt;
-    if (name == nullptr || !read || !record::read(*name, login.name)) {
+    if (seat == nullptr || name == nullptr || !read || !record::read(*seat, login.seat) ||
+        !record::read(*name, login.name)) {
         return false;
     }
     login.proof = *read;

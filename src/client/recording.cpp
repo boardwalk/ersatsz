@@ -221,6 +221,12 @@ bool recorded(const SDL_Event& event) {
 }
 
 bool Recorder::start(const std::filesystem::path& path, const std::string& world) {
+    // Another recording may have been made before this one.
+    if (file_.is_open()) {
+        file_.close();
+    }
+    file_.clear();
+    frames_ = 0;
     file_.open(path, std::ios::binary | std::ios::trunc);
     if (!file_) {
         return false;

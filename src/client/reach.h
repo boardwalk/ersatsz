@@ -41,15 +41,11 @@ public:
     // One tick, with what each player asks of their character, by seat.
     virtual void tick(const std::map<host::Seat, sim::Input>& asked) = 0;
 
-    // Whether the stage's players may fly: on a host that keeps accounts,
-    // only those of an account that is let to. And the character the first
-    // player plays unless one is asked for: the first of their account's,
-    // if the host keeps accounts and it has any.
-    [[nodiscard]] virtual bool may_fly() const {
+    // Whether the host is this program's own: then whoever plays here runs
+    // it, and may do what on another's host only some accounts may, as to
+    // fly.
+    [[nodiscard]] virtual bool runs_host() const {
         return true;
-    }
-    [[nodiscard]] virtual std::optional<std::uint64_t> usual_character() const {
-        return std::nullopt;
     }
 
     // Lets a tick's time go by, for whoever takes ticks one after another
@@ -90,15 +86,10 @@ public:
     // What it is about, a few words.
     [[nodiscard]] virtual std::string doing() const = 0;
     // The way to the host, once it is over: nothing if the host was not
-    // found, did not let the client in, or does not know the player; and
-    // then why.
+    // found or did not let the client in; and then why.
     [[nodiscard]] virtual std::unique_ptr<Reach> take() = 0;
     [[nodiscard]] virtual const std::string& why() const = 0;
 };
-
-// Whether what was kept of the player's password is there for the host and
-// the account that joining is set up for: then joining needs none typed.
-[[nodiscard]] bool login_kept(const JoinSetup& setup);
 
 // Begins finding a host. Nothing, and `why` says why, if there is no such
 // machine to look for.
@@ -106,15 +97,15 @@ public:
 
 // The way to a host found over the transport, found before this gives back.
 // Nothing, having said why, if it is not found, does not let the client
-// in, does not say how things stand, or does not know the player.
+// in, or does not say how things stand.
 [[nodiscard]] std::unique_ptr<Reach> reach_joined(const JoinSetup& setup);
 
-// The stage of a client of a host reached by `reach`: its first player
-// plays `character`, or the first of their account's, or a new one.
-// Nothing if they are not let in.
-[[nodiscard]] std::unique_ptr<Stage> make_reached_stage(render::Renderer& renderer,
-                                                        std::unique_ptr<Reach> reach,
-                                                        std::optional<std::uint64_t> character,
-                                                        bool steady);
+// The stage of a client of a host reached by `reach`, whose players are
+// who `who` says or are asked; what they have remembered of who they are is
+// in `own`. Nothing, having said why, if the first is said and is not let
+// in.
+[[nodiscard]] std::unique_ptr<Stage>
+make_reached_stage(render::Renderer& renderer, std::unique_ptr<Reach> reach, const Who& who,
+                   std::optional<std::filesystem::path> own, bool steady);
 
 } // namespace client

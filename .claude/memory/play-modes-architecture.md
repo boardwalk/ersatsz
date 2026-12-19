@@ -593,3 +593,52 @@ believe, the encryption step"). My split: (a) sealing; (b) accounts.
   address." See [[plain-interface-words]]. All of the menu committed
   2026-12-19.
 
+- Accounts per seat and named characters, 2026-12-19, asked for by the
+  user after the menu ("the MMORPG model of an account with multiple
+  characters... our twist is that you can do co-op on a single
+  client"). Their decisions: everyone who plays has an account with a
+  list of characters, "full stop", no guests and no characters of
+  unsettled ownership; a password always, even alone on one's own
+  machine; a character has a name, unique on the host, and the numbers
+  are not shown; drop-in is choose an account then choose or make a
+  character; "remember me" is a box the player ticks, so a guest need
+  not fear the machine's owner; logging in needs the keyboard for now
+  (no on-screen keyboard). This replaces what the notes above say of
+  `--player`, of the menu asking for a name and password, of the
+  `saved` hint and of `ui.field`'s `hint` (removed, nothing used it).
+  How it is built:
+  - Host: `Login{seat,name,proof}` → `LoggedIn{seat,name,flags}` or
+    `Denied{seat}`; `List{seat}` → `Characters{seat,...}`, each with a
+    `name`; `Join{seat, character?, name}`; `Refused{seat, why}` (words
+    `playing`, `name`, `taken`, or empty); `Welcome` has `name`. A
+    client keeps a name per seat (`Client::accounts`) and the account's
+    record is read each time, since two seats may be the same account's.
+    Leaving forgets the seat's account. `Accounts.kept` is told to every
+    client, the host's own too; a trusted client still logs in but may
+    do everything and is not counted wrong tries. A host with no store
+    has no accounts: `Join` with no number is a new unnamed character,
+    one with a number is refused. `world::Player::name`;
+    `account::character_name_of`, `same_name`. World store format 3,
+    `remote::kBuild` 3. `host::kept_world` (what a recording holds)
+    blanks accounts' `kept`, so played again any proof is taken.
+  - Client: `client/logins.{h,cpp}`, logins.txt keyed by the host's
+    realm (hex), rewritten whole; `client::Who{first, asks, replayed}`
+    and `First{login, password, character}`; `Reach::runs_host()` in
+    place of `may_fly`/`usual_character`; finding a host no longer logs
+    in. `DungeonStage` begins with no seat on a keeping host and a
+    `Choosing` (pages accounts, login, characters, name; seat reserved;
+    proof made on another thread, `proved()` polls each tick); `over()`
+    when the first player backs out, and `run()` goes back to the menu.
+    Facts `joining` (device, told, page, busy, account, name),
+    `accounts`, `characters` (number done played playing name).
+    Requests in `Stage::request`'s comment. `--login NAME` and
+    `--character NAME` say the first player without asking; `--player`
+    is gone. A recording blanks `login_with`; in a replay nothing is
+    proved or remembered.
+  - Checks: hostcheck 61, interfacecheck 51; the `join` picture is gone
+    (a level on its own joins at once). Tried as programs: headless
+    world with `--login`, a server and clients over loopback, saved and
+    stale saved logins (a scratch helper wrote logins.txt), and the
+    window's pages as pictures from made-up recordings, the live path
+    with a scratch-only switch that was taken out again. Not tried by
+    anyone in a real window when written.

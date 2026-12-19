@@ -13,10 +13,6 @@
 //                   or tumble, the physics test scene
 //   --bot           let a bot play the dungeon; in the world scene, walk the
 //                   player's way from site to site
-//   --player N      in the world scene, play as player N: 1 unless told
-//                   otherwise. A new player comes into the world somewhere
-//                   chosen from their number; the first where the scene
-//                   usually starts
 //   --map-land      in the world scene, the land as the map makes it, hills,
 //                   cliffs and sea, and not level everywhere, as it is unless
 //                   asked: the land is for the game to be put on, and is
@@ -43,24 +39,31 @@
 //                   play in the same world
 //   --join HOST     play in the world of a host on another machine, or in
 //                   another program on this one, found at HOST, or at
-//                   HOST:PORT if it is not on the usual port. As a new
-//                   character unless --player says which. Whatever the
-//                   host's scene is. Nothing of the world is kept here;
+//                   HOST:PORT if it is not on the usual port. Whatever
+//                   the host's scene is. Nothing of the world is kept here;
 //                   what is, in the folder --keep names or the game's own,
-//                   is the player's own keys (identity.key), by which the
-//                   host knows them again, and the keys of the hosts they
-//                   have met (hosts.txt): a host met before that has
-//                   another key now is not joined
-//   --login NAME    who the player is, to a host that keeps accounts: every
-//                   host that keeps a world does. An account is a name and
-//                   a password, made the first time the host hears the
-//                   name. With a window, the menu asks for both and this is
-//                   only for a host the player has been to before: what the
-//                   host is shown of the password is kept with the player's
-//                   keys (logins.txt), and the password never leaves this
-//                   machine itself. With no window, the password is a line
-//                   of what the program is given to read. The player has
-//                   their account's characters and no others
+//                   is the machine's own keys (identity.key), by which the
+//                   host knows it again, and the keys of the hosts it has
+//                   met (hosts.txt): a host met before that has another
+//                   key now is not joined
+//   --login NAME    who the first player is, where the world is kept, here
+//                   or on a host that is joined: everyone who plays in a
+//                   world that is kept has an account, a name and a
+//                   password, made the first time the host hears the name,
+//                   and plays that account's characters and no others.
+//                   With a window each player is asked who they are as
+//                   they join, and may ask to be remembered on this
+//                   machine: what the host is shown of the password is
+//                   then kept with the machine's keys (logins.txt). The
+//                   password itself never leaves the machine. This says it
+//                   for the first without asking: with one who is
+//                   remembered, that is enough; with no window, the
+//                   password is a line of what the program is given to
+//                   read
+//   --character NAME  with --login, the character the first player plays:
+//                   one of their account's, or a new one of that name. The
+//                   first their account has unless told otherwise, or a new
+//                   one called as the account is
 //   --keep DIR      keep what is placed in the world, and the players, in
 //                   the folder DIR: the game's own folder for the user
 //                   unless told otherwise, and nowhere with --headless.
@@ -168,6 +171,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -246,8 +250,7 @@ struct Options {
     std::string scene = "world";
     // Which dungeon the made scene makes.
     std::uint64_t seed = 1;
-    // Who plays the world scene, and where the world is kept, if asked.
-    std::optional<std::uint64_t> player;
+    // Where the world is kept, if asked.
     std::optional<std::string> keep;
     std::optional<std::string> settings;
     // The recording to play again, if one is asked for.
@@ -275,8 +278,10 @@ struct Options {
     std::optional<client::Listening> serve;
     std::optional<client::Listening> open;
     std::optional<std::string> join;
-    // The name of the player's account, for a host that keeps accounts.
+    // The name of the first player's account and of their character, for a
+    // world that is kept, if they are said.
     std::optional<std::string> login;
+    std::optional<std::string> character;
 };
 
 // Reads numbers with commas between, as many as there is room for. False if
@@ -340,8 +345,8 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
         options.screenshot_path = value;
     } else if (name == "--size") {
         return parse_size(value, options.size);
-    } else if (name == "--player") {
-        options.player = std::max<std::uint64_t>(std::strtoull(value, nullptr, 10), 1);
+    } else if (name == "--character") {
+        options.character = value;
     } else if (name == "--serve") {
         options.serve = client::listening_of(value);
         return options.serve.has_value();
@@ -466,10 +471,10 @@ void answer_keys(const SDL_Event& event, Asked& asked) {
 }
 
 // The interface, if there is one, has each event before the stage, and the
-// stage is given what it leaves (client::stage_share). The events for the
+// stage is given what it leaves (client::StageShare). The events for the
 // stage go in `for_stage`, if there is one: none do while a recording is
 // played.
-Asked handle_events(interface::Host* host, const client::Stage& stage,
+Asked handle_events(interface::Host* host, const client::Stage& stage, client::StageShare& shared,
                     std::vector<SDL_Event>* for_stage) {
     Asked asked;
     SDL_Event event;
@@ -495,7 +500,7 @@ Asked handle_events(interface::Host* host, const client::Stage& stage,
         } else if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
             SDL_CloseGamepad(SDL_GetGamepadFromID(event.gdevice.which));
         }
-        const std::optional<SDL_Event> share = client::stage_share(event, taken);
+        const std::optional<SDL_Event> share = shared.of(event, taken);
         if (for_stage != nullptr && share && client::recorded(*share)) {
             for_stage->push_back(*share);
         }
@@ -621,14 +626,23 @@ interface::Facts interface_facts(const client::Stage& stage, const TickTimer& ti
                     menu->told,
                     menu->busy ? "1" : "0",
                     menu->address,
-                    menu->name,
-                    menu->saved ? "1" : "0",
                 },
         });
     }
     if (const std::optional<client::Stage::Joining> joining = stage.joining()) {
-        facts.push_back(
-            {.name = "joining", .value = std::vector<std::string>{joining->device, joining->told}});
+        facts.push_back({
+            .name = "joining",
+            .value =
+                std::vector<std::string>{
+                    joining->device,
+                    joining->told,
+                    joining->page,
+                    joining->busy ? "1" : "0",
+                    joining->account,
+                    joining->name,
+                },
+        });
+        facts.push_back({.name = "accounts", .value = joining->accounts});
         facts.push_back({.name = "characters", .value = joining->characters});
     }
     if (readout) {
@@ -723,19 +737,43 @@ client::Reaching reaching(const Options& options) {
     };
 }
 
+// The player's password, for a client with no window: a line of what the
+// program is given to read. With a window it is asked for as they join.
+std::optional<std::string> read_password() {
+    std::string password;
+    return std::getline(std::cin, password) && !password.empty() ? std::optional(password)
+                                                                 : std::nullopt;
+}
+
+// Who plays: the first as was said, if it was; and whether there is anyone
+// to ask, which there is with a window, and in a recording, which has what
+// they answered.
+client::Who who_plays(const Options& options) {
+    const bool replayed = options.replay.has_value();
+    client::Who who{
+        .first = {.login = options.login, .password = {}, .character = options.character},
+        .asks = !options.headless || replayed,
+        .replayed = replayed,
+    };
+    if (options.headless && !replayed) {
+        who.first.password = read_password;
+    }
+    return who;
+}
+
 // How the world scene is set up, its world kept in `keep` if anywhere.
 client::WorldSetup world_setup(const Options& options,
                                const std::optional<std::filesystem::path>& keep) {
     return {
+        .who = who_plays(options),
         .map = kMap,
-        .level = !options.map_land,
-        .levels = static_cast<int>(std::lround(kLandLevels.get())),
-        .steady = options.headless,
-        .player = options.player.value_or(1),
-        .start = world_start(options),
         .keep = keep,
-        .bot = options.bot,
         .how = reaching(options),
+        .levels = static_cast<int>(std::lround(kLandLevels.get())),
+        .start = world_start(options),
+        .level = !options.map_land,
+        .steady = options.headless,
+        .bot = options.bot,
     };
 }
 
@@ -757,14 +795,6 @@ std::unique_ptr<host::Host> make_host(const Options& options,
     return options.scene == "world" ? client::world_host(world_setup(options, keep)) : nullptr;
 }
 
-// The player's password, for a client with no window: a line of what the
-// program is given to read. With a window it is asked for in the menu.
-std::optional<std::string> read_password() {
-    std::string password;
-    return std::getline(std::cin, password) && !password.empty() ? std::optional(password)
-                                                                 : std::nullopt;
-}
-
 // The host to join, as it was asked for: a machine, and a port after a
 // colon if it is not the usual one.
 client::JoinSetup join_setup(const Options& options) {
@@ -772,18 +802,12 @@ client::JoinSetup join_setup(const Options& options) {
         .host = {},
         .port = remote::kPort,
         .map = kMap,
-        .player = options.player,
+        .who = who_plays(options),
         .steady = options.headless,
         .pace = options.headless,
         .own = where_kept(options),
-        .login = options.login,
-        .password = {},
     };
     client::join_at(options.join.value_or(std::string()), remote::kPort, setup);
-    // With no window the password is read, unless one is kept from before.
-    if (options.headless && !client::login_kept(setup)) {
-        setup.password = read_password;
-    }
     return setup;
 }
 
@@ -823,7 +847,7 @@ std::unique_ptr<client::Stage> placed_stage(const Options& options, render::Rend
     if (stage == nullptr && options.join) {
         // Why not has been said.
     } else if (stage == nullptr && options.scene == "world") {
-        std::fprintf(stderr, "ersatsz: there is no map of the world at %s\n", kMap);
+        std::fprintf(stderr, "ersatsz: the world could not be begun, with its map at %s\n", kMap);
     } else if (stage == nullptr) {
         std::fprintf(stderr, "ersatsz: there is no scene called %s\n", options.scene.c_str());
     } else if (options.placed) {
@@ -1065,6 +1089,12 @@ void record(const Session& session, const Asked& asked, client::RecordedFrame no
         return;
     }
     now.marked = asked.screenshot;
+    // A password is the player's: it is in no recording.
+    for (client::Request& request : now.requests) {
+        if (request.what == "login_with") {
+            request.text.clear();
+        }
+    }
     session.recorder->frame(now);
     if (now.marked) {
         std::printf("ersatsz: marked frame %" SDL_PRIu64 " of %s\n", frame,
@@ -1160,6 +1190,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     Uint64 began = SDL_GetTicksNS();
     bool over = false;
     bool running = true;
+    client::StageShare shared;
     while (running) {
         settings::poll();
         follow_wires(stage, wires);
@@ -1168,7 +1199,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         follow_window(window, interface);
         if (!options.headless) {
             hold_to_rate(began);
-            asked = handle_events(interface.host ? &*interface.host : nullptr, stage,
+            asked = handle_events(interface.host ? &*interface.host : nullptr, stage, shared,
                                   session.replay == nullptr ? &events : nullptr);
         }
         const std::optional<client::RecordedFrame> now =
@@ -1296,6 +1327,29 @@ std::unique_ptr<client::Stage> stage_from_menu(const Playing& playing,
     return stage;
 }
 
+// The menu, and then what is chosen there; and the menu again once that is
+// over, as it is when nobody joins it after all. False if a frame could
+// not be drawn.
+bool play_from_menu(const Playing& playing, const std::optional<std::filesystem::path>& keep,
+                    client::Recorder& recorder, Session& session) {
+    bool good = true;
+    bool again = true;
+    while (good && again) {
+        const std::unique_ptr<client::Stage> stage =
+            stage_from_menu(playing, keep, recorder, session, good);
+        if (!stage) {
+            break;
+        }
+        bool quit = false;
+        good = play(playing.options, playing.renderer, *stage, playing.window, playing.timer,
+                    playing.frame, session, quit);
+        again = !quit && stage->over();
+        // What is played next is recorded by itself.
+        session.recorder = nullptr;
+    }
+    return good;
+}
+
 int run(const Options& options) {
     std::optional<client::Recording> replay;
     if (!read_replay(options, replay)) {
@@ -1345,23 +1399,22 @@ int run(const Options& options) {
         .frame = frame,
     };
     bool good = true;
-    std::unique_ptr<client::Stage> stage;
+    bool quit = false;
     if (begins_with_menu(options)) {
-        stage = stage_from_menu(playing, keep, recorder, session, good);
+        good = play_from_menu(playing, keep, recorder, session);
     } else {
         // A session on someone else's host is not recorded: there would be
         // no playing it again without them.
         if (!replay && !options.headless && !options.join) {
             start_recording(keep, recorder, session);
         }
-        stage = placed_stage(options, *renderer, keep);
+        const std::unique_ptr<client::Stage> stage = placed_stage(options, *renderer, keep);
         if (stage == nullptr) {
             return 2;
         }
+        good = play(options, *renderer, *stage, window, timer, frame, session, quit);
     }
-    bool quit = false;
-    if (!good ||
-        (stage && !play(options, *renderer, *stage, window, timer, frame, session, quit))) {
+    if (!good) {
         return 1;
     }
 

@@ -372,82 +372,131 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     drawn = frame(main, facts);
     expect(main.error().empty() && drawn.size() > readout + 20,
            "and draws the settings panel over the readout");
-    // A player choosing a character: the window opens with the first they
-    // may choose in focus, and what they choose is asked of the game.
+    // A player joining a world that is kept says who they are and chooses
+    // a character, a page at a time; each page opens with the first thing
+    // to choose in focus, and what is chosen is asked of the game.
     static_cast<void>(main.event({.kind = "key_down", .name = "f1", .text = ""}));
+    const auto key = [&](const char* name) {
+        static_cast<void>(main.event({.kind = "key_down", .name = name, .text = ""}));
+    };
+    const auto press = [&](const char* button) {
+        return main.event({.kind = "pad_down", .name = button, .text = ""});
+    };
+    const auto type = [&](const char* text) {
+        static_cast<void>(main.event({.kind = "text", .name = "", .text = text}));
+    };
     interface::Facts joining = {facts[0], facts[1]};
-    joining.push_back({.name = "joining", .value = std::vector<std::string>{"a gamepad", ""}});
-    joining.push_back(
-        {.name = "characters", .value = std::vector<std::string>{"1 2 90 1", "4 0 3725 0"}});
+    joining.push_back({.name = "joining", .value = std::vector<std::string>()});
+    joining.push_back({.name = "accounts", .value = std::vector<std::string>{"ann", "bob"}});
+    joining.push_back({.name = "characters", .value = std::vector<std::string>()});
+    const auto at_page = [&](std::vector<std::string> lines) {
+        joining[2].value = std::move(lines);
+        return frame(main, joining);
+    };
     static_cast<void>(main.take_requests());
-    drawn = frame(main, joining);
+    drawn = at_page({"a gamepad", "", "accounts", "0", "", ""});
     const std::size_t choosing = drawn.size();
     expect(main.error().empty() && choosing > readout + 20,
-           "main.luau shows a player who is joining the characters there are");
-    expect(main.event({.kind = "pad_down", .name = "south", .text = ""}),
-           "the window takes the gamepad's button");
+           "main.luau shows a player who is joining the accounts remembered here");
+    expect(press("south"), "the window takes the gamepad's button");
     std::vector<interface::Request> requests = main.take_requests();
-    expect(requests.size() == 1 && requests.front().what == "join" && requests.front().value == 4.0,
-           "which chooses the first character nobody is playing, and asks the game for it");
-    static_cast<void>(main.event({.kind = "pad_down", .name = "east", .text = ""}));
+    expect(requests.size() == 1 && requests.front().what == "login_saved" &&
+               requests.front().text == "ann",
+           "which chooses the first account, and asks the game for it");
+    static_cast<void>(press("east"));
     requests = main.take_requests();
-    expect(requests.size() == 1 && requests.front().what == "stay_out",
-           "going back asks the game to leave them out");
+    expect(requests.size() == 1 && requests.front().what == "back",
+           "going back asks the game for the page before");
+    // A name and a password: the name as it was last asked for; what is
+    // typed for the password is not drawn as it is; and being remembered
+    // is asked for, or it is not done.
+    drawn = at_page({"a gamepad", "", "login", "0", "", "ann"});
+    key("tab");
+    type("hush");
+    const std::size_t typed = count(frame(main, joining), render::Quad::Kind::Glyph);
+    type("!");
+    const std::size_t more = count(frame(main, joining), render::Quad::Kind::Glyph);
+    key("tab");
+    key("tab");
+    static_cast<void>(press("south"));
+    requests = main.take_requests();
+    expect(main.error().empty() && more == typed + 1 && requests.size() == 3 &&
+               requests[0].what == "login_as" && requests[0].text == "ann" &&
+               requests[1].what == "login_with" && requests[1].text == "hush!" &&
+               requests[2].what == "login" && requests[2].value == 0.0,
+           "logging in asks the game with the name and the password, a star drawn a letter, "
+           "and not to be remembered");
+    drawn = at_page({"a gamepad", "That's not the right password.", "login", "0", "", "ann"});
+    // From the button, round past going back and the name to the password,
+    // which is empty again.
+    key("tab");
+    key("tab");
+    key("tab");
+    type("again");
+    key("tab");
+    static_cast<void>(press("south"));
+    key("tab");
+    static_cast<void>(press("south"));
+    requests = main.take_requests();
+    expect(main.error().empty() && requests.size() == 3 && requests[1].text == "again" &&
+               requests[2].what == "login" && requests[2].value == 1.0,
+           "and with the box ticked, to be remembered");
+    drawn = at_page({"a gamepad", "", "login", "1", "", "ann"});
+    static_cast<void>(press("south"));
+    static_cast<void>(press("east"));
+    expect(main.error().empty() && main.take_requests().empty(),
+           "while the game is busy with what was asked, nothing more is");
+    // The account's characters, by name.
+    joining[4].value = std::vector<std::string>{"1 2 90 1 Ann", "4 0 3725 0 Bea of Dale"};
+    drawn = at_page({"a gamepad", "", "characters", "0", "ann", ""});
+    static_cast<void>(press("south"));
+    requests = main.take_requests();
+    expect(main.error().empty() && requests.size() == 1 && requests.front().what == "join" &&
+               requests.front().value == 4.0,
+           "the characters page chooses the first character nobody is playing");
+    key("tab");
+    static_cast<void>(press("south"));
+    requests = main.take_requests();
+    expect(requests.size() == 1 && requests.front().what == "name_page",
+           "and a new character is asked for from there");
+    drawn = at_page({"a gamepad", "", "name", "0", "ann", ""});
+    type("Cy");
+    key("tab");
+    static_cast<void>(press("south"));
+    requests = main.take_requests();
+    expect(main.error().empty() && requests.size() == 1 && requests.front().what == "join_new" &&
+               requests.front().text == "Cy",
+           "which is asked of the game by the name typed for it");
     drawn = frame(main, {facts[0], facts[1]});
     expect(main.error().empty() && drawn.size() < choosing,
            "and the window is gone once nobody is choosing");
     // The menu: the first of its choices has the focus, and what is chosen
-    // is asked of the game; joining asks where and as whom first, and what
-    // is typed for a password is not drawn as it is.
+    // is asked of the game; joining asks where first.
     interface::Facts at_menu = {facts[0], facts[1]};
-    at_menu.push_back(
-        {.name = "menu", .value = std::vector<std::string>{"", "0", "somewhere:7", "ann", "0"}});
+    at_menu.push_back({.name = "menu", .value = std::vector<std::string>{"", "0", "somewhere:7"}});
     drawn = frame(main, at_menu);
     const std::size_t choices = drawn.size();
-    static_cast<void>(main.event({.kind = "pad_down", .name = "south", .text = ""}));
+    static_cast<void>(press("south"));
     requests = main.take_requests();
     expect(main.error().empty() && choices > readout + 20 && requests.size() == 1 &&
                requests.front().what == "play",
            "main.luau shows the menu, whose first choice is to play");
-    const auto key = [&](const char* name) {
-        static_cast<void>(main.event({.kind = "key_down", .name = name, .text = ""}));
-    };
     key("tab");
     key("tab");
-    static_cast<void>(main.event({.kind = "pad_down", .name = "south", .text = ""}));
+    static_cast<void>(press("south"));
     drawn = frame(main, at_menu);
-    // With the password kept from the last time, the field for it says
-    // so: five letters more.
-    const std::size_t asked = count(drawn, render::Quad::Kind::Glyph);
-    at_menu.back().value = std::vector<std::string>{"", "0", "somewhere:7", "ann", "1"};
-    const std::size_t kept = count(frame(main, at_menu), render::Quad::Kind::Glyph);
-    at_menu.back().value = std::vector<std::string>{"", "0", "somewhere:7", "ann", "0"};
-    drawn = frame(main, at_menu);
-    expect(main.error().empty() && kept == asked + 5 &&
-               count(drawn, render::Quad::Kind::Glyph) == asked,
-           "a password kept from the last time is said to be, where it would be typed");
-    // To the password, past where the host is and the player's name, which
-    // are as they were last; then to the button.
+    // Past where the host is, which is as it was last, to the button.
     key("tab");
     key("tab");
-    key("tab");
-    static_cast<void>(main.event({.kind = "text", .name = "", .text = "hush"}));
-    const std::size_t typed = count(frame(main, at_menu), render::Quad::Kind::Glyph);
-    static_cast<void>(main.event({.kind = "text", .name = "", .text = "!"}));
-    const std::size_t more = count(frame(main, at_menu), render::Quad::Kind::Glyph);
-    key("tab");
-    static_cast<void>(main.event({.kind = "pad_down", .name = "south", .text = ""}));
+    static_cast<void>(press("south"));
     requests = main.take_requests();
-    expect(main.error().empty() && requests.size() == 4 && requests[0].what == "join_at" &&
-               requests[0].text == "somewhere:7" && requests[1].what == "join_as" &&
-               requests[1].text == "ann" && requests[2].what == "join_with" &&
-               requests[2].text == "hush!" && requests[3].what == "join" && more == typed + 1,
-           "joining asks the game with where, as whom and the password, a star drawn a letter");
-    at_menu.back().value =
-        std::vector<std::string>{"Finding the host...", "1", "somewhere:7", "ann", "0"};
+    expect(main.error().empty() && requests.size() == 1 && requests[0].what == "join" &&
+               requests[0].text == "somewhere:7",
+           "joining asks the game with where the host is");
+    at_menu.back().value = std::vector<std::string>{"Connecting...", "1", "somewhere:7"};
     drawn = frame(main, at_menu);
     key("tab");
-    static_cast<void>(main.event({.kind = "pad_down", .name = "south", .text = ""}));
+    static_cast<void>(press("south"));
     requests = main.take_requests();
     expect(main.error().empty() && requests.size() == 1 && requests.front().what == "cancel",
            "and while the game is finding the host there is only not to, after all");

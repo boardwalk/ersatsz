@@ -90,10 +90,12 @@ struct WorldSetup {
     int levels = 11;
 };
 
-// The world as it is kept in a folder now, as text (see store/dump.h):
-// nothing if none is kept there. And the other way: keeps in a folder the
-// world that such text is, beside any there is there already; false if the
-// text is no world's, or it cannot be kept there.
+// The world as it is kept in a folder now, as text (see store/dump.h), to
+// be shown or played again: all but what its accounts' passwords are known
+// by, so that whoever has the text has not those, and whoever plays it
+// again is any account they say. Nothing if none is kept there. And the other way: keeps in a
+// folder the world that such text is, beside any there is there already; false if the text is no
+// world's, or it cannot be kept there.
 [[nodiscard]] std::string kept_world(const std::filesystem::path& keep);
 [[nodiscard]] bool keep_world(const std::filesystem::path& keep, std::string_view world);
 
@@ -141,13 +143,14 @@ public:
     // been placed in it, as the first was, and whether it has to say who
     // it is.
     //
-    // A host that keeps a world keeps accounts in it. A client's players
-    // are let in only once the client has said which account is theirs,
-    // with the proof of its password; then only that account's characters
-    // are listed and played, a new character is the account's, and only an
-    // account flagged for it may do what others may not, as to fly. A
-    // `trusted` client is not asked: it is whoever runs the host, as the
-    // first client is, in the host's own program.
+    // A host that keeps a world keeps accounts in it. A player is let in
+    // only once their seat has said which account is theirs, with the
+    // proof of its password; then only that account's characters are
+    // listed and played, a new character has a name no other has and is
+    // the account's, and only an account flagged for it may do what others
+    // may not, as to fly. The players of a `trusted` client say who they
+    // are like any others, but may do everything: it is whoever runs the
+    // host, as the first client is, in the host's own program.
     [[nodiscard]] std::shared_ptr<Link> connect(bool trusted = false);
 
     // A client has gone, and its link with it: its players leave, each
@@ -243,30 +246,33 @@ private:
         // Which of those is told again next.
         std::size_t again_at = 0;
         std::optional<std::uint64_t> ahead;
-        // Whether it is whoever runs the host; the account it has said is
-        // its own, if it has; and how many times it has said one wrongly.
+        // Whether it is whoever runs the host; the name of the account
+        // each of its seats has said is its own; and how many times it
+        // has said one wrongly.
         bool trusted = false;
-        std::optional<account::Account> account;
+        std::map<Seat, std::string> accounts;
         int denied = 0;
     };
 
-    // Whether the host keeps accounts; the client a link is of; whether
-    // that client has still to say who it is; and whether it may do what
-    // only some may.
+    // Whether the host keeps accounts; the client a link is of; the
+    // account a seat of a client's has said is its own, as it is kept now,
+    // if it has said one; and whether a seat may do what only some may.
     [[nodiscard]] bool keeps_accounts() const {
         return world_ && world_->store;
     }
     [[nodiscard]] Client* client_of(const Link& link);
-    [[nodiscard]] bool unknown(const Client& client) const {
-        return keeps_accounts() && !client.trusted && !client.account;
-    }
-    [[nodiscard]] bool may(const Client& client, std::string_view flag) const {
-        return !keeps_accounts() || client.trusted || (client.account && client.account->has(flag));
-    }
+    [[nodiscard]] std::optional<account::Account> kept_account(std::string_view name) const;
+    [[nodiscard]] std::optional<account::Account> account_of(const Client& client, Seat seat) const;
+    [[nodiscard]] bool may(const Client& client, Seat seat, std::string_view flag) const;
     void login(Client& client, const Login& login);
     void keep_account(const account::Account& account);
     [[nodiscard]] std::uint64_t new_number(const std::vector<Character>& all) const;
-    [[nodiscard]] bool may_join(const Client& client, const Join& asked) const;
+    // Why a client's player may not join as what was asked, in a word of
+    // Refused's, or as a word of no meaning; nothing if they may. `name` is
+    // then what a new character is to be called.
+    [[nodiscard]] std::optional<std::string> why_not(const Client& client, const Join& asked,
+                                                     const std::vector<Character>& all,
+                                                     std::string& name) const;
 
     [[nodiscard]] Playing* in_seat(const Link& client, Seat seat);
     void hear(Client& client);
@@ -279,9 +285,9 @@ private:
     static void tell_again(Client& client, Ticked ticked);
     // Tells the clients that follow of the tick just taken.
     void tell_tick(const sim::Inputs& inputs, const sim::Rules& rules);
-    // The characters there are; or with a client that has an account,
-    // those of the account.
-    [[nodiscard]] std::vector<Character> characters(const Client* client = nullptr) const;
+    // The characters there are; and those of them that are an account's.
+    [[nodiscard]] std::vector<Character> characters() const;
+    [[nodiscard]] std::vector<Character> characters(const account::Account& account) const;
     void join(Link& client, const Join& asked);
     // What changes the simulation between ticks: each is done, and is put
     // down to be told to the clients that follow.

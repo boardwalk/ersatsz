@@ -98,6 +98,8 @@ private:
 // placed ahead of them as they go, from the way out of the one before.
 struct Player {
     std::uint64_t number = 0;
+    // What the character is called, where characters have names.
+    std::string name;
     Position start;
     // The numbers of the sites of their way, in order; how many of them
     // they have gone into, and how many they have been through and out of.

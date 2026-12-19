@@ -15,7 +15,8 @@
 //
 //   ersatsz-store account FOLDER                  every account: its name,
 //                                                 what it is let do, and
-//                                                 its characters' numbers
+//                                                 its characters, by name
+//                                                 and number
 //   ersatsz-store account FOLDER NAME             one account, the same
 //   ersatsz-store account FOLDER NAME flag WORD   lets the account do
 //                                                 something others may not:
@@ -26,9 +27,8 @@
 //                                                 from what the program is
 //                                                 given to read
 //
-// What is changed of an account while a host has the world open and the
-// account's player is in, the host may write over when it next keeps the
-// account.
+// What is changed of an account while a host has the world open, the host
+// may write over when the account next has a new character.
 //
 // FOLDER is the folder the store is in: where a host keeps a world, the
 // folder called world in the folder it keeps things in. Values are shown
@@ -49,6 +49,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -175,19 +176,46 @@ template <typename T> bool read_kept(store::Store& store, std::string_view key, 
     return value && record::read(*value, thing);
 }
 
-void show(const account::Account& account) {
+// What the character kept under a number is called, with the number.
+std::string called(store::Store& store, std::uint64_t number) {
+    const std::optional<std::string> bytes = store.get(std::format("player/{:010}", number));
+    const std::optional<record::Value> value = bytes ? record::value_of_cbor(*bytes) : std::nullopt;
+    const record::Map* kept = value ? value->as<record::Map>() : nullptr;
+    const record::Value* name = kept != nullptr ? kept->find("name") : nullptr;
+    const std::string* text = name != nullptr ? name->as<std::string>() : nullptr;
+    const std::string numbered = "(" + std::to_string(number) + ")";
+    return text != nullptr && !text->empty() ? *text + " " + numbered : numbered;
+}
+
+void show(store::Store& store, const account::Account& account) {
     std::string flags;
     for (const std::string& flag : account.flags) {
         flags += " " + flag;
     }
     std::string characters;
     for (const std::uint64_t number : account.characters) {
-        characters += " " + std::to_string(number);
+        characters += (characters.empty() ? " " : ", ") + called(store, number);
     }
     std::printf("%s: let do:%s; characters:%s%s\n", account.name.c_str(),
                 flags.empty() ? " nothing more" : flags.c_str(),
                 characters.empty() ? " none" : characters.c_str(),
                 account.kept.bytes.empty() ? "; no password" : "");
+}
+
+// Shows every account a store keeps.
+void show_all(store::Store& store) {
+    std::vector<account::Account> all;
+    store.scan(account::kAccounts, [&](std::string_view, std::string_view bytes) {
+        account::Account each;
+        const std::optional<record::Value> value = record::value_of_cbor(bytes);
+        if (value && record::read(*value, each)) {
+            all.push_back(std::move(each));
+        }
+        return true;
+    });
+    for (const account::Account& each : all) {
+        show(store, each);
+    }
 }
 
 // The password to give an account: a line of what the program is given to
@@ -203,14 +231,7 @@ int accounts(const std::filesystem::path& folder, std::span<const std::string_vi
         return 1;
     }
     if (rest.empty()) {
-        store->scan(account::kAccounts, [](std::string_view, std::string_view bytes) {
-            account::Account each;
-            const std::optional<record::Value> value = record::value_of_cbor(bytes);
-            if (value && record::read(*value, each)) {
-                show(each);
-            }
-            return true;
-        });
+        show_all(*store);
         return 0;
     }
     const std::optional<std::string> name = account::name_of(rest[0]);
@@ -220,7 +241,7 @@ int accounts(const std::filesystem::path& folder, std::span<const std::string_vi
         return 1;
     }
     if (rest.size() == 1) {
-        show(account);
+        show(*store, account);
         return 0;
     }
     const std::string_view what = rest[1];
@@ -250,7 +271,7 @@ int accounts(const std::filesystem::path& folder, std::span<const std::string_vi
     store::Batch batch;
     batch.put(account::key_of(account.name), record::cbor_of(record::value_of(account)));
     store->write(std::move(batch));
-    show(account);
+    show(*store, account);
     return written(*store);
 }
 
