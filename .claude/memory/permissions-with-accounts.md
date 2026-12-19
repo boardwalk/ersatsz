@@ -31,3 +31,4 @@ changed, and passwords reset, by the store tool: "probably all we need
 for now". They agreed with flags living on the account (my proposal;
 they did not object).
 
+**2026-12-19, as built with accounts per seat:** the client in the host's own program is `trusted`: its players log in like anyone and play only their own accounts' characters, but may do everything (fly, be put somewhere) whatever their flags, and are not counted wrong tries. That was my choice, reported to the user and not objected to; flags are asked of the account only for clients on other machines. A level on its own keeps no accounts, so anyone there may do anything. One account may be in twice at once, as two of its characters.

@@ -17,3 +17,5 @@ Decided by the user on 2026-12-19, while working out how the camera goes on the 
 **Why:** special cases for a debug convenience had spread through the host, the wire, the client and were about to reach the camera message and recordings.
 
 **How to apply:** a mode is per-character state in the simulation, read by the step rules; everything else treats a flyer as any character (ground, prediction, drawing, camera, recording). No rule exists only to make a debug mode safe or pleasant. A mode is turned on and off by a command the client sends the host, checked against the account's flags ([[permissions-with-accounts]]); a key on the client only sends that command. See [[discard-over-keep]], [[game-apart-from-netcode]], [[play-modes-architecture]].
+
+**What flying does and does not do, as built (kept here, not in issues.md, since it is left loose on purpose):** a flyer takes keys it flies through and goes through portals; it stops flying wherever it is, inside the ground or not, going as fast as it was; it is drawn and followed by the ordinary follow camera, which cannot move out far enough to see the whole land unless the camera's `farthest` setting is raised.

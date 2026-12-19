@@ -1,8 +1,12 @@
 # Issues
 
-A running list of what is known to be wrong, slow or unfinished. Add to it
-as things are found; take an entry out when it is fixed, saying so in the
-commit.
+A running list of what is known to be wrong, slow, missing or risky: each
+entry is something someone would want put right. Add to it as things are
+found; take an entry out when it is fixed, saying so in the commit.
+
+Not here: what was decided and how things work, which the code and the
+commits say; what has and has not been tried; and things that might be
+worth building, which are in `ideas.md`.
 
 ## The world as players come to it
 
@@ -46,16 +50,10 @@ commit.
 - **A player who leaves is in until the host says they have,** which a
   host some way off takes the way there and back to do: their pane stays
   that long.
-
-- **Three and four players have not been played.** The user played two,
-  with a keyboard and a gamepad, on 2026-12-18.
-- **No picture of two panes is checked.** The checks that drew two
-  players from made-up device events went with the recordings that held
-  such events (2026-12-19).
-- **Every device is a player of its own.** Someone playing alone cannot
-  go from the keyboard to a gamepad and back as they could: the other
-  device asks to join as a second player. Chosen without being asked
-  about; the first player has whichever device is used first.
+- **Someone playing alone cannot go from the keyboard to a gamepad and
+  back:** every device is a player of its own, so the other device asks
+  to join as a second player. The first player has whichever device is
+  used first.
 - **Players far apart each cost what one does.** Seats share the land's
   tiles where their cameras draw the same ones, and all share the meshes
   of what is placed; two players side by side cost little more than one,
@@ -63,10 +61,9 @@ commit.
 - **One player chooses at a time,** and while the settings are open nobody
   plays: the interface is one for the whole screen, and so is the readout.
   There is nothing drawn for each player in their own part.
-- **The screen is halves side by side for two, and quarters for four;**
-  of three, the third has the whole lower half. Chosen so that no part of
-  the picture is left undrawn, not asked about; which way two are split
-  is not a setting yet.
+- **How the screen is shared out cannot be chosen:** halves side by side
+  for two, quarters for four, and of three the third has the whole lower
+  half.
 - **The settings panel takes every player's keys and buttons** while one
   of them has it open, since it is a modal window and only the join
   window is kept to its own player's device. The others' characters stand
@@ -100,11 +97,6 @@ commit.
 - **A client that follows is told of every character in the world,** and
   simulates them all. Telling it only of those near its own players is
   for when there are many.
-- **Not played between two machines.** The user played it on one, with
-  windows: a host with no window (`--serve`) and two clients (`--join`)
-  over the machine's own address, on 2026-12-18, and saw nothing wrong;
-  one pair of hands plays one client at a time. `--open` has not been
-  run by anyone beyond what it shares with `--serve`.
 - **Two players who did not come in together are hard to bring
   together.** A new character comes in beside whoever has been in
   longest, but one that was kept comes back where it was, and nothing
@@ -152,16 +144,6 @@ commit.
 
 ## Accounts
 
-- **Everyone who plays in a world that is kept has an account, and plays
-  that account's characters, each with a name** (2026-12-19, the user:
-  "the MMORPG model of an account with multiple characters"; the twist
-  is several players on one client). Each seat says who it is and then
-  chooses or names a character, in a window as it joins; the first as
-  the game begins. Nobody has done it in a window yet: there was no
-  display where it was built. It was driven by what the interface would
-  ask and looked at in pictures: an account made, remembered, chosen
-  again by a second player, a character being played refused, a new one
-  named and in.
 - **Logging in and naming a character need the keyboard.** A player with
   only a gamepad can choose an account that is remembered here and a
   character it has, and no more: there is no keyboard on the screen.
@@ -169,17 +151,11 @@ commit.
 - **While someone types who they are, the keyboard is theirs:** a player
   who plays with it stands still until they are done, as with the
   settings panel.
-- **A password is asked for even when playing alone,** on one's own
-  machine, where it keeps nobody out who can read the folder. The user
-  chose one rule everywhere over none there (2026-12-19).
 - **Remembering is per machine and for whoever is at it:** an account
   that was remembered is anyone's who sits down there, on that host,
   until its password is changed. It is asked for with a box that starts
   unticked, and nothing forgets one but a password that has stopped
   being right; there is nothing in the window to forget one with.
-- **Who the first player is, said where the game was started
-  (`--login`, `--character`), is never remembered;** and with a window
-  and no password remembered, the window asks.
 - **A character's name is two to sixteen letters,** with a space, a
   hyphen or an apostrophe between two of them, and no two on a host are
   the same but for capitals. Only the letters a to z: the names of most
@@ -188,8 +164,6 @@ commit.
 - **A character cannot be renamed, deleted or given to another
   account,** but by hand with the store tool; and an account has as
   many as it likes.
-- **An account can be in twice at once,** from two seats or two
-  machines, as two of its characters.
 - **A new account's first character comes into the world where chance
   puts it,** unless someone is already in: see players being hard to
   bring together, under the network.
@@ -200,9 +174,6 @@ commit.
 - **When playing or hosting cannot begin, the menu says only that it
   could not,** and to look where the game was started for why: a port
   that is taken, for one.
-- **With no window the password is a line of what the program is given
-  to read** (`--headless --login NAME`), which is for running it from
-  something else; the store tool reads a new password the same way.
 - **What a client sends of a password lets whoever has it log in to that
   host** until the password is changed: it is the password worked on
   slowly with the host's realm and the name, not the password, so it is
@@ -221,16 +192,9 @@ commit.
 - **What the store tool changes of an account while a host has the
   world open, the host may write over** when the account next gains a
   character.
-- **Whoever runs the host may do everything there,** as may anyone
-  sitting at that machine, whatever their account is let do: flying and
-  being put somewhere are asked of the account only on other machines.
-  They have their own accounts' characters and no others, like anyone;
-  but they can read and change what is kept.
 - **A character that was named and then backed out of before the host
   answered is made all the same,** and leaves at once: it is the
   account's, and its name is taken.
-- **A level on its own keeps no accounts:** whoever joins one is in at
-  once as a new character with no name, and may do anything there.
 - **An account that may not fly may not go back to its start either**
   (R, or a gamepad's back button): both are being put somewhere.
 - **Following the simulation needs no account:** anyone who finds a host
@@ -269,8 +233,6 @@ commit.
 - **IPv4 only, and sockets as POSIX has them only.** The Windows build
   needs its own.
 - **Sockets are asked once a tick, on the thread that ticks.**
-- **The check opens two sockets on this machine.** A machine that
-  forbids that fails it.
 
 ## Game rules in the machinery
 
@@ -330,8 +292,6 @@ once the network steps are done.
   way out leads to the stone beside its own dungeon, close by, so this does
   not show yet; a portal that leads far would show the land round the
   camera, not round where it leads.
-- **Haze through a doorway is measured from the camera carried through,**
-  not from the doorway. It makes no difference at the haze's distance.
 
 ## Frame rate
 
@@ -347,9 +307,6 @@ once the network steps are done.
   bzr too, possibly to do with focus. The readout at the top left of the window now says whether
   a frame waits on the graphics card or on the screen: look there the
   next time.
-- **The physics test scene draws its bodies only as the last tick left
-  them,** so above 60 fps they move in steps. It is one of the debugging
-  scenes; the game's own scenes draw the character between ticks.
 
 ## The picture
 
@@ -376,24 +333,9 @@ once the network steps are done.
 
 ## Recordings
 
-- **A recording shows the world as it went, from where each player saw
-  it to within a tick, and nothing else.** It holds what the client was
-  told by its host, which has how every player's camera stood as each
-  tick was asked for; nothing of their devices or the interface. Played
-  again, each camera is moved between how it stood at the last two
-  ticks, so it is a tick behind the frame it was seen in and no finer
-  than a 256th of a metre: a fault that needs the camera exactly where
-  it was on one frame may not show. The camera's own code is not run
-  again, so a mend to it cannot be tried against an old recording. No
-  window of the interface that was open is shown, and nothing can be
-  done in a replay.
 - **Every player's camera is in what every client is told,** so it is in
   every recording, but there is no way yet to choose to see as another
   player does: a replay shows the panes the session had.
-- **Played by another build, a recording goes its own way,** as before.
-  The readout says how many ticks came out other than as they did, since
-  each tick told carries what the simulation came to; and with no window
-  the program ends by saying so and failing.
 - **A recording is about 9 kB a second of play while the character
   moves** (450 kB for 3000 frames alone in the first dungeon: 90 bytes a
   tick of what the host told and 40 of the camera, most of both the
@@ -403,30 +345,8 @@ once the network steps are done.
   frames at one in twenty lost. A terser way of writing what goes
   between machines, and packing it, are for later (the user,
   2026-12-19).
-- **To be recorded, a client on its own host follows the host's
-  simulation** as one on another machine does, so the host makes up what
-  it would tell such a client every tick. A tick went from 0.004 ms to
-  0.006 ms in the first dungeon.
-- **Two players, a camera turned by hand, flying and leaving were played
-  back only from made-up device events with no window** (2026-12-19),
-  each picture all but the session's. No recording of a session in a
-  window has been played.
-- **Only the one check plays a recording:** the first dungeon is played
-  again from a recording of its own run, which must come out as it went
-  and match a picture of its own. Nothing checks one with a host some
-  way off, or with more than one player.
 
 ## Simulation
-
-- **Flying is a way of getting about while the game is made, and is left
-  loose on purpose** (the user, 2026-12-19). It is a mode of the
-  character in the simulation: it goes where it is pushed at one speed
-  (`sim::kFlySpeed`), through anything, and nothing else about it is
-  other than it was. So it takes keys it flies through and goes through
-  portals; it stops flying wherever it is, inside the ground or not, going
-  as fast as it was; and it is drawn and followed by the camera as any
-  character is, which cannot move far enough out to see the whole land
-  unless the camera's `farthest` setting is raised.
 
 - **When a site is placed depends on the clock.** The search for the next
   site runs on another thread and is taken up at the first tick after it
@@ -443,13 +363,6 @@ once the network steps are done.
   stood when the tick began. But the scratch memory the physics engine is
   given is shared, and the ground's shapes are made as they are gathered;
   stepping them on several threads needs scratch memory for each thread.
-- **A partition measures heights from the sea,** being a whole column of
-  sectors, so the higher the ground the coarser its arithmetic: steps of
-  0.24 mm at the 2.7 km the headless check's made-up land stands at,
-  against 0.015 mm near the sea. The same inputs there took the walk 67 m
-  where they had taken it 71 m, by a ledge cleared or not. Nothing is
-  wrong with either; content tuned finely will not behave to the bit the
-  same at another height.
 - **Nothing in the game makes characters solid to each other.** The
   simulation takes it as a rule with each tick (`sim::Rules`), and only
   the headless check sets it: the host has one player, and gives no rules.
@@ -462,42 +375,18 @@ once the network steps are done.
   of four heights from 174 m to 2,734 m: about once in 15 to 25 minutes of
   walking, and no likelier high up. Not tried on the land of the map or in
   a dungeon, and not looked into.
-- **A dungeon that has been gone through stays gone through.** Doors and
-  keys are the world's: a door once opened is open to everyone, for good,
-  and its key lies there for no one. Nothing shuts a door or puts a key
-  back, so the next player finds nothing to do there. Left as it is on
-  purpose (2026-12-18): what the game makes of it is for later.
-- **A world or a recording kept before 2026-12-18 is not read.** The
-  world was text files then and is a store now (the folder `world` where
-  things are kept; `ersatsz-store dump` shows it). The old files are left
-  where they were and the world begins again; an old recording is refused,
-  as is any made before 2026-12-19, when recordings came to hold what the
-  host told and nothing of the players' devices.
-  Decided so: nothing kept yet matters.
 - **A world kept another way than the program keeps one is moved aside,
   not brought over.** There is a number for the way it is kept
   (`world/format`), and when it differs the store is renamed and a new one
   begun. Steps that bring an old world over are for when one matters.
-- **A partition is made each time a character comes over a column of
-  sectors with none in it,** and dropped when its last character leaves:
-  0.04 ms on average and 1.1 ms at worst in the headless check
-  (2026-12-18). A character going to and fro over a line makes one each
-  time.
 
 ## Checks
 
 - **`ersatsz-viewcheck 40` takes 18 s** at `--size 480x270`, and over a minute at
   the default size: over the 10 s limit. It is run by hand, not by
   `build.py check`.
-- **`ersatsz-landcheck` takes 6.8 s** of wall time and 15.8 s of processor time.
-- **About 1.6 s of the world check is the map checks** (valleys, ground,
-  beds, what is stood on), which test terrain code that is parked while
-  the land is level.
-- **`CHECK_CHECKSUM` (`ed311261c726b2e0`) has only been checked on x86-64
-  Linux.**
-
-- **`build.py check` now runs its programs all at once** (debug 3.0 s,
-  release 2.5 s, against 9.9 s and 9.1 s one at a time).
+- **The simulation's checksum (`CHECK_CHECKSUM`) has only been checked on
+  x86-64 Linux.**
 - **The render checks are slow on software Vulkan.** With FSR 3 a
   headless run draws its last 8 frames, not one. On llvmpipe here (32
   threads) the seven take 5.6 s together, the doorway alone 5.4 s,
@@ -531,23 +420,6 @@ once the network steps are done.
 
 ## Luau types
 
-- **A misspelt field is not caught in a table assigned to a variable
-  declared earlier** (`props = { widht = 3 }`). Luau lets a table carry
-  fields its type does not have; the checker's ExtraField rule refuses them
-  where Luau records the type a table is expected to be, which it does for
-  arguments, typed locals, returns and nested tables, but not there.
-- **Luau refuses a table written in place where an untagged union of
-  table types with optional fields is expected:** `{ name = "x" }` for
-  `{ name: string? } | { size: number? }`. Fields must match exactly, and
-  without a tag Luau cannot tell which table to take the literal's field
-  types from, so `name` stays `string`. A union tagged by a field such as
-  `kind`, as the settings' types are, works; so does one whose fields are
-  not optional.
-- **Props types are written out whole, field by field.** Luau checked
-  tables given against intersections of table types wrongly (it refused
-  ones that fitted), so `ui.luau` repeats the common fields in each.
-- **The toolkit's tests (`tests/interface`) are not type-checked,** on
-  purpose: they build partial events and reach into node state.
 - **A request's fields that are left out are not refused where it is
   asked,** only by the checker: the game takes what is missing as empty,
   nought or false. A name there is no request of, or a field of the wrong
@@ -557,9 +429,6 @@ once the network steps are done.
   those are in `src/interface/facts.h` and `requests.h`.
 - **The settings file has no type yet.** A hand-edited settings file is
   checked only by the settings module as it reads it.
-- **No editor has been tried.** `assets/interface/.luaurc` and the files
-  under `assets/interface/types` are what luau-lsp should read, but that
-  is untested.
 
 ## Interface text
 
@@ -581,20 +450,3 @@ once the network steps are done.
   that reach further, which costs room on the pages.
 - **Display text is made on the drawing thread,** none of it ahead, the
   first time each glyph is drawn at 40 pixels to the em or more.
-
-## Not checked since the land was made level
-
-- The buried part of a placed piece showing from under the ground.
-- The ground beside a cutting hiding the character on its ramp, with the
-  camera off to one side.
-
-## Noted for later
-
-- A tool for looking through a recording (the user, 2026-12-19): follow
-  any player in range, pause and run it fast, and move the camera by
-  hand if need be. What it needs is in every recording now; nothing of
-  it is built.
-
-- Portals you can see through (planned 2026-12-16) will want some effect
-  eventually, such as warping, a glow or particles, so that they read as
-  something special. None to begin with.

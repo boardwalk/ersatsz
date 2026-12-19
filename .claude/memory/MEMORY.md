@@ -25,7 +25,7 @@
 - [Game first](game-first.md) — 2026-12-14: scenery leading the game; one scene; 2026-12-15 flatten or ignore the land for now, build terrain for gameplay, never fudge gameplay onto terrain
 - [World as a pipeline](world-as-pipeline.md) — places first, land around them, not samey; 2026-12-15 one static shared world, placed online just in time per player; agreed order store → chain → biography → server; first increment built
 - [World storage direction](world-storage-direction.md) — 2026-12-14, for later: map plus rules for the land, a voxel store for caves and dungeons as patches; map compression and paging inevitable; measured sizes
-- [Issues list](issues-list.md) — 2026-12-16: issues.md at the repo root is the running list of open issues; keep it current
+- [Issues list](issues-list.md) — issues.md is only for things someone would want put right (2026-12-19); ideas go in ideas.md; decisions, test status and tool notes stay in memory
 - [Portals](portals.md) — 2026-12-16: see-through doorways for fast travel; one-way, two-sided, 2x3 m; fixed-facing chosen; all 3 steps built, the camera crossing with the character
 - [No unused support](no-unused-support.md) — 2026-12-16: when a variant loses out, remove it everywhere, not just its switch
 - [Content is offered](content-is-offered.md) — 2026-12-16: placed content gives things to do, not an order; journey not strict about sequence; reworking it is for later
