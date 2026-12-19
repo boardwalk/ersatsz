@@ -238,43 +238,34 @@ worth building, which are in `ideas.md`.
 
 The user asked on 2026-12-18 for what is specific to the game to be kept
 apart from what simulates and replicates, with only a few things assumed
-about the game; these are the places where it is not, to restructure
-once the network steps are done.
+about the game. Since 2026-12-19 the machinery of a session
+(`src/session`, and the client's ways to a host and its tape) reads one
+thing of the game's, `src/game/seam.h`, and `build.py lint` fails if it
+names anything else. These are the places where the line is still not
+clean.
 
-- **`host::Host` is two things.** What any host does (clients, seats,
-  hearing, when what is asked is taken, telling ticks and telling them
-  again) and this game's rules (journeys, looking for sites, where a new
-  player stands, flying, starting a level again, what is kept) are one
-  class with one set of members.
-- **What changes the simulation between ticks is named by the game's
-  own things** (`host::Added` with keys, `Carried` locks, `Sited`), and
-  the link's types, the host and `remote::Replica` each know all of
-  them. The machinery could carry them as something the game makes and
-  the game takes, without looking inside.
-- **`remote::Replica` makes the game's world:** the level, the holes in
-  its land, the places. It is the game's half of following, in the
-  module that should only need "a thing that takes changes and ticks".
-- **`remote::Ahead` assumes** that what is asked is asked of characters,
-  one for each player; that the simulation can list them; that what was
-  asked can be compared and two askings merged (`sim::merged`); and that
-  a character goes on as it was last asked. Those are the few things it
-  needs of a game, but it reaches them through the game's own types.
-- **How long a character goes on as it was when nothing comes for it,**
-  half a second, is in the host.
 - **`sim::Simulation` is the game's simulation and the machine that
   steps it at once:** partitions, hand-off, gathering, snapshots and the
-  hash are not apart from characters, keys, doors and portals.
-- **A mode** (flying, so far) is a field of the simulation's character,
-  a change the link names (`Moded`) and an ask of its own (`Mode`) that
-  the host checks against the account.
-- **What a level is made from is the game's, and kept apart:** a recipe
-  is a kind and some numbers that only `host/level.cpp` reads. What
-  reads bytes still knows that levels and sites are the two things made
-  again on arrival.
+  hash are not apart from characters, keys, doors and portals. To be
+  split next; the user has said what it has to serve (2026-12-19):
+  things at a place and a few facts of the whole world, a reach of about
+  100 m, what one thing does to another landing on the next tick with no
+  pass of its own for keys, monsters that decide for themselves, rules
+  that make and remove things, and only what is near a player stepped.
+- **The client's ways to a host and its tape are machinery kept in the
+  client's folder** (`client/reach.*`, `client/tape.*`), since they are
+  made from what the client is started with.
+- **A welcome says which thing in the simulation is the player's, and so
+  does being seated:** the game's message and the machinery's each carry
+  it.
+- **The game's half of a host is one class** (`game::Host`): accounts,
+  who plays as what, journeys and sites, where a new player stands,
+  modes, the bot and keeping the world. It is all the game's, but it is
+  a great deal in one place.
 - **The stage waits for the game's own answers by name:** a seat knows
   it was put somewhere by finding its character near where it asked,
-  and joining and choosing each have their own way of waiting
-  for a host that is some way off.
+  and joining and choosing each have their own way of waiting for a host
+  that is some way off.
 
 ## Portals
 

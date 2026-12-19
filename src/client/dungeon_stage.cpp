@@ -7,11 +7,11 @@
 #include "client/logins.h"
 #include "client/reach.h"
 #include "ease/ease.h"
-#include "host/host.h"
-#include "host/level.h"
-#include "host/link.h"
+#include "game/host.h"
+#include "game/level.h"
 #include "physics/runtime.h"
 #include "render/shapes.h"
+#include "session/link.h"
 #include "sim/sim.h"
 #include "view/dungeon_view.h"
 #include "view/piece_mesh.h"
@@ -227,7 +227,7 @@ public:
     // character is drawn from the simulation as it stands, and the land
     // round it; until the simulation has it, with a host some way off,
     // where the host said it is put.
-    Seat(Shared& shared, const host::Welcome& welcome, bool may_fly)
+    Seat(Shared& shared, const game::Welcome& welcome, bool may_fly)
         : shared_(shared), renderer_(shared.renderer), reach_(shared.reach.get()),
           placing_(welcome.feet), number_(welcome.number), name_(welcome.name),
           level_(shared.level), portals_(shared.portals), locks_(shared.locks), seat_(welcome.seat),
@@ -258,7 +258,7 @@ public:
     Seat(Seat&&) = delete;
     Seat& operator=(Seat&&) = delete;
 
-    [[nodiscard]] host::Seat seat() const {
+    [[nodiscard]] session::Seat seat() const {
         return seat_;
     }
     // Which character of the simulation is the player's.
@@ -357,7 +357,7 @@ public:
             }
             // A recording played says how the player looked as each tick
             // was asked for. One that jumped there is not moved to.
-            if (const std::optional<host::Look> told = reach_->look_of(who_)) {
+            if (const std::optional<game::Look> told = reach_->look_of(who_)) {
                 const bool jumped = told->jumped && told != shown_latest_;
                 shown_before_ = jumped || !shown_latest_ ? told : shown_latest_;
                 shown_latest_ = told;
@@ -575,12 +575,12 @@ public:
             return {.eye = shot.eye, .aim = shot.aim, .wider = shot.wider};
         }
         constexpr float kWider = 10000.0F;
-        const host::Look& from = shown_before_ ? *shown_before_ : *shown_latest_;
-        const host::Look& to = *shown_latest_;
+        const game::Look& from = shown_before_ ? *shown_before_ : *shown_latest_;
+        const game::Look& to = *shown_latest_;
         const float t = std::clamp(between_, 0.0F, 1.0F);
-        const auto between = [&](const host::Spot& a, const host::Spot& b) {
-            const world::Position start = host::position_of(a);
-            return world::moved(start, world::from_to(start, host::position_of(b)) * t);
+        const auto between = [&](const game::Spot& a, const game::Spot& b) {
+            const world::Position start = game::position_of(a);
+            return world::moved(start, world::from_to(start, game::position_of(b)) * t);
         };
         return {
             .eye = between(from.eye, to.eye),
@@ -594,12 +594,12 @@ public:
     // How the player looks at the world, to go to the host with what they
     // ask in a tick: whether the camera has jumped is since this was last
     // asked.
-    [[nodiscard]] host::Look looked() {
+    [[nodiscard]] game::Look looked() {
         constexpr float kWider = 10000.0F;
         const FollowCamera::Shot shot = camera_.shot();
         return {
-            .eye = host::spot_of(shot.eye),
-            .aim = host::spot_of(shot.aim),
+            .eye = game::spot_of(shot.eye),
+            .aim = game::spot_of(shot.aim),
             .wider = static_cast<std::int16_t>(
                 std::clamp(std::lround(shot.wider * kWider), -32000L, 32000L)),
             .behind = behind_.has_value(),
@@ -655,7 +655,7 @@ public:
     }
 
     // Where the player's way through the world has got to.
-    void going(const host::Going& going) {
+    void going(const game::Going& going) {
         going_ = going;
     }
 
@@ -798,13 +798,13 @@ private:
         const sim::Simulation& simulation = reach_->simulation();
         const bool flying =
             simulation.has(who_) && (simulation.character(who_).modes & sim::kFlying) != 0;
-        reach_->ask(host::Mode{.seat = seat_, .mode = sim::kFlying, .on = !flying});
+        reach_->ask(game::Mode{.seat = seat_, .mode = sim::kFlying, .on = !flying});
     }
 
     // Has the host put the character down at `feet`, as one new to the
     // world there.
     void start_again(const world::Position& feet) {
-        reach_->ask(host::Place{.seat = seat_, .feet = feet});
+        reach_->ask(game::Place{.seat = seat_, .feet = feet});
         // A host right here has put it there already. One some way off has
         // not heard yet: the player sees it there meanwhile, standing.
         placing_ = feet;
@@ -1196,8 +1196,8 @@ private:
     const std::deque<world::Lock>& locks_;
     // The device the player plays with, once they have one.
     std::optional<Device> device_;
-    std::optional<host::Going> going_;
-    host::Seat seat_;
+    std::optional<game::Going> going_;
+    session::Seat seat_;
     sim::CharacterId who_;
     // How many portals the character had gone through, and where its feet
     // were, as the tick being taken began.
@@ -1235,8 +1235,8 @@ private:
     // In a recording played, how the player looked as the tick before the
     // last and the last were asked for, and whether they have jumped there
     // since a frame was drawn.
-    std::optional<host::Look> shown_before_;
-    std::optional<host::Look> shown_latest_;
+    std::optional<game::Look> shown_before_;
+    std::optional<game::Look> shown_latest_;
     bool shown_jumped_ = false;
 
     // What the camera looks at: where the camera that follows the character
@@ -1332,11 +1332,11 @@ public:
         // The world is the first thing the host has told; the rest is
         // taken as anything told is.
         told_ = shared_.reach->told();
-        if (told_.empty() || !std::holds_alternative<host::World>(told_.front())) {
+        if (told_.empty() || !std::holds_alternative<game::World>(told_.front())) {
             std::fprintf(stderr, "ersatsz: the host did not tell the world\n");
             return;
         }
-        shared_.level = std::get<host::World>(std::move(told_.front())).level;
+        shared_.level = std::get<game::World>(std::move(told_.front())).level;
         told_.erase(told_.begin());
         shared_.portals.assign(shared_.level.portals.begin(), shared_.level.portals.end());
         shared_.locks.assign(shared_.level.locks.begin(), shared_.level.locks.end());
@@ -1427,7 +1427,7 @@ public:
         for (const SavedLogin& saved : choosing.saved) {
             joining.accounts.push_back(saved.name);
         }
-        for (const host::Character& character : choosing.characters) {
+        for (const game::Character& character : choosing.characters) {
             joining.characters.push_back({
                 .number = character.number,
                 .name = character.name,
@@ -1500,8 +1500,8 @@ public:
     void tick() override {
         proved();
         // And how each looks at the world, which goes with it.
-        std::map<host::Seat, sim::Input> asked;
-        std::map<host::Seat, host::Look> looks;
+        std::map<session::Seat, sim::Input> asked;
+        std::map<session::Seat, game::Look> looks;
         for (const std::unique_ptr<Seat>& seat : seats_) {
             if (const std::optional<sim::Input> input = seat->before_tick()) {
                 asked[seat->seat()] = *input;
@@ -1615,7 +1615,7 @@ private:
     // and their account's characters.
     struct Choosing {
         std::optional<Device> device;
-        host::Seat seat = 0;
+        session::Seat seat = 0;
         Page page = Page::Accounts;
         std::vector<Page> behind;
         std::string told;
@@ -1625,7 +1625,7 @@ private:
         std::string proving;
         bool remember = false;
         std::vector<SavedLogin> saved;
-        std::vector<host::Character> characters;
+        std::vector<game::Character> characters;
     };
 
     // Has ticks taken until something is so, for what the host is asked
@@ -1643,8 +1643,8 @@ private:
     }
 
     // The lowest seat nobody is in, has asked for or is choosing for.
-    [[nodiscard]] host::Seat free_seat() const {
-        host::Seat seat = 1;
+    [[nodiscard]] session::Seat free_seat() const {
+        session::Seat seat = 1;
         while (
             std::ranges::any_of(seats_, [&](const auto& each) { return each->seat() == seat; }) ||
             joining_.contains(seat) || (choosing_ && choosing_->seat == seat)) {
@@ -1664,19 +1664,19 @@ private:
 
     // Why a player was not let in, as they are told it.
     [[nodiscard]] static std::string_view said_of(std::string_view why) {
-        if (why == host::Refused::kPlaying) {
+        if (why == game::Refused::kPlaying) {
             return "That character is being played.";
         }
-        if (why == host::Refused::kNoName) {
+        if (why == game::Refused::kNoName) {
             return "A name is 2 to 16 letters.";
         }
-        return why == host::Refused::kNameTaken ? "That name is taken."
+        return why == game::Refused::kNameTaken ? "That name is taken."
                                                 : "That character can't join now.";
     }
 
     // Whether the player in a seat may fly: on a host that keeps accounts
     // and is not this program's own, only one whose account is let to.
-    [[nodiscard]] bool may_fly(host::Seat seat) const {
+    [[nodiscard]] bool may_fly(session::Seat seat) const {
         if (!accounts_.kept || shared_.reach->runs_host()) {
             return true;
         }
@@ -1711,7 +1711,7 @@ private:
 
     // Says who the player in a seat is, and waits for the host's answer:
     // whether they are.
-    [[nodiscard]] bool logs_in(host::Seat seat, const std::string& name,
+    [[nodiscard]] bool logs_in(session::Seat seat, const std::string& name,
                                const account::Proof& proof) {
         answered_.reset();
         ask_login(seat, name, proof, false, false);
@@ -1730,7 +1730,7 @@ private:
 
     // Has the host know the first player: by what is remembered of their
     // password here, or else by the password, if there is one to be had.
-    [[nodiscard]] Known know_first(host::Seat seat, const std::string& name) {
+    [[nodiscard]] Known know_first(session::Seat seat, const std::string& name) {
         Known known;
         const std::vector<SavedLogin> saved = saved_logins(own_, accounts_.realm);
         const auto kept = std::ranges::find(saved, name, &SavedLogin::name);
@@ -1761,7 +1761,7 @@ private:
                          login.c_str());
             return;
         }
-        const host::Seat seat = free_seat();
+        const session::Seat seat = free_seat();
         const Known known = know_first(seat, *name);
         if (known.in) {
             join_first(seat, *name);
@@ -1784,14 +1784,14 @@ private:
     // The first player, known to the host, joins: as the character said,
     // if the account has it; or its first; or a new one, called as was
     // said or as the account is.
-    void join_first(host::Seat seat, const std::string& account_name) {
+    void join_first(session::Seat seat, const std::string& account_name) {
         const std::optional<std::string>& asked = who_.first.character;
-        shared_.reach->ask(host::List{.seat = seat});
+        shared_.reach->ask(game::List{.seat = seat});
         static_cast<void>(await([&] { return listed_.has_value(); }));
-        const std::vector<host::Character> theirs = std::exchange(listed_, {}).value_or({});
+        const std::vector<game::Character> theirs = std::exchange(listed_, {}).value_or({});
         auto as = theirs.begin();
         if (asked) {
-            as = std::ranges::find_if(theirs, [&](const host::Character& each) {
+            as = std::ranges::find_if(theirs, [&](const game::Character& each) {
                 return account::same_name(each.name, *asked);
             });
         }
@@ -1855,7 +1855,7 @@ private:
         if (logging_ && logging_->seat == choosing_->seat) {
             logging_.reset();
         }
-        shared_.reach->ask(host::Leave{.seat = choosing_->seat});
+        shared_.reach->ask(game::Leave{.seat = choosing_->seat});
         choosing_.reset();
         over_ = seats_.empty() && joining_.empty();
     }
@@ -1891,7 +1891,7 @@ private:
         choosing.behind.pop_back();
         if (choosing.page != Page::Characters && !choosing.account.empty()) {
             choosing.account.clear();
-            shared_.reach->ask(host::Leave{.seat = choosing.seat});
+            shared_.reach->ask(game::Leave{.seat = choosing.seat});
         }
     }
 
@@ -1944,14 +1944,14 @@ private:
     // A seat saying who its player is, until the host answers: the proof
     // sent, whether it was one remembered here, and whether it is to be.
     struct Asking {
-        host::Seat seat = 0;
+        session::Seat seat = 0;
         std::string name;
         account::Proof proof{};
         bool saved = false;
         bool remember = false;
     };
 
-    void ask_login(host::Seat seat, const std::string& name, const account::Proof& proof,
+    void ask_login(session::Seat seat, const std::string& name, const account::Proof& proof,
                    bool saved, bool remember) {
         logging_ = Asking{
             .seat = seat,
@@ -1960,12 +1960,12 @@ private:
             .saved = saved,
             .remember = remember,
         };
-        shared_.reach->ask(host::Login{.seat = seat, .name = name, .proof = proof});
+        shared_.reach->ask(game::Login{.seat = seat, .name = name, .proof = proof});
         listen(true);
     }
 
     // The host has said whether a seat's player is who they said.
-    void login_answered(host::Seat seat, bool in) {
+    void login_answered(session::Seat seat, bool in) {
         if (!logging_ || logging_->seat != seat) {
             return;
         }
@@ -1987,7 +1987,7 @@ private:
             }
             choosing.told.clear();
             choosing.characters.clear();
-            shared_.reach->ask(host::List{.seat = seat});
+            shared_.reach->ask(game::List{.seat = seat});
             return;
         }
         if (asked.saved) {
@@ -2019,17 +2019,17 @@ private:
     // have one yet: as their account's character `character`, or as a new
     // one called `name`. The host's answer is heard as anything it tells
     // is.
-    void join(std::optional<Device> device, host::Seat seat, std::optional<std::uint64_t> character,
-              std::string name) {
+    void join(std::optional<Device> device, session::Seat seat,
+              std::optional<std::uint64_t> character, std::string name) {
         joining_[seat] = device;
         shared_.reach->ask(
-            host::Join{.seat = seat, .character = character, .name = std::move(name)});
+            game::Join{.seat = seat, .character = character, .name = std::move(name)});
         listen(true);
     }
 
     // The host has let a player in: they have a seat, with the device
     // they asked from, and whoever was choosing with it has chosen.
-    void welcomed(const host::Welcome& welcome) {
+    void welcomed(const game::Welcome& welcome) {
         // In a recording played, whoever was welcomed then is in, with
         // nothing to play with.
         const auto asked = joining_.find(welcome.seat);
@@ -2055,7 +2055,7 @@ private:
 
     // The host has not let a player in: whoever was choosing is told why,
     // and chooses again.
-    void refused(const host::Refused& no) {
+    void refused(const game::Refused& no) {
         if (joining_.erase(no.seat) == 0) {
             return;
         }
@@ -2063,7 +2063,7 @@ private:
         if (choosing_ && choosing_->seat == no.seat) {
             choosing_->told = why_refused_;
             if (choosing_->page == Page::Characters) {
-                shared_.reach->ask(host::List{.seat = no.seat});
+                shared_.reach->ask(game::List{.seat = no.seat});
             }
         }
     }
@@ -2072,12 +2072,12 @@ private:
     // they have, which a host right here does at once.
     void leave(Seat& seat) {
         seat.asked_to_leave();
-        shared_.reach->ask(host::Leave{.seat = seat.seat()});
+        shared_.reach->ask(game::Leave{.seat = seat.seat()});
         listen(true);
     }
 
     // The host has said that a seat's player has left.
-    void left(host::Seat seat) {
+    void left(session::Seat seat) {
         if (std::erase_if(seats_, [&](const auto& each) { return each->seat() == seat; }) > 0) {
             seated();
         }
@@ -2101,43 +2101,43 @@ private:
         // With a host right here, hearing a refusal asks for the characters
         // again, which are told at once: so until nothing more is told.
         std::vector<world::Box> holes;
-        for (std::vector<host::Told> told = take_told(); !told.empty(); told = take_told()) {
+        for (std::vector<session::Told> told = take_told(); !told.empty(); told = take_told()) {
             hear(told, holes);
         }
         show_holes(holes, fade);
     }
 
     // What the host has told and the stage has not taken, in order.
-    [[nodiscard]] std::vector<host::Told> take_told() {
-        std::vector<host::Told> told = std::exchange(told_, {});
+    [[nodiscard]] std::vector<session::Told> take_told() {
+        std::vector<session::Told> told = std::exchange(told_, {});
         std::ranges::move(shared_.reach->told(), std::back_inserter(told));
         return told;
     }
 
-    void hear(const std::vector<host::Told>& told, std::vector<world::Box>& holes) {
-        for (const host::Told& each : told) {
-            if (const auto* going = std::get_if<host::Going>(&each)) {
+    void hear(const std::vector<session::Told>& told, std::vector<world::Box>& holes) {
+        for (const session::Told& each : told) {
+            if (const auto* going = std::get_if<game::Going>(&each)) {
                 goings_.push_back(*going);
-            } else if (const auto* welcome = std::get_if<host::Welcome>(&each)) {
+            } else if (const auto* welcome = std::get_if<game::Welcome>(&each)) {
                 welcomed(*welcome);
-            } else if (const auto* no = std::get_if<host::Refused>(&each)) {
+            } else if (const auto* no = std::get_if<game::Refused>(&each)) {
                 refused(*no);
-            } else if (const auto* gone = std::get_if<host::Left>(&each)) {
+            } else if (const auto* gone = std::get_if<session::Unseated>(&each)) {
                 left(gone->seat);
-            } else if (const auto* list = std::get_if<host::Characters>(&each)) {
+            } else if (const auto* list = std::get_if<game::Characters>(&each)) {
                 listed_ = list->characters;
                 if (choosing_ && choosing_->seat == list->seat) {
                     choosing_->characters = list->characters;
                 }
-            } else if (const auto* accounts = std::get_if<host::Accounts>(&each)) {
+            } else if (const auto* accounts = std::get_if<game::Accounts>(&each)) {
                 accounts_ = *accounts;
                 accounts_told_ = true;
-            } else if (const auto* in = std::get_if<host::LoggedIn>(&each)) {
+            } else if (const auto* in = std::get_if<game::LoggedIn>(&each)) {
                 flags_[in->seat] = in->flags;
                 login_answered(in->seat, true);
-            } else if (const auto* denied = std::get_if<host::Denied>(&each)) {
+            } else if (const auto* denied = std::get_if<game::Denied>(&each)) {
                 login_answered(denied->seat, false);
-            } else if (const auto* site = std::get_if<host::Placed>(&each)) {
+            } else if (const auto* site = std::get_if<game::Placed>(&each)) {
                 world::Dungeon& level = shared_.level;
                 if (level.land) {
                     level.land->holes.push_back(site->site.hole);
@@ -2169,7 +2169,7 @@ private:
         }
         // Where a player's way has got to may be told before their seat is
         // made: it is given to them once it is.
-        std::erase_if(goings_, [&](const host::Going& going) {
+        std::erase_if(goings_, [&](const game::Going& going) {
             const auto seat = std::ranges::find_if(
                 seats_, [&](const auto& each) { return each->seat() == going.seat; });
             if (seat != seats_.end()) {
@@ -2192,9 +2192,9 @@ private:
     // Whether the host keeps accounts, and its realm, once it has said;
     // and what each seat's account is let do, as the host said when the
     // seat said whose it was.
-    host::Accounts accounts_;
+    game::Accounts accounts_;
     bool accounts_told_ = false;
-    std::map<host::Seat, std::vector<std::string>> flags_;
+    std::map<session::Seat, std::vector<std::string>> flags_;
     // A player who is saying who they are and choosing a character to
     // join as, if one is.
     std::optional<Choosing> choosing_;
@@ -2205,7 +2205,7 @@ private:
     // listed, and why a player was last not let in.
     std::optional<Asking> logging_;
     std::optional<bool> answered_;
-    std::optional<std::vector<host::Character>> listed_;
+    std::optional<std::vector<game::Character>> listed_;
     std::string why_refused_;
     // Whether the stage is done with: the first player did not join after
     // all.
@@ -2214,9 +2214,9 @@ private:
     // the seat asked for, each with the device they are to play with; what
     // the host has told that has not been taken; and what it has told of
     // players' ways that no seat has taken yet.
-    std::map<host::Seat, std::optional<Device>> joining_;
-    std::vector<host::Told> told_;
-    std::vector<host::Going> goings_;
+    std::map<session::Seat, std::optional<Device>> joining_;
+    std::vector<session::Told> told_;
+    std::vector<game::Going> goings_;
     bool wires_ = false;
 };
 
@@ -2242,9 +2242,9 @@ std::unique_ptr<Stage> stage_of(render::Renderer& renderer, std::unique_ptr<Reac
 
 // A stage of a level on its own, with no world round it, made from a
 // recipe. Nothing if nothing makes a level from that.
-std::unique_ptr<Stage> level_stage(render::Renderer& renderer, const host::Recipe& recipe,
+std::unique_ptr<Stage> level_stage(render::Renderer& renderer, const game::Recipe& recipe,
                                    const Reaching& how, bool bot, bool steady) {
-    std::unique_ptr<host::Host> host = level_host(recipe, bot);
+    std::unique_ptr<session::Server> host = level_host(recipe, bot);
     if (!host) {
         return nullptr;
     }
@@ -2255,21 +2255,21 @@ std::unique_ptr<Stage> level_stage(render::Renderer& renderer, const host::Recip
 
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot,
                                           const Reaching& how) {
-    return level_stage(renderer, host::first_dungeon_recipe(), how, bot, true);
+    return level_stage(renderer, game::first_dungeon_recipe(), how, bot, true);
 }
 
 std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t seed,
                                        world::Cell shape, bool bot, const Reaching& how) {
-    return level_stage(renderer, host::made_dungeon_recipe(seed, shape), how, bot, true);
+    return level_stage(renderer, game::made_dungeon_recipe(seed, shape), how, bot, true);
 }
 
 std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool steady,
                                        const Reaching& how) {
-    return level_stage(renderer, host::trial_land_recipe(levels), how, false, steady);
+    return level_stage(renderer, game::trial_land_recipe(levels), how, false, steady);
 }
 
 std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup) {
-    std::unique_ptr<host::Host> host = world_host(setup);
+    std::unique_ptr<session::Server> host = world_host(setup);
     if (!host) {
         return nullptr;
     }

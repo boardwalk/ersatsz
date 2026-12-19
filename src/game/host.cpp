@@ -1,4 +1,4 @@
-#include "host/host.h"
+#include "game/host.h"
 
 #include "record/cbor.h"
 #include "record/fields.h"
@@ -20,7 +20,7 @@
 #include <utility>
 #include <variant>
 
-namespace host {
+namespace game {
 
 namespace {
 
@@ -217,30 +217,6 @@ world::Cell new_start(const world::MapLand& map, std::uint64_t number, int attem
 
 } // namespace
 
-sim::Nearby placed_near(const world::Places& places) {
-    return [&places](world::Cell low, world::Cell high) {
-        const world::PlacedNear near = places.near(low, high);
-        sim::Placed placed;
-        for (const world::PlacedSite::Group* group : near.groups) {
-            placed.groups.push_back({.id = group->id, .pieces = group->pieces});
-        }
-        placed.portals = near.portals;
-        placed.locks = near.locks;
-        return placed;
-    };
-}
-
-sim::Ground land_ground_of(const world::Land& land) {
-    return [&land](world::Cell chunk) {
-        return sim::ChunkGround{
-            .pieces =
-                world::land_ground(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
-            .faces =
-                world::land_faces(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
-        };
-    };
-}
-
 std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& setup) {
     WorldState state;
     state.places = std::make_unique<world::Places>();
@@ -263,47 +239,109 @@ Host::Host(world::Dungeon level, std::optional<WorldState> world,
            std::shared_ptr<const world::MapLand> map, bool bot, Recipe made_from)
     : map_(std::move(map)), level_(std::move(level)), made_from_(std::move(made_from)),
       world_(std::move(world)), bot_(bot) {
-    static_cast<void>(connect(true));
     hole_new_sites();
     // The ground of a land is made where a character is, chunk by chunk.
-    const sim::Ground ground =
-        level_.land && level_.land->levels >= 2 ? land_ground_of(*level_.land) : sim::Ground();
-    simulation_ =
-        std::make_unique<sim::Simulation>(level_.pieces, ground, level_.portals, level_.locks,
-                                          world_ ? placed_near(*world_->places) : sim::Nearby());
+    const sim::Ground ground = level_.land && level_.land->levels >= 2
+                                   ? game::land_ground_of(*level_.land)
+                                   : sim::Ground();
+    simulation_ = std::make_unique<sim::Simulation>(
+        level_.pieces, ground, level_.portals, level_.locks,
+        world_ ? game::placed_near(*world_->places) : sim::Nearby());
     if (world_) {
         simulation_->carry(world_->unlocked.taken, world_->unlocked.opened);
     }
-    // Nobody follows yet: whoever does is told how all this left things.
-    changes_.clear();
 }
 
-std::shared_ptr<Link> Host::connect(bool trusted) {
-    // The level as it was before anything was placed in it, and then each
-    // site there is, as the first client was told them.
+void Host::run_by(session::Server& server) {
+    server_ = &server;
+}
+
+// A client that comes is told the level as it was before anything was
+// placed in it, whether the host keeps accounts, and then each site there
+// is.
+void Host::came(session::ClientId client) {
     World told{.made_from = made_from_, .level = level_};
     if (told.level.land) {
         told.level.land->holes.clear();
     }
-    Client client;
-    client.link = std::make_shared<Link>();
-    client.trusted = trusted;
-    const std::shared_ptr<Link> link = clients_.emplace_back(std::move(client)).link;
-    link->told.emplace_back(std::move(told));
-    link->told.emplace_back(Accounts{
-        .kept = keeps_accounts(),
-        .realm = world_ ? world_->realm : account::Realm(),
-    });
+    server_->tell(client, std::move(told));
+    server_->tell(client, Accounts{
+                              .kept = keeps_accounts(),
+                              .realm = world_ ? world_->realm : account::Realm(),
+                          });
     for (std::size_t site = 0; site < holed_; ++site) {
-        link->told.emplace_back(Placed{.site = sites().at(site)});
+        server_->tell(client, Placed{.site = sites().at(site)});
     }
-    return link;
 }
 
-Host::Client* Host::client_of(const Link& link) {
-    const auto found = std::ranges::find_if(
-        clients_, [&](const Client& each) { return each.link.get() == &link; });
-    return found == clients_.end() ? nullptr : &*found;
+// Each of a client's players leaves, kept as one who leaves is.
+void Host::went(session::ClientId client) {
+    const auto theirs = [&](const std::unique_ptr<Playing>& each) {
+        return each->client == client;
+    };
+    // Each leaving takes one out of the players.
+    for (auto next = std::ranges::find_if(playing_, theirs); next != playing_.end();
+         next = std::ranges::find_if(playing_, theirs)) {
+        leave(client, (*next)->seat);
+    }
+    known_.erase(client);
+}
+
+// The sites that are in the world, for one that follows to put in its own
+// before anything else.
+std::vector<Change> Host::before() const {
+    std::vector<Change> changes;
+    for (std::size_t site = 0; site < holed_; ++site) {
+        const world::PlacedSite& placed = sites().at(site);
+        changes.emplace_back(Sited{.number = placed.number, .placement = placed.placement});
+    }
+    return changes;
+}
+
+// Where a bot plays for a player, it asks what the player would.
+void Host::asks(Inputs& inputs) {
+    for (const std::unique_ptr<Playing>& playing : playing_) {
+        if (playing->walker && !playing->lifted) {
+            inputs[playing->character] = playing->walker->input(*simulation_, playing->character);
+        }
+    }
+}
+
+// Characters are solid to each other.
+Rules Host::rules() const {
+    return {.characters_collide = true};
+}
+
+// After a tick. In the world scene, a second at a time, where each
+// character is goes on its player's trail; when it goes into the dungeon it
+// was to go into, or comes out of the way out of one, the next site is
+// looked for, aside while the world goes on, and the world is kept; and
+// once one has been found, it is placed, and the clients told.
+void Host::ticked() {
+    for (const std::unique_ptr<Playing>& playing : playing_) {
+        // One that is out of the world goes nowhere in it.
+        if (!playing->lifted) {
+            if (simulation_->portals(playing->character) != playing->portals) {
+                playing->portals = simulation_->portals(playing->character);
+                came_through_portal(*playing);
+            }
+            follow(*playing);
+        }
+        place_what_was_found(*playing);
+        look_for_next(*playing);
+        tell_going(*playing);
+    }
+    std::erase_if(abandoned_, [](const auto& search) {
+        return search.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
+}
+
+// Something done to the simulation between ticks is put down for those
+// that follow to be told: not as this is made, with no server yet.
+void Host::did(Change change) {
+    if (server_ != nullptr) {
+        server_->did(std::move(change));
+    }
 }
 
 std::optional<account::Account> Host::kept_account(std::string_view name) const {
@@ -317,13 +355,17 @@ std::optional<account::Account> Host::kept_account(std::string_view name) const 
 
 // What is kept of an account is read each time it is wanted: two seats may
 // be the same account's, and each adds to its characters.
-std::optional<account::Account> Host::account_of(const Client& client, Seat seat) const {
-    const auto said = client.accounts.find(seat);
-    return said == client.accounts.end() ? std::nullopt : kept_account(said->second);
+std::optional<account::Account> Host::account_of(session::ClientId client, Seat seat) const {
+    const auto known = known_.find(client);
+    if (known == known_.end()) {
+        return std::nullopt;
+    }
+    const auto said = known->second.accounts.find(seat);
+    return said == known->second.accounts.end() ? std::nullopt : kept_account(said->second);
 }
 
-bool Host::may(const Client& client, Seat seat, std::string_view flag) const {
-    if (!keeps_accounts() || client.trusted) {
+bool Host::may(session::ClientId client, Seat seat, std::string_view flag) const {
+    if (!keeps_accounts() || server_->trusted(client)) {
         return true;
     }
     const std::optional<account::Account> account = account_of(client, seat);
@@ -334,22 +376,23 @@ bool Host::may(const Client& client, Seat seat, std::string_view flag) const {
 // account, whose password is the one this proof is of; one whose password
 // was taken away, with the store tool, has this one from now on. A seat
 // that had said who it was is the new account's and not the old one's.
-void Host::login(Client& client, const Login& login) {
+void Host::login(session::ClientId client, const Login& login) {
     constexpr int kMostDenied = 5;
+    Known& known = known_[client];
     const auto denied = [&] {
         // Whoever runs the host may try as often as they like.
-        client.denied += client.trusted ? 0 : 1;
-        client.link->told.emplace_back(Denied{.seat = login.seat});
+        known.denied += server_->trusted(client) ? 0 : 1;
+        server_->tell(client, Denied{.seat = login.seat});
     };
     // Whoever is playing in a seat stays who they are.
-    if (in_seat(*client.link, login.seat) != nullptr) {
+    if (in_seat(client, login.seat) != nullptr) {
         denied();
         return;
     }
-    client.accounts.erase(login.seat);
+    known.accounts.erase(login.seat);
     const std::optional<std::string> name = account::name_of(login.name);
-    if (!keeps_accounts() || !name || client.denied >= kMostDenied ||
-        client.accounts.size() >= kMostSeats) {
+    if (!keeps_accounts() || !name || known.denied >= kMostDenied ||
+        known.accounts.size() >= kMostSeats) {
         denied();
         return;
     }
@@ -367,12 +410,12 @@ void Host::login(Client& client, const Login& login) {
         account.kept.bytes.assign(made.begin(), made.end());
         keep_account(account);
     }
-    client.link->told.emplace_back(LoggedIn{
-        .seat = login.seat,
-        .name = account.name,
-        .flags = account.flags,
-    });
-    client.accounts[login.seat] = account.name;
+    server_->tell(client, LoggedIn{
+                              .seat = login.seat,
+                              .name = account.name,
+                              .flags = account.flags,
+                          });
+    known.accounts[login.seat] = account.name;
 }
 
 void Host::keep_account(const account::Account& account) {
@@ -404,7 +447,7 @@ std::uint64_t Host::new_number(const std::vector<Character>& all) const {
 // of its account's characters, or a new one with a name that is a name and
 // is no other character's, which becomes the account's; one that has yet to
 // say who it is, nobody. On a host that keeps none, every character is new.
-std::optional<std::string> Host::why_not(const Client& client, const Join& asked,
+std::optional<std::string> Host::why_not(session::ClientId client, const Join& asked,
                                          const std::vector<Character>& all,
                                          std::string& name) const {
     if (!keeps_accounts()) {
@@ -431,58 +474,29 @@ std::optional<std::string> Host::why_not(const Client& client, const Join& asked
     return std::nullopt;
 }
 
-void Host::disconnect(const Link& link) {
-    if (clients_.empty() || clients_.front().link.get() == &link) {
-        return;
-    }
-    // Each leaving takes one out of the players.
-    for (auto theirs = std::ranges::find(
-             playing_, &link,
-             [](const auto& each) { return static_cast<const Link*>(each->client); });
-         theirs != playing_.end();
-         theirs = std::ranges::find(playing_, &link, [](const auto& each) {
-             return static_cast<const Link*>(each->client);
-         })) {
-        leave(link, (*theirs)->seat);
-    }
-    std::erase_if(clients_, [&](const Client& client) { return client.link.get() == &link; });
-}
-
 void Host::add_character(sim::CharacterId id, const world::Position& spawn,
                          std::vector<std::uint64_t> keys) {
-    changes_.emplace_back(Added{.character = id, .spawn = spawn, .keys = keys});
+    did(Added{.character = id, .spawn = spawn, .keys = keys});
     simulation_->add(id, spawn, std::move(keys));
 }
 
 void Host::remove_character(sim::CharacterId id) {
-    changes_.emplace_back(Removed{.character = id});
+    did(Removed{.character = id});
     simulation_->remove(id);
 }
 
 void Host::mode_character(sim::CharacterId id, std::uint8_t modes) {
-    changes_.emplace_back(Moded{.character = id, .modes = modes});
+    did(Moded{.character = id, .modes = modes});
     simulation_->mode(id, modes);
 }
 
 void Host::carry_locks(std::vector<std::uint64_t> taken, std::vector<std::uint64_t> opened) {
-    changes_.emplace_back(Carried{.taken = taken, .opened = opened});
+    did(Carried{.taken = taken, .opened = opened});
     simulation_->carry(std::move(taken), std::move(opened));
 }
 
 Host::~Host() {
     try {
-        // A character asked to be put somewhere, and not put there yet, is
-        // kept there: nothing is simulated for it.
-        for (const Client& client : clients_) {
-            for (const Asked& asked : client.link->asked) {
-                const Place* place = std::get_if<Place>(&asked);
-                if (Playing* playing =
-                        place != nullptr ? in_seat(*client.link, place->seat) : nullptr) {
-                    lift(*playing);
-                    playing->player.feet = place->feet;
-                }
-            }
-        }
         keep();
         // What could not be written is given once more.
         if (world_ && world_->store && !world_->store->flush()) {
@@ -493,9 +507,9 @@ Host::~Host() {
     }
 }
 
-Host::Playing* Host::in_seat(const Link& client, Seat seat) {
+Host::Playing* Host::in_seat(session::ClientId client, Seat seat) {
     const auto found = std::ranges::find_if(
-        playing_, [&](const auto& each) { return each->client == &client && each->seat == seat; });
+        playing_, [&](const auto& each) { return each->client == client && each->seat == seat; });
     return found == playing_.end() ? nullptr : found->get();
 }
 
@@ -557,55 +571,28 @@ std::vector<Character> Host::characters(const account::Account& account) const {
     return theirs;
 }
 
-void Host::hear() {
-    for (Client& client : clients_) {
-        hear(client);
-    }
-}
-
-void Host::hear(Client& client) {
-    Link& link = *client.link;
-    for (; !link.asked.empty(); link.asked.pop_front()) {
-        const Asked& asked = link.asked.front();
-        if (!hear_player(link, asked)) {
-            hear_follower(client, asked);
-        }
-    }
-}
-
 // What a client asks for its players. False if this is not that.
-bool Host::hear_player(Link& link, const Asked& asked) {
-    Client* client = client_of(link);
-    if (client == nullptr) {
-        return true;
-    }
+// What a client asks that is the game's own to answer.
+void Host::asked(session::ClientId client, const session::Asked& asked) {
     if (const List* list = std::get_if<List>(&asked)) {
         // Those of the seat's account; of a seat that has said none, none.
-        const std::optional<account::Account> account = account_of(*client, list->seat);
-        link.told.emplace_back(Characters{
-            .seat = list->seat,
-            .characters = account ? characters(*account) : std::vector<Character>(),
-        });
+        const std::optional<account::Account> account = account_of(client, list->seat);
+        server_->tell(client,
+                      Characters{
+                          .seat = list->seat,
+                          .characters = account ? characters(*account) : std::vector<Character>(),
+                      });
     } else if (const Login* who = std::get_if<Login>(&asked)) {
-        login(*client, *who);
+        login(client, *who);
     } else if (const Join* join_as = std::get_if<Join>(&asked)) {
-        join(link, *join_as);
+        join(client, *join_as);
     } else if (const Leave* leaving = std::get_if<Leave>(&asked)) {
-        leave(link, leaving->seat);
-    } else if (const Input* input = std::get_if<Input>(&asked)) {
-        if (Playing* playing = in_seat(link, input->seat)) {
-            hear_input(*playing, *input);
-        }
-    } else if (const Looked* looked = std::get_if<Looked>(&asked)) {
-        // Only passed on: see tell_tick.
-        if (Playing* playing = in_seat(link, looked->seat)) {
-            playing->look = looked->look;
-        }
+        leave(client, leaving->seat);
     } else if (const Mode* mode = std::get_if<Mode>(&asked)) {
         // A mode is for whoever runs the host, and those it lets.
-        if (Playing* playing = in_seat(link, mode->seat);
+        if (Playing* playing = in_seat(client, mode->seat);
             playing != nullptr && simulation_->has(playing->character) &&
-            may(*client, mode->seat, account::kAdmin)) {
+            may(client, mode->seat, account::kAdmin)) {
             const unsigned now = simulation_->character(playing->character).modes;
             const unsigned which = mode->mode & unsigned{sim::kFlying};
             mode_character(playing->character,
@@ -613,64 +600,15 @@ bool Host::hear_player(Link& link, const Asked& asked) {
         }
     } else if (const Place* place = std::get_if<Place>(&asked)) {
         // Somewhere that is nowhere is not asked for by anything of ours.
-        if (Playing* playing = in_seat(link, place->seat);
+        if (Playing* playing = in_seat(client, place->seat);
             playing != nullptr && somewhere(place->feet) &&
-            may(*client, place->seat, account::kAdmin)) {
+            may(client, place->seat, account::kAdmin)) {
             start_again(*playing, place->feet);
         }
-    } else {
-        return false;
-    }
-    return true;
-}
-
-// What a player asks of their character: for the next tick, or for a tick
-// it names. Whatever is sent twice, to be sure of it, counts once; and what
-// is for a tick too far off to be meant, or more than would ever wait, is
-// passed by.
-void Host::hear_input(Playing& playing, const Input& input) const {
-    constexpr std::uint64_t kFurthest = std::uint64_t{10} * sim::kTicksPerSecond;
-    constexpr std::size_t kMostWaiting = 256;
-    playing.stamped = input.tick != 0;
-    if (!playing.stamped) {
-        playing.input = input.input;
-    } else if (input.tick > playing.taken_to && input.tick <= simulation_->tick() + kFurthest &&
-               playing.ahead.size() < kMostWaiting) {
-        playing.ahead.emplace(input.tick, input.input);
     }
 }
 
-// What a client asks so as to follow the simulation with one of its own.
-void Host::hear_follower(Client& client, const Asked& asked) {
-    if (const Reached* reached = std::get_if<Reached>(&asked)) {
-        // What it has, it need not be told again. One may come after a
-        // later one: the furthest counts.
-        while (!client.unsaid.empty() && client.unsaid.front().tick <= reached->told) {
-            client.unsaid.pop_front();
-        }
-        client.ahead = std::max(client.ahead.value_or(0), reached->ahead);
-    } else if (const Follow* follow = std::get_if<Follow>(&asked);
-               follow != nullptr && !client.follows) {
-        // As the simulation stands, with all that has been done to it
-        // since the last tick: of that, it is not told again.
-        client.follows = true;
-        client.again = follow->again;
-        client.knows = changes_.size();
-        Began began{
-            .snapshot = simulation_->save(),
-            .sites = static_cast<std::uint32_t>(holed_),
-            .looks = {},
-        };
-        for (const std::unique_ptr<Playing>& playing : playing_) {
-            if (playing->look) {
-                began.looks.push_back({.character = playing->character, .look = *playing->look});
-            }
-        }
-        client.link->told.emplace_back(std::move(began));
-    }
-}
-
-void Host::join(Link& client, const Join& asked) {
+void Host::join(session::ClientId client, const Join& asked) {
     const std::vector<Character> all = characters();
     const auto there = [&](std::uint64_t number) {
         return std::ranges::find(all, number, &Character::number);
@@ -679,11 +617,9 @@ void Host::join(Link& client, const Join& asked) {
     // a client has only so many players.
     const std::uint64_t number = asked.character.value_or(new_number(all));
     const auto seats = static_cast<std::size_t>(
-        std::ranges::count_if(playing_, [&](const auto& each) { return each->client == &client; }));
-    Client* whose = client_of(client);
+        std::ranges::count_if(playing_, [&](const auto& each) { return each->client == client; }));
     std::string name;
-    std::optional<std::string> why =
-        whose == nullptr ? std::optional(std::string()) : why_not(*whose, asked, all, name);
+    std::optional<std::string> why = why_not(client, asked, all, name);
     if (number == 0 || number > kMostNumber || seats >= kMostSeats) {
         why = std::string();
     }
@@ -699,11 +635,11 @@ void Host::join(Link& client, const Join& asked) {
         why = std::string();
     }
     if (why) {
-        client.told.emplace_back(Refused{.seat = asked.seat, .why = *why});
+        server_->tell(client, Refused{.seat = asked.seat, .why = *why});
         return;
     }
     auto playing = std::make_unique<Playing>();
-    playing->client = &client;
+    playing->client = client;
     playing->seat = asked.seat;
     playing->character = ++last_character_;
     playing->player.number = number;
@@ -741,16 +677,17 @@ void Host::join(Link& client, const Join& asked) {
     if (bot_ && !circuit.empty()) {
         joined.walker.emplace(circuit);
     }
-    client.told.emplace_back(Welcome{
-        .seat = joined.seat,
-        .number = number,
-        .name = player.name,
-        .character = joined.character,
-        .start = player.start,
-        .feet = at,
-    });
+    server_->seat(client, joined.seat, joined.character);
+    server_->tell(client, Welcome{
+                              .seat = joined.seat,
+                              .number = number,
+                              .name = player.name,
+                              .character = joined.character,
+                              .start = player.start,
+                              .feet = at,
+                          });
     // A new character is the account's from now on.
-    if (std::optional<account::Account> account = account_of(*whose, asked.seat);
+    if (std::optional<account::Account> account = account_of(client, asked.seat);
         account && !asked.character) {
         account->characters.push_back(number);
         keep_account(*account);
@@ -834,10 +771,10 @@ void Host::begin(Playing& playing) {
     }
 }
 
-void Host::leave(const Link& client, Seat seat) {
+void Host::leave(session::ClientId client, Seat seat) {
     // Whoever sits there next says who they are.
-    if (Client* whose = client_of(client)) {
-        whose->accounts.erase(seat);
+    if (const auto known = known_.find(client); known != known_.end()) {
+        known->second.accounts.erase(seat);
     }
     Playing* playing = in_seat(client, seat);
     if (playing == nullptr) {
@@ -855,9 +792,7 @@ void Host::leave(const Link& client, Seat seat) {
         abandoned_.push_back(std::move(playing->searching));
     }
     std::erase_if(playing_, [&](const auto& each) { return each.get() == playing; });
-    if (Client* whose = client_of(client)) {
-        whose->link->told.emplace_back(Left{.seat = seat});
-    }
+    server_->unseat(client, seat);
 }
 
 bool Host::clear_of_others(const Playing& playing, const world::Position& at) const {
@@ -876,135 +811,6 @@ void Host::put_back(const std::vector<std::uint64_t>& keys) {
     std::erase_if(taken,
                   [&](std::uint64_t key) { return std::ranges::find(keys, key) != keys.end(); });
     carry_locks(std::move(taken), simulation_->doors_opened());
-}
-
-void Host::tick() {
-    hear();
-    sim::Inputs inputs;
-    const std::uint64_t next = simulation_->tick() + 1;
-    for (const std::unique_ptr<Playing>& playing : playing_) {
-        const sim::Input asked = asked_of(*playing, next);
-        if (!playing->lifted) {
-            inputs[playing->character] = asked;
-        }
-    }
-    const sim::Rules rules{.characters_collide = true};
-    simulation_->step(inputs, rules);
-    tell_tick(inputs, rules);
-    for (const std::unique_ptr<Playing>& playing : playing_) {
-        // One that is flying goes nowhere in the world.
-        if (!playing->lifted) {
-            if (simulation_->portals(playing->character) != playing->portals) {
-                playing->portals = simulation_->portals(playing->character);
-                came_through_portal(*playing);
-            }
-            follow(*playing);
-        }
-        place_what_was_found(*playing);
-        look_for_next(*playing);
-        tell_going(*playing);
-    }
-    std::erase_if(abandoned_, [](const auto& search) {
-        return search.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-    });
-}
-
-sim::Input Host::asked_of(Playing& playing, std::uint64_t tick) const {
-    if (playing.walker) {
-        return playing.lifted ? sim::Input{}
-                              : playing.walker->input(*simulation_, playing.character);
-    }
-    if (!playing.stamped) {
-        return std::exchange(playing.input, {});
-    }
-    // Everything asked for this tick and for those before it, which came
-    // too late for them: taken now, together.
-    bool any = false;
-    sim::Input asked;
-    while (!playing.ahead.empty() && playing.ahead.begin()->first <= tick) {
-        const sim::Input each = playing.ahead.begin()->second;
-        asked = any ? sim::merged(asked, each) : each;
-        any = true;
-        playing.taken_to = playing.ahead.begin()->first;
-        playing.ahead.erase(playing.ahead.begin());
-    }
-    if (any) {
-        playing.held = asked;
-        playing.held_for = 0;
-        return asked;
-    }
-    // Nothing has come for it: it goes on as it was, for half a second.
-    constexpr int kGoesOn = sim::kTicksPerSecond / 2;
-    if (playing.held_for < kGoesOn) {
-        playing.held_for += 1;
-        return playing.held;
-    }
-    return {};
-}
-
-// Tells a client that is told again of a tick, and with it a few of the
-// ticks it has not said it has: different ones each tick, and more of them
-// the more there are, so that one that has fallen behind catches up and
-// one that has not is not told the same things over and over.
-void Host::tell_again(Client& client, Ticked ticked) {
-    constexpr std::size_t kFewest = 8;
-    constexpr std::size_t kMost = 40;
-    const std::size_t older = client.unsaid.size();
-    client.link->told.emplace_back(ticked);
-    client.unsaid.push_back(std::move(ticked));
-    const std::size_t count = std::min(older, std::clamp(older / 8, kFewest, kMost));
-    for (std::size_t told = 0; told < count; ++told) {
-        client.again_at = (client.again_at + 1) % older;
-        client.link->told.emplace_back(client.unsaid.at(client.again_at));
-    }
-}
-
-// Those that follow are told the tick: what was done since the one before,
-// and what it was taken with. One that is told again is told some of the
-// ticks it has not said it has, too; one that has said nothing for ten
-// seconds is told that it is told no more.
-void Host::tell_tick(const sim::Inputs& inputs, const sim::Rules& rules) {
-    constexpr std::size_t kMostUnsaid = std::size_t{10} * sim::kTicksPerSecond;
-    const std::uint64_t tick = simulation_->tick();
-    // How each player whose way of looking at the world has changed looks
-    // at it now.
-    std::vector<Looking> looks;
-    for (const std::unique_ptr<Playing>& playing : playing_) {
-        if (playing->look && playing->look != playing->look_told) {
-            looks.push_back({.character = playing->character, .look = *playing->look});
-            playing->look_told = playing->look;
-        }
-    }
-    for (Client& client : clients_) {
-        if (client.follows) {
-            const auto first = changes_.begin() + static_cast<std::ptrdiff_t>(client.knows);
-            Ticked ticked{
-                .tick = tick,
-                .changes = {first, changes_.end()},
-                .inputs = inputs,
-                .rules = rules,
-                .hash = simulation_->hash(),
-                .early = std::nullopt,
-                .looks = looks,
-            };
-            if (client.ahead) {
-                ticked.early =
-                    static_cast<std::int64_t>(*client.ahead) - static_cast<std::int64_t>(tick);
-            }
-            if (!client.again) {
-                client.link->told.emplace_back(std::move(ticked));
-            } else if (client.unsaid.size() >= kMostUnsaid) {
-                // Given up on, and told so, which is not lost on the way.
-                client.follows = false;
-                client.unsaid.clear();
-                client.link->told.emplace_back(Dropped{});
-            } else {
-                tell_again(client, std::move(ticked));
-            }
-        }
-        client.knows = 0;
-    }
-    changes_.clear();
 }
 
 void Host::start_again(Playing& playing, const world::Position& feet) {
@@ -1082,7 +888,7 @@ void Host::tell_going(Playing& playing) {
     };
     if (playing.going != going) {
         playing.going = going;
-        playing.client->told.emplace_back(going);
+        server_->tell(playing.client, going);
     }
 }
 
@@ -1097,10 +903,10 @@ void Host::hole_new_sites() {
         if (level_.land) {
             level_.land->holes.push_back(site.hole);
         }
-        for (const Client& client : clients_) {
-            client.link->told.emplace_back(Placed{.site = site});
+        if (server_ != nullptr) {
+            server_->tell_all(Placed{.site = site});
         }
-        changes_.emplace_back(Sited{.site = site.number});
+        did(Sited{.number = site.number, .placement = site.placement});
     }
     // What is gathered round the characters has changed. There is no
     // simulation yet as the host is made, with what was kept.
@@ -1181,4 +987,11 @@ void Host::place_what_was_found(Playing& playing) {
     }
 }
 
-} // namespace host
+std::unique_ptr<session::Game> host(world::Dungeon level, std::optional<WorldState> world,
+                                    std::shared_ptr<const world::MapLand> map, bool bot,
+                                    Recipe made_from) {
+    return std::make_unique<Host>(std::move(level), std::move(world), std::move(map), bot,
+                                  std::move(made_from));
+}
+
+} // namespace game

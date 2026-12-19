@@ -1,6 +1,6 @@
 #include "landcheck/land_check.h"
 
-#include "host/host.h"
+#include "game/host.h"
 #include "physics/runtime.h"
 #include "render/scene.h"
 #include "sim/sim.h"
@@ -431,7 +431,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
         return false;
     }
     const world::MapLand map(std::move(*read));
-    std::optional<host::Opened> opened = host::open_world(map, {
+    std::optional<game::Opened> opened = game::open_world(map, {
                                                                    .start = start,
                                                                    .keep = std::nullopt,
                                                                    .block = block,
@@ -444,14 +444,15 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     // is checked with the holes of those sites in it, and the character
     // stands where they come in.
     world::Dungeon level = opened->level;
-    host::Host host(std::move(opened->level), std::move(opened->state),
-                    std::shared_ptr<const world::MapLand>(std::shared_ptr<void>(), &map), false);
-    host.link()->asked.emplace_back(host::Join{.seat = 1, .character = {}, .name = {}});
+    session::Server host(
+        game::host(std::move(opened->level), std::move(opened->state),
+                   std::shared_ptr<const world::MapLand>(std::shared_ptr<void>(), &map), false));
+    host.link()->asked.emplace_back(game::Join{.seat = 1, .character = {}, .name = {}});
     host.hear();
-    for (const host::Told& told : host.link()->told) {
-        if (const host::Placed* placed = std::get_if<host::Placed>(&told)) {
+    for (const session::Told& told : host.link()->told) {
+        if (const game::Placed* placed = std::get_if<game::Placed>(&told)) {
             level.land->holes.push_back(placed->site.hole);
-        } else if (const host::Welcome* welcome = std::get_if<host::Welcome>(&told)) {
+        } else if (const game::Welcome* welcome = std::get_if<game::Welcome>(&told)) {
             level.start = welcome->start;
         }
     }
@@ -461,7 +462,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     // A character at the start, left alone for two seconds.
     const physics::Runtime runtime;
     constexpr sim::CharacterId kWho = 1;
-    sim::Simulation simulation(level.pieces, host::land_ground_of(*level.land));
+    sim::Simulation simulation(level.pieces, game::land_ground_of(*level.land));
     simulation.add(kWho, level.start);
     for (int tick = 0; tick < 120; ++tick) {
         simulation.step({});

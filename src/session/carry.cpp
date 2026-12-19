@@ -1,4 +1,4 @@
-#include "remote/carry.h"
+#include "session/carry.h"
 
 #include "net/connection.h"
 
@@ -6,7 +6,7 @@
 #include <variant>
 #include <vector>
 
-namespace remote {
+namespace session {
 
 namespace {
 
@@ -16,7 +16,7 @@ constexpr std::size_t kLongestLoose = 1000;
 
 } // namespace
 
-Hosting::Hosting(host::Host& host, std::unique_ptr<net::Datagrams> datagrams, std::uint64_t seed,
+Hosting::Hosting(Server& host, std::unique_ptr<net::Datagrams> datagrams, std::uint64_t seed,
                  const net::KeyPair& own)
     : host_(host), server_(std::move(datagrams), kBuild, seed, own) {}
 
@@ -34,7 +34,7 @@ void Hosting::receive() {
         for (const bool loose : {false, true}) {
             for (const std::string& wire :
                  loose ? connection->received_loose() : connection->received()) {
-                if (const std::optional<host::Asked> asked = host::asked_of(wire)) {
+                if (const std::optional<Asked> asked = asked_of(wire)) {
                     link->asked.push_back(*asked);
                 }
             }
@@ -63,12 +63,12 @@ void Hosting::send() {
             continue;
         }
         for (; !link->told.empty(); link->told.pop_front()) {
-            const host::Told& told = link->told.front();
-            std::string wire = host::wire_of(told);
+            const Told& told = link->told.front();
+            std::string wire = wire_of(told);
             if (wire.empty()) {
                 continue;
             }
-            if (std::holds_alternative<host::Ticked>(told) && wire.size() <= kLongestLoose) {
+            if (may_be_lost(told) && wire.size() <= kLongestLoose) {
                 connection->send_loose(std::move(wire));
             } else {
                 connection->send(wire);
@@ -82,7 +82,7 @@ Joining::Joining(std::unique_ptr<net::Datagrams> datagrams, const net::Address& 
                  std::string map_path, std::uint64_t seed, const net::KeyPair& own,
                  std::optional<net::Key> expected)
     : client_(std::move(datagrams), host, kBuild, seed, own, expected),
-      reading_(std::move(map_path)), link_(std::make_shared<host::Link>()) {}
+      reading_(std::move(map_path)), link_(std::make_shared<Link>()) {}
 
 void Joining::receive() {
     client_.receive();
@@ -94,7 +94,7 @@ void Joining::receive() {
     for (const bool loose : {false, true}) {
         for (const std::string& wire :
              loose ? connection->received_loose() : connection->received()) {
-            if (std::optional<host::Told> told = reading_.told(wire)) {
+            if (std::optional<Told> told = reading_.told(wire)) {
                 link_->told.push_back(std::move(*told));
             } else {
                 garbled_ += 1;
@@ -106,12 +106,9 @@ void Joining::receive() {
 void Joining::send() {
     if (net::Connection* connection = client_.connection()) {
         for (; !link_->asked.empty(); link_->asked.pop_front()) {
-            const host::Asked& asked = link_->asked.front();
-            const bool loose = std::holds_alternative<host::Input>(asked) ||
-                               std::holds_alternative<host::Reached>(asked) ||
-                               std::holds_alternative<host::Looked>(asked);
-            std::string wire = host::wire_of(asked);
-            if (loose && wire.size() <= kLongestLoose) {
+            const Asked& asked = link_->asked.front();
+            std::string wire = wire_of(asked);
+            if (may_be_lost(asked) && wire.size() <= kLongestLoose) {
                 connection->send_loose(std::move(wire));
             } else {
                 connection->send(wire);
@@ -121,4 +118,4 @@ void Joining::send() {
     client_.send();
 }
 
-} // namespace remote
+} // namespace session

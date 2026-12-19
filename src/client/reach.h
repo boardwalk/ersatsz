@@ -1,9 +1,8 @@
 #pragma once
 
 #include "client/stage.h"
-#include "host/host.h"
-#include "host/link.h"
-#include "sim/sim.h"
+#include "session/link.h"
+#include "session/server.h"
 
 #include <map>
 #include <memory>
@@ -29,22 +28,22 @@ public:
 
     // Asks the host for something other than what a character does in a
     // tick.
-    virtual void ask(const host::Asked& asked) = 0;
+    virtual void ask(const session::Asked& asked) = 0;
 
     // What the host has told that is for the stage, in order, since this
     // was last taken: all but how the simulation goes.
-    [[nodiscard]] virtual std::vector<host::Told> told() = 0;
+    [[nodiscard]] virtual std::vector<session::Told> told() = 0;
 
     // One tick, with what each player asks of their character, by seat.
     // `looks` is how each of them looks at the world as they ask, which
     // goes to the host with it and changes nothing.
-    virtual void tick(const std::map<host::Seat, sim::Input>& asked,
-                      const std::map<host::Seat, host::Look>& looks) = 0;
+    virtual void tick(const std::map<session::Seat, game::Input>& asked,
+                      const std::map<session::Seat, game::Look>& looks) = 0;
 
     // How the player of a character looked at the world, where that is
     // known and is to be drawn as it was: of a recording being played. No
     // other way says.
-    [[nodiscard]] virtual std::optional<host::Look> look_of(sim::CharacterId /*character*/) const {
+    [[nodiscard]] virtual std::optional<game::Look> look_of(game::Entity /*character*/) const {
         return std::nullopt;
     }
 
@@ -62,7 +61,7 @@ public:
 
     // The simulation to draw from: the host's own, or the client's, looked
     // ahead of a host some way off.
-    [[nodiscard]] virtual const sim::Simulation& simulation() const = 0;
+    [[nodiscard]] virtual const game::Simulation& simulation() const = 0;
 
     // How things stand between the client and the host, for the readout:
     // nothing to say of a host right here.
@@ -92,7 +91,7 @@ public:
 // two machines; and with others let in over the transport, if that is
 // asked. Nothing, having said why, if a host some way off does not say
 // how things stand, or the port others are to find it on cannot be had.
-[[nodiscard]] std::unique_ptr<Reach> reach_to(std::unique_ptr<host::Host> host,
+[[nodiscard]] std::unique_ptr<Reach> reach_to(std::unique_ptr<session::Server> host,
                                               const Reaching& how);
 
 // A host being found over the transport, a tick at a time, so that whoever
@@ -133,13 +132,5 @@ public:
 // was kept does not say how the world stood.
 [[nodiscard]] std::unique_ptr<Reach> reach_replayed(std::string_view before,
                                                     const std::string& map);
-
-// The stage of a client of a host reached by `reach`, whose players are
-// who `who` says or are asked; what they have remembered of who they are is
-// in `own`. Nothing, having said why, if the first is said and is not let
-// in.
-[[nodiscard]] std::unique_ptr<Stage>
-make_reached_stage(render::Renderer& renderer, std::unique_ptr<Reach> reach, const Who& who,
-                   std::optional<std::filesystem::path> own, bool steady);
 
 } // namespace client

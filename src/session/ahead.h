@@ -1,8 +1,7 @@
 #pragma once
 
-#include "host/link.h"
-#include "remote/replica.h"
-#include "sim/sim.h"
+#include "session/link.h"
+#include "session/replica.h"
 
 #include <cstdint>
 #include <map>
@@ -10,7 +9,7 @@
 #include <optional>
 #include <vector>
 
-namespace remote {
+namespace session {
 
 // How a client that looks ahead is getting on: the last tick the host has
 // told it of, with every one before it, and the tick it has looked ahead
@@ -49,29 +48,29 @@ struct AheadStats {
 class Ahead {
 public:
     // Asks to follow, and to be told again what may be lost.
-    explicit Ahead(std::shared_ptr<host::Link> link);
+    explicit Ahead(std::shared_ptr<Link> link);
 
     // Takes what the host has told, and puts what is ahead right if it
     // was guessed wrong. Gives back, in order, all that was told that is
     // not only about how the simulation goes: the level, the sites, and
     // what is said to the players.
-    [[nodiscard]] std::vector<host::Told> hear();
+    [[nodiscard]] std::vector<Told> hear();
 
     // One tick of the client's own, with what each of its players asks of
     // their character, by seat. It looks one tick further ahead, as a
     // rule, and asks the host for that tick; now and then two or more, or
     // none, to stay as far ahead of the host as the asking needs and no
     // further. It waits when the host has not been heard for two seconds.
-    void tick(const std::map<host::Seat, sim::Input>& asked);
+    void tick(const std::map<Seat, game::Input>& asked);
 
     // The simulation as far ahead as it has been looked: nothing until the
     // host has said how its own stood.
-    [[nodiscard]] const sim::Simulation* simulation() const;
+    [[nodiscard]] const game::Simulation* simulation() const;
     // The simulation as the host last told of it.
-    [[nodiscard]] const sim::Simulation* told() const;
+    [[nodiscard]] const game::Simulation* told() const;
     // How each player looks at the world, by their character, as the host
     // last told of it: those whose clients have said.
-    [[nodiscard]] const std::map<sim::CharacterId, host::Look>& looks() const {
+    [[nodiscard]] const std::map<game::Entity, game::Look>& looks() const {
         return looks_;
     }
 
@@ -81,8 +80,8 @@ private:
     // What a tick is taken with, as far as is known before the host tells
     // of it.
     struct Guess {
-        sim::Inputs inputs;
-        sim::Rules rules;
+        game::Inputs inputs;
+        game::Rules rules;
     };
 
     void take_told();
@@ -91,24 +90,24 @@ private:
     void look_ahead(std::uint64_t tick);
     [[nodiscard]] int ticks_now();
 
-    std::shared_ptr<host::Link> link_;
+    std::shared_ptr<Link> link_;
     // The simulation as the host has told of it, and the one ahead.
     std::unique_ptr<Replica> told_;
     std::unique_ptr<Replica> ahead_;
     // Ticks told that cannot be taken yet: one before them, or a site one
     // of them names, has not come.
-    std::map<std::uint64_t, host::Ticked> waiting_;
+    std::map<std::uint64_t, Ticked> waiting_;
     // Which seat of the client's each of its characters is played from.
-    std::map<sim::CharacterId, host::Seat> seats_;
+    std::map<game::Entity, Seat> seats_;
     // How each player looks at the world, as the host last told.
-    std::map<sim::CharacterId, host::Look> looks_;
+    std::map<game::Entity, game::Look> looks_;
     // What was asked for each tick ahead, by seat, and what each of those
     // ticks was taken with.
-    std::map<std::uint64_t, std::map<host::Seat, sim::Input>> sent_;
+    std::map<std::uint64_t, std::map<Seat, game::Input>> sent_;
     std::map<std::uint64_t, Guess> guessed_;
     // What a tick that was not looked ahead to left unasked, to go with
     // what is asked next.
-    std::map<host::Seat, sim::Input> kept_;
+    std::map<Seat, game::Input> kept_;
     // What the last tick told of was taken with.
     Guess last_;
     // Whether a tick came out other than as it was guessed.
@@ -123,4 +122,4 @@ private:
     AheadStats stats_;
 };
 
-} // namespace remote
+} // namespace session

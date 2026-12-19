@@ -1,20 +1,30 @@
 #pragma once
 
-#include "host/level.h"
-#include "host/link.h"
+#include "game/carried.h"
+#include "game/level.h"
+#include "game/said.h"
 #include "record/fields.h"
+#include "record/named.h"
 #include "record/value.h"
 #include "sim/kept.h"
 #include "world/kept.h"
 
-// What the things a client asks and is told hold, to send them: see
-// record/fields.h and host/wire.h.
-namespace host {
+// What the game's own things hold, to send them and to keep them: see
+// record/fields.h. One of several kinds goes with its name before it
+// (record/named.h).
+namespace game {
 
-// One thing done to the simulation between ticks: a list of its name and
-// what it holds.
-[[nodiscard]] record::Value kept(const Change& change);
-[[nodiscard]] bool kept_as(const record::Value& value, Change& change);
+// A look goes as a list of whole numbers: the sector of the eye and how far
+// into it, the same of what it looks at, how much wider it sees, and
+// whether it is behind a portal and whether it jumped.
+[[nodiscard]] record::Value kept(const Look& look);
+[[nodiscard]] bool kept_as(const record::Value& value, Look& look);
+
+// A realm and a proof go as bytes.
+[[nodiscard]] record::Value kept(const Accounts& accounts);
+[[nodiscard]] bool kept_as(const record::Value& value, Accounts& accounts);
+[[nodiscard]] record::Value kept(const Login& login);
+[[nodiscard]] bool kept_as(const record::Value& value, Login& login);
 
 template <typename Fields> void describe(Fields& fields, List& list) {
     fields("seat", list.seat);
@@ -30,23 +40,6 @@ template <typename Fields> void describe(Fields& fields, Leave& leave) {
     fields("seat", leave.seat);
 }
 
-// A look goes as a list of whole numbers: the sector of the eye and how far
-// into it, the same of what it looks at, how much wider it sees, and
-// whether it is behind a portal and whether it jumped.
-[[nodiscard]] record::Value kept(const Look& look);
-[[nodiscard]] bool kept_as(const record::Value& value, Look& look);
-
-template <typename Fields> void describe(Fields& fields, Input& input) {
-    fields("seat", input.seat);
-    fields("input", input.input);
-    fields("tick", input.tick);
-}
-
-template <typename Fields> void describe(Fields& fields, Looked& looked) {
-    fields("seat", looked.seat);
-    fields("look", looked.look);
-}
-
 template <typename Fields> void describe(Fields& fields, Mode& mode) {
     fields("seat", mode.seat);
     fields("mode", mode.mode);
@@ -56,15 +49,6 @@ template <typename Fields> void describe(Fields& fields, Mode& mode) {
 template <typename Fields> void describe(Fields& fields, Place& place) {
     fields("seat", place.seat);
     fields("feet", place.feet);
-}
-
-template <typename Fields> void describe(Fields& fields, Follow& follow) {
-    fields("again", follow.again);
-}
-
-template <typename Fields> void describe(Fields& fields, Reached& reached) {
-    fields("told", reached.told);
-    fields("ahead", reached.ahead);
 }
 
 template <typename Fields> void describe(Fields& fields, Recipe& recipe) {
@@ -105,22 +89,6 @@ template <typename Fields> void describe(Fields& fields, Going& going) {
     fields("done", going.done);
 }
 
-template <typename Fields> void describe(Fields& fields, Left& left) {
-    fields("seat", left.seat);
-}
-
-// A character and how its player looks, as a list of the two.
-[[nodiscard]] record::Value kept(const Looking& looking);
-[[nodiscard]] bool kept_as(const record::Value& value, Looking& looking);
-
-template <typename Fields> void describe(Fields& fields, Began& began) {
-    fields("snapshot", began.snapshot);
-    fields("sites", began.sites);
-    fields("looks", began.looks);
-}
-
-template <typename Fields> void describe(Fields& /*fields*/, Dropped& /*dropped*/) {}
-
 template <typename Fields> void describe(Fields& fields, Denied& denied) {
     fields("seat", denied.seat);
 }
@@ -130,12 +98,6 @@ template <typename Fields> void describe(Fields& fields, LoggedIn& logged_in) {
     fields("name", logged_in.name);
     fields("flags", logged_in.flags);
 }
-
-// A realm and a proof go as bytes.
-[[nodiscard]] record::Value kept(const Accounts& accounts);
-[[nodiscard]] bool kept_as(const record::Value& value, Accounts& accounts);
-[[nodiscard]] record::Value kept(const Login& login);
-[[nodiscard]] bool kept_as(const record::Value& value, Login& login);
 
 template <typename Fields> void describe(Fields& fields, Added& added) {
     fields("character", added.character);
@@ -152,23 +114,33 @@ template <typename Fields> void describe(Fields& fields, Carried& carried) {
     fields("opened", carried.opened);
 }
 
-template <typename Fields> void describe(Fields& fields, Sited& sited) {
-    fields("site", sited.site);
-}
-
 template <typename Fields> void describe(Fields& fields, Moded& moded) {
     fields("character", moded.character);
     fields("modes", moded.modes);
 }
 
-template <typename Fields> void describe(Fields& fields, Ticked& ticked) {
-    fields("tick", ticked.tick);
-    fields("changes", ticked.changes);
-    fields("inputs", ticked.inputs);
-    fields("rules", ticked.rules);
-    fields("hash", ticked.hash);
-    fields("early", ticked.early);
-    fields("looks", ticked.looks);
+// A level goes as what it was made from, and a site as how it was placed:
+// either end makes them (game::Arrival).
+template <typename Fields> void describe(Fields& fields, World& world) {
+    fields("made_from", world.made_from);
 }
 
-} // namespace host
+template <typename Fields> void describe(Fields& fields, Placed& placed) {
+    fields("placement", placed.site.placement);
+}
+
+template <typename Fields> void describe(Fields& fields, Sited& sited) {
+    fields("number", sited.number);
+    fields("placement", sited.placement);
+}
+
+// One thing done to the simulation between ticks: its name and what it
+// holds.
+[[nodiscard]] inline record::Value kept(const Change& change) {
+    return record::named_of(change);
+}
+[[nodiscard]] inline bool kept_as(const record::Value& value, Change& change) {
+    return record::read_named(value, change);
+}
+
+} // namespace game

@@ -103,7 +103,7 @@ public:
     virtual void look(float /*yaw*/, float /*pitch*/, float /*distance*/) {}
 };
 
-// How far off the host is made out to be, when it is: see remote::Lag.
+// How far off the host is made out to be, when it is: see session::Lag.
 // Each is in ticks but the share lost.
 //
 // All that goes between them goes as bytes, and the client makes the level
@@ -240,6 +240,17 @@ struct JoinSetup {
 // host tells it. Nothing, having said why, if the host is not found or
 // does not let the player in.
 std::unique_ptr<Stage> make_joined_stage(render::Renderer& renderer, const JoinSetup& setup);
+
+// A stage's way to its host: see client/reach.h.
+class Reach;
+
+// The stage of a client of a host reached by `reach`, whose players are
+// who `who` says or are asked; what they have remembered of who they are is
+// in `own`. Nothing, having said why, if the first is said and is not let
+// in.
+[[nodiscard]] std::unique_ptr<Stage>
+make_reached_stage(render::Renderer& renderer, std::unique_ptr<Reach> reach, const Who& who,
+                   std::optional<std::filesystem::path> own, bool steady);
 
 // Where a host is found by clients, from how it is written: a port, or an
 // address and a port with a colon between. Nothing if the port is not a

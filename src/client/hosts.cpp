@@ -1,7 +1,7 @@
 #include "client/hosts.h"
 
 #include "net/udp.h"
-#include "remote/carry.h"
+#include "session/carry.h"
 
 #include <atomic>
 #include <chrono>
@@ -28,25 +28,26 @@ void stop(int /*signal*/) {
 
 } // namespace
 
-std::unique_ptr<host::Host> level_host(const host::Recipe& recipe, bool bot) {
-    std::optional<host::Level> made = host::make_level(recipe, {});
+std::unique_ptr<session::Server> level_host(const game::Recipe& recipe, bool bot) {
+    std::optional<game::Level> made = game::make_level(recipe, {});
     if (!made) {
         return nullptr;
     }
-    return std::make_unique<host::Host>(std::move(made->level), std::nullopt, nullptr, bot, recipe);
+    return std::make_unique<session::Server>(
+        game::host(std::move(made->level), std::nullopt, nullptr, bot, recipe));
 }
 
-std::unique_ptr<host::Host> world_host(const WorldSetup& setup) {
+std::unique_ptr<session::Server> world_host(const WorldSetup& setup) {
     // The level's land points into the land of the map, so the host keeps
     // that for as long as it is.
-    const host::Recipe recipe = host::world_recipe(
-        setup.level, setup.start.value_or(host::kWorldStart), world::kLandBlock, setup.levels);
-    std::optional<host::Level> made = host::make_level(recipe, setup.map);
+    const game::Recipe recipe = game::world_recipe(
+        setup.level, setup.start.value_or(game::kWorldStart), world::kLandBlock, setup.levels);
+    std::optional<game::Level> made = game::make_level(recipe, setup.map);
     if (!made) {
         return nullptr;
     }
-    std::optional<host::Opened> opened =
-        host::open_world(*made->map, {
+    std::optional<game::Opened> opened =
+        game::open_world(*made->map, {
                                          .start = setup.start,
                                          .keep = setup.keep,
                                          .block = world::kLandBlock,
@@ -57,8 +58,8 @@ std::unique_ptr<host::Host> world_host(const WorldSetup& setup) {
     }
     // The level as the recipe makes it, which is how a client that is told
     // the recipe has it.
-    return std::make_unique<host::Host>(std::move(made->level), std::move(opened->state),
-                                        std::move(made->map), setup.bot, recipe);
+    return std::make_unique<session::Server>(game::host(
+        std::move(made->level), std::move(opened->state), std::move(made->map), setup.bot, recipe));
 }
 
 net::KeyPair kept_keys(const std::optional<std::filesystem::path>& file) {
@@ -115,7 +116,7 @@ std::unique_ptr<net::Udp> listen_on(const Listening& where) {
     return socket;
 }
 
-int serve(std::unique_ptr<host::Host> host, const Listening& where,
+int serve(std::unique_ptr<session::Server> host, const Listening& where,
           const std::optional<std::filesystem::path>& keys) {
     std::unique_ptr<net::Udp> socket = listen_on(where);
     if (!socket) {
@@ -126,7 +127,7 @@ int serve(std::unique_ptr<host::Host> host, const Listening& where,
     const net::KeyPair own = kept_keys(keys);
     std::printf("ersatsz: the host's key is %s\n", net::written(own.shown).c_str());
     std::fflush(stdout);
-    remote::Hosting hosting(*host, std::move(socket), std::random_device()(), own);
+    session::Hosting hosting(*host, std::move(socket), std::random_device()(), own);
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
     using Clock = std::chrono::steady_clock;

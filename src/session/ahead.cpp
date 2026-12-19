@@ -1,11 +1,11 @@
-#include "remote/ahead.h"
+#include "session/ahead.h"
 
 #include <algorithm>
 #include <iterator>
 #include <utility>
 #include <variant>
 
-namespace remote {
+namespace session {
 
 namespace {
 
@@ -29,15 +29,15 @@ constexpr std::uint64_t kFurthest = 120;
 
 } // namespace
 
-Ahead::Ahead(std::shared_ptr<host::Link> link) : link_(std::move(link)) {
-    link_->asked.emplace_back(host::Follow{.again = true});
+Ahead::Ahead(std::shared_ptr<Link> link) : link_(std::move(link)) {
+    link_->asked.emplace_back(Follow{.again = true});
 }
 
-const sim::Simulation* Ahead::simulation() const {
+const game::Simulation* Ahead::simulation() const {
     return ahead_ && ahead_->begun() ? &ahead_->simulation() : nullptr;
 }
 
-const sim::Simulation* Ahead::told() const {
+const game::Simulation* Ahead::told() const {
     return told_ && told_->begun() ? &told_->simulation() : nullptr;
 }
 
@@ -50,20 +50,18 @@ AheadStats Ahead::stats() const {
     return stats;
 }
 
-std::vector<host::Told> Ahead::hear() {
-    std::vector<host::Told> passed;
+std::vector<Told> Ahead::hear() {
+    std::vector<Told> passed;
     for (; !link_->told.empty(); link_->told.pop_front()) {
-        host::Told& each = link_->told.front();
-        if (const auto* world = std::get_if<host::World>(&each)) {
-            told_ = std::make_unique<Replica>(world->level);
-            ahead_ = std::make_unique<Replica>(world->level);
+        Told& each = link_->told.front();
+        if (std::unique_ptr<game::Following> world = game::begins(each)) {
+            // The game's world, twice over: as told, and as looked ahead to.
+            told_ = std::make_unique<Replica>(std::move(world));
+            ahead_ = std::make_unique<Replica>(game::begins(each));
         } else if (told_ == nullptr) {
-            // Nothing comes before the level.
+            // Nothing comes before the world.
             continue;
-        } else if (const auto* site = std::get_if<host::Placed>(&each)) {
-            told_->placed(site->site);
-            ahead_->placed(site->site);
-        } else if (const auto* began = std::get_if<host::Began>(&each)) {
+        } else if (const auto* began = std::get_if<Began>(&each)) {
             if (!told_->began(*began) || !ahead_->match(*told_)) {
                 stats_.apart += 1;
             }
@@ -72,26 +70,28 @@ std::vector<host::Told> Ahead::hear() {
             waiting_.clear();
             guessed_.clear();
             looks_.clear();
-            for (const host::Looking& looking : began->looks) {
+            for (const Looking& looking : began->looks) {
                 looks_[looking.character] = looking.look;
             }
             continue;
-        } else if (std::holds_alternative<host::Dropped>(each)) {
+        } else if (std::holds_alternative<Dropped>(each)) {
             // The host gave up telling: asked again, it says how things
             // stand now, and goes on from there.
             waiting_.clear();
-            link_->asked.emplace_back(host::Follow{.again = true});
+            link_->asked.emplace_back(Follow{.again = true});
             continue;
-        } else if (auto* ticked = std::get_if<host::Ticked>(&each)) {
+        } else if (auto* ticked = std::get_if<Ticked>(&each)) {
             // One that has been taken already was told again before the
             // host heard it had come.
             if (told_->begun() && ticked->tick > told_->simulation().tick()) {
                 waiting_.emplace(ticked->tick, std::move(*ticked));
             }
             continue;
-        } else if (const auto* welcome = std::get_if<host::Welcome>(&each)) {
-            std::erase_if(seats_, [&](const auto& seat) { return seat.second == welcome->seat; });
-            seats_[welcome->character] = welcome->seat;
+        } else if (const auto* seated = std::get_if<Seated>(&each)) {
+            std::erase_if(seats_, [&](const auto& seat) { return seat.second == seated->seat; });
+            seats_[seated->entity] = seated->seat;
+        } else if (const auto* unseated = std::get_if<Unseated>(&each)) {
+            std::erase_if(seats_, [&](const auto& seat) { return seat.second == unseated->seat; });
         }
         passed.push_back(std::move(each));
     }
@@ -108,7 +108,7 @@ std::vector<host::Told> Ahead::hear() {
 // came out as it was guessed.
 void Ahead::take_told() {
     while (!waiting_.empty() && told_->ready_for(waiting_.begin()->second)) {
-        const host::Ticked& ticked = waiting_.begin()->second;
+        const Ticked& ticked = waiting_.begin()->second;
         const auto guessed = guessed_.find(ticked.tick);
         if (guessed == guessed_.end() || !ticked.changes.empty() ||
             guessed->second.inputs != ticked.inputs || guessed->second.rules != ticked.rules) {
@@ -122,7 +122,7 @@ void Ahead::take_told() {
             least_early_ = std::min(least_early_.value_or(*ticked.early), *ticked.early);
             watched_ += 1;
         }
-        for (const host::Looking& looking : ticked.looks) {
+        for (const Looking& looking : ticked.looks) {
             looks_[looking.character] = looking.look;
         }
         // What was asked and guessed for it is done with.
@@ -159,9 +159,9 @@ void Ahead::go_back() {
 Ahead::Guess Ahead::guess(std::uint64_t tick) const {
     Guess made{.inputs = {}, .rules = last_.rules};
     const auto sent = sent_.find(tick);
-    for (const sim::CharacterId id : ahead_->simulation().characters()) {
+    for (const game::Entity id : ahead_->simulation().characters()) {
         const auto last = last_.inputs.find(id);
-        sim::Input input = last == last_.inputs.end() ? sim::Input{} : last->second;
+        game::Input input = last == last_.inputs.end() ? game::Input{} : last->second;
         const auto seat = seats_.find(id);
         if (sent != sent_.end() && seat != seats_.end()) {
             const auto asked = sent->second.find(seat->second);
@@ -212,7 +212,7 @@ int Ahead::ticks_now() {
     return ticks;
 }
 
-void Ahead::tick(const std::map<host::Seat, sim::Input>& asked) {
+void Ahead::tick(const std::map<Seat, game::Input>& asked) {
     if (simulation() == nullptr) {
         return;
     }
@@ -226,15 +226,15 @@ void Ahead::tick(const std::map<host::Seat, sim::Input>& asked) {
     if (ticks == 0) {
         for (const auto& [seat, input] : asked) {
             const auto kept = kept_.find(seat);
-            kept_[seat] = kept == kept_.end() ? input : sim::merged(kept->second, input);
+            kept_[seat] = kept == kept_.end() ? input : game::merged(kept->second, input);
         }
     }
     for (int taken = 0; taken < ticks; ++taken) {
         const std::uint64_t tick = ahead_->simulation().tick() + 1;
-        std::map<host::Seat, sim::Input>& sending = sent_[tick];
+        std::map<Seat, game::Input>& sending = sent_[tick];
         for (const auto& [seat, input] : asked) {
             const auto kept = kept_.find(seat);
-            sending[seat] = kept == kept_.end() ? input : sim::merged(kept->second, input);
+            sending[seat] = kept == kept_.end() ? input : game::merged(kept->second, input);
         }
         kept_.clear();
         look_ahead(tick);
@@ -245,14 +245,13 @@ void Ahead::tick(const std::map<host::Seat, sim::Input>& asked) {
     for (auto each = std::next(sent_.begin(), static_cast<std::ptrdiff_t>(from));
          each != sent_.end(); ++each) {
         for (const auto& [seat, input] : each->second) {
-            link_->asked.emplace_back(
-                host::Input{.seat = seat, .input = input, .tick = each->first});
+            link_->asked.emplace_back(Input{.seat = seat, .input = input, .tick = each->first});
         }
     }
-    link_->asked.emplace_back(host::Reached{
+    link_->asked.emplace_back(Reached{
         .told = told_->simulation().tick(),
         .ahead = ahead_->simulation().tick(),
     });
 }
 
-} // namespace remote
+} // namespace session

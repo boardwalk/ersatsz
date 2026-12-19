@@ -1,0 +1,120 @@
+#pragma once
+
+#include "physics/runtime.h"
+#include "sim/sim.h"
+#include "world/places.h"
+#include "world/position.h"
+
+#include <cstdint>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+// What the machinery that runs a session carries of the game's without
+// opening it (src/session): it is given these, keeps them, sends them and
+// hands them back, and what they hold is the game's alone to know.
+//
+// What the machinery may ask of a game is little. There is a simulation
+// that can be stepped a tick, hashed, saved and put back (Simulation,
+// Snapshot). Each player asks something of it each tick, which can be
+// compared, merged with what was asked the tick before and sent (Input,
+// with the rules the tick is taken by, Rules). Things are done to it
+// between ticks, which whoever follows it can be given to do the same
+// (Change). What a player is, in it, has a number (Entity). And each
+// player looks at the world some way that is only passed on (Look).
+namespace game {
+
+using sim::Input;
+using sim::Inputs;
+using sim::Rules;
+using sim::Snapshot;
+using Entity = sim::CharacterId;
+using sim::Simulation;
+
+// What has to be alive round every simulation in the program: exactly
+// one, kept by whoever has no host of their own to keep it.
+using physics::Runtime;
+
+// How many ticks the simulation takes in a second.
+constexpr std::uint32_t kTicksPerSecond = sim::kTicksPerSecond;
+
+// What to ask in one tick when what was asked in two, one after the other,
+// has to be taken at once.
+[[nodiscard]] constexpr Input merged(Input earlier, Input later) {
+    return sim::merged(earlier, later);
+}
+
+// A point in the world to within a 256th of a metre: its sector, and how
+// far into the sector it is along each axis, in 256ths of a metre.
+struct Spot {
+    world::Sector sector;
+    std::uint16_t x = 0;
+    std::uint16_t y = 0;
+    std::uint16_t z = 0;
+
+    bool operator==(const Spot&) const = default;
+};
+[[nodiscard]] Spot spot_of(const world::Position& position);
+[[nodiscard]] world::Position position_of(const Spot& spot);
+
+// How a player looks at the world, which only their client knows: where
+// their camera is and the point it looks at; how much wider than usual it
+// sees, in ten-thousandths of a radian; whether it is still on the near
+// side of a portal their character has gone through; and whether it has
+// jumped from where it was, and not moved there.
+//
+// It is not part of the simulation, and nothing in the world goes by it.
+// A client says it each tick, beside what its player asks, and the host
+// only passes it on to whoever follows the simulation, so that any of them
+// can see the world as that player does, to within a tick.
+struct Look {
+    Spot eye;
+    Spot aim;
+    std::int16_t wider = 0;
+    bool behind = false;
+    bool jumped = false;
+
+    bool operator==(const Look&) const = default;
+};
+
+// One thing done to the simulation between two ticks. Each is whole in
+// itself: whoever is given every one, in order, and takes every tick with
+// what was asked in it, has the simulation the host has.
+//
+// One thing done to the simulation between two ticks.
+//
+// A character put in, standing at `spawn` and holding `keys`.
+struct Added {
+    static constexpr std::string_view kName = "added";
+    sim::CharacterId character = 0;
+    world::Position spawn;
+    std::vector<std::uint64_t> keys;
+};
+// A character taken out.
+struct Removed {
+    static constexpr std::string_view kName = "removed";
+    sim::CharacterId character = 0;
+};
+// The keys that are taken and the doors that are open made to be these.
+struct Carried {
+    static constexpr std::string_view kName = "carried";
+    std::vector<std::uint64_t> taken;
+    std::vector<std::uint64_t> opened;
+};
+// A site put in the world: which it is, counted from one in the order they
+// were placed, and how it was placed, from which it is the same site
+// wherever it is made. One that is there already is not put there twice.
+struct Sited {
+    static constexpr std::string_view kName = "sited";
+    std::uint32_t number = 0;
+    world::Placement placement;
+};
+// A character made to be in these modes and no others.
+struct Moded {
+    static constexpr std::string_view kName = "moded";
+    sim::CharacterId character = 0;
+    std::uint8_t modes = 0;
+};
+using Change = std::variant<Added, Removed, Carried, Sited, Moded>;
+
+} // namespace game

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "host/link.h"
-#include "host/wire.h"
+#include "session/link.h"
+#include "session/wire.h"
 
 #include <cstdint>
 #include <memory>
@@ -9,7 +9,7 @@
 #include <random>
 #include <vector>
 
-namespace remote {
+namespace session {
 
 // How a link is made to behave as one between two machines does, counted
 // in ticks: every message takes `delay` ticks to cross, and up to `jitter`
@@ -38,11 +38,11 @@ struct LagSetup {
 // counted.
 class Lag {
 public:
-    Lag(std::shared_ptr<host::Link> host_end, const LagSetup& setup,
-        std::unique_ptr<host::Reading> reading = nullptr);
+    Lag(std::shared_ptr<Link> host_end, const LagSetup& setup,
+        std::unique_ptr<Reading> reading = nullptr);
 
     // The client's end.
-    [[nodiscard]] const std::shared_ptr<host::Link>& link() const {
+    [[nodiscard]] const std::shared_ptr<Link>& link() const {
         return client_end_;
     }
 
@@ -72,22 +72,22 @@ private:
     [[nodiscard]] bool lost();
     // Something as it is once it has been bytes: nothing if it could not
     // be.
-    [[nodiscard]] std::optional<host::Asked> as_sent(const host::Asked& asked);
-    [[nodiscard]] std::optional<host::Told> as_sent(host::Told told);
+    [[nodiscard]] std::optional<Asked> as_sent(const Asked& asked);
+    [[nodiscard]] std::optional<Told> as_sent(Told told);
 
-    std::shared_ptr<host::Link> host_end_;
-    std::shared_ptr<host::Link> client_end_;
+    std::shared_ptr<Link> host_end_;
+    std::shared_ptr<Link> client_end_;
     LagSetup setup_;
-    std::unique_ptr<host::Reading> reading_;
+    std::unique_ptr<Reading> reading_;
     Crossed crossed_;
     std::mt19937_64 chance_;
     std::uint64_t now_ = 0;
     // What is on its way each way, in the order it set out; and when the
     // last thing that must stay in order arrives, each way.
-    std::vector<Crossing<host::Asked>> asked_;
-    std::vector<Crossing<host::Told>> told_;
+    std::vector<Crossing<Asked>> asked_;
+    std::vector<Crossing<Told>> told_;
     std::uint64_t asked_in_order_ = 0;
     std::uint64_t told_in_order_ = 0;
 };
 
-} // namespace remote
+} // namespace session

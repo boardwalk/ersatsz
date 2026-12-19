@@ -1,0 +1,59 @@
+#pragma once
+
+#include "session/link.h"
+
+#include <memory>
+
+// What a client has of a host that is somewhere else: nothing of the
+// host's own, only what it is told over a link (session/link.h).
+namespace session {
+
+// A simulation kept in step with a host's by what the host tells a client
+// that follows it (Follow), and by nothing else. It has the game's world
+// as one that follows begins with it (game::Following); it is begun from
+// how the host's simulation stood (Began), and then given each tick
+// (Ticked). After each it stands as the host's did after that tick.
+//
+// What is done between ticks, what is asked in one and what a snapshot
+// holds are the game's, handed on unopened.
+class Replica {
+public:
+    explicit Replica(std::unique_ptr<game::Following> world);
+
+    // Begins as the host's simulation stood. False if that cannot be done.
+    [[nodiscard]] bool began(const Began& began);
+    [[nodiscard]] bool begun() const {
+        return begun_;
+    }
+
+    // Whether a tick can be taken yet: it is the one after the last.
+    [[nodiscard]] bool ready_for(const Ticked& ticked) const;
+
+    // One tick, as the host took it. False if the simulation does not come
+    // out as the host's did, which nothing but a fault brings about: the
+    // tick could not be taken yet, or the two have come apart.
+    [[nodiscard]] bool ticked(const Ticked& ticked);
+
+    // The parts of a tick, for a simulation that looks ahead of the host:
+    // one thing done between ticks, which is false if it cannot be done;
+    // and one tick taken with what is asked.
+    [[nodiscard]] bool change(const game::Change& change);
+    void step(const game::Inputs& inputs, const game::Rules& rules);
+
+    // Makes this stand as another does. False if that cannot be done.
+    [[nodiscard]] bool match(const Replica& other);
+
+    [[nodiscard]] const game::Simulation& simulation() const {
+        return world_->simulation();
+    }
+    // The game's world, for the game's own to look at.
+    [[nodiscard]] const game::Following& world() const {
+        return *world_;
+    }
+
+private:
+    std::unique_ptr<game::Following> world_;
+    bool begun_ = false;
+};
+
+} // namespace session

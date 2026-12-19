@@ -1,6 +1,5 @@
-#include "host/level.h"
+#include "game/level.h"
 
-#include "host/host.h"
 #include "world/land.h"
 #include "world/made_dungeon.h"
 #include "world/map.h"
@@ -8,7 +7,7 @@
 #include <bit>
 #include <utility>
 
-namespace host {
+namespace game {
 
 namespace {
 
@@ -103,4 +102,4 @@ std::optional<Level> make_level(const Recipe& recipe, const std::string& map_pat
     return std::nullopt;
 }
 
-} // namespace host
+} // namespace game

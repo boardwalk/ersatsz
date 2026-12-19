@@ -56,8 +56,8 @@ std::optional<TapeAhead> take_ahead(std::string_view& bytes) {
     const std::optional<std::uint32_t> asked = take_count(bytes);
     for (std::uint32_t i = 0; asked && i < *asked; ++i) {
         const std::optional<std::string_view> wire = take_bytes(bytes);
-        const std::optional<host::Asked> read = wire ? host::asked_of(*wire) : std::nullopt;
-        const host::Input* input = read ? std::get_if<host::Input>(&*read) : nullptr;
+        const std::optional<session::Asked> read = wire ? session::asked_of(*wire) : std::nullopt;
+        const session::Input* input = read ? std::get_if<session::Input>(&*read) : nullptr;
         if (input == nullptr) {
             return std::nullopt;
         }
@@ -66,8 +66,8 @@ std::optional<TapeAhead> take_ahead(std::string_view& bytes) {
     const std::optional<std::uint32_t> looks = asked ? take_count(bytes) : std::nullopt;
     for (std::uint32_t i = 0; looks && i < *looks; ++i) {
         const std::optional<std::string_view> wire = take_bytes(bytes);
-        const std::optional<host::Asked> read = wire ? host::asked_of(*wire) : std::nullopt;
-        const host::Looked* looked = read ? std::get_if<host::Looked>(&*read) : nullptr;
+        const std::optional<session::Asked> read = wire ? session::asked_of(*wire) : std::nullopt;
+        const session::Looked* looked = read ? std::get_if<session::Looked>(&*read) : nullptr;
         if (looked == nullptr) {
             return std::nullopt;
         }
@@ -78,10 +78,10 @@ std::optional<TapeAhead> take_ahead(std::string_view& bytes) {
 
 } // namespace
 
-void Tape::told(const host::Told& told) {
+void Tape::told(const session::Told& told) {
     // A level with no recipe has no bytes, and is not on the tape: there
     // is no playing it back.
-    const std::string wire = host::wire_of(told);
+    const std::string wire = session::wire_of(told);
     if (!wire.empty()) {
         bytes_.push_back(kTold);
         put_bytes(bytes_, wire);
@@ -96,17 +96,18 @@ void Tape::end_tick() {
     bytes_.push_back(kEnd);
 }
 
-void Tape::looked_ahead(const std::map<host::Seat, sim::Input>& asked,
-                        const std::map<host::Seat, host::Look>& looks) {
+void Tape::looked_ahead(const std::map<session::Seat, game::Input>& asked,
+                        const std::map<session::Seat, game::Look>& looks) {
     bytes_.push_back(kAhead);
     put_count(bytes_, asked.size());
     for (const auto& [seat, input] : asked) {
-        put_bytes(bytes_,
-                  host::wire_of(host::Asked(host::Input{.seat = seat, .input = input, .tick = 0})));
+        put_bytes(bytes_, session::wire_of(session::Asked(
+                              session::Input{.seat = seat, .input = input, .tick = 0})));
     }
     put_count(bytes_, looks.size());
     for (const auto& [seat, look] : looks) {
-        put_bytes(bytes_, host::wire_of(host::Asked(host::Looked{.seat = seat, .look = look})));
+        put_bytes(bytes_,
+                  session::wire_of(session::Asked(session::Looked{.seat = seat, .look = look})));
     }
 }
 
@@ -114,7 +115,7 @@ std::string Tape::take() {
     return std::exchange(bytes_, {});
 }
 
-bool read_tape(std::string_view bytes, host::Reading& reading, std::deque<TapeItem>& items) {
+bool read_tape(std::string_view bytes, session::Reading& reading, std::deque<TapeItem>& items) {
     while (!bytes.empty()) {
         const char kind = bytes.front();
         bytes.remove_prefix(1);
@@ -124,7 +125,7 @@ bool read_tape(std::string_view bytes, host::Reading& reading, std::deque<TapeIt
             items.emplace_back(TapeEnd{});
         } else if (kind == kTold) {
             const std::optional<std::string_view> wire = take_bytes(bytes);
-            std::optional<host::Told> told = wire ? reading.told(*wire) : std::nullopt;
+            std::optional<session::Told> told = wire ? reading.told(*wire) : std::nullopt;
             if (!told) {
                 return false;
             }

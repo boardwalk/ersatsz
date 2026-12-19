@@ -1,9 +1,9 @@
-#include "host/link.h"
+#include "game/carried.h"
 
 #include <algorithm>
 #include <cmath>
 
-namespace host {
+namespace game {
 
 namespace {
 
@@ -39,4 +39,4 @@ world::Position position_of(const Spot& spot) {
     };
 }
 
-} // namespace host
+} // namespace game

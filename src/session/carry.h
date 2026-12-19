@@ -1,9 +1,9 @@
 #pragma once
 
-#include "host/host.h"
-#include "host/link.h"
-#include "host/wire.h"
 #include "net/peer.h"
+#include "session/link.h"
+#include "session/server.h"
+#include "session/wire.h"
 
 #include <cstdint>
 #include <map>
@@ -11,7 +11,7 @@
 #include <optional>
 #include <string>
 
-namespace remote {
+namespace session {
 
 // What a build of the game is known by to another over the transport: only
 // two of the same play together. It goes up whenever what goes between a
@@ -32,7 +32,7 @@ class Hosting {
 public:
     // `own` is the host's own keys, which it keeps: a client knows it is
     // the same host by them.
-    Hosting(host::Host& host, std::unique_ptr<net::Datagrams> datagrams, std::uint64_t seed,
+    Hosting(Server& host, std::unique_ptr<net::Datagrams> datagrams, std::uint64_t seed,
             const net::KeyPair& own);
 
     // A tick of the host goes between these two: before it, what has come
@@ -47,10 +47,10 @@ public:
     }
 
 private:
-    host::Host& host_;
+    Server& host_;
     net::Server server_;
     // Each client's link to the host, by the number of its connection.
-    std::map<std::uint64_t, std::shared_ptr<host::Link>> links_;
+    std::map<std::uint64_t, std::shared_ptr<Link>> links_;
 };
 
 // A client's end of the transport: a link, as the client has to a host in
@@ -67,7 +67,7 @@ public:
             std::optional<net::Key> expected = std::nullopt);
 
     // The client's end.
-    [[nodiscard]] const std::shared_ptr<host::Link>& link() const {
+    [[nodiscard]] const std::shared_ptr<Link>& link() const {
         return link_;
     }
 
@@ -99,9 +99,9 @@ public:
 
 private:
     net::Client client_;
-    host::Reading reading_;
-    std::shared_ptr<host::Link> link_;
+    Reading reading_;
+    std::shared_ptr<Link> link_;
     std::uint64_t garbled_ = 0;
 };
 
-} // namespace remote
+} // namespace session

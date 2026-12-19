@@ -1,4 +1,4 @@
-#include "remote/lag.h"
+#include "session/lag.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -6,33 +6,32 @@
 #include <utility>
 #include <variant>
 
-namespace remote {
+namespace session {
 
-Lag::Lag(std::shared_ptr<host::Link> host_end, const LagSetup& setup,
-         std::unique_ptr<host::Reading> reading)
-    : host_end_(std::move(host_end)), client_end_(std::make_shared<host::Link>()), setup_(setup),
+Lag::Lag(std::shared_ptr<Link> host_end, const LagSetup& setup, std::unique_ptr<Reading> reading)
+    : host_end_(std::move(host_end)), client_end_(std::make_shared<Link>()), setup_(setup),
       reading_(std::move(reading)), chance_(setup.seed) {}
 
-std::optional<host::Asked> Lag::as_sent(const host::Asked& asked) {
+std::optional<Asked> Lag::as_sent(const Asked& asked) {
     if (!reading_) {
         return asked;
     }
-    const std::string wire = host::wire_of(asked);
-    std::optional<host::Asked> read = host::asked_of(wire);
+    const std::string wire = wire_of(asked);
+    std::optional<Asked> read = asked_of(wire);
     crossed_.things += 1;
     crossed_.bytes += wire.size();
     crossed_.garbled += read ? 0 : 1;
     return read;
 }
 
-std::optional<host::Told> Lag::as_sent(host::Told told) {
+std::optional<Told> Lag::as_sent(Told told) {
     if (!reading_) {
         return told;
     }
     // Read as it sets out, which is the order the things that must come in
     // order arrive in.
-    const std::string wire = host::wire_of(told);
-    std::optional<host::Told> read = wire.empty() ? std::nullopt : reading_->told(wire);
+    const std::string wire = wire_of(told);
+    std::optional<Told> read = wire.empty() ? std::nullopt : reading_->told(wire);
     crossed_.things += 1;
     crossed_.bytes += wire.size();
     crossed_.garbled += read ? 0 : 1;
@@ -57,34 +56,32 @@ bool Lag::lost() {
 
 void Lag::advance() {
     for (; !client_end_->asked.empty(); client_end_->asked.pop_front()) {
-        const host::Asked& asked = client_end_->asked.front();
-        const bool may_be_lost = std::holds_alternative<host::Input>(asked) ||
-                                 std::holds_alternative<host::Reached>(asked) ||
-                                 std::holds_alternative<host::Looked>(asked);
-        if (may_be_lost && lost()) {
+        const Asked& asked = client_end_->asked.front();
+        const bool loose = may_be_lost(asked);
+        if (loose && lost()) {
             continue;
         }
         std::uint64_t at = due();
-        if (!may_be_lost) {
+        if (!loose) {
             at = std::max(at, asked_in_order_);
             asked_in_order_ = at;
         }
-        if (const std::optional<host::Asked> sent = as_sent(asked)) {
+        if (const std::optional<Asked> sent = as_sent(asked)) {
             asked_.push_back({.due = at, .message = *sent});
         }
     }
     for (; !host_end_->told.empty(); host_end_->told.pop_front()) {
-        host::Told& told = host_end_->told.front();
-        const bool may_be_lost = std::holds_alternative<host::Ticked>(told);
-        if (may_be_lost && lost()) {
+        Told& told = host_end_->told.front();
+        const bool loose = may_be_lost(told);
+        if (loose && lost()) {
             continue;
         }
         std::uint64_t at = due();
-        if (!may_be_lost) {
+        if (!loose) {
             at = std::max(at, told_in_order_);
             told_in_order_ = at;
         }
-        if (std::optional<host::Told> sent = as_sent(std::move(told))) {
+        if (std::optional<Told> sent = as_sent(std::move(told))) {
             told_.push_back({.due = at, .message = std::move(*sent)});
         }
     }
@@ -103,4 +100,4 @@ void Lag::advance() {
     now_ += 1;
 }
 
-} // namespace remote
+} // namespace session

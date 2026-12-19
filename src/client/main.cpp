@@ -148,10 +148,10 @@
 #include "client/recording.h"
 #include "client/stage.h"
 #include "client/type.h"
-#include "host/host.h"
+#include "game/host.h"
 #include "interface/host.h"
-#include "remote/carry.h"
 #include "render/renderer.h"
+#include "session/carry.h"
 #include "settings/settings.h"
 #include "sim/sim.h"
 #include "view/png.h"
@@ -763,18 +763,18 @@ client::WorldSetup world_setup(const Options& options,
 
 // The host of the scene asked for, for a host with no window: nothing if
 // there is no such scene, or it has no host.
-std::unique_ptr<host::Host> make_host(const Options& options,
-                                      const std::optional<std::filesystem::path>& keep) {
+std::unique_ptr<session::Server> make_host(const Options& options,
+                                           const std::optional<std::filesystem::path>& keep) {
     if (options.scene == "dungeon") {
-        return client::level_host(host::first_dungeon_recipe(), options.bot);
+        return client::level_host(game::first_dungeon_recipe(), options.bot);
     }
     if (options.scene == "made") {
-        return client::level_host(host::made_dungeon_recipe(options.seed, world::Cell(4, 8, 4)),
+        return client::level_host(game::made_dungeon_recipe(options.seed, world::Cell(4, 8, 4)),
                                   options.bot);
     }
     if (options.scene == "land") {
         return client::level_host(
-            host::trial_land_recipe(static_cast<int>(std::lround(kLandLevels.get()))), false);
+            game::trial_land_recipe(static_cast<int>(std::lround(kLandLevels.get()))), false);
     }
     return options.scene == "world" ? client::world_host(world_setup(options, keep)) : nullptr;
 }
@@ -784,7 +784,7 @@ std::unique_ptr<host::Host> make_host(const Options& options,
 client::JoinSetup join_setup(const Options& options) {
     client::JoinSetup setup{
         .host = {},
-        .port = remote::kPort,
+        .port = session::kPort,
         .map = kMap,
         .who = who_plays(options),
         .steady = options.headless,
@@ -792,7 +792,7 @@ client::JoinSetup join_setup(const Options& options) {
         .taped = recorded(options),
         .own = where_kept(options),
     };
-    client::join_at(options.join.value_or(std::string()), remote::kPort, setup);
+    client::join_at(options.join.value_or(std::string()), session::kPort, setup);
     return setup;
 }
 
@@ -1244,7 +1244,7 @@ std::unique_ptr<client::Stage> chosen_stage(const Options& options, render::Rend
 // A host with no window, no renderer and nobody playing here: only the
 // host, found where it was asked to be. The program's result.
 int serve(const Options& options, const client::Listening& where) {
-    std::unique_ptr<host::Host> host = make_host(options, where_kept(options));
+    std::unique_ptr<session::Server> host = make_host(options, where_kept(options));
     if (!host) {
         std::fprintf(stderr, "ersatsz: there is no host for the scene %s\n", options.scene.c_str());
         return 1;

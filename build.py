@@ -442,9 +442,11 @@ MODULES = [
     Module("store", libraries=("lmdb",)),
     # Who a player is to a host: names, passwords and what is kept of them.
     Module("account", libraries=("monocypher",)),
-    Module("host"),
-    # What a client has of a host that is somewhere else.
-    Module("remote"),
+    # The game's own side of a session: what it says, what it does to its
+    # simulation, and how one that follows makes its world.
+    Module("game"),
+    # The machinery of a session: links, following, looking ahead, carrying.
+    Module("session"),
     # The transport: how bytes get between machines.
     Module("net", libraries=("monocypher",)),
     Module("netcheck", program="ersatsz-netcheck", uses=("net",), shipped=False),
@@ -468,9 +470,9 @@ MODULES = [
             "bot",
             "record",
             "store",
-            "host",
             "account",
-            "remote",
+            "session",
+            "game",
             "net",
             "tumble",
             "text",
@@ -490,7 +492,7 @@ MODULES = [
         program="ersatsz-landcheck",
         uses=(
             "view", "render", "image", "record", "store", "world", "physics", "sim", "bot",
-            "host", "account",
+            "account", "session", "game", "net",
         ),  # fmt: skip
         shipped=False,
     ),
@@ -512,7 +514,7 @@ MODULES = [
         "hostcheck",
         program="ersatsz-hostcheck",
         uses=(
-            "record", "store", "world", "physics", "sim", "bot", "host", "account", "remote",
+            "record", "store", "world", "physics", "sim", "bot", "account", "session", "game",
             "net",
         ),  # fmt: skip
         shipped=False,
@@ -1269,7 +1271,54 @@ def source_files(*suffixes: str) -> list[Path]:
     return sorted(p for p in SRC.rglob("*") if p.suffix in suffixes)
 
 
+# The line between the machinery of a session and the game (src/game/seam.h).
+# The machinery is everything under src/session, and the client's ways to a
+# host and its tape. It may include, of the game's, only the headers that
+# are the seam; and it may name nothing of the simulation's, the world's or
+# the accounts', and of the game's only what the seam is for.
+MACHINERY = ["src/session/*.h", "src/session/*.cpp", "src/client/reach.*", "src/client/tape.*"]
+SEAM_HEADERS = {"game/seam.h", "game/carried.h", "game/kept.h"}
+SEAM_NAMES = {
+    "Input", "Inputs", "Rules", "Snapshot", "Entity", "Simulation", "Runtime", "kTicksPerSecond",
+    "merged", "Change", "Look", "Following", "begins", "goes_as_bytes", "Arrival", "kept",
+    "kept_as",
+}  # fmt: skip
+NOT_THE_MACHINERYS = ("sim", "world", "account", "store", "bot", "physics", "view", "render")
+
+
+def check_seam() -> None:
+    """Fail if the machinery of a session reaches past the seam into the game."""
+    wrong = []
+    files = sorted({path for pattern in MACHINERY for path in ROOT.glob(pattern)})
+    for path in files:
+        where = path.relative_to(ROOT).as_posix()
+        for number, line in enumerate(path.read_text().splitlines(), start=1):
+            code = line.split("//")[0]
+            included = re.match(r'\s*#include "([^"]+)"', code)
+            if included:
+                header = included.group(1)
+                if header.split("/")[0] in (*NOT_THE_MACHINERYS, "game", "interface") and (
+                    header not in SEAM_HEADERS
+                ):
+                    wrong.append(f"{where}:{number}: includes {header}")
+                continue
+            for space in NOT_THE_MACHINERYS:
+                if re.search(rf"\b{space}::", code):
+                    wrong.append(f"{where}:{number}: names something of {space}::")
+            for name in re.findall(r"\bgame::(\w+)", code):
+                if name not in SEAM_NAMES:
+                    wrong.append(f"{where}:{number}: names game::{name}, which is not the seam's")
+    if wrong:
+        print("\n".join(wrong))
+        fail(
+            f"the machinery of a session reaches into the game in {len(wrong)} places: "
+            "see src/game/seam.h"
+        )
+    print(f"the seam: {len(files)} files of the machinery keep to it")
+
+
 def command_lint(args: argparse.Namespace) -> None:
+    check_seam()
     toolchain, plan = prepare(args.config)
     tidy = str(toolchain.tool("clang-tidy"))
 

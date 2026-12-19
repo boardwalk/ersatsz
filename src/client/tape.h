@@ -1,8 +1,7 @@
 #pragma once
 
-#include "host/link.h"
-#include "host/wire.h"
-#include "sim/sim.h"
+#include "session/link.h"
+#include "session/wire.h"
 
 #include <deque>
 #include <map>
@@ -23,14 +22,14 @@ namespace client {
 class Tape {
 public:
     // Something the host told has come.
-    void told(const host::Told& told);
+    void told(const session::Told& told);
     // A tick of the client's begins, and ends.
     void begin_tick();
     void end_tick();
     // The client looked a tick ahead, with what its players asked and how
     // each looked at the world, by seat.
-    void looked_ahead(const std::map<host::Seat, sim::Input>& asked,
-                      const std::map<host::Seat, host::Look>& looks);
+    void looked_ahead(const std::map<session::Seat, game::Input>& asked,
+                      const std::map<session::Seat, game::Look>& looks);
 
     // What has been put on it since this was last taken.
     [[nodiscard]] std::string take();
@@ -41,13 +40,13 @@ private:
 
 // The things on a tape.
 struct TapeTold {
-    host::Told told;
+    session::Told told;
 };
 struct TapeBegin {};
 struct TapeEnd {};
 struct TapeAhead {
-    std::map<host::Seat, sim::Input> asked;
-    std::map<host::Seat, host::Look> looks;
+    std::map<session::Seat, game::Input> asked;
+    std::map<session::Seat, game::Look> looks;
 };
 using TapeItem = std::variant<TapeTold, TapeBegin, TapeEnd, TapeAhead>;
 
@@ -55,7 +54,7 @@ using TapeItem = std::variant<TapeTold, TapeBegin, TapeEnd, TapeAhead>;
 // order: what was told is read with `reading`, which makes the level and
 // the sites again. False if it is not a tape, or something on it cannot
 // be read: then it is read as far as that.
-[[nodiscard]] bool read_tape(std::string_view bytes, host::Reading& reading,
+[[nodiscard]] bool read_tape(std::string_view bytes, session::Reading& reading,
                              std::deque<TapeItem>& items);
 
 } // namespace client

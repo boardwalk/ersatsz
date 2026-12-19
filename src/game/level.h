@@ -10,7 +10,17 @@
 #include <string>
 #include <vector>
 
-namespace host {
+namespace game {
+
+// How far the finest blocks of a land are drawn from what the camera looks
+// at, in cells: 384 m. Each size after reaches twice as far.
+constexpr std::int32_t kLandReach = 768;
+
+// Where the first character comes into the world, and the land of the
+// world scene is made round, when nobody says where: in dry country of
+// flat-topped hills and canyons on the world that is kept in assets,
+// 16,347 km west and 7,197 km north of its middle.
+constexpr world::Cell kWorldStart(-32'694'200, 0, -14'393'400);
 
 // What a level is made from: which kind of level it is, and the numbers
 // that kind is made with. A level made from the same recipe is the same
@@ -46,4 +56,4 @@ struct Level {
 // there is, or its numbers will not do, or the map cannot be read.
 [[nodiscard]] std::optional<Level> make_level(const Recipe& recipe, const std::string& map_path);
 
-} // namespace host
+} // namespace game

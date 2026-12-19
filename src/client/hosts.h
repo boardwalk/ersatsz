@@ -1,8 +1,8 @@
 #pragma once
 
 #include "client/stage.h"
-#include "host/host.h"
-#include "host/level.h"
+#include "game/host.h"
+#include "game/level.h"
 #include "net/noise.h"
 #include "net/udp.h"
 
@@ -17,8 +17,8 @@ namespace client {
 // the world scene has it. Nothing if nothing makes a level from that, or
 // what is kept of the world cannot be read. With `bot`, a bot plays for
 // every player.
-[[nodiscard]] std::unique_ptr<host::Host> level_host(const host::Recipe& recipe, bool bot);
-[[nodiscard]] std::unique_ptr<host::Host> world_host(const WorldSetup& setup);
+[[nodiscard]] std::unique_ptr<session::Server> level_host(const game::Recipe& recipe, bool bot);
+[[nodiscard]] std::unique_ptr<session::Server> world_host(const WorldSetup& setup);
 
 // An end's own keys (net/noise.h), as kept in a file: read from it, or made
 // and written there if it is not there yet, for the end to be the same one
@@ -36,7 +36,7 @@ namespace client {
 // kept is kept as it goes. The program's result.
 //
 // `keys` is the file the host's own keys are kept in, if they are kept.
-int serve(std::unique_ptr<host::Host> host, const Listening& where,
+int serve(std::unique_ptr<session::Server> host, const Listening& where,
           const std::optional<std::filesystem::path>& keys);
 
 } // namespace client

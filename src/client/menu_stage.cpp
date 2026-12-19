@@ -2,7 +2,7 @@
 
 #include "client/reach.h"
 #include "client/stage.h"
-#include "remote/carry.h"
+#include "session/carry.h"
 
 #include <charconv>
 #include <cstdint>
@@ -163,7 +163,7 @@ private:
             return;
         }
         JoinSetup setup = join_;
-        join_at(address_, remote::kPort, setup);
+        join_at(address_, session::kPort, setup);
         std::string why;
         finding_ = find_host(setup, why);
         told_ = finding_ ? std::string() : sentence(why);
