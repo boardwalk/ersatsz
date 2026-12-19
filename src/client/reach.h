@@ -41,6 +41,17 @@ public:
     // One tick, with what each player asks of their character, by seat.
     virtual void tick(const std::map<host::Seat, sim::Input>& asked) = 0;
 
+    // Whether the stage's players may fly: on a host that keeps accounts,
+    // only those of an account that is let to. And the character the first
+    // player plays unless one is asked for: the first of their account's,
+    // if the host keeps accounts and it has any.
+    [[nodiscard]] virtual bool may_fly() const {
+        return true;
+    }
+    [[nodiscard]] virtual std::optional<std::uint64_t> usual_character() const {
+        return std::nullopt;
+    }
+
     // Lets a tick's time go by, for whoever takes ticks one after another
     // while waiting for the host: nothing, with a host in this program,
     // which goes on as the ticks do.

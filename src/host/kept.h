@@ -92,6 +92,20 @@ template <typename Fields> void describe(Fields& fields, Began& began) {
 
 template <typename Fields> void describe(Fields& /*fields*/, Dropped& /*dropped*/) {}
 
+template <typename Fields> void describe(Fields& /*fields*/, Denied& /*denied*/) {}
+
+template <typename Fields> void describe(Fields& fields, LoggedIn& logged_in) {
+    fields("name", logged_in.name);
+    fields("flags", logged_in.flags);
+    fields("characters", logged_in.characters);
+}
+
+// A realm and a proof go as bytes.
+[[nodiscard]] record::Value kept(const Accounts& accounts);
+[[nodiscard]] bool kept_as(const record::Value& value, Accounts& accounts);
+[[nodiscard]] record::Value kept(const Login& login);
+[[nodiscard]] bool kept_as(const record::Value& value, Login& login);
+
 template <typename Fields> void describe(Fields& fields, Added& added) {
     fields("character", added.character);
     fields("spawn", added.spawn);

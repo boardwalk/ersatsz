@@ -29,6 +29,8 @@ namespace {
 // written with ten digits, so that keys are in the order of their numbers.
 //
 //   world/format     which way of keeping the world this is: kFormat
+//   world/realm      the world's own number, for its accounts' passwords
+//   account/NAME     an account: account::Account
 //   world/unlocked   the keys taken and the doors opened: world::Unlocked
 //   site/N           site N as it was placed: world::Placement
 //   player/N         player N: world::Player
@@ -37,7 +39,7 @@ namespace {
 // be read as it is, and then a world kept the old way is left where it is
 // and a new one begun; adding a field to what is kept does not need that
 // (see record/fields.h).
-constexpr std::uint64_t kFormat = 1;
+constexpr std::uint64_t kFormat = 2;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kUnlockedKey = "world/unlocked";
@@ -134,6 +136,19 @@ bool read_world(WorldState& state) {
     });
     if (const std::optional<std::string> bytes = state.store->get(kUnlockedKey)) {
         good = good && read_record(*bytes, state.unlocked);
+    }
+    // The world's own number: made now, if this is the world's beginning.
+    const std::optional<std::string> realm = state.store->get(account::kRealmKey);
+    record::Bytes kept_realm;
+    const std::optional<account::Realm> read =
+        realm && read_record(*realm, kept_realm) ? account::realm_of(kept_realm) : std::nullopt;
+    if (read) {
+        state.realm = *read;
+    } else {
+        state.realm = account::new_realm();
+        store::Batch batch;
+        batch.put(std::string(account::kRealmKey), record_of(account::bytes_of(state.realm)));
+        state.store->write(std::move(batch));
     }
     if (!good) {
         std::fprintf(stderr, "ersatsz: what is kept of the world cannot be read\n");
@@ -263,7 +278,7 @@ Host::Host(world::Dungeon level, std::optional<WorldState> world,
            std::shared_ptr<const world::MapLand> map, bool bot, Recipe made_from)
     : map_(std::move(map)), level_(std::move(level)), made_from_(std::move(made_from)),
       world_(std::move(world)), bot_(bot) {
-    static_cast<void>(connect());
+    static_cast<void>(connect(true));
     hole_new_sites();
     // The ground of a land is made where a character is, chunk by chunk.
     const sim::Ground ground =
@@ -278,7 +293,7 @@ Host::Host(world::Dungeon level, std::optional<WorldState> world,
     changes_.clear();
 }
 
-std::shared_ptr<Link> Host::connect() {
+std::shared_ptr<Link> Host::connect(bool trusted) {
     // The level as it was before anything was placed in it, and then each
     // site there is, as the first client was told them.
     World told{.made_from = made_from_, .level = level_};
@@ -287,12 +302,106 @@ std::shared_ptr<Link> Host::connect() {
     }
     Client client;
     client.link = std::make_shared<Link>();
+    client.trusted = trusted;
     const std::shared_ptr<Link> link = clients_.emplace_back(std::move(client)).link;
     link->told.emplace_back(std::move(told));
+    link->told.emplace_back(Accounts{
+        .kept = keeps_accounts() && !trusted,
+        .realm = world_ ? world_->realm : account::Realm(),
+    });
     for (std::size_t site = 0; site < holed_; ++site) {
         link->told.emplace_back(Placed{.site = sites().at(site)});
     }
     return link;
+}
+
+Host::Client* Host::client_of(const Link& link) {
+    const auto found = std::ranges::find_if(
+        clients_, [&](const Client& each) { return each.link.get() == &link; });
+    return found == clients_.end() ? nullptr : &*found;
+}
+
+// A client says who its players are. A name the host has not heard is a
+// new account, whose password is the one this proof is of; one whose
+// password was taken away, with the store tool, has this one from now on.
+void Host::login(Client& client, const Login& login) {
+    constexpr int kMostDenied = 5;
+    if (!world_ || !world_->store || client.trusted) {
+        // Nobody is asked here: it may do as it likes.
+        client.link->told.emplace_back(LoggedIn{
+            .name = login.name,
+            .flags = {std::string(account::kAdmin)},
+            .characters = {},
+        });
+        return;
+    }
+    const std::optional<std::string> name = account::name_of(login.name);
+    if (client.account || client.denied >= kMostDenied || !name) {
+        client.denied += 1;
+        client.link->told.emplace_back(Denied{});
+        return;
+    }
+    account::Account account{.name = *name, .kept = {}, .characters = {}, .flags = {}};
+    const std::optional<std::string> kept = world_->store->get(account::key_of(*name));
+    const bool known = kept && read_record(*kept, account);
+    account::Kept known_by{};
+    const bool has_password = known && account.kept.bytes.size() == known_by.size();
+    if (has_password) {
+        std::ranges::copy(account.kept.bytes, known_by.begin());
+        if (!account::proves(login.proof, known_by)) {
+            client.denied += 1;
+            client.link->told.emplace_back(Denied{});
+            return;
+        }
+    } else {
+        const account::Kept made = account::kept_of(login.proof);
+        account.name = *name;
+        account.kept.bytes.assign(made.begin(), made.end());
+        keep_account(account);
+    }
+    client.link->told.emplace_back(LoggedIn{
+        .name = account.name,
+        .flags = account.flags,
+        .characters = account.characters,
+    });
+    client.account = std::move(account);
+}
+
+void Host::keep_account(const account::Account& account) {
+    if (!world_ || !world_->store) {
+        return;
+    }
+    store::Batch batch;
+    batch.put(account::key_of(account.name), record_of(account));
+    world_->store->write(std::move(batch));
+}
+
+// The number a new character has: the one after the highest there is, kept
+// or playing, whether or not what is kept of it can be read.
+std::uint64_t Host::new_number(const std::vector<Character>& all) const {
+    std::uint64_t highest = all.empty() ? 0 : all.back().number;
+    if (world_ && world_->store) {
+        world_->store->scan(kPlayers, [&](std::string_view key, std::string_view) {
+            std::uint64_t kept = 0;
+            const std::string_view digits = key.substr(kPlayers.size());
+            std::from_chars(digits.data(), digits.data() + digits.size(), kept);
+            highest = std::max(highest, kept);
+            return true;
+        });
+    }
+    return highest + 1;
+}
+
+// Whether a client's player may join as what was asked: a client with an
+// account plays the account's characters, or a new one that becomes the
+// account's; one that has yet to say who it is, nobody.
+bool Host::may_join(const Client& client, const Join& asked) const {
+    if (!keeps_accounts() || client.trusted) {
+        return true;
+    }
+    return client.account &&
+           (!asked.character || std::ranges::find(client.account->characters, *asked.character) !=
+                                    client.account->characters.end());
 }
 
 void Host::disconnect(const Link& link) {
@@ -375,7 +484,7 @@ void Host::lift(Playing& playing) {
 
 // The characters that are kept, and those being played that are not kept
 // yet, lowest number first.
-std::vector<Character> Host::characters() const {
+std::vector<Character> Host::characters(const Client* client) const {
     std::vector<Character> all;
     if (world_ && world_->store) {
         world_->store->scan(kPlayers, [&](std::string_view, std::string_view bytes) {
@@ -402,6 +511,14 @@ std::vector<Character> Host::characters() const {
         found->playing = true;
     }
     std::ranges::sort(all, {}, &Character::number);
+    // Of a client with an account, only the account's own.
+    if (client != nullptr && keeps_accounts() && !client->trusted) {
+        std::erase_if(all, [&](const Character& each) {
+            return !client->account ||
+                   std::ranges::find(client->account->characters, each.number) ==
+                       client->account->characters.end();
+        });
+    }
     return all;
 }
 
@@ -423,8 +540,14 @@ void Host::hear(Client& client) {
 
 // What a client asks for its players. False if this is not that.
 bool Host::hear_player(Link& link, const Asked& asked) {
+    Client* client = client_of(link);
+    if (client == nullptr) {
+        return true;
+    }
     if (std::holds_alternative<List>(asked)) {
-        link.told.emplace_back(Characters{.characters = characters()});
+        link.told.emplace_back(Characters{.characters = characters(client)});
+    } else if (const Login* who = std::get_if<Login>(&asked)) {
+        login(*client, *who);
     } else if (const Join* join_as = std::get_if<Join>(&asked)) {
         join(link, *join_as);
     } else if (const Leave* leaving = std::get_if<Leave>(&asked)) {
@@ -434,13 +557,15 @@ bool Host::hear_player(Link& link, const Asked& asked) {
             hear_input(*playing, *input);
         }
     } else if (const Lift* lifting = std::get_if<Lift>(&asked)) {
-        if (Playing* playing = in_seat(link, lifting->seat)) {
+        // Flying is for whoever runs the host, and those it lets.
+        if (Playing* playing = in_seat(link, lifting->seat);
+            playing != nullptr && may(*client, account::kAdmin)) {
             lift(*playing);
         }
     } else if (const Place* place = std::get_if<Place>(&asked)) {
         // Somewhere that is nowhere is not asked for by anything of ours.
         if (Playing* playing = in_seat(link, place->seat);
-            playing != nullptr && somewhere(place->feet)) {
+            playing != nullptr && somewhere(place->feet) && may(*client, account::kAdmin)) {
             start_again(*playing, place->feet);
         }
     } else {
@@ -493,24 +618,14 @@ void Host::join(Link& client, const Join& asked) {
     const auto there = [&](std::uint64_t number) {
         return std::ranges::find(all, number, &Character::number);
     };
-    // A new character has the number after the highest there is, kept or
-    // playing, whether or not what is kept of it can be read.
-    std::uint64_t highest = all.empty() ? 0 : all.back().number;
-    if (world_ && world_->store) {
-        world_->store->scan(kPlayers, [&](std::string_view key, std::string_view) {
-            std::uint64_t kept = 0;
-            const std::string_view digits = key.substr(kPlayers.size());
-            std::from_chars(digits.data(), digits.data() + digits.size(), kept);
-            highest = std::max(highest, kept);
-            return true;
-        });
-    }
     // A number is one that can be kept under: ten digits at the most. And
     // a client has only so many players.
-    const std::uint64_t number = asked.character.value_or(highest + 1);
+    const std::uint64_t number = asked.character.value_or(new_number(all));
     const auto seats = static_cast<std::size_t>(
         std::ranges::count_if(playing_, [&](const auto& each) { return each->client == &client; }));
-    if (number == 0 || number > kMostNumber || seats >= kMostSeats) {
+    Client* whose = client_of(client);
+    if (number == 0 || number > kMostNumber || seats >= kMostSeats || whose == nullptr ||
+        !may_join(*whose, asked)) {
         client.told.emplace_back(Refused{.seat = asked.seat});
         return;
     }
@@ -568,6 +683,11 @@ void Host::join(Link& client, const Join& asked) {
         .start = player.start,
         .feet = at,
     });
+    // A new character is the account's from now on.
+    if (whose->account && !asked.character) {
+        whose->account->characters.push_back(number);
+        keep_account(*whose->account);
+    }
     hole_new_sites();
     tell_going(joined);
     look_for_next(joined);

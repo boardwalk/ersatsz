@@ -63,3 +63,5 @@ A recording for `--replay` can be made by hand: see `write_recording` and `RECOR
 **2026-12-18, the transport:** `ersatsz-netcheck` (no arguments, in `build.py check`) checks `src/net` over a made-up network and over two real UDP sockets on 127.0.0.1.
 
 **2026-12-18, hosts and clients as programs:** `ersatsz --serve PORT --scene S --keep DIR --settings -` is a host with no window (stop it with SIGINT to its own pid); `ersatsz --headless --join 127.0.0.1:PORT --frames N --settings - --screenshot F` joins it and keeps real time, 60 frames a second. Two of those at once show each other's characters.
+
+**2026-12-18, accounts:** a `--serve --scene world` host keeps accounts, so a client needs `--login NAME` and `ERSATSZ_PASSWORD=...` (or a terminal); give each test client its own `--keep SCRATCH` so its keys and remembered logins stay out of the user's folder. `ersatsz-store account DIR/world` lists accounts.

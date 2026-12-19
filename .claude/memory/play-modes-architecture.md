@@ -527,4 +527,28 @@ believe, the encryption step"). My split: (a) sealing; (b) accounts.
   X25519MLKEM768 for TLS. I recommended keeping X25519 and adding
   ML-KEM-768 beside it in the handshake (a hybrid), as its own piece,
   since passwords will cross this channel; awaiting their answer.
+- (a) committed as 7fba340. The user: skip the ML-KEM hybrid "for now and
+  just do accounts"; and asked whether the password still crosses the
+  channel if the client hashes it first (it does not: the client sends
+  a slow hash, which is what I then built).
+- (b) built 2026-12-18 (uncommitted when written). `src/account`
+  (uses Monocypher): `name_of` (3 to 24 of letters, digits, - and _;
+  kept in small letters), `proof_of(realm, name, password)` (Argon2id,
+  32 MiB, 3 passes, salt = realm + name; done by the client),
+  `kept_of(proof)` (BLAKE2b; what the host keeps), `proves`,
+  `Account{name, kept, characters, flags}` under `account/NAME`, the
+  realm under `world/realm`; world format 2. Host: `connect(trusted)`
+  (the first client and `--away`'s are trusted, the transport's are
+  not); told `Accounts{kept, realm}` after `World`; asked `Login{name,
+  proof}`, told `LoggedIn{name, flags, characters}` or `Denied`; an
+  unknown name makes the account; five denials a client; `List` and
+  `Join` are the account's characters only, a new character becomes the
+  account's; `Lift` and `Place` need the `admin` flag; `kBuild` 2.
+  Client: `--login NAME`, password from `ERSATSZ_PASSWORD` or typed
+  unseen on the terminal, the proof remembered in `logins.txt` by
+  host:port and name; `Reach::may_fly()` and `usual_character()`; a
+  joiner with no `--player` plays its account's first character.
+  `ersatsz-store account FOLDER [NAME [flag|unflag WORD | password]]`.
+  hostcheck 56 checks. No login window yet: the stage needs a first
+  seat at once.
 

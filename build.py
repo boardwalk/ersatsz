@@ -475,6 +475,8 @@ MODULES = [
     # it is kept in.
     Module("record"),
     Module("store", libraries=("lmdb",)),
+    # Who a player is to a host: names, passwords and what is kept of them.
+    Module("account", libraries=("monocypher",)),
     Module("host"),
     # What a client has of a host that is somewhere else.
     Module("remote"),
@@ -502,6 +504,7 @@ MODULES = [
             "record",
             "store",
             "host",
+            "account",
             "remote",
             "net",
             "tumble",
@@ -522,7 +525,7 @@ MODULES = [
         program="ersatsz-landcheck",
         uses=(
             "view", "render", "image", "record", "store", "world", "physics", "sim", "bot",
-            "host",
+            "host", "account",
         ),  # fmt: skip
         shipped=False,
     ),
@@ -544,12 +547,15 @@ MODULES = [
         "hostcheck",
         program="ersatsz-hostcheck",
         uses=(
-            "record", "store", "world", "physics", "sim", "bot", "host", "remote", "net",
+            "record", "store", "world", "physics", "sim", "bot", "host", "account", "remote",
+            "net",
         ),  # fmt: skip
         shipped=False,
     ),
     # Looks into a store and changes it, as text.
-    Module("storetool", program="ersatsz-store", uses=("record", "store"), shipped=False),
+    Module(
+        "storetool", program="ersatsz-store", uses=("record", "store", "account"), shipped=False
+    ),
     Module(
         "textcheck",
         program="ersatsz-textcheck",

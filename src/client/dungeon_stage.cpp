@@ -321,7 +321,7 @@ public:
         if ((key || button) && !bot_) {
             if (flying_) {
                 put_down();
-            } else {
+            } else if (reach_->may_fly()) {
                 take_off();
             }
         }
@@ -331,7 +331,8 @@ public:
             event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_R && !event.key.repeat;
         const bool away_button = event.type == SDL_EVENT_GAMEPAD_BUTTON_UP &&
                                  event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK;
-        if ((away_key || away_button) && !bot_) {
+        // Being put somewhere is, like flying, for those who are let.
+        if ((away_key || away_button) && !bot_ && reach_->may_fly()) {
             go_back();
         }
     }
@@ -1845,7 +1846,15 @@ std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldS
 }
 
 std::unique_ptr<Stage> make_joined_stage(render::Renderer& renderer, const JoinSetup& setup) {
-    return stage_of(renderer, reach_joined(setup), setup.player, false, setup.steady);
+    std::unique_ptr<Reach> reach = reach_joined(setup);
+    if (!reach) {
+        return nullptr;
+    }
+    // The character asked for; or the first the player's account has; or
+    // a new one.
+    const std::optional<std::uint64_t> player =
+        setup.player ? setup.player : reach->usual_character();
+    return stage_of(renderer, std::move(reach), player, false, setup.steady);
 }
 
 } // namespace client

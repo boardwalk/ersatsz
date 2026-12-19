@@ -51,6 +51,15 @@
 //                   host knows them again, and the keys of the hosts they
 //                   have met (hosts.txt): a host met before that has
 //                   another key now is not joined
+//   --login NAME    who the player is, to a host that keeps accounts: every
+//                   host that keeps a world does. An account is a name and
+//                   a password, made the first time the host hears the
+//                   name. The password is asked for where the program was
+//                   started, or taken from ERSATSZ_PASSWORD if that is set,
+//                   and only the first time: what the host is shown of it
+//                   is kept with the player's keys (logins.txt), and it
+//                   never leaves this machine itself. The player has their
+//                   account's characters and no others
 //   --keep DIR      keep what is placed in the world, and the players, in
 //                   the folder DIR: the game's own folder for the user
 //                   unless told otherwise, and nowhere with --headless.
@@ -145,6 +154,8 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_vulkan.h>
+#include <termios.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -157,6 +168,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -260,6 +272,8 @@ struct Options {
     std::optional<client::Listening> serve;
     std::optional<client::Listening> open;
     std::optional<std::string> join;
+    // The name of the player's account, for a host that keeps accounts.
+    std::optional<std::string> login;
 };
 
 // Where a host is to be found, as written: a port, or an address and a
@@ -351,6 +365,8 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
         return options.open.has_value();
     } else if (name == "--join") {
         options.join = value;
+    } else if (name == "--login") {
+        options.login = value;
     } else if (name == "--keep") {
         options.keep = value;
     } else if (name == "--settings") {
@@ -743,6 +759,33 @@ std::unique_ptr<host::Host> make_host(const Options& options,
     return options.scene == "world" ? client::world_host(world_setup(options, keep)) : nullptr;
 }
 
+// The player's password: what ERSATSZ_PASSWORD is set to, or what is typed
+// where the program was started, unseen, if someone is there to type it.
+std::optional<std::string> asked_password() {
+    if (const char* given = std::getenv("ERSATSZ_PASSWORD")) {
+        return std::string(given);
+    }
+    if (isatty(STDIN_FILENO) == 0) {
+        return std::nullopt;
+    }
+    std::printf("ersatsz: password: ");
+    std::fflush(stdout);
+    termios shown{};
+    const bool hidden = tcgetattr(STDIN_FILENO, &shown) == 0;
+    if (hidden) {
+        termios unseen = shown;
+        unseen.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+        tcsetattr(STDIN_FILENO, TCSANOW, &unseen);
+    }
+    std::string password;
+    const bool read = static_cast<bool>(std::getline(std::cin, password));
+    if (hidden) {
+        tcsetattr(STDIN_FILENO, TCSANOW, &shown);
+    }
+    std::printf("\n");
+    return read && !password.empty() ? std::optional(password) : std::nullopt;
+}
+
 // The host to join, as it was asked for: a machine, and a port after a
 // colon if it is not the usual one.
 client::JoinSetup join_setup(const Options& options) {
@@ -759,6 +802,8 @@ client::JoinSetup join_setup(const Options& options) {
         .steady = options.headless,
         .pace = options.headless,
         .own = where_kept(options),
+        .login = options.login,
+        .password = asked_password,
     };
 }
 

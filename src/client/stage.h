@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -180,7 +181,8 @@ struct WorldSetup {
 // A host on another machine, or run by another program on this one, found
 // over the transport: where it is, by name or address as written, and its
 // port; where the map of the world is read from, for a level made from
-// it; which character to play, or a new one; and whether the stage is to
+// it; which character to play, or the first the player's account has, or
+// a new one; and whether the stage is to
 // keep time by itself, a tick a sixtieth of a second, as it must with no
 // window to keep it.
 //
@@ -197,6 +199,13 @@ struct JoinSetup {
     bool steady = false;
     bool pace = false;
     std::optional<std::filesystem::path> own;
+    // Who the player is, to a host that keeps accounts: the account's name,
+    // and something that gives its password when it is wanted, which is
+    // only when the host is one that asks and the player's own folder has
+    // not what was kept of it the last time. With no name, such a host is
+    // not joined.
+    std::optional<std::string> login;
+    std::function<std::optional<std::string>()> password;
 };
 
 // The stage of a client of such a host: whatever level the host has, as the

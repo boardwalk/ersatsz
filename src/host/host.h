@@ -1,5 +1,6 @@
 #pragma once
 
+#include "account/account.h"
 #include "bot/walker.h"
 #include "host/link.h"
 #include "physics/runtime.h"
@@ -72,6 +73,9 @@ struct WorldState {
     std::size_t kept_sites = 0;
     std::size_t opened_sites = 0;
     std::optional<world::Cell> start;
+    // The world's own number, which the passwords of its accounts are
+    // worked with (account/account.h): made when the world is.
+    account::Realm realm{};
 };
 
 // How the world is opened: where a new character comes into it, if that is
@@ -134,8 +138,17 @@ public:
     }
 
     // Another client's way to the host. It is told the level and what has
-    // been placed in it, as the first was.
-    [[nodiscard]] std::shared_ptr<Link> connect();
+    // been placed in it, as the first was, and whether it has to say who
+    // it is.
+    //
+    // A host that keeps a world keeps accounts in it. A client's players
+    // are let in only once the client has said which account is theirs,
+    // with the proof of its password; then only that account's characters
+    // are listed and played, a new character is the account's, and only an
+    // account flagged for it may do what others may not, as to fly. A
+    // `trusted` client is not asked: it is whoever runs the host, as the
+    // first client is, in the host's own program.
+    [[nodiscard]] std::shared_ptr<Link> connect(bool trusted = false);
 
     // A client has gone, and its link with it: its players leave, each
     // kept as one who leaves is, and it is told nothing more. Not the
@@ -230,7 +243,30 @@ private:
         // Which of those is told again next.
         std::size_t again_at = 0;
         std::optional<std::uint64_t> ahead;
+        // Whether it is whoever runs the host; the account it has said is
+        // its own, if it has; and how many times it has said one wrongly.
+        bool trusted = false;
+        std::optional<account::Account> account;
+        int denied = 0;
     };
+
+    // Whether the host keeps accounts; the client a link is of; whether
+    // that client has still to say who it is; and whether it may do what
+    // only some may.
+    [[nodiscard]] bool keeps_accounts() const {
+        return world_ && world_->store;
+    }
+    [[nodiscard]] Client* client_of(const Link& link);
+    [[nodiscard]] bool unknown(const Client& client) const {
+        return keeps_accounts() && !client.trusted && !client.account;
+    }
+    [[nodiscard]] bool may(const Client& client, std::string_view flag) const {
+        return !keeps_accounts() || client.trusted || (client.account && client.account->has(flag));
+    }
+    void login(Client& client, const Login& login);
+    void keep_account(const account::Account& account);
+    [[nodiscard]] std::uint64_t new_number(const std::vector<Character>& all) const;
+    [[nodiscard]] bool may_join(const Client& client, const Join& asked) const;
 
     [[nodiscard]] Playing* in_seat(const Link& client, Seat seat);
     void hear(Client& client);
@@ -243,7 +279,9 @@ private:
     static void tell_again(Client& client, Ticked ticked);
     // Tells the clients that follow of the tick just taken.
     void tell_tick(const sim::Inputs& inputs, const sim::Rules& rules);
-    [[nodiscard]] std::vector<Character> characters() const;
+    // The characters there are; or with a client that has an account,
+    // those of the account.
+    [[nodiscard]] std::vector<Character> characters(const Client* client = nullptr) const;
     void join(Link& client, const Join& asked);
     // What changes the simulation between ticks: each is done, and is put
     // down to be told to the clients that follow.

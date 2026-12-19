@@ -119,19 +119,9 @@ commit.
 - **A client whose program is killed, or whose network goes, is waited
   for ten seconds;** one that quits says goodbye and is gone at once
   (2026-12-18, from the review).
-- **A client on another machine may fly, and be put down anywhere in the
-  world.** Flying is a way of getting about while building, and the host
-  does what it is asked so long as the place is a place. The user's
-  decision, 2026-12-18: it is a question of who is allowed what, to be
-  left until there are accounts with somewhere to put flags; then a
-  player flagged as an admin may fly and one who is not may not, as one
-  example of several things that will want it.
 - **The ticks a client has not said it has are told again a few at a
   time,** eight to forty a tick, each one message. To be bundled when
   what is sent is cut down.
-- **Anyone may play any character:** a client says which with
-  `--player`, and the host takes its word. Who a player is comes with
-  step 7.
 - **Two builds are told apart by a number changed by hand**
   (`remote::kBuild`). Nothing changes it when the simulation or what is
   sent changes, and nothing compares the maps the two ends have.
@@ -161,6 +151,38 @@ commit.
 - **Other players' characters jump when a guess was wrong.** They are
   drawn where the client last looked ahead to; nothing smooths the
   correction yet.
+
+## Accounts
+
+- **There is no way to log in but from where the program is started.**
+  `--login NAME` says who the player is and the password is typed there,
+  or taken from `ERSATSZ_PASSWORD`, the first time; a window for it,
+  made with the interface, is to come, and with it joining before the
+  first player has a character (2026-12-18).
+- **What a client sends of a password lets whoever has it log in to that
+  host** until the password is changed: it is the password worked on
+  slowly with the host's realm and the name, not the password, so it is
+  no use on another host or for another name and gives the password up
+  only to someone who works through guesses as slowly; but it is all the
+  host asks for. It is kept in `logins.txt` for the player alone to
+  read. A way of showing one knows it without sending it is for later.
+- **A host that is met for the first time, and is not the host, is told
+  it** like the real one: see the transport's first meeting.
+- **Five wrong tries and a client is refused until it comes again;**
+  nothing counts tries by account or by where they come from.
+- **Anyone can make an account,** as many as they like, on a host that
+  lets clients in.
+- **What the store tool changes of an account while its player is in,
+  the host may write over** when the account next gains a character.
+- **Whoever runs the host is every account's better:** the client in the
+  host's own program lists and plays every character there is, and so
+  does the player who lets others in with `--open`.
+- **A level on its own keeps no accounts,** and anyone who joins one may
+  do anything there.
+- **An account that may not fly may not go back to its start either**
+  (R, or a gamepad's back button): both are being put somewhere.
+- **Following the simulation needs no account:** anyone who finds a host
+  can see all that happens in its world.
 
 ## The transport
 

@@ -12,17 +12,21 @@
 //
 // MAP is a map as ersatsz-mapgen writes one: a small one is enough.
 
+#include "account/account.h"
 #include "host/host.h"
 #include "host/level.h"
 #include "host/link.h"
 #include "host/wire.h"
 #include "net/datagrams.h"
 #include "physics/runtime.h"
+#include "record/cbor.h"
+#include "record/fields.h"
 #include "remote/ahead.h"
 #include "remote/carry.h"
 #include "remote/lag.h"
 #include "remote/replica.h"
 #include "sim/sim.h"
+#include "store/store.h"
 #include "world/dungeon.h"
 #include "world/map.h"
 #include "world/map_land.h"
@@ -89,7 +93,7 @@ Heard heard(host::Host& host) {
             all.goings.push_back(*going);
         } else if (std::holds_alternative<host::Placed>(each)) {
             all.placed += 1;
-        } else {
+        } else if (std::holds_alternative<host::World>(each)) {
             all.worlds += 1;
         }
     }
@@ -718,6 +722,139 @@ void checks_level() {
 }
 
 // A world that is kept, on the level land of a map.
+// What a client that is not the host's own has been told, taken off its
+// link: its welcomes and refusals, the characters it was listed, and what
+// was said of who it is.
+struct Answered {
+    std::vector<host::Welcome> welcomes;
+    int refused = 0;
+    std::optional<std::vector<host::Character>> listed;
+    std::optional<host::LoggedIn> logged_in;
+    int denied = 0;
+    std::optional<host::Accounts> accounts;
+};
+
+Answered ask(host::Host& host, host::Link& link, std::vector<host::Asked> asks) {
+    for (host::Asked& each : asks) {
+        link.asked.push_back(std::move(each));
+    }
+    host.hear();
+    Answered all;
+    for (; !link.told.empty(); link.told.pop_front()) {
+        const host::Told& each = link.told.front();
+        if (const auto* welcome = std::get_if<host::Welcome>(&each)) {
+            all.welcomes.push_back(*welcome);
+        } else if (std::holds_alternative<host::Refused>(each)) {
+            all.refused += 1;
+        } else if (const auto* list = std::get_if<host::Characters>(&each)) {
+            all.listed = list->characters;
+        } else if (const auto* in = std::get_if<host::LoggedIn>(&each)) {
+            all.logged_in = *in;
+        } else if (std::holds_alternative<host::Denied>(each)) {
+            all.denied += 1;
+        } else if (const auto* accounts = std::get_if<host::Accounts>(&each)) {
+            all.accounts = *accounts;
+        }
+    }
+    return all;
+}
+
+// A host that keeps a world keeps accounts in it: a client that is not the
+// host's own says who it is before its players are let in, and then has
+// its own account's characters and no others.
+void checks_accounts(const std::shared_ptr<const world::MapLand>& map,
+                     const std::filesystem::path& keep) {
+    const host::WorldSetup setup = {.start = std::nullopt, .keep = keep, .block = 4, .levels = 11};
+    account::Realm realm{};
+    account::Proof ann{};
+    std::uint64_t anns = 0;
+    {
+        std::optional<host::Opened> opened = host::open_world(*map, setup);
+        if (!opened) {
+            expect(false, "a world is begun, to keep accounts in");
+            return;
+        }
+        host::Host host(std::move(opened->level), std::move(opened->state), map, false);
+        const std::shared_ptr<host::Link> one = host.connect();
+        const std::shared_ptr<host::Link> two = host.connect();
+        const Answered first = ask(host, *one, {});
+        expect(
+            first.accounts && first.accounts->kept &&
+                !ask(host, *host.link(), {}).accounts.value_or(host::Accounts{.kept = true}).kept,
+            "a host that keeps a world tells a client that it keeps accounts, but not its own");
+        if (!first.accounts) {
+            return;
+        }
+        realm = first.accounts->realm;
+        const Answered early =
+            ask(host, *one, {host::List{}, host::Join{.seat = 1, .character = std::nullopt}});
+        expect(early.refused == 1 && early.listed && early.listed->empty() && host.players() == 0,
+               "a client that has not said who it is has no characters and is not let in");
+        ann = account::proof_of(realm, "ann", "a password of ann's");
+        const account::Proof bob = account::proof_of(realm, "bob", "another password");
+        const Answered made = ask(host, *one, {host::Login{.name = "Ann", .proof = ann}});
+        expect(made.logged_in && made.logged_in->name == "ann" &&
+                   made.logged_in->characters.empty() &&
+                   ask(host, *two, {host::Login{.name = "x", .proof = bob}}).denied == 1,
+               "a name the host has not heard is a new account, and what is no name is refused");
+        const Answered joined =
+            ask(host, *one, {host::Join{.seat = 1, .character = std::nullopt}, host::List{}});
+        expect(joined.welcomes.size() == 1 && joined.listed && joined.listed->size() == 1,
+               "a player of an account's client joins as a new character, which is the account's");
+        if (joined.welcomes.empty()) {
+            return;
+        }
+        anns = joined.welcomes.front().number;
+        const Answered other = ask(host, *two, {host::Login{.name = "bob", .proof = bob}});
+        const Answered kept_out =
+            ask(host, *two, {host::List{}, host::Join{.seat = 1, .character = anns}});
+        expect(other.logged_in && kept_out.refused == 1 && kept_out.listed &&
+                   kept_out.listed->empty(),
+               "another account neither sees that character nor may play it");
+        // Flying is for whoever runs the host: an account not let to is
+        // left on the ground.
+        const sim::CharacterId who = joined.welcomes.front().character;
+        static_cast<void>(ask(host, *one, {host::Lift{.seat = 1}}));
+        expect(host.simulation().has(who), "an account that is not let to fly does not");
+        host.tick();
+    }
+    // The world again: the account is as it was kept, and its password is
+    // the one it was made with.
+    std::optional<host::Opened> again = host::open_world(*map, setup);
+    if (!again) {
+        expect(false, "the world with accounts in it is opened again");
+        return;
+    }
+    // Let to fly, as the store tool would have it.
+    account::Account kept;
+    const std::optional<std::string> bytes = again->state.store->get(account::key_of("ann"));
+    const std::optional<record::Value> value = bytes ? record::value_of_cbor(*bytes) : std::nullopt;
+    expect(value && record::read(*value, kept) && kept.characters == std::vector{anns} &&
+               again->state.realm == realm,
+           "an account is kept with the world, with its characters, and the world's realm is");
+    kept.flags.emplace_back(account::kAdmin);
+    store::Batch batch;
+    batch.put(account::key_of("ann"), record::cbor_of(record::value_of(kept)));
+    again->state.store->write(std::move(batch));
+    host::Host host(std::move(again->level), std::move(again->state), map, false);
+    const std::shared_ptr<host::Link> link = host.connect();
+    const account::Proof wrong = account::proof_of(realm, "ann", "not the password");
+    const Answered denied = ask(host, *link, {host::Login{.name = "ann", .proof = wrong}});
+    const Answered back = ask(host, *link, {host::Login{.name = "ann", .proof = ann}});
+    expect(denied.denied == 1 && !denied.logged_in && back.logged_in &&
+               back.logged_in->characters == std::vector{anns} &&
+               back.logged_in->flags == std::vector<std::string>{"admin"},
+           "the account is had again only with the proof of its password");
+    const Answered joined = ask(host, *link, {host::Join{.seat = 1, .character = anns}});
+    if (joined.welcomes.empty()) {
+        expect(false, "an account's player joins as its kept character");
+        return;
+    }
+    const sim::CharacterId who = joined.welcomes.front().character;
+    static_cast<void>(ask(host, *link, {host::Lift{.seat = 1}}));
+    expect(!host.simulation().has(who), "and an account that is let to fly does");
+}
+
 void checks_world(const std::shared_ptr<const world::MapLand>& map,
                   const std::filesystem::path& keep, const char* map_path) {
     const host::WorldSetup setup = {.start = std::nullopt, .keep = keep, .block = 4, .levels = 11};
@@ -829,6 +966,8 @@ int run(const char* map_path) {
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     checks_world(map, keep, map_path);
     std::error_code error;
+    std::filesystem::remove_all(keep, error);
+    checks_accounts(map, keep);
     std::filesystem::remove_all(keep, error);
     std::printf("ersatsz-hostcheck: %d of %d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;

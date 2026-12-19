@@ -113,6 +113,18 @@ constexpr const char* name_of(const Ticked* /*unused*/) {
 constexpr const char* name_of(const Dropped* /*unused*/) {
     return "dropped";
 }
+constexpr const char* name_of(const Accounts* /*unused*/) {
+    return "accounts";
+}
+constexpr const char* name_of(const LoggedIn* /*unused*/) {
+    return "logged_in";
+}
+constexpr const char* name_of(const Denied* /*unused*/) {
+    return "denied";
+}
+constexpr const char* name_of(const Login* /*unused*/) {
+    return "login";
+}
 
 // The name of a kind of thing.
 template <typename T> constexpr const char* name() {
@@ -135,13 +147,15 @@ template <typename T, typename Any> constexpr Kind<Any> kind() {
 
 // What a client asks; and what it is told, but for the level and the
 // sites, which are made again as they are read.
-constexpr std::array<Kind<Asked>, 8> kAsked = {
-    kind<List, Asked>(), kind<Join, Asked>(),  kind<Leave, Asked>(),  kind<Input, Asked>(),
-    kind<Lift, Asked>(), kind<Place, Asked>(), kind<Follow, Asked>(), kind<Reached, Asked>(),
+constexpr std::array<Kind<Asked>, 9> kAsked = {
+    kind<List, Asked>(),   kind<Join, Asked>(),    kind<Leave, Asked>(),
+    kind<Input, Asked>(),  kind<Lift, Asked>(),    kind<Place, Asked>(),
+    kind<Follow, Asked>(), kind<Reached, Asked>(), kind<Login, Asked>(),
 };
-constexpr std::array<Kind<Told>, 7> kTold = {
+constexpr std::array<Kind<Told>, 10> kTold = {
     kind<Characters, Told>(), kind<Welcome, Told>(), kind<Refused, Told>(), kind<Going, Told>(),
-    kind<Began, Told>(),      kind<Ticked, Told>(),  kind<Dropped, Told>(),
+    kind<Began, Told>(),      kind<Ticked, Told>(),  kind<Dropped, Told>(), kind<Accounts, Told>(),
+    kind<LoggedIn, Told>(),   kind<Denied, Told>(),
 };
 
 // Reads a named thing as whichever of some kinds has its name: nothing if
@@ -158,6 +172,48 @@ std::optional<Any> read_named(const Named& named, const std::array<Kind<Any>, Co
 }
 
 } // namespace
+
+record::Value kept(const Accounts& accounts) {
+    record::Map map;
+    map.set("kept", record::Value(accounts.kept));
+    map.set("realm", record::Value(account::bytes_of(accounts.realm)));
+    return record::Value(std::move(map));
+}
+
+bool kept_as(const record::Value& value, Accounts& accounts) {
+    const auto* map = value.as<record::Map>();
+    const record::Value* kept = map != nullptr ? map->find("kept") : nullptr;
+    const record::Value* realm = map != nullptr ? map->find("realm") : nullptr;
+    const auto* bytes = realm != nullptr ? realm->as<record::Bytes>() : nullptr;
+    const std::optional<account::Realm> read =
+        bytes != nullptr ? account::realm_of(*bytes) : std::nullopt;
+    if (kept == nullptr || !read || !record::read(*kept, accounts.kept)) {
+        return false;
+    }
+    accounts.realm = *read;
+    return true;
+}
+
+record::Value kept(const Login& login) {
+    record::Map map;
+    map.set("name", record::Value(login.name));
+    map.set("proof", record::Value(account::bytes_of(login.proof)));
+    return record::Value(std::move(map));
+}
+
+bool kept_as(const record::Value& value, Login& login) {
+    const auto* map = value.as<record::Map>();
+    const record::Value* name = map != nullptr ? map->find("name") : nullptr;
+    const record::Value* proof = map != nullptr ? map->find("proof") : nullptr;
+    const auto* bytes = proof != nullptr ? proof->as<record::Bytes>() : nullptr;
+    const std::optional<account::Proof> read =
+        bytes != nullptr ? account::proof_from(*bytes) : std::nullopt;
+    if (name == nullptr || !read || !record::read(*name, login.name)) {
+        return false;
+    }
+    login.proof = *read;
+    return true;
+}
 
 record::Value kept(const Change& change) {
     return std::visit([](const auto& each) { return named(name_of(&each), each); }, change);

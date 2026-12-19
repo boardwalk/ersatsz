@@ -1,5 +1,6 @@
 #pragma once
 
+#include "account/account.h"
 #include "host/level.h"
 #include "sim/sim.h"
 #include "world/dungeon.h"
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -28,7 +30,8 @@ using Seat = std::uint32_t;
 
 // ---- What a client asks ----
 
-// Which characters there are to play.
+// Which characters there are to play: on a host that keeps accounts, those
+// of the client's account.
 struct List {};
 
 // A player joining, in a seat no player of the client's is in: as the
@@ -69,6 +72,15 @@ struct Place {
     world::Position feet;
 };
 
+// Who a client's players are: the name of an account, and the proof that
+// goes with its password (account/account.h). A name the host has not
+// heard makes an account with that proof. Asked of a host that keeps
+// accounts, before anything is asked for a player.
+struct Login {
+    std::string name;
+    account::Proof proof{};
+};
+
 // To be told all that happens to the simulation, a tick at a time: by a
 // client that has a simulation of its own to keep in step with the host's,
 // as one on another machine has to. It is told how the simulation stands
@@ -89,7 +101,7 @@ struct Reached {
     std::uint64_t ahead = 0;
 };
 
-using Asked = std::variant<List, Join, Leave, Input, Lift, Place, Follow, Reached>;
+using Asked = std::variant<List, Join, Leave, Input, Lift, Place, Follow, Reached, Login>;
 
 // ---- What a client is told ----
 
@@ -101,6 +113,26 @@ struct World {
     Recipe made_from;
     world::Dungeon level;
 };
+
+// Told after the level: whether the host keeps accounts, and its realm if
+// it does. One that does lets a client's players in only once the client
+// has said who they are (Login), and only as that account's characters;
+// the client in the host's own program is whoever runs the host, and is
+// not asked.
+struct Accounts {
+    bool kept = false;
+    account::Realm realm{};
+};
+
+// The client is who it said: the account's name as it is kept, what it is
+// let do that others are not, and its characters, by number. Or it is not:
+// the name is no name, or the proof is not the account's.
+struct LoggedIn {
+    std::string name;
+    std::vector<std::string> flags;
+    std::vector<std::uint64_t> characters;
+};
+struct Denied {};
 
 // A character there is to play: the number it is kept under, how many
 // sites it has been through, how many seconds it has been played, and
@@ -209,8 +241,8 @@ struct Ticked {
 // follow again, and begins from how the simulation stands then.
 struct Dropped {};
 
-using Told =
-    std::variant<World, Characters, Welcome, Refused, Placed, Going, Began, Ticked, Dropped>;
+using Told = std::variant<World, Characters, Welcome, Refused, Placed, Going, Began, Ticked,
+                          Dropped, Accounts, LoggedIn, Denied>;
 
 // The way between the host and a client in its own program: what each has
 // sent that the other has not taken yet, in the order it was sent.

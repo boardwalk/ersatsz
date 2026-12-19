@@ -11,19 +11,44 @@
 //   ersatsz-store put FOLDER KEY VALUE   gives a key a value, written as text
 //   ersatsz-store erase FOLDER KEY       takes a key out
 //
+// And for the accounts a host keeps with its world (account/account.h):
+//
+//   ersatsz-store account FOLDER                  every account: its name,
+//                                                 what it is let do, and
+//                                                 its characters' numbers
+//   ersatsz-store account FOLDER NAME             one account, the same
+//   ersatsz-store account FOLDER NAME flag WORD   lets the account do
+//                                                 something others may not:
+//                                                 admin is everything
+//   ersatsz-store account FOLDER NAME unflag WORD no longer
+//   ersatsz-store account FOLDER NAME password    gives the account another
+//                                                 password: what
+//                                                 ERSATSZ_PASSWORD is set
+//                                                 to, or a line read from
+//                                                 what the program is
+//                                                 given to read
+//
+// What is changed of an account while a host has the world open and the
+// account's player is in, the host may write over when it next keeps the
+// account.
+//
 // FOLDER is the folder the store is in: where a host keeps a world, the
 // folder called world in the folder it keeps things in. Values are shown
 // and written as record/text.h has them, and a dump as store/dump.h has it.
 // A store may be looked into while a game has it open; what is changed in
 // it then, the game does not see, and may write over.
 
+#include "account/account.h"
 #include "record/cbor.h"
+#include "record/fields.h"
 #include "record/text.h"
 #include "record/value.h"
 #include "store/dump.h"
 #include "store/store.h"
 
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -44,7 +69,10 @@ int usage() {
                          "       ersatsz-store load FOLDER [FILE]\n"
                          "       ersatsz-store get FOLDER KEY\n"
                          "       ersatsz-store put FOLDER KEY VALUE\n"
-                         "       ersatsz-store erase FOLDER KEY\n");
+                         "       ersatsz-store erase FOLDER KEY\n"
+                         "       ersatsz-store account FOLDER [NAME]\n"
+                         "       ersatsz-store account FOLDER NAME flag|unflag WORD\n"
+                         "       ersatsz-store account FOLDER NAME password\n");
     return 2;
 }
 
@@ -143,6 +171,94 @@ int erase(const std::filesystem::path& folder, std::string_view key) {
     return written(*store);
 }
 
+template <typename T> bool read_kept(store::Store& store, std::string_view key, T& thing) {
+    const std::optional<std::string> bytes = store.get(key);
+    const std::optional<record::Value> value = bytes ? record::value_of_cbor(*bytes) : std::nullopt;
+    return value && record::read(*value, thing);
+}
+
+void show(const account::Account& account) {
+    std::string flags;
+    for (const std::string& flag : account.flags) {
+        flags += " " + flag;
+    }
+    std::string characters;
+    for (const std::uint64_t number : account.characters) {
+        characters += " " + std::to_string(number);
+    }
+    std::printf("%s: let do:%s; characters:%s%s\n", account.name.c_str(),
+                flags.empty() ? " nothing more" : flags.c_str(),
+                characters.empty() ? " none" : characters.c_str(),
+                account.kept.bytes.empty() ? "; no password" : "");
+}
+
+// The password to give an account: what ERSATSZ_PASSWORD is set to, or a
+// line of what the program is given to read.
+std::optional<std::string> new_password() {
+    if (const char* given = std::getenv("ERSATSZ_PASSWORD")) {
+        return std::string(given);
+    }
+    std::string line;
+    return std::getline(std::cin, line) && !line.empty() ? std::optional(line) : std::nullopt;
+}
+
+int accounts(const std::filesystem::path& folder, std::span<const std::string_view> rest) {
+    const std::unique_ptr<store::Store> store = opened(folder, false);
+    if (!store) {
+        return 1;
+    }
+    if (rest.empty()) {
+        store->scan(account::kAccounts, [](std::string_view, std::string_view bytes) {
+            account::Account each;
+            const std::optional<record::Value> value = record::value_of_cbor(bytes);
+            if (value && record::read(*value, each)) {
+                show(each);
+            }
+            return true;
+        });
+        return 0;
+    }
+    const std::optional<std::string> name = account::name_of(rest[0]);
+    account::Account account;
+    if (!name || !read_kept(*store, account::key_of(*name), account)) {
+        std::fprintf(stderr, "ersatsz-store: there is no such account\n");
+        return 1;
+    }
+    if (rest.size() == 1) {
+        show(account);
+        return 0;
+    }
+    const std::string_view what = rest[1];
+    if ((what == "flag" || what == "unflag") && rest.size() == 3) {
+        std::erase(account.flags, std::string(rest[2]));
+        if (what == "flag") {
+            account.flags.emplace_back(rest[2]);
+        }
+    } else if (what == "password" && rest.size() == 2) {
+        record::Bytes kept_realm;
+        const std::optional<account::Realm> realm =
+            read_kept(*store, account::kRealmKey, kept_realm) ? account::realm_of(kept_realm)
+                                                              : std::nullopt;
+        const std::optional<std::string> password = new_password();
+        if (!realm || !password) {
+            std::fprintf(stderr, "ersatsz-store: %s\n",
+                         realm ? "there is no password to give it"
+                               : "the store has no realm: it is not a world's");
+            return 1;
+        }
+        const account::Kept kept =
+            account::kept_of(account::proof_of(*realm, account.name, *password));
+        account.kept.bytes.assign(kept.begin(), kept.end());
+    } else {
+        return usage();
+    }
+    store::Batch batch;
+    batch.put(account::key_of(account.name), record::cbor_of(record::value_of(account)));
+    store->write(std::move(batch));
+    show(account);
+    return written(*store);
+}
+
 int run(std::span<const std::string_view> arguments) {
     if (arguments.size() < 2) {
         return usage();
@@ -164,6 +280,9 @@ int run(std::span<const std::string_view> arguments) {
     }
     if (command == "erase" && rest.size() == 1) {
         return erase(folder, rest[0]);
+    }
+    if (command == "account" && rest.size() <= 3) {
+        return accounts(folder, rest);
     }
     return usage();
 }
