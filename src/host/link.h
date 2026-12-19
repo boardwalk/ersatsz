@@ -1,5 +1,6 @@
 #pragma once
 
+#include "host/level.h"
 #include "sim/sim.h"
 #include "world/dungeon.h"
 #include "world/places.h"
@@ -93,8 +94,11 @@ using Asked = std::variant<List, Join, Leave, Input, Lift, Place, Follow, Reache
 // ---- What a client is told ----
 
 // The first thing told to a client: the level the players are in, as it is
-// before anything has been placed in it.
+// before anything has been placed in it, and what it is made from, if
+// something that makes levels made it (host/level.h). Between machines
+// only the recipe goes, and the client makes the level.
 struct World {
+    Recipe made_from;
     world::Dungeon level;
 };
 

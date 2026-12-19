@@ -83,13 +83,12 @@ commit.
 
 ## Playing on a host somewhere else
 
-- **Nobody has played with the host made out to be far.** `--away
-  D,J,L` has the stage reach its own host over a link with made-up
-  delay, unevenness and loss, and draw from a simulation that looks
-  ahead (2026-12-18). It was run from recordings, where it was built
-  without a display: the same two-player recording draws the same
-  picture as with the host right here, to three pixels. How it feels is
-  untried.
+- **The client looks at most two seconds ahead of what it is told.**
+  With `--away`, more than about 900 ms each way is past that: what is
+  asked comes late and the client goes back all the time. The user
+  played it at a second each way on 2026-12-18 and saw this; they
+  found it otherwise as expected, two players of one client being in
+  step with each other since both are looked ahead to together.
 - **Only this client's own players are drawn.** A character played from
   another client is in the simulation and stops the others, but no seat
   draws it. Nothing has two clients yet; the first that does needs it.
@@ -106,9 +105,18 @@ commit.
 - **A client that follows is told of every character in the world,** and
   simulates them all. Telling it only of those near its own players is
   for when there are many.
-- **What is told is not bytes yet:** the level goes over the link whole,
-  as it is in memory. A host on another machine will tell what the level
-  is made from, for the client to make it.
+- **Nothing sends the bytes anywhere yet.** Everything asked and told
+  can go as bytes and be read back (`host/wire.h`, 2026-12-18), and with
+  `--away` it does; there is no socket, no server and no way to join
+  one. That is the rest of step 6.
+- **What goes as bytes is not small.** With one character, about 650
+  bytes a tick both ways at a sixth of a second there and back: a tick
+  told is some 80 bytes, with every field's name in it, and each is told
+  again until the client says it has it. To be bundled and cut down with
+  the transport.
+- **A site is made again by everything that is told of it:** by what
+  reads the bytes, and by each of a far client's two simulations, as
+  well as by the host. Each could take the one made already.
 - **A client that goes away is not noticed:** its players stay in. One
   that follows and says nothing for ten seconds is no longer told of
   ticks, and nothing has it ask to follow again.
@@ -159,6 +167,10 @@ once the network steps are done.
   hash are not apart from characters, keys, doors and portals.
 - **Flying,** a way of getting about while building, has a message each
   way through the link and a state in the host.
+- **What a level is made from is the game's, and kept apart:** a recipe
+  is a kind and some numbers that only `host/level.cpp` reads. What
+  reads bytes still knows that levels and sites are the two things made
+  again on arrival.
 - **The stage waits for the game's own answers by name:** a seat knows
   it was put somewhere by finding its character near where it asked,
   and joining, choosing and flying each have their own way of waiting

@@ -368,3 +368,41 @@ loss; (c) the stage draws from that, behind an option.
   50,20,5`: three pixels from the near picture. Bot runs with `--away`
   go back constantly (the bot is the host's) and stay validation-clean.
   With the host near, the world run is still the same record for record.
+- (c) committed as f999e3e. The user played `--away` with two players at
+  a second each way and found it as expected once told that players of
+  one client are looked ahead to together (no delay between panes) and
+  that 1000 ms each way is past the 120-tick look-ahead limit. They do
+  not want a second simulation in one process to show cross-client
+  delay: "we'll just start a second client".
+
+**Step 6, begun 2026-12-18.** My split: (a) everything asked and told as
+bytes; (b) the transport; (c) a server with no window and a client that
+joins one, drawing other clients' characters, noticing clients that go;
+(d) a windowed player letting others join.
+- (a) built (uncommitted when written). `host/wire.h`: `wire_of(Asked)`,
+  `asked_of`, `wire_of(Told)`, and `Reading`, which reads what one
+  client is told and makes the level and each site again; each thing is
+  a CBOR list of its name and what it holds (`host/kept.h`,
+  `sim/kept.h`; an input is a list of three numbers, a snapshot's body
+  is bytes). `host/level.h`: a `Recipe` (kind and numbers) for each
+  kind of level, `make_level`; `World` carries the recipe, `Host` takes
+  one, every stage's level is made from one, and `kWorldStart` is in
+  host.h. `remote::Lag` takes a `Reading` and then carries everything
+  as bytes, counting what crossed; `--away` always does. hostcheck:
+  the first dungeon played wholly through bytes, a late client begun
+  from a snapshot as bytes, and the world's far client through bytes.
+- **Transport decided by the user 2026-12-18: our own, over UDP.** They
+  had thought about it for ten years and still see no good alternative
+  to something like ENet. Two kinds of sending, in order and never lost,
+  and may be lost; they know protocols with several queues each ordered
+  in itself and said "it doesn't sound like we need that right now".
+  Encryption: Noise "sounds good" if still sound; leaving a space to
+  add it later is fine; they asked what I think best. I proposed (same
+  day, awaiting their answer): QUIC-like packets (connection id, packet
+  number that is later the nonce, frames: acks, one reliable byte
+  stream, datagrams), plain handshake with a build check now, and at
+  step 7 Noise XX with X25519, ChaCha20-Poly1305 and BLAKE2b, sealing
+  each packet with its number as the nonce, the server's key trusted on
+  first use. 6(a) was not yet committed when written: they answered
+  the transport question but did not say to commit.
+

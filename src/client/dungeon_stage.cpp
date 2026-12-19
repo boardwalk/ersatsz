@@ -5,6 +5,7 @@
 #include "client/reach.h"
 #include "ease/ease.h"
 #include "host/host.h"
+#include "host/level.h"
 #include "host/link.h"
 #include "physics/runtime.h"
 #include "render/shapes.h"
@@ -1758,71 +1759,62 @@ std::unique_ptr<Stage> stage_of(render::Renderer& renderer, std::unique_ptr<host
     return stage;
 }
 
-// A stage of a level on its own, with no world round it.
-std::unique_ptr<Stage> level_stage(render::Renderer& renderer, world::Dungeon level,
+// A stage of a level on its own, with no world round it, made from a
+// recipe. Nothing if nothing makes a level from that.
+std::unique_ptr<Stage> level_stage(render::Renderer& renderer, const host::Recipe& recipe,
                                    const std::optional<Away>& away, bool bot, bool steady) {
-    return stage_of(renderer,
-                    std::make_unique<host::Host>(std::move(level), std::nullopt, nullptr, bot),
-                    away, std::nullopt, bot, steady);
+    std::optional<host::Level> made = host::make_level(recipe, {});
+    if (!made) {
+        return nullptr;
+    }
+    return stage_of(
+        renderer,
+        std::make_unique<host::Host>(std::move(made->level), std::nullopt, nullptr, bot, recipe),
+        away, std::nullopt, bot, steady);
 }
 
 } // namespace
 
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot,
                                           const std::optional<Away>& away) {
-    return level_stage(renderer, world::first_dungeon(world::kFirstDungeonBase), away, bot, true);
+    return level_stage(renderer, host::first_dungeon_recipe(), away, bot, true);
 }
 
 std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t seed,
                                        world::Cell shape, bool bot,
                                        const std::optional<Away>& away) {
-    if (shape.x < 2 || shape.y < 5 || shape.z < 1 || shape.y > world::kMostEnvelopeFloors) {
-        return nullptr;
-    }
-    // Where the first dungeon is, for no reason but to be somewhere.
-    const world::Cell size(shape.x * world::kColumnCells, shape.y * world::kFloorCells,
-                           shape.z * world::kColumnCells);
-    const world::Box envelope = {.low = world::kFirstDungeonBase, .size = size};
-    return level_stage(renderer, world::made_dungeon(seed, envelope).dungeon, away, bot, true);
+    return level_stage(renderer, host::made_dungeon_recipe(seed, shape), away, bot, true);
 }
 
 std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool steady,
                                        const std::optional<Away>& away) {
-    // Three kilometres east of home and one south, for no reason but to be
-    // somewhere.
-    return level_stage(renderer,
-                       world::trial_land(world::Cell(6000, 0, 2000),
-                                         levels == 1 ? 192 : host::kLandReach, world::kLandBlock,
-                                         levels),
-                       away, false, steady);
+    return level_stage(renderer, host::trial_land_recipe(levels), away, false, steady);
 }
 
-// How high the land is when it is made level, in metres above the sea.
-constexpr std::int16_t kLevelLand = 100;
-
 std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup) {
-    std::optional<world::Map> read = world::load_map(setup.map.c_str());
-    if (!read || !world::makes_land(*read)) {
-        return nullptr;
-    }
-    if (setup.level) {
-        read = world::flattened(std::move(*read), kLevelLand);
-    }
     // The level's land points into the land of the map, so the host keeps
     // that for as long as it is.
-    auto map = std::make_shared<const world::MapLand>(std::move(*read));
-    std::optional<host::Opened> opened = host::open_world(*map, {
-                                                                    .start = setup.start,
-                                                                    .keep = setup.keep,
-                                                                    .block = world::kLandBlock,
-                                                                    .levels = setup.levels,
-                                                                });
+    const host::Recipe recipe = host::world_recipe(
+        setup.level, setup.start.value_or(host::kWorldStart), world::kLandBlock, setup.levels);
+    std::optional<host::Level> made = host::make_level(recipe, setup.map);
+    if (!made) {
+        return nullptr;
+    }
+    std::optional<host::Opened> opened =
+        host::open_world(*made->map, {
+                                         .start = setup.start,
+                                         .keep = setup.keep,
+                                         .block = world::kLandBlock,
+                                         .levels = setup.levels,
+                                     });
     if (!opened) {
         return nullptr;
     }
+    // The level as the recipe makes it, which is how a client that is told
+    // the recipe has it.
     return stage_of(renderer,
-                    std::make_unique<host::Host>(std::move(opened->level), std::move(opened->state),
-                                                 std::move(map), setup.bot),
+                    std::make_unique<host::Host>(std::move(made->level), std::move(opened->state),
+                                                 std::move(made->map), setup.bot, recipe),
                     setup.away, setup.player, setup.bot, setup.steady);
 }
 

@@ -94,10 +94,15 @@ public:
 
 // How far off the host is made out to be, when it is: see remote::Lag.
 // Each is in ticks but the share lost.
+//
+// All that goes between them goes as bytes, and the client makes the level
+// itself from what the host says it is made from, with the map of the
+// world read from `map` if it is made from one.
 struct Away {
     int delay = 0;
     int jitter = 0;
     float loss = 0.0F;
+    std::string map;
 };
 
 // The first dungeon, with a character to run and jump around it. With `bot`,

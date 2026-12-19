@@ -70,7 +70,8 @@ public:
                                            .jitter = away.jitter,
                                            .loss = away.loss,
                                            .seed = 1,
-                                       }),
+                                       },
+                                       std::make_unique<host::Reading>(away.map)),
           ahead_(lag_.link()) {
         // Until the host has said how things stand, which takes the way
         // there and back.
@@ -118,6 +119,10 @@ public:
         std::vector<std::string> status = {line.data()};
         if (stats.apart > 0) {
             status.push_back("host: " + std::to_string(stats.apart) + " ticks came out wrong");
+        }
+        if (lag_.crossed().garbled > 0) {
+            status.push_back("host: " + std::to_string(lag_.crossed().garbled) +
+                             " things could not be sent");
         }
         return status;
     }

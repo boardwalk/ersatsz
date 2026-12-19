@@ -42,6 +42,12 @@ namespace host {
 // at, in cells: 384 m. Each size after reaches twice as far.
 constexpr std::int32_t kLandReach = 768;
 
+// Where the first character comes into the world, and the land of the
+// world scene is made round, when nobody says where: in dry country of
+// flat-topped hills and canyons on the world that is kept in assets,
+// 16,347 km west and 7,197 km north of its middle.
+constexpr world::Cell kWorldStart(-32'694'200, 0, -14'393'400);
+
 // The ground of a land for whichever chunk is asked for: blocks of the
 // made-up land, and of the land of a map the surface that is drawn of it.
 // The land is read as it is when the ground is made, holes and all, and
@@ -106,8 +112,12 @@ public:
     // as long as it is. With `bot`, a bot plays for every player, and what
     // they ask of their characters is not heard. The client is told the
     // level and what has been placed in it.
+    //
+    // `made_from` is what the level was made from, if something that
+    // makes levels made it: a client on another machine is told that, and
+    // makes the level itself.
     Host(world::Dungeon level, std::optional<WorldState> world,
-         std::shared_ptr<const world::MapLand> map, bool bot);
+         std::shared_ptr<const world::MapLand> map, bool bot, Recipe made_from = {});
     // The world is kept as the host goes, where it is kept: with each
     // character where it has been asked to be put and has not been yet, if
     // it has been asked.
@@ -266,6 +276,7 @@ private:
     // The level as the host has it: with a hole in its land over each site
     // that has been placed.
     world::Dungeon level_;
+    Recipe made_from_;
     std::optional<WorldState> world_;
     // The clients, the first in the host's own program. A link stays where
     // it is: players are known by theirs.

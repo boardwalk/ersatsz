@@ -595,6 +595,7 @@ std::optional<client::Away> away(const Options& options) {
         .delay = ticks(options.away[0]),
         .jitter = ticks(options.away[1]),
         .loss = static_cast<float>(std::clamp(options.away[2], 0.0, 100.0) / 100.0),
+        .map = kMap,
     };
 }
 

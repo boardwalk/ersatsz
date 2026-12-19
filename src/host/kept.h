@@ -1,0 +1,121 @@
+#pragma once
+
+#include "host/level.h"
+#include "host/link.h"
+#include "record/fields.h"
+#include "record/value.h"
+#include "sim/kept.h"
+#include "world/kept.h"
+
+// What the things a client asks and is told hold, to send them: see
+// record/fields.h and host/wire.h.
+namespace host {
+
+// One thing done to the simulation between ticks: a list of its name and
+// what it holds.
+[[nodiscard]] record::Value kept(const Change& change);
+[[nodiscard]] bool kept_as(const record::Value& value, Change& change);
+
+template <typename Fields> void describe(Fields& /*fields*/, List& /*list*/) {}
+
+template <typename Fields> void describe(Fields& fields, Join& join) {
+    fields("seat", join.seat);
+    fields("character", join.character);
+}
+
+template <typename Fields> void describe(Fields& fields, Leave& leave) {
+    fields("seat", leave.seat);
+}
+
+template <typename Fields> void describe(Fields& fields, Input& input) {
+    fields("seat", input.seat);
+    fields("input", input.input);
+    fields("tick", input.tick);
+}
+
+template <typename Fields> void describe(Fields& fields, Lift& lift) {
+    fields("seat", lift.seat);
+}
+
+template <typename Fields> void describe(Fields& fields, Place& place) {
+    fields("seat", place.seat);
+    fields("feet", place.feet);
+}
+
+template <typename Fields> void describe(Fields& fields, Follow& follow) {
+    fields("again", follow.again);
+}
+
+template <typename Fields> void describe(Fields& fields, Reached& reached) {
+    fields("told", reached.told);
+    fields("ahead", reached.ahead);
+}
+
+template <typename Fields> void describe(Fields& fields, Recipe& recipe) {
+    fields("kind", recipe.kind);
+    fields("with", recipe.with);
+}
+
+template <typename Fields> void describe(Fields& fields, Character& character) {
+    fields("number", character.number);
+    fields("done", character.done);
+    fields("played", character.played);
+    fields("playing", character.playing);
+}
+
+template <typename Fields> void describe(Fields& fields, Characters& characters) {
+    fields("characters", characters.characters);
+}
+
+template <typename Fields> void describe(Fields& fields, Welcome& welcome) {
+    fields("seat", welcome.seat);
+    fields("number", welcome.number);
+    fields("character", welcome.character);
+    fields("start", welcome.start);
+    fields("feet", welcome.feet);
+}
+
+template <typename Fields> void describe(Fields& fields, Refused& refused) {
+    fields("seat", refused.seat);
+}
+
+template <typename Fields> void describe(Fields& fields, Going& going) {
+    fields("seat", going.seat);
+    fields("site", going.site);
+    fields("done", going.done);
+}
+
+template <typename Fields> void describe(Fields& fields, Began& began) {
+    fields("snapshot", began.snapshot);
+    fields("sites", began.sites);
+}
+
+template <typename Fields> void describe(Fields& fields, Added& added) {
+    fields("character", added.character);
+    fields("spawn", added.spawn);
+    fields("keys", added.keys);
+}
+
+template <typename Fields> void describe(Fields& fields, Removed& removed) {
+    fields("character", removed.character);
+}
+
+template <typename Fields> void describe(Fields& fields, Carried& carried) {
+    fields("taken", carried.taken);
+    fields("opened", carried.opened);
+}
+
+template <typename Fields> void describe(Fields& fields, Sited& sited) {
+    fields("site", sited.site);
+}
+
+template <typename Fields> void describe(Fields& fields, Ticked& ticked) {
+    fields("tick", ticked.tick);
+    fields("changes", ticked.changes);
+    fields("inputs", ticked.inputs);
+    fields("rules", ticked.rules);
+    fields("hash", ticked.hash);
+    fields("early", ticked.early);
+}
+
+} // namespace host

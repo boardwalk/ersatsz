@@ -13,7 +13,9 @@
 // MAP is a map as ersatsz-mapgen writes one: a small one is enough.
 
 #include "host/host.h"
+#include "host/level.h"
 #include "host/link.h"
+#include "host/wire.h"
 #include "physics/runtime.h"
 #include "remote/ahead.h"
 #include "remote/lag.h"
@@ -30,6 +32,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <exception>
 #include <filesystem>
 #include <map>
@@ -139,8 +142,10 @@ struct Follower {
 // A client some way from the host: a link with a made-up way between its
 // ends, and a simulation that looks ahead of the host's.
 struct Far {
-    Far(host::Host& host, const remote::LagSetup& setup)
-        : lag(host.connect(), setup), ahead(lag.link()) {}
+    // With `reading`, all that goes between them goes as bytes.
+    Far(host::Host& host, const remote::LagSetup& setup,
+        std::unique_ptr<host::Reading> reading = nullptr)
+        : lag(host.connect(), setup, std::move(reading)), ahead(lag.link()) {}
 
     // A tick of the client's, with what its players ask, and of the way
     // between: the host's comes after.
@@ -148,6 +153,10 @@ struct Far {
         for (const host::Told& told : ahead.hear()) {
             if (const auto* welcome = std::get_if<host::Welcome>(&told)) {
                 welcomes.push_back(*welcome);
+            } else if (std::holds_alternative<host::Refused>(told)) {
+                refusals += 1;
+            } else if (const auto* list = std::get_if<host::Characters>(&told)) {
+                listed = list->characters.size();
             }
         }
         ahead.tick(asked);
@@ -187,6 +196,8 @@ struct Far {
     remote::Lag lag;
     remote::Ahead ahead;
     std::vector<host::Welcome> welcomes;
+    int refusals = 0;
+    std::size_t listed = 0;
     // The simulation's hash at each tick, as the client last looked ahead
     // to it and as the host took it; and the furthest ahead of what it had
     // been told that the client has been.
@@ -362,6 +373,81 @@ void checks_ahead_together() {
            "and once all is still, it looks ahead to just what the host then takes");
 }
 
+// A client all of whose dealings with the host go as bytes, as they do
+// between two machines: everything a client asks and is told, in the first
+// dungeon, which the client makes for itself from what the host says it is
+// made from.
+void checks_bytes() {
+    const host::Recipe recipe = host::first_dungeon_recipe();
+    std::optional<host::Level> made = host::make_level(recipe, {});
+    expect(made.has_value(), "the first dungeon is made from its recipe");
+    if (!made) {
+        return;
+    }
+    host::Host host(std::move(made->level), std::nullopt, nullptr, false, recipe);
+    static_cast<void>(heard(host));
+    Far far(host, {.delay = 2, .jitter = 1, .loss = 0.1F, .seed = 5},
+            std::make_unique<host::Reading>(""));
+    std::deque<host::Asked>& asks = far.lag.link()->asked;
+    asks.emplace_back(host::Join{.seat = 1, .character = std::nullopt});
+    for (int tick = 0; tick < 60; ++tick) {
+        far.turn(host);
+    }
+    // The seat is taken; and the characters are asked for.
+    asks.emplace_back(host::Join{.seat = 1, .character = 7});
+    asks.emplace_back(host::List{});
+    // Another comes half way, as the character runs: how the
+    // simulation stands then goes to it as bytes.
+    std::unique_ptr<Far> late;
+    for (int tick = 0; tick < 200; ++tick) {
+        if (tick == 110) {
+            late =
+                std::make_unique<Far>(host, remote::LagSetup{.delay = 1, .jitter = 0, .loss = 0.0F},
+                                      std::make_unique<host::Reading>(""));
+        }
+        far.tick({{1, round_square(tick, 25)}});
+        if (late) {
+            late->tick();
+        }
+        host.tick();
+    }
+    expect(far.welcomes.size() == 1 && far.refusals == 1 && far.listed == 1,
+           "what a client asks and is told goes as bytes and is read back");
+    expect(late->ahead.stats().apart == 0 && late->ahead.stats().told > 240 &&
+               late->lag.crossed().garbled == 0,
+           "one that comes while a character is running begins from bytes as the host stands");
+    if (far.welcomes.empty()) {
+        return;
+    }
+    // Flying, put down, and gone.
+    asks.emplace_back(host::Lift{.seat = 1});
+    for (int tick = 0; tick < 30; ++tick) {
+        far.turn(host);
+    }
+    asks.emplace_back(host::Place{.seat = 1, .feet = far.welcomes.front().start});
+    for (int tick = 0; tick < 30; ++tick) {
+        far.turn(host, {{1, {.move_x = 127}}});
+    }
+    asks.emplace_back(host::Leave{.seat = 1});
+    for (int tick = 0; tick < 30; ++tick) {
+        far.turn(host);
+    }
+    const remote::AheadStats stats = far.ahead.stats();
+    const remote::Lag::Crossed& crossed = far.lag.crossed();
+    expect(crossed.garbled == 0 && crossed.things > 1000 && stats.apart == 0 && stats.told > 300 &&
+               far.ahead.simulation() != nullptr && far.ahead.simulation()->characters().empty(),
+           "and a simulation fed only by bytes stands as the host's, tick for tick");
+    // A player's way, which only a world tells of, there and back.
+    host::Reading reading("");
+    const host::Told going = host::Going{.seat = 3, .site = 4, .done = 2};
+    const std::optional<host::Told> back = reading.told(host::wire_of(going));
+    expect(back && std::holds_alternative<host::Going>(*back) &&
+               std::get<host::Going>(*back) == std::get<host::Going>(going) &&
+               !reading.told("not a record") && !host::asked_of(host::wire_of(going)) &&
+               host::wire_of(host::Told(host::World{})).empty(),
+           "what is not something asked or told is not read as one");
+}
+
 // A character that flies is out of the world until it is put down.
 void checks_flying() {
     host::Host host(floor_level(), std::nullopt, nullptr, false);
@@ -455,7 +541,7 @@ void checks_level() {
 
 // A world that is kept, on the level land of a map.
 void checks_world(const std::shared_ptr<const world::MapLand>& map,
-                  const std::filesystem::path& keep) {
+                  const std::filesystem::path& keep, const char* map_path) {
     const host::WorldSetup setup = {.start = std::nullopt, .keep = keep, .block = 4, .levels = 11};
     world::Position left_at;
     {
@@ -464,9 +550,14 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
         if (!opened) {
             return;
         }
-        host::Host host(std::move(opened->level), std::move(opened->state), map, false);
+        // What a client some way off is told goes as bytes: it makes the
+        // land from the map for itself, and each site from how it was
+        // placed.
+        host::Host host(std::move(opened->level), std::move(opened->state), map, false,
+                        host::world_recipe(true, host::kWorldStart, setup.block, setup.levels));
         Follower early(host);
-        Far far(host, {.delay = 2, .jitter = 1, .loss = 0.1F, .seed = 3});
+        Far far(host, {.delay = 2, .jitter = 1, .loss = 0.1F, .seed = 3},
+                std::make_unique<host::Reading>(map_path));
         far.tick();
         static_cast<void>(heard(host));
         const Heard first = asked(host, host::Join{.seat = 1, .character = std::nullopt});
@@ -511,7 +602,8 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
             host.tick();
         }
         const remote::AheadStats ahead = far.ahead.stats();
-        expect(ahead.apart == 0 && ahead.told > 300 && ahead.ahead > ahead.told && ahead.wrong > 0,
+        expect(ahead.apart == 0 && ahead.told > 300 && ahead.ahead > ahead.told &&
+                   ahead.wrong > 0 && far.lag.crossed().garbled == 0,
                "a client some way off looks ahead in a world, through sites placed as it goes");
         expect(early.in_step(host) && late.in_step(host) && early.ticks == 360 &&
                    late.ticks == 60 && early.holes() >= 2,
@@ -543,6 +635,7 @@ int run(const char* map_path) {
     checks_flying();
     checks_ahead_alone();
     checks_ahead_together();
+    checks_bytes();
     std::optional<world::Map> read = world::load_map(map_path);
     if (!read || !world::makes_land(*read)) {
         std::printf("FAILED: %s is not a map that makes land\n", map_path);
@@ -555,7 +648,7 @@ int run(const char* map_path) {
         std::filesystem::temp_directory_path() /
         ("ersatsz-hostcheck-" +
          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    checks_world(map, keep);
+    checks_world(map, keep, map_path);
     std::error_code error;
     std::filesystem::remove_all(keep, error);
     std::printf("ersatsz-hostcheck: %d of %d checks passed\n", checks - failures, checks);

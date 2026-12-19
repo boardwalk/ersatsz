@@ -2,14 +2,42 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <string>
 #include <utility>
 #include <variant>
 
 namespace remote {
 
-Lag::Lag(std::shared_ptr<host::Link> host_end, const LagSetup& setup)
+Lag::Lag(std::shared_ptr<host::Link> host_end, const LagSetup& setup,
+         std::unique_ptr<host::Reading> reading)
     : host_end_(std::move(host_end)), client_end_(std::make_shared<host::Link>()), setup_(setup),
-      chance_(setup.seed) {}
+      reading_(std::move(reading)), chance_(setup.seed) {}
+
+std::optional<host::Asked> Lag::as_sent(const host::Asked& asked) {
+    if (!reading_) {
+        return asked;
+    }
+    const std::string wire = host::wire_of(asked);
+    std::optional<host::Asked> read = host::asked_of(wire);
+    crossed_.things += 1;
+    crossed_.bytes += wire.size();
+    crossed_.garbled += read ? 0 : 1;
+    return read;
+}
+
+std::optional<host::Told> Lag::as_sent(host::Told told) {
+    if (!reading_) {
+        return told;
+    }
+    // Read as it sets out, which is the order the things that must come in
+    // order arrive in.
+    const std::string wire = host::wire_of(told);
+    std::optional<host::Told> read = wire.empty() ? std::nullopt : reading_->told(wire);
+    crossed_.things += 1;
+    crossed_.bytes += wire.size();
+    crossed_.garbled += read ? 0 : 1;
+    return read;
+}
 
 std::uint64_t Lag::due() {
     const auto more = setup_.jitter > 0
@@ -40,7 +68,9 @@ void Lag::advance() {
             at = std::max(at, asked_in_order_);
             asked_in_order_ = at;
         }
-        asked_.push_back({.due = at, .message = asked});
+        if (const std::optional<host::Asked> sent = as_sent(asked)) {
+            asked_.push_back({.due = at, .message = *sent});
+        }
     }
     for (; !host_end_->told.empty(); host_end_->told.pop_front()) {
         host::Told& told = host_end_->told.front();
@@ -53,7 +83,9 @@ void Lag::advance() {
             at = std::max(at, told_in_order_);
             told_in_order_ = at;
         }
-        told_.push_back({.due = at, .message = std::move(told)});
+        if (std::optional<host::Told> sent = as_sent(std::move(told))) {
+            told_.push_back({.due = at, .message = std::move(*sent)});
+        }
     }
     // What is due arrives, the earliest due first, and of those due
     // together the first sent first.

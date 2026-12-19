@@ -160,11 +160,6 @@ std::vector<world::Trail> others_trails(store::Store& store, std::uint64_t numbe
     return trails;
 }
 
-// Where the world scene starts unless it is told where: in dry country of
-// flat-topped hills and canyons on the world that is kept in assets, 16,347
-// km west and 7,197 km north of its middle.
-constexpr world::Cell kWorldStart(-32'694'200, 0, -14'393'400);
-
 // How many places a new player is tried at before there is given up on
 // them, when nobody said where they come in.
 constexpr int kStartTries = 8;
@@ -248,8 +243,9 @@ std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& se
 }
 
 Host::Host(world::Dungeon level, std::optional<WorldState> world,
-           std::shared_ptr<const world::MapLand> map, bool bot)
-    : map_(std::move(map)), level_(std::move(level)), world_(std::move(world)), bot_(bot) {
+           std::shared_ptr<const world::MapLand> map, bool bot, Recipe made_from)
+    : map_(std::move(map)), level_(std::move(level)), made_from_(std::move(made_from)),
+      world_(std::move(world)), bot_(bot) {
     static_cast<void>(connect());
     hole_new_sites();
     // The ground of a land is made where a character is, chunk by chunk.
@@ -268,7 +264,7 @@ Host::Host(world::Dungeon level, std::optional<WorldState> world,
 std::shared_ptr<Link> Host::connect() {
     // The level as it was before anything was placed in it, and then each
     // site there is, as the first client was told them.
-    World told{.level = level_};
+    World told{.made_from = made_from_, .level = level_};
     if (told.level.land) {
         told.level.land->holes.clear();
     }
