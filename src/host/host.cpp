@@ -2,9 +2,7 @@
 
 #include "record/cbor.h"
 #include "record/fields.h"
-#include "record/text.h"
 #include "record/value.h"
-#include "store/dump.h"
 #include "world/kept.h"
 #include "world/map.h"
 
@@ -241,37 +239,6 @@ sim::Ground land_ground_of(const world::Land& land) {
                 world::land_faces(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
         };
     };
-}
-
-std::string kept_world(const std::filesystem::path& keep) {
-    // Looking must not make a store where there is none.
-    if (!std::filesystem::exists(keep / kWorldFolder / "data.mdb")) {
-        return {};
-    }
-    const std::unique_ptr<store::Store> store = store::Store::open(keep / kWorldFolder);
-    std::string world;
-    if (!store) {
-        return world;
-    }
-    store->scan("", [&](std::string_view key, std::string_view value) {
-        // What an account's password is known by stays where it is: the
-        // account is then anybody's who says its name, as one whose
-        // password was taken away.
-        account::Account account;
-        const bool whose = key.starts_with(account::kAccounts) && read_record(value, account);
-        account.kept = {};
-        world += record::text_of(record::Value(std::string(key)));
-        world += ": ";
-        world += store::shown(whose ? record_of(account) : std::string(value));
-        world += '\n';
-        return true;
-    });
-    return world;
-}
-
-bool keep_world(const std::filesystem::path& keep, std::string_view world) {
-    const std::unique_ptr<store::Store> store = store::Store::open(keep / kWorldFolder);
-    return store && store::load(*store, world) && store->flush();
 }
 
 std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& setup) {

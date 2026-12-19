@@ -940,34 +940,6 @@ void checks_accounts(const std::shared_ptr<const world::MapLand>& map,
     expect(!host.simulation().has(who), "and an account that is let to fly does");
 }
 
-// The world as a recording has it, to be played again: what its accounts'
-// passwords are known by is not in it, and whoever plays it again is any
-// account they say.
-void checks_recorded(const std::shared_ptr<const world::MapLand>& map,
-                     const std::filesystem::path& keep) {
-    const std::string world = host::kept_world(keep);
-    const std::filesystem::path again = keep.string() + "-again";
-    std::error_code error;
-    std::filesystem::remove_all(again, error);
-    const bool kept = host::keep_world(again, world);
-    std::optional<host::Opened> opened =
-        kept ? host::open_world(*map,
-                                {.start = std::nullopt, .keep = again, .block = 4, .levels = 11})
-             : std::nullopt;
-    bool had = false;
-    if (opened) {
-        host::Host host(std::move(opened->level), std::move(opened->state), map, false);
-        const Heard in = asked(host, host::Login{.seat = 1, .name = "ann", .proof = {}});
-        const std::vector<host::Character> theirs = listed(host, 1);
-        had = in.logged_in == 1 && theirs.size() == 1 && theirs.front().name == "Ann";
-    }
-    std::filesystem::remove_all(again, error);
-    expect(world.find("\"account/ann\"") != std::string::npos &&
-               world.find("\"kept\": h''") != std::string::npos && had,
-           "a world as a recording has it has no account's password, and played again any "
-           "account in it is had for the saying");
-}
-
 void checks_world(const std::shared_ptr<const world::MapLand>& map,
                   const std::filesystem::path& keep, const char* map_path) {
     const host::WorldSetup setup = {.start = std::nullopt, .keep = keep, .block = 4, .levels = 11};
@@ -1107,7 +1079,6 @@ int run(const char* map_path) {
     std::error_code error;
     std::filesystem::remove_all(keep, error);
     checks_accounts(map, keep);
-    checks_recorded(map, keep);
     std::filesystem::remove_all(keep, error);
     std::printf("ersatsz-hostcheck: %d of %d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;

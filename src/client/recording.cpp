@@ -16,22 +16,10 @@ namespace {
 static_assert(std::endian::native == std::endian::little,
               "recordings are written as the machine holds numbers, which is little-endian");
 
-constexpr std::string_view kMagic = "ersatsz recording 5\n";
+constexpr std::string_view kMagic = "ersatsz recording 6\n";
 // Written out at least this often, in frames, so that little is lost if the
 // game stops without warning.
 constexpr std::uint64_t kFlushEvery = 60;
-
-// What kind of event a recorded one is, in the file.
-enum class Kind : std::uint8_t {
-    none = 0,
-    key = 1,
-    motion = 2,
-    wheel = 3,
-    button = 4,
-    pad = 5,
-    pad_button = 6,
-    pad_axis = 7,
-};
 
 // Builds up what is written.
 class Out {
@@ -92,135 +80,62 @@ private:
     bool short_ = false;
 };
 
-void put_event(Out& out, const SDL_Event& event) {
-    switch (event.type) {
-    case SDL_EVENT_KEY_DOWN:
-    case SDL_EVENT_KEY_UP:
-        out.put(Kind::key);
-        out.put(static_cast<std::uint8_t>(event.key.down));
-        out.put(static_cast<std::uint8_t>(event.key.repeat));
-        out.put(static_cast<std::uint32_t>(event.key.scancode));
-        out.put(static_cast<std::uint32_t>(event.key.key));
-        break;
-    case SDL_EVENT_MOUSE_MOTION:
-        out.put(Kind::motion);
-        out.put(static_cast<std::uint32_t>(event.motion.state));
-        out.put(event.motion.xrel);
-        out.put(event.motion.yrel);
-        break;
-    case SDL_EVENT_MOUSE_WHEEL:
-        out.put(Kind::wheel);
-        out.put(event.wheel.y);
-        break;
-    case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-        out.put(Kind::button);
-        out.put(static_cast<std::uint8_t>(event.button.down));
-        out.put(event.button.button);
-        out.put(static_cast<std::uint64_t>(event.button.timestamp));
-        break;
-    case SDL_EVENT_GAMEPAD_ADDED:
-    case SDL_EVENT_GAMEPAD_REMOVED:
-        out.put(Kind::pad);
-        out.put(static_cast<std::uint8_t>(event.type == SDL_EVENT_GAMEPAD_ADDED));
-        out.put(static_cast<std::uint32_t>(event.gdevice.which));
-        break;
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-    case SDL_EVENT_GAMEPAD_BUTTON_UP:
-        out.put(Kind::pad_button);
-        out.put(static_cast<std::uint8_t>(event.gbutton.down));
-        out.put(static_cast<std::uint32_t>(event.gbutton.which));
-        out.put(event.gbutton.button);
-        break;
-    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        out.put(Kind::pad_axis);
-        out.put(static_cast<std::uint32_t>(event.gaxis.which));
-        out.put(event.gaxis.axis);
-        out.put(event.gaxis.value);
-        break;
-    default:
-        break;
-    }
+void put_position(Out& out, const world::Position& position) {
+    out.put(position.sector.x);
+    out.put(position.sector.y);
+    out.put(position.sector.z);
+    out.put(position.offset.x);
+    out.put(position.offset.y);
+    out.put(position.offset.z);
 }
 
-// The event read, or nothing if what was read is not one.
-std::optional<SDL_Event> take_event(In& in) {
-    SDL_Event event{};
-    switch (in.take<Kind>()) {
-    case Kind::key: {
-        const bool down = in.take<std::uint8_t>() != 0;
-        event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-        event.key.down = down;
-        event.key.repeat = in.take<std::uint8_t>() != 0;
-        event.key.scancode = static_cast<SDL_Scancode>(in.take<std::uint32_t>());
-        event.key.key = in.take<std::uint32_t>();
-        break;
-    }
-    case Kind::motion:
-        event.type = SDL_EVENT_MOUSE_MOTION;
-        event.motion.state = in.take<std::uint32_t>();
-        event.motion.xrel = in.take<float>();
-        event.motion.yrel = in.take<float>();
-        break;
-    case Kind::wheel:
-        event.type = SDL_EVENT_MOUSE_WHEEL;
-        event.wheel.y = in.take<float>();
-        break;
-    case Kind::button: {
-        const bool down = in.take<std::uint8_t>() != 0;
-        event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-        event.button.down = down;
-        event.button.button = in.take<std::uint8_t>();
-        event.button.timestamp = in.take<std::uint64_t>();
-        break;
-    }
-    case Kind::pad:
-        event.type =
-            in.take<std::uint8_t>() != 0 ? SDL_EVENT_GAMEPAD_ADDED : SDL_EVENT_GAMEPAD_REMOVED;
-        event.gdevice.which = in.take<std::uint32_t>();
-        break;
-    case Kind::pad_button: {
-        const bool down = in.take<std::uint8_t>() != 0;
-        event.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
-        event.gbutton.down = down;
-        event.gbutton.which = in.take<std::uint32_t>();
-        event.gbutton.button = in.take<std::uint8_t>();
-        break;
-    }
-    case Kind::pad_axis:
-        event.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
-        event.gaxis.which = in.take<std::uint32_t>();
-        event.gaxis.axis = in.take<std::uint8_t>();
-        event.gaxis.value = in.take<std::int16_t>();
-        break;
-    default:
-        return std::nullopt;
-    }
-    return event;
+world::Position take_position(In& in) {
+    world::Position position;
+    position.sector.x = in.take<std::int32_t>();
+    position.sector.y = in.take<std::int32_t>();
+    position.sector.z = in.take<std::int32_t>();
+    position.offset.x = in.take<float>();
+    position.offset.y = in.take<float>();
+    position.offset.z = in.take<float>();
+    return position;
+}
+
+// What a look's yes and noes are written as, together.
+constexpr std::uint8_t kFlying = 1;
+constexpr std::uint8_t kBehind = 2;
+constexpr std::uint8_t kJumped = 4;
+
+void put_look(Out& out, const Look& look) {
+    out.put(look.seat);
+    put_position(out, look.eye);
+    put_position(out, look.aim);
+    out.put(look.wider);
+    out.put(look.facing.x);
+    out.put(look.facing.y);
+    out.put(look.facing.z);
+    out.put(static_cast<std::uint8_t>((look.flying ? kFlying : 0U) | (look.behind ? kBehind : 0U) |
+                                      (look.jumped ? kJumped : 0U)));
+}
+
+Look take_look(In& in) {
+    Look look;
+    look.seat = in.take<std::uint32_t>();
+    look.eye = take_position(in);
+    look.aim = take_position(in);
+    look.wider = in.take<float>();
+    look.facing.x = in.take<float>();
+    look.facing.y = in.take<float>();
+    look.facing.z = in.take<float>();
+    const auto flags = in.take<std::uint8_t>();
+    look.flying = (flags & kFlying) != 0;
+    look.behind = (flags & kBehind) != 0;
+    look.jumped = (flags & kJumped) != 0;
+    return look;
 }
 
 } // namespace
 
-bool recorded(const SDL_Event& event) {
-    switch (event.type) {
-    case SDL_EVENT_KEY_DOWN:
-    case SDL_EVENT_KEY_UP:
-    case SDL_EVENT_MOUSE_MOTION:
-    case SDL_EVENT_MOUSE_WHEEL:
-    case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-    case SDL_EVENT_GAMEPAD_ADDED:
-    case SDL_EVENT_GAMEPAD_REMOVED:
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-    case SDL_EVENT_GAMEPAD_BUTTON_UP:
-    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        return true;
-    default:
-        return false;
-    }
-}
-
-bool Recorder::start(const std::filesystem::path& path, const std::string& world) {
+bool Recorder::start(const std::filesystem::path& path, std::string_view before) {
     // Another recording may have been made before this one.
     if (file_.is_open()) {
         file_.close();
@@ -232,7 +147,7 @@ bool Recorder::start(const std::filesystem::path& path, const std::string& world
         return false;
     }
     Out out;
-    out.put_text(world);
+    out.put_text(before);
     file_ << kMagic << out.bytes();
     file_.flush();
     return file_.good();
@@ -247,16 +162,11 @@ void Recorder::frame(const RecordedFrame& frame) {
     out.put(frame.ticks);
     out.put(frame.seconds);
     out.put(frame.between);
-    out.put(static_cast<std::uint32_t>(frame.events.size()));
-    for (const SDL_Event& event : frame.events) {
-        put_event(out, event);
+    out.put(static_cast<std::uint32_t>(frame.looks.size()));
+    for (const Look& look : frame.looks) {
+        put_look(out, look);
     }
-    out.put(static_cast<std::uint32_t>(frame.requests.size()));
-    for (const Request& request : frame.requests) {
-        out.put_text(request.what);
-        out.put(request.value);
-        out.put_text(request.text);
-    }
+    out.put_text(frame.taped);
     file_ << out.bytes();
     frames_ += 1;
     if (frame.marked || frames_ % kFlushEvery == 0) {
@@ -275,7 +185,7 @@ std::optional<Recording> read_recording(const std::filesystem::path& path) {
     }
     In in(std::string_view(bytes).substr(kMagic.size()));
     Recording recording;
-    recording.world = in.take_text();
+    recording.before = in.take_text();
     if (in.short_of()) {
         return std::nullopt;
     }
@@ -287,24 +197,12 @@ std::optional<Recording> read_recording(const std::filesystem::path& path) {
         frame.ticks = in.take<std::uint32_t>();
         frame.seconds = in.take<float>();
         frame.between = in.take<float>();
-        const auto events = in.take<std::uint32_t>();
-        bool whole = !in.short_of();
-        for (std::uint32_t i = 0; i < events && whole; ++i) {
-            const std::optional<SDL_Event> event = take_event(in);
-            whole = event && !in.short_of();
-            if (whole) {
-                frame.events.push_back(*event);
-            }
+        const auto looks = in.take<std::uint32_t>();
+        for (std::uint32_t i = 0; i < looks && !in.short_of(); ++i) {
+            frame.looks.push_back(take_look(in));
         }
-        const std::uint32_t requests = whole ? in.take<std::uint32_t>() : 0;
-        for (std::uint32_t i = 0; i < requests && !in.short_of(); ++i) {
-            Request request;
-            request.what = in.take_text();
-            request.value = in.take<double>();
-            request.text = in.take_text();
-            frame.requests.push_back(std::move(request));
-        }
-        if (!whole || in.short_of()) {
+        frame.taped = in.take_text();
+        if (in.short_of()) {
             break;
         }
         recording.frames.push_back(std::move(frame));

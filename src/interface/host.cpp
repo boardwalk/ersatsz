@@ -1,6 +1,8 @@
 #include "interface/host.h"
 
 #include "interface/settings_script.h"
+#include "record/fields.h"
+#include "record/value.h"
 
 #include "text/layout.h"
 
@@ -168,26 +170,197 @@ const EventKind* event_kind(std::string_view kind) {
     return found == kEventKinds.end() ? nullptr : found;
 }
 
-// Why the facts are not those kFacts says, or nothing if they are.
-std::optional<std::string> wrong_facts(const Facts& facts) {
-    for (const Fact& fact : facts) {
-        const auto* kind = std::ranges::find(kFacts, fact.name, &FactKind::name);
-        if (kind == kFacts.end()) {
-            return "the client gave a fact interface::kFacts does not have: " + fact.name;
+// A value as the scripts have it, left on the stack: a map as a table of
+// its fields by name, without those that hold nothing; a list as an array;
+// and any number as a number.
+// NOLINTNEXTLINE(misc-no-recursion): a value is made of values.
+void push_value(lua_State* L, const record::Value& value) {
+    luaL_checkstack(L, 4, "a value too deep to give the scripts");
+    if (const bool* truth = value.as<bool>()) {
+        lua_pushboolean(L, *truth ? 1 : 0);
+    } else if (const auto* whole = value.as<std::uint64_t>()) {
+        lua_pushnumber(L, static_cast<double>(*whole));
+    } else if (const auto* below = value.as<std::int64_t>()) {
+        lua_pushnumber(L, static_cast<double>(*below));
+    } else if (const auto* real = value.as<float>()) {
+        lua_pushnumber(L, static_cast<double>(*real));
+    } else if (const auto* wide = value.as<double>()) {
+        lua_pushnumber(L, *wide);
+    } else if (const auto* text = value.as<std::string>()) {
+        lua_pushlstring(L, text->data(), text->size());
+    } else if (const auto* bytes = value.as<record::Bytes>()) {
+        lua_pushlstring(L, bytes->bytes.data(), bytes->bytes.size());
+    } else if (const auto* list = value.as<record::List>()) {
+        lua_createtable(L, static_cast<int>(list->items.size()), 0);
+        for (std::size_t i = 0; i < list->items.size(); ++i) {
+            push_value(L, list->items[i]);
+            lua_rawseti(L, -2, static_cast<int>(i) + 1);
         }
-        const bool number = std::holds_alternative<double>(fact.value);
-        if (number != (kind->of == FactKind::Of::Number)) {
-            return "the client gave " + fact.name + " as " + (number ? "a number" : "lines") +
-                   ", which interface::kFacts says it is not";
+    } else if (const auto* map = value.as<record::Map>()) {
+        lua_createtable(L, 0, static_cast<int>(map->fields().size()));
+        for (const auto& [name, field] : map->fields()) {
+            if (field.as<record::Nothing>() == nullptr) {
+                push_value(L, field);
+                lua_setfield(L, -2, name.c_str());
+            }
+        }
+    } else {
+        lua_pushnil(L);
+    }
+}
+
+// What the scripts gave at a place on the stack, as a value: a table with
+// anything at 1 as a list and any other as a map of what it has by name; a
+// number that is whole as a whole number; and what is none of these as
+// nothing.
+// NOLINTNEXTLINE(misc-no-recursion): a value is made of values.
+record::Value value_at(lua_State* L, int index, int deep = 0) {
+    constexpr int kDeepest = 8;
+    constexpr double kMostWhole = 9007199254740992.0;
+    const int at = lua_absindex(L, index);
+    switch (lua_type(L, at)) {
+    case LUA_TBOOLEAN:
+        return record::Value(lua_toboolean(L, at) != 0);
+    case LUA_TNUMBER: {
+        const double number = lua_tonumber(L, at);
+        if (number != std::floor(number) || std::abs(number) > kMostWhole) {
+            return record::Value(number);
+        }
+        return number < 0.0 ? record::Value(static_cast<std::int64_t>(number))
+                            : record::Value(static_cast<std::uint64_t>(number));
+    }
+    case LUA_TSTRING: {
+        std::size_t size = 0;
+        const char* text = lua_tolstring(L, at, &size);
+        return record::Value(std::string(text, size));
+    }
+    case LUA_TTABLE:
+        break;
+    default:
+        return {};
+    }
+    if (deep >= kDeepest) {
+        return {};
+    }
+    luaL_checkstack(L, 4, "a value too deep to take from the scripts");
+    if (const int count = lua_objlen(L, at); count > 0) {
+        record::List list;
+        for (int i = 1; i <= count; ++i) {
+            lua_rawgeti(L, at, i);
+            list.items.push_back(value_at(L, -1, deep + 1));
+            lua_pop(L, 1);
+        }
+        return record::Value(std::move(list));
+    }
+    record::Map map;
+    lua_pushnil(L);
+    while (lua_next(L, at) != 0) {
+        if (lua_type(L, -2) == LUA_TSTRING) {
+            map.set(lua_tostring(L, -2), value_at(L, -1, deep + 1));
+        }
+        lua_pop(L, 1);
+    }
+    return record::Value(std::move(map));
+}
+
+// What is asked by a name, with what goes with it, if it is one of the
+// things there are to ask and what goes with it is of the right kinds.
+template <typename One>
+void ask_one(std::string_view what, const record::Value& with, std::optional<Request>& asked) {
+    One one;
+    if (!asked && what == One::kWhat && record::read(with, one)) {
+        asked = std::move(one);
+    }
+}
+template <typename... Each>
+std::optional<Request> asked_of(const std::variant<Each...>* /*which*/, std::string_view what,
+                                const record::Value& with) {
+    std::optional<Request> asked;
+    (ask_one<Each>(what, with, asked), ...);
+    return asked;
+}
+
+// The Luau types of things that say what their fields are: each is
+// declared once, under its own name, before whatever it is a field of.
+class Types {
+public:
+    // The type of a T, as a script writes it.
+    template <typename T> [[nodiscard]] std::string of() {
+        if constexpr (std::same_as<T, bool>) {
+            return "boolean";
+        } else if constexpr (std::is_arithmetic_v<T>) {
+            return "number";
+        } else if constexpr (std::same_as<T, std::string>) {
+            return "string";
+        } else if constexpr (record::detail::IsVector<T>::value) {
+            return "{ " + of<typename T::value_type>() + " }";
+        } else if constexpr (record::detail::IsOptional<T>::value) {
+            return of<typename T::value_type>() + "?";
+        } else {
+            const std::string name(T::kType);
+            if (std::ranges::find(named_, name) == named_.end()) {
+                named_.push_back(name);
+                std::string declared = "export type " + name + " = {\n";
+                for (const auto& [field, type] : fields<T>()) {
+                    declared += "    ";
+                    declared += field;
+                    declared += ": ";
+                    declared += type;
+                    declared += ",\n";
+                }
+                declared_ += declared;
+                declared_ += "}\n";
+            }
+            return name;
         }
     }
-    for (const FactKind& kind : kFacts) {
-        if (kind.always && std::ranges::find(facts, kind.name, &Fact::name) == facts.end()) {
-            return "the client gave no " + std::string(kind.name) +
-                   ", which interface::kFacts says is always there";
-        }
+
+    // The fields of a T, each with its type.
+    template <typename T> [[nodiscard]] std::vector<std::pair<std::string, std::string>> fields() {
+        Fielding fielding{.types = *this, .fields = {}};
+        T thing{};
+        describe(fielding, thing);
+        return fielding.fields;
     }
-    return std::nullopt;
+
+    // Every type that has been named, declared.
+    [[nodiscard]] const std::string& declared() const {
+        return declared_;
+    }
+
+private:
+    // What describe is given to say each field's type.
+    struct Fielding {
+        Types& types;
+        std::vector<std::pair<std::string, std::string>> fields;
+
+        template <typename T> void operator()(std::string_view name, T& /*field*/) {
+            fields.emplace_back(std::string(name), types.of<T>());
+        }
+    };
+
+    std::vector<std::string> named_;
+    std::string declared_;
+};
+
+// What a script may ask, as a Luau type: a table for each thing there is
+// to ask, with its name and what goes with it.
+template <typename... Each>
+std::string request_type(Types& types, const std::variant<Each...>* /*which*/) {
+    std::string type;
+    const auto one = [&](std::string_view what,
+                         const std::vector<std::pair<std::string, std::string>>& fields) {
+        type += "    | { what: \"" + std::string(what) + "\"";
+        for (const auto& [field, of] : fields) {
+            type += ", ";
+            type += field;
+            type += ": ";
+            type += of;
+        }
+        type += " }\n";
+    };
+    (one(Each::kWhat, types.fields<Each>()), ...);
+    return type;
 }
 
 } // namespace
@@ -319,13 +492,11 @@ struct Host::Running {
         drawn.clear();
         clips.clear();
         scale = scale_;
-        if (const std::optional<std::string> wrong = wrong_facts(facts)) {
-            fail(*wrong);
-        } else if (lua_State* L = state.get(); L != nullptr) {
+        if (lua_State* L = state.get(); L != nullptr) {
             lua_getref(L, entry_ref);
             lua_getfield(L, -1, "frame");
             lua_remove(L, -2);
-            push_facts(L, facts);
+            push_value(L, record::value_of(facts));
             lua_pushnumber(L, static_cast<double>(width / scale));
             lua_pushnumber(L, static_cast<double>(height / scale));
             deadline = Clock::now() + kFrameFor;
@@ -443,23 +614,6 @@ struct Host::Running {
             add_text(text::lay_out(fonts, face, line, size, kMargin, baseline),
                      {.r = 1.0F, .g = 0.35F, .b = 0.3F, .a = 1.0F}, overlay);
             baseline += spacing;
-        }
-    }
-
-    static void push_facts(lua_State* L, const Facts& facts) {
-        lua_createtable(L, 0, static_cast<int>(facts.size()));
-        for (const Fact& fact : facts) {
-            if (const double* number = std::get_if<double>(&fact.value)) {
-                lua_pushnumber(L, *number);
-            } else {
-                const auto& lines = std::get<std::vector<std::string>>(fact.value);
-                lua_createtable(L, static_cast<int>(lines.size()), 0);
-                for (std::size_t i = 0; i < lines.size(); ++i) {
-                    lua_pushlstring(L, lines[i].data(), lines[i].size());
-                    lua_rawseti(L, -2, static_cast<int>(i) + 1);
-                }
-            }
-            lua_setfield(L, -2, fact.name.c_str());
         }
     }
 
@@ -691,13 +845,21 @@ struct Host::Running {
         return 0;
     }
 
-    // host.request(what, value, text): asks the game for something.
+    // host.request({ what = NAME, ... }): asks the game for something.
     static int request(lua_State* L) {
-        of(L).requests.push_back({
-            .what = luaL_checkstring(L, 1),
-            .value = luaL_optnumber(L, 2, 0.0),
-            .text = luaL_optstring(L, 3, ""),
-        });
+        luaL_checktype(L, 1, LUA_TTABLE);
+        const record::Value with = value_at(L, 1);
+        const auto* map = with.as<record::Map>();
+        const record::Value* named = map != nullptr ? map->find("what") : nullptr;
+        const std::string* what = named != nullptr ? named->as<std::string>() : nullptr;
+        std::optional<Request> asked =
+            what != nullptr ? asked_of(static_cast<const Request*>(nullptr), *what, with)
+                            : std::nullopt;
+        if (!asked) {
+            luaL_error(L, "host.request: that is nothing there is to ask, or not all that goes "
+                          "with it: see interface/requests.h");
+        }
+        of(L).requests.push_back(std::move(*asked));
         return 0;
     }
 
@@ -900,7 +1062,7 @@ struct Host::Running {
         HostFunction{
             .name = "request",
             .function = request,
-            .type = "(what: string, value: number?, text: string?) -> ()",
+            .type = "(asked: Request) -> ()",
         },
     };
 };
@@ -920,19 +1082,19 @@ export type Shadow = { color: Color, x: number?, y: number?, softness: number? }
 export type Glow = { color: Color, width: number? }
 export type Effects = { outline: Outline?, shadow: Shadow?, glow: Glow? }
 
--- What the client says of how things stand (interface::kFacts).
-export type Facts = {
+-- What the client says of how things stand: Facts, and what it is made of
+-- (src/interface/facts.h, which says what each is).
 )";
-    for (const FactKind& fact : kFacts) {
-        types += "    -- ";
-        types += fact.about;
-        types += "\n    ";
-        types += fact.name;
-        types += fact.of == FactKind::Of::Number ? ": number" : ": { string }";
-        types += fact.always ? ",\n" : "?,\n";
-    }
-    types += R"(}
-
+    Types written;
+    static_cast<void>(written.of<Facts>());
+    types += written.declared();
+    types += R"(
+-- What a script may ask of the game, with host.request
+-- (src/interface/requests.h, which says what each is).
+export type Request =
+)";
+    types += request_type(written, static_cast<const Request*>(nullptr));
+    types += R"(
 -- An event from the player's devices, a type for each kind, with only the
 -- fields of that kind: see interface::Event.
 )";

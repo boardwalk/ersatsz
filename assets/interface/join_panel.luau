@@ -2,38 +2,31 @@
 -- they are, by choosing an account that is remembered on this machine or
 -- by its name and password, and then choose which of that account's
 -- characters to play, or name a new one. It is open while the client says
--- a player is choosing (the facts joining, accounts and characters), and
--- what they choose is asked of the game, which goes on or tells them why
--- not.
+-- a player is choosing (the fact joining), and what they choose is asked
+-- of the game, which goes on or tells them why not.
 --
 --   local join = require("./join_panel")
---   join.frame(facts)              once a frame: opens it, brings it up to
---                                  date, and closes it, as the facts say
+--   join.frame(facts.joining)      once a frame: opens it, brings it up to
+--                                  date, and closes it, as the fact says
 
 local host = require("@host")
 local ui = require("./ui")
 
 local panel = {}
 
--- A character there is to play: its number and its name, how many sites it
--- has been through, how many seconds it has been played, and whether
--- someone is playing it.
-type Character = { number: number, name: string, done: number, played: number, playing: boolean }
-
--- What the window shows, as the game said it: what the player plays with,
--- or nothing if they are the first and have yet to touch anything; what
--- they were told of what they last asked; the page they are at; whether
--- the game is busy with what they asked; the account they are; the
--- accounts remembered here; and their account's characters. And the facts
--- it was made from, as one line, to tell when they change.
-local device = ""
-local told = ""
-local page = ""
-local busy = false
-local account = ""
-local accounts: { string } = {}
-local characters: { Character } = {}
-local shown = ""
+-- What the window shows, as the game last said it; and whether it has said
+-- anything since the window was last closed.
+local now: host.Joining = {
+    device = "",
+    told = "",
+    page = "",
+    busy = false,
+    account = "",
+    name = "",
+    accounts = {},
+    characters = {},
+}
+local said = false
 -- What the fields hold, and whether the player is to be remembered here.
 local name = ""
 local password = ""
@@ -50,16 +43,16 @@ local function played(seconds: number): string
 end
 
 local function stay_out()
-    host.request("stay_out")
+    host.request({ what = "stay_out" })
 end
 
 local function back(): ui.Node
     return ui.button({
         "Back",
         key = "back",
-        disabled = busy,
+        disabled = now.busy,
         on_click = function()
-            host.request("back")
+            host.request({ what = "back" })
         end,
     })
 end
@@ -70,29 +63,27 @@ local function asked(words: string, field: ui.Node): ui.Node
 end
 
 local function log_in()
-    host.request("login_as", 0, name)
-    host.request("login_with", 0, password)
-    host.request("login", if remember then 1 else 0)
+    host.request({ what = "login", name = name, password = password, remember = remember })
     password = ""
 end
 
 local function create()
-    host.request("join_new", 0, called)
+    host.request({ what = "join_new", name = called })
 end
 
 -- The accounts remembered on this machine, to choose one of.
 local function accounts_page(): { ui.Node }
     local rows: ui.ListProps = { max_height = 200 }
-    for _, each in accounts do
+    for _, each in now.accounts do
         table.insert(
             rows,
             ui.button({
                 each,
                 key = each,
                 width = 300,
-                disabled = busy,
+                disabled = now.busy,
                 on_click = function()
-                    host.request("login_saved", 0, each)
+                    host.request({ what = "login_saved", name = each })
                 end,
             })
         )
@@ -104,9 +95,9 @@ local function accounts_page(): { ui.Node }
             ui.button({
                 "Use another account",
                 key = "other",
-                disabled = busy,
+                disabled = now.busy,
                 on_click = function()
-                    host.request("login_page")
+                    host.request({ what = "login_page" })
                 end,
             }),
             back(),
@@ -122,7 +113,7 @@ local function login_page(): { ui.Node }
             ui.field({
                 key = "name",
                 text = name,
-                disabled = busy,
+                disabled = now.busy,
                 on_edit = function(text: string)
                     name = text
                 end,
@@ -134,7 +125,7 @@ local function login_page(): { ui.Node }
                 key = "password",
                 text = password,
                 secret = true,
-                disabled = busy,
+                disabled = now.busy,
                 on_edit = function(text: string)
                     password = text
                 end,
@@ -144,14 +135,14 @@ local function login_page(): { ui.Node }
             "Remember me",
             key = "remember",
             checked = remember,
-            disabled = busy,
+            disabled = now.busy,
             on_change = function(checked: boolean)
                 remember = checked
             end,
         }),
         ui.row({
             gap = 8,
-            ui.button({ "Log in", key = "go", disabled = busy, on_click = log_in }),
+            ui.button({ "Log in", key = "go", disabled = now.busy, on_click = log_in }),
             back(),
         }),
     }
@@ -160,7 +151,7 @@ end
 -- The account's characters, to choose one of.
 local function characters_page(): { ui.Node }
     local rows: ui.ListProps = { max_height = 200 }
-    for _, character in characters do
+    for _, character in now.characters do
         local about = `{character.done} {if character.done == 1 then "site" else "sites"} done, played {played(character.played)}`
         table.insert(
             rows,
@@ -168,15 +159,15 @@ local function characters_page(): { ui.Node }
                 if character.playing then `{character.name}: being played` else `{character.name}: {about}`,
                 key = character.number,
                 width = 300,
-                disabled = busy or character.playing,
+                disabled = now.busy or character.playing,
                 on_click = function()
-                    host.request("join", character.number)
+                    host.request({ what = "join", character = character.number })
                 end,
             })
         )
     end
     local nodes: { ui.Node } = {}
-    if #characters > 0 then
+    if #now.characters > 0 then
         table.insert(nodes, ui.list(rows))
     end
     table.insert(
@@ -186,9 +177,9 @@ local function characters_page(): { ui.Node }
             ui.button({
                 "New character",
                 key = "new",
-                disabled = busy,
+                disabled = now.busy,
                 on_click = function()
-                    host.request("name_page")
+                    host.request({ what = "name_page" })
                 end,
             }),
             back(),
@@ -205,7 +196,7 @@ local function name_page(): { ui.Node }
             ui.field({
                 key = "called",
                 text = called,
-                disabled = busy,
+                disabled = now.busy,
                 on_edit = function(text: string)
                     called = text
                 end,
@@ -213,7 +204,7 @@ local function name_page(): { ui.Node }
         ),
         ui.row({
             gap = 8,
-            ui.button({ "Create", key = "go", disabled = busy, on_click = create }),
+            ui.button({ "Create", key = "go", disabled = now.busy, on_click = create }),
             back(),
         }),
     }
@@ -221,11 +212,11 @@ end
 
 -- What the window's title says, which is what is done at its page.
 local function title(): string
-    if page == "characters" then
-        return `{account}'s characters`
-    elseif page == "name" then
+    if now.page == "characters" then
+        return `{now.account}'s characters`
+    elseif now.page == "name" then
         return "New character"
-    elseif page == "accounts" then
+    elseif now.page == "accounts" then
         return "Choose an account"
     end
     return "Log in"
@@ -235,19 +226,19 @@ local function view(): ui.Node
     local column: ui.GroupProps = { gap = 8 }
     -- What a player who is dropping in plays with, which says whose
     -- window this is.
-    if device ~= "" and (page == "accounts" or page == "login") then
-        table.insert(column, ui.text({ `Log in to play with {device}.`, color = ui.theme.dim }))
+    if now.device ~= "" and (now.page == "accounts" or now.page == "login") then
+        table.insert(column, ui.text({ `Log in to play with {now.device}.`, color = ui.theme.dim }))
     end
-    local rows = if page == "accounts"
+    local rows = if now.page == "accounts"
         then accounts_page()
-        elseif page == "characters" then characters_page()
-        elseif page == "name" then name_page()
+        elseif now.page == "characters" then characters_page()
+        elseif now.page == "name" then name_page()
         else login_page()
     for _, row in rows do
         table.insert(column, row)
     end
-    if told ~= "" then
-        table.insert(column, ui.text({ told, color = { 0.95, 0.7, 0.4 } }))
+    if now.told ~= "" then
+        table.insert(column, ui.text({ now.told, color = { 0.95, 0.7, 0.4 } }))
     end
     return ui.column(column)
 end
@@ -259,78 +250,46 @@ local window = ui.window({
     view = view,
     on_close = stay_out,
     on_back = function()
-        if not busy then
-            host.request("back")
+        if not now.busy then
+            host.request({ what = "back" })
         end
     end,
 })
 
--- A character from its line of four numbers and a name.
-local function character_of(line: string): Character?
-    local number, done, seconds, playing, called_as = string.match(line, "^(%d+) (%d+) (%d+) (%d) (.*)$")
-    local n, d, s = tonumber(number), tonumber(done), tonumber(seconds)
-    if n == nil or d == nil or s == nil then
-        return nil
-    end
-    return { number = n, name = called_as or "", done = d, played = s, playing = playing == "1" }
-end
-
--- Gives the first thing there is to choose the focus, so that a gamepad's
--- button chooses it at once.
-local function focus_first()
-    ui.event({ kind = "key_down", name = "tab", repeated = false, shift = false, ctrl = false, alt = false })
-end
-
-function panel.frame(facts: host.Facts)
-    local joining = facts.joining
+function panel.frame(joining: host.Joining?)
     if joining == nil then
         if window:is_open() then
             window:close()
         end
-        shown = ""
+        said = false
         return
     end
-    local names = facts.accounts or {}
-    local lines = facts.characters or {}
-    local now = table.concat(joining, "\n") .. "\n\n" .. table.concat(names, "\n") .. "\n\n" .. table.concat(lines, "\n")
     local turned = false
-    if now ~= shown then
-        shown = now
-        device = joining[1] or ""
-        told = joining[2] or ""
-        turned = page ~= (joining[3] or "")
-        if turned and joining[3] == "login" then
+    if not said or not ui.same(joining, now) then
+        said = true
+        turned = now.page ~= joining.page
+        if turned and joining.page == "login" then
             -- The name it was last asked by, to be typed over.
-            name = joining[6] or ""
+            name = joining.name
             password = ""
-        elseif turned and joining[3] == "name" then
+        elseif turned and joining.page == "name" then
             called = ""
         end
-        page = joining[3] or ""
-        busy = joining[4] == "1"
-        account = joining[5] or ""
-        accounts = names
-        characters = {}
-        for _, line in lines do
-            local character = character_of(line)
-            if character then
-                table.insert(characters, character)
-            end
-        end
+        now = joining
         window.title = title()
         if window:is_open() then
             window:refresh()
         end
     end
     if not window:is_open() then
-        name = joining[6] or ""
+        name = joining.name
         password = ""
         remember = false
         called = ""
         window:open()
-        focus_first()
+        window:focus_first()
     elseif turned then
-        focus_first()
+        window:focus_first()
     end
 end
 

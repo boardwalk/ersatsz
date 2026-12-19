@@ -33,7 +33,6 @@ import platform
 import re
 import shlex
 import shutil
-import struct
 import subprocess
 import sys
 import tarfile
@@ -375,30 +374,10 @@ PHYSICS_CHECKSUM = "c086281db64cff95"
 #   uv run tools/compare_images.py --update build/.../render-check-NAME.png tests/render/NAME.png
 RENDER_CHECK_SIZE = "640x360"
 
-# Recordings made for the frames below that need players' devices: for each,
-# how many frames, and what comes to the stage on which of them. An event is
-# a key ("key", down, scancode, key), a gamepad coming or going ("pad",
-# added, which), one of its buttons ("button", down, which, button) or
-# sticks ("axis", which, axis, value), as client/recording.cpp writes them;
-# and ("request", what, value), with words after if it has any, is what the
-# interface asks of the stage. The keyboard is the first player's from when
-# W is pressed, and then a gamepad comes and presses its bottom button to
-# join: in a level on its own, which keeps nothing, they are in at once.
-_JOINS = [
-    (5, "key", 1, 26, 119),
-    (20, "key", 0, 26, 119),
-    (30, "pad", 1, 7),
-    (31, "button", 1, 7, 0),
-    (32, "button", 0, 7, 0),
-]
-RECORDINGS = {
-    # They join, and run to their right for a second.
-    "split": (
-        150,
-        [*_JOINS, (60, "axis", 7, 0, 32767), (120, "axis", 7, 0, 0)],
-    ),
-}
-RECORDINGS["split_far"] = RECORDINGS["split"]
+# The check whose session is also recorded, and then played again from the
+# recording up to the same frame, which has to match the same picture: so a
+# recording that no longer plays as its session went is found out.
+REPLAYED_CHECK = "dungeon"
 
 RENDER_CHECKS = {
     "dungeon": ["--scene", "dungeon", "--frames", "520"],
@@ -410,19 +389,6 @@ RENDER_CHECKS = {
     "display": ["--scene", "land", "--frames", "30", "--interface", "display_sample"],
     # Every widget of the interface's toolkit, in a window over the world.
     "widgets": ["--scene", "land", "--frames", "30", "--interface", "gallery"],
-    # Two players in the first dungeon side by side, each in their own half
-    # of the picture.
-    "split": [
-        "--scene", "dungeon", "--replay", "{recording}", "--settings", "-", "--interface", "main",
-    ],  # fmt: skip
-    # The same two players with the host made out to be some way off: 50 ms
-    # each way and up to 20 more, with one in twenty lost. What each asks is
-    # drawn from the client's own look ahead, so the picture is all but the
-    # one above.
-    "split_far": [
-        "--scene", "dungeon", "--replay", "{recording}", "--settings", "-", "--interface", "main",
-        "--away", "50,20,5",
-    ],  # fmt: skip
     # The menu the game begins with.
     "menu": ["--scene", "menu", "--frames", "30", "--interface", "main"],
     "tumble": ["--scene", "tumble", "--frames", "240"],
@@ -534,7 +500,7 @@ MODULES = [
     Module(
         "luaucheck",
         program="ersatsz-luaucheck",
-        uses=("interface", "text", "settings"),
+        uses=("interface", "text", "settings", "record"),
         libraries=("LuauAnalysis",),
         shipped=False,
     ),
@@ -563,7 +529,7 @@ MODULES = [
     Module(
         "interfacecheck",
         program="ersatsz-interfacecheck",
-        uses=("interface", "text", "settings"),
+        uses=("interface", "text", "settings", "record"),
         libraries=("Luau",),
         shipped=False,
     ),
@@ -1185,37 +1151,12 @@ def command_check(args: argparse.Namespace) -> None:
         if wrong:
             sys.exit(1)
         print(f"checksums match ({args.config})")
-        check_rendering(frames, args.config)
+        check_rendering(plan, frames, args.config)
 
 
-def write_recording(path: Path, frames: int, happenings: list[tuple]) -> None:
-    """Write a recording of a session in a world not yet begun, as
-    client/recording.cpp reads one: `frames` frames of a tick each, with what
-    came to the stage on some of them."""
-    packers = {
-        "key": lambda down, scancode, key: struct.pack("<BBBII", 1, down, 0, scancode, key),
-        "pad": lambda added, which: struct.pack("<BBI", 5, added, which),
-        "button": lambda down, which, button: struct.pack("<BBIB", 6, down, which, button),
-        "axis": lambda which, axis, value: struct.pack("<BIBh", 7, which, axis, value),
-    }
-    events: dict[int, list[bytes]] = {}
-    requests: dict[int, list[bytes]] = {}
-    for frame, kind, *values in happenings:
-        if kind == "request":
-            what, value, *words = values
-            text = words[0].encode() if words else b""
-            packed = struct.pack("<I", len(what)) + what.encode() + struct.pack("<d", value)
-            packed += struct.pack("<I", len(text)) + text
-            requests.setdefault(frame, []).append(packed)
-        else:
-            events.setdefault(frame, []).append(packers[kind](*values))
-    out = b"ersatsz recording 5\n" + struct.pack("<I", 0)
-    for frame in range(frames):
-        came = events.get(frame, [])
-        asked = requests.get(frame, [])
-        out += struct.pack("<BIffI", 0, 1, 1 / 60, 1.0, len(came)) + b"".join(came)
-        out += struct.pack("<I", len(asked)) + b"".join(asked)
-    path.write_bytes(out)
+def replayed_recording(plan: Plan) -> Path:
+    """Where the recording of the check that is played again goes."""
+    return plan.out_dir / f"render-check-{REPLAYED_CHECK}.rec"
 
 
 def start_rendering(plan: Plan, start) -> dict[str, tuple[Path, concurrent.futures.Future]] | None:
@@ -1236,10 +1177,8 @@ def start_rendering(plan: Plan, start) -> dict[str, tuple[Path, concurrent.futur
     for name, arguments in RENDER_CHECKS.items():
         frame = plan.out_dir / f"render-check-{name}.png"
         frame.unlink(missing_ok=True)
-        if name in RECORDINGS:
-            recording = plan.out_dir / f"render-check-{name}.rec"
-            write_recording(recording, *RECORDINGS[name])
-            arguments = [str(recording) if each == "{recording}" else each for each in arguments]
+        if name == REPLAYED_CHECK:
+            arguments = [*arguments, "--record", str(replayed_recording(plan))]
         command = [
             plan.programs["client"], "--headless", "--validate", *arguments,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
@@ -1249,7 +1188,7 @@ def start_rendering(plan: Plan, start) -> dict[str, tuple[Path, concurrent.futur
 
 
 def check_rendering(
-    frames: dict[str, tuple[Path, concurrent.futures.Future]] | None, config: str
+    plan: Plan, frames: dict[str, tuple[Path, concurrent.futures.Future]] | None, config: str
 ) -> None:
     """Compare the frames start_rendering drew with their reference pictures.
 
@@ -1269,7 +1208,30 @@ def check_rendering(
             )
         reference = RENDER_CHECK_REFERENCES / f"{name}.png"
         run([sys.executable, "tools/compare_images.py", str(frame), str(reference)])
+        if name == REPLAYED_CHECK:
+            check_replay(plan, RENDER_CHECKS[name], reference)
     print(f"rendering matches ({config})")
+
+
+def check_replay(plan: Plan, arguments: list[str], reference: Path) -> None:
+    """Play the recording a check made of its session up to the frame the
+    check drew, and compare what that shows with the same picture."""
+    frame = plan.out_dir / "render-check-replay.png"
+    frame.unlink(missing_ok=True)
+    frames = arguments[arguments.index("--frames") + 1]
+    environment = dict(os.environ)
+    environment["ASAN_OPTIONS"] = ":".join(
+        filter(None, [environment.get("ASAN_OPTIONS"), "detect_leaks=0"])
+    )
+    run(
+        [
+            plan.programs["client"], "--headless", "--validate", "--settings", "-",
+            "--replay", str(replayed_recording(plan)), "--frames", frames,
+            "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
+        ],
+        env=environment,
+    )  # fmt: skip
+    run([sys.executable, "tools/compare_images.py", str(frame), str(reference)])
 
 
 def command_package(args: argparse.Namespace) -> None:
@@ -1356,9 +1318,9 @@ def require_tool(name: str) -> str:
     fail(f"{name} not found. Run this script through uv: uv run build.py")
 
 
-def run(command: list[str], quiet: bool = False) -> None:
+def run(command: list[str], quiet: bool = False, env: dict[str, str] | None = None) -> None:
     """Run a command from the repository root; stop the build if it fails."""
-    result = subprocess.run(command, cwd=ROOT, capture_output=quiet, text=True)
+    result = subprocess.run(command, cwd=ROOT, capture_output=quiet, text=True, env=env)
     if result.returncode != 0:
         if quiet:
             print(result.stdout + result.stderr, end="")

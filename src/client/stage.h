@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interface/facts.h"
+#include "interface/requests.h"
 #include "render/renderer.h"
 #include "render/scene.h"
 #include "world/land.h"
@@ -17,6 +19,24 @@
 #include <vector>
 
 namespace client {
+
+// How one of a stage's players looked at the world in a frame, which only
+// their client knows and a recording keeps: their seat; where their camera
+// was, the point it looked at, and how much wider than usual it saw, in
+// radians; which way their character faced while it flew; and whether they
+// were flying, whether the camera was still on the near side of a portal
+// their character had gone through, and whether it had jumped from where
+// it was the frame before.
+struct Look {
+    std::uint32_t seat = 0;
+    world::Position eye;
+    world::Position aim;
+    float wider = 0.0F;
+    world::Vec3 facing;
+    bool flying = false;
+    bool behind = false;
+    bool jumped = false;
+};
 
 // Something the client can run and show: a world, how it is drawn, and how
 // the player's devices reach it. The client's main loop only knows this.
@@ -50,34 +70,6 @@ public:
     // fill the picture.
     [[nodiscard]] virtual std::vector<render::Pane> panes() const = 0;
 
-    // A player who is saying who they are and choosing a character to join
-    // as, if one is, for the interface to show: what they play with; what
-    // they were told of what they last asked, if anything; which page of it
-    // they are at, and whether something asked is still being answered; the
-    // account they have said is theirs, once the host knows them; the name
-    // an account was last asked for by; the accounts remembered on this
-    // machine, by name; and that account's characters, a line each of four
-    // numbers and a name: the character's number, the sites it has been
-    // through, the seconds it has been played, 1 if someone is playing it
-    // now, and what it is called.
-    //
-    // The pages: accounts, to choose one that is remembered; login, to say
-    // a name and a password; characters, to choose one of the account's;
-    // and name, to say what a new one is called.
-    struct Joining {
-        std::string device;
-        std::string told;
-        std::string page;
-        bool busy = false;
-        std::string account;
-        std::string name;
-        std::vector<std::string> accounts;
-        std::vector<std::string> characters;
-    };
-    [[nodiscard]] virtual std::optional<Joining> joining() const {
-        return std::nullopt;
-    }
-
     // Whether the interface may have an event before the stage does: not,
     // while a player is choosing, one from any device but theirs, so that
     // the others play on; but the keyboard's while there is something to
@@ -86,25 +78,14 @@ public:
         return true;
     }
 
-    // Something the interface asks for: `what`, with a number and some
-    // words. A stage takes no notice of what it does not know.
-    //
-    // What the player who is choosing asks:
-    //
-    //   login_page          to say a name and a password
-    //   login_saved, words  to be the account of that name that is
-    //                       remembered here
-    //   login_as, words     the name of their account
-    //   login_with, words   its password, which goes no further than this
-    //                       program
-    //   login N             to be that account; and remembered here, if N
-    //                       is not nought
-    //   join N              to join as their account's character N
-    //   name_page           to say what a new character is called
-    //   join_new, words     to join as a new character of that name
-    //   back                to go back a page
-    //   stay_out            not to join after all
-    virtual void request(std::string_view /*what*/, double /*value*/, std::string_view /*text*/) {}
+    // What the stage has to tell the interface of how things stand
+    // (interface/facts.h): a few lines for the readout, and whatever else
+    // there is of it, as a player who is joining, or that it is the menu.
+    virtual void tell(interface::Facts& /*facts*/) const {}
+
+    // Something the interface asks for (interface/requests.h). A stage
+    // takes no notice of what it does not answer to.
+    virtual void request(const interface::Request& /*asked*/) {}
 
     // Whether the stage is done with: there is something else to go on to,
     // or nothing. The client stops playing it.
@@ -112,20 +93,22 @@ public:
         return false;
     }
 
-    // The menu the stage is, if it is one, for the interface to show: what
-    // it has to say of what was last asked, and whether it is busy with it;
-    // and where a host was last joined.
-    struct Menu {
-        std::string told;
-        bool busy = false;
-        std::string address;
-    };
-    [[nodiscard]] virtual std::optional<Menu> menu() const {
+    // For a recording of the session (client/recording.h): what has gone
+    // between the stage and its host since this was last asked, which is
+    // nothing from a stage that has no host or is not being recorded; and
+    // how each player looked at the world in the frame just played.
+    [[nodiscard]] virtual std::optional<std::string> taped() {
         return std::nullopt;
     }
+    [[nodiscard]] virtual std::vector<Look> looks() const {
+        return {};
+    }
 
-    // How things stand, a few words to a line, for the interface to show.
-    [[nodiscard]] virtual std::vector<std::string> status() const = 0;
+    // A frame of a recording being played, given before the frame's ticks:
+    // what went between the stage and its host in it, and how each player
+    // looked at the world in it. Only the stage of a recording takes
+    // notice (make_replay_stage).
+    virtual void play(std::string_view /*taped*/, const std::vector<Look>& /*looks*/) {}
 
     // Shows how things are made, or stops: the edges of every triangle drawn
     // over the picture. A stage with nothing of the kind takes no notice.
@@ -168,11 +151,13 @@ struct Listening {
 //
 // `own` is the folder the player's own keys are kept in, by which those
 // who join know the host for the same one: with none, keys are made for
-// this once.
+// this once. With `taped`, what goes between the stage and the host is
+// kept for a recording (Stage::taped).
 struct Reaching {
     std::optional<Away> away;
     std::optional<Listening> open;
     bool pace = false;
+    bool taped = false;
     std::optional<std::filesystem::path> own;
 };
 
@@ -189,13 +174,11 @@ struct First {
 };
 
 // What a stage on a host that keeps accounts goes by, beside the host: who
-// the first player is, if that is said; whether there is anyone to ask who
-// a player is, which there is with a window; and whether a recording is
-// being played, in which nothing is proved and nothing remembered.
+// the first player is, if that is said; and whether there is anyone to ask
+// who a player is, which there is with a window.
 struct Who {
     First first;
     bool asks = true;
-    bool replayed = false;
 };
 
 // The first dungeon, with a character to run and jump around it. With `bot`,
@@ -258,7 +241,8 @@ struct WorldSetup {
 // knows the machine for the same one each time, and where the keys of the
 // hosts met are remembered: a host met before that has another key now is
 // not joined. With none, keys are made for this once and any host is
-// taken for itself.
+// taken for itself. With `taped`, what the host tells is kept for a
+// recording (Stage::taped).
 struct JoinSetup {
     std::string host;
     std::uint16_t port = 0;
@@ -266,6 +250,7 @@ struct JoinSetup {
     Who who;
     bool steady = false;
     bool pace = false;
+    bool taped = false;
     std::optional<std::filesystem::path> own;
 };
 
@@ -284,16 +269,9 @@ void join_at(std::string_view written, std::uint16_t usual, JoinSetup& setup);
 
 // The menu the game begins with: nothing is played on it. It is a stage so
 // that the client runs it and the interface shows it like any other; what
-// its player asks for comes as the interface's requests:
-//
-//   play              to play alone
-//   host, words       to play and let others join, where the words say: a
-//                     port, or an address and a port
-//   join, words       to join the host where the words say, as --join
-//                     takes it: it is found while the menu goes on being
-//                     drawn
-//   cancel            not to, after all
-//   quit              to leave
+// its player asks for comes as the interface's requests
+// (interface/requests.h): to play, to host, to connect, to cancel and to
+// quit.
 //
 // It is over once something has been chosen that can be gone on to. Who
 // plays is asked after it, by the stage gone on to.
@@ -323,6 +301,15 @@ std::unique_ptr<MenuStage> make_menu_stage(render::Renderer& renderer, const Joi
 // the next is placed, and the world is kept. With `bot`, a bot walks the
 // way. Nothing if there is no map, or what is kept cannot be read.
 std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup);
+
+// The stage of a recording being played: there is no host, only what one
+// told, as the recording kept it, of which `before` went before the first
+// frame; the rest is given a frame at a time (Stage::play). The level is
+// made as a client on another machine makes it, with the map of the world
+// read from `map`. Nothing, having said why, if what was kept does not say
+// how the world stood.
+std::unique_ptr<Stage> make_replay_stage(render::Renderer& renderer, std::string_view before,
+                                         const std::string& map, bool steady);
 
 // The physics test scene from src/tumble.
 std::unique_ptr<Stage> make_tumble_stage(render::Renderer& renderer);

@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace client {
@@ -60,6 +61,18 @@ public:
     // How things stand between the client and the host, for the readout:
     // nothing to say of a host right here.
     [[nodiscard]] virtual std::vector<std::string> status() const = 0;
+
+    // What has gone between the client and the host since this was last
+    // taken, as a recording keeps it (client/tape.h): nothing from a way
+    // that is not being recorded.
+    [[nodiscard]] virtual std::optional<std::string> taped() {
+        return std::nullopt;
+    }
+
+    // What a recording kept of a frame, for the way of a recording being
+    // played to play back as the frame's ticks are taken: no other takes
+    // notice.
+    virtual void play(std::string_view /*taped*/) {}
 };
 
 // The way to a host in this program, which goes with it: as it is, or made
@@ -99,6 +112,15 @@ public:
 // Nothing, having said why, if it is not found, does not let the client
 // in, or does not say how things stand.
 [[nodiscard]] std::unique_ptr<Reach> reach_joined(const JoinSetup& setup);
+
+// The way of a recording being played: no host, only what one told, as a
+// recording kept it, which leaves the client's simulation as it was at
+// each tick. `before` is what was kept from before the first frame, and
+// the rest comes a frame at a time (Reach::play); the level is made with
+// the map of the world read from `map`. Nothing, having said why, if what
+// was kept does not say how the world stood.
+[[nodiscard]] std::unique_ptr<Reach> reach_replayed(std::string_view before,
+                                                    const std::string& map);
 
 // The stage of a client of a host reached by `reach`, whose players are
 // who `who` says or are asked; what they have remembered of who they are is

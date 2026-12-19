@@ -12,31 +12,61 @@ export type Shadow = { color: Color, x: number?, y: number?, softness: number? }
 export type Glow = { color: Color, width: number? }
 export type Effects = { outline: Outline?, shadow: Shadow?, glow: Glow? }
 
--- What the client says of how things stand (interface::kFacts).
-export type Facts = {
-    -- the frame's number, which --frames takes to play a recording up to it
-    frame: number,
-    -- a few lines from the scene: where the character is, and how the game is going
-    status: { string },
-    -- while the game is at its menu: what the menu has to say of what was last asked, 1 if it is busy with it, and where a host was last joined
-    menu: { string }?,
-    -- while a player is saying who they are and choosing a character to join as: what they play with, if that is known; what they were told of what they last asked; the page they are at, accounts, login, characters or name; 1 if the game is busy with what they asked; the account they are, once known; and the name an account was last asked for by
-    joining: { string }?,
-    -- the accounts remembered on this machine that they may choose from, by name
-    accounts: { string }?,
-    -- their account's characters, a line each of four numbers and a name: the character's number, the sites it has been through, the seconds it has been played, 1 if someone is playing it now, and what it is called
-    characters: { string }?,
-    -- frames a second, over the last half second; it and the times below come after that
-    fps: number?,
-    -- how long drawing a frame took, of which these two
-    drawing_ms: number?,
-    -- waiting on the graphics card
-    gpu_ms: number?,
-    -- waiting on the screen
-    screen_ms: number?,
-    -- how long a tick of the game takes
-    tick_ms: number?,
+-- What the client says of how things stand: Facts, and what it is made of
+-- (src/interface/facts.h, which says what each is).
+export type Menu = {
+    told: string,
+    busy: boolean,
+    address: string,
 }
+export type Character = {
+    number: number,
+    name: string,
+    done: number,
+    played: number,
+    playing: boolean,
+}
+export type Joining = {
+    device: string,
+    told: string,
+    page: string,
+    busy: boolean,
+    account: string,
+    name: string,
+    accounts: { string },
+    characters: { Character },
+}
+export type Timing = {
+    fps: number,
+    drawing_ms: number,
+    gpu_ms: number,
+    screen_ms: number,
+    tick_ms: number,
+}
+export type Facts = {
+    frame: number,
+    status: { string },
+    menu: Menu?,
+    joining: Joining?,
+    timing: Timing?,
+}
+
+-- What a script may ask of the game, with host.request
+-- (src/interface/requests.h, which says what each is).
+export type Request =
+    | { what: "play" }
+    | { what: "quit" }
+    | { what: "host", address: string }
+    | { what: "connect", address: string }
+    | { what: "cancel" }
+    | { what: "login_page" }
+    | { what: "login_saved", name: string }
+    | { what: "login", name: string, password: string, remember: boolean }
+    | { what: "join", character: number }
+    | { what: "name_page" }
+    | { what: "join_new", name: string }
+    | { what: "back" }
+    | { what: "stay_out" }
 
 -- An event from the player's devices, a type for each kind, with only the
 -- fields of that kind: see interface::Event.
@@ -76,7 +106,7 @@ export type Host = {
     clip: (left: number, top: number, right: number, bottom: number) -> (),
     unclip: () -> (),
     text_input: (wanted: boolean) -> (),
-    request: (what: string, value: number?, text: string?) -> (),
+    request: (asked: Request) -> (),
 }
 
 return (nil :: any) :: Host

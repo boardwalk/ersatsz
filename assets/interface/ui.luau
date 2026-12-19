@@ -110,6 +110,13 @@
 --                    east button is pressed while it is the modal window
 --   win:open(), win:close(), win:is_open()
 --   win:refresh()                               runs the view again
+--   win:focus_first()                           gives the first of its
+--                                               widgets that take input the
+--                                               focus, and shows it: for one
+--                                               just opened or turned to
+--                                               another page, so that a
+--                                               gamepad's button chooses at
+--                                               once
 --   win:move(x, y, width, height)               puts it elsewhere, or at
 --                                               another size (nil keeps one)
 --   win:box()                                   x, y, width, height
@@ -444,6 +451,7 @@ export type Window = {
     title_height: (self: Window) -> number,
     close_box: (self: Window) -> (number, number, number, number),
     draw: (self: Window) -> (),
+    focus_first: (self: Window) -> (),
 }
 
 local ui = {}
@@ -1141,6 +1149,7 @@ end
 
 local focus_on: (Node?) -> ()
 local focus_next: (Node, number) -> ()
+local focus_first: (Window) -> ()
 
 function ui.field(props: FieldProps?): Node
     local node = widget("field", props)
@@ -1428,6 +1437,9 @@ function ui.window(props: WindowProps): Window
         title_height = title_height,
         close_box = close_box,
         draw = draw_window,
+        focus_first = function(self: Window)
+            focus_first(self)
+        end,
     }
 end
 
@@ -1671,6 +1683,13 @@ local function focus_along(win: Window, step: number)
         end
     end
     focus_on(list[if step > 0 then 1 else #list])
+end
+
+-- The first of a window's widgets that take input given the focus, and
+-- shown to have it.
+focus_first = function(win: Window)
+    focus_shown = true
+    focus_on(inputs(win.tree)[1])
 end
 
 -- The focus moved on from a node through the widgets of its window, or
@@ -1955,6 +1974,26 @@ function ui.event(e: host.Event): boolean
         focus_shown = true
     end
     command(win, e)
+    return true
+end
+
+-- Whether two values are the same all through: tables by what they hold.
+function ui.same(a: any, b: any): boolean
+    if a == b then
+        return true
+    elseif type(a) ~= "table" or type(b) ~= "table" then
+        return false
+    end
+    for key, value in a do
+        if not ui.same(value, b[key]) then
+            return false
+        end
+    end
+    for key in b do
+        if a[key] == nil then
+            return false
+        end
+    end
     return true
 end
 

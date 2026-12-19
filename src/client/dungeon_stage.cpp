@@ -393,7 +393,15 @@ public:
         between_ = between;
         fade_in(seconds);
         const Push look = stick(devices_, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY);
-        if (flying_) {
+        if (shown_) {
+            // A recording played: the player looks as they looked then.
+            focus_ = shown_->aim;
+            flying_facing_ = shown_->facing;
+            jump_ = shown_->jumped;
+            if (!shown_->behind) {
+                behind_.reset();
+            }
+        } else if (flying_) {
             flying_camera_.push(look.x, look.y, seconds);
             fly(seconds);
         } else {
@@ -439,16 +447,10 @@ public:
             std::int64_t{view.sector.y} * world::kSectorSize,
             std::int64_t{view.sector.z} * world::kSectorSize,
         };
-        if (flying_) {
-            OrbitCamera camera = flying_camera_;
-            camera.target = to_render(focus_.offset);
-            scene.camera = camera.camera();
-        } else {
-            const FollowCamera::Shot shot = camera_.shot();
-            scene.camera.position = to_render(world::from_to(view, shot.eye));
-            scene.camera.target = to_render(world::from_to(view, shot.aim));
-            scene.camera.fov_y_radians += shot.wider;
-        }
+        const Look look = looked();
+        scene.camera.position = to_render(world::from_to(view, look.eye));
+        scene.camera.target = to_render(world::from_to(view, look.aim));
+        scene.camera.fov_y_radians += look.wider;
         scene.background = kSky;
         if (level_.land) {
             scene.curve_radius = kPlanetRadius;
@@ -577,6 +579,48 @@ public:
         through.view = view_beyond(meshes_, plane, far_target, view, things);
         through.view.doorways = portal_instances(view);
         return through;
+    }
+
+    // How the player looks at the world now: as their cameras have it; or
+    // in a recording played, as they looked then.
+    [[nodiscard]] Look looked() const {
+        if (shown_) {
+            return *shown_;
+        }
+        Look look{
+            .seat = seat_,
+            .eye = focus_,
+            .aim = focus_,
+            .wider = 0.0F,
+            .facing = flying_facing_,
+            .flying = flying_,
+            .behind = behind_.has_value(),
+            .jumped = jumped_,
+        };
+        if (flying_) {
+            OrbitCamera camera = flying_camera_;
+            camera.target = {};
+            const render::Vec3 from = camera.camera().position;
+            look.eye = world::moved(focus_, {from.x, from.y, from.z});
+        } else {
+            const FollowCamera::Shot shot = camera_.shot();
+            look.eye = shot.eye;
+            look.aim = shot.aim;
+            look.wider = shot.wider;
+        }
+        return look;
+    }
+
+    // In a recording played: how the player looked in the frame that is
+    // about to be played. Whether they fly is so from before its ticks, as
+    // it was then.
+    void show(const Look& look) {
+        if (look.flying && !flying_ && reach_->simulation().has(who_)) {
+            keys_lifted_ = reach_->simulation().keys(who_).size();
+            out_lifted_ = reach_->simulation().portals(who_) > 0;
+        }
+        flying_ = look.flying;
+        shown_ = look;
     }
 
     [[nodiscard]] std::vector<std::string> status() const {
@@ -1289,6 +1333,8 @@ private:
     sim::CharacterView drawn_before_;
     bool jumped_ = false;
     bool jump_ = false;
+    // In a recording played, how the player looked in the frame.
+    std::optional<Look> shown_;
 
     // What the camera looks at: walking, where the camera that follows the
     // character aims; flying, what the flying camera circles.
@@ -1361,8 +1407,12 @@ public:
     // are is in `own`. On a host that keeps none, each is a new character
     // and is in at once. With `bot`, the host has a bot play for each, and
     // none is heard.
+    //
+    // `replayed`, it is the stage of a recording being played: nobody is
+    // asked anything and no device is heard. Whoever the host welcomed then
+    // is in, and looks at the world as they looked then (play).
     DungeonStage(render::Renderer& renderer, std::unique_ptr<Reach> reach, Who who,
-                 std::optional<std::filesystem::path> own, bool bot, bool steady)
+                 std::optional<std::filesystem::path> own, bool bot, bool steady, bool replayed)
         : shared_{
               .renderer = renderer,
               .steady = steady,
@@ -1380,7 +1430,7 @@ public:
               .seats = {},
               .strangers = {},
           },
-          who_(std::move(who)), own_(std::move(own)) {
+          who_(std::move(who)), own_(std::move(own)), replayed_(replayed) {
         // The world is the first thing the host has told; the rest is
         // taken as anything told is.
         told_ = shared_.reach->told();
@@ -1393,13 +1443,18 @@ public:
         shared_.portals.assign(shared_.level.portals.begin(), shared_.level.portals.end());
         shared_.locks.assign(shared_.level.locks.begin(), shared_.level.locks.end());
         shared_.pieces = view::add_piece_meshes(renderer, shared_.level);
-        begin_first();
+        if (replayed_) {
+            listen(false);
+        } else {
+            begin_first();
+        }
     }
 
     // Whether there is anything to go on with: a player is in, or is
-    // saying who they are.
+    // saying who they are; or it is a recording, which has them come in
+    // when they did.
     [[nodiscard]] bool begun() const {
-        return !seats_.empty() || choosing_.has_value();
+        return replayed_ || !seats_.empty() || choosing_.has_value();
     }
 
     // An event from one of the players' devices goes to the seat of the
@@ -1446,31 +1501,43 @@ public:
         }
     }
 
-    [[nodiscard]] std::optional<Joining> joining() const override {
+    // How things stand: with one player, for them; with more, the same for
+    // each, said to be theirs; and how things stand with a host some way
+    // off. And whoever is saying who they are and choosing a character.
+    void tell(interface::Facts& facts) const override {
+        if (seats_.size() == 1) {
+            facts.status = seats_.front()->status();
+        } else {
+            for (const std::unique_ptr<Seat>& seat : seats_) {
+                for (const std::string& line : seat->status()) {
+                    facts.status.push_back(seat->called() + ": " + line);
+                }
+            }
+        }
+        std::ranges::copy(shared_.reach->status(), std::back_inserter(facts.status));
         if (!choosing_) {
-            return std::nullopt;
+            return;
         }
         const Choosing& choosing = *choosing_;
-        Joining joining{
-            .device = std::string(device_name(choosing.device)),
-            .told = choosing.told,
-            .page = page_name(choosing.page),
-            .busy = busy(),
-            .account = choosing.account,
-            .name = choosing.name,
-            .accounts = {},
-            .characters = {},
-        };
+        interface::Joining& joining = facts.joining.emplace();
+        joining.device = device_name(choosing.device);
+        joining.told = choosing.told;
+        joining.page = page_name(choosing.page);
+        joining.busy = busy();
+        joining.account = choosing.account;
+        joining.name = choosing.name;
         for (const SavedLogin& saved : choosing.saved) {
             joining.accounts.push_back(saved.name);
         }
         for (const host::Character& character : choosing.characters) {
-            joining.characters.push_back(std::to_string(character.number) + " " +
-                                         std::to_string(character.done) + " " +
-                                         std::to_string(character.played) + " " +
-                                         (character.playing ? "1" : "0") + " " + character.name);
+            joining.characters.push_back({
+                .number = character.number,
+                .name = character.name,
+                .done = character.done,
+                .played = character.played,
+                .playing = character.playing,
+            });
         }
-        return joining;
     }
 
     [[nodiscard]] bool interface_may_take(const SDL_Event& event) const override {
@@ -1483,42 +1550,71 @@ public:
         return from == choosing_->device || (typing && from == kKeyboard);
     }
 
-    void request(std::string_view what, double value, std::string_view text) override {
+    // What whoever is choosing asks.
+    void request(const interface::Request& asked) override {
         if (!choosing_) {
             return;
         }
-        Choosing& choosing = *choosing_;
-        if (what == "stay_out") {
+        if (std::holds_alternative<interface::StayOut>(asked)) {
             stay_out();
-        } else if (busy()) {
-            // One thing at a time: the last is still being answered.
-        } else if (what == "back") {
+            return;
+        }
+        // One thing at a time: nothing more while the last is still being
+        // answered.
+        if (busy()) {
+            return;
+        }
+        Choosing& choosing = *choosing_;
+        if (std::holds_alternative<interface::Back>(asked)) {
             back(choosing);
-        } else if (what == "login_page") {
+        } else if (std::holds_alternative<interface::LoginPage>(asked)) {
             turn(choosing, Page::Login);
-        } else if (what == "login_saved") {
-            login_saved(choosing, text);
-        } else if (what == "login_as") {
-            choosing.name = text;
-        } else if (what == "login_with") {
-            choosing.password = text;
-        } else if (what == "login") {
-            login(choosing, value != 0.0);
-        } else if (what == "join" && !choosing.account.empty()) {
-            // A number that is no character's number is not asked for.
-            constexpr double kMost = 9007199254740992.0;
-            if (value >= 1.0 && value <= kMost) {
-                join(choosing.device, choosing.seat, static_cast<std::uint64_t>(value), {});
-            }
-        } else if (what == "name_page" && !choosing.account.empty()) {
-            turn(choosing, Page::Name);
-        } else if (what == "join_new" && !choosing.account.empty()) {
-            join(choosing.device, choosing.seat, std::nullopt, std::string(text));
+        } else if (const auto* saved = std::get_if<interface::LoginSaved>(&asked)) {
+            login_saved(choosing, saved->name);
+        } else if (const auto* login = std::get_if<interface::Login>(&asked)) {
+            log_in(choosing, *login);
+        } else if (!choosing.account.empty()) {
+            asked_as_account(choosing, asked);
         }
     }
 
     [[nodiscard]] bool over() const override {
         return over_;
+    }
+
+    [[nodiscard]] std::optional<std::string> taped() override {
+        return shared_.reach->taped();
+    }
+
+    [[nodiscard]] std::vector<Look> looks() const override {
+        std::vector<Look> looks;
+        looks.reserve(seats_.size());
+        for (const std::unique_ptr<Seat>& seat : seats_) {
+            looks.push_back(seat->looked());
+        }
+        return looks;
+    }
+
+    // A frame of a recording: what the host told in it is there to be
+    // taken as its ticks are; whoever was told they were in before its
+    // first tick is; whoever has no look in it has left; and each looks
+    // as they looked in it.
+    void play(std::string_view taped, const std::vector<Look>& looks) override {
+        shared_.reach->play(taped);
+        listen(true);
+        const auto gone = [&](const std::unique_ptr<Seat>& seat) {
+            return std::ranges::find(looks, seat->seat(), &Look::seat) == looks.end();
+        };
+        if (std::erase_if(seats_, gone) > 0) {
+            seated();
+        }
+        for (const Look& look : looks) {
+            const auto seat = std::ranges::find_if(
+                seats_, [&](const auto& each) { return each->seat() == look.seat; });
+            if (seat != seats_.end()) {
+                (*seat)->show(look);
+            }
+        }
     }
 
     // Has a tick taken, with what each player asks of their character:
@@ -1568,24 +1664,6 @@ public:
             panes.at(seat).scene = seats_.at(seat)->scene();
         }
         return panes;
-    }
-
-    // With one player, how things stand for them; with more, the same for
-    // each, said to be theirs.
-    [[nodiscard]] std::vector<std::string> status() const override {
-        std::vector<std::string> status;
-        if (seats_.size() == 1) {
-            status = seats_.front()->status();
-        } else {
-            for (const std::unique_ptr<Seat>& seat : seats_) {
-                for (const std::string& line : seat->status()) {
-                    status.push_back(seat->called() + ": " + line);
-                }
-            }
-        }
-        // And how things stand with a host some way off.
-        std::ranges::copy(shared_.reach->status(), std::back_inserter(status));
-        return status;
     }
 
     void show_wires(bool shown) override {
@@ -1640,7 +1718,7 @@ private:
     }
 
     // The pages of the window a player says who they are and chooses a
-    // character in: see Stage::Joining.
+    // character in: see interface::Joining.
     enum class Page : std::uint8_t { Accounts, Login, Characters, Name };
     [[nodiscard]] static const char* page_name(Page page) {
         switch (page) {
@@ -1660,11 +1738,10 @@ private:
     // join as: the device they will play with, if it is known yet; the seat
     // they are to have; the page they are at, the pages they came to it
     // by, and what they were told of what they last asked; the account
-    // they are, once the host knows
-    // them; the name and the password they have given, the password only
-    // until it is worked on; that working, and the name it is for; whether
-    // they asked to be remembered; the accounts remembered here; and their
-    // account's characters.
+    // they are, once the host knows them; the name they last gave; the
+    // proof of their password being worked on, and the name it is for;
+    // whether they asked to be remembered; the accounts remembered here;
+    // and their account's characters.
     struct Choosing {
         std::optional<Device> device;
         host::Seat seat = 0;
@@ -1673,7 +1750,6 @@ private:
         std::string told;
         std::string account;
         std::string name;
-        std::string password;
         std::future<account::Proof> working;
         std::string proving;
         bool remember = false;
@@ -1784,10 +1860,6 @@ private:
     // Has the host know the first player: by what is remembered of their
     // password here, or else by the password, if there is one to be had.
     [[nodiscard]] Known know_first(host::Seat seat, const std::string& name) {
-        if (who_.replayed) {
-            // Nothing is proved to a recording's world.
-            return {.in = logs_in(seat, name, {}), .tried = true};
-        }
         Known known;
         const std::vector<SavedLogin> saved = saved_logins(own_, accounts_.realm);
         const auto kept = std::ranges::find(saved, name, &SavedLogin::name);
@@ -1884,9 +1956,7 @@ private:
         Choosing& choosing = choosing_.emplace();
         choosing.device = device;
         choosing.seat = free_seat();
-        if (!who_.replayed) {
-            choosing.saved = saved_logins(own_, accounts_.realm);
-        }
+        choosing.saved = saved_logins(own_, accounts_.realm);
         choosing.page = choosing.saved.empty() ? Page::Login : Page::Accounts;
         return choosing;
     }
@@ -1927,6 +1997,17 @@ private:
         choosing.told.clear();
     }
 
+    // What whoever is choosing asks that is for someone the host knows.
+    void asked_as_account(Choosing& choosing, const interface::Request& asked) {
+        if (const auto* as = std::get_if<interface::Join>(&asked)) {
+            join(choosing.device, choosing.seat, as->character, {});
+        } else if (std::holds_alternative<interface::NamePage>(asked)) {
+            turn(choosing, Page::Name);
+        } else if (const auto* fresh = std::get_if<interface::JoinNew>(&asked)) {
+            join(choosing.device, choosing.seat, std::nullopt, fresh->name);
+        }
+    }
+
     // Whoever is choosing goes back a page; from the first, out. Back
     // from their characters, they are nobody again, to the host too.
     void back(Choosing& choosing) {
@@ -1946,9 +2027,7 @@ private:
     // Whoever is choosing is to be an account remembered here.
     void login_saved(const Choosing& choosing, std::string_view name) {
         const auto kept = std::ranges::find(choosing.saved, name, &SavedLogin::name);
-        if (who_.replayed) {
-            ask_login(choosing.seat, std::string(name), {}, false, false);
-        } else if (kept != choosing.saved.end()) {
+        if (kept != choosing.saved.end()) {
             ask_login(choosing.seat, kept->name, kept->proof, true, false);
         }
     }
@@ -1956,22 +2035,20 @@ private:
     // Whoever is choosing is to be the account whose name and password
     // they gave. The password is worked on aside, which takes a while, and
     // is then forgotten: what is sent is the proof made of it.
-    void login(Choosing& choosing, bool remember) {
-        const std::optional<std::string> name = account::name_of(choosing.name);
-        std::string password = std::exchange(choosing.password, {});
+    void log_in(Choosing& choosing, const interface::Login& login) const {
+        choosing.name = login.name;
+        const std::optional<std::string> name = account::name_of(login.name);
         if (!name) {
             choosing.told = "A name is 3 to 24 letters, digits, hyphens or underscores.";
-        } else if (who_.replayed) {
-            ask_login(choosing.seat, *name, {}, false, false);
-        } else if (password.empty()) {
+        } else if (login.password.empty()) {
             choosing.told = "Type a password.";
         } else {
             choosing.told.clear();
-            choosing.remember = remember;
+            choosing.remember = login.remember;
             choosing.proving = *name;
             choosing.working =
                 std::async(std::launch::async,
-                           [realm = accounts_.realm, name = *name, password = std::move(password)] {
+                           [realm = accounts_.realm, name = *name, password = login.password] {
                                return account::proof_of(realm, name, password);
                            });
         }
@@ -2030,7 +2107,7 @@ private:
         Choosing& choosing = *choosing_;
         if (in) {
             // Remembered only if they asked to be.
-            if (asked.remember && !who_.replayed) {
+            if (asked.remember) {
                 remember_login(own_, accounts_.realm, asked.name, asked.proof);
             }
             choosing.account = asked.name;
@@ -2082,12 +2159,16 @@ private:
     // The host has let a player in: they have a seat, with the device
     // they asked from, and whoever was choosing with it has chosen.
     void welcomed(const host::Welcome& welcome) {
+        // In a recording played, whoever was welcomed then is in, with
+        // nothing to play with.
         const auto asked = joining_.find(welcome.seat);
-        if (asked == joining_.end()) {
+        if (asked == joining_.end() && !replayed_) {
             return;
         }
-        const std::optional<Device> device = asked->second;
-        joining_.erase(asked);
+        const std::optional<Device> device = asked == joining_.end() ? std::nullopt : asked->second;
+        if (asked != joining_.end()) {
+            joining_.erase(asked);
+        }
         // In the order of their seats, which is the order of their panes.
         const auto after = std::ranges::find_if(
             seats_, [&](const auto& each) { return each->seat() > welcome.seat; });
@@ -2225,6 +2306,8 @@ private:
     // players have asked to be remembered of who they are is kept in.
     Who who_;
     std::optional<std::filesystem::path> own_;
+    // Whether this is a recording being played.
+    bool replayed_ = false;
     // Whether the host keeps accounts, and its realm, once it has said;
     // and what each seat's account is let do, as the host said when the
     // seat said whose it was.
@@ -2264,12 +2347,12 @@ namespace {
 // is no way to the host, or its first player was said and is not let in.
 std::unique_ptr<Stage> stage_of(render::Renderer& renderer, std::unique_ptr<Reach> reach,
                                 const Who& who, std::optional<std::filesystem::path> own, bool bot,
-                                bool steady) {
+                                bool steady, bool replayed = false) {
     if (!reach) {
         return nullptr;
     }
     auto stage = std::make_unique<DungeonStage>(renderer, std::move(reach), who, std::move(own),
-                                                bot, steady);
+                                                bot, steady, replayed);
     if (!stage->begun()) {
         return nullptr;
     }
@@ -2317,6 +2400,11 @@ std::unique_ptr<Stage> make_reached_stage(render::Renderer& renderer, std::uniqu
                                           const Who& who, std::optional<std::filesystem::path> own,
                                           bool steady) {
     return stage_of(renderer, std::move(reach), who, std::move(own), false, steady);
+}
+
+std::unique_ptr<Stage> make_replay_stage(render::Renderer& renderer, std::string_view before,
+                                         const std::string& map, bool steady) {
+    return stage_of(renderer, reach_replayed(before, map), {}, std::nullopt, false, steady, true);
 }
 
 std::unique_ptr<Stage> make_joined_stage(render::Renderer& renderer, const JoinSetup& setup) {

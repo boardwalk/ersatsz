@@ -1,6 +1,7 @@
 #include "client/reach.h"
 
 #include "client/hosts.h"
+#include "client/tape.h"
 
 #include "net/udp.h"
 #include "physics/runtime.h"
@@ -88,12 +89,37 @@ void remember(const std::optional<std::filesystem::path>& own, const std::string
     out << where << ' ' << net::written(key) << '\n';
 }
 
+// Whether something told is only about how the simulation goes, for a
+// client that follows it.
+bool for_followers(const host::Told& told) {
+    return std::holds_alternative<host::Began>(told) ||
+           std::holds_alternative<host::Ticked>(told) ||
+           std::holds_alternative<host::Dropped>(told);
+}
+
+// Puts what has come to a client's end of a link on a tape, if there is
+// one, leaving it there to be taken.
+void tape_told(std::optional<Tape>& tape, const host::Link& link) {
+    if (tape) {
+        for (const host::Told& each : link.told) {
+            tape->told(each);
+        }
+    }
+}
+
 // A host right here: the stage draws from the host's own simulation, as it
-// stands, and what it asks the host hears at once.
+// stands, and what it asks the host hears at once. To be recorded, it
+// follows the simulation as a client some way off does, for what such a
+// client is told to be there to keep; none of that reaches the stage.
 class Near final : public Reach {
 public:
     Near(std::unique_ptr<host::Host> host, std::unique_ptr<net::Udp> open, const Reaching& how)
         : host_(std::move(host)) {
+        if (how.taped) {
+            tape_.emplace();
+            host_->link()->asked.emplace_back(host::Follow{.again = false});
+            host_->hear();
+        }
         const bool pace = how.pace;
         if (open) {
             others_.emplace(*host_, std::move(open), std::random_device()(), keys_of(how));
@@ -113,14 +139,14 @@ public:
     }
 
     [[nodiscard]] std::vector<host::Told> told() override {
-        std::deque<host::Told>& from = host_->link()->told;
-        std::vector<host::Told> all(std::make_move_iterator(from.begin()),
-                                    std::make_move_iterator(from.end()));
-        from.clear();
-        return all;
+        take();
+        return std::exchange(taken_, {});
     }
 
     void tick(const std::map<host::Seat, sim::Input>& asked) override {
+        if (tape_) {
+            tape_->begin_tick();
+        }
         for (const auto& [seat, input] : asked) {
             host_->link()->asked.emplace_back(host::Input{.seat = seat, .input = input, .tick = 0});
         }
@@ -134,6 +160,15 @@ public:
         if (others_) {
             others_->send();
         }
+        // What the tick left told is the tick's, on a tape.
+        take();
+        if (tape_) {
+            tape_->end_tick();
+        }
+    }
+
+    [[nodiscard]] std::optional<std::string> taped() override {
+        return tape_ ? std::optional(tape_->take()) : std::nullopt;
     }
 
     [[nodiscard]] const sim::Simulation& simulation() const override {
@@ -148,7 +183,24 @@ public:
     }
 
 private:
+    // Takes what the host has told off the link: all of it onto the tape,
+    // if there is one, and all but how the simulation goes for the stage.
+    void take() {
+        std::deque<host::Told>& from = host_->link()->told;
+        tape_told(tape_, *host_->link());
+        for (host::Told& each : from) {
+            if (!for_followers(each)) {
+                taken_.push_back(std::move(each));
+            }
+        }
+        from.clear();
+    }
+
     std::unique_ptr<host::Host> host_;
+    // What is kept for a recording, if one is being made; and what has
+    // been told for the stage and not taken yet.
+    std::optional<Tape> tape_;
+    std::vector<host::Told> taken_;
     // The clients on other machines, if they are let in; and what keeps
     // time for them, if nothing else does.
     std::optional<remote::Hosting> others_;
@@ -163,14 +215,15 @@ class Far final : public Reach {
 public:
     Far(std::unique_ptr<host::Host> host, const Away& away, std::unique_ptr<net::Udp> open,
         const Reaching& how)
-        : host_(std::move(host)), lag_(host_->connect(true),
-                                       {
-                                           .delay = away.delay,
-                                           .jitter = away.jitter,
-                                           .loss = away.loss,
-                                           .seed = 1,
-                                       },
-                                       std::make_unique<host::Reading>(away.map)),
+        : host_(std::move(host)), tape_(how.taped ? std::optional(Tape()) : std::nullopt),
+          lag_(host_->connect(true),
+               {
+                   .delay = away.delay,
+                   .jitter = away.jitter,
+                   .loss = away.loss,
+                   .seed = 1,
+               },
+               std::make_unique<host::Reading>(away.map)),
           ahead_(lag_.link()) {
         if (open) {
             others_.emplace(*host_, std::move(open), std::random_device()(), keys_of(how));
@@ -203,6 +256,10 @@ public:
     }
 
     void tick(const std::map<host::Seat, sim::Input>& asked) override {
+        if (tape_) {
+            tape_->begin_tick();
+        }
+        tape_told(tape_, *lag_.link());
         std::vector<host::Told> heard = ahead_.hear();
         std::ranges::move(heard, std::back_inserter(told_));
         ahead_.tick(asked);
@@ -217,6 +274,14 @@ public:
         if (others_) {
             others_->send();
         }
+        if (tape_) {
+            tape_->looked_ahead(asked);
+            tape_->end_tick();
+        }
+    }
+
+    [[nodiscard]] std::optional<std::string> taped() override {
+        return tape_ ? std::optional(tape_->take()) : std::nullopt;
     }
 
     [[nodiscard]] const sim::Simulation& simulation() const override {
@@ -243,6 +308,8 @@ public:
 
 private:
     std::unique_ptr<host::Host> host_;
+    // What is kept for a recording, if one is being made.
+    std::optional<Tape> tape_;
     remote::Lag lag_;
     remote::Ahead ahead_;
     std::optional<remote::Hosting> others_;
@@ -259,6 +326,7 @@ public:
     Joined(std::unique_ptr<net::Udp> socket, const net::Address& host, const JoinSetup& setup)
         : where_(setup.host + ":" + std::to_string(setup.port)),
           expected_(met_before(setup.own, where_)),
+          tape_(setup.taped ? std::optional(Tape()) : std::nullopt),
           joining_(std::move(socket), host, setup.map, std::random_device()(), keys_in(setup.own),
                    expected_),
           ahead_(joining_.link()), pace_(setup.pace) {}
@@ -349,11 +417,23 @@ public:
         if (pace_) {
             pacer_.wait();
         }
+        if (tape_) {
+            tape_->begin_tick();
+        }
         joining_.receive();
+        tape_told(tape_, *joining_.link());
         std::vector<host::Told> heard = ahead_.hear();
         std::ranges::move(heard, std::back_inserter(told_));
         ahead_.tick(asked);
         joining_.send();
+        if (tape_) {
+            tape_->looked_ahead(asked);
+            tape_->end_tick();
+        }
+    }
+
+    [[nodiscard]] std::optional<std::string> taped() override {
+        return tape_ ? std::optional(tape_->take()) : std::nullopt;
     }
 
     void wait() override {
@@ -405,6 +485,8 @@ private:
     // The simulations use the physics engine, and there is no host here to
     // have set it up.
     physics::Runtime runtime_;
+    // What is kept for a recording, if one is being made.
+    std::optional<Tape> tape_;
     remote::Joining joining_;
     remote::Ahead ahead_;
     bool pace_;
@@ -412,7 +494,144 @@ private:
     std::vector<host::Told> told_;
 };
 
+// A recording being played: there is no host, only what one told, as the
+// recording kept it. It is put on the client's end of a link in the order
+// it came, tick by tick, and the client's simulation follows it as it
+// followed the host; where the client looked ahead of the host, it looks
+// ahead again with what its players asked then. What is asked now goes
+// nowhere.
+class Replayed final : public Reach {
+public:
+    Replayed(std::string_view before, const std::string& map)
+        : reading_(map), link_(std::make_shared<host::Link>()), ahead_(link_) {
+        play(before);
+        catch_up();
+    }
+
+    // Whether there is a simulation to draw from.
+    [[nodiscard]] bool begun() const {
+        return ahead_.simulation() != nullptr;
+    }
+
+    [[nodiscard]] bool goes_on() const override {
+        return true;
+    }
+
+    void ask(const host::Asked& /*asked*/) override {}
+
+    [[nodiscard]] std::vector<host::Told> told() override {
+        between_ticks();
+        return std::exchange(told_, {});
+    }
+
+    // The next tick that was kept, if there is one in the frame.
+    void tick(const std::map<host::Seat, sim::Input>& /*asked*/) override {
+        between_ticks();
+        if (!kept_.empty()) {
+            a_tick();
+        }
+    }
+
+    [[nodiscard]] const sim::Simulation& simulation() const override {
+        return *ahead_.simulation();
+    }
+
+    [[nodiscard]] std::vector<std::string> status() const override {
+        std::vector<std::string> status;
+        if (const std::uint64_t apart = ahead_.stats().apart; apart > 0) {
+            status.push_back("recording: " + std::to_string(apart) +
+                             " ticks came out other than as they did");
+        }
+        if (garbled_) {
+            status.emplace_back("recording: not all of it could be read");
+        }
+        return status;
+    }
+
+    // A frame's worth: whatever is left of the frame before is played
+    // first, so that each frame begins where it began.
+    void play(std::string_view taped) override {
+        catch_up();
+        if (!read_tape(taped, reading_, kept_) && !std::exchange(garbled_, true)) {
+            std::fprintf(stderr, "ersatsz: not all of the recording could be read\n");
+        }
+    }
+
+private:
+    // Takes what the host told into the client's simulations, and keeps
+    // the rest for the stage.
+    void hear() {
+        std::vector<host::Told> heard = ahead_.hear();
+        std::ranges::move(heard, std::back_inserter(told_));
+        link_->asked.clear();
+    }
+
+    // What came between two ticks: answers to what the stage asked.
+    void between_ticks() {
+        bool any = false;
+        while (!kept_.empty() && !std::holds_alternative<TapeBegin>(kept_.front())) {
+            if (TapeTold* told = std::get_if<TapeTold>(&kept_.front())) {
+                link_->told.push_back(std::move(told->told));
+                any = true;
+            }
+            kept_.pop_front();
+        }
+        if (any) {
+            hear();
+        }
+    }
+
+    // One tick, from where it began to where it ended.
+    void a_tick() {
+        kept_.pop_front();
+        while (!kept_.empty()) {
+            TapeItem item = std::move(kept_.front());
+            kept_.pop_front();
+            if (TapeTold* told = std::get_if<TapeTold>(&item)) {
+                link_->told.push_back(std::move(told->told));
+            } else if (const TapeAhead* ahead = std::get_if<TapeAhead>(&item)) {
+                hear();
+                ahead_.tick(ahead->asked);
+            } else if (std::holds_alternative<TapeEnd>(item)) {
+                break;
+            }
+        }
+        hear();
+    }
+
+    // Everything kept that has not been played.
+    void catch_up() {
+        while (!kept_.empty()) {
+            between_ticks();
+            if (!kept_.empty()) {
+                a_tick();
+            }
+        }
+    }
+
+    // The simulations use the physics engine, and there is no host here to
+    // have set it up.
+    physics::Runtime runtime_;
+    host::Reading reading_;
+    std::shared_ptr<host::Link> link_;
+    remote::Ahead ahead_;
+    // What was kept and has not been played; what has been told for the
+    // stage and not taken; and whether some of it could not be read.
+    std::deque<TapeItem> kept_;
+    std::vector<host::Told> told_;
+    bool garbled_ = false;
+};
+
 } // namespace
+
+std::unique_ptr<Reach> reach_replayed(std::string_view before, const std::string& map) {
+    auto replayed = std::make_unique<Replayed>(before, map);
+    if (!replayed->begun()) {
+        std::fprintf(stderr, "ersatsz: the recording does not say how the world stood\n");
+        return nullptr;
+    }
+    return replayed;
+}
 
 std::unique_ptr<Reach> reach_to(std::unique_ptr<host::Host> host, const Reaching& how) {
     // The socket others find the host on, if they are let in.

@@ -44,8 +44,10 @@ commit.
 ## Several players on one screen
 
 - **Three and four players have not been played.** The user played two,
-  with a keyboard and a gamepad, on 2026-12-18. More were only run from
-  recordings made by hand, where it was built without a display.
+  with a keyboard and a gamepad, on 2026-12-18.
+- **No picture of two panes is checked.** The checks that drew two
+  players from made-up device events went with the recordings that held
+  such events (2026-12-19).
 - **Every device is a player of its own.** Someone playing alone cannot
   go from the keyboard to a gamepad and back as they could: the other
   device asks to join as a second player. Chosen without being asked
@@ -127,8 +129,8 @@ commit.
   sent changes, and nothing compares the maps the two ends have.
 - **When the host is not heard from, the world stops** and only the
   readout says why. A client does not look for the host again.
-- **A session on someone else's host is not recorded,** and one played
-  with no window keeps its own time, since nothing else does.
+- **A session played with no window keeps its own time,** since nothing
+  else does.
 - **A character played on another machine is drawn plainly:** straight
   from where one tick left it to the next, with no shadow under it, and
   it jumps when the client had guessed it wrong.
@@ -228,10 +230,6 @@ commit.
   being put somewhere are asked of the account only on other machines.
   They have their own accounts' characters and no others, like anyone;
   but they can read and change what is kept.
-- **A recording of play has the world's accounts without what their
-  passwords are known by,** and played again, anyone is any account
-  they say: so a login that failed when it was recorded does not fail
-  when it is played, and the play goes on from what was asked next.
 - **A character that was named and then backed out of before the host
   answered is made all the same,** and leaves at once: it is the
   account's, and its name is taken.
@@ -375,15 +373,42 @@ once the network steps are done.
 - **The 8-bit picture is not dithered,** so a smooth gradient could show
   bands. None seen yet.
 
+## Recordings
+
+- **A recording shows the world as it went, from where each player saw
+  it, and nothing else.** It holds what the client was told by its host
+  and how each player looked at the world in each frame; nothing of their
+  devices or the interface. So the camera's own code is not run again: a
+  fault in how the camera moved can be watched, but a mend cannot be
+  tried against an old recording. No window of the interface that was
+  open is shown, and nothing can be done in a replay.
+- **Played by another build, a recording goes its own way,** as before.
+  The readout says how many ticks came out other than as they did, since
+  each tick told carries what the simulation came to.
+- **A recording is about 11 kB a second of play** (560 kB for 3000
+  frames alone in the first dungeon), where one of device events was
+  next to nothing; twenty are kept. On a host some way off that loses
+  some of what it sends, every tick told again is kept too: 460 kB for
+  520 frames at one in twenty lost.
+- **To be recorded, a client on its own host follows the host's
+  simulation** as one on another machine does, so the host makes up what
+  it would tell such a client every tick. A tick went from 0.004 ms to
+  0.005 ms in the first dungeon.
+- **Two players, flying and leaving were played back only from made-up
+  device events with no window** (2026-12-19), each picture the same as
+  the session's. No recording of a session in a window has been played.
+- **Only the one check plays a recording:** the first dungeon's picture
+  is drawn again from a recording of its own run and must match. Nothing
+  checks one with a host some way off, or with more than one player.
+
 ## Simulation
 
 - **When a site is placed depends on the clock.** The search for the next
   site runs on another thread and is taken up at the first tick after it
   finishes, so the tick a new site appears on, and becomes solid, varies
-  from run to run. A recording in which a site was placed may play again
-  differently, and two machines would disagree. It belongs with the
-  server: a placement arriving as a message for a stated tick, recorded as
-  input is.
+  from run to run. Clients are told the tick, so they agree with their
+  host, and a recording plays as its session went; but the same session
+  played twice from the start would not place it at the same tick.
 - **Falling more than 0.25 s behind drops the rest.** A frame runs at most
   15 ticks, and time past that is not made up: the world runs slower than
   the clock. Alone that is harmless; shared, a machine behind the others'
@@ -420,7 +445,9 @@ once the network steps are done.
 - **A world or a recording kept before 2026-12-18 is not read.** The
   world was text files then and is a store now (the folder `world` where
   things are kept; `ersatsz-store dump` shows it). The old files are left
-  where they were and the world begins again; an old recording is refused.
+  where they were and the world begins again; an old recording is refused,
+  as is any made before 2026-12-19, when recordings came to hold what the
+  host told and nothing of the players' devices.
   Decided so: nothing kept yet matters.
 - **A world kept another way than the program keeps one is moved aside,
   not brought over.** There is a number for the way it is kept
@@ -461,11 +488,6 @@ once the network steps are done.
 
 ## Interface
 
-- **Nothing in the interface acts on the game yet,** so there is no route
-  from it to `sim::Input`. When a widget first needs one, the action has to
-  reach the game as input that is recorded, as the stage's events are; a
-  recording holds only what reached the stage, so the interface's scripts
-  may change without breaking replays.
 - **A modal window is moved through with the D-pad, not the left stick.**
   The stick is taken while one is open, so the character stops, but it
   moves no focus.
@@ -501,6 +523,13 @@ once the network steps are done.
   ones that fitted), so `ui.luau` repeats the common fields in each.
 - **The toolkit's tests (`tests/interface`) are not type-checked,** on
   purpose: they build partial events and reach into node state.
+- **A request's fields that are left out are not refused where it is
+  asked,** only by the checker: the game takes what is missing as empty,
+  nought or false. A name there is no request of, or a field of the wrong
+  kind, stops the scripts with an error.
+- **The types written for what the client says and what may be asked
+  carry no words about each field** (`assets/interface/types/host.luau`):
+  those are in `src/interface/facts.h` and `requests.h`.
 - **The settings file has no type yet.** A hand-edited settings file is
   checked only by the settings module as it reads it.
 - **No editor has been tried.** `assets/interface/.luaurc` and the files
@@ -533,25 +562,6 @@ once the network steps are done.
 - The buried part of a placed piece showing from under the ground.
 - The ground beside a cutting hiding the character on its ramp, with the
   camera off to one side.
-
-## Queued
-
-Agreed 2026-12-19, in this order:
-
-- **Recordings at the wire.** A recording is for showing a gameplay or
-  rendering bug, and should know nothing of the interface. It is to hold
-  what the client was told by its host, as the bytes that go between
-  machines, and not what the interface asked of the stage: no requests,
-  no kept world, no accounts. Design being settled.
-- **Facts and requests with names.** What the client tells the
-  interface's scripts is lines by position (`joining[6]`), described in
-  six places, and what the scripts ask is a name, a number and some
-  words, so logging in is three requests. To be: facts as records with
-  named fields and lists, declared once and typed for the scripts;
-  requests declared the same way, one to an action; the stage giving its
-  facts in one call in place of `joining()`, `menu()` and `status()`; and
-  the toolkit giving a window's first control the focus, in place of the
-  Tab key the panels make up.
 
 ## Noted for later
 

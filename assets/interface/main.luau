@@ -5,7 +5,7 @@
 -- a character in (join_panel.luau).
 --
 -- What the client gives each frame is host.Facts (types/host.luau, written
--- from interface::kFacts).
+-- from src/interface/facts.h).
 
 local host = require("@host")
 local settings = require("@settings")
@@ -21,11 +21,19 @@ local facts: host.Facts = { frame = 0, status = {} }
 
 local function lines_of(): { string }
     local lines: { string } = {}
-    local fps, drawing, gpu, screen, tick = facts.fps, facts.drawing_ms, facts.gpu_ms, facts.screen_ms, facts.tick_ms
-    if fps and drawing and gpu and screen and tick then
-        table.insert(lines, string.format("frame %d   %.0f fps", facts.frame, fps))
-        table.insert(lines, string.format("drawing %.1f ms: %.1f on the GPU, %.1f on the screen", drawing, gpu, screen))
-        table.insert(lines, string.format("a tick takes %.3f ms", tick))
+    local timing = facts.timing
+    if timing then
+        table.insert(lines, string.format("frame %d   %.0f fps", facts.frame, timing.fps))
+        table.insert(
+            lines,
+            string.format(
+                "drawing %.1f ms: %.1f on the GPU, %.1f on the screen",
+                timing.drawing_ms,
+                timing.gpu_ms,
+                timing.screen_ms
+            )
+        )
+        table.insert(lines, string.format("a tick takes %.3f ms", timing.tick_ms))
     else
         table.insert(lines, string.format("frame %d", facts.frame))
     end
@@ -88,8 +96,8 @@ local entry: host.Entry = {
         follow_readout()
         readout:refresh()
         settings_panel.frame()
-        join_panel.frame(given)
-        main_menu.frame(given)
+        join_panel.frame(given.joining)
+        main_menu.frame(given.menu)
         ui.frame(width, height)
     end,
     event = function(e: host.Event): boolean

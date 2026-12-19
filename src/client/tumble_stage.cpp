@@ -54,8 +54,8 @@ public:
         return {render::Pane{.scene = tumble_scene(world_, meshes_, camera_, drawn_before_)}};
     }
 
-    [[nodiscard]] std::vector<std::string> status() const override {
-        return {"physics test"};
+    void tell(interface::Facts& facts) const override {
+        facts.status = {"physics test"};
     }
 
 private:

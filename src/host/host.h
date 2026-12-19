@@ -90,15 +90,6 @@ struct WorldSetup {
     int levels = 11;
 };
 
-// The world as it is kept in a folder now, as text (see store/dump.h), to
-// be shown or played again: all but what its accounts' passwords are known
-// by, so that whoever has the text has not those, and whoever plays it
-// again is any account they say. Nothing if none is kept there. And the other way: keeps in a
-// folder the world that such text is, beside any there is there already; false if the text is no
-// world's, or it cannot be kept there.
-[[nodiscard]] std::string kept_world(const std::filesystem::path& keep);
-[[nodiscard]] bool keep_world(const std::filesystem::path& keep, std::string_view world);
-
 // The world as it is kept, and its level: the land of the map.
 struct Opened {
     WorldState state;

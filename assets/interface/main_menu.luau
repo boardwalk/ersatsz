@@ -6,8 +6,8 @@
 -- says why it cannot.
 --
 --   local menu = require("./main_menu")
---   menu.frame(facts)              once a frame: opens it, brings it up to
---                                  date, and closes it, as the facts say
+--   menu.frame(facts.menu)         once a frame: opens it, brings it up to
+--                                  date, and closes it, as the fact says
 
 local host = require("@host")
 local ui = require("./ui")
@@ -23,7 +23,7 @@ local told = ""
 local busy = false
 local where = "24642"
 local address = ""
-local shown = ""
+local shown: host.Menu? = nil
 -- Whether the game has said where a host was last joined.
 local offered = false
 
@@ -33,7 +33,7 @@ local window: ui.Window
 -- the choices, and over the others what is done there.
 local function turn(to: string)
     page = to
-    window.title = if to == "host" then "Host a server" elseif to == "join" then "Connect to a server" else "ersatsz"
+    window.title = if to == "host" then "Host a server" elseif to == "connect" then "Connect to a server" else "ersatsz"
 end
 
 local function go(to: string)
@@ -57,8 +57,8 @@ local function asked(words: string, field: ui.Node): ui.Node
     return ui.row({ gap = 8, ui.text({ words, width = 90, color = ui.theme.dim }), field })
 end
 
-local function join()
-    host.request("join", 0, address)
+local function connect()
+    host.request({ what = "connect", address = address })
 end
 
 local function choices(): { ui.Node }
@@ -68,7 +68,7 @@ local function choices(): { ui.Node }
             key = "play",
             width = 220,
             on_click = function()
-                host.request("play")
+                host.request({ what = "play" })
             end,
         }),
         ui.button({
@@ -81,10 +81,10 @@ local function choices(): { ui.Node }
         }),
         ui.button({
             "Connect to a server",
-            key = "join",
+            key = "connect",
             width = 220,
             on_click = function()
-                go("join")
+                go("connect")
             end,
         }),
         ui.button({
@@ -92,7 +92,7 @@ local function choices(): { ui.Node }
             key = "quit",
             width = 220,
             on_click = function()
-                host.request("quit")
+                host.request({ what = "quit" })
             end,
         }),
     }
@@ -116,7 +116,7 @@ local function hosting(): { ui.Node }
                 "Host",
                 key = "go",
                 on_click = function()
-                    host.request("host", 0, where)
+                    host.request({ what = "host", address = where })
                 end,
             }),
             back(),
@@ -124,14 +124,14 @@ local function hosting(): { ui.Node }
     }
 end
 
-local function joining(): { ui.Node }
+local function connecting(): { ui.Node }
     if busy then
         return {
             ui.button({
                 "Cancel",
                 key = "cancel",
                 on_click = function()
-                    host.request("cancel")
+                    host.request({ what = "cancel" })
                 end,
             }),
         }
@@ -149,7 +149,7 @@ local function joining(): { ui.Node }
         ),
         ui.row({
             gap = 8,
-            ui.button({ "Connect", key = "go", on_click = join }),
+            ui.button({ "Connect", key = "go", on_click = connect }),
             back(),
         }),
     }
@@ -157,7 +157,7 @@ end
 
 local function view(): ui.Node
     local column: ui.GroupProps = { gap = 8 }
-    local rows = if page == "host" then hosting() elseif page == "join" then joining() else choices()
+    local rows = if page == "host" then hosting() elseif page == "connect" then connecting() else choices()
     for _, row in rows do
         table.insert(column, row)
     end
@@ -179,30 +179,28 @@ window = ui.window({
     end,
 })
 
-function menu.frame(facts: host.Facts)
-    local given = facts.menu
+function menu.frame(given: host.Menu?)
     if given == nil then
         if window:is_open() then
             window:close()
         end
-        shown = ""
+        shown = nil
         return
     end
     -- Not where, which the field has as it is typed.
-    local now = `{given[1]}\n{given[2]}`
-    if now ~= shown then
-        shown = now
-        told = given[1] or ""
-        busy = given[2] == "1"
-        -- Where a host was last joined, the first time it is said: what
-        -- is typed after that is the player's.
+    if shown == nil or given.told ~= shown.told or given.busy ~= shown.busy then
+        shown = given
+        told = given.told
+        busy = given.busy
+        -- Where a server was last connected to, the first time it is said:
+        -- what is typed after that is the player's.
         if not offered then
             offered = true
-            address = given[3] or ""
+            address = given.address
         end
         -- Something said of connecting is said where it is asked for.
         if busy then
-            turn("join")
+            turn("connect")
         end
         if window:is_open() then
             window:refresh()
@@ -210,9 +208,7 @@ function menu.frame(facts: host.Facts)
     end
     if not window:is_open() then
         window:open()
-        -- The first thing there is to choose has the focus, so that a
-        -- gamepad's button chooses it at once.
-        ui.event({ kind = "key_down", name = "tab", repeated = false, shift = false, ctrl = false, alt = false })
+        window:focus_first()
     end
 end
 

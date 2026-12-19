@@ -94,12 +94,8 @@ public:
         return {render::Pane{}};
     }
 
-    [[nodiscard]] std::vector<std::string> status() const override {
-        return {};
-    }
-
-    [[nodiscard]] std::optional<Stage::Menu> menu() const override {
-        return Stage::Menu{
+    void tell(interface::Facts& facts) const override {
+        facts.menu = interface::Menu{
             .told = finding_ ? finding_->doing() + "..." : told_,
             .busy = finding_ != nullptr,
             .address = address_,
@@ -110,25 +106,25 @@ public:
         return chose_ != Chose::Nothing;
     }
 
-    void request(std::string_view what, double /*value*/, std::string_view text) override {
-        if (what == "cancel") {
+    void request(const interface::Request& asked) override {
+        if (std::holds_alternative<interface::Cancel>(asked)) {
             finding_.reset();
             told_.clear();
         } else if (finding_) {
             // One thing at a time.
-        } else if (what == "play") {
+        } else if (std::holds_alternative<interface::Play>(asked)) {
             chose_ = Chose::Play;
-        } else if (what == "quit") {
+        } else if (std::holds_alternative<interface::Quit>(asked)) {
             chose_ = Chose::Quit;
-        } else if (what == "host") {
-            if (const std::optional<Listening> where = listening_of(text)) {
+        } else if (const auto* host = std::get_if<interface::HostServer>(&asked)) {
+            if (const std::optional<Listening> where = listening_of(host->address)) {
                 where_ = *where;
                 chose_ = Chose::Host;
             } else {
                 told_ = "That's not a valid address.";
             }
-        } else if (what == "join") {
-            address_ = text;
+        } else if (const auto* connect = std::get_if<interface::Connect>(&asked)) {
+            address_ = connect->address;
             join();
         }
     }

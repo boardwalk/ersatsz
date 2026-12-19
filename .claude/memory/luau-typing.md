@@ -45,3 +45,6 @@ that are only tests may be excluded.
 `local entry: host.Entry = {...}`. Add new host functions with their type in
 `kFunctions`, then run `--write`. Open items are under "Luau types" in `issues.md`.
 See [[interface-toolkit]].
+
+**2026-12-19, facts and requests declared once:** what the client tells the scripts is `interface::Facts` (`src/interface/facts.h`: `Menu`, `Joining`, `Character`, `Timing`), and what the scripts ask is `interface::Request`, a variant of small structs each with a `kWhat` name (`src/interface/requests.h`). Each struct says its fields with `describe` (record/fields.h); the host turns them to and from Lua tables through `record::Value`, and `host_types()` writes their Luau types from the same `describe` (a tagged union for `Request`), so `ersatsz-luaucheck` refuses a misspelt request name or field (tried: `what = "qiut"`, `adress =`). Scripts ask with `host.request({ what = "login", name = ..., password = ..., remember = ... })`. A stage gives its facts in `Stage::tell(interface::Facts&)` and takes `Stage::request(const interface::Request&)`. To add a fact or a request: add the field or struct there, run `build/<config>/bin/ersatsz-luaucheck --write`. The toolkit has `win:focus_first()` and `ui.same(a, b)` (deep equality, for "has the fact changed"). Requests are not recorded any more (see [[frame-capture]]).
+

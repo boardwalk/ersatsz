@@ -18,7 +18,7 @@
 - [Discuss before reworking](discuss-before-reworking.md) — on design-shaping notes, reply with diagnosis, rules and choices, and wait for a steer before changing code
 - [Keep it forgiving](keep-it-forgiving.md) — never override the user's tuning or tune harder; bot runs don't measure difficulty
 - [Verifying builds](verifying-builds.md) — build.py commands, checksum and screenshot checks, `ersatsz-viewcheck` and `ersatsz-landcheck` by hand; the client's options trimmed 2026-12-18 (no walk since 2026-12-15), what has run on which machine, how CI results reach me
-- [Frame capture](frame-capture.md) — 2026-12-16: every windowed session recorded (input + ticks + kept world only); --replay draws any frame; use it, not temporary patches; 2026-12-19 to be reworked to record the wire, nothing of the interface
+- [Frame capture](frame-capture.md) — 2026-12-16: every windowed session recorded; --replay draws any frame; use it, not temporary patches; 2026-12-19 reworked: a recording is what the host told plus each seat's look per frame, no device events, any session local or remote
 - [Landscape and far view](landscape-and-far-view.md) — 2026-12-12: terrain is full 3D, no heightfield; mild curve plus haze; planet size open; say "pieces", not "tiles"
 - [Pushing](pushing.md) — the user pushes themselves; do not ask or offer after a commit
 - [Terrain generation](terrain-generation.md) — offline map of control data the game makes land from; rock beds, hollows, flying mode; far form in the vertex shader; 2026-12-14 walls cut into the mesh along the beds' own lines, the map's land stood on by its drawn triangles, cave and dungeon mouths must stay possible; notes in two markdown files at the repo root
@@ -34,10 +34,12 @@
 - [No development gates as checks](no-development-gates-as-checks.md) — 2026-12-16: measures used while building stay in the scratchpad; a permanent check must catch a real regression
 - [Draw between ticks](draw-between-ticks.md) — 2026-12-16: fixed tick stays, no 60 fps cap; seen-only things run per frame, simulated ones blended; `src/host` (was `src/game`) holds what ticks
 - [Interface toolkit](interface-toolkit.md) — 2026-12-17: own Luau toolkit like bzr's ui.lua, distance-field text, linear blending; all 5 steps built, reviewed, fixed and merged to main
-- [Luau typing](luau-typing.md) — 2026-12-17: interface scripts strictly type-checked and linted by ersatsz-luaucheck in check and lint; require ./name and @host/@settings; types generated from C++; tests excluded
+- [Luau typing](luau-typing.md) — 2026-12-17: interface scripts strictly type-checked and linted by ersatsz-luaucheck in check and lint; require ./name and @host/@settings; types generated from C++; tests excluded; 2026-12-19 facts and requests are structs declared once in src/interface/facts.h and requests.h
 - [Picture pipeline](picture-pipeline.md) — 2026-12-17: HDR built; render scale; FSR 3.1 ported from AMD's shaders in place of MSAA; object motion built; next auto render scale
 - [Play modes architecture](play-modes-architecture.md) — 2026-12-18: one binary, optional server, split screen for N; the user's answers on characters, hosting, store, scale, secrets; all 7 steps built (host and link, store, split screen, look-ahead, own transport, sealing, accounts) and the main menu; 2026-12-19 every player has an account and named characters, each seat logs in
 - [The world is the world](world-is-the-world.md) — 2026-12-18: nothing in the world may differ by who looks at it; doors and lying keys are world state, not per player
 - [Game apart from netcode](game-apart-from-netcode.md) — 2026-12-18: flag in issues.md wherever game rules are mixed into the simulate-and-replicate machinery; restructure after the netcode steps, not before
 - [Permissions with accounts](permissions-with-accounts.md) — 2026-12-18: who may fly on a server, and the like, waits for accounts with flags (admin); no special cases before then
 - [Plain interface words](plain-interface-words.md) — 2026-12-19: what the player reads is plain everyday English and little of it; no explanatory lines under forms
+- [Discard over keep](discard-over-keep.md) — 2026-12-19: when a simpler design costs a marginal test or side use, recommend removing it; do not invent a mechanism to keep it
+- [Modes and commands](modes-and-commands.md) — 2026-12-19: flying is a toggle on a character inside the simulation, uniform and not made tight; toggles are commands to the server, a tick carries only per-tick actions

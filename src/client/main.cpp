@@ -73,11 +73,10 @@
 //                   game's own folder for the user unless told otherwise, and
 //                   none with --headless. --settings - leaves every setting
 //                   at its default
-//   --replay FILE   play a recording again (see below), in its own copy of
-//                   the world as it was kept when it began. Played with the
-//                   same options it was recorded with, it shows the same;
-//                   with --headless, as fast as it can, with no bot, and
+//   --replay FILE   play a recording again (see below): nothing else says
+//                   what is played. With --headless, as fast as it can, and
 //                   with the settings a window would have
+//   --record FILE   record the session to FILE, with a window or without
 //   --frames N      exit after N frames
 //   --screenshot F  save the last frame as a PNG
 //   --headless      no window: one tick for every frame, so the same frame
@@ -131,14 +130,16 @@
 // in the game's own folder for the user. Closing the window quits.
 //
 // Every session played in a window is recorded, to be played again with
-// --replay: the newest 20 are kept, in recordings in the game's own folder
-// for the user, named by when they began. A recording holds the world as it
-// was kept when the session began, and for every frame what came from the
-// keyboard, the mouse and gamepads and how many ticks the world went on by:
-// nothing else, not the options, the settings or the build. F12 also marks
-// the frame in the recording, and says which frame it is; the readout at the
-// top left says it too. --replay FILE --frames N --headless --screenshot F draws that
-// frame.
+// --replay, on this machine's host or on another's: the newest 20 are kept,
+// in recordings in the game's own folder for the user, named by when they
+// began. A recording holds what the client was told by its host, and for
+// every frame how many ticks the world went on by and how each player
+// looked at it (client/recording.h): nothing of the players' devices or
+// the interface, and not the options, the settings or the build. Played
+// again, it shows the world as it went, from where each player saw it. F12
+// also marks the frame in the recording, and says which frame it is; the
+// readout at the top left says it too. --replay FILE --frames N --headless
+// --screenshot F draws that frame.
 
 #include "client/hosts.h"
 #include "client/interface_events.h"
@@ -253,8 +254,10 @@ struct Options {
     // Where the world is kept, if asked.
     std::optional<std::string> keep;
     std::optional<std::string> settings;
-    // The recording to play again, if one is asked for.
+    // The recording to play again, if one is asked for; and where the
+    // session is recorded, if that is said.
     std::optional<std::string> replay;
+    std::optional<std::string> record;
     render::Extent size{.width = 1280, .height = 720};
     // Where the camera is put, if anywhere is asked for: how far round, how
     // far above the horizon, and how far off.
@@ -363,6 +366,8 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
         options.settings = value;
     } else if (name == "--replay") {
         options.replay = value;
+    } else if (name == "--record") {
+        options.record = value;
     } else if (name == "--interface") {
         options.interface = value;
     } else if (name == "--frames") {
@@ -501,7 +506,7 @@ Asked handle_events(interface::Host* host, const client::Stage& stage, client::S
             SDL_CloseGamepad(SDL_GetGamepadFromID(event.gdevice.which));
         }
         const std::optional<SDL_Event> share = shared.of(event, taken);
-        if (for_stage != nullptr && share && client::recorded(*share)) {
+        if (for_stage != nullptr && share) {
             for_stage->push_back(*share);
         }
     }
@@ -611,46 +616,20 @@ void read_out(FrameTimer& frames, std::optional<Readout>& readout) {
     frames = {.since = now, .frames = 0, .drawing = 0, .waited = {}};
 }
 
-// What the interface is told each frame: see assets/interface/main.luau.
+// What the interface is told each frame: see interface/facts.h.
 interface::Facts interface_facts(const client::Stage& stage, const TickTimer& timer,
                                  const std::optional<Readout>& readout, Uint64 frame) {
-    interface::Facts facts = {
-        {.name = "frame", .value = static_cast<double>(frame)},
-        {.name = "status", .value = stage.status()},
-    };
-    if (const std::optional<client::Stage::Menu> menu = stage.menu()) {
-        facts.push_back({
-            .name = "menu",
-            .value =
-                std::vector<std::string>{
-                    menu->told,
-                    menu->busy ? "1" : "0",
-                    menu->address,
-                },
-        });
-    }
-    if (const std::optional<client::Stage::Joining> joining = stage.joining()) {
-        facts.push_back({
-            .name = "joining",
-            .value =
-                std::vector<std::string>{
-                    joining->device,
-                    joining->told,
-                    joining->page,
-                    joining->busy ? "1" : "0",
-                    joining->account,
-                    joining->name,
-                },
-        });
-        facts.push_back({.name = "accounts", .value = joining->accounts});
-        facts.push_back({.name = "characters", .value = joining->characters});
-    }
+    interface::Facts facts;
+    facts.frame = frame;
+    stage.tell(facts);
     if (readout) {
-        facts.push_back({.name = "fps", .value = readout->fps});
-        facts.push_back({.name = "drawing_ms", .value = readout->drawing_ms});
-        facts.push_back({.name = "gpu_ms", .value = readout->gpu_ms});
-        facts.push_back({.name = "screen_ms", .value = readout->screen_ms});
-        facts.push_back({.name = "tick_ms", .value = mean_milliseconds(timer)});
+        facts.timing = interface::Timing{
+            .fps = readout->fps,
+            .drawing_ms = readout->drawing_ms,
+            .gpu_ms = readout->gpu_ms,
+            .screen_ms = readout->screen_ms,
+            .tick_ms = mean_milliseconds(timer),
+        };
     }
     return facts;
 }
@@ -666,8 +645,6 @@ std::optional<world::Cell> world_start(const Options& options) {
     return world::Cell(cells(options.start[0]), 0, cells(options.start[1]));
 }
 
-// Whether a bot plays, which it does when asked and with no one at the
-// keyboard: that is, with --headless, unless a recording is played.
 // How far off the host is made out to be, if it is, in ticks.
 std::optional<client::Away> away(const Options& options) {
     if (!options.far) {
@@ -685,8 +662,16 @@ std::optional<client::Away> away(const Options& options) {
     };
 }
 
+// Whether a bot plays, which it does when asked and with no one at the
+// keyboard: that is, with --headless.
 bool bot_plays(const Options& options) {
-    return options.bot || (options.headless && !options.replay);
+    return options.bot || options.headless;
+}
+
+// Whether the session is recorded: with a window, or where that is asked
+// for; and not a recording being played.
+bool recorded(const Options& options) {
+    return (!options.headless || options.record) && !options.replay;
 }
 
 // Where the world is kept, if it is: where asked, or in the game's own
@@ -733,6 +718,7 @@ client::Reaching reaching(const Options& options) {
         .away = away(options),
         .open = options.open,
         .pace = options.headless,
+        .taped = recorded(options),
         .own = where_kept(options),
     };
 }
@@ -746,16 +732,13 @@ std::optional<std::string> read_password() {
 }
 
 // Who plays: the first as was said, if it was; and whether there is anyone
-// to ask, which there is with a window, and in a recording, which has what
-// they answered.
+// to ask, which there is with a window.
 client::Who who_plays(const Options& options) {
-    const bool replayed = options.replay.has_value();
     client::Who who{
         .first = {.login = options.login, .password = {}, .character = options.character},
-        .asks = !options.headless || replayed,
-        .replayed = replayed,
+        .asks = !options.headless,
     };
-    if (options.headless && !replayed) {
+    if (options.headless) {
         who.first.password = read_password;
     }
     return who;
@@ -805,6 +788,7 @@ client::JoinSetup join_setup(const Options& options) {
         .who = who_plays(options),
         .steady = options.headless,
         .pace = options.headless,
+        .taped = recorded(options),
         .own = where_kept(options),
     };
     client::join_at(options.join.value_or(std::string()), remote::kPort, setup);
@@ -873,11 +857,24 @@ struct Clock {
     Uint64 unsimulated = 0;
 };
 
+// A frame to play: how many ticks the world goes on by in it, how long what
+// is only seen goes on by, and how far between ticks it is drawn; and what
+// comes to the stage for it, which is what came from the players' devices
+// and what the interface asked, or the frame of a recording being played.
+struct Frame {
+    std::uint32_t ticks = 0;
+    float seconds = 0.0F;
+    float between = 1.0F;
+    std::vector<SDL_Event> events;
+    std::vector<interface::Request> requests;
+    const client::RecordedFrame* recorded = nullptr;
+};
+
 // The world advances in fixed ticks however long a frame took; what is
-// only seen goes on by as long as the frame took. With the events that came,
-// the frame to play now: how many ticks are due, how long it has been since
-// the last frame, and how far the time left over goes towards the next tick.
-client::RecordedFrame due(Clock& clock, std::vector<SDL_Event> events) {
+// only seen goes on by as long as the frame took. The frame to play now:
+// how many ticks are due, how long it has been since the last frame, and
+// how far the time left over goes towards the next tick.
+Frame due(Clock& clock) {
     const Uint64 now = SDL_GetTicksNS();
     const Uint64 passed = SDL_min(now - clock.previous, kMaxCatchUpNanoseconds);
     clock.previous = now;
@@ -885,14 +882,14 @@ client::RecordedFrame due(Clock& clock, std::vector<SDL_Event> events) {
     const Uint64 ticks = clock.unsimulated / kTickNanoseconds;
     clock.unsimulated -= ticks * kTickNanoseconds;
     return {
-        .events = std::move(events),
         .ticks = static_cast<std::uint32_t>(ticks),
         .seconds = static_cast<float>(static_cast<double>(passed) /
                                       static_cast<double>(kNanosecondsPerSecond)),
         .between = static_cast<float>(static_cast<double>(clock.unsimulated) /
                                       static_cast<double>(kTickNanoseconds)),
-        .marked = false,
+        .events = {},
         .requests = {},
+        .recorded = nullptr,
     };
 }
 
@@ -904,67 +901,38 @@ struct Session {
     const client::Recording* replay = nullptr;
 };
 
-// What came to the stage for the next frame, and how far to go on: read from
+// The next frame to play, and what comes to the stage for it: the next of
 // the recording played, if one is, or nothing if that is over; with no
 // window, a tick a frame, drawn as the tick leaves it; and otherwise as the
 // clock says.
-std::optional<client::RecordedFrame> next_frame(const Options& options, const Session& session,
-                                                Clock& clock, Uint64 frame,
-                                                std::vector<SDL_Event> events,
-                                                std::vector<client::Request> requests) {
+std::optional<Frame> next_frame(const Options& options, const Session& session, Clock& clock,
+                                Uint64 frame, std::vector<SDL_Event> events,
+                                std::vector<interface::Request> requests) {
     if (session.replay != nullptr) {
         if (frame >= session.replay->frames.size()) {
             return std::nullopt;
         }
-        return session.replay->frames[frame];
-    }
-    if (options.headless) {
-        return client::RecordedFrame{
-            .events = std::move(events),
-            .ticks = 1,
-            .seconds = sim::kTickSeconds,
-            .between = 1.0F,
-            .marked = false,
-            .requests = std::move(requests),
+        const client::RecordedFrame& recorded = session.replay->frames[frame];
+        return Frame{
+            .ticks = recorded.ticks,
+            .seconds = recorded.seconds,
+            .between = recorded.between,
+            .events = {},
+            .requests = {},
+            .recorded = &recorded,
         };
     }
-    client::RecordedFrame now = due(clock, std::move(events));
+    // With no window, a tick a frame, drawn as the tick leaves it.
+    Frame now = due(clock);
+    if (options.headless) {
+        now.ticks = 1;
+        now.seconds = sim::kTickSeconds;
+        now.between = 1.0F;
+    }
+    now.events = std::move(events);
     now.requests = std::move(requests);
     return now;
 }
-
-// A folder of its own for the world of a recording that is played, kept in
-// while it plays and gone after: the world as it was kept when the recording
-// began, not as it is kept now, which playing it leaves alone.
-class ReplayFolder {
-public:
-    explicit ReplayFolder(const std::string& world)
-        : path_(std::filesystem::temp_directory_path() /
-                ("ersatsz-replay-" + std::to_string(std::random_device()()))) {
-        std::filesystem::create_directories(path_);
-        if (!world.empty() && !host::keep_world(path_, world)) {
-            std::fprintf(stderr,
-                         "ersatsz: the world the recording began in could not be kept in "
-                         "%s to play it\n",
-                         path_.string().c_str());
-        }
-    }
-    ~ReplayFolder() {
-        std::error_code error;
-        std::filesystem::remove_all(path_, error);
-    }
-    ReplayFolder(const ReplayFolder&) = delete;
-    ReplayFolder& operator=(const ReplayFolder&) = delete;
-    ReplayFolder(ReplayFolder&&) = delete;
-    ReplayFolder& operator=(ReplayFolder&&) = delete;
-
-    [[nodiscard]] const std::filesystem::path& path() const {
-        return path_;
-    }
-
-private:
-    std::filesystem::path path_;
-};
 
 // The recording asked to be played, if one is, having said what is in it;
 // nothing, having said why, if it cannot be read.
@@ -1043,12 +1011,15 @@ bool timed_draw(render::Renderer& renderer, const client::Stage& stage, Interfac
 
 // Gives the stage what came to it for a frame, ticks the world on, and moves
 // what is only seen on to the frame.
-void step(client::Stage& stage, TickTimer& timer, const client::RecordedFrame& now) {
+void step(client::Stage& stage, TickTimer& timer, const Frame& now) {
+    if (now.recorded != nullptr) {
+        stage.play(now.recorded->taped, now.recorded->looks);
+    }
     for (const SDL_Event& event : now.events) {
         stage.handle(event);
     }
-    for (const client::Request& request : now.requests) {
-        stage.request(request.what, request.value, request.text);
+    for (const interface::Request& request : now.requests) {
+        stage.request(request);
     }
     for (std::uint32_t i = 0; i < now.ticks; ++i) {
         tick(stage, timer);
@@ -1059,15 +1030,14 @@ void step(client::Stage& stage, TickTimer& timer, const client::RecordedFrame& n
 // Plays the next frame on the stage, counting it in `frame`, and gives back
 // what came to the stage for it: nothing once the recording played is over,
 // which it says when it first is.
-std::optional<client::RecordedFrame> advance(const Options& options, const Session& session,
-                                             client::Stage& stage, TickTimer& timer, Clock& clock,
-                                             Uint64& frame, bool& over,
-                                             std::vector<SDL_Event> events,
-                                             std::vector<client::Request> requests) {
+std::optional<Frame> advance(const Options& options, const Session& session, client::Stage& stage,
+                             TickTimer& timer, Clock& clock, Uint64& frame, bool& over,
+                             std::vector<SDL_Event> events,
+                             std::vector<interface::Request> requests) {
     if (over) {
         return std::nullopt;
     }
-    std::optional<client::RecordedFrame> now =
+    std::optional<Frame> now =
         next_frame(options, session, clock, frame, std::move(events), std::move(requests));
     if (!now) {
         std::printf("ersatsz: the recording is over, at frame %" SDL_PRIu64 "\n", frame);
@@ -1081,20 +1051,22 @@ std::optional<client::RecordedFrame> advance(const Options& options, const Sessi
 
 // Puts frame number `frame`, just drawn, in the recording being made, if
 // one is: marked if a screenshot was asked for, which says so.
-void record(const Session& session, const Asked& asked, client::RecordedFrame now, Uint64 frame) {
+void record(const Session& session, const Asked& asked, const Frame& played, client::Stage& stage,
+            Uint64 frame) {
     if (session.recorder == nullptr) {
         if (asked.screenshot) {
             std::printf("ersatsz: that is frame %" SDL_PRIu64 "\n", frame);
         }
         return;
     }
-    now.marked = asked.screenshot;
-    // A password is the player's: it is in no recording.
-    for (client::Request& request : now.requests) {
-        if (request.what == "login_with") {
-            request.text.clear();
-        }
-    }
+    const client::RecordedFrame now{
+        .ticks = played.ticks,
+        .seconds = played.seconds,
+        .between = played.between,
+        .marked = asked.screenshot,
+        .looks = stage.looks(),
+        .taped = stage.taped().value_or(std::string()),
+    };
     session.recorder->frame(now);
     if (now.marked) {
         std::printf("ersatsz: marked frame %" SDL_PRIu64 " of %s\n", frame,
@@ -1104,19 +1076,12 @@ void record(const Session& session, const Asked& asked, client::RecordedFrame no
 
 // What the interface has asked of the stage, in handling the frame's events
 // or in drawing the frame before: nothing while a recording is played,
-// which has what was asked then.
-std::vector<client::Request> requests_of(Interface& interface, const Session& session) {
-    std::vector<client::Request> requests;
-    if (interface.host && session.replay == nullptr) {
-        for (interface::Request& request : interface.host->take_requests()) {
-            requests.push_back({
-                .what = std::move(request.what),
-                .value = request.value,
-                .text = std::move(request.text),
-            });
-        }
+// which nobody plays.
+std::vector<interface::Request> requests_of(Interface& interface, const Session& session) {
+    if (!interface.host || session.replay != nullptr) {
+        return {};
     }
-    return requests;
+    return interface.host->take_requests();
 }
 
 // Starts the interface: its type, and with a window, or when one is asked
@@ -1202,7 +1167,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
             asked = handle_events(interface.host ? &*interface.host : nullptr, stage, shared,
                                   session.replay == nullptr ? &events : nullptr);
         }
-        const std::optional<client::RecordedFrame> now =
+        const std::optional<Frame> now =
             advance(options, session, stage, timer, clock, frame, over, std::move(events),
                     requests_of(interface, session));
         tell_interface(options, stage, timer, frame, frames, readout, interface);
@@ -1219,7 +1184,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
             save_screenshot(renderer);
         }
         if (now) {
-            record(session, asked, *now, frame);
+            record(session, asked, *now, stage, frame);
         }
         quit = asked.quit;
         running = !asked.quit && !stage.over() &&
@@ -1238,16 +1203,21 @@ bool begins_with_menu(const Options& options) {
            !options.open && !options.bot && !options.far;
 }
 
-// Playing in a window is recorded, with the world as it is kept before the
-// stage starts keeping it.
-void start_recording(const std::optional<std::filesystem::path>& keep, client::Recorder& recorder,
+// Begins recording what is played on a stage, if it has anything to keep
+// of what goes between it and its host: where that was asked, or as the
+// next recording in the game's own folder.
+void start_recording(const Options& options, client::Stage& stage, client::Recorder& recorder,
                      Session& session) {
+    session.recorder = nullptr;
+    const std::optional<std::string> before = stage.taped();
     const std::optional<std::filesystem::path> own = own_folder();
-    if (!own) {
+    if (!before || (!options.record && !own)) {
         return;
     }
-    const std::filesystem::path path = client::next_recording(*own / "recordings", kRecordingsKept);
-    if (recorder.start(path, keep ? host::kept_world(*keep) : std::string())) {
+    const std::filesystem::path path =
+        options.record ? std::filesystem::path(*options.record)
+                       : client::next_recording(*own / "recordings", kRecordingsKept);
+    if (recorder.start(path, *before)) {
         session.recorder = &recorder;
         session.recorded_to = path;
         std::printf("ersatsz: recording to %s\n", path.string().c_str());
@@ -1257,17 +1227,12 @@ void start_recording(const std::optional<std::filesystem::path>& keep, client::R
 }
 
 // The stage of what was chosen at the menu: the world, alone or with
-// others let in, which is recorded; or a host that was joined, which is
-// not.
+// others let in; or a host that was joined.
 std::unique_ptr<client::Stage> chosen_stage(const Options& options, render::Renderer& renderer,
                                             client::MenuStage& menu,
-                                            const std::optional<std::filesystem::path>& keep,
-                                            client::Recorder& recorder, Session& session) {
+                                            const std::optional<std::filesystem::path>& keep) {
     if (menu.chose() == client::MenuStage::Chose::Join) {
         return menu.take_joined();
-    }
-    if (!options.headless && session.recorder == nullptr) {
-        start_recording(keep, recorder, session);
     }
     client::WorldSetup setup = world_setup(options, keep);
     if (menu.chose() == client::MenuStage::Chose::Host) {
@@ -1304,22 +1269,20 @@ struct Playing {
 // menu; and `good` is false if a frame could not be drawn.
 std::unique_ptr<client::Stage> stage_from_menu(const Playing& playing,
                                                const std::optional<std::filesystem::path>& keep,
-                                               client::Recorder& recorder, Session& session,
-                                               bool& good) {
+                                               const Session& session, bool& good) {
     const std::unique_ptr<client::MenuStage> menu =
         client::make_menu_stage(playing.renderer, join_setup(playing.options));
     std::unique_ptr<client::Stage> stage;
     while (!stage) {
-        // The menu is never recorded: what is typed there is the player's.
-        const Session at_menu{.recorder = nullptr, .recorded_to = {}, .replay = session.replay};
+        // The menu has no host, and nothing of it is recorded.
         bool quit = false;
         good = play(playing.options, playing.renderer, *menu, playing.window, playing.timer,
-                    playing.frame, at_menu, quit);
+                    playing.frame, session, quit);
         if (!good || quit || menu->chose() == client::MenuStage::Chose::Quit ||
             menu->chose() == client::MenuStage::Chose::Nothing) {
             return nullptr;
         }
-        stage = chosen_stage(playing.options, playing.renderer, *menu, keep, recorder, session);
+        stage = chosen_stage(playing.options, playing.renderer, *menu, keep);
         if (!stage) {
             menu->came_to_nothing("That could not be begun: where the game was started says why.");
         }
@@ -1335,17 +1298,16 @@ bool play_from_menu(const Playing& playing, const std::optional<std::filesystem:
     bool good = true;
     bool again = true;
     while (good && again) {
-        const std::unique_ptr<client::Stage> stage =
-            stage_from_menu(playing, keep, recorder, session, good);
+        session.recorder = nullptr;
+        const std::unique_ptr<client::Stage> stage = stage_from_menu(playing, keep, session, good);
         if (!stage) {
             break;
         }
+        start_recording(playing.options, *stage, recorder, session);
         bool quit = false;
         good = play(playing.options, playing.renderer, *stage, playing.window, playing.timer,
                     playing.frame, session, quit);
         again = !quit && stage->over();
-        // What is played next is recorded by itself.
-        session.recorder = nullptr;
     }
     return good;
 }
@@ -1379,14 +1341,10 @@ int run(const Options& options) {
         std::fprintf(stderr, "ersatsz: %s\n", error.c_str());
         return 1;
     }
-    // A recording played keeps its world in a folder of its own.
-    std::optional<ReplayFolder> replay_folder;
-    std::optional<std::filesystem::path> keep = where_kept(options);
+    const std::optional<std::filesystem::path> keep = where_kept(options);
     client::Recorder recorder;
     Session session;
     if (replay) {
-        replay_folder.emplace(replay->world);
-        keep = replay_folder->path();
         session.replay = &*replay;
     }
     TickTimer timer;
@@ -1403,15 +1361,13 @@ int run(const Options& options) {
     if (begins_with_menu(options)) {
         good = play_from_menu(playing, keep, recorder, session);
     } else {
-        // A session on someone else's host is not recorded: there would be
-        // no playing it again without them.
-        if (!replay && !options.headless && !options.join) {
-            start_recording(keep, recorder, session);
-        }
-        const std::unique_ptr<client::Stage> stage = placed_stage(options, *renderer, keep);
+        const std::unique_ptr<client::Stage> stage =
+            replay ? client::make_replay_stage(*renderer, replay->before, kMap, options.headless)
+                   : placed_stage(options, *renderer, keep);
         if (stage == nullptr) {
             return 2;
         }
+        start_recording(options, *stage, recorder, session);
         good = play(options, *renderer, *stage, window, timer, frame, session, quit);
     }
     if (!good) {

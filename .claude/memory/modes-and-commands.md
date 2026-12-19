@@ -1,0 +1,19 @@
+---
+name: modes-and-commands
+description: 2026-12-19 the user's rules for flying and the like — a mode is a toggle that changes a character's rules inside the simulation, uniform, no special cases, not made tight; toggles are commands to the server, the tick carries only per-tick actions
+metadata:
+  type: project
+---
+
+Decided by the user on 2026-12-19, while working out how the camera goes on the wire. Not built when written.
+
+**What the user said**
+- Flying "is essentially a debug mode, and I would really like to not have to build special cases." Flyers should be "part of the simulation ... just ones that follow flying mode rules. Such as no collision". Other modes will come, "such as invulnerability", and "I would like all of that stuff to be handled uniformly."
+- "it seems far simpler to just have it be a toggle that changes the rules of the character. There doesn't need to be any taking off. There doesn't need to be any landing. Hell, if the player gets themselves falling through the world or something, I don't actually fucking care. Again, I want to emphasize, this is a debug mode. We do not need to make it super freaking tight."
+- Speed: "If something silly like camera zoom affects player speed, that should simply not be a thing ... The rule for character speed should be uniform. it should be based on the character's overall state and the position of the joystick."
+- Toggling a mode "would actually be akin to sending a console command to the server, not reacting to a button push." What goes in a tick "is a set of actions that the player wants to perform on that tick", pre-resolved from the bindings into flags, compact; "special actions like toggling flying are a different class of thing."
+- When I proposed skipping ground-making for flyers and a host-side landing rule: "It sounds like you're trying to special case flyers again, and I, again, don't think we should do that."
+
+**Why:** special cases for a debug convenience had spread through the host, the wire, the client and were about to reach the camera message and recordings.
+
+**How to apply:** a mode is per-character state in the simulation, read by the step rules; everything else treats a flyer as any character (ground, prediction, drawing, camera, recording). No rule exists only to make a debug mode safe or pleasant. A mode is turned on and off by a command the client sends the host, checked against the account's flags ([[permissions-with-accounts]]); a key on the client only sends that command. See [[discard-over-keep]], [[game-apart-from-netcode]], [[play-modes-architecture]].

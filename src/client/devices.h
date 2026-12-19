@@ -9,9 +9,8 @@ namespace client {
 
 // What a player's device is holding, the keyboard or a gamepad, known only
 // from the events that come to the stage, and never asked of the devices
-// themselves: so that a recording of the events is all it takes to play a
-// session again. Whoever gives it events gives it those of the one device
-// its player plays with.
+// themselves. Whoever gives it events gives it those of the one device its
+// player plays with.
 //
 // A key or button pressed counts as held until a tick has seen it, even if it
 // is let go first: however long a frame is, a tap within it is not lost.

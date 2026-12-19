@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interface/facts.h"
+#include "interface/requests.h"
 #include "render/scene.h"
 #include "text/fonts.h"
 #include "text/layout.h"
@@ -24,9 +26,8 @@
 //     }
 //
 // frame is called once a frame drawn, with what the client says of how things
-// stand (Facts, as a table of them by name: see kFacts) and the size of the
-// picture, and
-// draws what it shows by calling the host:
+// stand (Facts, as a table: see interface/facts.h) and the size of the
+// picture, and draws what it shows by calling the host:
 //
 //     local host = require("@host")
 //     host.fill(left, top, right, bottom, color)  a rectangle in one colour
@@ -45,10 +46,12 @@
 //     host.unclip()                               puts back the box before
 //     host.text_input(wanted)                     whether the scripts want
 //                                                 text typed: see Event
-//     host.request(what, value, words)            asks the game for something,
-//                                                 by name, with a number and
-//                                                 some words if it takes
-//                                                 them: see Request
+//     host.request({ what = NAME, ... })          asks the game for something,
+//                                                 by name, with what goes
+//                                                 with it: see Request, in
+//                                                 interface/requests.h. It
+//                                                 is the one way the
+//                                                 interface acts on the game
 //
 // The scripts measure in points, each `scale` of the picture's pixels (see
 // Host::frame), from the picture's top left; text sizes are points to the
@@ -93,113 +96,6 @@
 // that runs too long is reported, once until the report changes, and drawn
 // on the picture instead of the interface until it is put right.
 namespace interface {
-
-// What the client tells the interface, by name: a number or some lines.
-struct Fact {
-    std::string name;
-    std::variant<double, std::vector<std::string>> value;
-};
-using Facts = std::vector<Fact>;
-
-// The facts the client gives: each one's name, what it is, whether it is
-// always there, and what it says. The host refuses a fact that is not one of
-// these or not of its kind, and a frame without one that is always there;
-// the scripts' type for them (Facts, in host_types) is written from these.
-struct FactKind {
-    enum class Of : std::uint8_t { Number, Lines };
-    std::string_view name;
-    Of of;
-    bool always;
-    std::string_view about;
-};
-inline constexpr std::array kFacts{
-    FactKind{
-        .name = "frame",
-        .of = FactKind::Of::Number,
-        .always = true,
-        .about = "the frame's number, which --frames takes to play a recording up to it",
-    },
-    FactKind{
-        .name = "status",
-        .of = FactKind::Of::Lines,
-        .always = true,
-        .about = "a few lines from the scene: where the character is, and how the game is going",
-    },
-    FactKind{
-        .name = "menu",
-        .of = FactKind::Of::Lines,
-        .always = false,
-        .about = "while the game is at its menu: what the menu has to say of what was last asked, "
-                 "1 if it is busy with it, and where a host was last joined",
-    },
-    FactKind{
-        .name = "joining",
-        .of = FactKind::Of::Lines,
-        .always = false,
-        .about = "while a player is saying who they are and choosing a character to join as: "
-                 "what they play with, if that is known; what they were told of what they last "
-                 "asked; the page they are at, accounts, login, characters or name; 1 if the "
-                 "game is busy with what they asked; the account they are, once known; and the "
-                 "name an account was last asked for by",
-    },
-    FactKind{
-        .name = "accounts",
-        .of = FactKind::Of::Lines,
-        .always = false,
-        .about = "the accounts remembered on this machine that they may choose from, by name",
-    },
-    FactKind{
-        .name = "characters",
-        .of = FactKind::Of::Lines,
-        .always = false,
-        .about = "their account's characters, a line each of four numbers and a name: the "
-                 "character's number, the sites it has been through, the seconds it has been "
-                 "played, 1 if someone is playing it now, and what it is called",
-    },
-    FactKind{
-        .name = "fps",
-        .of = FactKind::Of::Number,
-        .always = false,
-        .about = "frames a second, over the last half second; it and the times below come "
-                 "after that",
-    },
-    FactKind{
-        .name = "drawing_ms",
-        .of = FactKind::Of::Number,
-        .always = false,
-        .about = "how long drawing a frame took, of which these two",
-    },
-    FactKind{
-        .name = "gpu_ms",
-        .of = FactKind::Of::Number,
-        .always = false,
-        .about = "waiting on the graphics card",
-    },
-    FactKind{
-        .name = "screen_ms",
-        .of = FactKind::Of::Number,
-        .always = false,
-        .about = "waiting on the screen",
-    },
-    FactKind{
-        .name = "tick_ms",
-        .of = FactKind::Of::Number,
-        .always = false,
-        .about = "how long a tick of the game takes",
-    },
-};
-
-// Something the scripts ask of the game: what, by a name the game knows,
-// with a number to go with it, nought if it needs none, and some words,
-// none if it needs none. It is the one way the
-// interface acts on the game, and the client gives it to the game as it
-// gives it the players' devices: so a recording has it, and what was done
-// through the interface happens again when the recording is played.
-struct Request {
-    std::string what;
-    double value = 0.0;
-    std::string text;
-};
 
 // An event from the player's devices, as the interface is given it. `kind`
 // is one of
