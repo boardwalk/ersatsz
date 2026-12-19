@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-Decided by the user on 2026-12-19, while working out how the camera goes on the wire. Not built when written.
+Decided by the user on 2026-12-19, while working out how the camera goes on the wire. Built the same day: `sim::Controller::modes` with `sim::kFlying`, read by the character step (`fly`), set by `Simulation::mode` between ticks; the client asks with `host::Mode{seat, mode, on}`, the host checks the admin flag and tells followers `host::Moded`; `sim::kDown` is the one new action flag, `sim::kFlySpeed` the one speed. The client has no flying code left but the F key that asks.
 
 **What the user said**
 - Flying "is essentially a debug mode, and I would really like to not have to build special cases." Flyers should be "part of the simulation ... just ones that follow flying mode rules. Such as no collision". Other modes will come, "such as invulnerability", and "I would like all of that stuff to be handled uniformly."

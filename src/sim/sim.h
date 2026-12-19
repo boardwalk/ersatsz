@@ -44,8 +44,10 @@ namespace sim {
 constexpr std::uint32_t kTicksPerSecond = 60;
 constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
 
-// What a player asks for on one tick. Whole numbers, so that an input is the
-// same on every machine and small to record or send.
+// What a player asks for on one tick: how far their stick is pushed, and
+// the things they ask to do in it, a bit for each. Whole numbers, so that
+// an input is the same on every machine and small to record or send. What
+// comes of it is for the rules the character is under (see the modes).
 struct Input {
     std::int8_t move_x = 0; // east; 127 is full speed, -127 full speed west
     std::int8_t move_z = 0; // south
@@ -53,7 +55,18 @@ struct Input {
 
     bool operator==(const Input&) const = default;
 };
+// To jump: flying, to go up. And to go down, which only flying does.
 constexpr std::uint8_t kJump = 1;
+constexpr std::uint8_t kDown = 2;
+
+// The modes a character may be in, a bit for each: they change the rules
+// it is stepped by, and nothing else about it. Whoever runs the simulation
+// puts a character in a mode and takes it out, between ticks.
+//
+// Flying, it goes where its stick is pushed and up and down as asked, at
+// one speed, through anything; nothing pulls it down, and no character
+// comes up against it.
+constexpr std::uint8_t kFlying = 1;
 
 // What to ask of a character on one tick when what was asked on two, one
 // after the other, has to be taken at once: it goes where the later one
@@ -88,6 +101,7 @@ struct Rules {
 constexpr float kCharacterRadius = 0.35F;
 constexpr float kCharacterHalfHeight = 0.45F; // of the capsule's straight part: 1.6 m in all
 constexpr float kRunSpeed = 6.0F;             // m/s
+constexpr float kFlySpeed = 20.0F;            // m/s, flying, each way
 constexpr float kGroundPickUp = 50.0F;        // m/s2 gained towards the speed asked for
 constexpr float kGroundBrake = 60.0F;         // m/s2 lost when nothing is asked for
 constexpr float kAirPickUp = 25.0F;
@@ -126,6 +140,7 @@ constexpr std::int32_t kGroundChunks = 2;
 // the physics engine holds. Positions are measured from its partition's
 // origin.
 struct Controller {
+    std::uint8_t modes = 0;               // the modes it is in
     std::uint8_t buttons = 0;             // held on the tick before
     std::uint8_t late_jump = 0;           // ticks left in which a jump is still allowed
     std::uint8_t early_jump = 0;          // ticks left in which a press still counts
@@ -207,6 +222,8 @@ struct CharacterView {
     // The way up of the ground it stands on: straight up in the air, and on
     // ground too steep to stand on.
     world::Vec3 ground_up{0.0F, 1.0F, 0.0F};
+    // The modes it is in.
+    std::uint8_t modes = 0;
 };
 
 class Simulation {
@@ -257,6 +274,8 @@ public:
     void add(CharacterId id, const world::Position& spawn, std::vector<std::uint64_t> keys = {});
     // Takes a character out. Between ticks.
     void remove(CharacterId id);
+    // Has a character be in these modes and no others. Between ticks.
+    void mode(CharacterId id, std::uint8_t modes);
 
     // Something has been placed, or the ground that is made as wanted has
     // changed: all that is gathered round the characters is gathered again,

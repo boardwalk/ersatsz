@@ -356,7 +356,7 @@ FIDELITYFX_FILES = {
 # first dungeon, the land or those inputs are changed on purpose, run the
 # check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "9fcbd3995e69a6cf"
+CHECK_CHECKSUM = "97cf6b36c18b172f"
 
 # What src/scriptcheck prints: a checksum of the results of number arithmetic
 # done by a Luau script. The same rule applies: one value for every machine and
@@ -375,7 +375,9 @@ PHYSICS_CHECKSUM = "c086281db64cff95"
 RENDER_CHECK_SIZE = "640x360"
 
 # The check whose session is also recorded, and then played again from the
-# recording up to the same frame, which has to match the same picture: so a
+# recording up to the same frame: the world has to come out as it went,
+# which the client says, and the picture has to match one of its own, which
+# is the session's but for the camera, a tick behind and not as fine. So a
 # recording that no longer plays as its session went is found out.
 REPLAYED_CHECK = "dungeon"
 
@@ -1209,13 +1211,14 @@ def check_rendering(
         reference = RENDER_CHECK_REFERENCES / f"{name}.png"
         run([sys.executable, "tools/compare_images.py", str(frame), str(reference)])
         if name == REPLAYED_CHECK:
-            check_replay(plan, RENDER_CHECKS[name], reference)
+            check_replay(plan, RENDER_CHECKS[name], RENDER_CHECK_REFERENCES / "replay.png")
     print(f"rendering matches ({config})")
 
 
 def check_replay(plan: Plan, arguments: list[str], reference: Path) -> None:
     """Play the recording a check made of its session up to the frame the
-    check drew, and compare what that shows with the same picture."""
+    check drew, which fails if the world does not come out as it went, and
+    compare what that shows with its picture."""
     frame = plan.out_dir / "render-check-replay.png"
     frame.unlink(missing_ok=True)
     frames = arguments[arguments.index("--frames") + 1]

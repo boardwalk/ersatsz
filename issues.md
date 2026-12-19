@@ -43,6 +43,10 @@ commit.
 
 ## Several players on one screen
 
+- **A player who leaves is in until the host says they have,** which a
+  host some way off takes the way there and back to do: their pane stays
+  that long.
+
 - **Three and four players have not been played.** The user played two,
   with a keyboard and a gamepad, on 2026-12-18.
 - **No picture of two panes is checked.** The checks that drew two
@@ -67,12 +71,6 @@ commit.
   of them has it open, since it is a modal window and only the join
   window is kept to its own player's device. The others' characters stand
   still. Found in review 2026-12-18; the user said to leave it for now.
-- **The others see a flying character where it flies,** though it is out
-  of the simulation. Only seats in this program know where that is: a
-  client somewhere else would have to be told.
-- **Putting down where there is no place to be, in a level on its own,
-  starts the level again** as any putting down does: the character goes
-  back to where it took off, but the doors shut and the keys go back.
 - **Sites are looked for one at a time for all the players,** so that no
   two are found on the same ground. A dozen players each wanting sites
   ahead would wait on each other.
@@ -96,8 +94,6 @@ commit.
   somewhere is drawn standing there, and the first player's joining
   holds the program without drawing. A second player who presses to
   join while the first is still waiting is not heard.
-- **Leaving the program while flying keeps the character where it took
-  off,** with a host some way off: the asking never gets there.
 - **Going back over ticks can undo a portal,** and the seat takes a
   change in how many a character has been through for going through
   one. Not seen; it would be a wrong camera cut.
@@ -238,7 +234,11 @@ commit.
 - **An account that may not fly may not go back to its start either**
   (R, or a gamepad's back button): both are being put somewhere.
 - **Following the simulation needs no account:** anyone who finds a host
-  can see all that happens in its world.
+  can see all that happens in its world, and how every player looks at
+  it.
+- **Every client is told of every character and every camera,** however
+  far off: nothing is kept to those nearby yet (the user, 2026-12-19:
+  to be put right soon).
 
 ## The transport
 
@@ -302,15 +302,16 @@ once the network steps are done.
 - **`sim::Simulation` is the game's simulation and the machine that
   steps it at once:** partitions, hand-off, gathering, snapshots and the
   hash are not apart from characters, keys, doors and portals.
-- **Flying,** a way of getting about while building, has a message each
-  way through the link and a state in the host.
+- **A mode** (flying, so far) is a field of the simulation's character,
+  a change the link names (`Moded`) and an ask of its own (`Mode`) that
+  the host checks against the account.
 - **What a level is made from is the game's, and kept apart:** a recipe
   is a kind and some numbers that only `host/level.cpp` reads. What
   reads bytes still knows that levels and sites are the two things made
   again on arrival.
 - **The stage waits for the game's own answers by name:** a seat knows
   it was put somewhere by finding its character near where it asked,
-  and joining, choosing and flying each have their own way of waiting
+  and joining and choosing each have their own way of waiting
   for a host that is some way off.
 
 ## Portals
@@ -376,32 +377,56 @@ once the network steps are done.
 ## Recordings
 
 - **A recording shows the world as it went, from where each player saw
-  it, and nothing else.** It holds what the client was told by its host
-  and how each player looked at the world in each frame; nothing of their
-  devices or the interface. So the camera's own code is not run again: a
-  fault in how the camera moved can be watched, but a mend cannot be
-  tried against an old recording. No window of the interface that was
-  open is shown, and nothing can be done in a replay.
+  it to within a tick, and nothing else.** It holds what the client was
+  told by its host, which has how every player's camera stood as each
+  tick was asked for; nothing of their devices or the interface. Played
+  again, each camera is moved between how it stood at the last two
+  ticks, so it is a tick behind the frame it was seen in and no finer
+  than a 256th of a metre: a fault that needs the camera exactly where
+  it was on one frame may not show. The camera's own code is not run
+  again, so a mend to it cannot be tried against an old recording. No
+  window of the interface that was open is shown, and nothing can be
+  done in a replay.
+- **Every player's camera is in what every client is told,** so it is in
+  every recording, but there is no way yet to choose to see as another
+  player does: a replay shows the panes the session had.
 - **Played by another build, a recording goes its own way,** as before.
   The readout says how many ticks came out other than as they did, since
-  each tick told carries what the simulation came to.
-- **A recording is about 11 kB a second of play** (560 kB for 3000
-  frames alone in the first dungeon), where one of device events was
-  next to nothing; twenty are kept. On a host some way off that loses
-  some of what it sends, every tick told again is kept too: 460 kB for
-  520 frames at one in twenty lost.
+  each tick told carries what the simulation came to; and with no window
+  the program ends by saying so and failing.
+- **A recording is about 9 kB a second of play while the character
+  moves** (450 kB for 3000 frames alone in the first dungeon: 90 bytes a
+  tick of what the host told and 40 of the camera, most of both the
+  names of their fields), where one of device events was next to
+  nothing; twenty are kept. On a host some way off that loses some of
+  what it sends, every tick told again is kept too: 570 kB for 520
+  frames at one in twenty lost. A terser way of writing what goes
+  between machines, and packing it, are for later (the user,
+  2026-12-19).
 - **To be recorded, a client on its own host follows the host's
   simulation** as one on another machine does, so the host makes up what
   it would tell such a client every tick. A tick went from 0.004 ms to
-  0.005 ms in the first dungeon.
-- **Two players, flying and leaving were played back only from made-up
-  device events with no window** (2026-12-19), each picture the same as
-  the session's. No recording of a session in a window has been played.
-- **Only the one check plays a recording:** the first dungeon's picture
-  is drawn again from a recording of its own run and must match. Nothing
-  checks one with a host some way off, or with more than one player.
+  0.006 ms in the first dungeon.
+- **Two players, a camera turned by hand, flying and leaving were played
+  back only from made-up device events with no window** (2026-12-19),
+  each picture all but the session's. No recording of a session in a
+  window has been played.
+- **Only the one check plays a recording:** the first dungeon is played
+  again from a recording of its own run, which must come out as it went
+  and match a picture of its own. Nothing checks one with a host some
+  way off, or with more than one player.
 
 ## Simulation
+
+- **Flying is a way of getting about while the game is made, and is left
+  loose on purpose** (the user, 2026-12-19). It is a mode of the
+  character in the simulation: it goes where it is pushed at one speed
+  (`sim::kFlySpeed`), through anything, and nothing else about it is
+  other than it was. So it takes keys it flies through and goes through
+  portals; it stops flying wherever it is, inside the ground or not, going
+  as fast as it was; and it is drawn and followed by the camera as any
+  character is, which cannot move far enough out to see the whole land
+  unless the camera's `farthest` setting is raised.
 
 - **When a site is placed depends on the clock.** The search for the next
   site runs on another thread and is taken up at the first tick after it
@@ -564,6 +589,11 @@ once the network steps are done.
   camera off to one side.
 
 ## Noted for later
+
+- A tool for looking through a recording (the user, 2026-12-19): follow
+  any player in range, pause and run it fast, and move the camera by
+  hand if need be. What it needs is in every recording now; nothing of
+  it is built.
 
 - Portals you can see through (planned 2026-12-16) will want some effect
   eventually, such as warping, a glow or particles, so that they read as

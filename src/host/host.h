@@ -197,9 +197,10 @@ private:
         Link* client = nullptr;
         Seat seat = 0;
         sim::CharacterId character = 0;
-        // Whether the character has been taken out of the world, to fly:
-        // the simulation does not have it, and `player` has where it stood
-        // and the keys it holds.
+        // Whether the character has been taken out of the world, as it is
+        // on its way to being put somewhere else or kept: the simulation
+        // does not have it, and `player` has where it stood and the keys
+        // it holds.
         bool lifted = false;
         // What they ask of it in the next tick; or, from a client that
         // says which tick it means, what is asked for each tick to come,
@@ -211,6 +212,10 @@ private:
         std::uint64_t taken_to = 0;
         sim::Input held;
         int held_for = 0;
+        // How the player looks at the world, as their client last said,
+        // and as those who follow were last told: it is only passed on.
+        std::optional<Look> look;
+        std::optional<Look> look_told;
         std::optional<bot::Walker> walker;
         // Where their way had got to when the client was last told.
         std::optional<Going> going;
@@ -285,6 +290,7 @@ private:
     void add_character(sim::CharacterId id, const world::Position& spawn,
                        std::vector<std::uint64_t> keys);
     void remove_character(sim::CharacterId id);
+    void mode_character(sim::CharacterId id, std::uint8_t modes);
     void carry_locks(std::vector<std::uint64_t> taken, std::vector<std::uint64_t> opened);
     [[nodiscard]] std::unique_ptr<world::Journey> journey_of(world::Player& player);
     // A new character's place in the world, with its way placed ahead of

@@ -551,7 +551,7 @@ public:
     }
 
     [[nodiscard]] CharacterView view(const Character& character) const {
-        const bool standing = on_ground(character);
+        const bool standing = on_ground(character) && (character.controller.modes & kFlying) == 0;
         return {
             .feet = feet(character),
             .velocity = from_jolt(character.body->GetLinearVelocity()),
@@ -559,6 +559,7 @@ public:
             .on_ground = standing,
             .ground_up =
                 standing ? from_jolt(ground_normal(character)) : world::Vec3(0.0F, 1.0F, 0.0F),
+            .modes = character.controller.modes,
         };
     }
 
@@ -567,9 +568,13 @@ public:
         return ground_below(world::from_to(origin_, from), reach);
     }
 
-    // The characters here as they stand, for the others to come up against.
+    // The characters here as they stand, for the others to come up against:
+    // not one that is flying, which nothing comes up against.
     void standing(std::vector<Standing>& all) const {
         for (const Character& character : characters_) {
+            if ((character.controller.modes & kFlying) != 0) {
+                continue;
+            }
             all.push_back({
                 .id = character.id,
                 .feet = feet(character),
@@ -1066,7 +1071,38 @@ private:
         }
     }
 
+    // A tick of flying: where the stick is pushed and up or down as asked,
+    // at one speed, through anything. It faces the way it goes.
+    static void fly(Character& character, const Input& input) {
+        Controller& controller = character.controller;
+        float ask_x = static_cast<float>(input.move_x) / 127.0F;
+        float ask_z = static_cast<float>(input.move_z) / 127.0F;
+        const float ask = std::sqrt((ask_x * ask_x) + (ask_z * ask_z));
+        if (ask > 0.05F) {
+            controller.facing = {ask_x / ask, 0.0F, ask_z / ask};
+        }
+        if (ask > 1.0F) {
+            ask_x /= ask;
+            ask_z /= ask;
+        }
+        const float up = ((input.buttons & kJump) != 0 ? 1.0F : 0.0F) -
+                         ((input.buttons & kDown) != 0 ? 1.0F : 0.0F);
+        const JPH::Vec3 speed = JPH::Vec3(ask_x, up, ask_z) * kFlySpeed;
+        JPH::CharacterVirtual& body = *character.body;
+        body.SetPosition(body.GetPosition() + (speed * kTickSeconds));
+        body.SetLinearVelocity(speed);
+        controller.buttons = input.buttons;
+        controller.jumping = false;
+        controller.grounded = 0;
+        controller.late_jump = 0;
+        controller.early_jump = 0;
+    }
+
     void move_character(Character& character, const Input& input) {
+        if ((character.controller.modes & kFlying) != 0) {
+            fly(character, input);
+            return;
+        }
         Controller& controller = character.controller;
         JPH::CharacterVirtual& body = *character.body;
         const bool grounded = on_ground(character);
@@ -1203,6 +1239,10 @@ public:
         gather();
     }
 
+    void mode(CharacterId id, std::uint8_t modes) {
+        partitions_.at(where_.at(id))->character(id).controller.modes = modes;
+    }
+
     void step(const Inputs& inputs, const Rules& rules) {
         // Where every character stands as the tick begins, lowest id first.
         std::vector<Standing> standing;
@@ -1323,6 +1363,7 @@ public:
             const world::Sector first = snapshot.characters.front().column;
             hash = hash_bytes(hash, static_cast<std::uint32_t>(character.column.x - first.x), 4);
             hash = hash_bytes(hash, static_cast<std::uint32_t>(character.column.z - first.z), 4);
+            hash = hash_bytes(hash, controller.modes, 1);
             hash = hash_bytes(hash, controller.buttons, 1);
             hash = hash_bytes(hash, controller.late_jump, 1);
             hash = hash_bytes(hash, controller.early_jump, 1);
@@ -1437,6 +1478,10 @@ void Simulation::add(CharacterId id, const world::Position& spawn,
 
 void Simulation::remove(CharacterId id) {
     state_->remove(id);
+}
+
+void Simulation::mode(CharacterId id, std::uint8_t modes) {
+    state_->mode(id, modes);
 }
 
 void Simulation::placed() {

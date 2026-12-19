@@ -63,6 +63,11 @@ bool Replica::change(const host::Change& change) {
         simulation_->remove(removed->character);
     } else if (const host::Carried* carried = std::get_if<host::Carried>(&change)) {
         simulation_->carry(carried->taken, carried->opened);
+    } else if (const host::Moded* moded = std::get_if<host::Moded>(&change)) {
+        if (!simulation_->has(moded->character)) {
+            return false;
+        }
+        simulation_->mode(moded->character, moded->modes);
     } else if (const host::Sited* sited = std::get_if<host::Sited>(&change)) {
         return site_up_to(sited->site);
     }

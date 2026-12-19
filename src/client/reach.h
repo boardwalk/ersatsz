@@ -27,10 +27,6 @@ public:
     Reach(Reach&&) = delete;
     Reach& operator=(Reach&&) = delete;
 
-    // Whether the host goes on when none of the stage's own players is in
-    // the world: not one that only they play in, which waits for them.
-    [[nodiscard]] virtual bool goes_on() const = 0;
-
     // Asks the host for something other than what a character does in a
     // tick.
     virtual void ask(const host::Asked& asked) = 0;
@@ -40,7 +36,17 @@ public:
     [[nodiscard]] virtual std::vector<host::Told> told() = 0;
 
     // One tick, with what each player asks of their character, by seat.
-    virtual void tick(const std::map<host::Seat, sim::Input>& asked) = 0;
+    // `looks` is how each of them looks at the world as they ask, which
+    // goes to the host with it and changes nothing.
+    virtual void tick(const std::map<host::Seat, sim::Input>& asked,
+                      const std::map<host::Seat, host::Look>& looks) = 0;
+
+    // How the player of a character looked at the world, where that is
+    // known and is to be drawn as it was: of a recording being played. No
+    // other way says.
+    [[nodiscard]] virtual std::optional<host::Look> look_of(sim::CharacterId /*character*/) const {
+        return std::nullopt;
+    }
 
     // Whether the host is this program's own: then whoever plays here runs
     // it, and may do what on another's host only some accounts may, as to
@@ -73,6 +79,12 @@ public:
     // played to play back as the frame's ticks are taken: no other takes
     // notice.
     virtual void play(std::string_view /*taped*/) {}
+
+    // Whether a recording being played has not gone as it went: some of
+    // it could not be read, or a tick came out other than as it did.
+    [[nodiscard]] virtual bool astray() const {
+        return false;
+    }
 };
 
 // The way to a host in this program, which goes with it: as it is, or made

@@ -18,7 +18,7 @@
 - [Discuss before reworking](discuss-before-reworking.md) — on design-shaping notes, reply with diagnosis, rules and choices, and wait for a steer before changing code
 - [Keep it forgiving](keep-it-forgiving.md) — never override the user's tuning or tune harder; bot runs don't measure difficulty
 - [Verifying builds](verifying-builds.md) — build.py commands, checksum and screenshot checks, `ersatsz-viewcheck` and `ersatsz-landcheck` by hand; the client's options trimmed 2026-12-18 (no walk since 2026-12-15), what has run on which machine, how CI results reach me
-- [Frame capture](frame-capture.md) — 2026-12-16: every windowed session recorded; --replay draws any frame; use it, not temporary patches; 2026-12-19 reworked: a recording is what the host told plus each seat's look per frame, no device events, any session local or remote
+- [Frame capture](frame-capture.md) — 2026-12-16: every windowed session recorded; --replay draws any frame; use it, not temporary patches; 2026-12-19 reworked: a recording is what the host told, which has every player's camera per tick; no device events; any session local or remote
 - [Landscape and far view](landscape-and-far-view.md) — 2026-12-12: terrain is full 3D, no heightfield; mild curve plus haze; planet size open; say "pieces", not "tiles"
 - [Pushing](pushing.md) — the user pushes themselves; do not ask or offer after a commit
 - [Terrain generation](terrain-generation.md) — offline map of control data the game makes land from; rock beds, hollows, flying mode; far form in the vertex shader; 2026-12-14 walls cut into the mesh along the beds' own lines, the map's land stood on by its drawn triangles, cave and dungeon mouths must stay possible; notes in two markdown files at the repo root

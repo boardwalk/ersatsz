@@ -69,6 +69,11 @@ public:
     [[nodiscard]] const sim::Simulation* simulation() const;
     // The simulation as the host last told of it.
     [[nodiscard]] const sim::Simulation* told() const;
+    // How each player looks at the world, by their character, as the host
+    // last told of it: those whose clients have said.
+    [[nodiscard]] const std::map<sim::CharacterId, host::Look>& looks() const {
+        return looks_;
+    }
 
     [[nodiscard]] AheadStats stats() const;
 
@@ -95,6 +100,8 @@ private:
     std::map<std::uint64_t, host::Ticked> waiting_;
     // Which seat of the client's each of its characters is played from.
     std::map<sim::CharacterId, host::Seat> seats_;
+    // How each player looks at the world, as the host last told.
+    std::map<sim::CharacterId, host::Look> looks_;
     // What was asked for each tick ahead, by seat, and what each of those
     // ticks was taken with.
     std::map<std::uint64_t, std::map<host::Seat, sim::Input>> sent_;

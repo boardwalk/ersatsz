@@ -115,12 +115,12 @@
 // character, one there is or a new one; and leaves by holding Backspace, or
 // the gamepad's back button, for a second, or by unplugging the gamepad.
 //
-// F, or a gamepad's top face button, takes the character off the ground to
-// fly, through anything, and the same again puts it down where it is. Flying,
-// the same keys move it; space or the bottom face button takes it up, and C
-// or the right face button down. It goes as far each second as the camera is
-// from it, so moving the camera out is how to go faster; and four times that
-// with shift or the right trigger held.
+// F, or a gamepad's top face button, has the character fly, and the same
+// again has it stop: a way of getting about while the game is made, which
+// the host does for whoever it lets. Flying, the character goes where it is
+// pushed at one speed, through anything; space or the bottom face button
+// takes it up, and C or the right face button down. Nothing else is other
+// than it was: it stops flying wherever it is, and falls from there.
 //
 // R, or a gamepad's back button, takes the character back to where it
 // started. The readout at the top left says where it is, in the terms
@@ -132,11 +132,12 @@
 // Every session played in a window is recorded, to be played again with
 // --replay, on this machine's host or on another's: the newest 20 are kept,
 // in recordings in the game's own folder for the user, named by when they
-// began. A recording holds what the client was told by its host, and for
-// every frame how many ticks the world went on by and how each player
-// looked at it (client/recording.h): nothing of the players' devices or
-// the interface, and not the options, the settings or the build. Played
-// again, it shows the world as it went, from where each player saw it. F12
+// began. A recording holds what the client was told by its host, which has
+// how every player looked at the world tick by tick, and for every frame
+// how many ticks the world went on by (client/recording.h): nothing of the
+// players' devices or the interface, and not the options, the settings or
+// the build. Played again, it shows the world as it went, from where each
+// player saw it, to within a tick. F12
 // also marks the frame in the recording, and says which frame it is; the
 // readout at the top left says it too. --replay FILE --frames N --headless
 // --screenshot F draws that frame.
@@ -1013,7 +1014,7 @@ bool timed_draw(render::Renderer& renderer, const client::Stage& stage, Interfac
 // what is only seen on to the frame.
 void step(client::Stage& stage, TickTimer& timer, const Frame& now) {
     if (now.recorded != nullptr) {
-        stage.play(now.recorded->taped, now.recorded->looks);
+        stage.play(now.recorded->taped);
     }
     for (const SDL_Event& event : now.events) {
         stage.handle(event);
@@ -1064,7 +1065,6 @@ void record(const Session& session, const Asked& asked, const Frame& played, cli
         .seconds = played.seconds,
         .between = played.between,
         .marked = asked.screenshot,
-        .looks = stage.looks(),
         .taped = stage.taped().value_or(std::string()),
     };
     session.recorder->frame(now);
@@ -1369,6 +1369,11 @@ int run(const Options& options) {
         }
         start_recording(options, *stage, recorder, session);
         good = play(options, *renderer, *stage, window, timer, frame, session, quit);
+        if (good && stage->astray()) {
+            std::fprintf(stderr, "ersatsz: the recording did not play as it went: it is of "
+                                 "another build, or is not whole\n");
+            good = false;
+        }
     }
     if (!good) {
         return 1;

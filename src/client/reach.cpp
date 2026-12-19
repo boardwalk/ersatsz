@@ -107,6 +107,14 @@ void tape_told(std::optional<Tape>& tape, const host::Link& link) {
     }
 }
 
+// Says how each of the client's players looks at the world, on its end of
+// a link.
+void say_looks(host::Link& link, const std::map<host::Seat, host::Look>& looks) {
+    for (const auto& [seat, look] : looks) {
+        link.asked.emplace_back(host::Looked{.seat = seat, .look = look});
+    }
+}
+
 // A host right here: the stage draws from the host's own simulation, as it
 // stands, and what it asks the host hears at once. To be recorded, it
 // follows the simulation as a client some way off does, for what such a
@@ -129,10 +137,6 @@ public:
         }
     }
 
-    [[nodiscard]] bool goes_on() const override {
-        return others_.has_value();
-    }
-
     void ask(const host::Asked& asked) override {
         host_->link()->asked.push_back(asked);
         host_->hear();
@@ -143,13 +147,15 @@ public:
         return std::exchange(taken_, {});
     }
 
-    void tick(const std::map<host::Seat, sim::Input>& asked) override {
+    void tick(const std::map<host::Seat, sim::Input>& asked,
+              const std::map<host::Seat, host::Look>& looks) override {
         if (tape_) {
             tape_->begin_tick();
         }
         for (const auto& [seat, input] : asked) {
             host_->link()->asked.emplace_back(host::Input{.seat = seat, .input = input, .tick = 0});
         }
+        say_looks(*host_->link(), looks);
         if (pacer_) {
             pacer_->wait();
         }
@@ -235,16 +241,12 @@ public:
         // there and back.
         constexpr int kLongest = 600;
         for (int tick = 0; tick < kLongest && ahead_.simulation() == nullptr; ++tick) {
-            this->tick({});
+            this->tick({}, {});
         }
     }
 
     [[nodiscard]] bool begun() const {
         return ahead_.simulation() != nullptr;
-    }
-
-    [[nodiscard]] bool goes_on() const override {
-        return true;
     }
 
     void ask(const host::Asked& asked) override {
@@ -255,13 +257,15 @@ public:
         return std::exchange(told_, {});
     }
 
-    void tick(const std::map<host::Seat, sim::Input>& asked) override {
+    void tick(const std::map<host::Seat, sim::Input>& asked,
+              const std::map<host::Seat, host::Look>& looks) override {
         if (tape_) {
             tape_->begin_tick();
         }
         tape_told(tape_, *lag_.link());
         std::vector<host::Told> heard = ahead_.hear();
         std::ranges::move(heard, std::back_inserter(told_));
+        say_looks(*lag_.link(), looks);
         ahead_.tick(asked);
         lag_.advance();
         if (pacer_) {
@@ -275,7 +279,7 @@ public:
             others_->send();
         }
         if (tape_) {
-            tape_->looked_ahead(asked);
+            tape_->looked_ahead(asked, looks);
             tape_->end_tick();
         }
     }
@@ -339,7 +343,7 @@ public:
         if (phase_ != Phase::Finding) {
             return false;
         }
-        tick({});
+        tick({}, {});
         waited_ += 1;
         if (begun()) {
             // A host met for the first time is the one this place means
@@ -362,8 +366,7 @@ public:
         return why_;
     }
 
-    // What was asked last goes before the goodbye: where a character that
-    // is flying is to be put down, for one.
+    // What was asked last goes before the goodbye.
     ~Joined() override {
         try {
             joining_.send();
@@ -401,10 +404,6 @@ public:
                                : "the server did not say how the world stands";
     }
 
-    [[nodiscard]] bool goes_on() const override {
-        return true;
-    }
-
     void ask(const host::Asked& asked) override {
         joining_.link()->asked.push_back(asked);
     }
@@ -413,7 +412,8 @@ public:
         return std::exchange(told_, {});
     }
 
-    void tick(const std::map<host::Seat, sim::Input>& asked) override {
+    void tick(const std::map<host::Seat, sim::Input>& asked,
+              const std::map<host::Seat, host::Look>& looks) override {
         if (pace_) {
             pacer_.wait();
         }
@@ -424,10 +424,11 @@ public:
         tape_told(tape_, *joining_.link());
         std::vector<host::Told> heard = ahead_.hear();
         std::ranges::move(heard, std::back_inserter(told_));
+        say_looks(*joining_.link(), looks);
         ahead_.tick(asked);
         joining_.send();
         if (tape_) {
-            tape_->looked_ahead(asked);
+            tape_->looked_ahead(asked, looks);
             tape_->end_tick();
         }
     }
@@ -513,10 +514,6 @@ public:
         return ahead_.simulation() != nullptr;
     }
 
-    [[nodiscard]] bool goes_on() const override {
-        return true;
-    }
-
     void ask(const host::Asked& /*asked*/) override {}
 
     [[nodiscard]] std::vector<host::Told> told() override {
@@ -525,7 +522,8 @@ public:
     }
 
     // The next tick that was kept, if there is one in the frame.
-    void tick(const std::map<host::Seat, sim::Input>& /*asked*/) override {
+    void tick(const std::map<host::Seat, sim::Input>& /*asked*/,
+              const std::map<host::Seat, host::Look>& /*looks*/) override {
         between_ticks();
         if (!kept_.empty()) {
             a_tick();
@@ -534,6 +532,19 @@ public:
 
     [[nodiscard]] const sim::Simulation& simulation() const override {
         return *ahead_.simulation();
+    }
+
+    // How a character's player looked: one of the client's own as they
+    // said when they asked, where the client looked ahead, since what
+    // came back from the host came later; and any other as the host told.
+    [[nodiscard]] std::optional<host::Look> look_of(sim::CharacterId character) const override {
+        if (const auto seat = seats_.find(character); seat != seats_.end()) {
+            if (const auto said = said_.find(seat->second); said != said_.end()) {
+                return said->second;
+            }
+        }
+        const auto told = ahead_.looks().find(character);
+        return told == ahead_.looks().end() ? std::nullopt : std::optional(told->second);
     }
 
     [[nodiscard]] std::vector<std::string> status() const override {
@@ -546,6 +557,10 @@ public:
             status.emplace_back("recording: not all of it could be read");
         }
         return status;
+    }
+
+    [[nodiscard]] bool astray() const override {
+        return garbled_ || ahead_.stats().apart > 0;
     }
 
     // A frame's worth: whatever is left of the frame before is played
@@ -562,6 +577,11 @@ private:
     // the rest for the stage.
     void hear() {
         std::vector<host::Told> heard = ahead_.hear();
+        for (const host::Told& each : heard) {
+            if (const auto* welcome = std::get_if<host::Welcome>(&each)) {
+                seats_[welcome->character] = welcome->seat;
+            }
+        }
         std::ranges::move(heard, std::back_inserter(told_));
         link_->asked.clear();
     }
@@ -592,6 +612,9 @@ private:
             } else if (const TapeAhead* ahead = std::get_if<TapeAhead>(&item)) {
                 hear();
                 ahead_.tick(ahead->asked);
+                for (const auto& [seat, look] : ahead->looks) {
+                    said_[seat] = look;
+                }
             } else if (std::holds_alternative<TapeEnd>(item)) {
                 break;
             }
@@ -620,6 +643,10 @@ private:
     std::deque<TapeItem> kept_;
     std::vector<host::Told> told_;
     bool garbled_ = false;
+    // Which seat each of the client's own characters was played from, and
+    // how the player in each seat last said they looked at the world.
+    std::map<sim::CharacterId, host::Seat> seats_;
+    std::map<host::Seat, host::Look> said_;
 };
 
 } // namespace

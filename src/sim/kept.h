@@ -69,6 +69,7 @@ template <typename Fields> void describe(Fields& fields, Rules& rules) {
 }
 
 template <typename Fields> void describe(Fields& fields, Controller& controller) {
+    fields("modes", controller.modes);
     fields("buttons", controller.buttons);
     fields("late_jump", controller.late_jump);
     fields("early_jump", controller.early_jump);

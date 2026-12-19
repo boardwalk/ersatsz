@@ -16,7 +16,7 @@ namespace {
 static_assert(std::endian::native == std::endian::little,
               "recordings are written as the machine holds numbers, which is little-endian");
 
-constexpr std::string_view kMagic = "ersatsz recording 6\n";
+constexpr std::string_view kMagic = "ersatsz recording 7\n";
 // Written out at least this often, in frames, so that little is lost if the
 // game stops without warning.
 constexpr std::uint64_t kFlushEvery = 60;
@@ -80,59 +80,6 @@ private:
     bool short_ = false;
 };
 
-void put_position(Out& out, const world::Position& position) {
-    out.put(position.sector.x);
-    out.put(position.sector.y);
-    out.put(position.sector.z);
-    out.put(position.offset.x);
-    out.put(position.offset.y);
-    out.put(position.offset.z);
-}
-
-world::Position take_position(In& in) {
-    world::Position position;
-    position.sector.x = in.take<std::int32_t>();
-    position.sector.y = in.take<std::int32_t>();
-    position.sector.z = in.take<std::int32_t>();
-    position.offset.x = in.take<float>();
-    position.offset.y = in.take<float>();
-    position.offset.z = in.take<float>();
-    return position;
-}
-
-// What a look's yes and noes are written as, together.
-constexpr std::uint8_t kFlying = 1;
-constexpr std::uint8_t kBehind = 2;
-constexpr std::uint8_t kJumped = 4;
-
-void put_look(Out& out, const Look& look) {
-    out.put(look.seat);
-    put_position(out, look.eye);
-    put_position(out, look.aim);
-    out.put(look.wider);
-    out.put(look.facing.x);
-    out.put(look.facing.y);
-    out.put(look.facing.z);
-    out.put(static_cast<std::uint8_t>((look.flying ? kFlying : 0U) | (look.behind ? kBehind : 0U) |
-                                      (look.jumped ? kJumped : 0U)));
-}
-
-Look take_look(In& in) {
-    Look look;
-    look.seat = in.take<std::uint32_t>();
-    look.eye = take_position(in);
-    look.aim = take_position(in);
-    look.wider = in.take<float>();
-    look.facing.x = in.take<float>();
-    look.facing.y = in.take<float>();
-    look.facing.z = in.take<float>();
-    const auto flags = in.take<std::uint8_t>();
-    look.flying = (flags & kFlying) != 0;
-    look.behind = (flags & kBehind) != 0;
-    look.jumped = (flags & kJumped) != 0;
-    return look;
-}
-
 } // namespace
 
 bool Recorder::start(const std::filesystem::path& path, std::string_view before) {
@@ -162,10 +109,6 @@ void Recorder::frame(const RecordedFrame& frame) {
     out.put(frame.ticks);
     out.put(frame.seconds);
     out.put(frame.between);
-    out.put(static_cast<std::uint32_t>(frame.looks.size()));
-    for (const Look& look : frame.looks) {
-        put_look(out, look);
-    }
     out.put_text(frame.taped);
     file_ << out.bytes();
     frames_ += 1;
@@ -197,10 +140,6 @@ std::optional<Recording> read_recording(const std::filesystem::path& path) {
         frame.ticks = in.take<std::uint32_t>();
         frame.seconds = in.take<float>();
         frame.between = in.take<float>();
-        const auto looks = in.take<std::uint32_t>();
-        for (std::uint32_t i = 0; i < looks && !in.short_of(); ++i) {
-            frame.looks.push_back(take_look(in));
-        }
         frame.taped = in.take_text();
         if (in.short_of()) {
             break;

@@ -35,6 +35,39 @@ namespace host {
 
 using Seat = std::uint32_t;
 
+// A point in the world to within a 256th of a metre: its sector, and how
+// far into the sector it is along each axis, in 256ths of a metre.
+struct Spot {
+    world::Sector sector;
+    std::uint16_t x = 0;
+    std::uint16_t y = 0;
+    std::uint16_t z = 0;
+
+    bool operator==(const Spot&) const = default;
+};
+[[nodiscard]] Spot spot_of(const world::Position& position);
+[[nodiscard]] world::Position position_of(const Spot& spot);
+
+// How a player looks at the world, which only their client knows: where
+// their camera is and the point it looks at; how much wider than usual it
+// sees, in ten-thousandths of a radian; whether it is still on the near
+// side of a portal their character has gone through; and whether it has
+// jumped from where it was, and not moved there.
+//
+// It is not part of the simulation, and nothing in the world goes by it.
+// A client says it each tick, beside what its player asks (Looked), and
+// the host only passes it on to whoever follows the simulation, so that
+// any of them can see the world as that player does, to within a tick.
+struct Look {
+    Spot eye;
+    Spot aim;
+    std::int16_t wider = 0;
+    bool behind = false;
+    bool jumped = false;
+
+    bool operator==(const Look&) const = default;
+};
+
 // ---- What a client asks ----
 
 // Which characters there are for a seat to play: on a host that keeps
@@ -71,15 +104,26 @@ struct Input {
     std::uint64_t tick = 0;
 };
 
-// A player's character taken out of the world, to fly, which is a way of
-// getting about and not part of the game: it stands nowhere, and nothing
-// touches it, until it is put down. It holds the keys it held.
-struct Lift {
+// How the player in a seat looks at the world now: said each tick, and
+// soon out of date, so that one lost on the way is made up for by the
+// next. The host passes it on and does nothing else with it.
+struct Looked {
     Seat seat = 0;
+    Look look;
 };
 
-// A player's character put down at `feet`, as one new to the world there:
-// where flying leaves it.
+// A player's character put in a mode of the simulation's, or taken out of
+// it (sim::kFlying and the like): a way of getting about and looking at
+// things while the game is made, and not part of the game. It is not what
+// a player asks in a tick, but something said to the host once, as a
+// command would be, which the host does or does not let.
+struct Mode {
+    Seat seat = 0;
+    std::uint8_t mode = 0;
+    bool on = false;
+};
+
+// A player's character put down at `feet`, as one new to the world there.
 struct Place {
     Seat seat = 0;
     world::Position feet;
@@ -116,7 +160,7 @@ struct Reached {
     std::uint64_t ahead = 0;
 };
 
-using Asked = std::variant<List, Join, Leave, Input, Lift, Place, Follow, Reached, Login>;
+using Asked = std::variant<List, Join, Leave, Input, Mode, Place, Follow, Reached, Login, Looked>;
 
 // ---- What a client is told ----
 
@@ -213,13 +257,27 @@ struct Going {
     bool operator==(const Going&) const = default;
 };
 
+// A player has left, as was asked for their seat: their character is out
+// of the world, and the seat is nobody's.
+struct Left {
+    Seat seat = 0;
+};
+
+// How a character's player looks at the world.
+struct Looking {
+    sim::CharacterId character = 0;
+    Look look;
+};
+
 // How the simulation stands, for a client that asked to follow it: all
 // that changes in it, and how many of the sites that have been told are in
 // the world already. Any told after that many is in the world only from
-// the tick that says so.
+// the tick that says so. And how each player whose client has said looks
+// at the world.
 struct Began {
     sim::Snapshot snapshot;
     std::uint32_t sites = 0;
+    std::vector<Looking> looks;
 };
 
 // One thing done to the simulation between two ticks.
@@ -243,7 +301,12 @@ struct Carried {
 struct Sited {
     std::uint32_t site = 0;
 };
-using Change = std::variant<Added, Removed, Carried, Sited>;
+// A character made to be in these modes and no others.
+struct Moded {
+    sim::CharacterId character = 0;
+    std::uint8_t modes = 0;
+};
+using Change = std::variant<Added, Removed, Carried, Sited, Moded>;
 
 // A tick that has been taken, for a client that follows the simulation:
 // what was done to the simulation since the tick before, in order; what was
@@ -256,6 +319,9 @@ using Change = std::variant<Added, Removed, Carried, Sited>;
 // `early` is how many ticks ahead of this one the client had looked, as far
 // as the host had heard when it took the tick, if it had heard: what a
 // client keeps a little over nought, for what it asks to come in time.
+//
+// `looks` is how each player whose way of looking at the world has changed
+// since the tick before looks at it now: beside the simulation, not in it.
 struct Ticked {
     std::uint64_t tick = 0;
     std::vector<Change> changes;
@@ -263,6 +329,7 @@ struct Ticked {
     sim::Rules rules;
     std::uint64_t hash = 0;
     std::optional<std::int64_t> early;
+    std::vector<Looking> looks;
 };
 
 // The host has stopped telling a client that follows of ticks: it had not
@@ -271,7 +338,7 @@ struct Ticked {
 struct Dropped {};
 
 using Told = std::variant<World, Characters, Welcome, Refused, Placed, Going, Began, Ticked,
-                          Dropped, Accounts, LoggedIn, Denied>;
+                          Dropped, Accounts, LoggedIn, Denied, Left>;
 
 // The way between the host and a client in its own program: what each has
 // sent that the other has not taken yet, in the order it was sent.

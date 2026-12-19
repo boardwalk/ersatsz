@@ -16,10 +16,10 @@ namespace client {
 // thing the client was told, as the bytes it would cross between machines
 // as (host/wire.h), in the order it came; where each of the client's ticks
 // began and ended among them; and, for a client that looks ahead of its
-// host, what its players asked in each tick, which is what it looked ahead
-// with. Played back in that order into a client's end of a link, it leaves
-// the client's simulation as it was at every tick, whatever host there
-// was and however far off.
+// host, what its players asked in each tick and how each looked at the
+// world, which is what it looked ahead with and how its own were seeing. Played back in that order
+// into a client's end of a link, it leaves the client's simulation as it was at every tick,
+// whatever host there was and however far off.
 class Tape {
 public:
     // Something the host told has come.
@@ -27,8 +27,10 @@ public:
     // A tick of the client's begins, and ends.
     void begin_tick();
     void end_tick();
-    // The client looked a tick ahead, with what its players asked, by seat.
-    void looked_ahead(const std::map<host::Seat, sim::Input>& asked);
+    // The client looked a tick ahead, with what its players asked and how
+    // each looked at the world, by seat.
+    void looked_ahead(const std::map<host::Seat, sim::Input>& asked,
+                      const std::map<host::Seat, host::Look>& looks);
 
     // What has been put on it since this was last taken.
     [[nodiscard]] std::string take();
@@ -45,6 +47,7 @@ struct TapeBegin {};
 struct TapeEnd {};
 struct TapeAhead {
     std::map<host::Seat, sim::Input> asked;
+    std::map<host::Seat, host::Look> looks;
 };
 using TapeItem = std::variant<TapeTold, TapeBegin, TapeEnd, TapeAhead>;
 

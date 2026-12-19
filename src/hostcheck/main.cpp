@@ -76,6 +76,7 @@ struct Heard {
     std::size_t placed = 0;
     std::size_t worlds = 0;
     int logged_in = 0;
+    std::vector<host::Left> left;
 };
 
 Heard heard(host::Host& host) {
@@ -96,6 +97,8 @@ Heard heard(host::Host& host) {
             all.placed += 1;
         } else if (std::holds_alternative<host::World>(each)) {
             all.worlds += 1;
+        } else if (const auto* gone = std::get_if<host::Left>(&each)) {
+            all.left.push_back(*gone);
         } else if (std::holds_alternative<host::LoggedIn>(each)) {
             all.logged_in += 1;
         }
@@ -461,10 +464,10 @@ void checks_bytes() {
     if (far.welcomes.empty()) {
         return;
     }
-    // Flying, put down, and gone.
-    asks.emplace_back(host::Lift{.seat = 1});
+    // Flying, put somewhere, and gone.
+    asks.emplace_back(host::Mode{.seat = 1, .mode = sim::kFlying, .on = true});
     for (int tick = 0; tick < 30; ++tick) {
-        far.turn(host);
+        far.turn(host, {{1, {.buttons = sim::kJump}}});
     }
     asks.emplace_back(host::Place{.seat = 1, .feet = far.welcomes.front().start});
     for (int tick = 0; tick < 30; ++tick) {
@@ -653,20 +656,112 @@ void checks_flying() {
     const world::Position stood = simulation.character(flier).feet;
     // The second stood 1.2 m east of the first, which walks east through
     // where it was.
-    static_cast<void>(asked(host, host::Lift{.seat = 2}));
+    // It flies where it stands, the first walking through it, and then goes
+    // up for a second.
+    static_cast<void>(asked(host, host::Mode{.seat = 2, .mode = sim::kFlying, .on = true}));
     for (int tick = 0; tick < 60; ++tick) {
         host.link()->asked.emplace_back(host::Input{.seat = 1, .input = {.move_x = 127}});
         host.tick();
     }
-    expect(world::from_to(from, simulation.character(walker).feet).x > 3.0F,
-           "a character that is flying is in nobody's way");
+    expect(world::from_to(from, simulation.character(walker).feet).x > 3.0F &&
+               apart(simulation.character(flier).feet, stood) < 0.01F,
+           "a character that is flying is in nobody's way, and nothing pulls it down");
+    for (int tick = 0; tick < 60; ++tick) {
+        host.link()->asked.emplace_back(host::Input{.seat = 2, .input = {.buttons = sim::kJump}});
+        host.tick();
+    }
+    const float risen = world::from_to(stood, simulation.character(flier).feet).y;
+    expect(std::abs(risen - sim::kFlySpeed) < 0.5F && follower.in_step(host),
+           "it goes up as it is asked, at the speed of flying, and one that follows has it so");
+    static_cast<void>(asked(host, host::Mode{.seat = 2, .mode = sim::kFlying, .on = false}));
+    // It goes on up for a moment, as fast as it was going, and comes down.
+    for (int tick = 0; tick < 240; ++tick) {
+        host.tick();
+    }
+    expect(std::abs(world::from_to(stood, simulation.character(flier).feet).y) < 0.1F &&
+               follower.in_step(host),
+           "and no longer flying it falls to the ground, as anything does");
     const world::Position down = world::moved(stood, {0.0F, 0.0F, 3.0F});
     static_cast<void>(asked(host, host::Place{.seat = 2, .feet = down}));
     expect(apart(simulation.character(flier).feet, down) < 0.01F,
-           "and is in the world again where it is put down");
+           "a character is in the world where it is put");
     host.tick();
-    expect(follower.in_step(host) && follower.ticks == 61,
-           "and one that follows has it out of the world and in again as the host does");
+    expect(follower.in_step(host) && follower.ticks == 361,
+           "and one that follows has it there as the host does");
+}
+
+// How a player looks at the world is not in the simulation: the host only
+// passes it on to whoever follows, with the tick after it changes; and a
+// player who leaves is told that they have.
+void checks_looks() {
+    host::Host host(floor_level(), std::nullopt, nullptr, false);
+    static_cast<void>(heard(host));
+    const Heard in = asked(host, host::Join{.seat = 1, .character = std::nullopt, .name = {}});
+    if (in.welcomes.empty()) {
+        expect(false, "a player joins a level, to look at it");
+        return;
+    }
+    const world::Position at = host.simulation().character(in.welcomes.front().character).feet;
+    const world::Position eye = world::moved(at, {1.2345F, 2.5F, -4.0F});
+    expect(apart(host::position_of(host::spot_of(eye)), eye) < 0.004F,
+           "a spot is where it was to within a 256th of a metre each way");
+    host::Look look{
+        .eye = host::spot_of(eye),
+        .aim = host::spot_of(at),
+        .wider = 120,
+        .behind = false,
+        .jumped = true,
+    };
+    static_cast<void>(asked(host, host::Looked{.seat = 1, .look = look}));
+    host.tick();
+    // Whoever begins to follow is told how everyone looks; then nothing
+    // more of it until it changes.
+    const std::shared_ptr<host::Link> watching = host.connect();
+    watching->asked.emplace_back(host::Follow{.again = false});
+    host.tick();
+    std::vector<host::Looking> began;
+    std::size_t since = 0;
+    host::Reading reading("");
+    bool as_bytes = true;
+    const auto take = [&] {
+        std::vector<host::Looking> looks;
+        for (; !watching->told.empty(); watching->told.pop_front()) {
+            const host::Told& each = watching->told.front();
+            if (const auto* start = std::get_if<host::Began>(&each)) {
+                began = start->looks;
+            } else if (const auto* ticked = std::get_if<host::Ticked>(&each)) {
+                looks.insert(looks.end(), ticked->looks.begin(), ticked->looks.end());
+                // And it crosses as bytes whole.
+                const std::optional<host::Told> back = reading.told(host::wire_of(each));
+                const auto* read = back ? std::get_if<host::Ticked>(&*back) : nullptr;
+                as_bytes =
+                    as_bytes && read != nullptr && read->looks.size() == ticked->looks.size();
+                for (std::size_t i = 0; as_bytes && i < read->looks.size(); ++i) {
+                    as_bytes = read->looks[i].look == ticked->looks[i].look;
+                }
+            }
+        }
+        return looks;
+    };
+    since = take().size();
+    expect(began.size() == 1 && began.front().character == in.welcomes.front().character &&
+               began.front().look == look && since == 0,
+           "one that begins to follow is told how each player looks, and no more until it "
+           "changes");
+    look.aim = host::spot_of(world::moved(at, {0.5F, 0.0F, 0.0F}));
+    look.jumped = false;
+    const std::uint64_t hash = host.simulation().hash();
+    static_cast<void>(asked(host, host::Looked{.seat = 1, .look = look}));
+    expect(host.simulation().hash() == hash, "how a player looks changes nothing in the world");
+    host.tick();
+    const std::vector<host::Looking> changed = take();
+    host.tick();
+    expect(changed.size() == 1 && changed.front().look == look && take().empty() && as_bytes,
+           "a look that changes is passed on with the next tick, once, and crosses as bytes");
+    const Heard gone = asked(host, host::Leave{.seat = 1});
+    const Heard nobody = asked(host, host::Leave{.seat = 1});
+    expect(gone.left.size() == 1 && gone.left.front().seat == 1 && nobody.left.empty(),
+           "a player who leaves is told they have, and a seat with nobody in it is not");
 }
 
 // A level on its own: every player is new, and each has its own seat,
@@ -885,18 +980,21 @@ void checks_accounts(const std::shared_ptr<const world::MapLand>& map,
         // Flying is for whoever runs the host: an account not let to is
         // left on the ground.
         const sim::CharacterId who = joined.welcomes.front().character;
-        static_cast<void>(ask(host, *one, {host::Lift{.seat = 1}}));
-        expect(host.simulation().has(who), "an account that is not let to fly does not");
+        static_cast<void>(
+            ask(host, *one, {host::Mode{.seat = 1, .mode = sim::kFlying, .on = true}}));
+        expect(host.simulation().character(who).modes == 0,
+               "an account that is not let to fly does not");
         // Whoever runs the host says who they are like anyone, and may.
         const Answered own = ask(host, *host.link(),
                                  {
                                      host::Join{.seat = 1, .character = {}, .name = "Cat"},
                                      host::Login{.seat = 1, .name = "cat", .proof = {3}},
                                      host::Join{.seat = 1, .character = {}, .name = "Cat"},
-                                     host::Lift{.seat = 1},
+                                     host::Mode{.seat = 1, .mode = sim::kFlying, .on = true},
                                  });
         expect(own.refused == 1 && own.logged_in && own.welcomes.size() == 1 &&
-                   !host.simulation().has(own.welcomes.front().character),
+                   host.simulation().character(own.welcomes.front().character).modes ==
+                       sim::kFlying,
                "a player of the host's own client says who they are too, and may fly");
         host.tick();
     }
@@ -936,8 +1034,9 @@ void checks_accounts(const std::shared_ptr<const world::MapLand>& map,
         return;
     }
     const sim::CharacterId who = joined.welcomes.front().character;
-    static_cast<void>(ask(host, *link, {host::Lift{.seat = 1}}));
-    expect(!host.simulation().has(who), "and an account that is let to fly does");
+    static_cast<void>(ask(host, *link, {host::Mode{.seat = 1, .mode = sim::kFlying, .on = true}}));
+    expect(host.simulation().character(who).modes == sim::kFlying,
+           "and an account that is let to fly does");
 }
 
 void checks_world(const std::shared_ptr<const world::MapLand>& map,
@@ -1057,6 +1156,7 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
 int run(const char* map_path) {
     const physics::Runtime runtime;
     checks_level();
+    checks_looks();
     checks_level_shared();
     checks_flying();
     checks_ahead_alone();

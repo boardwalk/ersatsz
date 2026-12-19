@@ -71,6 +71,10 @@ std::vector<host::Told> Ahead::hear() {
             last_ = {};
             waiting_.clear();
             guessed_.clear();
+            looks_.clear();
+            for (const host::Looking& looking : began->looks) {
+                looks_[looking.character] = looking.look;
+            }
             continue;
         } else if (std::holds_alternative<host::Dropped>(each)) {
             // The host gave up telling: asked again, it says how things
@@ -117,6 +121,9 @@ void Ahead::take_told() {
         if (ticked.early) {
             least_early_ = std::min(least_early_.value_or(*ticked.early), *ticked.early);
             watched_ += 1;
+        }
+        for (const host::Looking& looking : ticked.looks) {
+            looks_[looking.character] = looking.look;
         }
         // What was asked and guessed for it is done with.
         sent_.erase(sent_.begin(), sent_.upper_bound(ticked.tick));

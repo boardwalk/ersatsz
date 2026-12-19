@@ -20,24 +20,6 @@
 
 namespace client {
 
-// How one of a stage's players looked at the world in a frame, which only
-// their client knows and a recording keeps: their seat; where their camera
-// was, the point it looked at, and how much wider than usual it saw, in
-// radians; which way their character faced while it flew; and whether they
-// were flying, whether the camera was still on the near side of a portal
-// their character had gone through, and whether it had jumped from where
-// it was the frame before.
-struct Look {
-    std::uint32_t seat = 0;
-    world::Position eye;
-    world::Position aim;
-    float wider = 0.0F;
-    world::Vec3 facing;
-    bool flying = false;
-    bool behind = false;
-    bool jumped = false;
-};
-
 // Something the client can run and show: a world, how it is drawn, and how
 // the player's devices reach it. The client's main loop only knows this.
 //
@@ -95,20 +77,20 @@ public:
 
     // For a recording of the session (client/recording.h): what has gone
     // between the stage and its host since this was last asked, which is
-    // nothing from a stage that has no host or is not being recorded; and
-    // how each player looked at the world in the frame just played.
+    // nothing from a stage that has no host or is not being recorded.
     [[nodiscard]] virtual std::optional<std::string> taped() {
         return std::nullopt;
     }
-    [[nodiscard]] virtual std::vector<Look> looks() const {
-        return {};
-    }
 
     // A frame of a recording being played, given before the frame's ticks:
-    // what went between the stage and its host in it, and how each player
-    // looked at the world in it. Only the stage of a recording takes
-    // notice (make_replay_stage).
-    virtual void play(std::string_view /*taped*/, const std::vector<Look>& /*looks*/) {}
+    // what went between the stage and its host in it. Only the stage of a
+    // recording takes notice (make_replay_stage). And whether the
+    // recording has not gone as it went: some of it could not be read, or
+    // the world came out other than as it did.
+    virtual void play(std::string_view /*taped*/) {}
+    [[nodiscard]] virtual bool astray() const {
+        return false;
+    }
 
     // Shows how things are made, or stops: the edges of every triangle drawn
     // over the picture. A stage with nothing of the kind takes no notice.

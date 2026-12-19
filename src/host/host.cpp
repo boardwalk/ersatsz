@@ -459,6 +459,11 @@ void Host::remove_character(sim::CharacterId id) {
     simulation_->remove(id);
 }
 
+void Host::mode_character(sim::CharacterId id, std::uint8_t modes) {
+    changes_.emplace_back(Moded{.character = id, .modes = modes});
+    simulation_->mode(id, modes);
+}
+
 void Host::carry_locks(std::vector<std::uint64_t> taken, std::vector<std::uint64_t> opened) {
     changes_.emplace_back(Carried{.taken = taken, .opened = opened});
     simulation_->carry(std::move(taken), std::move(opened));
@@ -591,11 +596,20 @@ bool Host::hear_player(Link& link, const Asked& asked) {
         if (Playing* playing = in_seat(link, input->seat)) {
             hear_input(*playing, *input);
         }
-    } else if (const Lift* lifting = std::get_if<Lift>(&asked)) {
-        // Flying is for whoever runs the host, and those it lets.
-        if (Playing* playing = in_seat(link, lifting->seat);
-            playing != nullptr && may(*client, lifting->seat, account::kAdmin)) {
-            lift(*playing);
+    } else if (const Looked* looked = std::get_if<Looked>(&asked)) {
+        // Only passed on: see tell_tick.
+        if (Playing* playing = in_seat(link, looked->seat)) {
+            playing->look = looked->look;
+        }
+    } else if (const Mode* mode = std::get_if<Mode>(&asked)) {
+        // A mode is for whoever runs the host, and those it lets.
+        if (Playing* playing = in_seat(link, mode->seat);
+            playing != nullptr && simulation_->has(playing->character) &&
+            may(*client, mode->seat, account::kAdmin)) {
+            const unsigned now = simulation_->character(playing->character).modes;
+            const unsigned which = mode->mode & unsigned{sim::kFlying};
+            mode_character(playing->character,
+                           static_cast<std::uint8_t>(mode->on ? now | which : now & ~which));
         }
     } else if (const Place* place = std::get_if<Place>(&asked)) {
         // Somewhere that is nowhere is not asked for by anything of ours.
@@ -642,10 +656,17 @@ void Host::hear_follower(Client& client, const Asked& asked) {
         client.follows = true;
         client.again = follow->again;
         client.knows = changes_.size();
-        client.link->told.emplace_back(Began{
+        Began began{
             .snapshot = simulation_->save(),
             .sites = static_cast<std::uint32_t>(holed_),
-        });
+            .looks = {},
+        };
+        for (const std::unique_ptr<Playing>& playing : playing_) {
+            if (playing->look) {
+                began.looks.push_back({.character = playing->character, .look = *playing->look});
+            }
+        }
+        client.link->told.emplace_back(std::move(began));
     }
 }
 
@@ -834,6 +855,9 @@ void Host::leave(const Link& client, Seat seat) {
         abandoned_.push_back(std::move(playing->searching));
     }
     std::erase_if(playing_, [&](const auto& each) { return each.get() == playing; });
+    if (Client* whose = client_of(client)) {
+        whose->link->told.emplace_back(Left{.seat = seat});
+    }
 }
 
 bool Host::clear_of_others(const Playing& playing, const world::Position& at) const {
@@ -942,6 +966,15 @@ void Host::tell_again(Client& client, Ticked ticked) {
 void Host::tell_tick(const sim::Inputs& inputs, const sim::Rules& rules) {
     constexpr std::size_t kMostUnsaid = std::size_t{10} * sim::kTicksPerSecond;
     const std::uint64_t tick = simulation_->tick();
+    // How each player whose way of looking at the world has changed looks
+    // at it now.
+    std::vector<Looking> looks;
+    for (const std::unique_ptr<Playing>& playing : playing_) {
+        if (playing->look && playing->look != playing->look_told) {
+            looks.push_back({.character = playing->character, .look = *playing->look});
+            playing->look_told = playing->look;
+        }
+    }
     for (Client& client : clients_) {
         if (client.follows) {
             const auto first = changes_.begin() + static_cast<std::ptrdiff_t>(client.knows);
@@ -952,6 +985,7 @@ void Host::tell_tick(const sim::Inputs& inputs, const sim::Rules& rules) {
                 .rules = rules,
                 .hash = simulation_->hash(),
                 .early = std::nullopt,
+                .looks = looks,
             };
             if (client.ahead) {
                 ticked.early =

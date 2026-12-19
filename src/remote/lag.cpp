@@ -59,7 +59,8 @@ void Lag::advance() {
     for (; !client_end_->asked.empty(); client_end_->asked.pop_front()) {
         const host::Asked& asked = client_end_->asked.front();
         const bool may_be_lost = std::holds_alternative<host::Input>(asked) ||
-                                 std::holds_alternative<host::Reached>(asked);
+                                 std::holds_alternative<host::Reached>(asked) ||
+                                 std::holds_alternative<host::Looked>(asked);
         if (may_be_lost && lost()) {
             continue;
         }

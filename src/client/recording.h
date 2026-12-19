@@ -15,26 +15,25 @@ namespace client {
 // A play session as it can be played again, to show someone what happened
 // in the game or in the picture: what the client was told by its host, as
 // it goes between machines (client/tape.h), which is all that changes the
-// world; and for every frame how many ticks the world went on by, how long
-// the frame was and how far between ticks it was drawn, and how each
-// player looked at the world in it (Look), which only their client knew.
+// world and has how every player looked at it, tick by tick; and for every
+// frame how many ticks the world went on by, how long the frame was and
+// how far between ticks it was drawn.
 //
 // Nothing else. It has nothing of the players' devices or of the
 // interface, so neither is played again: what is seen is the world as it
-// went, from where each player saw it. And nothing of how the game was
-// set up: a session played again by another build goes its own way.
+// went, from where each player saw it, to within a tick. And nothing of
+// how the game was set up: a session played again by another build goes
+// its own way.
 
 // One frame of a session: the ticks the world went on by in it, the seconds
 // what is only seen went on by, how far from the last tick to the next the
-// world was drawn, from 0 to 1, whether the player marked it; how each
-// player looked at the world in it; and what went between the stage and
-// its host in it. See Stage::frame.
+// world was drawn, from 0 to 1, whether the player marked it; and what
+// went between the stage and its host in it. See Stage::frame.
 struct RecordedFrame {
     std::uint32_t ticks = 0;
     float seconds = 0.0F;
     float between = 1.0F;
     bool marked = false;
-    std::vector<Look> looks;
     std::string taped;
 };
 

@@ -30,14 +30,27 @@ template <typename Fields> void describe(Fields& fields, Leave& leave) {
     fields("seat", leave.seat);
 }
 
+// A look goes as a list of whole numbers: the sector of the eye and how far
+// into it, the same of what it looks at, how much wider it sees, and
+// whether it is behind a portal and whether it jumped.
+[[nodiscard]] record::Value kept(const Look& look);
+[[nodiscard]] bool kept_as(const record::Value& value, Look& look);
+
 template <typename Fields> void describe(Fields& fields, Input& input) {
     fields("seat", input.seat);
     fields("input", input.input);
     fields("tick", input.tick);
 }
 
-template <typename Fields> void describe(Fields& fields, Lift& lift) {
-    fields("seat", lift.seat);
+template <typename Fields> void describe(Fields& fields, Looked& looked) {
+    fields("seat", looked.seat);
+    fields("look", looked.look);
+}
+
+template <typename Fields> void describe(Fields& fields, Mode& mode) {
+    fields("seat", mode.seat);
+    fields("mode", mode.mode);
+    fields("on", mode.on);
 }
 
 template <typename Fields> void describe(Fields& fields, Place& place) {
@@ -92,9 +105,18 @@ template <typename Fields> void describe(Fields& fields, Going& going) {
     fields("done", going.done);
 }
 
+template <typename Fields> void describe(Fields& fields, Left& left) {
+    fields("seat", left.seat);
+}
+
+// A character and how its player looks, as a list of the two.
+[[nodiscard]] record::Value kept(const Looking& looking);
+[[nodiscard]] bool kept_as(const record::Value& value, Looking& looking);
+
 template <typename Fields> void describe(Fields& fields, Began& began) {
     fields("snapshot", began.snapshot);
     fields("sites", began.sites);
+    fields("looks", began.looks);
 }
 
 template <typename Fields> void describe(Fields& /*fields*/, Dropped& /*dropped*/) {}
@@ -134,6 +156,11 @@ template <typename Fields> void describe(Fields& fields, Sited& sited) {
     fields("site", sited.site);
 }
 
+template <typename Fields> void describe(Fields& fields, Moded& moded) {
+    fields("character", moded.character);
+    fields("modes", moded.modes);
+}
+
 template <typename Fields> void describe(Fields& fields, Ticked& ticked) {
     fields("tick", ticked.tick);
     fields("changes", ticked.changes);
@@ -141,6 +168,7 @@ template <typename Fields> void describe(Fields& fields, Ticked& ticked) {
     fields("rules", ticked.rules);
     fields("hash", ticked.hash);
     fields("early", ticked.early);
+    fields("looks", ticked.looks);
 }
 
 } // namespace host

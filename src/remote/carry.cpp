@@ -108,7 +108,8 @@ void Joining::send() {
         for (; !link_->asked.empty(); link_->asked.pop_front()) {
             const host::Asked& asked = link_->asked.front();
             const bool loose = std::holds_alternative<host::Input>(asked) ||
-                               std::holds_alternative<host::Reached>(asked);
+                               std::holds_alternative<host::Reached>(asked) ||
+                               std::holds_alternative<host::Looked>(asked);
             std::string wire = host::wire_of(asked);
             if (loose && wire.size() <= kLongestLoose) {
                 connection->send_loose(std::move(wire));

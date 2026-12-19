@@ -88,8 +88,6 @@ constexpr render::Color kSky{0.035F, 0.05F, 0.08F};
 // Flying, the character goes as far each second as the camera is from it,
 // and no slower than this, in metres a second; and this many times as fast
 // when it is asked to hurry.
-constexpr float kFlySlowest = 10.0F;
-constexpr float kFlyHurry = 4.0F;
 
 // How far above the character's feet its middle is: what goes through a
 // portal.
@@ -245,24 +243,14 @@ public:
         // With a host some way off the simulation may not have the
         // character yet: the camera goes behind it once it does.
         unseen_ = placing_.has_value();
-        flying_camera_.distance = 19.0F;
-        if (level_.land) {
-            // Out to where the whole of the land that is drawn can be seen.
-            flying_camera_.farthest = reach_of(*level_.land);
-        }
     }
 
-    // When the stage goes while the character is flying, it is to be where
-    // it has flown to: the host keeps it there as it goes. The tiles of
-    // land the seat drew are given up.
+    // The tiles of land the seat drew are given up.
     ~Seat() {
         try {
-            if (flying_) {
-                reach_->ask(host::Place{.seat = seat_, .feet = feet_now()});
-            }
             view::release_land(meshes_);
         } catch (const std::exception& error) {
-            std::fprintf(stderr, "ersatsz: could not keep the world: %s\n", error.what());
+            std::fprintf(stderr, "ersatsz: could not give up the land drawn: %s\n", error.what());
         }
     }
     Seat(const Seat&) = delete;
@@ -282,9 +270,6 @@ public:
     [[nodiscard]] std::string called() const {
         return name_.empty() ? "player " + std::to_string(number_) : name_;
     }
-    [[nodiscard]] bool flying() const {
-        return flying_;
-    }
     // The device the player plays with, once they have one.
     [[nodiscard]] const std::optional<Device>& device() const {
         return device_;
@@ -297,13 +282,6 @@ public:
     [[nodiscard]] view::DungeonMeshes& meshes() {
         return meshes_;
     }
-    // Before the player leaves: a character that is flying is put down,
-    // for the host to keep it where it has flown to.
-    void land() {
-        if (flying_) {
-            put_down();
-        }
-    }
     // The camera is to start again from where it is: its pane has changed.
     void moved_pane() {
         jump_ = true;
@@ -311,27 +289,24 @@ public:
     // Whether the player has asked to leave: by holding Backspace, or a
     // gamepad's back button, for a second.
     [[nodiscard]] bool leaving() const {
-        return leave_held_ >= kLeaveHeld;
+        return leave_held_ >= kLeaveHeld && !asked_to_leave_;
+    }
+    // The host has been asked to have the player leave: they are in until
+    // it says they have.
+    void asked_to_leave() {
+        asked_to_leave_ = true;
     }
 
     // An event from the player's own device.
     void handle(const SDL_Event& event) {
         devices_.handle(event);
-        if (flying_) {
-            flying_camera_.handle(event);
-        } else {
-            camera_.handle(event);
-        }
+        camera_.handle(event);
         const bool key =
             event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && !event.key.repeat;
         const bool button = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
                             event.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH;
-        if ((key || button) && !bot_) {
-            if (flying_) {
-                put_down();
-            } else if (may_fly_) {
-                take_off();
-            }
+        if ((key || button) && !bot_ && may_fly_) {
+            toggle_flying();
         }
         // A gamepad's back button takes the character back when it is let
         // go: held, it has the player leave, and they have left by then.
@@ -349,7 +324,7 @@ public:
     // while it flies, or is still to be put where it was asked to be: it
     // is not in the world. And nothing where a bot plays for the player.
     [[nodiscard]] std::optional<sim::Input> before_tick() {
-        if (flying_ || !arrived()) {
+        if (!arrived()) {
             return std::nullopt;
         }
         last_ = latest_;
@@ -363,7 +338,7 @@ public:
     // it. One that has just come where it was asked to be put is looked at
     // afresh.
     void after_tick(bool ticked) {
-        if (ticked && !flying_) {
+        if (ticked) {
             const bool waited = placing_.has_value();
             const sim::Simulation& simulation = reach_->simulation();
             if (!arrived()) {
@@ -380,6 +355,14 @@ public:
                     went_through(feet_before_);
                 }
             }
+            // A recording played says how the player looked as each tick
+            // was asked for. One that jumped there is not moved to.
+            if (const std::optional<host::Look> told = reach_->look_of(who_)) {
+                const bool jumped = told->jumped && told != shown_latest_;
+                shown_before_ = jumped || !shown_latest_ ? told : shown_latest_;
+                shown_latest_ = told;
+                shown_jumped_ = shown_jumped_ || jumped;
+            }
         }
         devices_.ticked();
     }
@@ -393,17 +376,13 @@ public:
         between_ = between;
         fade_in(seconds);
         const Push look = stick(devices_, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY);
-        if (shown_) {
+        if (shown_latest_) {
             // A recording played: the player looks as they looked then.
-            focus_ = shown_->aim;
-            flying_facing_ = shown_->facing;
-            jump_ = shown_->jumped;
-            if (!shown_->behind) {
+            focus_ = seen().aim;
+            jump_ = std::exchange(shown_jumped_, false);
+            if (!shown_latest_->behind) {
                 behind_.reset();
             }
-        } else if (flying_) {
-            flying_camera_.push(look.x, look.y, seconds);
-            fly(seconds);
         } else {
             camera_.push(look.x, look.y, seconds);
             follow_character(seconds);
@@ -426,11 +405,8 @@ public:
         follow_land(renderer_, level_, meshes_, world::cell_of(focus_), steady_);
 
         drawn_now_ = drawn();
-        if (flying_) {
-            drawn_now_.feet = feet_now();
-            drawn_now_.facing = flying_facing_;
-        }
         jumped_ = jump_;
+        jumped_since_ = jumped_since_ || jump_;
         jump_ = false;
     }
 
@@ -447,7 +423,7 @@ public:
             std::int64_t{view.sector.y} * world::kSectorSize,
             std::int64_t{view.sector.z} * world::kSectorSize,
         };
-        const Look look = looked();
+        const Seen look = seen();
         scene.camera.position = to_render(world::from_to(view, look.eye));
         scene.camera.target = to_render(world::from_to(view, look.aim));
         scene.camera.fov_y_radians += look.wider;
@@ -568,7 +544,7 @@ public:
         // A character in the doorway, its middle not yet through, is already
         // coming out of the far side: what has gone through of it shows
         // there, the rest cut away with what is on this side.
-        if (!behind_ && !flying_ && in_doorway(portal, world::moved(drawn().feet, kMiddle))) {
+        if (!behind_ && in_doorway(portal, world::moved(drawn().feet, kMiddle))) {
             std::ranges::move(followed([&](const sim::CharacterView& real) {
                                   return body_instances(
                                       view, world::through(portal, real.feet),
@@ -581,50 +557,58 @@ public:
         return through;
     }
 
-    // How the player looks at the world now: as their cameras have it; or
-    // in a recording played, as they looked then.
-    [[nodiscard]] Look looked() const {
-        if (shown_) {
-            return *shown_;
-        }
-        Look look{
-            .seat = seat_,
-            .eye = focus_,
-            .aim = focus_,
-            .wider = 0.0F,
-            .facing = flying_facing_,
-            .flying = flying_,
-            .behind = behind_.has_value(),
-            .jumped = jumped_,
-        };
-        if (flying_) {
-            OrbitCamera camera = flying_camera_;
-            camera.target = {};
-            const render::Vec3 from = camera.camera().position;
-            look.eye = world::moved(focus_, {from.x, from.y, from.z});
-        } else {
+    // Where the camera is, the point it looks at, and how much wider than
+    // usual it sees.
+    struct Seen {
+        world::Position eye;
+        world::Position aim;
+        float wider = 0.0F;
+    };
+
+    // How the player sees the world now: as their camera has it; or in a
+    // recording played, as they looked then, between how they looked as
+    // the last two ticks were asked for, as the character is drawn between
+    // where those left it.
+    [[nodiscard]] Seen seen() const {
+        if (!shown_latest_) {
             const FollowCamera::Shot shot = camera_.shot();
-            look.eye = shot.eye;
-            look.aim = shot.aim;
-            look.wider = shot.wider;
+            return {.eye = shot.eye, .aim = shot.aim, .wider = shot.wider};
         }
-        return look;
+        constexpr float kWider = 10000.0F;
+        const host::Look& from = shown_before_ ? *shown_before_ : *shown_latest_;
+        const host::Look& to = *shown_latest_;
+        const float t = std::clamp(between_, 0.0F, 1.0F);
+        const auto between = [&](const host::Spot& a, const host::Spot& b) {
+            const world::Position start = host::position_of(a);
+            return world::moved(start, world::from_to(start, host::position_of(b)) * t);
+        };
+        return {
+            .eye = between(from.eye, to.eye),
+            .aim = between(from.aim, to.aim),
+            .wider =
+                (static_cast<float>(from.wider) + (static_cast<float>(to.wider - from.wider) * t)) /
+                kWider,
+        };
     }
 
-    // In a recording played: how the player looked in the frame that is
-    // about to be played. Whether they fly is so from before its ticks, as
-    // it was then.
-    void show(const Look& look) {
-        if (look.flying && !flying_ && reach_->simulation().has(who_)) {
-            keys_lifted_ = reach_->simulation().keys(who_).size();
-            out_lifted_ = reach_->simulation().portals(who_) > 0;
-        }
-        flying_ = look.flying;
-        shown_ = look;
+    // How the player looks at the world, to go to the host with what they
+    // ask in a tick: whether the camera has jumped is since this was last
+    // asked.
+    [[nodiscard]] host::Look looked() {
+        constexpr float kWider = 10000.0F;
+        const FollowCamera::Shot shot = camera_.shot();
+        return {
+            .eye = host::spot_of(shot.eye),
+            .aim = host::spot_of(shot.aim),
+            .wider = static_cast<std::int16_t>(
+                std::clamp(std::lround(shot.wider * kWider), -32000L, 32000L)),
+            .behind = behind_.has_value(),
+            .jumped = std::exchange(jumped_since_, false),
+        };
     }
 
     [[nodiscard]] std::vector<std::string> status() const {
-        const world::Position feet = feet_now();
+        const world::Position feet = latest_.feet;
         // Where that is from the middle of the world, as --start takes it.
         const world::Cell cell = world::cell_of(feet);
         const double cells_per_kilometre = 1000.0 * world::kCellsPerMetre;
@@ -637,15 +621,13 @@ public:
         std::snprintf(along.data(), along.size(), "%.3f km east, %.3f km south",
                       cell.x / cells_per_kilometre, cell.z / cells_per_kilometre);
         std::vector<std::string> status = {sector.data(), along.data()};
-        if (flying_) {
+        const sim::Simulation& simulation = reach_->simulation();
+        const bool in = simulation.has(who_);
+        if (in && (simulation.character(who_).modes & sim::kFlying) != 0) {
             status.emplace_back("flying");
         }
-        // Flying, the character is out of the simulation: it holds what it
-        // held as it took off.
-        const sim::Simulation& simulation = reach_->simulation();
-        const bool in = !flying_ && simulation.has(who_);
-        const std::size_t held = in ? simulation.keys(who_).size() : keys_lifted_;
-        const bool out = in ? simulation.portals(who_) > 0 : out_lifted_;
+        const std::size_t held = in ? simulation.keys(who_).size() : 0;
+        const bool out = in && simulation.portals(who_) > 0;
         const std::string keys = "keys held: " + std::to_string(held);
         if (going_) {
             status.push_back(going_->site ? "going to site " + std::to_string(*going_->site) +
@@ -758,7 +740,7 @@ private:
     void snap() {
         // Flying, it is as it was when it took off; and still to be put
         // somewhere, it is there already as far as the player sees.
-        if (!flying_ && arrived()) {
+        if (arrived()) {
             latest_ = reach_->simulation().character(who_);
         }
         last_ = latest_;
@@ -803,98 +785,20 @@ private:
         return view;
     }
 
-    // Where the character's feet are: where the world has them, or flying,
-    // under the point the camera looks at.
-    [[nodiscard]] world::Position feet_now() const {
-        return flying_ ? world::moved(focus_, {0.0F, -kFocusHeight, 0.0F}) : latest_.feet;
-    }
-
-    // Flying. The character leaves the world for as long as it flies: the
-    // host takes it out of the simulation, where it is in nobody's way, and
-    // the world does not tick unless another player is on the ground. What
-    // moves is the point the camera looks at, with the character drawn
-    // under it, for the others to see too. Nothing stops it. It is a way of
-    // getting about and of looking at things, not part of the game, and is
-    // not in what the world keeps of what happened.
-    void fly(float seconds) {
-        const auto held = [&](SDL_Scancode key, SDL_GamepadButton button) {
-            return devices_.held(key) || devices_.held(button) ? 1.0F : 0.0F;
-        };
-        const float up = held(SDL_SCANCODE_SPACE, SDL_GAMEPAD_BUTTON_SOUTH) -
-                         held(SDL_SCANCODE_C, SDL_GAMEPAD_BUTTON_EAST);
-        const bool hurry = devices_.held(SDL_SCANCODE_LSHIFT) ||
-                           devices_.held(SDL_SCANCODE_RSHIFT) ||
-                           devices_.axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.5F;
-        const float speed =
-            std::max(flying_camera_.distance, kFlySlowest) * (hurry ? kFlyHurry : 1.0F);
-        const world::Vec3 along = heading(pushed());
-        focus_ = world::moved(focus_, (along + world::Vec3(0.0F, up, 0.0F)) * (speed * seconds));
-        const float length = std::hypot(along.x, along.z);
-        if (length > 0.01F) {
-            flying_facing_ = along * (1.0F / length);
-        }
-    }
-
     // Takes the character back to where it started, stood on the ground: a
-    // new start for the world, as putting down is.
+    // new start for the world.
     void go_back() {
-        if (flying_) {
-            flying_ = false;
-            camera_.round_to(flying_camera_.yaw);
-        }
         start_again(start_);
     }
 
-    // Takes the character off the ground to fly, the camera looking the way
-    // it looked.
-    void take_off() {
-        // The host takes the character out of the world: it is in nobody's
-        // way while it flies.
-        if (reach_->simulation().has(who_)) {
-            keys_lifted_ = reach_->simulation().keys(who_).size();
-            out_lifted_ = reach_->simulation().portals(who_) > 0;
-        }
-        reach_->ask(host::Lift{.seat = seat_});
-        placing_.reset();
-        flying_ = true;
-        jump_ = true;
-        steering_ = {};
-        const sim::CharacterView character = drawn();
-        flying_facing_ = character.facing;
-        focus_ = world::moved(character.feet, {0.0F, kFocusHeight, 0.0F});
-        flying_camera_.yaw = camera_.yaw();
-        flying_camera_.pitch = std::clamp(camera_.pitch(), 0.05F, 1.5F);
-    }
-
-    // Puts the character down where it has flown to: a new start for the
-    // world, there. In the ground, it is put on top of the ground. In a
-    // dungeon, somewhere that is neither a room nor the open air is no
-    // place to be, and the character goes back to where it left the ground.
-    void put_down() {
-        world::Position feet = feet_now();
-        flying_ = false;
-        camera_.round_to(flying_camera_.yaw);
-        if (!level_.land) {
-            if (!world::inside(level_.sky, feet) &&
-                std::ranges::none_of(level_.spaces, [&](const world::Space& space) {
-                    return world::inside(space, feet);
-                })) {
-                start_again(latest_.feet);
-                return;
-            }
-        } else if (const world::Cell cell = world::cell_of(feet);
-                   world::in_ground(*level_.land, cell, feet) &&
-                   std::ranges::none_of(level_.spaces, [&](const world::Space& space) {
-                       return world::inside(space, feet);
-                   })) {
-            // Straight up to the top of the ground there, and half a metre
-            // over.
-            const float top = static_cast<float>(world::land_top(*level_.land, feet)) /
-                              static_cast<float>(world::kStepsPerMetre);
-            const float height = world::from_to(world::position_of({cell.x, 0, cell.z}), feet).y;
-            feet = world::moved(feet, {0.0F, top + 0.5F - height, 0.0F});
-        }
-        start_again(feet);
+    // Asks the host to have the character fly, or to stop: said once, as a
+    // command would be, and done by the host if it lets this player. From
+    // then on the character is under other rules, and nothing here is.
+    void toggle_flying() {
+        const sim::Simulation& simulation = reach_->simulation();
+        const bool flying =
+            simulation.has(who_) && (simulation.character(who_).modes & sim::kFlying) != 0;
+        reach_->ask(host::Mode{.seat = seat_, .mode = sim::kFlying, .on = !flying});
     }
 
     // Has the host put the character down at `feet`, as one new to the
@@ -1208,11 +1112,10 @@ private:
         const render::Vec3 feet = to_render(world::from_to(view, character.feet));
         std::vector<render::Instance> instances =
             body_instances(view, character.feet, character.facing);
-        // Flying, there is no world under the character to cast it on.
         constexpr float kFrom = 0.3F;
         const world::Position knee = world::moved(character.feet, {0.0F, kFrom, 0.0F});
         if (const std::optional<float> drop =
-                flying_ || !reach_->simulation().has(who_)
+                !reach_->simulation().has(who_)
                     ? std::nullopt
                     : reach_->simulation().ground_below(who_, knee, 24.0F)) {
             instances.push_back({
@@ -1246,20 +1149,13 @@ private:
     }
 
     // A push turned to the way the camera faces: away from the camera,
-    // along the ground, and to its right. Walking, it keeps its way across
-    // the ground while the camera turns by itself.
+    // along the ground, and to its right. It keeps its way across the
+    // ground while the camera turns by itself.
     [[nodiscard]] world::Vec3 heading(Push push) {
-        if (!flying_) {
-            const world::Vec3 way =
-                steering_.heading(push.x, push.y, camera_.yaw(), camera_.turned());
-            // The camera left behind at a portal looks the way it did on this
-            // side; the character goes that way turned as the portal turns.
-            return behind_ ? world::quarter_turned(way, behind_->turn) : way;
-        }
-        const float yaw = flying_camera_.yaw;
-        const world::Vec3 away(-std::sin(yaw), 0.0F, -std::cos(yaw));
-        const world::Vec3 right(std::cos(yaw), 0.0F, -std::sin(yaw));
-        return (right * push.x) + (away * push.y);
+        const world::Vec3 way = steering_.heading(push.x, push.y, camera_.yaw(), camera_.turned());
+        // The camera left behind at a portal looks the way it did on this
+        // side; the character goes that way turned as the portal turns.
+        return behind_ ? world::quarter_turned(way, behind_->turn) : way;
     }
 
     // What the keyboard and the gamepad ask of the character.
@@ -1271,7 +1167,9 @@ private:
         input.move_z = static_cast<std::int8_t>(std::lround(move.z * 127.0F));
         const bool jump =
             devices_.held(SDL_SCANCODE_SPACE) || devices_.held(SDL_GAMEPAD_BUTTON_SOUTH);
-        input.buttons = jump ? sim::kJump : 0;
+        const bool down = devices_.held(SDL_SCANCODE_C) || devices_.held(SDL_GAMEPAD_BUTTON_EAST);
+        input.buttons =
+            static_cast<std::uint8_t>((jump ? sim::kJump : 0U) | (down ? sim::kDown : 0U));
         return input;
     }
 
@@ -1317,27 +1215,32 @@ private:
     std::vector<Appearing> appearing_;
     // Whether the edges of the world's triangles are drawn over it.
     bool wires_ = false;
-    // Whether the character is flying, and which way it faces as it does.
-    bool flying_ = false;
-    world::Vec3 flying_facing_{1.0F, 0.0F, 0.0F};
     // The character as the tick before the last and the last left it, and
     // how far between them it is drawn: see drawn().
     sim::CharacterView last_;
     sim::CharacterView latest_;
     float between_ = 1.0F;
-    // The character as drawn this frame and the one before, where it flies
-    // when it does, and measured on the far side of a portal once it has
-    // gone through; and whether the camera
+    // The character as drawn this frame and the one before, measured on the
+    // far side of a portal once it has gone through; and whether the camera
     // has jumped since the frame before, and since the last frame began.
     sim::CharacterView drawn_now_;
     sim::CharacterView drawn_before_;
     bool jumped_ = false;
     bool jump_ = false;
-    // In a recording played, how the player looked in the frame.
-    std::optional<Look> shown_;
+    // Whether the camera has jumped since the player's look was last
+    // given to go to the host; and whether the host has been asked to have
+    // the player leave.
+    bool jumped_since_ = false;
+    bool asked_to_leave_ = false;
+    // In a recording played, how the player looked as the tick before the
+    // last and the last were asked for, and whether they have jumped there
+    // since a frame was drawn.
+    std::optional<host::Look> shown_before_;
+    std::optional<host::Look> shown_latest_;
+    bool shown_jumped_ = false;
 
-    // What the camera looks at: walking, where the camera that follows the
-    // character aims; flying, what the flying camera circles.
+    // What the camera looks at: where the camera that follows the character
+    // aims.
     world::Position focus_;
     FollowCamera camera_;
     Steering steering_;
@@ -1345,15 +1248,10 @@ private:
     // the way it went through.
     std::optional<world::Portal> behind_;
     world::Vec3 behind_way_;
-    OrbitCamera flying_camera_;
     // What the keyboard and the gamepad hold, and for how long the leave
     // button has been held.
     Devices devices_;
     float leave_held_ = 0.0F;
-    // How many keys the character held, and whether it had gone out by the
-    // way out, as it last took off.
-    std::size_t keys_lifted_ = 0;
-    bool out_lifted_ = false;
     // Whether the player may fly, and be put somewhere.
     bool may_fly_;
 
@@ -1586,62 +1484,35 @@ public:
         return shared_.reach->taped();
     }
 
-    [[nodiscard]] std::vector<Look> looks() const override {
-        std::vector<Look> looks;
-        looks.reserve(seats_.size());
-        for (const std::unique_ptr<Seat>& seat : seats_) {
-            looks.push_back(seat->looked());
-        }
-        return looks;
-    }
-
     // A frame of a recording: what the host told in it is there to be
-    // taken as its ticks are; whoever was told they were in before its
-    // first tick is; whoever has no look in it has left; and each looks
-    // as they looked in it.
-    void play(std::string_view taped, const std::vector<Look>& looks) override {
+    // taken as its ticks are, and whoever was told they were in before its
+    // first tick is.
+    void play(std::string_view taped) override {
         shared_.reach->play(taped);
         listen(true);
-        const auto gone = [&](const std::unique_ptr<Seat>& seat) {
-            return std::ranges::find(looks, seat->seat(), &Look::seat) == looks.end();
-        };
-        if (std::erase_if(seats_, gone) > 0) {
-            seated();
-        }
-        for (const Look& look : looks) {
-            const auto seat = std::ranges::find_if(
-                seats_, [&](const auto& each) { return each->seat() == look.seat; });
-            if (seat != seats_.end()) {
-                (*seat)->show(look);
-            }
-        }
     }
 
-    // Has a tick taken, with what each player asks of their character:
-    // the host is this program's own, and goes on as the stage does. With
-    // every player flying, a host right here waits: their characters have
-    // left the world. One made out to be some way off goes on, as one
-    // that really was would.
+    [[nodiscard]] bool astray() const override {
+        return shared_.reach->astray();
+    }
+
+    // Has a tick taken, with what each player asks of their character.
     void tick() override {
         proved();
-        const bool ticks =
-            shared_.reach->goes_on() ||
-            std::ranges::any_of(seats_, [](const auto& seat) { return !seat->flying(); });
-        if (ticks) {
-            std::map<host::Seat, sim::Input> asked;
-            for (const std::unique_ptr<Seat>& seat : seats_) {
-                if (const std::optional<sim::Input> input = seat->before_tick()) {
-                    asked[seat->seat()] = *input;
-                }
-            }
-            shared_.reach->tick(asked);
-        }
+        // And how each looks at the world, which goes with it.
+        std::map<host::Seat, sim::Input> asked;
+        std::map<host::Seat, host::Look> looks;
         for (const std::unique_ptr<Seat>& seat : seats_) {
-            seat->after_tick(ticks);
+            if (const std::optional<sim::Input> input = seat->before_tick()) {
+                asked[seat->seat()] = *input;
+            }
+            looks[seat->seat()] = seat->looked();
         }
-        if (ticks) {
-            meet_strangers();
+        shared_.reach->tick(asked, looks);
+        for (const std::unique_ptr<Seat>& seat : seats_) {
+            seat->after_tick(true);
         }
+        meet_strangers();
         listen(true);
     }
 
@@ -1764,7 +1635,7 @@ private:
         constexpr int kLongest = 600;
         listen(false);
         for (int tick = 0; tick < kLongest && !done(); ++tick) {
-            shared_.reach->tick({});
+            shared_.reach->tick({}, {});
             shared_.reach->wait();
             listen(false);
         }
@@ -2197,11 +2068,19 @@ private:
         }
     }
 
+    // Asks the host to have a player leave: they are in until it says
+    // they have, which a host right here does at once.
     void leave(Seat& seat) {
-        seat.land();
+        seat.asked_to_leave();
         shared_.reach->ask(host::Leave{.seat = seat.seat()});
-        std::erase_if(seats_, [&](const auto& each) { return each.get() == &seat; });
-        seated();
+        listen(true);
+    }
+
+    // The host has said that a seat's player has left.
+    void left(host::Seat seat) {
+        if (std::erase_if(seats_, [&](const auto& each) { return each->seat() == seat; }) > 0) {
+            seated();
+        }
     }
 
     // The seats have changed: each is told of the others, and that its
@@ -2243,6 +2122,8 @@ private:
                 welcomed(*welcome);
             } else if (const auto* no = std::get_if<host::Refused>(&each)) {
                 refused(*no);
+            } else if (const auto* gone = std::get_if<host::Left>(&each)) {
+                left(gone->seat);
             } else if (const auto* list = std::get_if<host::Characters>(&each)) {
                 listed_ = list->characters;
                 if (choosing_ && choosing_->seat == list->seat) {

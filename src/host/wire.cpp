@@ -63,6 +63,9 @@ constexpr const char* name_of(const Removed* /*unused*/) {
 constexpr const char* name_of(const Carried* /*unused*/) {
     return "carried";
 }
+constexpr const char* name_of(const Moded* /*unused*/) {
+    return "moded";
+}
 constexpr const char* name_of(const Sited* /*unused*/) {
     return "sited";
 }
@@ -79,8 +82,11 @@ constexpr const char* name_of(const Leave* /*unused*/) {
 constexpr const char* name_of(const Input* /*unused*/) {
     return "input";
 }
-constexpr const char* name_of(const Lift* /*unused*/) {
-    return "lift";
+constexpr const char* name_of(const Mode* /*unused*/) {
+    return "mode";
+}
+constexpr const char* name_of(const Looked* /*unused*/) {
+    return "looked";
 }
 constexpr const char* name_of(const Place* /*unused*/) {
     return "place";
@@ -100,6 +106,9 @@ constexpr const char* name_of(const Welcome* /*unused*/) {
 }
 constexpr const char* name_of(const Refused* /*unused*/) {
     return "refused";
+}
+constexpr const char* name_of(const Left* /*unused*/) {
+    return "left";
 }
 constexpr const char* name_of(const Going* /*unused*/) {
     return "going";
@@ -147,15 +156,15 @@ template <typename T, typename Any> constexpr Kind<Any> kind() {
 
 // What a client asks; and what it is told, but for the level and the
 // sites, which are made again as they are read.
-constexpr std::array<Kind<Asked>, 9> kAsked = {
-    kind<List, Asked>(),   kind<Join, Asked>(),    kind<Leave, Asked>(),
-    kind<Input, Asked>(),  kind<Lift, Asked>(),    kind<Place, Asked>(),
-    kind<Follow, Asked>(), kind<Reached, Asked>(), kind<Login, Asked>(),
+constexpr std::array<Kind<Asked>, 10> kAsked = {
+    kind<List, Asked>(),  kind<Join, Asked>(),   kind<Leave, Asked>(),  kind<Input, Asked>(),
+    kind<Mode, Asked>(),  kind<Place, Asked>(),  kind<Follow, Asked>(), kind<Reached, Asked>(),
+    kind<Login, Asked>(), kind<Looked, Asked>(),
 };
-constexpr std::array<Kind<Told>, 10> kTold = {
+constexpr std::array<Kind<Told>, 11> kTold = {
     kind<Characters, Told>(), kind<Welcome, Told>(), kind<Refused, Told>(), kind<Going, Told>(),
     kind<Began, Told>(),      kind<Ticked, Told>(),  kind<Dropped, Told>(), kind<Accounts, Told>(),
-    kind<LoggedIn, Told>(),   kind<Denied, Told>(),
+    kind<LoggedIn, Told>(),   kind<Denied, Told>(),  kind<Left, Told>(),
 };
 
 // Reads a named thing as whichever of some kinds has its name: nothing if
@@ -218,6 +227,60 @@ bool kept_as(const record::Value& value, Login& login) {
     return true;
 }
 
+record::Value kept(const Look& look) {
+    record::List list;
+    const auto put = [&](std::int64_t whole) { list.items.push_back(record::value_of(whole)); };
+    for (const Spot* spot : {&look.eye, &look.aim}) {
+        put(spot->sector.x);
+        put(spot->sector.y);
+        put(spot->sector.z);
+        put(spot->x);
+        put(spot->y);
+        put(spot->z);
+    }
+    put(look.wider);
+    put((look.behind ? 1 : 0) + (look.jumped ? 2 : 0));
+    return record::Value(std::move(list));
+}
+
+bool kept_as(const record::Value& value, Look& look) {
+    constexpr std::size_t kNumbers = 14;
+    const auto* list = value.as<record::List>();
+    if (list == nullptr || list->items.size() != kNumbers) {
+        return false;
+    }
+    std::size_t at = 0;
+    bool good = true;
+    const auto take = [&](auto& whole) { good = record::read(list->items[at++], whole) && good; };
+    for (Spot* spot : {&look.eye, &look.aim}) {
+        take(spot->sector.x);
+        take(spot->sector.y);
+        take(spot->sector.z);
+        take(spot->x);
+        take(spot->y);
+        take(spot->z);
+    }
+    take(look.wider);
+    std::uint8_t flags = 0;
+    take(flags);
+    look.behind = (flags & 1U) != 0;
+    look.jumped = (flags & 2U) != 0;
+    return good;
+}
+
+record::Value kept(const Looking& looking) {
+    record::List list;
+    list.items.push_back(record::value_of(looking.character));
+    list.items.push_back(kept(looking.look));
+    return record::Value(std::move(list));
+}
+
+bool kept_as(const record::Value& value, Looking& looking) {
+    const auto* list = value.as<record::List>();
+    return list != nullptr && list->items.size() == 2 &&
+           record::read(list->items[0], looking.character) && kept_as(list->items[1], looking.look);
+}
+
 record::Value kept(const Change& change) {
     return std::visit([](const auto& each) { return named(name_of(&each), each); }, change);
 }
@@ -235,6 +298,9 @@ bool kept_as(const record::Value& value, Change& change) {
     }
     if (named->name == name<Carried>()) {
         return read_into<Carried>(*named->thing, change);
+    }
+    if (named->name == name<Moded>()) {
+        return read_into<Moded>(*named->thing, change);
     }
     return named->name == name<Sited>() && read_into<Sited>(*named->thing, change);
 }
