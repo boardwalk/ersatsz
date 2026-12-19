@@ -43,10 +43,15 @@ struct Leave {
     Seat seat = 0;
 };
 
-// What a player asks of their character in the next tick.
+// What a player asks of their character: in the next tick, or with `tick`
+// in the tick that leaves the simulation at that one, which is how a
+// client that is ahead of the host says when it meant. Something asked for
+// a tick that has been taken is taken in the next; nothing asked for a
+// tick, the character goes on as it was asked last, for a while.
 struct Input {
     Seat seat = 0;
     sim::Input input;
+    std::uint64_t tick = 0;
 };
 
 // A player's character taken out of the world, to fly, which is a way of
@@ -67,9 +72,23 @@ struct Place {
 // client that has a simulation of its own to keep in step with the host's,
 // as one on another machine has to. It is told how the simulation stands
 // (Began), and from then on of every tick (Ticked).
-struct Follow {};
+//
+// With `again`, what it is told of a tick may be lost on the way: the
+// client says how far it has got (Reached), and until it has said it has a
+// tick, it is told that tick again with every one after.
+struct Follow {
+    bool again = false;
+};
 
-using Asked = std::variant<List, Join, Leave, Input, Lift, Place, Follow>;
+// How far a client that follows has got: the last tick it has been told
+// of, with every one before it; and the tick its own simulation has looked
+// ahead to, which is the one it last asked something for.
+struct Reached {
+    std::uint64_t told = 0;
+    std::uint64_t ahead = 0;
+};
+
+using Asked = std::variant<List, Join, Leave, Input, Lift, Place, Follow, Reached>;
 
 // ---- What a client is told ----
 
@@ -167,12 +186,17 @@ using Change = std::variant<Added, Removed, Carried, Sited>;
 // as the host's stood, and is given each tick's changes and then stepped
 // with what was asked, stands as the host's does: that is all that changes
 // the host's.
+//
+// `early` is how many ticks ahead of this one the client had looked, as far
+// as the host had heard when it took the tick, if it had heard: what a
+// client keeps a little over nought, for what it asks to come in time.
 struct Ticked {
     std::uint64_t tick = 0;
     std::vector<Change> changes;
     sim::Inputs inputs;
     sim::Rules rules;
     std::uint64_t hash = 0;
+    std::optional<std::int64_t> early;
 };
 
 using Told = std::variant<World, Characters, Welcome, Refused, Placed, Going, Began, Ticked>;

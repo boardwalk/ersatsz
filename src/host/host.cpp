@@ -272,8 +272,9 @@ std::shared_ptr<Link> Host::connect() {
     if (told.level.land) {
         told.level.land->holes.clear();
     }
-    const std::shared_ptr<Link>& link =
-        clients_.emplace_back(Client{.link = std::make_shared<Link>()}).link;
+    Client client;
+    client.link = std::make_shared<Link>();
+    const std::shared_ptr<Link> link = clients_.emplace_back(std::move(client)).link;
     link->told.emplace_back(std::move(told));
     for (std::size_t site = 0; site < holed_; ++site) {
         link->told.emplace_back(Placed{.site = sites().at(site)});
@@ -384,34 +385,64 @@ void Host::hear(Client& client) {
     Link& link = *client.link;
     for (; !link.asked.empty(); link.asked.pop_front()) {
         const Asked& asked = link.asked.front();
-        if (std::holds_alternative<List>(asked)) {
-            link.told.emplace_back(Characters{.characters = characters()});
-        } else if (const Join* join_as = std::get_if<Join>(&asked)) {
-            join(link, *join_as);
-        } else if (const Leave* leaving = std::get_if<Leave>(&asked)) {
-            leave(link, leaving->seat);
-        } else if (const Input* input = std::get_if<Input>(&asked)) {
-            if (Playing* playing = in_seat(link, input->seat)) {
-                playing->input = input->input;
-            }
-        } else if (const Lift* lifting = std::get_if<Lift>(&asked)) {
-            if (Playing* playing = in_seat(link, lifting->seat)) {
-                lift(*playing);
-            }
-        } else if (const Place* place = std::get_if<Place>(&asked)) {
-            if (Playing* playing = in_seat(link, place->seat)) {
-                start_again(*playing, place->feet);
-            }
-        } else if (std::holds_alternative<Follow>(asked) && !client.follows) {
-            // As the simulation stands, with all that has been done to it
-            // since the last tick: of that, it is not told again.
-            client.follows = true;
-            client.knows = changes_.size();
-            link.told.emplace_back(Began{
-                .snapshot = simulation_->save(),
-                .sites = static_cast<std::uint32_t>(holed_),
-            });
+        if (!hear_player(link, asked)) {
+            hear_follower(client, asked);
         }
+    }
+}
+
+// What a client asks for its players. False if this is not that.
+bool Host::hear_player(Link& link, const Asked& asked) {
+    if (std::holds_alternative<List>(asked)) {
+        link.told.emplace_back(Characters{.characters = characters()});
+    } else if (const Join* join_as = std::get_if<Join>(&asked)) {
+        join(link, *join_as);
+    } else if (const Leave* leaving = std::get_if<Leave>(&asked)) {
+        leave(link, leaving->seat);
+    } else if (const Input* input = std::get_if<Input>(&asked)) {
+        if (Playing* playing = in_seat(link, input->seat)) {
+            playing->stamped = input->tick != 0;
+            if (!playing->stamped) {
+                playing->input = input->input;
+            } else if (input->tick > playing->taken_to) {
+                // Whatever is sent twice, to be sure of it, counts once.
+                playing->ahead.emplace(input->tick, input->input);
+            }
+        }
+    } else if (const Lift* lifting = std::get_if<Lift>(&asked)) {
+        if (Playing* playing = in_seat(link, lifting->seat)) {
+            lift(*playing);
+        }
+    } else if (const Place* place = std::get_if<Place>(&asked)) {
+        if (Playing* playing = in_seat(link, place->seat)) {
+            start_again(*playing, place->feet);
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// What a client asks so as to follow the simulation with one of its own.
+void Host::hear_follower(Client& client, const Asked& asked) {
+    if (const Reached* reached = std::get_if<Reached>(&asked)) {
+        // What it has, it need not be told again. One may come after a
+        // later one: the furthest counts.
+        while (!client.unsaid.empty() && client.unsaid.front().tick <= reached->told) {
+            client.unsaid.pop_front();
+        }
+        client.ahead = std::max(client.ahead.value_or(0), reached->ahead);
+    } else if (const Follow* follow = std::get_if<Follow>(&asked);
+               follow != nullptr && !client.follows) {
+        // As the simulation stands, with all that has been done to it
+        // since the last tick: of that, it is not told again.
+        client.follows = true;
+        client.again = follow->again;
+        client.knows = changes_.size();
+        client.link->told.emplace_back(Began{
+            .snapshot = simulation_->save(),
+            .sites = static_cast<std::uint32_t>(holed_),
+        });
     }
 }
 
@@ -603,32 +634,16 @@ void Host::put_back(const std::vector<std::uint64_t>& keys) {
 void Host::tick() {
     hear();
     sim::Inputs inputs;
+    const std::uint64_t next = simulation_->tick() + 1;
     for (const std::unique_ptr<Playing>& playing : playing_) {
+        const sim::Input asked = asked_of(*playing, next);
         if (!playing->lifted) {
-            inputs[playing->character] =
-                playing->walker ? playing->walker->input(*simulation_, playing->character)
-                                : playing->input;
+            inputs[playing->character] = asked;
         }
-        playing->input = {};
     }
     const sim::Rules rules{.characters_collide = true};
     simulation_->step(inputs, rules);
-    // Those that follow are told the tick: what was done since the one
-    // before, and what it was taken with.
-    for (Client& client : clients_) {
-        if (client.follows) {
-            const auto first = changes_.begin() + static_cast<std::ptrdiff_t>(client.knows);
-            client.link->told.emplace_back(Ticked{
-                .tick = simulation_->tick(),
-                .changes = {first, changes_.end()},
-                .inputs = inputs,
-                .rules = rules,
-                .hash = simulation_->hash(),
-            });
-        }
-        client.knows = 0;
-    }
-    changes_.clear();
+    tell_tick(inputs, rules);
     for (const std::unique_ptr<Playing>& playing : playing_) {
         // One that is flying goes nowhere in the world.
         if (!playing->lifted) {
@@ -645,6 +660,78 @@ void Host::tick() {
     std::erase_if(abandoned_, [](const auto& search) {
         return search.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     });
+}
+
+sim::Input Host::asked_of(Playing& playing, std::uint64_t tick) const {
+    if (playing.walker) {
+        return playing.lifted ? sim::Input{}
+                              : playing.walker->input(*simulation_, playing.character);
+    }
+    if (!playing.stamped) {
+        return std::exchange(playing.input, {});
+    }
+    // Everything asked for this tick and for those before it, which came
+    // too late for them: taken now, together.
+    bool any = false;
+    sim::Input asked;
+    while (!playing.ahead.empty() && playing.ahead.begin()->first <= tick) {
+        const sim::Input each = playing.ahead.begin()->second;
+        asked = any ? sim::merged(asked, each) : each;
+        any = true;
+        playing.taken_to = playing.ahead.begin()->first;
+        playing.ahead.erase(playing.ahead.begin());
+    }
+    if (any) {
+        playing.held = asked;
+        playing.held_for = 0;
+        return asked;
+    }
+    // Nothing has come for it: it goes on as it was, for half a second.
+    constexpr int kGoesOn = sim::kTicksPerSecond / 2;
+    if (playing.held_for < kGoesOn) {
+        playing.held_for += 1;
+        return playing.held;
+    }
+    return {};
+}
+
+// Those that follow are told the tick: what was done since the one before,
+// and what it was taken with. One that is told again is told every tick it
+// has not said it has; one that has said nothing for ten seconds is taken
+// to have gone, and is not told any more.
+void Host::tell_tick(const sim::Inputs& inputs, const sim::Rules& rules) {
+    constexpr std::size_t kMostUnsaid = std::size_t{10} * sim::kTicksPerSecond;
+    const std::uint64_t tick = simulation_->tick();
+    for (Client& client : clients_) {
+        if (client.follows) {
+            const auto first = changes_.begin() + static_cast<std::ptrdiff_t>(client.knows);
+            Ticked ticked{
+                .tick = tick,
+                .changes = {first, changes_.end()},
+                .inputs = inputs,
+                .rules = rules,
+                .hash = simulation_->hash(),
+                .early = std::nullopt,
+            };
+            if (client.ahead) {
+                ticked.early =
+                    static_cast<std::int64_t>(*client.ahead) - static_cast<std::int64_t>(tick);
+            }
+            if (!client.again) {
+                client.link->told.emplace_back(std::move(ticked));
+            } else if (client.unsaid.size() >= kMostUnsaid) {
+                client.follows = false;
+                client.unsaid.clear();
+            } else {
+                client.unsaid.push_back(std::move(ticked));
+                for (const Ticked& each : client.unsaid) {
+                    client.link->told.emplace_back(each);
+                }
+            }
+        }
+        client.knows = 0;
+    }
+    changes_.clear();
 }
 
 void Host::start_again(Playing& playing, const world::Position& feet) {

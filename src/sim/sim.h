@@ -50,8 +50,18 @@ struct Input {
     std::int8_t move_x = 0; // east; 127 is full speed, -127 full speed west
     std::int8_t move_z = 0; // south
     std::uint8_t buttons = 0;
+
+    bool operator==(const Input&) const = default;
 };
 constexpr std::uint8_t kJump = 1;
+
+// What to ask of a character on one tick when what was asked on two, one
+// after the other, has to be taken at once: it goes where the later one
+// said, with every button that either held, so that a press is not lost.
+[[nodiscard]] constexpr Input merged(Input earlier, Input later) {
+    later.buttons |= earlier.buttons;
+    return later;
+}
 
 // Which character: a number given it by whoever puts it in the simulation,
 // that no other character there has.
@@ -69,6 +79,8 @@ struct Rules {
     // they are in, and is not moved by them: one can stop another, or be
     // stood on, and cannot shove it.
     bool characters_collide = false;
+
+    bool operator==(const Rules&) const = default;
 };
 
 // How the character moves. These are first guesses, chosen to be forgiving,
@@ -257,6 +269,8 @@ public:
     void step(const Inputs& inputs, const Rules& rules = {});
 
     [[nodiscard]] std::uint64_t tick() const;
+    // The characters that are in, lowest id first.
+    [[nodiscard]] std::vector<CharacterId> characters() const;
     [[nodiscard]] CharacterView character(CharacterId id) const;
     // Times a character has been put back after falling out of the world.
     [[nodiscard]] std::uint32_t falls(CharacterId id) const;

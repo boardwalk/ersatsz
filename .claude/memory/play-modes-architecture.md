@@ -327,15 +327,29 @@ loss; (c) the stage draws from that, behind an option.
   character was there only once it moved a chunk, which a rollback could
   not reproduce). hostcheck has followers, early and late, in every run:
   hash for hash with the host each tick.
-- My design for (b), not yet built: the client stamps each input with
-  the tick it is for and runs ahead of the host by the delay; the host
-  uses it on that tick, or as soon after as it comes, never rolls back,
-  and repeats a player's last input when one is missing; the client
-  keeps the last state the host confirmed and what it looked ahead to,
-  and steps again from the confirmed state only when a tick comes out
-  other than it guessed (another player's input, a late input of its
-  own, anything in `changes`); other players are guessed to go on as
-  they were. The link gets two kinds of sending: in order and never
-  lost (joins, sites, snapshots) and may-be-lost (inputs, ticks, each
-  carrying what has not been acknowledged).
-
+- (a) committed as c91a03f. The user then asked for game specifics to
+  be flagged where they are mixed into this machinery: see
+  [[game-apart-from-netcode]]; the list is in issues.md under "Game
+  rules in the machinery".
+- (b) built 2026-12-18 (uncommitted when written). New module
+  `src/remote`: `Replica` (moved from host; also `ready_for`, `change`,
+  `step`, `match`), `Lag` (a link with a made-up way between its ends:
+  delay and jitter in ticks, loss of `Input`, `Reached` and `Ticked`
+  only, seeded; everything else in order) and `Ahead` (two replicas: as
+  told, and looked ahead; `hear()` takes ticks in order, compares each
+  with its guess and goes back once if any was wrong; `tick(asked by
+  seat)` stamps inputs with the tick they are for, sends the last three
+  again, sends `Reached{told, ahead}`; it gains or drops ticks from the
+  host's `Ticked::early` to stay two ticks ahead of need, and stops
+  looking ahead 120 ticks past what was told). Host: `Input::tick`
+  (0 is the next tick, as a client in its own program asks), stamped
+  inputs kept by tick, late ones merged (`sim::merged`), none means go
+  on as last asked for half a second; `Follow{again}` keeps each
+  client's unacknowledged `Ticked` and tells them all each tick, and
+  drops a client that says nothing for ten seconds. Measured in the
+  host check: alone at 3 ticks each way it keeps 5 ahead of the host
+  and every one of 240 ticks comes out as looked ahead to, with no
+  going back; with another player, jitter 2 and a fifth lost, 61 goings
+  back in 600 ticks, never apart from the host.
+- (c) to do: the stage draws from `Ahead` behind an option, the host
+  still in the program.

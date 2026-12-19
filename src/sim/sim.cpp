@@ -1343,6 +1343,15 @@ public:
         return hash;
     }
 
+    [[nodiscard]] std::vector<CharacterId> characters() const {
+        std::vector<CharacterId> ids;
+        ids.reserve(where_.size());
+        for (const auto& [id, column] : where_) {
+            ids.push_back(id);
+        }
+        return ids;
+    }
+
     // What is gathered has changed: the shapes made of it are made again,
     // and every partition gathers again.
     void placed() {
@@ -1436,6 +1445,10 @@ void Simulation::step(const Inputs& inputs, const Rules& rules) {
 
 std::uint64_t Simulation::tick() const {
     return state_->tick();
+}
+
+std::vector<CharacterId> Simulation::characters() const {
+    return state_->characters();
 }
 
 CharacterView Simulation::character(CharacterId id) const {

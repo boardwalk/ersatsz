@@ -453,6 +453,8 @@ MODULES = [
     Module("record"),
     Module("store", libraries=("lmdb",)),
     Module("host"),
+    # What a client has of a host that is somewhere else.
+    Module("remote"),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
     Module("text", libraries=("stb",)),
     Module("interface", libraries=("Luau",)),
@@ -513,7 +515,7 @@ MODULES = [
     Module(
         "hostcheck",
         program="ersatsz-hostcheck",
-        uses=("record", "store", "world", "physics", "sim", "bot", "host"),
+        uses=("record", "store", "world", "physics", "sim", "bot", "host", "remote"),
         shipped=False,
     ),
     # Looks into a store and changes it, as text.

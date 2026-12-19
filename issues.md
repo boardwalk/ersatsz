@@ -83,17 +83,67 @@ commit.
 
 ## Playing on a host somewhere else
 
-- **Nothing plays that way yet.** The host tells a client that follows
-  it every tick, and `host::Replica` keeps a simulation in step from
-  that alone (2026-12-18); it does not look ahead of the host, nothing
-  draws from it, and the link has no delay. Those are the rest of step 5.
+- **Nothing draws from it yet.** A client can follow a host over a link
+  with made-up delay, unevenness and loss, look ahead of it and go back
+  when it guessed wrong (`remote::Ahead`, 2026-12-18), but only the host
+  check runs it: the stage still reads the host's own simulation. That
+  is the last part of step 5.
 - **A client that follows is told of every character in the world,** and
   simulates them all. Telling it only of those near its own players is
   for when there are many.
 - **What is told is not bytes yet:** the level goes over the link whole,
   as it is in memory. A host on another machine will tell what the level
   is made from, for the client to make it.
-- **A client that goes away is not noticed:** its players stay in.
+- **A client that goes away is not noticed:** its players stay in. One
+  that follows and says nothing for ten seconds is no longer told of
+  ticks, and nothing has it ask to follow again.
+- **Every tick a client has not said it has is told again each tick,**
+  one message each. Right for a link that loses things; to be bundled
+  and bounded when it is bytes.
+- **Something asked that comes too late is taken with the next:** where
+  the latest said to go, with every button any of them held. A press is
+  not lost, but a tap and a release that come together are one tick's
+  press.
+- **How far ahead a client keeps is counted in ticks told, not time.**
+  It keeps two ticks to spare and gives up one after a second of having
+  more; untried on a real network, where the two machines' clocks also
+  drift.
+- **Other players' characters jump when a guess was wrong.** They are
+  drawn where the client last looked ahead to; nothing smooths the
+  correction yet.
+
+## Game rules in the machinery
+
+The user asked on 2026-12-18 for what is specific to the game to be kept
+apart from what simulates and replicates, with only a few things assumed
+about the game; these are the places where it is not, to restructure
+once the network steps are done.
+
+- **`host::Host` is two things.** What any host does (clients, seats,
+  hearing, when what is asked is taken, telling ticks and telling them
+  again) and this game's rules (journeys, looking for sites, where a new
+  player stands, flying, starting a level again, what is kept) are one
+  class with one set of members.
+- **What changes the simulation between ticks is named by the game's
+  own things** (`host::Added` with keys, `Carried` locks, `Sited`), and
+  the link's types, the host and `remote::Replica` each know all of
+  them. The machinery could carry them as something the game makes and
+  the game takes, without looking inside.
+- **`remote::Replica` makes the game's world:** the level, the holes in
+  its land, the places. It is the game's half of following, in the
+  module that should only need "a thing that takes changes and ticks".
+- **`remote::Ahead` assumes** that what is asked is asked of characters,
+  one for each player; that the simulation can list them; that what was
+  asked can be compared and two askings merged (`sim::merged`); and that
+  a character goes on as it was last asked. Those are the few things it
+  needs of a game, but it reaches them through the game's own types.
+- **How long a character goes on as it was when nothing comes for it,**
+  half a second, is in the host.
+- **`sim::Simulation` is the game's simulation and the machine that
+  steps it at once:** partitions, hand-off, gathering, snapshots and the
+  hash are not apart from characters, keys, doors and portals.
+- **Flying,** a way of getting about while building, has a message each
+  way through the link and a state in the host.
 
 ## Portals
 

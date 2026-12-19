@@ -9,14 +9,15 @@
 #include <map>
 #include <memory>
 
-namespace host {
+// What a client has of a host that is somewhere else: nothing of the
+// host's own, only what it is told over a link (host/link.h).
+namespace remote {
 
 // A simulation kept in step with a host's by what the host tells a client
-// that follows it (Follow), and by nothing else: what a client on another
-// machine has of the world as it goes on. It is made from the level the
-// host told (World), given each site as it is told (Placed), begun from how
-// the host's simulation stood (Began), and then given each tick (Ticked).
-// After each it stands as the host's did after that tick.
+// that follows it (host::Follow), and by nothing else. It is made from the
+// level the host told (World), given each site as it is told (Placed),
+// begun from how the host's simulation stood (Began), and then given each
+// tick (Ticked). After each it stands as the host's did after that tick.
 //
 // Something else in the program keeps a physics::Runtime, and the land of
 // a map that the level's land is made from, for as long as this is.
@@ -30,16 +31,29 @@ public:
     void placed(const world::PlacedSite& site);
 
     // Begins as the host's simulation stood. False if that cannot be done.
-    [[nodiscard]] bool began(const Began& began);
+    [[nodiscard]] bool began(const host::Began& began);
     [[nodiscard]] bool begun() const {
         return begun_;
     }
 
+    // Whether a tick can be taken yet: it is the one after the last, and
+    // every site it puts in the world has been told.
+    [[nodiscard]] bool ready_for(const host::Ticked& ticked) const;
+
     // One tick, as the host took it. False if the simulation does not come
     // out as the host's did, which nothing but a fault brings about: the
-    // tick is not the one after the last, a site it names was never told,
-    // or the two have come apart.
-    [[nodiscard]] bool ticked(const Ticked& ticked);
+    // tick could not be taken yet, or the two have come apart.
+    [[nodiscard]] bool ticked(const host::Ticked& ticked);
+
+    // The parts of a tick, for a simulation that looks ahead of the host:
+    // one thing done between ticks, which is false if it is a site that
+    // was not told; and one tick taken with what is asked.
+    [[nodiscard]] bool change(const host::Change& change);
+    void step(const sim::Inputs& inputs, const sim::Rules& rules);
+
+    // Makes this stand as another does, which was told the same sites.
+    // False if that cannot be done.
+    [[nodiscard]] bool match(const Replica& other);
 
     [[nodiscard]] const sim::Simulation& simulation() const {
         return *simulation_;
@@ -57,10 +71,10 @@ private:
 
     world::Dungeon level_;
     world::Places places_;
-    // The sites told that are not in the world yet, by number.
+    // The sites told, by number.
     std::map<std::uint32_t, world::Placement> told_;
     std::unique_ptr<sim::Simulation> simulation_;
     bool begun_ = false;
 };
 
-} // namespace host
+} // namespace remote

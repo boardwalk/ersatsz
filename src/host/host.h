@@ -19,6 +19,7 @@
 #include <deque>
 #include <filesystem>
 #include <future>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -173,7 +174,16 @@ private:
         // the simulation does not have it, and `player` has where it stood
         // and the keys it holds.
         bool lifted = false;
+        // What they ask of it in the next tick; or, from a client that
+        // says which tick it means, what is asked for each tick to come,
+        // the last tick whose asking was taken, what was asked then, and
+        // for how many ticks that has been gone on with since.
         sim::Input input;
+        bool stamped = false;
+        std::map<std::uint64_t, sim::Input> ahead;
+        std::uint64_t taken_to = 0;
+        sim::Input held;
+        int held_for = 0;
         std::optional<bot::Walker> walker;
         // Where their way had got to when the client was last told.
         std::optional<Going> going;
@@ -188,14 +198,27 @@ private:
     // A client: its link, and for one that follows the simulation, how
     // many of the changes since the last tick it need not be told, since
     // they had been made when it was told how the simulation stood.
+    //
+    // One that is told again keeps the ticks it has not said it has; and
+    // how far ahead it has said it has looked, once it has.
     struct Client {
         std::shared_ptr<Link> link;
         bool follows = false;
         std::size_t knows = 0;
+        bool again = false;
+        std::deque<Ticked> unsaid;
+        std::optional<std::uint64_t> ahead;
     };
 
     [[nodiscard]] Playing* in_seat(const Link& client, Seat seat);
     void hear(Client& client);
+    [[nodiscard]] bool hear_player(Link& link, const Asked& asked);
+    void hear_follower(Client& client, const Asked& asked);
+    // What is asked of a player's character in the tick that leaves the
+    // simulation at `tick`.
+    [[nodiscard]] sim::Input asked_of(Playing& playing, std::uint64_t tick) const;
+    // Tells the clients that follow of the tick just taken.
+    void tell_tick(const sim::Inputs& inputs, const sim::Rules& rules);
     [[nodiscard]] std::vector<Character> characters() const;
     void join(Link& client, const Join& asked);
     // What changes the simulation between ticks: each is done, and is put

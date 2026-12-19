@@ -38,3 +38,4 @@
 - [Picture pipeline](picture-pipeline.md) — 2026-12-17: HDR built; render scale; FSR 3.1 ported from AMD's shaders in place of MSAA; object motion built; next auto render scale
 - [Play modes architecture](play-modes-architecture.md) — 2026-12-18: one binary, optional server, split screen for N; the user's answers on characters, hosting, store, scale, secrets; host-and-link plan approved, 7 steps, steps 1 to 4 built (store on LMDB 1.0.2, records as CBOR, ersatsz-store tool; split screen with character select, untried by a person); players collide as a per-tick rule
 - [The world is the world](world-is-the-world.md) — 2026-12-18: nothing in the world may differ by who looks at it; doors and lying keys are world state, not per player
+- [Game apart from netcode](game-apart-from-netcode.md) — 2026-12-18: flag in issues.md wherever game rules are mixed into the simulate-and-replicate machinery; restructure after the netcode steps, not before

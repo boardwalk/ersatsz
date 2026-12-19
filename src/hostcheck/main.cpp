@@ -14,8 +14,10 @@
 
 #include "host/host.h"
 #include "host/link.h"
-#include "host/replica.h"
 #include "physics/runtime.h"
+#include "remote/ahead.h"
+#include "remote/lag.h"
+#include "remote/replica.h"
 #include "sim/sim.h"
 #include "world/dungeon.h"
 #include "world/map.h"
@@ -23,12 +25,14 @@
 #include "world/pieces.h"
 #include "world/position.h"
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -101,7 +105,7 @@ struct Follower {
         for (; !link->told.empty(); link->told.pop_front()) {
             const host::Told& each = link->told.front();
             if (const auto* world = std::get_if<host::World>(&each)) {
-                replica = std::make_unique<host::Replica>(world->level);
+                replica = std::make_unique<remote::Replica>(world->level);
             } else if (replica == nullptr) {
                 good = false;
             } else if (const auto* site = std::get_if<host::Placed>(&each)) {
@@ -127,10 +131,83 @@ struct Follower {
     }
 
     std::shared_ptr<host::Link> link;
-    std::unique_ptr<host::Replica> replica;
+    std::unique_ptr<remote::Replica> replica;
     bool good = true;
     int ticks = 0;
 };
+
+// A client some way from the host: a link with a made-up way between its
+// ends, and a simulation that looks ahead of the host's.
+struct Far {
+    Far(host::Host& host, const remote::LagSetup& setup)
+        : lag(host.connect(), setup), ahead(lag.link()) {}
+
+    // A tick of the client's, with what its players ask, and of the way
+    // between: the host's comes after.
+    void tick(const std::map<host::Seat, sim::Input>& asked = {}) {
+        for (const host::Told& told : ahead.hear()) {
+            if (const auto* welcome = std::get_if<host::Welcome>(&told)) {
+                welcomes.push_back(*welcome);
+            }
+        }
+        ahead.tick(asked);
+        const remote::AheadStats stats = ahead.stats();
+        if (ahead.simulation() != nullptr) {
+            looked[stats.ahead] = ahead.simulation()->hash();
+            furthest = std::max(furthest, stats.ahead - stats.told);
+        }
+        lag.advance();
+    }
+    // And a tick of the host's after it, whose hash is kept by its tick.
+    void turn(host::Host& host, const std::map<host::Seat, sim::Input>& asked = {}) {
+        tick(asked);
+        host.tick();
+        hosted[host.simulation().tick()] = host.simulation().hash();
+    }
+
+    // How many of the ticks from `from` on that the host has taken were
+    // looked ahead to just as the host then took them, and whether all
+    // were.
+    struct Alike {
+        int ticks = 0;
+        bool all = true;
+    };
+    [[nodiscard]] Alike alike(std::uint64_t from) const {
+        Alike found;
+        for (auto each = hosted.lower_bound(from); each != hosted.end(); ++each) {
+            const auto ahead_of = looked.find(each->first);
+            if (ahead_of != looked.end()) {
+                found.ticks += 1;
+                found.all = found.all && ahead_of->second == each->second;
+            }
+        }
+        return found;
+    }
+
+    remote::Lag lag;
+    remote::Ahead ahead;
+    std::vector<host::Welcome> welcomes;
+    // The simulation's hash at each tick, as the client last looked ahead
+    // to it and as the host took it; and the furthest ahead of what it had
+    // been told that the client has been.
+    std::map<std::uint64_t, std::uint64_t> looked;
+    std::map<std::uint64_t, std::uint64_t> hosted;
+    std::uint64_t furthest = 0;
+};
+
+// What is asked of a character that walks round a square, a side every
+// `side` ticks, with a jump at the middle of each.
+sim::Input round_square(int tick, int side) {
+    // East, south, west and north.
+    constexpr std::array<std::int8_t, 4> kEast = {127, 0, -127, 0};
+    constexpr std::array<std::int8_t, 4> kSouth = {0, 127, 0, -127};
+    const std::size_t way = static_cast<std::size_t>(tick / side) % kEast.size();
+    return {
+        .move_x = kEast.at(way),
+        .move_z = kSouth.at(way),
+        .buttons = tick % side == side / 2 ? sim::kJump : std::uint8_t{0},
+    };
+}
 
 // The characters there are, as the host lists them.
 std::vector<host::Character> listed(host::Host& host) {
@@ -194,6 +271,95 @@ void checks_level_shared() {
     host.tick();
     expect(follower.in_step(host) && follower.ticks > 5,
            "and through keys taken and put back, the simulation that follows stands as the host's");
+}
+
+// A client three ticks from the host each way, by itself: what its player
+// asks happens at once for it, and comes out just as the host takes it.
+void checks_ahead_alone() {
+    host::Host host(floor_level(), std::nullopt, nullptr, false);
+    static_cast<void>(heard(host));
+    Far far(host, {.delay = 3, .jitter = 0, .loss = 0.0F, .seed = 1});
+    for (int tick = 0; tick < 20; ++tick) {
+        far.turn(host);
+    }
+    far.lag.link()->asked.emplace_back(host::Join{.seat = 1, .character = std::nullopt});
+    // It joins, and finds how far ahead it has to be.
+    for (int tick = 0; tick < 100; ++tick) {
+        far.turn(host);
+    }
+    expect(far.welcomes.size() == 1 && far.ahead.simulation() != nullptr,
+           "a client some way off follows the host and has a player join");
+    if (far.welcomes.empty() || far.ahead.simulation() == nullptr) {
+        return;
+    }
+    const sim::CharacterId who = far.welcomes.front().character;
+    const std::uint64_t ahead_by = far.ahead.stats().ahead - host.simulation().tick();
+    expect(ahead_by >= 5 && ahead_by <= 8,
+           "it keeps a little further ahead of the host than what it asks takes to get there");
+    // What it asks is seen at once where it looks ahead, and not yet at
+    // the host.
+    const world::Position before = far.ahead.simulation()->character(who).feet;
+    const world::Position hosts = host.simulation().character(who).feet;
+    far.turn(host, {{1, {.move_x = 127}}});
+    far.turn(host, {{1, {.move_x = 127}}});
+    expect(world::from_to(before, far.ahead.simulation()->character(who).feet).x > 0.02F &&
+               apart(hosts, host.simulation().character(who).feet) < 0.001F,
+           "what its player asks happens at once for the client, before the host has heard");
+    const remote::AheadStats settled = far.ahead.stats();
+    const std::uint64_t from = host.simulation().tick() + 1;
+    for (int tick = 0; tick < 240; ++tick) {
+        far.turn(host, {{1, round_square(tick, 40)}});
+    }
+    const remote::AheadStats after = far.ahead.stats();
+    const Far::Alike alike = far.alike(from);
+    expect(after.wrong == settled.wrong && after.apart == 0 && alike.all && alike.ticks >= 230,
+           "and with nobody else there every tick comes out as it was looked ahead to");
+    expect(apart(hosts, host.simulation().character(who).feet) > 0.5F ||
+               host.simulation().character(who).velocity.x != 0.0F,
+           "and the host has its character do what was asked");
+}
+
+// A client whose way to the host is long, uneven and loses a fifth of what
+// may be lost, with another player beside it at the host: it guesses wrong
+// and goes back, and never comes apart from the host.
+void checks_ahead_together() {
+    host::Host host(floor_level(), std::nullopt, nullptr, false);
+    static_cast<void>(heard(host));
+    static_cast<void>(asked(host, host::Join{.seat = 1, .character = std::nullopt}));
+    Far far(host, {.delay = 2, .jitter = 2, .loss = 0.2F, .seed = 7});
+    far.lag.link()->asked.emplace_back(host::Join{.seat = 1, .character = std::nullopt});
+    for (int tick = 0; tick < 100; ++tick) {
+        far.turn(host);
+    }
+    expect(far.welcomes.size() == 1, "a client with a poor way to the host has a player join");
+    if (far.welcomes.empty()) {
+        return;
+    }
+    const sim::CharacterId who = far.welcomes.front().character;
+    const world::Position from = host.simulation().character(who).feet;
+    float gone = 0.0F;
+    for (int tick = 0; tick < 600; ++tick) {
+        host.link()->asked.emplace_back(host::Input{.seat = 1, .input = round_square(tick, 25)});
+        far.turn(host, {{1, round_square(tick + 60, 30)}});
+        gone = std::max(gone, apart(from, host.simulation().character(who).feet));
+    }
+    const remote::AheadStats busy = far.ahead.stats();
+    expect(busy.apart == 0 && busy.wrong > 10 && busy.again > busy.wrong && gone > 1.5F &&
+               far.furthest < 40,
+           "it goes back when another player does what it did not guess, and stays with the host");
+    // Everyone stands still: what it looks ahead to is right again.
+    for (int tick = 0; tick < 100; ++tick) {
+        host.link()->asked.emplace_back(host::Input{.seat = 1, .input = {}});
+        far.turn(host, {{1, {}}});
+    }
+    const std::uint64_t quiet = host.simulation().tick() + 1;
+    for (int tick = 0; tick < 60; ++tick) {
+        host.link()->asked.emplace_back(host::Input{.seat = 1, .input = {}});
+        far.turn(host, {{1, {}}});
+    }
+    const Far::Alike alike = far.alike(quiet);
+    expect(far.ahead.stats().apart == 0 && alike.all && alike.ticks >= 40,
+           "and once all is still, it looks ahead to just what the host then takes");
 }
 
 // A character that flies is out of the world until it is put down.
@@ -300,6 +466,8 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
         }
         host::Host host(std::move(opened->level), std::move(opened->state), map, false);
         Follower early(host);
+        Far far(host, {.delay = 2, .jitter = 1, .loss = 0.1F, .seed = 3});
+        far.tick();
         static_cast<void>(heard(host));
         const Heard first = asked(host, host::Join{.seat = 1, .character = std::nullopt});
         expect(first.welcomes.size() == 1 && first.welcomes.front().number == 1 &&
@@ -319,6 +487,7 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
         // The second walks off south for five seconds, and leaves.
         for (int tick = 0; tick < 300; ++tick) {
             host.link()->asked.emplace_back(host::Input{.seat = 2, .input = {.move_z = 127}});
+            far.tick();
             host.tick();
         }
         left_at = host.simulation().character(two).feet;
@@ -338,8 +507,12 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
                    asked(host, host::Join{.seat = 6, .character = 9}).welcomes.size() == 1,
                "a character being played is refused, and a number nothing is kept under is new");
         for (int tick = 0; tick < 60; ++tick) {
+            far.tick();
             host.tick();
         }
+        const remote::AheadStats ahead = far.ahead.stats();
+        expect(ahead.apart == 0 && ahead.told > 300 && ahead.ahead > ahead.told && ahead.wrong > 0,
+               "a client some way off looks ahead in a world, through sites placed as it goes");
         expect(early.in_step(host) && late.in_step(host) && early.ticks == 360 &&
                    late.ticks == 60 && early.holes() >= 2,
                "a simulation that follows a world, sites and all, stands as the host's does");
@@ -368,6 +541,8 @@ int run(const char* map_path) {
     checks_level();
     checks_level_shared();
     checks_flying();
+    checks_ahead_alone();
+    checks_ahead_together();
     std::optional<world::Map> read = world::load_map(map_path);
     if (!read || !world::makes_land(*read)) {
         std::printf("FAILED: %s is not a map that makes land\n", map_path);
