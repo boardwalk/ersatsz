@@ -385,6 +385,7 @@ RECORDINGS = {
         [*_JOINS, (40, "request", "join", 0), (60, "axis", 7, 0, 32767), (120, "axis", 7, 0, 0)],
     ),
 }
+RECORDINGS["split_far"] = RECORDINGS["split"]
 
 RENDER_CHECKS = {
     "dungeon": ["--scene", "dungeon", "--frames", "520"],
@@ -404,6 +405,14 @@ RENDER_CHECKS = {
     ],  # fmt: skip
     "split": [
         "--scene", "dungeon", "--replay", "{recording}", "--settings", "-", "--interface", "main",
+    ],  # fmt: skip
+    # The same two players with the host made out to be some way off: 50 ms
+    # each way and up to 20 more, with one in twenty lost. What each asks is
+    # drawn from the client's own look ahead, so the picture is all but the
+    # one above.
+    "split_far": [
+        "--scene", "dungeon", "--replay", "{recording}", "--settings", "-", "--interface", "main",
+        "--away", "50,20,5",
     ],  # fmt: skip
     "tumble": ["--scene", "tumble", "--frames", "240"],
     # The way out of a made dungeon, with what is seen through its doorway.
@@ -476,6 +485,7 @@ MODULES = [
             "record",
             "store",
             "host",
+            "remote",
             "tumble",
             "text",
             "interface",

@@ -21,6 +21,14 @@
 //                   cliffs and sea, and not level everywhere, as it is unless
 //                   asked: the land is for the game to be put on, and is
 //                   kept out of the game's way until it is made for it
+//   --away D,J,L    have the host be as if it were some way off: what goes
+//                   between it and the client takes D milliseconds each way
+//                   and up to J more, by chance, and L in a hundred of what
+//                   may be lost is. The host is still in this program; the
+//                   client reaches it as it would one on another machine,
+//                   and draws from a simulation of its own that looks ahead
+//                   of the host's and goes back when it guessed wrong
+//                   (remote/ahead.h). The readout says how far ahead it is
 //   --keep DIR      keep what is placed in the world, and the players, in
 //                   the folder DIR: the game's own folder for the user
 //                   unless told otherwise, and nowhere with --headless.
@@ -215,7 +223,12 @@ struct Options {
     // Where the world scene starts, if anywhere is asked for: kilometres
     // east and south of the middle of the world.
     bool started = false;
+    // Whether the host is made out to be some way off, and how far:
+    // milliseconds each way, milliseconds more by chance, and how many in
+    // a hundred are lost.
+    bool far = false;
     std::array<double, 2> start{};
+    std::array<double, 3> away{};
 };
 
 // Reads numbers with commas between, as many as there is room for. False if
@@ -271,6 +284,9 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
     } else if (name == "--start") {
         options.started = parse_numbers(value, options.start);
         return options.started;
+    } else if (name == "--away") {
+        options.far = parse_numbers(value, options.away);
+        return options.far;
     } else if (name == "--screenshot") {
         options.screenshot_path = value;
     } else if (name == "--size") {
@@ -566,6 +582,22 @@ std::optional<world::Cell> world_start(const Options& options) {
 
 // Whether a bot plays, which it does when asked and with no one at the
 // keyboard: that is, with --headless, unless a recording is played.
+// How far off the host is made out to be, if it is, in ticks.
+std::optional<client::Away> away(const Options& options) {
+    if (!options.far) {
+        return std::nullopt;
+    }
+    const auto ticks = [](double milliseconds) {
+        return static_cast<int>(
+            std::lround(std::max(milliseconds, 0.0) * sim::kTicksPerSecond / 1000.0));
+    };
+    return client::Away{
+        .delay = ticks(options.away[0]),
+        .jitter = ticks(options.away[1]),
+        .loss = static_cast<float>(std::clamp(options.away[2], 0.0, 100.0) / 100.0),
+    };
+}
+
 bool bot_plays(const Options& options) {
     return options.bot || (options.headless && !options.replay);
 }
@@ -609,17 +641,17 @@ std::optional<std::filesystem::path> where_set(const Options& options) {
 std::unique_ptr<client::Stage> make_stage(const Options& options, render::Renderer& renderer,
                                           const std::optional<std::filesystem::path>& keep) {
     if (options.scene == "dungeon") {
-        return client::make_dungeon_stage(renderer, bot_plays(options));
+        return client::make_dungeon_stage(renderer, bot_plays(options), away(options));
     }
     const int levels = static_cast<int>(std::lround(kLandLevels.get()));
     if (options.scene == "made") {
         // In an envelope of 4 columns eastwards, 8 floors and 4 columns
         // southwards.
         return client::make_made_stage(renderer, options.seed, world::Cell(4, 8, 4),
-                                       bot_plays(options));
+                                       bot_plays(options), away(options));
     }
     if (options.scene == "land") {
-        return client::make_land_stage(renderer, levels, options.headless);
+        return client::make_land_stage(renderer, levels, options.headless, away(options));
     }
     if (options.scene == "world") {
         return client::make_world_stage(renderer, {
@@ -631,6 +663,7 @@ std::unique_ptr<client::Stage> make_stage(const Options& options, render::Render
                                                       .start = world_start(options),
                                                       .keep = keep,
                                                       .bot = options.bot,
+                                                      .away = away(options),
                                                   });
     }
     if (options.scene == "tumble") {

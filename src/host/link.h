@@ -115,12 +115,13 @@ struct Characters {
 };
 
 // A player has joined: which character they play, which character of the
-// simulation is theirs, and where going back takes it.
+// simulation is theirs, where going back takes it, and where it is put.
 struct Welcome {
     Seat seat = 0;
     std::uint64_t number = 0;
     sim::CharacterId character = 0;
     world::Position start;
+    world::Position feet;
 };
 
 // A player has not joined: someone is playing that character already, or

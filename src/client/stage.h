@@ -92,15 +92,31 @@ public:
     virtual void look(float /*yaw*/, float /*pitch*/, float /*distance*/) {}
 };
 
+// How far off the host is made out to be, when it is: see remote::Lag.
+// Each is in ticks but the share lost.
+struct Away {
+    int delay = 0;
+    int jitter = 0;
+    float loss = 0.0F;
+};
+
 // The first dungeon, with a character to run and jump around it. With `bot`,
 // a bot plays instead of the player's devices.
-std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot);
+//
+// With `away`, here and for the stages after it, the host is made out to
+// be some way off: it is still in this program, but the stage reaches it
+// as it would one on another machine, with that much between them, and
+// draws from a simulation of its own that looks ahead of the host's
+// (remote/ahead.h).
+std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot,
+                                          const std::optional<Away>& away = std::nullopt);
 
 // A dungeon made by rule from a seed (world/made_dungeon.h), the same way,
 // in an envelope of so many columns eastwards, floors, and columns
 // southwards. Nothing if that is too small for a dungeon, or too high.
 std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t seed,
-                                       world::Cell shape, bool bot);
+                                       world::Cell shape, bool bot,
+                                       const std::optional<Away>& away = std::nullopt);
 
 // A made-up stretch of land, with a character to run and jump around it. Its
 // ground is blocks world::kLandBlock cells on a side, and it is drawn in
@@ -108,7 +124,8 @@ std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t
 // the character and the camera; `steady` has the drawing of it keep exactly
 // in step, at the cost of a pause now and then, so that the same frame always
 // shows the same thing.
-std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool steady);
+std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool steady,
+                                       const std::optional<Away>& away = std::nullopt);
 
 // How the world scene is set up.
 struct WorldSetup {
@@ -127,6 +144,8 @@ struct WorldSetup {
     // in, if they are kept.
     std::optional<std::filesystem::path> keep;
     bool bot = false;
+    // How far off the host is made out to be, if it is.
+    std::optional<Away> away;
 };
 
 // The game: the land of a map, with what has been placed in it, and a

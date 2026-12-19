@@ -1,0 +1,61 @@
+#pragma once
+
+#include "client/stage.h"
+#include "host/host.h"
+#include "host/link.h"
+#include "sim/sim.h"
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace client {
+
+// A stage's way to its host: it asks, it is told, it has ticks taken, and
+// it has a simulation to draw from. What the stage does is the same
+// whether the host is right here or some way off; what differs is when
+// what it asked for has happened.
+class Reach {
+public:
+    Reach() = default;
+    virtual ~Reach() = default;
+    Reach(const Reach&) = delete;
+    Reach& operator=(const Reach&) = delete;
+    Reach(Reach&&) = delete;
+    Reach& operator=(Reach&&) = delete;
+
+    // Whether what is asked is done, and told of, by the time ask gives
+    // back: so it is with a host in this program that is not made out to
+    // be anywhere else.
+    [[nodiscard]] virtual bool at_once() const = 0;
+
+    // Asks the host for something other than what a character does in a
+    // tick.
+    virtual void ask(const host::Asked& asked) = 0;
+
+    // What the host has told that is for the stage, in order, since this
+    // was last taken: all but how the simulation goes.
+    [[nodiscard]] virtual std::vector<host::Told> told() = 0;
+
+    // One tick, with what each player asks of their character, by seat.
+    virtual void tick(const std::map<host::Seat, sim::Input>& asked) = 0;
+
+    // The simulation to draw from: the host's own, or the client's, looked
+    // ahead of a host some way off.
+    [[nodiscard]] virtual const sim::Simulation& simulation() const = 0;
+
+    // How things stand between the client and the host, for the readout:
+    // nothing to say of a host right here.
+    [[nodiscard]] virtual std::vector<std::string> status() const = 0;
+};
+
+// The way to a host in this program, which goes with it: as it is, or made
+// out to be some way off, with all between them as it would be between
+// two machines. Nothing if a host some way off does not say how things
+// stand.
+[[nodiscard]] std::unique_ptr<Reach> reach_to(std::unique_ptr<host::Host> host,
+                                              const std::optional<Away>& away);
+
+} // namespace client

@@ -516,6 +516,7 @@ void Host::join(Link& client, const Join& asked) {
         .number = number,
         .character = joined.character,
         .start = player.start,
+        .feet = at,
     });
     hole_new_sites();
     tell_going(joined);

@@ -269,8 +269,9 @@ public:
     void step(const Inputs& inputs, const Rules& rules = {});
 
     [[nodiscard]] std::uint64_t tick() const;
-    // The characters that are in, lowest id first.
+    // The characters that are in, lowest id first, and whether one is.
     [[nodiscard]] std::vector<CharacterId> characters() const;
+    [[nodiscard]] bool has(CharacterId id) const;
     [[nodiscard]] CharacterView character(CharacterId id) const;
     // Times a character has been put back after falling out of the world.
     [[nodiscard]] std::uint32_t falls(CharacterId id) const;

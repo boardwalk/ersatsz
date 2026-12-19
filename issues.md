@@ -83,11 +83,26 @@ commit.
 
 ## Playing on a host somewhere else
 
-- **Nothing draws from it yet.** A client can follow a host over a link
-  with made-up delay, unevenness and loss, look ahead of it and go back
-  when it guessed wrong (`remote::Ahead`, 2026-12-18), but only the host
-  check runs it: the stage still reads the host's own simulation. That
-  is the last part of step 5.
+- **Nobody has played with the host made out to be far.** `--away
+  D,J,L` has the stage reach its own host over a link with made-up
+  delay, unevenness and loss, and draw from a simulation that looks
+  ahead (2026-12-18). It was run from recordings, where it was built
+  without a display: the same two-player recording draws the same
+  picture as with the host right here, to three pixels. How it feels is
+  untried.
+- **Only this client's own players are drawn.** A character played from
+  another client is in the simulation and stops the others, but no seat
+  draws it. Nothing has two clients yet; the first that does needs it.
+- **While a host some way off has not answered,** a player who joins
+  sees nothing of theirs for the way there and back, one put down
+  somewhere is drawn standing there, and the first player's joining
+  holds the program without drawing. A second player who presses to
+  join while the first is still waiting is not heard.
+- **Leaving the program while flying keeps the character where it took
+  off,** with a host some way off: the asking never gets there.
+- **Going back over ticks can undo a portal,** and the seat takes a
+  change in how many a character has been through for going through
+  one. Not seen; it would be a wrong camera cut.
 - **A client that follows is told of every character in the world,** and
   simulates them all. Telling it only of those near its own players is
   for when there are many.
@@ -144,6 +159,10 @@ once the network steps are done.
   hash are not apart from characters, keys, doors and portals.
 - **Flying,** a way of getting about while building, has a message each
   way through the link and a state in the host.
+- **The stage waits for the game's own answers by name:** a seat knows
+  it was put somewhere by finding its character near where it asked,
+  and joining, choosing and flying each have their own way of waiting
+  for a host that is some way off.
 
 ## Portals
 

@@ -1343,6 +1343,10 @@ public:
         return hash;
     }
 
+    [[nodiscard]] bool has(CharacterId id) const {
+        return where_.contains(id);
+    }
+
     [[nodiscard]] std::vector<CharacterId> characters() const {
         std::vector<CharacterId> ids;
         ids.reserve(where_.size());
@@ -1449,6 +1453,10 @@ std::uint64_t Simulation::tick() const {
 
 std::vector<CharacterId> Simulation::characters() const {
     return state_->characters();
+}
+
+bool Simulation::has(CharacterId id) const {
+    return state_->has(id);
 }
 
 CharacterView Simulation::character(CharacterId id) const {

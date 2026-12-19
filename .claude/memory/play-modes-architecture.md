@@ -351,5 +351,20 @@ loss; (c) the stage draws from that, behind an option.
   and every one of 240 ticks comes out as looked ahead to, with no
   going back; with another player, jitter 2 and a fifth lost, 61 goings
   back in 600 ticks, never apart from the host.
-- (c) to do: the stage draws from `Ahead` behind an option, the host
-  still in the program.
+- (b) committed as d5bfb76.
+- (c) built 2026-12-18 (uncommitted when written). `client/reach.h`:
+  `Reach` is the stage's way to its host (`ask`, `told`, `tick(asked by
+  seat)`, `simulation()`, `at_once()`, `status()`); `reach_to(host,
+  away)` gives `Near` (the host's own simulation, asks heard at once) or
+  `Far` (a `remote::Lag` and `remote::Ahead` over `host.connect()`, the
+  host ticking as the client does). The stage no longer has the host or
+  a link. Joining is answered through what is told (`welcomed`,
+  `refused`, `joining_` by seat); a `Seat` tolerates its character not
+  being in the simulation (`placing_`, `arrived()`, `unseen_`), and
+  `Welcome` says where the character is put (`feet`). Client option
+  `--away D,J,L` (ms each way, ms more by chance, percent lost) for
+  every dungeon-stage scene; the readout gains a `host:` line. Picture
+  check `split_far` replays the two-player recording with `--away
+  50,20,5`: three pixels from the near picture. Bot runs with `--away`
+  go back constantly (the bot is the host's) and stay validation-clean.
+  With the host near, the world run is still the same record for record.
