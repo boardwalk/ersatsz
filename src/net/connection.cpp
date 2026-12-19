@@ -1,0 +1,377 @@
+#include "net/connection.h"
+
+#include "net/bytes.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <optional>
+#include <utility>
+
+namespace net {
+
+namespace {
+
+// What a frame is, in its first byte.
+constexpr std::uint8_t kCame = 1;
+constexpr std::uint8_t kStream = 2;
+constexpr std::uint8_t kLoose = 3;
+
+// A packet's head: what it is, its connection and its number. And the
+// bytes kept at its end for sealing it.
+constexpr std::size_t kHead = 1 + 8 + 8;
+constexpr std::size_t kSeal = 16;
+// A frame's own head: of which packets have come, of a piece of the
+// stream, and of a loose message.
+constexpr std::size_t kCameFrame = 1 + 8 + 8;
+constexpr std::size_t kStreamHead = 1 + 8 + 2;
+constexpr std::size_t kLooseHead = 1 + 2;
+// The most a packet's frames come to.
+constexpr std::size_t kMostFrames = kMostDatagram - kHead - kSeal;
+
+// The most packets sent in one tick.
+constexpr std::size_t kMostPackets = 16;
+// A packet is taken for lost when it has been waited for this many times
+// as long as answers take, and so many ticks more; half a second at first,
+// when that is not known. Later packets having come says little: what is
+// sent in one tick is many packets, and they come as they like.
+constexpr double kWaits = 2.0;
+constexpr std::uint64_t kWaitsMore = 4;
+constexpr std::uint64_t kFirstWait = 30;
+// With nothing to send, something is sent this often all the same, so the
+// other end knows this one is there: a second.
+constexpr std::uint64_t kQuiet = 60;
+// A message's length goes before it in the stream. One longer than this is
+// no message of ours: sixteen megabytes.
+constexpr std::uint32_t kLongestMessage = 16U << 20U;
+// The most kept of the stream that has come before what goes before it.
+constexpr std::size_t kMostEarly = 4U << 20U;
+
+} // namespace
+
+Connection::Connection(std::uint64_t id) : id_(id) {}
+
+void Connection::send(std::string_view message) {
+    Writer length;
+    length.u32(static_cast<std::uint32_t>(message.size()));
+    out_ += length.take();
+    out_ += message;
+}
+
+void Connection::send_loose(std::string message) {
+    if (message.size() + kLooseHead + kCameFrame > kMostFrames) {
+        stats_.dropped += 1;
+        return;
+    }
+    loose_out_.push_back(std::move(message));
+}
+
+std::vector<std::string> Connection::received() {
+    return std::exchange(messages_, {});
+}
+
+std::vector<std::string> Connection::received_loose() {
+    return std::exchange(loose_in_, {});
+}
+
+// Whether a packet has come before; and from now on it has.
+bool Connection::seen(std::uint64_t number) {
+    constexpr std::uint64_t kKept = 64;
+    if (number > largest_) {
+        const std::uint64_t by = number - largest_;
+        // The one that was highest is now `by` before the highest.
+        before_ = by >= kKept ? 0 : before_ << by;
+        if (largest_ != 0 && by <= kKept) {
+            before_ |= std::uint64_t{1} << (by - 1);
+        }
+        largest_ = number;
+        return false;
+    }
+    if (number == largest_) {
+        return true;
+    }
+    const std::uint64_t back = largest_ - number;
+    if (back > kKept) {
+        // Too long ago to know: taken to have come.
+        return true;
+    }
+    const std::uint64_t bit = std::uint64_t{1} << (back - 1);
+    const bool had = (before_ & bit) != 0;
+    before_ |= bit;
+    return had;
+}
+
+bool Connection::take(std::string_view packet, std::uint64_t now) {
+    if (packet.size() < 8 + kSeal) {
+        return false;
+    }
+    Reader reader(packet.substr(0, packet.size() - kSeal));
+    const std::uint64_t number = reader.u64();
+    if (number == 0) {
+        return false;
+    }
+    if (seen(number)) {
+        return true;
+    }
+    heard_at_ = now;
+    stats_.packets_come += 1;
+    // Any packet but one that only says what has come is to be answered.
+    while (reader.left() > 0 && reader.good()) {
+        const std::uint8_t frame = reader.u8();
+        if (frame == kCame) {
+            const std::uint64_t largest = reader.u64();
+            const std::uint64_t before = reader.u64();
+            if (reader.good()) {
+                came(largest, before);
+            }
+        } else if (frame == kStream) {
+            const std::uint64_t from = reader.u64();
+            const std::string_view bytes = reader.bytes(reader.u16());
+            if (reader.good()) {
+                stream_came(from, bytes);
+                to_say_ = true;
+            }
+        } else if (frame == kLoose) {
+            const std::string_view bytes = reader.bytes(reader.u16());
+            if (reader.good()) {
+                loose_in_.emplace_back(bytes);
+                to_say_ = true;
+            }
+        } else {
+            return false;
+        }
+    }
+    return reader.good();
+}
+
+// The other end says which packets have come to it: the pieces they
+// carried have arrived.
+void Connection::came(std::uint64_t largest, std::uint64_t before) {
+    if (largest >= next_number_) {
+        // No packet of that number has been sent.
+        return;
+    }
+    const auto has = [&](std::uint64_t number) {
+        if (number == largest) {
+            return true;
+        }
+        const std::uint64_t back = largest - number;
+        return number < largest && back <= 64 && (before & (std::uint64_t{1} << (back - 1))) != 0;
+    };
+    for (auto sent = flying_.begin(); sent != flying_.end();) {
+        if (!has(sent->first)) {
+            ++sent;
+            continue;
+        }
+        if (sent->first == largest && heard_at_ >= sent->second.at) {
+            // How long the answer took: a running mean, an eighth of each
+            // new one.
+            const auto took = static_cast<double>(heard_at_ - sent->second.at);
+            took_ = timed_ ? took_ + ((took - took_) / 8.0) : took;
+            timed_ = true;
+        }
+        for (const Piece& piece : sent->second.pieces) {
+            arrived(piece);
+        }
+        sent = flying_.erase(sent);
+    }
+}
+
+// A piece of the stream has arrived: what has arrived from the start of
+// what is kept is kept no longer.
+void Connection::arrived(const Piece& piece) {
+    std::uint64_t from = std::max(piece.from, out_from_);
+    std::uint64_t to = piece.from + piece.length;
+    if (to <= from) {
+        return;
+    }
+    // Joined with any piece it touches.
+    auto next = arrived_.lower_bound(from);
+    if (next != arrived_.begin() && std::prev(next)->second >= from) {
+        --next;
+        from = next->first;
+    }
+    while (next != arrived_.end() && next->first <= to) {
+        to = std::max(to, next->second);
+        next = arrived_.erase(next);
+    }
+    arrived_[from] = to;
+    const auto first = arrived_.begin();
+    if (first->first <= out_from_) {
+        out_.erase(0, static_cast<std::size_t>(first->second - out_from_));
+        out_from_ = first->second;
+        arrived_.erase(first);
+    }
+}
+
+// The packets that carried pieces and are now taken for lost: their pieces
+// go again.
+void Connection::find_lost(std::uint64_t now) {
+    const std::uint64_t wait =
+        timed_ ? static_cast<std::uint64_t>(took_ * kWaits) + kWaitsMore : kFirstWait;
+    for (auto sent = flying_.begin(); sent != flying_.end();) {
+        if (now < sent->second.at + wait) {
+            ++sent;
+            continue;
+        }
+        for (const Piece& piece : sent->second.pieces) {
+            // Unless it has arrived by another packet since.
+            const auto within = arrived_.upper_bound(piece.from);
+            const bool has = piece.from + piece.length <= out_from_ ||
+                             (within != arrived_.begin() &&
+                              std::prev(within)->second >= piece.from + piece.length);
+            if (!has) {
+                again_.push_back(piece);
+            }
+        }
+        sent = flying_.erase(sent);
+    }
+}
+
+// A piece of the stream has come: what is in order is added to what has
+// come, and read as messages.
+void Connection::stream_came(std::uint64_t from, std::string_view bytes) {
+    if (broken_ || from + bytes.size() <= in_to_) {
+        return;
+    }
+    if (from > in_to_) {
+        if (early_bytes_ + bytes.size() <= kMostEarly && !early_.contains(from)) {
+            early_bytes_ += bytes.size();
+            early_.emplace(from, bytes);
+        }
+        return;
+    }
+    in_ += bytes.substr(static_cast<std::size_t>(in_to_ - from));
+    in_to_ = from + bytes.size();
+    // And any that came early and now follow on.
+    while (!early_.empty() && early_.begin()->first <= in_to_) {
+        const auto next = early_.begin();
+        const std::uint64_t end = next->first + next->second.size();
+        if (end > in_to_) {
+            in_ += std::string_view(next->second)
+                       .substr(static_cast<std::size_t>(in_to_ - next->first));
+            in_to_ = end;
+        }
+        early_bytes_ -= next->second.size();
+        early_.erase(next);
+    }
+    std::size_t at = 0;
+    while (in_.size() - at >= 4) {
+        Reader length(std::string_view(in_).substr(at, 4));
+        const std::uint32_t size = length.u32();
+        if (size > kLongestMessage) {
+            broken_ = true;
+            break;
+        }
+        if (in_.size() - at - 4 < size) {
+            break;
+        }
+        messages_.emplace_back(in_, at + 4, size);
+        at += 4 + size;
+    }
+    in_.erase(0, at);
+}
+
+// Puts the loose messages that fit into a packet's frames.
+void Connection::put_loose(Writer& frames) {
+    while (!loose_out_.empty() &&
+           frames.size() + kLooseHead + loose_out_.front().size() <= kMostFrames) {
+        frames.u8(kLoose);
+        frames.u16(static_cast<std::uint16_t>(loose_out_.front().size()));
+        frames.bytes(loose_out_.front());
+        loose_out_.pop_front();
+    }
+}
+
+// The next piece of the stream to send, no longer than `room`: what is to
+// go again first, then what is new. Nothing if there is none.
+std::optional<Connection::Piece> Connection::next_piece(std::size_t room) {
+    while (!again_.empty()) {
+        Piece piece = again_.front();
+        again_.pop_front();
+        // What has arrived since is left, and what will not fit waits.
+        const std::uint64_t skip = piece.from < out_from_ ? out_from_ - piece.from : 0;
+        if (skip >= piece.length) {
+            continue;
+        }
+        piece = {.from = piece.from + skip, .length = piece.length - skip};
+        if (piece.length > room) {
+            again_.push_front({.from = piece.from + room, .length = piece.length - room});
+            piece.length = room;
+        }
+        stats_.sent_again += 1;
+        return piece;
+    }
+    if (out_sent_ >= out_from_ + out_.size()) {
+        return std::nullopt;
+    }
+    const Piece piece{
+        .from = out_sent_,
+        .length = std::min<std::uint64_t>(room, out_from_ + out_.size() - out_sent_),
+    };
+    out_sent_ += piece.length;
+    return piece;
+}
+
+// Puts as much of the stream as fits into a packet's frames, and says
+// which pieces those are.
+std::vector<Connection::Piece> Connection::put_stream(Writer& frames) {
+    std::vector<Piece> pieces;
+    while (frames.size() + kStreamHead < kMostFrames) {
+        const std::optional<Piece> piece = next_piece(kMostFrames - frames.size() - kStreamHead);
+        if (!piece) {
+            break;
+        }
+        frames.u8(kStream);
+        frames.u64(piece->from);
+        frames.u16(static_cast<std::uint16_t>(piece->length));
+        frames.bytes(
+            std::string_view(out_).substr(static_cast<std::size_t>(piece->from - out_from_),
+                                          static_cast<std::size_t>(piece->length)));
+        pieces.push_back(*piece);
+    }
+    return pieces;
+}
+
+std::vector<std::string> Connection::packets(std::uint64_t now) {
+    find_lost(now);
+    std::vector<std::string> packets;
+    while (packets.size() < kMostPackets) {
+        Writer frames;
+        if (largest_ != 0) {
+            frames.u8(kCame);
+            frames.u64(largest_);
+            frames.u64(before_);
+        }
+        const std::size_t only_came = frames.size();
+        put_loose(frames);
+        Sent sent{.at = now, .pieces = put_stream(frames)};
+        // Worth sending if it carries anything; or says something has
+        // come that has not been said; or nothing has gone for a while.
+        const bool carries = frames.size() > only_came;
+        const bool owed = packets.empty() && (to_say_ || now >= sent_at_ + kQuiet);
+        if (!carries && !owed) {
+            break;
+        }
+        Writer packet;
+        packet.u8(static_cast<std::uint8_t>(Kind::Packet));
+        packet.u64(id_);
+        packet.u64(next_number_);
+        packet.bytes(frames.take());
+        packet.bytes(std::string(kSeal, '\0'));
+        if (!sent.pieces.empty()) {
+            flying_.emplace(next_number_, std::move(sent));
+        }
+        next_number_ += 1;
+        to_say_ = false;
+        sent_at_ = now;
+        packets.push_back(packet.take());
+        stats_.packets_sent += 1;
+        stats_.bytes_sent += packets.back().size();
+        if (!carries) {
+            break;
+        }
+    }
+    return packets;
+}
+
+} // namespace net

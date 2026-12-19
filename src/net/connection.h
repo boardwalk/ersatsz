@@ -1,0 +1,161 @@
+#pragma once
+
+#include "net/bytes.h"
+#include "net/datagrams.h"
+
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace net {
+
+// How a connection has gone: packets sent and come, bytes sent, pieces of
+// the stream sent again, and messages that were too big to send loose or
+// came broken.
+struct ConnectionStats {
+    std::uint64_t packets_sent = 0;
+    std::uint64_t packets_come = 0;
+    std::uint64_t bytes_sent = 0;
+    std::uint64_t sent_again = 0;
+    std::uint64_t dropped = 0;
+};
+
+// One end of a connection between two machines, over datagrams. It gives
+// two ways of sending a message, which is some bytes:
+//
+//   - in order and never lost: every message sent this way arrives, once,
+//     in the order sent, however long that takes. All of them are one
+//     stream of bytes, sent a piece at a time and again until the other
+//     end says it has them; so a message may be of any length.
+//   - loose: a message sent this way goes once, in one packet, and arrives
+//     once, or not at all, in any order. For what is soon out of date and
+//     is sent again or made up for by whoever sends it. It must fit a
+//     packet.
+//
+// A packet is one datagram: which connection it is of, its number, which
+// counts up and is never used twice, and then frames, each a piece of the
+// stream, a loose message, or which packets have come from the other end.
+// Sixteen bytes at its end are kept for sealing it, once the two ends
+// agree a key: its number is what it will be sealed with.
+//
+// This does not send or take datagrams itself: it is given what has come
+// and gives what is to go, and time is told it, in ticks. Something else
+// finds the other end and says which connection a datagram is of
+// (net/peer.h).
+class Connection {
+public:
+    explicit Connection(std::uint64_t id);
+
+    [[nodiscard]] std::uint64_t id() const {
+        return id_;
+    }
+
+    void send(std::string_view message);
+    void send_loose(std::string message);
+
+    // The messages that have come since last asked: those that come in
+    // order, in order; and those sent loose.
+    [[nodiscard]] std::vector<std::string> received();
+    [[nodiscard]] std::vector<std::string> received_loose();
+
+    // A packet of this connection that has come, from after the connection
+    // it is of. False if it is not a packet at all; one that came before
+    // is nothing new, and not wrong.
+    bool take(std::string_view packet, std::uint64_t now);
+
+    // The datagrams to send now, whole: what was sent loose, what of the
+    // stream is new or lost, and which packets have come. A few at most,
+    // so that a great deal waiting goes over several ticks.
+    [[nodiscard]] std::vector<std::string> packets(std::uint64_t now);
+
+    // When a packet last came, and whether everything sent in order has
+    // been said to have arrived.
+    [[nodiscard]] std::uint64_t heard_at() const {
+        return heard_at_;
+    }
+    [[nodiscard]] bool all_arrived() const {
+        return out_.empty();
+    }
+    // Whether what came could not be a stream of messages: the other end
+    // is not one of ours, and the connection is done with.
+    [[nodiscard]] bool broken() const {
+        return broken_;
+    }
+
+    [[nodiscard]] const ConnectionStats& stats() const {
+        return stats_;
+    }
+
+private:
+    // Some of the stream: from an offset, so many bytes.
+    struct Piece {
+        std::uint64_t from = 0;
+        std::uint64_t length = 0;
+    };
+    // A packet sent that carried pieces of the stream, and when.
+    struct Sent {
+        std::uint64_t at = 0;
+        std::vector<Piece> pieces;
+    };
+
+    void came(std::uint64_t largest, std::uint64_t before);
+    void arrived(const Piece& piece);
+    void find_lost(std::uint64_t now);
+    void stream_came(std::uint64_t from, std::string_view bytes);
+    [[nodiscard]] bool seen(std::uint64_t number);
+    void put_loose(Writer& frames);
+    [[nodiscard]] std::optional<Piece> next_piece(std::size_t room);
+    [[nodiscard]] std::vector<Piece> put_stream(Writer& frames);
+
+    std::uint64_t id_;
+    // Out. The stream's bytes that have not been said to have arrived,
+    // from `out_from_` on; how far it has been sent at all; the pieces
+    // that have arrived beyond the first that has not, by where they
+    // start; the pieces to send again; and the packets that carried
+    // pieces and have not been heard of.
+    std::string out_;
+    std::uint64_t out_from_ = 0;
+    std::uint64_t out_sent_ = 0;
+    std::map<std::uint64_t, std::uint64_t> arrived_;
+    std::deque<Piece> again_;
+    std::map<std::uint64_t, Sent> flying_;
+    std::deque<std::string> loose_out_;
+    std::uint64_t next_number_ = 1;
+    std::uint64_t sent_at_ = 0;
+    // How long the other end's answers have taken, in ticks, once one has
+    // come: a packet is waited for some while longer before it is taken
+    // for lost.
+    double took_ = 0.0;
+    bool timed_ = false;
+    // In. The highest packet that has come, and which of the sixty-four
+    // before it have; whether that is to be said; the stream's bytes that
+    // have come in order and not been read as messages yet, and how far
+    // the stream has come in order; and pieces that came before what goes
+    // before them.
+    std::uint64_t largest_ = 0;
+    std::uint64_t before_ = 0;
+    bool to_say_ = false;
+    std::string in_;
+    std::uint64_t in_to_ = 0;
+    std::map<std::uint64_t, std::string> early_;
+    std::size_t early_bytes_ = 0;
+    std::vector<std::string> messages_;
+    std::vector<std::string> loose_in_;
+    std::uint64_t heard_at_ = 0;
+    bool broken_ = false;
+    ConnectionStats stats_;
+};
+
+// The first byte of a datagram says what it is.
+enum class Kind : std::uint8_t {
+    Hello = 1,
+    Welcome = 2,
+    Refuse = 3,
+    Packet = 4,
+};
+
+} // namespace net

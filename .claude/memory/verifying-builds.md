@@ -59,3 +59,5 @@ See [[engine-direction]].
 A recording for `--replay` can be made by hand: see `write_recording` and `RECORDINGS` in `build.py`; that is how split screen is driven without a display (pass `--settings -`).
 
 **2026-12-18, a host made out to be far:** `--away D,J,L` (milliseconds each way, milliseconds more by chance, percent lost) has the client reach its own host over a made-up link and draw from its look-ahead; works with `--replay` and `--bot`. `ersatsz-hostcheck` holds the look-ahead to the host hash for hash. zsh does not split an unquoted variable into words: write options out, or use `${=var}`.
+
+**2026-12-18, the transport:** `ersatsz-netcheck` (no arguments, in `build.py check`) checks `src/net` over a made-up network and over two real UDP sockets on 127.0.0.1.

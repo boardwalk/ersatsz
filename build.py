@@ -464,6 +464,9 @@ MODULES = [
     Module("host"),
     # What a client has of a host that is somewhere else.
     Module("remote"),
+    # The transport: how bytes get between machines.
+    Module("net"),
+    Module("netcheck", program="ersatsz-netcheck", uses=("net",), shipped=False),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
     Module("text", libraries=("stb",)),
     Module("interface", libraries=("Luau",)),
@@ -1112,7 +1115,8 @@ def command_check(args: argparse.Namespace) -> None:
         selves = {
             name: start([plan.programs[name]])
             for name in (
-                "worldcheck", "settingscheck", "storecheck", "textcheck", "interfacecheck",
+                "worldcheck", "settingscheck", "storecheck", "netcheck", "textcheck",
+                "interfacecheck",
                 "luaucheck",
             )  # fmt: skip
         }

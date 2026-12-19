@@ -105,10 +105,10 @@ commit.
 - **A client that follows is told of every character in the world,** and
   simulates them all. Telling it only of those near its own players is
   for when there are many.
-- **Nothing sends the bytes anywhere yet.** Everything asked and told
-  can go as bytes and be read back (`host/wire.h`, 2026-12-18), and with
-  `--away` it does; there is no socket, no server and no way to join
-  one. That is the rest of step 6.
+- **Nothing plays over the transport yet.** `src/net` gets bytes
+  between two machines over UDP, in order and never lost or loose
+  (2026-12-18), and only its own check uses it: there is no server and
+  no way to join one. That is the rest of step 6.
 - **What goes as bytes is not small.** With one character, about 650
   bytes a tick both ways at a sixth of a second there and back: a tick
   told is some 80 bytes, with every field's name in it, and each is told
@@ -134,6 +134,32 @@ commit.
 - **Other players' characters jump when a guess was wrong.** They are
   drawn where the client last looked ahead to; nothing smooths the
   correction yet.
+
+## The transport
+
+- **Nothing is sealed or proved.** Anyone who can see the packets can
+  read them, and anyone who knows a connection's number and can send
+  from its address can speak as it. The packets are made to be sealed
+  (a number never used twice, sixteen bytes kept at the end) and the
+  hello is where the keys go: step 7.
+- **A hello makes the server keep something** before the sender has
+  shown it is where it says it is. It is padded so the answer is never
+  longer than what was sent; a cookie before anything is kept comes
+  with the sealing.
+- **Nothing holds back for a crowded network:** a connection sends up to
+  sixteen packets a tick, about a megabyte a second, whatever becomes
+  of them.
+- **A packet is taken for lost by time alone,** twice as long as answers
+  take and four ticks more. What is lost of the stream is slow to go
+  again; counting later packets was tried and sent a great deal twice
+  when many packets go in one tick.
+- **IPv4 only, and sockets as POSIX has them only.** The Windows build
+  needs its own.
+- **Sockets are asked once a tick, on the thread that ticks.**
+- **A client keeps the address it said hello from:** one whose address
+  changes is not known, and is taken to have gone after ten seconds.
+- **The check opens two sockets on this machine.** A machine that
+  forbids that fails it.
 
 ## Game rules in the machinery
 

@@ -405,4 +405,23 @@ joins one, drawing other clients' characters, noticing clients that go;
   each packet with its number as the nonce, the server's key trusted on
   first use. 6(a) was not yet committed when written: they answered
   the transport question but did not say to commit.
+- (a) committed as 1b6fb8d. The user agreed to the transport as I
+  described it ("let's commit and go on as described").
+- (b) built 2026-12-18 (uncommitted when written). `src/net`:
+  `Datagrams` (send, receive; `Address` is IPv4 and port), `Udp`
+  (`open_udp`, `address_of`; POSIX only), `Connection` (one end: `send`
+  in order and never lost, as one stream of length-prefixed messages
+  sent in pieces and again; `send_loose`; `take(packet, now)`,
+  `packets(now)`; acks are the highest packet come and a mask of the 64
+  before it; loss by time, 2 x RTT + 4 ticks; 16 packets a tick; packet
+  = kind, connection id, number, frames, 16 bytes kept for the seal),
+  `Server` and `Client` (`net/peer.h`: hello with protocol 1, a build
+  number and a greeting, padded to 64 bytes; welcome with the
+  connection id, or a refusal; gone after 600 ticks unheard).
+  `ersatsz-netcheck` (in check): a made-up network losing a fifth,
+  repeating a tenth, shuffling; a 200 KB message; refusals; going; and
+  real loopback sockets. 14 checks, 7 ms.
+- (c) to do: glue between `net::Connection` and `host::Link` both ends,
+  a server with no window, `--join`, other clients' characters drawn,
+  clients that go have their players leave, a build number.
 
