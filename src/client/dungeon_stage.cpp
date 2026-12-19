@@ -107,8 +107,37 @@ std::uint8_t back_turn(const world::Portal& portal) {
     return static_cast<std::uint8_t>(4U - (portal.turn % 4U));
 }
 
-// The seat the stage's one player is in.
-constexpr host::Seat kSeat = 1;
+// A device a player plays with: the keyboard with the mouse, or a gamepad.
+// Nought is the keyboard, and a gamepad is one more than SDL's number for
+// it.
+using Device = std::int64_t;
+constexpr Device kKeyboard = 0;
+
+// The device an event is from, if it is from one a player plays with.
+std::optional<Device> device_of(const SDL_Event& event) {
+    switch (event.type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+    case SDL_EVENT_MOUSE_MOTION:
+    case SDL_EVENT_MOUSE_WHEEL:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        return kKeyboard;
+    case SDL_EVENT_GAMEPAD_ADDED:
+    case SDL_EVENT_GAMEPAD_REMOVED:
+        return Device{event.gdevice.which} + 1;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        return Device{event.gbutton.which} + 1;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        return Device{event.gaxis.which} + 1;
+    default:
+        return std::nullopt;
+    }
+}
+
+// How long a player holds their leave button to leave, in seconds.
+constexpr float kLeaveHeld = 1.0F;
 
 // A site that is placed while the game goes on comes into view over this
 // many seconds, so that if it is in sight it does not leap into it.
@@ -138,25 +167,57 @@ Push stick(const Devices& devices, SDL_GamepadAxis x_axis, SDL_GamepadAxis y_axi
     return std::hypot(push.x, push.y) < kStickDeadZone ? Push{} : push;
 }
 
-class DungeonStage final : public Stage {
+class Seat;
+
+// What the seats of a stage share: the host, which is this program's own,
+// and the way to it; the level as it is drawn and looked into, with the
+// sites that have been placed in it; every portal and every lock, the
+// level's own and the sites'; and who is in.
+struct Shared {
+    render::Renderer& renderer;
+    // Whether what is drawn keeps exactly in step with what happens, and
+    // whether the host has a bot play, so that the players are not heard.
+    bool steady;
+    bool bot;
+    // The host comes before everything that uses what it keeps, the land of
+    // a map among them, so that it is the last of them to go: land may
+    // still be being made from it on another thread when the stage is done
+    // with.
+    std::unique_ptr<host::Host> host;
+    std::shared_ptr<host::Link> link;
+    world::Dungeon level;
+    std::deque<world::Portal> portals;
+    std::deque<world::Lock> locks;
+    // The meshes of the level's pieces and of the sites placed, which every
+    // seat draws; and the tiles of the land's surface, which each seat
+    // draws round where its own camera looks, and shares where another
+    // draws the same.
+    view::DungeonMeshes pieces;
+    std::shared_ptr<view::LandPool> land;
+    render::MeshId capsule;
+    render::MeshId cube;
+    render::MeshId sphere;
+    // The seats there are, for each to draw the others' characters.
+    std::vector<const Seat*> seats;
+};
+
+// One player's place at the stage: their character, as it is drawn; the
+// camera that follows it, and the pane that camera fills; and the device
+// they play with.
+class Seat {
 public:
-    // The stage of the one client of `host`, which is in this program, as
-    // the host has welcomed it: the level is drawn as it was told, and what
-    // has been placed in it is added as the host tells of it. With `bot`,
-    // the host has a bot play, and the player is not heard. The character
-    // is drawn from the host's simulation as it stands.
-    DungeonStage(render::Renderer& renderer, std::unique_ptr<host::Host> host, world::Dungeon level,
-                 const host::Welcome& welcome, bool bot, bool steady)
-        : renderer_(renderer), steady_(steady), bot_(bot), host_(std::move(host)),
-          link_(host_->link()), who_(welcome.character), start_(welcome.start),
-          level_(std::move(level)), portals_(level_.portals.begin(), level_.portals.end()),
-          locks_(level_.locks.begin(), level_.locks.end()),
-          focus_(world::moved(level_.start, {0.0F, kFocusHeight, 0.0F})),
-          capsule_(
-              renderer.add_mesh(render::capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight))),
-          cube_(renderer.add_mesh(render::cube())), sphere_(renderer.add_mesh(render::sphere())),
-          meshes_(view::add_meshes(renderer, level_)) {
-        listen(false);
+    // The seat of a player the host has welcomed. The character is drawn
+    // from the host's simulation as it stands, and the land round it.
+    Seat(Shared& shared, const host::Welcome& welcome)
+        : shared_(shared), renderer_(shared.renderer), host_(shared.host.get()),
+          link_(shared.link.get()), number_(welcome.number), level_(shared.level),
+          portals_(shared.portals), locks_(shared.locks), seat_(welcome.seat),
+          who_(welcome.character), steady_(shared.steady), bot_(shared.bot), start_(welcome.start),
+          focus_(world::moved(level_.start, {0.0F, kFocusHeight, 0.0F})), capsule_(shared.capsule),
+          cube_(shared.cube), sphere_(shared.sphere),
+          meshes_(view::share_meshes(
+              shared.renderer, shared.level, shared.pieces, shared.land,
+              world::cell_of(shared.host->simulation().character(welcome.character).feet))) {
         snap();
         camera_.behind(latest_.facing);
         cut_camera();
@@ -167,21 +228,64 @@ public:
         }
     }
 
-    // Left while flying, the character is to be where it has flown to: the
-    // host, which goes with the stage, keeps it there.
-    ~DungeonStage() override {
+    // When the stage goes while the character is flying, it is to be where
+    // it has flown to: the host keeps it there as it goes. The tiles of
+    // land the seat drew are given up.
+    ~Seat() {
         try {
             if (flying_) {
-                link_->asked.emplace_back(host::Place{.seat = kSeat, .feet = feet_now()});
+                link_->asked.emplace_back(host::Place{.seat = seat_, .feet = feet_now()});
             }
+            view::release_land(meshes_);
         } catch (const std::exception& error) {
             std::fprintf(stderr, "ersatsz: could not keep the world: %s\n", error.what());
         }
     }
-    DungeonStage(const DungeonStage&) = delete;
-    DungeonStage& operator=(const DungeonStage&) = delete;
+    Seat(const Seat&) = delete;
+    Seat& operator=(const Seat&) = delete;
+    Seat(Seat&&) = delete;
+    Seat& operator=(Seat&&) = delete;
 
-    void handle(const SDL_Event& event) override {
+    [[nodiscard]] host::Seat seat() const {
+        return seat_;
+    }
+    [[nodiscard]] std::uint64_t number() const {
+        return number_;
+    }
+    [[nodiscard]] bool flying() const {
+        return flying_;
+    }
+    // The device the player plays with, once they have one.
+    [[nodiscard]] const std::optional<Device>& device() const {
+        return device_;
+    }
+    void play_with(std::optional<Device> device) {
+        device_ = device;
+    }
+    // The seat's meshes, for the tiles over a site's cutting to be made
+    // again.
+    [[nodiscard]] view::DungeonMeshes& meshes() {
+        return meshes_;
+    }
+    // Before the player leaves: a character that is flying is put down,
+    // for the host to keep it where it has flown to.
+    void land() {
+        if (flying_) {
+            put_down();
+        }
+    }
+    // The camera is to start again from where it is: its pane has changed.
+    void moved_pane() {
+        jump_ = true;
+    }
+    // Whether the player has asked to leave: by holding Backspace, or a
+    // gamepad's back button, for a second.
+    [[nodiscard]] bool leaving() const {
+        return leave_held_ >= kLeaveHeld;
+    }
+
+    // An event from the player's own device.
+    void handle(const SDL_Event& event) {
         devices_.handle(event);
         if (flying_) {
             flying_camera_.handle(event);
@@ -199,37 +303,49 @@ public:
                 take_off();
             }
         }
+        // A gamepad's back button takes the character back when it is let
+        // go: held, it has the player leave, and they have left by then.
         const bool away_key =
             event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_R && !event.key.repeat;
-        const bool away_button = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+        const bool away_button = event.type == SDL_EVENT_GAMEPAD_BUTTON_UP &&
                                  event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK;
         if ((away_key || away_button) && !bot_) {
             go_back();
         }
     }
 
-    // Asks the host for what the player asks of the character, and has it
-    // tick: the host is this program's own, and goes on as the stage does.
-    // Flying, it waits: the character has left the world.
-    void tick() override {
-        if (!flying_) {
-            last_ = latest_;
+    // Before the host ticks: asks it for what the player asks of the
+    // character. Flying, nothing is asked: the character has left the world.
+    void before_tick() {
+        if (flying_) {
+            return;
+        }
+        last_ = latest_;
+        const sim::Simulation& simulation = host_->simulation();
+        feet_before_ = simulation.character(who_).feet;
+        portals_before_ = simulation.portals(who_);
+        link_->asked.emplace_back(
+            host::Input{.seat = seat_, .input = bot_ ? sim::Input{} : player_input()});
+    }
+
+    // After the host has ticked, if it has: takes the character as the tick
+    // left it.
+    void after_tick(bool ticked) {
+        if (ticked && !flying_) {
             const sim::Simulation& simulation = host_->simulation();
-            const world::Position before = simulation.character(who_).feet;
-            const std::uint32_t portals = simulation.portals(who_);
-            link_->asked.emplace_back(
-                host::Input{.seat = kSeat, .input = bot_ ? sim::Input{} : player_input()});
-            host_->tick();
             latest_ = simulation.character(who_);
-            listen(true);
-            if (simulation.portals(who_) != portals) {
-                went_through(before);
+            if (simulation.portals(who_) != portals_before_) {
+                went_through(feet_before_);
             }
         }
         devices_.ticked();
     }
 
-    void frame(float seconds, float between) override {
+    void frame(float seconds, float between) {
+        // Held long enough, the leave button has the player leave.
+        const bool leave =
+            devices_.held(SDL_SCANCODE_BACKSPACE) || devices_.held(SDL_GAMEPAD_BUTTON_BACK);
+        leave_held_ = leave ? leave_held_ + seconds : 0.0F;
         drawn_before_ = drawn_now_;
         between_ = between;
         fade_in(seconds);
@@ -267,7 +383,7 @@ public:
         jump_ = false;
     }
 
-    [[nodiscard]] render::Scene scene() const override {
+    [[nodiscard]] render::Scene scene() const {
         // Everything drawn is measured from the lowest corner of the sector
         // the camera is looking at, which keeps the numbers small enough for
         // the graphics card's floats wherever in the world that is.
@@ -320,8 +436,10 @@ public:
                                   std::back_inserter(character));
             }
         }
-        scene.view =
-            view_into(level_, meshes_, here_, eye, focus_, view, lock_instances(view), character);
+        // The other players' characters are in the world like anything else.
+        std::vector<render::Instance> others = lock_instances(view);
+        std::ranges::move(other_characters(view), std::back_inserter(others));
+        scene.view = view_into(level_, meshes_, here_, eye, focus_, view, others, character);
         scene.view.doorways = portal_instances(view);
         const world::Position target = world::moved(
             view, {scene.camera.target.x, scene.camera.target.y, scene.camera.target.z});
@@ -400,6 +518,7 @@ public:
         };
 
         std::vector<render::Instance> things = lock_instances(view);
+        std::ranges::move(other_characters(view), std::back_inserter(things));
         std::ranges::move(character_instances(view), std::back_inserter(things));
         // A character in the doorway, its middle not yet through, is already
         // coming out of the far side: what has gone through of it shows
@@ -417,7 +536,7 @@ public:
         return through;
     }
 
-    [[nodiscard]] std::vector<std::string> status() const override {
+    [[nodiscard]] std::vector<std::string> status() const {
         const world::Position feet = feet_now();
         // Where that is from the middle of the world, as --start takes it.
         const world::Cell cell = world::cell_of(feet);
@@ -434,15 +553,19 @@ public:
         if (flying_) {
             status.emplace_back("flying");
         }
+        // Flying, the character is out of the simulation: it holds what it
+        // held as it took off.
         const sim::Simulation& simulation = host_->simulation();
-        const std::string keys = "keys held: " + std::to_string(simulation.keys(who_).size());
+        const std::size_t held = flying_ ? keys_lifted_ : simulation.keys(who_).size();
+        const bool out = flying_ ? out_lifted_ : simulation.portals(who_) > 0;
+        const std::string keys = "keys held: " + std::to_string(held);
         if (going_) {
             status.push_back(going_->site ? "going to site " + std::to_string(*going_->site) +
                                                 ", " + std::to_string(going_->done) + " done"
                                           : "nowhere to go");
             status.push_back(keys);
         } else {
-            if (simulation.portals(who_) > 0) {
+            if (out) {
                 status.emplace_back("out by the way out: done");
             }
             if (!level_.locks.empty()) {
@@ -452,16 +575,63 @@ public:
         return status;
     }
 
-    void show_wires(bool shown) override {
+    void show_wires(bool shown) {
         wires_ = shown;
     }
 
-    void look(float yaw, float pitch, float distance) override {
+    void look(float yaw, float pitch, float distance) {
         camera_.look(yaw, pitch, distance);
         cut_camera();
     }
 
+    // Where the player's way through the world has got to.
+    void going(const host::Going& going) {
+        going_ = going;
+    }
+
+    // Puts the sites that have been placed and are not among the seat's
+    // meshes yet among them, to be drawn. They come into view over kFadeIn
+    // if they are to `fade`, or at once.
+    void show_sites(bool fade) {
+        const std::size_t first = meshes_.pieces.size();
+        for (std::size_t piece = first; piece < shared_.pieces.pieces.size(); ++piece) {
+            meshes_.pieces.push_back(shared_.pieces.pieces.at(piece));
+        }
+        for (std::size_t piece = meshes_.buried.size(); piece < shared_.pieces.buried.size();
+             ++piece) {
+            meshes_.buried.push_back(shared_.pieces.buried.at(piece));
+        }
+        if (meshes_.pieces.size() == first) {
+            return;
+        }
+        for (std::size_t piece = first; fade && piece < meshes_.pieces.size(); ++piece) {
+            meshes_.pieces.at(piece).shown = 0.0F;
+            appearing_.push_back({.piece = piece, .along = 0.0F});
+        }
+        // The spaces may have moved among themselves.
+        here_ = std::nullopt;
+        here_ = place_of(focus_);
+    }
+
+    // The character as it is drawn, for another seat to draw it too: with
+    // where it was drawn the frame before.
+    [[nodiscard]] std::vector<render::Instance> seen_by_others(const world::Position& view) const {
+        return character_instances(view);
+    }
+
 private:
+    // The other players' characters, as their own seats draw them.
+    [[nodiscard]] std::vector<render::Instance>
+    other_characters(const world::Position& view) const {
+        std::vector<render::Instance> instances;
+        for (const Seat* other : shared_.seats) {
+            if (other != this) {
+                std::ranges::move(other->seen_by_others(view), std::back_inserter(instances));
+            }
+        }
+        return instances;
+    }
+
     // How far a land that is drawn reaches from its centre, in metres.
     [[nodiscard]] static float reach_of(const world::Land& land) {
         return static_cast<float>(land.reach) * world::kCellSize *
@@ -487,7 +657,10 @@ private:
     // Draws the character from now on where the game has it, with nothing to
     // draw it along from: once it has jumped somewhere.
     void snap() {
-        latest_ = host_->simulation().character(who_);
+        // Flying, it is as it was when it took off.
+        if (!flying_) {
+            latest_ = host_->simulation().character(who_);
+        }
         last_ = latest_;
         drawn_now_ = latest_;
     }
@@ -538,8 +711,10 @@ private:
     }
 
     // Flying. The character leaves the world for as long as it flies: the
-    // world does not tick, and what moves is the point the camera looks at,
-    // with the character drawn under it. Nothing stops it. It is a way of
+    // host takes it out of the simulation, where it is in nobody's way, and
+    // the world does not tick unless another player is on the ground. What
+    // moves is the point the camera looks at, with the character drawn
+    // under it, for the others to see too. Nothing stops it. It is a way of
     // getting about and of looking at things, not part of the game, and is
     // not in what the world keeps of what happened.
     void fly(float seconds) {
@@ -574,6 +749,12 @@ private:
     // Takes the character off the ground to fly, the camera looking the way
     // it looked.
     void take_off() {
+        // The host takes the character out of the world: it is in nobody's
+        // way while it flies.
+        keys_lifted_ = host_->simulation().keys(who_).size();
+        out_lifted_ = host_->simulation().portals(who_) > 0;
+        link_->asked.emplace_back(host::Lift{.seat = seat_});
+        host_->hear();
         flying_ = true;
         jump_ = true;
         steering_ = {};
@@ -597,7 +778,7 @@ private:
                 std::ranges::none_of(level_.spaces, [&](const world::Space& space) {
                     return world::inside(space, feet);
                 })) {
-                cut_camera();
+                start_again(latest_.feet);
                 return;
             }
         } else if (const world::Cell cell = world::cell_of(feet);
@@ -618,7 +799,7 @@ private:
     // Has the host put the character down at `feet`, as one new to the
     // world there.
     void start_again(const world::Position& feet) {
-        link_->asked.emplace_back(host::Place{.seat = kSeat, .feet = feet});
+        link_->asked.emplace_back(host::Place{.seat = seat_, .feet = feet});
         host_->hear();
         cut_camera();
     }
@@ -765,41 +946,6 @@ private:
         here_ = place_of(focus_);
         camera_.cut(subject());
         focus_ = camera_.shot().aim;
-    }
-
-    // Takes what the host has told. A site that has been placed is put into
-    // the level, to be drawn and to be looked into, with its portals and its
-    // locks: the land's surface is taken away over its cutting. It comes
-    // into view over kFadeIn if it is to `fade`, or at once.
-    void listen(bool fade) {
-        const std::size_t first = meshes_.pieces.size();
-        for (; !link_->told.empty(); link_->told.pop_front()) {
-            const host::Told& told = link_->told.front();
-            if (const host::Going* going = std::get_if<host::Going>(&told)) {
-                if (going->seat == kSeat) {
-                    going_ = *going;
-                }
-            } else if (const host::Placed* placed = std::get_if<host::Placed>(&told)) {
-                const world::PlacedSite& site = placed->site;
-                if (level_.land) {
-                    level_.land->holes.push_back(site.hole);
-                }
-                world::add_spaces(level_, site.dungeon);
-                add_site_meshes(renderer_, level_, meshes_, site.dungeon, site.hole);
-                std::ranges::copy(site.dungeon.portals, std::back_inserter(portals_));
-                std::ranges::copy(site.dungeon.locks, std::back_inserter(locks_));
-            }
-        }
-        if (meshes_.pieces.size() == first) {
-            return;
-        }
-        for (std::size_t piece = first; fade && piece < meshes_.pieces.size(); ++piece) {
-            meshes_.pieces.at(piece).shown = 0.0F;
-            appearing_.push_back({.piece = piece, .along = 0.0F});
-        }
-        // The spaces may have moved among themselves.
-        here_ = std::nullopt;
-        here_ = place_of(focus_);
     }
 
     // Brings what is coming into view `seconds` further into it.
@@ -1002,28 +1148,32 @@ private:
         return input;
     }
 
+    // The members are in an order that packs them closely. What the seats
+    // share, first.
+    Shared& shared_;
     render::Renderer& renderer_;
-    // Whether what is drawn keeps exactly in step with what happens.
-    bool steady_;
-    // Whether the host has a bot play, so that the player is not heard.
-    bool bot_;
-    // The host, which is this program's own, and the way to it. The host
-    // comes before everything that uses what it keeps, the land of a map
-    // among them, so that it is the last of them to go: land may still be
-    // being made from it on another thread when the stage is done with.
-    std::unique_ptr<host::Host> host_;
-    std::shared_ptr<host::Link> link_;
-    // What the host has told: which character is the player's, and where
-    // going back takes it; the
-    // level as it is drawn and looked into, with the sites that have been
-    // placed in it; every portal and every lock, the level's own and the
-    // sites'; and, in a world, where the player's way has got to.
-    sim::CharacterId who_;
-    world::Position start_;
-    world::Dungeon level_;
-    std::deque<world::Portal> portals_;
-    std::deque<world::Lock> locks_;
+    host::Host* host_;
+    host::Link* link_;
+    // What the host has told: which character the player plays; the level,
+    // its portals and its locks, which the seats share; in a world, where
+    // the player's way has got to; the seat, and which character of the
+    // simulation is the player's; and where going back takes it.
+    std::uint64_t number_;
+    const world::Dungeon& level_;
+    const std::deque<world::Portal>& portals_;
+    const std::deque<world::Lock>& locks_;
+    // The device the player plays with, once they have one.
+    std::optional<Device> device_;
     std::optional<host::Going> going_;
+    host::Seat seat_;
+    sim::CharacterId who_;
+    // How many portals the character had gone through, and where its feet
+    // were, as the tick being taken began.
+    std::uint32_t portals_before_ = 0;
+    bool steady_;
+    bool bot_;
+    world::Position start_;
+    world::Position feet_before_;
     // The meshes of pieces coming into view, and how far along they are,
     // from 0 to 1.
     struct Appearing {
@@ -1060,8 +1210,14 @@ private:
     std::optional<world::Portal> behind_;
     world::Vec3 behind_way_;
     OrbitCamera flying_camera_;
-    // What the keyboard and the gamepad hold.
+    // What the keyboard and the gamepad hold, and for how long the leave
+    // button has been held.
     Devices devices_;
+    float leave_held_ = 0.0F;
+    // How many keys the character held, and whether it had gone out by the
+    // way out, as it last took off.
+    std::size_t keys_lifted_ = 0;
+    bool out_lifted_ = false;
 
     // Which place the camera looks into.
     view::Place here_;
@@ -1069,7 +1225,386 @@ private:
     render::MeshId capsule_;
     render::MeshId cube_;
     render::MeshId sphere_;
+    // The level's meshes as this seat draws them: the pieces every seat
+    // draws, and the land round where its own camera looks.
     view::DungeonMeshes meshes_;
+};
+
+// Where the panes of so many seats are in the picture: one fills it, two
+// are side by side, and four are in quarters; of three, two are in the
+// upper quarters and the third is across the lower half.
+std::vector<render::Pane> laid_out(std::size_t seats) {
+    if (seats <= 1) {
+        return {render::Pane{}};
+    }
+    std::vector<render::Pane> panes;
+    for (std::size_t seat = 0; seat < seats; ++seat) {
+        const bool right = seat % 2 == 1;
+        const bool lower = seat >= 2;
+        panes.push_back({
+            .left = right ? 0.5F : 0.0F,
+            .top = lower ? 0.5F : 0.0F,
+            // Of three, the third has the whole of the lower half: no part
+            // of the picture is left without a pane.
+            .width = seats == 3 && lower ? 1.0F : 0.5F,
+            .height = seats == 2 ? 1.0F : 0.5F,
+            .scene = {},
+        });
+    }
+    return panes;
+}
+
+class DungeonStage final : public Stage {
+public:
+    // The stage of the client of `host`, which is in this program and goes
+    // with the stage: the level is drawn as the host tells it, and what has
+    // been placed in it is added as the host tells of it. One player joins
+    // at once, as `character` or as a new one, with whichever device is
+    // first used; others join with their own devices as the stage goes on.
+    // With `bot`, the host has a bot play for each, and none is heard.
+    DungeonStage(render::Renderer& renderer, std::unique_ptr<host::Host> host,
+                 std::optional<std::uint64_t> character, bool bot, bool steady)
+        : shared_{
+              .renderer = renderer,
+              .steady = steady,
+              .bot = bot,
+              .host = std::move(host),
+              .link = nullptr,
+              .level = {},
+              .portals = {},
+              .locks = {},
+              .pieces = {},
+              .land = std::make_shared<view::LandPool>(),
+              .capsule = renderer.add_mesh(
+                  render::capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight)),
+              .cube = renderer.add_mesh(render::cube()),
+              .sphere = renderer.add_mesh(render::sphere()),
+              .seats = {},
+          } {
+        shared_.link = shared_.host->link();
+        // The world is the first thing the host has told.
+        std::deque<host::Told>& told = shared_.link->told;
+        shared_.level = std::get<host::World>(std::move(told.front())).level;
+        told.pop_front();
+        shared_.portals.assign(shared_.level.portals.begin(), shared_.level.portals.end());
+        shared_.locks.assign(shared_.level.locks.begin(), shared_.level.locks.end());
+        shared_.pieces = view::add_piece_meshes(renderer, shared_.level);
+        if (!join(std::nullopt, character)) {
+            std::fprintf(stderr, "ersatsz: the player could not join the world\n");
+        }
+    }
+
+    // Whether the first player was let in.
+    [[nodiscard]] bool playing() const {
+        return !seats_.empty();
+    }
+
+    // An event from one of the players' devices goes to the seat of the
+    // player who plays with it. A seat with no device yet takes the first
+    // on which anything is pressed. On a device nobody plays with, its join
+    // button has someone begin to choose a character to join as, one at a
+    // time: what they do then is the interface's to hear, which asks for
+    // what they choose (see request). A gamepad that is taken away takes
+    // its player with it, unless they are the only one.
+    void handle(const SDL_Event& event) override {
+        const std::optional<Device> device = device_of(event);
+        if (!device) {
+            return;
+        }
+        if (choosing_ && choosing_->device == *device) {
+            if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
+                choosing_.reset();
+            }
+            return;
+        }
+        Seat* seat = seat_with(*device);
+        if (seat == nullptr && pressed(event)) {
+            const auto free = std::ranges::find_if(
+                seats_, [](const auto& each) { return !each->device().has_value(); });
+            if (free != seats_.end()) {
+                seat = free->get();
+                seat->play_with(device);
+            }
+        }
+        if (seat == nullptr) {
+            if (joins(event) && !shared_.bot && !choosing_ && seats_.size() < render::kMostPanes) {
+                choosing_ = Choosing{.device = *device, .told = {}, .characters = {}};
+                list_characters();
+            }
+            return;
+        }
+        if (event.type == SDL_EVENT_GAMEPAD_REMOVED && seats_.size() > 1) {
+            leave(*seat);
+            return;
+        }
+        seat->handle(event);
+        if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
+            seat->play_with(std::nullopt);
+        }
+    }
+
+    [[nodiscard]] std::optional<Joining> joining() const override {
+        if (!choosing_) {
+            return std::nullopt;
+        }
+        Joining joining{
+            .device = choosing_->device == kKeyboard ? "the keyboard" : "a gamepad",
+            .told = choosing_->told,
+            .characters = {},
+        };
+        for (const host::Character& character : choosing_->characters) {
+            joining.characters.push_back(
+                std::to_string(character.number) + " " + std::to_string(character.done) + " " +
+                std::to_string(character.played) + " " + (character.playing ? "1" : "0"));
+        }
+        return joining;
+    }
+
+    [[nodiscard]] bool interface_may_take(const SDL_Event& event) const override {
+        return !choosing_ || device_of(event) == choosing_->device;
+    }
+
+    void request(std::string_view what, double value) override {
+        if (!choosing_) {
+            return;
+        }
+        if (what == "stay_out") {
+            choosing_.reset();
+        } else if (what == "join") {
+            const auto number = static_cast<std::uint64_t>(std::max(value, 0.0));
+            const Device device = choosing_->device;
+            if (join(device, number == 0 ? std::nullopt : std::optional(number))) {
+                choosing_.reset();
+            } else {
+                // They may choose again, from the characters as they are now.
+                choosing_ = Choosing{
+                    .device = device,
+                    .told = "That character cannot join now.",
+                    .characters = {},
+                };
+                list_characters();
+            }
+        }
+    }
+
+    // Asks the host for what each player asks of their character, and has
+    // it tick: the host is this program's own, and goes on as the stage
+    // does. With every player flying, it waits: their characters have left
+    // the world.
+    void tick() override {
+        const bool ticks =
+            std::ranges::any_of(seats_, [](const auto& seat) { return !seat->flying(); });
+        if (ticks) {
+            for (const std::unique_ptr<Seat>& seat : seats_) {
+                seat->before_tick();
+            }
+            shared_.host->tick();
+        }
+        for (const std::unique_ptr<Seat>& seat : seats_) {
+            seat->after_tick(ticks);
+        }
+        listen(true);
+    }
+
+    void frame(float seconds, float between) override {
+        for (const std::unique_ptr<Seat>& seat : seats_) {
+            seat->frame(seconds, between);
+        }
+        // A player who has asked to leave does, unless they are the only
+        // one playing.
+        const auto leaver =
+            std::ranges::find_if(seats_, [](const auto& seat) { return seat->leaving(); });
+        if (leaver != seats_.end() && seats_.size() > 1 && !shared_.bot) {
+            leave(**leaver);
+        }
+    }
+
+    [[nodiscard]] std::vector<render::Pane> panes() const override {
+        std::vector<render::Pane> panes = laid_out(seats_.size());
+        for (std::size_t seat = 0; seat < seats_.size(); ++seat) {
+            panes.at(seat).scene = seats_.at(seat)->scene();
+        }
+        return panes;
+    }
+
+    // With one player, how things stand for them; with more, the same for
+    // each, said to be theirs.
+    [[nodiscard]] std::vector<std::string> status() const override {
+        if (seats_.size() == 1) {
+            return seats_.front()->status();
+        }
+        std::vector<std::string> status;
+        for (const std::unique_ptr<Seat>& seat : seats_) {
+            for (const std::string& line : seat->status()) {
+                status.push_back("player " + std::to_string(seat->number()) + ": " + line);
+            }
+        }
+        return status;
+    }
+
+    void show_wires(bool shown) override {
+        for (const std::unique_ptr<Seat>& seat : seats_) {
+            seat->show_wires(shown);
+        }
+        wires_ = shown;
+    }
+
+    void look(float yaw, float pitch, float distance) override {
+        for (const std::unique_ptr<Seat>& seat : seats_) {
+            seat->look(yaw, pitch, distance);
+        }
+    }
+
+private:
+    // Whether an event is something pressed, which gives a seat with no
+    // device the one it is pressed on.
+    [[nodiscard]] static bool pressed(const SDL_Event& event) {
+        return (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) ||
+               event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+               event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    }
+
+    // Whether an event is a device's join button pressed: Return on the
+    // keyboard, the bottom face button on a gamepad.
+    [[nodiscard]] static bool joins(const SDL_Event& event) {
+        return (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_RETURN &&
+                !event.key.repeat) ||
+               (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH);
+    }
+
+    // Asks the host which characters there are, for whoever is choosing.
+    void list_characters() {
+        shared_.link->asked.emplace_back(host::List{});
+        shared_.host->hear();
+        listen(true);
+    }
+
+    [[nodiscard]] Seat* seat_with(Device device) const {
+        const auto found = std::ranges::find_if(
+            seats_, [&](const auto& each) { return each->device() == device; });
+        return found == seats_.end() ? nullptr : found->get();
+    }
+
+    // Has a player join, to play with `device` if they have one yet, as
+    // `character` or as a new one: in the lowest seat that is free. Whether
+    // they did: not if no seat is free, or the host does not let them in.
+    bool join(std::optional<Device> device, std::optional<std::uint64_t> character) {
+        host::Seat seat = 1;
+        while (
+            std::ranges::any_of(seats_, [&](const auto& each) { return each->seat() == seat; })) {
+            seat += 1;
+        }
+        if (seats_.size() >= render::kMostPanes) {
+            return false;
+        }
+        shared_.link->asked.emplace_back(host::Join{.seat = seat, .character = character});
+        shared_.host->hear();
+        welcomed_.reset();
+        listen(false);
+        if (!welcomed_) {
+            return false;
+        }
+        // In the order of their seats, which is the order of their panes.
+        const auto after =
+            std::ranges::find_if(seats_, [&](const auto& each) { return each->seat() > seat; });
+        Seat& joined = **seats_.insert(after, std::make_unique<Seat>(shared_, *welcomed_));
+        joined.play_with(device);
+        joined.show_wires(wires_);
+        seated();
+        return true;
+    }
+
+    // Has a player leave: the host keeps their character.
+    void leave(Seat& seat) {
+        seat.land();
+        shared_.link->asked.emplace_back(host::Leave{.seat = seat.seat()});
+        shared_.host->hear();
+        std::erase_if(seats_, [&](const auto& each) { return each.get() == &seat; });
+        seated();
+    }
+
+    // The seats have changed: each is told of the others, and that its
+    // pane is not the pane it had.
+    void seated() {
+        shared_.seats.clear();
+        for (const std::unique_ptr<Seat>& seat : seats_) {
+            shared_.seats.push_back(seat.get());
+            seat->moved_pane();
+        }
+    }
+
+    // Takes what the host has told. A site that has been placed is put into
+    // the level, to be drawn and to be looked into, with its portals and its
+    // locks: the land's surface is taken away over its cutting. It comes
+    // into view over kFadeIn if it is to `fade`, or at once.
+    void listen(bool fade) {
+        std::deque<host::Told>& told = shared_.link->told;
+        std::vector<world::Box> holes;
+        for (; !told.empty(); told.pop_front()) {
+            const host::Told& each = told.front();
+            if (const auto* going = std::get_if<host::Going>(&each)) {
+                goings_.push_back(*going);
+            } else if (const auto* welcome = std::get_if<host::Welcome>(&each)) {
+                welcomed_ = *welcome;
+            } else if (const auto* list = std::get_if<host::Characters>(&each)) {
+                if (choosing_) {
+                    choosing_->characters = list->characters;
+                }
+            } else if (const auto* site = std::get_if<host::Placed>(&each)) {
+                world::Dungeon& level = shared_.level;
+                if (level.land) {
+                    level.land->holes.push_back(site->site.hole);
+                }
+                world::add_spaces(level, site->site.dungeon);
+                std::ranges::copy(site->site.dungeon.portals, std::back_inserter(shared_.portals));
+                std::ranges::copy(site->site.dungeon.locks, std::back_inserter(shared_.locks));
+                view::add_site_pieces(shared_.renderer, level, shared_.pieces, site->site.dungeon);
+                holes.push_back(site->site.hole);
+            }
+        }
+        if (!holes.empty()) {
+            // Every seat draws the new sites, and the land with their
+            // cuttings in it.
+            std::vector<view::DungeonMeshes*> views;
+            for (const std::unique_ptr<Seat>& seat : seats_) {
+                seat->show_sites(fade);
+                views.push_back(&seat->meshes());
+            }
+            for (const world::Box& hole : holes) {
+                view::remake_land(shared_.renderer, shared_.level, views, hole);
+            }
+        }
+        // Where a player's way has got to may be told before their seat is
+        // made: it is given to them once it is.
+        std::erase_if(goings_, [&](const host::Going& going) {
+            const auto seat = std::ranges::find_if(
+                seats_, [&](const auto& each) { return each->seat() == going.seat; });
+            if (seat != seats_.end()) {
+                (*seat)->going(going);
+            }
+            return seat != seats_.end();
+        });
+    }
+
+    Shared shared_;
+    // The players' seats, in the order of their numbers, which is the order
+    // of their panes.
+    std::vector<std::unique_ptr<Seat>> seats_;
+    // A player who is choosing a character to join as: the device they
+    // will play with, what they were told of their last choice, and the
+    // characters there are.
+    struct Choosing {
+        Device device = kKeyboard;
+        std::string told;
+        std::vector<host::Character> characters;
+    };
+    std::optional<Choosing> choosing_;
+    // The host's welcome of a player who is joining, and what it has told
+    // of players' ways that no seat has taken yet.
+    std::optional<host::Welcome> welcomed_;
+    std::vector<host::Going> goings_;
+    bool wires_ = false;
 };
 
 } // namespace
@@ -1077,26 +1612,15 @@ private:
 namespace {
 
 // The stage of the client of a host in this program, which goes with it:
-// the world is the first thing the host has told, and the stage's one
-// player joins it as `character`, or as a new one. Nothing if they are not
-// let in.
+// its first player joins as `character`, or as a new one. Nothing if they
+// are not let in.
 std::unique_ptr<Stage> stage_of(render::Renderer& renderer, std::unique_ptr<host::Host> host,
                                 std::optional<std::uint64_t> character, bool bot, bool steady) {
-    std::deque<host::Told>& told = host->link()->told;
-    world::Dungeon level = std::get<host::World>(std::move(told.front())).level;
-    told.pop_front();
-    host->link()->asked.emplace_back(host::Join{.seat = kSeat, .character = character});
-    host->hear();
-    const auto welcomed = std::ranges::find_if(
-        told, [](const host::Told& each) { return std::holds_alternative<host::Welcome>(each); });
-    if (welcomed == told.end()) {
-        std::fprintf(stderr, "ersatsz: the player could not join the world\n");
+    auto stage = std::make_unique<DungeonStage>(renderer, std::move(host), character, bot, steady);
+    if (!stage->playing()) {
         return nullptr;
     }
-    const host::Welcome welcome = std::get<host::Welcome>(*welcomed);
-    told.erase(welcomed);
-    return std::make_unique<DungeonStage>(renderer, std::move(host), std::move(level), welcome, bot,
-                                          steady);
+    return stage;
 }
 
 // A stage of a level on its own, with no world round it.

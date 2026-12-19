@@ -8,9 +8,9 @@
 #include <optional>
 #include <vector>
 
-// What to draw, as plain data. The renderer's whole input is a Scene, and a
-// Scene knows nothing about the graphics API, so the code that decides what is
-// on screen can be written and tested without one.
+// What to draw, as plain data. The renderer's whole input is a Picture, of
+// Scenes, and neither knows anything about the graphics API, so the code
+// that decides what is on screen can be written and tested without one.
 namespace render {
 
 // Linear, not gamma-encoded.
@@ -264,12 +264,36 @@ struct Scene {
     // along one axis of the scene, every `kPositionWave` units. Shown just
     // as it is drawn, at the picture's size, not brought up by FSR 3.
     bool positions = false;
+};
+
+// The most panes a picture can have.
+constexpr std::size_t kMostPanes = 4;
+
+// A part of the picture, with the scene drawn in it: where its left and top
+// are and how wide and high it is, as shares of the picture's width and
+// height. A pane's edges are put on whole pixels, the same for two panes
+// that meet, so panes that fill the picture between them leave no gap.
+struct Pane {
+    float left = 0.0F;
+    float top = 0.0F;
+    float width = 1.0F;
+    float height = 1.0F;
+    Scene scene;
+};
+
+// A whole picture: scenes side by side, each in a pane of its own, as when
+// several play on one screen, and what is drawn over all of it. The panes
+// do not overlap, and there are no more than kMostPanes. From one picture
+// to the next, a scene is taken to go on from the scene that was in the
+// same place among the panes, unless it says it jumped.
+struct Picture {
+    std::vector<Pane> panes;
     // What is drawn flat over the picture, in order, each over those before.
     std::vector<Quad> overlay;
-    // How much of the picture's size, each way, the world is drawn at, from
-    // a third to all of it; FSR 3 brings it up to the picture's size,
-    // gathering each frame onto those before it. What is drawn over it is
-    // always drawn at the picture's own size.
+    // How much of its pane's size, each way, a scene is drawn at, from a
+    // third to all of it; FSR 3 brings it up to the pane's size, gathering
+    // each frame onto those before it. What is drawn over it is always
+    // drawn at the picture's own size.
     float render_scale = 1.0F;
     // How much the world is sharpened after that, from 0 to 1 as AMD's FSR
     // 3 measures it: 1 the most, and each 0.1 down a fifth of a stop less,

@@ -109,6 +109,74 @@ world::Dungeon floor_level() {
     return level;
 }
 
+// What players do to a level on its own is left alone by those who come,
+// go and are put down again.
+void checks_level_shared() {
+    // A key a metre and a half west of the start, and its door far east.
+    world::Dungeon level = floor_level();
+    constexpr std::uint64_t kLock = 7;
+    level.locks.push_back({
+        .door = {.low = world::cell_of(level.start) + world::Cell(30, 0, -2), .size = {1, 4, 4}},
+        .key = world::moved(level.start, {-1.5F, 0.0F, 0.0F}),
+        .id = kLock,
+    });
+    host::Host host(std::move(level), std::nullopt, nullptr, false);
+    static_cast<void>(heard(host));
+    static_cast<void>(asked(host, host::Join{.seat = 1, .character = std::nullopt}));
+    const Heard second = asked(host, host::Join{.seat = 2, .character = std::nullopt});
+    static_cast<void>(asked(host, host::Leave{.seat = 1}));
+    const Heard back = asked(host, host::Join{.seat = 1, .character = std::nullopt});
+    if (second.welcomes.empty() || back.welcomes.empty()) {
+        expect(false, "two players join a level with a lock");
+        return;
+    }
+    const sim::CharacterId stander = second.welcomes.front().character;
+    const sim::CharacterId taker = back.welcomes.front().character;
+    const sim::Simulation& simulation = host.simulation();
+    expect(apart(simulation.character(taker).feet, simulation.character(stander).feet) > 1.0F,
+           "a player who joins when another has left is put clear of those who are in");
+    for (int tick = 0; tick < 40 && !simulation.holds(taker, kLock); ++tick) {
+        host.link()->asked.emplace_back(host::Input{.seat = 1, .input = {.move_x = -127}});
+        host.tick();
+    }
+    static_cast<void>(
+        asked(host, host::Place{.seat = 2, .feet = simulation.character(stander).feet}));
+    expect(simulation.holds(taker, kLock) && simulation.taken(kLock),
+           "one player put down again leaves what another holds alone");
+    static_cast<void>(asked(host, host::Leave{.seat = 1}));
+    expect(!simulation.taken(kLock), "and a key lies where it lay once its holder has left");
+}
+
+// A character that flies is out of the world until it is put down.
+void checks_flying() {
+    host::Host host(floor_level(), std::nullopt, nullptr, false);
+    static_cast<void>(heard(host));
+    const Heard first = asked(host, host::Join{.seat = 1, .character = std::nullopt});
+    const Heard second = asked(host, host::Join{.seat = 2, .character = std::nullopt});
+    if (first.welcomes.empty() || second.welcomes.empty()) {
+        expect(false, "two players join a level, for one to fly");
+        return;
+    }
+    const sim::CharacterId walker = first.welcomes.front().character;
+    const sim::CharacterId flier = second.welcomes.front().character;
+    const sim::Simulation& simulation = host.simulation();
+    const world::Position from = simulation.character(walker).feet;
+    const world::Position stood = simulation.character(flier).feet;
+    // The second stood 1.2 m east of the first, which walks east through
+    // where it was.
+    static_cast<void>(asked(host, host::Lift{.seat = 2}));
+    for (int tick = 0; tick < 60; ++tick) {
+        host.link()->asked.emplace_back(host::Input{.seat = 1, .input = {.move_x = 127}});
+        host.tick();
+    }
+    expect(world::from_to(from, simulation.character(walker).feet).x > 3.0F,
+           "a character that is flying is in nobody's way");
+    const world::Position down = world::moved(stood, {0.0F, 0.0F, 3.0F});
+    static_cast<void>(asked(host, host::Place{.seat = 2, .feet = down}));
+    expect(apart(simulation.character(flier).feet, down) < 0.01F,
+           "and is in the world again where it is put down");
+}
+
 // A level on its own: every player is new, and each has its own seat,
 // character and input.
 void checks_level() {
@@ -233,6 +301,8 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
 int run(const char* map_path) {
     const physics::Runtime runtime;
     checks_level();
+    checks_level_shared();
+    checks_flying();
     std::optional<world::Map> read = world::load_map(map_path);
     if (!read || !world::makes_land(*read)) {
         std::printf("FAILED: %s is not a map that makes land\n", map_path);

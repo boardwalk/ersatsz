@@ -8,7 +8,11 @@
 
 #include <cstddef>
 #include <future>
+#include <map>
+#include <memory>
 #include <optional>
+#include <span>
+#include <utility>
 #include <vector>
 
 // How a dungeon is shown.
@@ -59,6 +63,20 @@ namespace view {
 // of them, which is the open air.
 using Place = std::optional<std::size_t>;
 
+// The tiles of a land's surface that several views of the land draw, each
+// round its own camera: a tile that more than one of them draws is one
+// mesh, for as long as any of them draws it. By its size of block and its
+// north-west corner. And the meshes that tiles no longer drawn have given
+// up, for the next tiles to take.
+struct LandPool {
+    struct Tile {
+        render::MeshId mesh;
+        std::size_t views = 0;
+    };
+    std::map<std::pair<std::size_t, world::Cell>, Tile> tiles;
+    std::vector<render::MeshId> spare;
+};
+
 // A dungeon's meshes, as the renderer named them.
 struct DungeonMeshes {
     // A mesh, and the cell it is measured from.
@@ -104,9 +122,28 @@ struct DungeonMeshes {
         std::future<std::vector<Made>> tiles;
     };
     std::optional<Making> making;
+
+    // The tiles it shares with other views of the same land, if it is one
+    // of several: every tile it draws is then one of the pool's.
+    std::shared_ptr<LandPool> pool;
 };
 
 DungeonMeshes add_meshes(render::Renderer& renderer, const world::Dungeon& dungeon);
+
+// A dungeon's meshes without any of its land's surface: for views of it to
+// share, each with its own surface.
+DungeonMeshes add_piece_meshes(render::Renderer& renderer, const world::Dungeon& dungeon);
+
+// The meshes of one of several views of a dungeon: the pieces that `pieces`
+// has, which are the same meshes for all of them, and its land's surface
+// drawn round `round`, of tiles from `pool`, which the views share.
+DungeonMeshes share_meshes(render::Renderer& renderer, const world::Dungeon& dungeon,
+                           const DungeonMeshes& pieces, std::shared_ptr<LandPool> pool,
+                           world::Cell round);
+
+// Has a view that shares its land's tiles give them all up: it is done
+// with.
+void release_land(DungeonMeshes& meshes);
 
 // Adds the meshes of a site that has been placed in a level that is part of
 // a land: its pieces, and the ground round its spaces. Once the land's
@@ -114,6 +151,15 @@ DungeonMeshes add_meshes(render::Renderer& renderer, const world::Dungeon& dunge
 // drawn there made again, at once.
 void add_site_meshes(render::Renderer& renderer, const world::Dungeon& level, DungeonMeshes& meshes,
                      const world::Dungeon& site, const world::Box& hole);
+
+// The same in two parts, for a level that several views share the meshes
+// of: the site's pieces and the ground round its spaces, added to the
+// meshes whose pieces the views copy; and the tiles over its cutting made
+// again, at once, each once however many of the views draw it.
+void add_site_pieces(render::Renderer& renderer, const world::Dungeon& level, DungeonMeshes& meshes,
+                     const world::Dungeon& site);
+void remake_land(render::Renderer& renderer, const world::Dungeon& level,
+                 std::span<DungeonMeshes* const> views, const world::Box& over);
 
 // Has the surface of a level's land follow the camera: brings it round
 // `focus`, the cell the camera looks at. Only the tiles that this brings in

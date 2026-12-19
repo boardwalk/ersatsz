@@ -244,3 +244,65 @@ picture as before. Next: (b) the renderer draws several panes (today one
 and the doorway view); (c) seats in the client, devices, character
 select.
 
+**Step 4 (b) built 2026-12-18 (uncommitted when written): the renderer
+draws panes.** `render::Picture` is `panes` (each a `Pane`: left, top,
+width, height as shares of the picture, and a `Scene`), the overlay, the
+render scale and the sharpening, which left `Scene`; `Renderer::draw`
+takes a picture; `kMostPanes` is 4. In `renderer.cpp` each pane has a
+`PaneState`: its rectangle, its world's size, its own `Fsr3` (started
+when first laid out), its screen and doorway targets and its present
+sets; views are numbered `pane * kViews + (kScreen | kThrough)` for the
+per-frame globals, sets and `followed_`; `lay_out` makes a pane's images
+again when its size or its world's changes; `present.slang` is told the
+pane's corner and is drawn once a pane under a scissor. One pane gives
+the same pictures as before (all references match, view check clean);
+two and four panes were drawn with a temporary switch, validation clean.
+The client still draws one pane.
+
+**Step 4 (c) built 2026-12-18 (uncommitted when written, with (b)): seats,
+devices and the character select.**
+- `client/dungeon_stage.cpp`: `Shared` (host, link, level, portals, locks,
+  the piece meshes every seat draws, the `view::LandPool`, the seats), a
+  `Seat` per player (camera, devices, flying, its own land round its
+  focus, `before_tick`/`after_tick`), and `DungeonStage`, which routes
+  events by device (`Device`: 0 the keyboard and mouse, a gamepad its SDL
+  id plus one), lays the panes out (one; two side by side; quarters) and
+  takes what the host tells. `Stage::panes()` replaced `scene()`.
+- The first seat has whichever device is first pressed. On a device nobody
+  plays with, Return or a gamepad's bottom button begins choosing (one
+  chooser at a time): `Stage::joining()` gives the interface the facts
+  `joining` and `characters`; `Stage::interface_may_take` lets only the
+  chooser's device reach the interface meanwhile; the interface asks back
+  with `host.request(what, value)` (`interface::Request`), which the client
+  gives the stage as `Stage::request` and records in the frame
+  (`RecordedFrame::requests`): `join N` (0 a new character) and
+  `stay_out`. Holding Backspace or a gamepad's back button a second, or
+  unplugging the gamepad, leaves; the last player cannot.
+- `assets/interface/join_panel.luau` is the window; `main.luau` runs it.
+  The start button still opens the settings.
+- Mesh sharing (found by a 4.9 GB allocation with four seats): one seat's
+  land is about 940 MB of vertices; `view::share_meshes`, `LandPool`,
+  `add_site_pieces`, `remake_land`, `release_land` have seats share the
+  piece meshes and any land tile two of them draw.
+- A new character is put to the right of, left of or behind the first
+  player, clear of other characters (host).
+- Checks: `join` and `split` pictures in `build.py check`, replayed from
+  recordings `build.py` writes (`RECORDINGS`, `write_recording`); five
+  more interface checks of the window. One player is unchanged, record
+  for record and picture for picture. Not played by a person: no display.
+- Reviewed (`/code-review high`, 15 findings, all real) and fixed the same
+  day: a gamepad's back button goes back on release, so holding it only
+  leaves; three panes fill the picture (third across the lower half); a
+  flying player is put down before they leave; shared land tiles were
+  being made twice at start-up (`bring_land`); the recording format is 4
+  (requests in each frame); in a level on its own a joiner is put clear of
+  the others, a leaver's keys lie again, and being put down with others
+  in resets only one's own keys; a kept character that cannot be read is
+  refused, not replaced; site searches run one at a time for the whole
+  host and are told where everyone is; a leaver's search is not waited
+  for; `Store::lost()` has the host give every site of the session again
+  after a failed write. The user's answers the same day: flying is
+  no-clip, so a flying character is out of the simulation (`host::Lift`,
+  put back by `Place`; `Playing::lifted`); the settings panel taking
+  every player's input is fine for now.
+

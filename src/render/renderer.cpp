@@ -82,6 +82,9 @@ constexpr std::size_t kFramesInFlight = 2;
 constexpr std::size_t kViews = 2;
 constexpr std::size_t kScreen = 0;
 constexpr std::size_t kThrough = 1;
+// Every pane has both: a pane's views are numbered from kViews times the
+// pane's own number.
+constexpr std::size_t kAllViews = kViews * kMostPanes;
 
 constexpr std::uint32_t kMaxInstances = 65536;
 // The most quads drawn over a frame; any more are left out.
@@ -147,6 +150,9 @@ struct OutputData {
     float white = 0.0F;
     float headroom = 1.0F;
     float sharpness = 0.0F;
+    // The top left corner of the pane being put together, in the picture's
+    // pixels.
+    std::array<std::int32_t, 2> corner{};
 };
 
 // How present.slang encodes a frame: as light, for an sRGB image to encode,
@@ -218,6 +224,24 @@ Before follow(Followed& followed, const Mat4& view_projection, Vec3 eye,
     return before;
 }
 
+// A pane of the picture: where it is, and what its scene is drawn into and
+// brought up to the pane's size by.
+struct PaneState {
+    // Where it is in the picture, in pixels; and the size its world is
+    // drawn at. Nothing until its images are made.
+    VkRect2D rect{};
+    Extent world;
+    // FSR 3 for the pane, which gathers the pane's own frames; and whether
+    // it has been started.
+    Fsr3 fsr3;
+    bool started = false;
+    // The world, for the screen and for what is seen through its doorways.
+    Targets screen;
+    Targets through;
+    // Put the world brought up by FSR 3, or as drawn, with the interface.
+    std::array<VkDescriptorSet, 2> present_sets{};
+};
+
 struct Frame {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer commands = VK_NULL_HANDLE;
@@ -225,9 +249,9 @@ struct Frame {
     VkSemaphore acquired = VK_NULL_HANDLE; // signalled when the screen's image is ours
     // For each view, what holds for all of it, and the set that binds that
     // with the instances, which the views share.
-    std::array<Buffer, kViews> globals;
+    std::array<Buffer, kAllViews> globals;
     Buffer instances;
-    std::array<VkDescriptorSet, kViews> sets{};
+    std::array<VkDescriptorSet, kAllViews> sets{};
     // What is drawn over the picture, and the set that binds it with the
     // pages of fields; and the texels on their way to those pages, with how
     // many bytes there is room for.
@@ -420,7 +444,11 @@ public:
     ~Vulkan() {
         if (device_.device != VK_NULL_HANDLE) {
             vkDeviceWaitIdle(device_.device);
-            fsr3_.stop();
+            for (PaneState& pane : panes_) {
+                if (pane.started) {
+                    pane.fsr3.stop();
+                }
+            }
             destroy_targets();
             for (VkSemaphore semaphore : presentable_) {
                 vkDestroySemaphore(device_.device, semaphore, nullptr);
@@ -482,8 +510,10 @@ public:
     bool start() {
         if (!create_instance() || !create_device() || !create_pipeline() ||
             !create_overlay_pipeline() || !create_frames() || !create_present() ||
-            !fsr3_.start(device_.device, device_.physical_device, allocator_, error_) ||
-            !resize(options_.window ? options_.window->size_in_pixels() : options_.size)) {
+            !resize(options_.window ? options_.window->size_in_pixels() : options_.size) ||
+            // A picture is of one pane, to begin with: so that whatever
+            // stops FSR 3 from running here is found now.
+            !lay_out({Pane{}}, 1.0F)) {
             return false;
         }
         cube_ = add_mesh(cube());
@@ -546,8 +576,11 @@ public:
         });
     }
 
-    bool draw(const Scene& scene) {
+    bool draw(const Picture& picture) {
         waited_ = {};
+        if (picture.panes.empty() || picture.panes.size() > kMostPanes) {
+            return fail("a picture has from one pane to " + std::to_string(kMostPanes));
+        }
         if (options_.window) {
             const Fit fit = fit_window(*options_.window);
             if (fit != Fit::Ready) {
@@ -556,13 +589,14 @@ public:
         }
         // A picture of positions is checked pixel by pixel, so it is shown
         // as it is drawn, at the picture's size.
-        as_drawn_ = scene.positions;
-        if (!scale_world(as_drawn_ ? 1.0F : scene.render_scale) || !put_meshes()) {
+        as_drawn_ = std::ranges::any_of(picture.panes,
+                                        [](const Pane& pane) { return pane.scene.positions; });
+        if (!lay_out(picture.panes, as_drawn_ ? 1.0F : picture.render_scale) || !put_meshes()) {
             return false;
         }
         // RCAS is told how many stops short of its most, as AMD's FSR 3 tells
         // it; a picture shown as drawn is not sharpened at all.
-        const float stops = 2.0F - (2.0F * std::clamp(scene.sharpening, 0.0F, 1.0F));
+        const float stops = 2.0F - (2.0F * std::clamp(picture.sharpening, 0.0F, 1.0F));
         sharpening_ = as_drawn_ ? 0.0F : std::exp2(-stops);
 
         Frame& frame = frames_.at(frame_index_);
@@ -596,58 +630,14 @@ public:
             return false;
         }
 
-        // What is seen through doorways first, since the screen's view reads
-        // its picture. The views share the instance buffer, one after the
-        // other, and the frame's jitter, so that the doorways' picture lines
-        // up with the screen's.
-        fsr3_.choose_jitter(world_extent_, extent_, !as_drawn_);
+        // The panes one after another, each into its own images. They share
+        // the instance buffer, one view after the other.
         std::uint32_t slot = 0;
-        const bool seen = scene.through.has_value();
-        if (seen) {
-            const Through& through = *scene.through;
-            const Before before = follow(followed_.at(kThrough), view_projection(through.camera),
-                                         through.camera.position, through.origin, scene.jumped);
-            const ViewCalls through_calls = write_frame_data(frame, scene, through.camera, before,
-                                                             through.view, kThrough, slot);
-            record_scene(frame, scene, through.view, through_calls, kThrough, false);
-        } else {
-            // Nothing is followed onto the next picture seen through a
-            // doorway, which may be through another.
-            followed_.at(kThrough).any = false;
+        for (std::size_t pane = 0; pane < picture.panes.size(); ++pane) {
+            record_pane(frame, pane, picture.panes.at(pane).scene, slot);
         }
-        const Camera& camera = scene.camera;
-        const Mat4 sees = view_projection(camera);
-        const Before before =
-            follow(followed_.at(kScreen), sees, camera.position, scene.origin, scene.jumped);
-        const ViewCalls calls =
-            write_frame_data(frame, scene, camera, before, scene.view, kScreen, slot);
         vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
-        record_scene(frame, scene, scene.view, calls, kScreen, seen);
-        // The world brought up to the picture's size, from its light, how
-        // that moved, and its depth.
-        for (const Target* target : {&screen_.color, &screen_.moved}) {
-            change_layout(frame.commands, target->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        }
-        change_layout(frame.commands, screen_.depth.image,
-                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, kDepthAspects);
-        if (as_drawn_) {
-            fsr3_.forget();
-        } else {
-            fsr3_.record(frame.commands,
-                         {
-                             .view_projection = sees,
-                             .view_projection_before = before.view_projection,
-                             .eye = camera.position,
-                             .eye_before = before.eye,
-                             .near = camera.near,
-                             .far = camera.far,
-                             .fov_y_radians = camera.fov_y_radians,
-                         },
-                         before.jumped);
-        }
-        record_overlay(frame, scene.overlay);
+        record_overlay(frame, picture.overlay);
         // That and the interface ready to be put together, for the screen
         // or by read_pixels.
         change_layout(frame.commands, interface_.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -669,6 +659,63 @@ public:
         frame_index_ = (frame_index_ + 1) % frames_.size();
         drawn_ = true;
         return true;
+    }
+
+    // Records the drawing of one pane's scene into the pane's own images,
+    // and bringing it up to the pane's size.
+    void record_pane(Frame& frame, std::size_t number, const Scene& scene, std::uint32_t& slot) {
+        PaneState& pane = panes_.at(number);
+        const std::size_t screen = (number * kViews) + kScreen;
+        const std::size_t through_view = (number * kViews) + kThrough;
+        // What is seen through doorways first, since the screen's view reads
+        // its picture. The views share the frame's jitter, so that the
+        // doorways' picture lines up with the screen's.
+        pane.fsr3.choose_jitter(pane.world, extent_of(pane), !as_drawn_);
+        const bool seen = scene.through.has_value();
+        if (seen) {
+            const Through& through = *scene.through;
+            const Before before =
+                follow(followed_.at(through_view), view_projection(pane, through.camera),
+                       through.camera.position, through.origin, scene.jumped);
+            const ViewCalls through_calls = write_frame_data(frame, scene, through.camera, before,
+                                                             through.view, through_view, slot);
+            record_scene(frame, scene, through.view, through_calls, through_view, false);
+        } else {
+            // Nothing is followed onto the next picture seen through a
+            // doorway, which may be through another.
+            followed_.at(through_view).any = false;
+        }
+        const Camera& camera = scene.camera;
+        const Mat4 sees = view_projection(pane, camera);
+        const Before before =
+            follow(followed_.at(screen), sees, camera.position, scene.origin, scene.jumped);
+        const ViewCalls calls =
+            write_frame_data(frame, scene, camera, before, scene.view, screen, slot);
+        record_scene(frame, scene, scene.view, calls, screen, seen);
+        // The world brought up to the pane's size, from its light, how
+        // that moved, and its depth.
+        for (const Target* target : {&pane.screen.color, &pane.screen.moved}) {
+            change_layout(frame.commands, target->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+        change_layout(frame.commands, pane.screen.depth.image,
+                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, kDepthAspects);
+        if (as_drawn_) {
+            pane.fsr3.forget();
+        } else {
+            pane.fsr3.record(frame.commands,
+                             {
+                                 .view_projection = sees,
+                                 .view_projection_before = before.view_projection,
+                                 .eye = camera.position,
+                                 .eye_before = before.eye,
+                                 .near = camera.near,
+                                 .far = camera.far,
+                                 .fov_y_radians = camera.fov_y_radians,
+                             },
+                             before.jumped);
+        }
     }
 
     Image read_pixels() {
@@ -1472,10 +1519,12 @@ private:
         const std::array layouts = {present_set_layout_, present_set_layout_};
         allocate.descriptorSetCount = static_cast<std::uint32_t>(layouts.size());
         allocate.pSetLayouts = layouts.data();
-        if (const VkResult result =
-                vkAllocateDescriptorSets(device_.device, &allocate, present_sets_.data());
-            result != VK_SUCCESS) {
-            return fail("vkAllocateDescriptorSets", result);
+        for (PaneState& pane : panes_) {
+            if (const VkResult result =
+                    vkAllocateDescriptorSets(device_.device, &allocate, pane.present_sets.data());
+                result != VK_SUCCESS) {
+                return fail("vkAllocateDescriptorSets", result);
+            }
         }
         return true;
     }
@@ -1579,16 +1628,16 @@ private:
     // Has the sets that put a frame together read the pictures just made:
     // the one the world was brought up to, or the one it was drawn into,
     // and the interface.
-    void bind_present() {
+    void bind_present(const PaneState& pane) {
         const std::array images = {
             VkDescriptorImageInfo{
                 .sampler = VK_NULL_HANDLE,
-                .imageView = fsr3_.output(),
+                .imageView = pane.fsr3.output(),
                 .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
             },
             VkDescriptorImageInfo{
                 .sampler = VK_NULL_HANDLE,
-                .imageView = screen_.color.view,
+                .imageView = pane.screen.color.view,
                 .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             },
             VkDescriptorImageInfo{
@@ -1602,7 +1651,7 @@ private:
             const std::uint32_t set = i / 2;
             const std::uint32_t binding = i % 2;
             writes.at(i).sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes.at(i).dstSet = present_sets_.at(set);
+            writes.at(i).dstSet = pane.present_sets.at(set);
             writes.at(i).dstBinding = binding;
             writes.at(i).descriptorCount = 1;
             writes.at(i).descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
@@ -1641,22 +1690,28 @@ private:
             .maxDepth = 1.0F,
         };
         vkCmdSetViewport(commands, 0, 1, &viewport);
-        vkCmdSetScissor(commands, 0, 1, &rendering.renderArea);
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, present_layout_, 0, 1,
-                                &present_sets_.at(as_drawn_ ? 1 : 0), 0, nullptr);
         // ST 2084 runs to 10000 nits. Without HDR, white is white and the
         // world is shown no brighter.
         const bool hdr10 = encoding == Encoding::Hdr10;
-        const OutputData output{
-            .mode = static_cast<std::uint32_t>(encoding),
-            .white = hdr10 ? paper_white() / 10000.0F : 0.0F,
-            .headroom = hdr10 ? headroom() : 1.0F,
-            .sharpness = sharpening_,
-        };
-        vkCmdPushConstants(commands, present_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0,
-                           sizeof(output), &output);
-        vkCmdDraw(commands, 3, 1, 0, 0);
+        // Each pane's world in its own part of the picture, with the
+        // interface over it there.
+        for (std::size_t number = 0; number < pane_count_; ++number) {
+            const PaneState& pane = panes_.at(number);
+            vkCmdSetScissor(commands, 0, 1, &pane.rect);
+            vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, present_layout_, 0,
+                                    1, &pane.present_sets.at(as_drawn_ ? 1 : 0), 0, nullptr);
+            const OutputData output{
+                .mode = static_cast<std::uint32_t>(encoding),
+                .white = hdr10 ? paper_white() / 10000.0F : 0.0F,
+                .headroom = hdr10 ? headroom() : 1.0F,
+                .sharpness = sharpening_,
+                .corner = {pane.rect.offset.x, pane.rect.offset.y},
+            };
+            vkCmdPushConstants(commands, present_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                               sizeof(output), &output);
+            vkCmdDraw(commands, 3, 1, 0, 0);
+        }
         vkCmdEndRendering(commands);
     }
 
@@ -1673,9 +1728,9 @@ private:
         // Each frame has a set for each view, and one for the overlay; and
         // two sets, which every frame shares, put the pictures together.
         // FSR 3 has sets of its own.
-        constexpr auto kSets = static_cast<std::uint32_t>(kFramesInFlight * kViews);
+        constexpr auto kSets = static_cast<std::uint32_t>(kFramesInFlight * kAllViews);
         constexpr auto kOverlaySets = static_cast<std::uint32_t>(kFramesInFlight);
-        constexpr std::uint32_t kPresentSets = 2;
+        constexpr auto kPresentSets = static_cast<std::uint32_t>(2 * kMostPanes);
         constexpr std::uint32_t kPresentImages = kPresentSets * 2;
         const std::array pool_sizes = {
             VkDescriptorPoolSize{
@@ -1738,7 +1793,7 @@ private:
         if (frame.instances.buffer == VK_NULL_HANDLE) {
             return false;
         }
-        for (std::size_t view = 0; view < kViews; ++view) {
+        for (std::size_t view = 0; view < kAllViews; ++view) {
             frame.globals.at(view) =
                 create_buffer(sizeof(Globals), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                               VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
@@ -2084,7 +2139,16 @@ private:
     }
 
     void destroy_world_targets() {
-        for (Targets* targets : {&screen_, &through_}) {
+        for (PaneState& pane : panes_) {
+            destroy_world_targets(pane);
+            // Whatever is laid out next makes it again.
+            pane.rect = {};
+            pane.world = {};
+        }
+    }
+
+    void destroy_world_targets(PaneState& pane) {
+        for (Targets* targets : {&pane.screen, &pane.through}) {
             if (targets->depth_alone != VK_NULL_HANDLE) {
                 vkDestroyImageView(device_.device, targets->depth_alone, nullptr);
             }
@@ -2098,14 +2162,14 @@ private:
     // Makes the images a view is drawn into. Its picture, and how far what
     // it shows moved, are read by a shader: by the other view's, for what is
     // seen through doorways, or by FSR 3, which reads its depth as well.
-    bool create_targets(Targets& targets) {
-        if (!create_image(targets.color, world_format_, world_extent_,
+    bool create_targets(Targets& targets, Extent size) {
+        if (!create_image(targets.color, world_format_, size,
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                           VK_IMAGE_ASPECT_COLOR_BIT) ||
-            !create_image(targets.moved, kMovedFormat, world_extent_,
+            !create_image(targets.moved, kMovedFormat, size,
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                           VK_IMAGE_ASPECT_COLOR_BIT) ||
-            !create_image(targets.depth, kDepthFormat, world_extent_,
+            !create_image(targets.depth, kDepthFormat, size,
                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                           kDepthAspects)) {
             return false;
@@ -2124,11 +2188,13 @@ private:
         return true;
     }
 
-    // Has every frame's sets read what is seen through doorways, and how it
-    // moved, from the images just made for them, which are left ready to be
-    // read: they hold nothing until a view seen through a doorway is drawn.
-    void bind_through() {
-        run_once([this](VkCommandBuffer commands) {
+    // Has every frame's sets for a pane read what is seen through its
+    // doorways, and how it moved, from the images just made for them, which
+    // are left ready to be read: they hold nothing until a view seen
+    // through a doorway is drawn.
+    void bind_through(std::size_t number) {
+        const Targets& through_ = panes_.at(number).through;
+        run_once([&through_](VkCommandBuffer commands) {
             for (const Target* target : {&through_.color, &through_.moved}) {
                 change_layout(commands, target->image, VK_IMAGE_LAYOUT_UNDEFINED,
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -2147,7 +2213,8 @@ private:
             },
         };
         for (const Frame& frame : frames_) {
-            for (VkDescriptorSet set : frame.sets) {
+            for (std::size_t view = 0; view < kViews; ++view) {
+                VkDescriptorSet set = frame.sets.at((number * kViews) + view);
                 std::array<VkWriteDescriptorSet, 2> writes{};
                 for (std::uint32_t i = 0; i < writes.size(); ++i) {
                     writes.at(i).sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -2227,23 +2294,105 @@ private:
             }
         }
 
-        if (!create_image(interface_, kInterfaceFormat, extent_,
-                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                          VK_IMAGE_ASPECT_COLOR_BIT) ||
-            !fsr3_.make_images(extent_, error_)) {
-            return false;
-        }
-        return make_world();
+        // The panes' images are made as a picture is laid out.
+        return create_image(interface_, kInterfaceFormat, extent_,
+                            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                            VK_IMAGE_ASPECT_COLOR_BIT);
     }
 
-    // The size the world is drawn at: the picture's, times the render scale
-    // each way, and at least a pixel.
-    [[nodiscard]] Extent world_size() const {
+    [[nodiscard]] static Extent extent_of(const PaneState& pane) {
+        return {.width = pane.rect.extent.width, .height = pane.rect.extent.height};
+    }
+
+    // The size a pane's world is drawn at: the pane's, times the render
+    // scale each way, and at least a pixel.
+    [[nodiscard]] Extent world_size(Extent pane) const {
         const auto scaled = [this](std::uint32_t pixels) {
             const float made = std::round(static_cast<float>(pixels) * render_scale_);
             return std::max(static_cast<std::uint32_t>(made), std::uint32_t{1});
         };
-        return {.width = scaled(extent_.width), .height = scaled(extent_.height)};
+        return {.width = scaled(pane.width), .height = scaled(pane.height)};
+    }
+
+    // Where a pane is in the picture, in pixels: its edges on whole pixels,
+    // the same for two panes that meet, and at least a pixel each way.
+    [[nodiscard]] VkRect2D pixels_of(const Pane& pane) const {
+        const auto edge = [](float share, std::uint32_t pixels) {
+            const float at = std::round(std::clamp(share, 0.0F, 1.0F) * static_cast<float>(pixels));
+            return static_cast<std::int32_t>(at);
+        };
+        const std::int32_t left = edge(pane.left, extent_.width);
+        const std::int32_t top = edge(pane.top, extent_.height);
+        const std::int32_t right = std::max(edge(pane.left + pane.width, extent_.width), left + 1);
+        const std::int32_t bottom = std::max(edge(pane.top + pane.height, extent_.height), top + 1);
+        return {
+            .offset = {.x = left, .y = top},
+            .extent =
+                {
+                    .width = static_cast<std::uint32_t>(right - left),
+                    .height = static_cast<std::uint32_t>(bottom - top),
+                },
+        };
+    }
+
+    // Has the renderer's panes be those of a picture, with their worlds
+    // drawn at `scale` of their size: makes again the images of any whose
+    // size, or whose world's, is not what it was.
+    bool lay_out(const std::vector<Pane>& panes, float scale) {
+        render_scale_ = std::clamp(scale, kLeastRenderScale, 1.0F);
+        bool idle = false;
+        for (std::size_t number = 0; number < panes.size(); ++number) {
+            PaneState& pane = panes_.at(number);
+            const VkRect2D rect = pixels_of(panes.at(number));
+            const Extent size{.width = rect.extent.width, .height = rect.extent.height};
+            const Extent world = world_size(size);
+            const bool resized =
+                size.width != pane.rect.extent.width || size.height != pane.rect.extent.height;
+            pane.rect.offset = rect.offset;
+            if (!resized && world.width == pane.world.width && world.height == pane.world.height) {
+                continue;
+            }
+            if (!idle) {
+                vkDeviceWaitIdle(device_.device);
+                idle = true;
+            }
+            if (!make_pane(number, size, world, resized)) {
+                return false;
+            }
+        }
+        if (panes.size() != pane_count_) {
+            // A pane that was not in the last picture goes on from nothing.
+            for (std::size_t view = pane_count_ * kViews; view < kAllViews; ++view) {
+                followed_.at(view).any = false;
+            }
+            pane_count_ = panes.size();
+        }
+        return true;
+    }
+
+    // Makes the images a pane's world is drawn into and brought up in, at
+    // the sizes given. Nothing may be drawing.
+    bool make_pane(std::size_t number, Extent size, Extent world, bool resized) {
+        PaneState& pane = panes_.at(number);
+        drawn_ = false;
+        if (!pane.started) {
+            if (!pane.fsr3.start(device_.device, device_.physical_device, allocator_, error_)) {
+                return false;
+            }
+            pane.started = true;
+        }
+        destroy_world_targets(pane);
+        pane.rect.extent = {.width = size.width, .height = size.height};
+        pane.world = world;
+        if ((resized && !pane.fsr3.make_images(size, error_)) ||
+            !create_targets(pane.screen, world) || !create_targets(pane.through, world)) {
+            return false;
+        }
+        bind_through(number);
+        pane.fsr3.read_from(pane.screen.color.view, pane.screen.depth_alone,
+                            pane.screen.moved.view);
+        bind_present(pane);
+        return true;
     }
 
     // Whether a frame can be drawn for the window: it can; or the window is
@@ -2266,37 +2415,6 @@ private:
             return Fit::Failed;
         }
         return Fit::Ready;
-    }
-
-    // Draws the world at `scale` of the picture's size from now on, making
-    // its images again if that changes their size.
-    bool scale_world(float scale) {
-        scale = std::clamp(scale, kLeastRenderScale, 1.0F);
-        if (scale == render_scale_) {
-            return true;
-        }
-        render_scale_ = scale;
-        const Extent wanted = world_size();
-        if (wanted.width == world_extent_.width && wanted.height == world_extent_.height) {
-            return true;
-        }
-        vkDeviceWaitIdle(device_.device);
-        return make_world();
-    }
-
-    // Makes the images the world is drawn into, at the size it is drawn at
-    // now. Nothing may be drawing.
-    bool make_world() {
-        drawn_ = false;
-        destroy_world_targets();
-        world_extent_ = world_size();
-        if (!create_targets(screen_) || !create_targets(through_)) {
-            return false;
-        }
-        bind_through();
-        fsr3_.read_from(screen_.color.view, screen_.depth_alone, screen_.moved.view);
-        bind_present();
-        return true;
     }
 
     // The first of `formats` that the window's surface offers in `space`.
@@ -2536,8 +2654,9 @@ private:
     }
 
     // The scene to clip space, as `camera` sees it, without the jitter.
-    [[nodiscard]] Mat4 view_projection(const Camera& camera) const {
-        const float aspect = static_cast<float>(extent_.width) / static_cast<float>(extent_.height);
+    [[nodiscard]] static Mat4 view_projection(const PaneState& pane, const Camera& camera) {
+        const float aspect = static_cast<float>(pane.rect.extent.width) /
+                             static_cast<float>(pane.rect.extent.height);
         return perspective(camera.fov_y_radians, aspect, camera.near, camera.far) *
                look_at(camera.position, camera.target, Vec3(0.0F, 1.0F, 0.0F));
     }
@@ -2548,16 +2667,17 @@ private:
     ViewCalls write_frame_data(Frame& frame, const Scene& scene, const Camera& camera,
                                const Before& before, const View& view, std::size_t which,
                                std::uint32_t& slot) {
+        const PaneState& pane = panes_.at(which / kViews);
         const Vec3 light = scene.light_direction;
         Globals globals;
-        globals.view_projection = fsr3_.jittered(view_projection(camera));
+        globals.view_projection = pane.fsr3.jittered(view_projection(pane, camera));
         globals.view_projection_before = before.view_projection;
-        const auto [right, down] = fsr3_.jitter_in_clip();
+        const auto [right, down] = pane.fsr3.jitter_in_clip();
         globals.jitter = {
             right,
             down,
-            2.0F / static_cast<float>(world_extent_.width),
-            2.0F / static_cast<float>(world_extent_.height),
+            2.0F / static_cast<float>(pane.world.width),
+            2.0F / static_cast<float>(pane.world.height),
         };
         globals.light_direction = {light.x, light.y, light.z, scene.positions ? 1.0F : 0.0F};
         globals.distance = {scene.curve_radius, scene.curve_from, scene.haze, 0.0F};
@@ -2641,17 +2761,19 @@ private:
     // picture of what is seen through this view's doorways.
     void record_scene(const Frame& frame, const Scene& scene, const View& drawn,
                       const ViewCalls& view, std::size_t which, bool seen) {
-        const Targets& targets = which == kScreen ? screen_ : through_;
+        const PaneState& pane = panes_.at(which / kViews);
+        const bool screen = which % kViews == kScreen;
+        const Targets& targets = screen ? pane.screen : pane.through;
         VkCommandBuffer commands = frame.commands;
         const VkRect2D area{
             .offset = {.x = 0, .y = 0},
-            .extent = {.width = world_extent_.width, .height = world_extent_.height},
+            .extent = {.width = pane.world.width, .height = pane.world.height},
         };
         const VkViewport viewport{
             .x = 0.0F,
             .y = 0.0F,
-            .width = static_cast<float>(world_extent_.width),
-            .height = static_cast<float>(world_extent_.height),
+            .width = static_cast<float>(pane.world.width),
+            .height = static_cast<float>(pane.world.height),
             .minDepth = 0.0F,
             .maxDepth = 1.0F,
         };
@@ -2697,8 +2819,7 @@ private:
         depth.imageView = targets.depth.view;
         depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        depth.storeOp =
-            which == kScreen ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depth.storeOp = screen ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
         // Depth runs from 1 at the nearest the camera sees down to 0 at the
         // furthest: see perspective() in math.h.
         depth.clearValue.depthStencil = {.depth = 0.0F, .stencil = 0};
@@ -2748,7 +2869,7 @@ private:
 
         // The picture seen through doorways, and how it moved, are ready to
         // be read there; the screen's have what goes over them still to come.
-        if (which != kScreen) {
+        if (!screen) {
             for (const Target* target : {&targets.color, &targets.moved}) {
                 change_layout(commands, target->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -2992,8 +3113,6 @@ private:
     VkDescriptorSetLayout present_set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout present_layout_ = VK_NULL_HANDLE;
     VkShaderModule present_shader_ = VK_NULL_HANDLE;
-    // Put the world brought up by FSR 3, or as drawn, with the interface.
-    std::array<VkDescriptorSet, 2> present_sets_{};
     std::vector<std::pair<VkFormat, VkPipeline>> present_pipelines_;
     VkPipeline screen_pipeline_ = VK_NULL_HANDLE;
     // The pages of fields glyphs are drawn from, each made when it is first
@@ -3046,20 +3165,19 @@ private:
     Buffer vertices_;
     Buffer indices_;
 
-    // What a frame is drawn into: the world, for the screen and for what is
-    // seen through its doorways, in the first of kWorldFormats the device
-    // can draw it in; and the interface. The picture is `extent_`, and the
-    // world is drawn at `world_extent_`, the render scale of that, which
-    // FSR 3 brings up to the picture's size.
+    // What a frame is drawn into: the world of each pane, for the screen
+    // and for what is seen through its doorways, in the first of
+    // kWorldFormats the device can draw it in; and the interface. The
+    // picture is `extent_`. A pane's world is drawn at the render scale of
+    // the pane's size, which FSR 3 brings up to that size.
     Extent extent_;
-    Extent world_extent_;
     float render_scale_ = 1.0F;
     VkFormat world_format_ = VK_FORMAT_UNDEFINED;
-    Fsr3 fsr3_;
+    std::array<PaneState, kMostPanes> panes_;
+    // How many panes the picture being drawn has.
+    std::size_t pane_count_ = 0;
     // Each view's camera from frame to frame, for how far what it sees moved.
-    std::array<Followed, kViews> followed_{};
-    Targets screen_;
-    Targets through_;
+    std::array<Followed, kAllViews> followed_{};
     Target interface_;
 
     // The screen, when there is a window.
@@ -3111,8 +3229,8 @@ void Renderer::put_field_texels(std::uint32_t page, std::uint32_t x, std::uint32
     vulkan_->put_field_texels(page, x, y, width, height, texels);
 }
 
-bool Renderer::draw(const Scene& scene) {
-    return vulkan_->draw(scene);
+bool Renderer::draw(const Picture& picture) {
+    return vulkan_->draw(picture);
 }
 
 Extent Renderer::picture_size() const {

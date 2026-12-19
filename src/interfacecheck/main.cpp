@@ -372,6 +372,30 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     drawn = frame(main, facts);
     expect(main.error().empty() && drawn.size() > readout + 20,
            "and draws the settings panel over the readout");
+    // A player choosing a character: the window opens with the first they
+    // may choose in focus, and what they choose is asked of the game.
+    static_cast<void>(main.event({.kind = "key_down", .name = "f1", .text = ""}));
+    interface::Facts joining = {facts[0], facts[1]};
+    joining.push_back({.name = "joining", .value = std::vector<std::string>{"a gamepad", ""}});
+    joining.push_back(
+        {.name = "characters", .value = std::vector<std::string>{"1 2 90 1", "4 0 3725 0"}});
+    static_cast<void>(main.take_requests());
+    drawn = frame(main, joining);
+    const std::size_t choosing = drawn.size();
+    expect(main.error().empty() && choosing > readout + 20,
+           "main.luau shows a player who is joining the characters there are");
+    expect(main.event({.kind = "pad_down", .name = "south", .text = ""}),
+           "the window takes the gamepad's button");
+    std::vector<interface::Request> requests = main.take_requests();
+    expect(requests.size() == 1 && requests.front().what == "join" && requests.front().value == 4.0,
+           "which chooses the first character nobody is playing, and asks the game for it");
+    static_cast<void>(main.event({.kind = "pad_down", .name = "east", .text = ""}));
+    requests = main.take_requests();
+    expect(requests.size() == 1 && requests.front().what == "stay_out",
+           "going back asks the game to leave them out");
+    drawn = frame(main, {facts[0], facts[1]});
+    expect(main.error().empty() && drawn.size() < choosing,
+           "and the window is gone once nobody is choosing");
     interface::Host sample(own, "text_sample", fonts, face);
     drawn = frame(sample);
     expect(sample.error().empty() && count(drawn, render::Quad::Kind::Glyph) > 0,

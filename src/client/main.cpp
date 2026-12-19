@@ -66,6 +66,13 @@
 // camera; the wheel moves it in and out. A click of the right mouse button, or
 // the right stick clicked in, swings it back behind the character.
 //
+// Several can play on the one screen, each in a part of it. The first
+// player plays with whichever of the keyboard and the gamepads is used
+// first. Anyone else joins by pressing Return on the keyboard, or the bottom
+// face button of a gamepad, that nobody is playing with, and then chooses a
+// character, one there is or a new one; and leaves by holding Backspace, or
+// the gamepad's back button, for a second, or by unplugging the gamepad.
+//
 // F, or a gamepad's top face button, takes the character off the ground to
 // fly, through anything, and the same again puts it down where it is. Flying,
 // the same keys move it; space or the bottom face button takes it up, and C
@@ -365,9 +372,10 @@ struct Asked {
     bool screenshot = false;
 };
 
-// Whether the interface, if there is one, takes an event.
-bool interface_takes(interface::Host* host, const SDL_Event& event) {
-    if (host == nullptr) {
+// Whether the interface, if there is one, takes an event: one the stage
+// lets it have.
+bool interface_takes(interface::Host* host, const client::Stage& stage, const SDL_Event& event) {
+    if (host == nullptr || !stage.interface_may_take(event)) {
         return false;
     }
     const std::optional<interface::Event> given =
@@ -386,11 +394,12 @@ void answer_keys(const SDL_Event& event, Asked& asked) {
 // stage is given what it leaves (client::stage_share). The events for the
 // stage go in `for_stage`, if there is one: none do while a recording is
 // played.
-Asked handle_events(interface::Host* host, std::vector<SDL_Event>* for_stage) {
+Asked handle_events(interface::Host* host, const client::Stage& stage,
+                    std::vector<SDL_Event>* for_stage) {
     Asked asked;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
-        const bool taken = interface_takes(host, event);
+        const bool taken = interface_takes(host, stage, event);
         answer_keys(event, asked);
         if (event.type == SDL_EVENT_QUIT) {
             asked.quit = true;
@@ -529,6 +538,11 @@ interface::Facts interface_facts(const client::Stage& stage, const TickTimer& ti
         {.name = "frame", .value = static_cast<double>(frame)},
         {.name = "status", .value = stage.status()},
     };
+    if (const std::optional<client::Stage::Joining> joining = stage.joining()) {
+        facts.push_back(
+            {.name = "joining", .value = std::vector<std::string>{joining->device, joining->told}});
+        facts.push_back({.name = "characters", .value = joining->characters});
+    }
     if (readout) {
         facts.push_back({.name = "fps", .value = readout->fps});
         facts.push_back({.name = "drawing_ms", .value = readout->drawing_ms});
@@ -676,6 +690,7 @@ client::RecordedFrame due(Clock& clock, std::vector<SDL_Event> events) {
         .between = static_cast<float>(static_cast<double>(clock.unsimulated) /
                                       static_cast<double>(kTickNanoseconds)),
         .marked = false,
+        .requests = {},
     };
 }
 
@@ -693,7 +708,8 @@ struct Session {
 // clock says.
 std::optional<client::RecordedFrame> next_frame(const Options& options, const Session& session,
                                                 Clock& clock, Uint64 frame,
-                                                std::vector<SDL_Event> events) {
+                                                std::vector<SDL_Event> events,
+                                                std::vector<client::Request> requests) {
     if (session.replay != nullptr) {
         if (frame >= session.replay->frames.size()) {
             return std::nullopt;
@@ -707,9 +723,12 @@ std::optional<client::RecordedFrame> next_frame(const Options& options, const Se
             .seconds = sim::kTickSeconds,
             .between = 1.0F,
             .marked = false,
+            .requests = std::move(requests),
         };
     }
-    return due(clock, std::move(events));
+    client::RecordedFrame now = due(clock, std::move(events));
+    now.requests = std::move(requests);
+    return now;
 }
 
 // A folder of its own for the world of a recording that is played, kept in
@@ -771,18 +790,19 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
 // Draws what the stage shows now, and what goes over it. False, having said
 // why, if it could not.
 bool draw(render::Renderer& renderer, const client::Stage& stage, Interface& interface) {
-    render::Scene scene = stage.scene();
-    scene.render_scale = kRenderScale.get();
-    scene.sharpening = kSharpening.get();
+    render::Picture picture;
+    picture.panes = stage.panes();
+    picture.render_scale = kRenderScale.get();
+    picture.sharpening = kSharpening.get();
     if (interface.host) {
         interface.host->poll();
-        const render::Extent picture = renderer.picture_size();
-        interface.host->frame(interface.facts, static_cast<float>(picture.width),
-                              static_cast<float>(picture.height),
-                              interface.density * kInterfaceScale.get(), scene.overlay);
+        const render::Extent size = renderer.picture_size();
+        interface.host->frame(interface.facts, static_cast<float>(size.width),
+                              static_cast<float>(size.height),
+                              interface.density * kInterfaceScale.get(), picture.overlay);
     }
     client::put_fields(renderer, interface.type.fonts);
-    if (!renderer.draw(scene)) {
+    if (!renderer.draw(picture)) {
         std::fprintf(stderr, "ersatsz: %s\n", renderer.error().c_str());
         return false;
     }
@@ -825,6 +845,9 @@ void step(client::Stage& stage, TickTimer& timer, const client::RecordedFrame& n
     for (const SDL_Event& event : now.events) {
         stage.handle(event);
     }
+    for (const client::Request& request : now.requests) {
+        stage.request(request.what, request.value);
+    }
     for (std::uint32_t i = 0; i < now.ticks; ++i) {
         tick(stage, timer);
     }
@@ -837,12 +860,13 @@ void step(client::Stage& stage, TickTimer& timer, const client::RecordedFrame& n
 std::optional<client::RecordedFrame> advance(const Options& options, const Session& session,
                                              client::Stage& stage, TickTimer& timer, Clock& clock,
                                              Uint64& frame, bool& over,
-                                             std::vector<SDL_Event> events) {
+                                             std::vector<SDL_Event> events,
+                                             std::vector<client::Request> requests) {
     if (over) {
         return std::nullopt;
     }
     std::optional<client::RecordedFrame> now =
-        next_frame(options, session, clock, frame, std::move(events));
+        next_frame(options, session, clock, frame, std::move(events), std::move(requests));
     if (!now) {
         std::printf("ersatsz: the recording is over, at frame %" SDL_PRIu64 "\n", frame);
         over = true;
@@ -868,6 +892,19 @@ void record(const Session& session, const Asked& asked, client::RecordedFrame no
         std::printf("ersatsz: marked frame %" SDL_PRIu64 " of %s\n", frame,
                     session.recorded_to.string().c_str());
     }
+}
+
+// What the interface has asked of the stage, in handling the frame's events
+// or in drawing the frame before: nothing while a recording is played,
+// which has what was asked then.
+std::vector<client::Request> requests_of(Interface& interface, const Session& session) {
+    std::vector<client::Request> requests;
+    if (interface.host && session.replay == nullptr) {
+        for (interface::Request& request : interface.host->take_requests()) {
+            requests.push_back({.what = std::move(request.what), .value = request.value});
+        }
+    }
+    return requests;
 }
 
 // Starts the interface: its type, and with a window, or when one is asked
@@ -949,11 +986,12 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         follow_window(window, interface);
         if (!options.headless) {
             hold_to_rate(began);
-            asked = handle_events(interface.host ? &*interface.host : nullptr,
+            asked = handle_events(interface.host ? &*interface.host : nullptr, stage,
                                   session.replay == nullptr ? &events : nullptr);
         }
         const std::optional<client::RecordedFrame> now =
-            advance(options, session, stage, timer, clock, frame, over, std::move(events));
+            advance(options, session, stage, timer, clock, frame, over, std::move(events),
+                    requests_of(interface, session));
         tell_interface(options, stage, timer, frame, frames, readout, interface);
         if (over && options.headless) {
             return draw(renderer, stage, interface);

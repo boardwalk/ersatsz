@@ -1,7 +1,8 @@
 -- The interface in the game's window: how things stand, in a panel at the
--- top left, shown while the setting interface.readout says so; and the
+-- top left, shown while the setting interface.readout says so; the
 -- settings panel (settings_panel.luau), which F1 or the gamepad's start
--- button opens and closes.
+-- button opens and closes; and the window a player who is joining chooses
+-- a character in (join_panel.luau).
 --
 -- What the client gives each frame is host.Facts (types/host.luau, written
 -- from interface::kFacts).
@@ -10,6 +11,7 @@ local host = require("@host")
 local settings = require("@settings")
 local ui = require("./ui")
 local settings_panel = require("./settings_panel")
+local join_panel = require("./join_panel")
 
 local SIZE = 13
 
@@ -85,6 +87,7 @@ local entry: host.Entry = {
         follow_readout()
         readout:refresh()
         settings_panel.frame()
+        join_panel.frame(given)
         ui.frame(width, height)
     end,
     event = function(e: host.Event): boolean

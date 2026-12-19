@@ -16,7 +16,7 @@ namespace {
 static_assert(std::endian::native == std::endian::little,
               "recordings are written as the machine holds numbers, which is little-endian");
 
-constexpr std::string_view kMagic = "ersatsz recording 3\n";
+constexpr std::string_view kMagic = "ersatsz recording 4\n";
 // Written out at least this often, in frames, so that little is lost if the
 // game stops without warning.
 constexpr std::uint64_t kFlushEvery = 60;
@@ -245,6 +245,11 @@ void Recorder::frame(const RecordedFrame& frame) {
     for (const SDL_Event& event : frame.events) {
         put_event(out, event);
     }
+    out.put(static_cast<std::uint32_t>(frame.requests.size()));
+    for (const Request& request : frame.requests) {
+        out.put_text(request.what);
+        out.put(request.value);
+    }
     file_ << out.bytes();
     frames_ += 1;
     if (frame.marked || frames_ % kFlushEvery == 0) {
@@ -284,7 +289,14 @@ std::optional<Recording> read_recording(const std::filesystem::path& path) {
                 frame.events.push_back(*event);
             }
         }
-        if (!whole) {
+        const std::uint32_t requests = whole ? in.take<std::uint32_t>() : 0;
+        for (std::uint32_t i = 0; i < requests && !in.short_of(); ++i) {
+            Request request;
+            request.what = in.take_text();
+            request.value = in.take<double>();
+            frame.requests.push_back(std::move(request));
+        }
+        if (!whole || in.short_of()) {
             break;
         }
         recording.frames.push_back(std::move(frame));

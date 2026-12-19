@@ -15,22 +15,14 @@ void Devices::handle(const SDL_Event& event) {
             }
         }
         break;
-    case SDL_EVENT_GAMEPAD_ADDED:
-        if (!pad_) {
-            pad_ = event.gdevice.which;
-        }
-        break;
     case SDL_EVENT_GAMEPAD_REMOVED:
-        if (pad_ == event.gdevice.which) {
-            pad_.reset();
-            buttons_.reset();
-            pressed_buttons_.reset();
-            axes_ = {};
-        }
+        buttons_.reset();
+        pressed_buttons_.reset();
+        axes_ = {};
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
-        if (pad_ == event.gbutton.which && event.gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
+        if (event.gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
             buttons_[event.gbutton.button] = event.gbutton.down;
             if (event.gbutton.down) {
                 pressed_buttons_[event.gbutton.button] = true;
@@ -38,7 +30,7 @@ void Devices::handle(const SDL_Event& event) {
         }
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        if (pad_ == event.gaxis.which && event.gaxis.axis < SDL_GAMEPAD_AXIS_COUNT) {
+        if (event.gaxis.axis < SDL_GAMEPAD_AXIS_COUNT) {
             axes_.at(event.gaxis.axis) = static_cast<float>(event.gaxis.value) / 32767.0F;
         }
         break;

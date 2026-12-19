@@ -8,7 +8,9 @@
 #include "world/map.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <exception>
 #include <format>
@@ -135,6 +137,7 @@ bool read_world(WorldState& state) {
         std::fprintf(stderr, "ersatsz: what is kept of the world cannot be read\n");
     }
     state.kept_sites = state.places->sites().size();
+    state.opened_sites = state.kept_sites;
     return good;
 }
 
@@ -270,13 +273,15 @@ Host::~Host() {
         for (const Asked& asked : link_->asked) {
             const Place* place = std::get_if<Place>(&asked);
             if (Playing* playing = place != nullptr ? in_seat(place->seat) : nullptr) {
+                lift(*playing);
                 playing->player.feet = place->feet;
-                playing->player.keys = simulation_->keys(playing->character);
-                simulation_->remove(playing->character);
-                playing->character = 0;
             }
         }
         keep();
+        // What could not be written is given once more.
+        if (world_ && world_->store && !world_->store->flush()) {
+            keep();
+        }
     } catch (const std::exception& error) {
         std::fprintf(stderr, "ersatsz: could not keep the world: %s\n", error.what());
     }
@@ -289,7 +294,18 @@ Host::Playing* Host::in_seat(Seat seat) {
 }
 
 world::Position Host::feet(const Playing& playing) const {
-    return simulation_->character(playing.character).feet;
+    return playing.lifted ? playing.player.feet.value_or(playing.player.start)
+                          : simulation_->character(playing.character).feet;
+}
+
+void Host::lift(Playing& playing) {
+    if (playing.lifted) {
+        return;
+    }
+    playing.player.feet = feet(playing);
+    playing.player.keys = simulation_->keys(playing.character);
+    simulation_->remove(playing.character);
+    playing.lifted = true;
 }
 
 // The characters that are kept, and those being played that are not kept
@@ -337,6 +353,10 @@ void Host::hear() {
             if (Playing* playing = in_seat(input->seat)) {
                 playing->input = input->input;
             }
+        } else if (const Lift* lifting = std::get_if<Lift>(&asked)) {
+            if (Playing* playing = in_seat(lifting->seat)) {
+                lift(*playing);
+            }
         } else if (const Place* place = std::get_if<Place>(&asked)) {
             if (Playing* playing = in_seat(place->seat)) {
                 start_again(*playing, place->feet);
@@ -350,12 +370,24 @@ void Host::join(const Join& asked) {
     const auto there = [&](std::uint64_t number) {
         return std::ranges::find(all, number, &Character::number);
     };
-    // A new character has the number after the highest there is.
-    const std::uint64_t number = asked.character.value_or(all.empty() ? 1 : all.back().number + 1);
+    // A new character has the number after the highest there is, kept or
+    // playing, whether or not what is kept of it can be read.
+    std::uint64_t highest = all.empty() ? 0 : all.back().number;
+    if (world_ && world_->store) {
+        world_->store->scan(kPlayers, [&](std::string_view key, std::string_view) {
+            std::uint64_t kept = 0;
+            const std::string_view digits = key.substr(kPlayers.size());
+            std::from_chars(digits.data(), digits.data() + digits.size(), kept);
+            highest = std::max(highest, kept);
+            return true;
+        });
+    }
+    const std::uint64_t number = asked.character.value_or(highest + 1);
     const bool taken = there(number) != all.end() && there(number)->playing;
+    // One that is kept and cannot be read is not played: a new character
+    // in its place would be kept over it.
     std::optional<world::Player> kept;
-    const bool readable = !world_ || !world_->store || there(number) == all.end() || taken ||
-                          read_player(*world_, number, kept);
+    const bool readable = !world_ || !world_->store || taken || read_player(*world_, number, kept);
     if (in_seat(asked.seat) != nullptr || taken || !readable) {
         link_->told.emplace_back(Refused{.seat = asked.seat});
         return;
@@ -370,12 +402,15 @@ void Host::join(const Join& asked) {
     }
     world::Player& player = joined.player;
     if (!world_) {
-        // Each a little east of the one before, so that none stands in
-        // another.
+        // At the start, or as little east of it as is clear of the others.
         constexpr float kApart = 1.2F;
+        constexpr int kFurthest = 64;
         player.start = level_.start;
-        player.feet = world::moved(level_.start,
-                                   {kApart * static_cast<float>(playing_.size() - 1), 0.0F, 0.0F});
+        player.feet = level_.start;
+        for (int east = 1; east < kFurthest && !clear_of_others(joined, *player.feet); ++east) {
+            player.feet =
+                world::moved(level_.start, {kApart * static_cast<float>(east), 0.0F, 0.0F});
+        }
     } else if (kept) {
         joined.journey = journey_of(player);
     } else {
@@ -425,10 +460,34 @@ void Host::begin(Playing& playing) {
     world::Player& player = playing.player;
     const std::uint64_t number = player.number;
     if (playing_.size() > 1) {
-        // Beside whoever has been in longest, a little to the east: its way
-        // is looked for as the world goes on.
-        constexpr world::Vec3 kBeside{1.2F, 0.3F, 0.0F};
-        player.start = world::moved(feet(*playing_.front()), kBeside);
+        // Beside whoever has been in longest and is on the ground: to their
+        // right, or their left, or behind them, and further off if someone
+        // is already there. Its way is looked for as the world goes on.
+        const auto standing = std::ranges::find_if(
+            playing_, [&](const auto& each) { return each.get() != &playing && !each->lifted; });
+        sim::CharacterView first;
+        if (standing != playing_.end()) {
+            first = simulation_->character((*standing)->character);
+        } else {
+            // All the others are flying: where the first of them took off.
+            first.feet = feet(*playing_.front());
+            first.facing = {0.0F, 0.0F, 1.0F};
+        }
+        const world::Vec3 right = world::quarter_turned(first.facing, 1);
+        constexpr float kApart = 1.2F;
+        world::Position beside = first.feet;
+        bool found = false;
+        for (int ring = 1; ring <= 4 && !found; ++ring) {
+            const float out = kApart * static_cast<float>(ring);
+            for (const world::Vec3 way : {right * out, right * -out, first.facing * -out}) {
+                beside = world::moved(first.feet, way + world::Vec3(0.0F, 0.3F, 0.0F));
+                found = clear_of_others(playing, beside);
+                if (found) {
+                    break;
+                }
+            }
+        }
+        player.start = beside;
         playing.journey = journey_of(player);
         return;
     }
@@ -459,39 +518,81 @@ void Host::leave(Seat seat) {
         return;
     }
     keep();
-    simulation_->remove(playing->character);
+    lift(*playing);
+    if (!world_) {
+        // Nothing is kept of a character in a level on its own: the keys it
+        // held would be nowhere.
+        put_back(playing->player.keys);
+    }
+    // What is being looked for for them is not waited for.
+    if (playing->searching.valid()) {
+        abandoned_.push_back(std::move(playing->searching));
+    }
     std::erase_if(playing_, [&](const auto& each) { return each.get() == playing; });
+}
+
+bool Host::clear_of_others(const Playing& playing, const world::Position& at) const {
+    constexpr float kClear = 1.0F;
+    return std::ranges::all_of(playing_, [&](const auto& other) {
+        if (other.get() == &playing || other->lifted) {
+            return true;
+        }
+        const world::Vec3 off = world::from_to(feet(*other), at);
+        return std::hypot(off.x, off.z) >= kClear || std::abs(off.y) >= 2.0F * kClear;
+    });
+}
+
+void Host::put_back(const std::vector<std::uint64_t>& keys) {
+    std::vector<std::uint64_t> taken = simulation_->keys_taken();
+    std::erase_if(taken,
+                  [&](std::uint64_t key) { return std::ranges::find(keys, key) != keys.end(); });
+    simulation_->carry(std::move(taken), simulation_->doors_opened());
 }
 
 void Host::tick() {
     hear();
     sim::Inputs inputs;
     for (const std::unique_ptr<Playing>& playing : playing_) {
-        inputs[playing->character] = playing->walker
-                                         ? playing->walker->input(*simulation_, playing->character)
-                                         : playing->input;
+        if (!playing->lifted) {
+            inputs[playing->character] =
+                playing->walker ? playing->walker->input(*simulation_, playing->character)
+                                : playing->input;
+        }
         playing->input = {};
     }
     simulation_->step(inputs, {.characters_collide = true});
     for (const std::unique_ptr<Playing>& playing : playing_) {
-        if (simulation_->portals(playing->character) != playing->portals) {
-            playing->portals = simulation_->portals(playing->character);
-            came_through_portal(*playing);
+        // One that is flying goes nowhere in the world.
+        if (!playing->lifted) {
+            if (simulation_->portals(playing->character) != playing->portals) {
+                playing->portals = simulation_->portals(playing->character);
+                came_through_portal(*playing);
+            }
+            follow(*playing);
         }
-        follow(*playing);
         place_what_was_found(*playing);
+        look_for_next(*playing);
         tell_going(*playing);
     }
+    std::erase_if(abandoned_, [](const auto& search) {
+        return search.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    });
 }
 
 void Host::start_again(Playing& playing, const world::Position& feet) {
-    std::vector<std::uint64_t> keys = simulation_->keys(playing.character);
-    simulation_->remove(playing.character);
+    lift(playing);
+    playing.lifted = false;
     playing.portals = 0;
+    const std::vector<std::uint64_t> keys = playing.player.keys;
     if (world_) {
-        simulation_->add(playing.character, feet, std::move(keys));
-    } else {
+        simulation_->add(playing.character, feet, keys);
+    } else if (playing_.size() == 1) {
         simulation_->carry({}, {});
+        simulation_->add(playing.character, feet);
+    } else {
+        // With others in, the level is as they have left it: only the keys
+        // this one held lie where they lay again.
+        put_back(keys);
         simulation_->add(playing.character, feet);
     }
 }
@@ -508,6 +609,12 @@ void Host::keep() {
     // is unlocked and the players who are in, all at once or not at all.
     // The store takes them and writes them behind: nothing here waits for
     // the disk.
+    // If something could not be written, it may have been a site: every
+    // site placed since the world was opened is given again, since one that
+    // is missing leaves those after it, and the players, unreadable.
+    if (world_->store->lost()) {
+        world_->kept_sites = world_->opened_sites;
+    }
     store::Batch batch;
     batch.put(std::string(kFormatKey), record_of(kFormat));
     const std::deque<world::PlacedSite>& placed = world_->places->sites();
@@ -518,9 +625,9 @@ void Host::keep() {
     batch.put(std::string(kUnlockedKey), record_of(unlocked));
     for (const std::unique_ptr<Playing>& playing : playing_) {
         world::Player& player = playing->player;
-        // One whose character has been taken out as the host goes is kept
-        // as it was left.
-        if (playing->character != 0) {
+        // One whose character has been taken out of the world is kept as
+        // it was left.
+        if (!playing->lifted) {
             player.feet = feet(*playing);
             player.keys = simulation_->keys(playing->character);
         }
@@ -589,13 +696,22 @@ void Host::follow(Playing& playing) {
     }
 }
 
-// Looks for the next site of a player's way, if one is wanted and is not
-// being looked for already.
+// Looks for the next site of a player's way, if one is wanted and none is
+// being looked for: one at a time, for all the players, since each is
+// looked for clear of the sites there are when the looking starts.
 void Host::look_for_next(Playing& playing) {
-    if (!playing.journey || playing.searching.valid()) {
+    if (!playing.journey ||
+        std::ranges::any_of(playing_, [](const auto& each) { return each->searching.valid(); })) {
         return;
     }
-    if (std::optional<world::Journey::Search> search = playing.journey->wanted(feet(playing))) {
+    std::vector<world::Position> others;
+    for (const std::unique_ptr<Playing>& other : playing_) {
+        if (other.get() != &playing) {
+            others.push_back(feet(*other));
+        }
+    }
+    if (std::optional<world::Journey::Search> search =
+            playing.journey->wanted(feet(playing), others)) {
         playing.searching =
             std::async(std::launch::async, [search = std::move(*search)] { return search.look(); });
     }
@@ -603,7 +719,7 @@ void Host::look_for_next(Playing& playing) {
 
 // Once a site that was being looked for has been found, places it, with a
 // hole in the land over its cutting, and keeps the world; and looks for the
-// one after, if that is wanted.
+// one after for whoever wants one, the others before this player.
 void Host::place_what_was_found(Playing& playing) {
     if (!playing.searching.valid() ||
         playing.searching.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
@@ -618,7 +734,12 @@ void Host::place_what_was_found(Playing& playing) {
         std::printf("ersatsz: no site could be placed next\n");
     }
     keep();
-    look_for_next(playing);
+    const auto self =
+        std::ranges::find(playing_, &playing, [](const auto& each) { return each.get(); });
+    const std::size_t at = static_cast<std::size_t>(self - playing_.begin());
+    for (std::size_t next = 1; next <= playing_.size(); ++next) {
+        look_for_next(*playing_.at((at + next) % playing_.size()));
+    }
 }
 
 } // namespace host

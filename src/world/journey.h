@@ -60,7 +60,10 @@ public:
             return site_from(land, from, taken, marks, remembered);
         }
     };
-    [[nodiscard]] std::optional<Search> wanted(const std::optional<Position>& now) const;
+    // `others` is where the other players who are in the world are now: a
+    // site is to be out of their sight as it is to be out of the player's.
+    [[nodiscard]] std::optional<Search> wanted(const std::optional<Position>& now,
+                                               const std::vector<Position>& others = {}) const;
     // The number of the site placed, if one was found.
     std::optional<std::uint32_t> place(const std::optional<SiteAndWay>& found);
 

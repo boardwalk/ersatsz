@@ -72,6 +72,10 @@ public:
     // the error stream as it happens.
     bool flush();
 
+    // Whether anything given to be written could not be, since this was
+    // last asked. Does not wait: what is still to be written may yet fail.
+    [[nodiscard]] bool lost();
+
     // The value of a key, if it has one. Reading waits for everything given
     // to be written, and so sees it.
     [[nodiscard]] std::optional<std::string> get(std::string_view key);

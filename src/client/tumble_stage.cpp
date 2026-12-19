@@ -50,8 +50,8 @@ public:
         }
     }
 
-    [[nodiscard]] render::Scene scene() const override {
-        return tumble_scene(world_, meshes_, camera_, drawn_before_);
+    [[nodiscard]] std::vector<render::Pane> panes() const override {
+        return {render::Pane{.scene = tumble_scene(world_, meshes_, camera_, drawn_before_)}};
     }
 
     [[nodiscard]] std::vector<std::string> status() const override {

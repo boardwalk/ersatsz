@@ -33,6 +33,7 @@ import platform
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -359,6 +360,32 @@ PHYSICS_CHECKSUM = "c086281db64cff95"
 # build directory:
 #   uv run tools/compare_images.py --update build/.../render-check-NAME.png tests/render/NAME.png
 RENDER_CHECK_SIZE = "640x360"
+
+# Recordings made for the frames below that need players' devices: for each,
+# how many frames, and what comes to the stage on which of them. An event is
+# a key ("key", down, scancode, key), a gamepad coming or going ("pad",
+# added, which), one of its buttons ("button", down, which, button) or
+# sticks ("axis", which, axis, value), as client/recording.cpp writes them;
+# and ("request", what, value) is what the interface asks of the stage. In
+# both, the keyboard is the first player's from when W is pressed, and then
+# a gamepad comes and presses its bottom button to join.
+_JOINS = [
+    (5, "key", 1, 26, 119),
+    (20, "key", 0, 26, 119),
+    (30, "pad", 1, 7),
+    (31, "button", 1, 7, 0),
+    (32, "button", 0, 7, 0),
+]
+RECORDINGS = {
+    # They ask to be the character the first is playing, and are told no.
+    "join": (60, [*_JOINS, (40, "request", "join", 1)]),
+    # They join as a new character, and run to their right for a second.
+    "split": (
+        150,
+        [*_JOINS, (40, "request", "join", 0), (60, "axis", 7, 0, 32767), (120, "axis", 7, 0, 0)],
+    ),
+}
+
 RENDER_CHECKS = {
     "dungeon": ["--scene", "dungeon", "--frames", "520"],
     "land": ["--scene", "land", "--frames", "30"],
@@ -369,6 +396,15 @@ RENDER_CHECKS = {
     "display": ["--scene", "land", "--frames", "30", "--interface", "display_sample"],
     # Every widget of the interface's toolkit, in a window over the world.
     "widgets": ["--scene", "land", "--frames", "30", "--interface", "gallery"],
+    # The window a player who is joining chooses a character in, over the
+    # first dungeon; and two players in it side by side, each in their own
+    # half of the picture.
+    "join": [
+        "--scene", "dungeon", "--replay", "{recording}", "--settings", "-", "--interface", "main",
+    ],  # fmt: skip
+    "split": [
+        "--scene", "dungeon", "--replay", "{recording}", "--settings", "-", "--interface", "main",
+    ],  # fmt: skip
     "tumble": ["--scene", "tumble", "--frames", "240"],
     # The way out of a made dungeon, with what is seen through its doorway.
     "doorway": [
@@ -1116,6 +1152,34 @@ def command_check(args: argparse.Namespace) -> None:
         check_rendering(frames, args.config)
 
 
+def write_recording(path: Path, frames: int, happenings: list[tuple]) -> None:
+    """Write a recording of a session in a world not yet begun, as
+    client/recording.cpp reads one: `frames` frames of a tick each, with what
+    came to the stage on some of them."""
+    packers = {
+        "key": lambda down, scancode, key: struct.pack("<BBBII", 1, down, 0, scancode, key),
+        "pad": lambda added, which: struct.pack("<BBI", 5, added, which),
+        "button": lambda down, which, button: struct.pack("<BBIB", 6, down, which, button),
+        "axis": lambda which, axis, value: struct.pack("<BIBh", 7, which, axis, value),
+    }
+    events: dict[int, list[bytes]] = {}
+    requests: dict[int, list[bytes]] = {}
+    for frame, kind, *values in happenings:
+        if kind == "request":
+            what, value = values
+            packed = struct.pack("<I", len(what)) + what.encode() + struct.pack("<d", value)
+            requests.setdefault(frame, []).append(packed)
+        else:
+            events.setdefault(frame, []).append(packers[kind](*values))
+    out = b"ersatsz recording 4\n" + struct.pack("<I", 0)
+    for frame in range(frames):
+        came = events.get(frame, [])
+        asked = requests.get(frame, [])
+        out += struct.pack("<BIffI", 0, 1, 1 / 60, 1.0, len(came)) + b"".join(came)
+        out += struct.pack("<I", len(asked)) + b"".join(asked)
+    path.write_bytes(out)
+
+
 def start_rendering(plan: Plan, start) -> dict[str, tuple[Path, concurrent.futures.Future]] | None:
     """Start drawing a frame of each scene off screen, with Vulkan's validation
     layers watching: for each, where the frame goes and the run drawing it.
@@ -1134,6 +1198,10 @@ def start_rendering(plan: Plan, start) -> dict[str, tuple[Path, concurrent.futur
     for name, arguments in RENDER_CHECKS.items():
         frame = plan.out_dir / f"render-check-{name}.png"
         frame.unlink(missing_ok=True)
+        if name in RECORDINGS:
+            recording = plan.out_dir / f"render-check-{name}.rec"
+            write_recording(recording, *RECORDINGS[name])
+            arguments = [str(recording) if each == "{recording}" else each for each in arguments]
         command = [
             plan.programs["client"], "--headless", "--validate", *arguments,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),

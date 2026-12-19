@@ -56,7 +56,10 @@ struct WorldState {
     std::unique_ptr<world::Places> places;
     world::Unlocked unlocked;
     std::unique_ptr<store::Store> store;
+    // How many of the sites are kept, as far as is known; and how many
+    // were when the world was opened, which are kept for certain.
     std::size_t kept_sites = 0;
+    std::size_t opened_sites = 0;
     std::optional<world::Cell> start;
 };
 
@@ -155,6 +158,10 @@ private:
         std::unique_ptr<world::Journey> journey;
         Seat seat = 0;
         sim::CharacterId character = 0;
+        // Whether the character has been taken out of the world, to fly:
+        // the simulation does not have it, and `player` has where it stood
+        // and the keys it holds.
+        bool lifted = false;
         sim::Input input;
         std::optional<bot::Walker> walker;
         // Where their way had got to when the client was last told.
@@ -175,7 +182,15 @@ private:
     // it: beside whoever has been in longest, or where the world begins.
     void begin(Playing& playing);
     void leave(Seat seat);
+    // Takes a player's character out of the simulation, if it is in it.
+    void lift(Playing& playing);
+    // Where a player's character is, or where it stood when it was lifted.
     [[nodiscard]] world::Position feet(const Playing& playing) const;
+    // Whether a place is clear of every character but a player's own, for
+    // one to be put there.
+    [[nodiscard]] bool clear_of_others(const Playing& playing, const world::Position& at) const;
+    // In a level on its own, has keys lie where they lay again.
+    void put_back(const std::vector<std::uint64_t>& keys);
     // Puts a player's character down at `feet` as one new to the world: in
     // the world scene, holding the keys it held; in a level on its own,
     // with none, and every key back where it lay and every door shut.
@@ -215,6 +230,10 @@ private:
     std::vector<std::unique_ptr<Playing>> playing_;
     // The number of the last character put into the simulation.
     sim::CharacterId last_character_ = 0;
+    // Sites still being looked for, for players who have left: what they
+    // find is not placed. They are let go once they are done, since letting
+    // one go waits for it.
+    std::vector<std::future<std::optional<world::SiteAndWay>>> abandoned_;
 };
 
 } // namespace host

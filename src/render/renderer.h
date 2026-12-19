@@ -15,9 +15,9 @@
 struct VkInstance_T;
 struct VkSurfaceKHR_T;
 
-// Draws Scenes with Vulkan. Every frame is drawn into images the renderer
-// owns, the world into one and the interface into another, and a last pass
-// puts the two together for the screen. Reading a frame back puts them
+// Draws Pictures with Vulkan. Every frame is drawn into images the renderer
+// owns, the world of each pane into its own and the interface into another,
+// and a last pass puts them together for the screen. Reading a frame back puts them
 // together the same way, as 8-bit sRGB, so what a test reads is what a
 // player would see on a screen without HDR.
 namespace render {
@@ -101,9 +101,9 @@ public:
     void put_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y, std::uint32_t width,
                           std::uint32_t height, std::span<const std::uint8_t> texels);
 
-    // Draws the scene and, with a window, shows it. False if drawing failed;
-    // error() then says why.
-    bool draw(const Scene& scene);
+    // Draws the picture and, with a window, shows it. False if drawing
+    // failed; error() then says why.
+    bool draw(const Picture& picture);
 
     // The size of the picture drawn, in pixels: the window's, or with no
     // window, the size asked for.

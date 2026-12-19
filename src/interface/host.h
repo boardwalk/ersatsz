@@ -45,6 +45,9 @@
 //     host.unclip()                               puts back the box before
 //     host.text_input(wanted)                     whether the scripts want
 //                                                 text typed: see Event
+//     host.request(what, value)                   asks the game for something,
+//                                                 by name, with a number if it
+//                                                 takes one: see Request
 //
 // The scripts measure in points, each `scale` of the picture's pixels (see
 // Host::frame), from the picture's top left; text sizes are points to the
@@ -122,6 +125,21 @@ inline constexpr std::array kFacts{
         .about = "a few lines from the scene: where the character is, and how the game is going",
     },
     FactKind{
+        .name = "joining",
+        .of = FactKind::Of::Lines,
+        .always = false,
+        .about = "while a player is choosing a character to join as: what they play with, and "
+                 "what they were told of their last choice, if anything",
+    },
+    FactKind{
+        .name = "characters",
+        .of = FactKind::Of::Lines,
+        .always = false,
+        .about = "the characters they may choose from, a line each of four numbers: the "
+                 "character's, the sites it has been through, the seconds it has been played, "
+                 "and 1 if someone is playing it now",
+    },
+    FactKind{
         .name = "fps",
         .of = FactKind::Of::Number,
         .always = false,
@@ -152,6 +170,16 @@ inline constexpr std::array kFacts{
         .always = false,
         .about = "how long a tick of the game takes",
     },
+};
+
+// Something the scripts ask of the game: what, by a name the game knows,
+// and a number to go with it, nought if it needs none. It is the one way the
+// interface acts on the game, and the client gives it to the game as it
+// gives it the players' devices: so a recording has it, and what was done
+// through the interface happens again when the recording is played.
+struct Request {
+    std::string what;
+    double value = 0.0;
 };
 
 // An event from the player's devices, as the interface is given it. `kind`
@@ -219,6 +247,10 @@ public:
     // Whether the scripts want text typed, which the client should ask its
     // window for.
     [[nodiscard]] bool wants_text() const;
+
+    // What the scripts have asked of the game since this was last called,
+    // in order.
+    [[nodiscard]] std::vector<Request> take_requests();
 
     // Why the scripts cannot draw, or nothing if they can.
     [[nodiscard]] const std::string& error() const;

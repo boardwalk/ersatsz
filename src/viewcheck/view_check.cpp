@@ -551,7 +551,9 @@ public:
         scene.background = kBackground;
         scene.positions = true;
         scene.view = view_into(dungeon_, meshes_, what.place, what.eye, what.eye, view, {}, {});
-        if (!renderer_.draw(scene)) {
+        render::Picture picture;
+        picture.panes.push_back({.scene = scene});
+        if (!renderer_.draw(picture)) {
             std::fprintf(stderr, "ersatsz: %s\n", renderer_.error().c_str());
             return {.checked = 0, .wrong = 1};
         }

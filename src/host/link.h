@@ -48,15 +48,21 @@ struct Input {
     sim::Input input;
 };
 
+// A player's character taken out of the world, to fly, which is a way of
+// getting about and not part of the game: it stands nowhere, and nothing
+// touches it, until it is put down. It holds the keys it held.
+struct Lift {
+    Seat seat = 0;
+};
+
 // A player's character put down at `feet`, as one new to the world there:
-// where flying, which is a way of getting about and not part of the game,
-// leaves it.
+// where flying leaves it.
 struct Place {
     Seat seat = 0;
     world::Position feet;
 };
 
-using Asked = std::variant<List, Join, Leave, Input, Place>;
+using Asked = std::variant<List, Join, Leave, Input, Lift, Place>;
 
 // ---- What a client is told ----
 

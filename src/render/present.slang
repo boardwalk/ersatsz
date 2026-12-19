@@ -23,9 +23,14 @@ struct Output
     // How much the world is sharpened: RCAS's own measure, 1 the most and
     // 0 none.
     float sharpness;
+    // The top left corner of the pane being put together, in the picture's
+    // pixels.
+    int2 corner;
 };
 
-// The world and the interface, both at the picture's size.
+// The world of one pane, at the pane's size, and the interface, at the
+// picture's. A picture is put together a pane at a time, each drawn only
+// where the pane is.
 [[vk::binding(0, 0)]] Texture2D<float4> world;
 [[vk::binding(1, 0)]] Texture2D<float4> interface;
 [[vk::push_constant]] ConstantBuffer<Output> output;
@@ -119,10 +124,10 @@ float3 hdr10(float3 light)
 [[shader("fragment")]]
 float4 fragment_present(float4 position : SV_Position) : SV_Target
 {
-    const uint2 pixel = uint2(position.xy);
-    const float4 over = interface.Load(int3(int2(pixel), 0));
+    const int2 pixel = int2(position.xy);
+    const float4 over = interface.Load(int3(pixel, 0));
     float3 sharpened;
-    FsrRcasF(sharpened.r, sharpened.g, sharpened.b, pixel,
+    FsrRcasF(sharpened.r, sharpened.g, sharpened.b, uint2(pixel - output.corner),
              uint4(asuint(output.sharpness), 0, 0, 0));
     const float3 light = unsqueezed(sharpened);
     const float headroom = output.headroom;

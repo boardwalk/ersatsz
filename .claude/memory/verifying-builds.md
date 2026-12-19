@@ -56,3 +56,4 @@ See [[engine-direction]].
 
 **2026-12-18, the store:** the world is kept in an LMDB store in `DIR/world` under `--keep DIR`; look at it with `build/<config>/bin/ersatsz-store dump DIR/world` (also `get`, `put`, `load`, `erase`). There is no display in my sessions on the x86-64 Linux machine (`DISPLAY` unset: "No available video device"), so a windowed run, and so a recording made by the client, cannot be made by me; a recording can be made by hand for `--replay` as `"ersatsz recording 3\n"`, a u32 length and the world's dump, then per frame u8 0, u32 ticks, f32 seconds, f32 between, u32 0. `XDG_DATA_HOME` moves the game's own folder, for runs that must not touch the user's.
 
+A recording for `--replay` can be made by hand: see `write_recording` and `RECORDINGS` in `build.py`; that is how split screen is driven without a display (pass `--settings -`).

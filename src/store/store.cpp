@@ -101,6 +101,11 @@ public:
         return !std::exchange(failed_, false);
     }
 
+    bool lost() {
+        const std::scoped_lock lock(mutex_);
+        return std::exchange(lost_, false);
+    }
+
     [[nodiscard]] MDB_env* env() const {
         return env_;
     }
@@ -134,6 +139,7 @@ private:
             lock.lock();
             writing_ = false;
             failed_ = failed_ || !written;
+            lost_ = lost_ || !written;
             idle_.notify_all();
         }
     }
@@ -174,7 +180,8 @@ private:
     MDB_env* env_;
     MDB_dbi dbi_;
     // What waits to be written, oldest first; whether the writer is writing,
-    // is to stop, and has failed to write since that was last asked.
+    // is to stop, and has failed to write since that was last asked, of
+    // flush and of lost.
     std::mutex mutex_;
     std::condition_variable wake_;
     std::condition_variable idle_;
@@ -182,6 +189,7 @@ private:
     bool writing_ = false;
     bool stop_ = false;
     bool failed_ = false;
+    bool lost_ = false;
     // The writer comes last: it uses everything above from when it starts.
     std::thread writer_;
 };
@@ -242,6 +250,10 @@ void Store::write(Batch batch) {
 
 bool Store::flush() {
     return state_->flush();
+}
+
+bool Store::lost() {
+    return state_->lost();
 }
 
 std::optional<std::string> Store::get(std::string_view key) {

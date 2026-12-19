@@ -443,10 +443,13 @@ void checks_store(const std::filesystem::path& folder) {
         bad.put(std::string(store::kLongestKey + 1, 'k'), "too long a key");
         store::Batch good;
         good.put("site/5", "five");
+        const bool lost_before = store->lost();
         store->write(std::move(bad));
         store->write(std::move(good));
         expect(!store->flush() && !store->get("site/4") && store->flush(),
                "a batch that cannot be written is not written in part, and that is told once");
+        expect(!lost_before && store->lost() && !store->lost(),
+               "and told once more to whoever asks without waiting");
         expect(store->get("site/5") == "five", "and a batch given with it is written all the same");
     }
     const std::unique_ptr<store::Store> again = store::Store::open(folder);

@@ -55,7 +55,8 @@ std::vector<std::uint32_t> Journey::place_ahead(const std::optional<Position>& n
     return placed;
 }
 
-std::optional<Journey::Search> Journey::wanted(const std::optional<Position>& now) const {
+std::optional<Journey::Search> Journey::wanted(const std::optional<Position>& now,
+                                               const std::vector<Position>& others) const {
     if (stuck_ || player_.sites.size() - player_.entered >= kAhead) {
         return std::nullopt;
     }
@@ -67,6 +68,9 @@ std::optional<Journey::Search> Journey::wanted(const std::optional<Position>& no
     }
     if (now) {
         remember_now(seen, *now);
+    }
+    for (const Position& other : others) {
+        remember_now(seen, other);
     }
     return Search{
         .land = land_,

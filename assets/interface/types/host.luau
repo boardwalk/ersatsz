@@ -18,6 +18,10 @@ export type Facts = {
     frame: number,
     -- a few lines from the scene: where the character is, and how the game is going
     status: { string },
+    -- while a player is choosing a character to join as: what they play with, and what they were told of their last choice, if anything
+    joining: { string }?,
+    -- the characters they may choose from, a line each of four numbers: the character's, the sites it has been through, the seconds it has been played, and 1 if someone is playing it now
+    characters: { string }?,
     -- frames a second, over the last half second; it and the times below come after that
     fps: number?,
     -- how long drawing a frame took, of which these two
@@ -68,6 +72,7 @@ export type Host = {
     clip: (left: number, top: number, right: number, bottom: number) -> (),
     unclip: () -> (),
     text_input: (wanted: boolean) -> (),
+    request: (what: string, value: number?) -> (),
 }
 
 return (nil :: any) :: Host

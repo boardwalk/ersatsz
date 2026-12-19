@@ -236,6 +236,9 @@ struct Host::Running {
     std::vector<Box> clips;
     // Whether the scripts want text typed: see host.text_input.
     bool wants_text = false;
+    // What the scripts have asked of the game and the client has not taken
+    // yet: see host.request.
+    std::vector<Request> requests;
 
     Stamp stamp;
     Clock::time_point next_look;
@@ -688,6 +691,15 @@ struct Host::Running {
         return 0;
     }
 
+    // host.request(what, value): asks the game for something.
+    static int request(lua_State* L) {
+        of(L).requests.push_back({
+            .what = luaL_checkstring(L, 1),
+            .value = luaL_optnumber(L, 2, 0.0),
+        });
+        return 0;
+    }
+
     // The colour of the effect at `index`: its color field.
     static render::Rgba effect_color(lua_State* L, int index) {
         lua_getfield(L, index, "color");
@@ -850,7 +862,7 @@ struct Host::Running {
         lua_CFunction function;
         const char* type;
     };
-    static constexpr std::array<HostFunction, 7> kFunctions = {
+    static constexpr std::array<HostFunction, 8> kFunctions = {
         HostFunction{
             .name = "fill",
             .function = fill,
@@ -883,6 +895,11 @@ struct Host::Running {
             .name = "text_input",
             .function = text_input,
             .type = "(wanted: boolean) -> ()",
+        },
+        HostFunction{
+            .name = "request",
+            .function = request,
+            .type = "(what: string, value: number?) -> ()",
         },
     };
 };
@@ -995,6 +1012,10 @@ bool Host::event(const Event& event) {
 
 bool Host::wants_text() const {
     return running_->state != nullptr && running_->wants_text;
+}
+
+std::vector<Request> Host::take_requests() {
+    return std::exchange(running_->requests, {});
 }
 
 const std::string& Host::error() const {

@@ -18,16 +18,24 @@ namespace client {
 // Nothing else: a session played again with other settings, another build or
 // other options goes its own way.
 
+// Something the interface asked of the stage: see Stage::request.
+struct Request {
+    std::string what;
+    double value = 0.0;
+};
+
 // One frame of a session: the events that came to the stage before it, the
 // ticks the world then went on by, the seconds what is only seen went on by,
 // how far from the last tick to the next the world was drawn, from 0 to 1,
-// and whether the player marked it. See Stage::frame.
+// whether the player marked it, and what the interface asked of the stage,
+// which it is given after the events. See Stage::frame.
 struct RecordedFrame {
     std::vector<SDL_Event> events;
     std::uint32_t ticks = 0;
     float seconds = 0.0F;
     float between = 1.0F;
     bool marked = false;
+    std::vector<Request> requests;
 };
 
 // Whether an event is one that is recorded: those from the keyboard, the

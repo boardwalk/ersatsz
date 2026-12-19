@@ -41,6 +41,48 @@ commit.
   than an order to do them in, so the journey should count whichever site
   is finished; strict order is only for quests that need it. Later.
 
+## Several players on one screen
+
+- **Nobody has played it.** There is no display where it was built
+  (2026-12-18): joining, choosing a character, playing side by side and
+  leaving were all run from recordings made by hand, and looked at as
+  pictures. How it feels, and whether the devices behave as said, is
+  untried.
+- **Every device is a player of its own.** Someone playing alone cannot
+  go from the keyboard to a gamepad and back as they could: the other
+  device asks to join as a second player. Chosen without being asked
+  about; the first player has whichever device is used first.
+- **Players far apart each cost what one does.** Seats share the land's
+  tiles where their cameras draw the same ones, and all share the meshes
+  of what is placed; two players side by side cost little more than one,
+  but each that goes far off has its own 940 MB of land.
+- **One player chooses at a time,** and while the settings are open nobody
+  plays: the interface is one for the whole screen, and so is the readout.
+  There is nothing drawn for each player in their own part.
+- **The screen is halves side by side for two, and quarters for four;**
+  of three, the third has the whole lower half. Chosen so that no part of
+  the picture is left undrawn, not asked about; which way two are split
+  is not a setting yet.
+- **The settings panel takes every player's keys and buttons** while one
+  of them has it open, since it is a modal window and only the join
+  window is kept to its own player's device. The others' characters stand
+  still. Found in review 2026-12-18; the user said to leave it for now.
+- **The others see a flying character where it flies,** though it is out
+  of the simulation. Only seats in this program know where that is: a
+  client somewhere else would have to be told.
+- **Putting down where there is no place to be, in a level on its own,
+  starts the level again** as any putting down does: the character goes
+  back to where it took off, but the doors shut and the keys go back.
+- **Sites are looked for one at a time for all the players,** so that no
+  two are found on the same ground. A dozen players each wanting sites
+  ahead would wait on each other.
+- **A site can be placed where a player stands.** Looking prefers what
+  nobody who is in would notice, and falls back to what they would; and
+  nothing keeps it off a player, the one it is for or another.
+- **A new player is put beside the first without looking at what is
+  there:** to their right, their left or behind them, clear of the other
+  characters but not of walls. In a narrow place they may start in one.
+
 ## Portals
 
 - **The camera jumps through a portal when it loses sight of the

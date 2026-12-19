@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace client {
@@ -44,8 +45,38 @@ public:
     // to where the last did: 1 draws it as the last tick left it.
     virtual void frame(float /*seconds*/, float /*between*/) {}
 
-    // What to draw now.
-    [[nodiscard]] virtual render::Scene scene() const = 0;
+    // What to draw now: a pane for each player's view, which between them
+    // fill the picture.
+    [[nodiscard]] virtual std::vector<render::Pane> panes() const = 0;
+
+    // A player who is choosing a character to join as, if one is, for the
+    // interface to show: what they play with; what they were told of their
+    // last choice, if anything; and the characters there are, a line each
+    // of four numbers, the character's, the sites it has been through, the
+    // seconds it has been played, and 1 if someone is playing it now.
+    struct Joining {
+        std::string device;
+        std::string told;
+        std::vector<std::string> characters;
+    };
+    [[nodiscard]] virtual std::optional<Joining> joining() const {
+        return std::nullopt;
+    }
+
+    // Whether the interface may have an event before the stage does: not,
+    // while a player is choosing, one from any device but theirs, so that
+    // the others play on.
+    [[nodiscard]] virtual bool interface_may_take(const SDL_Event& /*event*/) const {
+        return true;
+    }
+
+    // Something the interface asks for: `what`, with a number. A stage
+    // takes no notice of what it does not know.
+    //
+    //   join N     the player who is choosing joins as character N, or as
+    //              a new one if N is nought
+    //   stay_out   the player who is choosing does not join after all
+    virtual void request(std::string_view /*what*/, double /*value*/) {}
 
     // How things stand, a few words to a line, for the interface to show.
     [[nodiscard]] virtual std::vector<std::string> status() const = 0;

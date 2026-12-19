@@ -4,14 +4,14 @@
 
 #include <array>
 #include <bitset>
-#include <optional>
 
 namespace client {
 
-// What the player's keyboard and gamepad are holding, known only from the
-// events that come to the stage, and never asked of the devices themselves:
-// so that a recording of the events is all it takes to play a session again.
-// It follows the first gamepad to come and goes with it.
+// What a player's device is holding, the keyboard or a gamepad, known only
+// from the events that come to the stage, and never asked of the devices
+// themselves: so that a recording of the events is all it takes to play a
+// session again. Whoever gives it events gives it those of the one device
+// its player plays with.
 //
 // A key or button pressed counts as held until a tick has seen it, even if it
 // is let go first: however long a frame is, a tap within it is not lost.
@@ -29,7 +29,6 @@ public:
 
 private:
     std::bitset<SDL_SCANCODE_COUNT> keys_;
-    std::optional<SDL_JoystickID> pad_;
     std::bitset<SDL_GAMEPAD_BUTTON_COUNT> buttons_;
     // Pressed since the last tick.
     std::bitset<SDL_SCANCODE_COUNT> pressed_keys_;
