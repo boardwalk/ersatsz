@@ -14,6 +14,7 @@
 
 #include "host/host.h"
 #include "host/link.h"
+#include "host/replica.h"
 #include "physics/runtime.h"
 #include "sim/sim.h"
 #include "world/dungeon.h"
@@ -87,6 +88,50 @@ Heard asked(host::Host& host, const host::Asked& what) {
     return heard(host);
 }
 
+// A client with a simulation of its own, which it keeps in step with the
+// host's by what it is told over a link of its own, and nothing else.
+struct Follower {
+    explicit Follower(host::Host& host) : link(host.connect()) {
+        link->asked.emplace_back(host::Follow{});
+    }
+
+    // Takes what has been told. Whether every tick so far left its
+    // simulation as the host's was, and it stands as the host's does now.
+    [[nodiscard]] bool in_step(const host::Host& host) {
+        for (; !link->told.empty(); link->told.pop_front()) {
+            const host::Told& each = link->told.front();
+            if (const auto* world = std::get_if<host::World>(&each)) {
+                replica = std::make_unique<host::Replica>(world->level);
+            } else if (replica == nullptr) {
+                good = false;
+            } else if (const auto* site = std::get_if<host::Placed>(&each)) {
+                replica->placed(site->site);
+            } else if (const auto* began = std::get_if<host::Began>(&each)) {
+                good = replica->began(*began) && good;
+            } else if (const auto* ticked = std::get_if<host::Ticked>(&each)) {
+                good = replica->ticked(*ticked) && good;
+                ticks += 1;
+            }
+        }
+        return good && replica && replica->begun() &&
+               replica->simulation().tick() == host.simulation().tick() &&
+               replica->simulation().hash() == host.simulation().hash();
+    }
+
+    // How many holes its own level's land has: one for each site.
+    [[nodiscard]] std::size_t holes() const {
+        if (replica == nullptr || !replica->level().land) {
+            return 0;
+        }
+        return replica->level().land->holes.size();
+    }
+
+    std::shared_ptr<host::Link> link;
+    std::unique_ptr<host::Replica> replica;
+    bool good = true;
+    int ticks = 0;
+};
+
 // The characters there are, as the host lists them.
 std::vector<host::Character> listed(host::Host& host) {
     const Heard all = asked(host, host::List{});
@@ -121,6 +166,7 @@ void checks_level_shared() {
         .id = kLock,
     });
     host::Host host(std::move(level), std::nullopt, nullptr, false);
+    Follower follower(host);
     static_cast<void>(heard(host));
     static_cast<void>(asked(host, host::Join{.seat = 1, .character = std::nullopt}));
     const Heard second = asked(host, host::Join{.seat = 2, .character = std::nullopt});
@@ -145,11 +191,15 @@ void checks_level_shared() {
            "one player put down again leaves what another holds alone");
     static_cast<void>(asked(host, host::Leave{.seat = 1}));
     expect(!simulation.taken(kLock), "and a key lies where it lay once its holder has left");
+    host.tick();
+    expect(follower.in_step(host) && follower.ticks > 5,
+           "and through keys taken and put back, the simulation that follows stands as the host's");
 }
 
 // A character that flies is out of the world until it is put down.
 void checks_flying() {
     host::Host host(floor_level(), std::nullopt, nullptr, false);
+    Follower follower(host);
     static_cast<void>(heard(host));
     const Heard first = asked(host, host::Join{.seat = 1, .character = std::nullopt});
     const Heard second = asked(host, host::Join{.seat = 2, .character = std::nullopt});
@@ -175,12 +225,16 @@ void checks_flying() {
     static_cast<void>(asked(host, host::Place{.seat = 2, .feet = down}));
     expect(apart(simulation.character(flier).feet, down) < 0.01F,
            "and is in the world again where it is put down");
+    host.tick();
+    expect(follower.in_step(host) && follower.ticks == 61,
+           "and one that follows has it out of the world and in again as the host does");
 }
 
 // A level on its own: every player is new, and each has its own seat,
 // character and input.
 void checks_level() {
     host::Host host(floor_level(), std::nullopt, nullptr, false);
+    Follower early(host);
     expect(heard(host).worlds == 1, "the host tells the world first");
     const Heard first = asked(host, host::Join{.seat = 1, .character = std::nullopt});
     const Heard second = asked(host, host::Join{.seat = 2, .character = std::nullopt});
@@ -212,6 +266,8 @@ void checks_level() {
     expect(short_of > (2.0F * sim::kCharacterRadius) - 0.01F && short_of < 0.9F &&
                apart(stood, host.simulation().character(stander).feet) < 0.01F,
            "each character is asked for what its own player asks, and one stops another");
+    // Another client comes when things are well under way.
+    Follower late(host);
     const world::Position waited = host.simulation().character(walker).feet;
     for (int tick = 0; tick < 60; ++tick) {
         host.link()->asked.emplace_back(host::Input{.seat = 2, .input = {.move_x = 127}});
@@ -226,6 +282,9 @@ void checks_level() {
     expect(left.size() == 1 && left.front().number == 2 &&
                asked(host, host::Join{.seat = 1, .character = 1}).welcomes.size() == 1,
            "a player who leaves is gone, and their seat and their number can be had again");
+    host.tick();
+    expect(early.in_step(host) && late.in_step(host) && early.ticks == 151 && late.ticks == 61,
+           "a simulation given only what the host tells stands as the host's, tick for tick");
 }
 
 // A world that is kept, on the level land of a map.
@@ -240,6 +299,7 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
             return;
         }
         host::Host host(std::move(opened->level), std::move(opened->state), map, false);
+        Follower early(host);
         static_cast<void>(heard(host));
         const Heard first = asked(host, host::Join{.seat = 1, .character = std::nullopt});
         expect(first.welcomes.size() == 1 && first.welcomes.front().number == 1 &&
@@ -262,6 +322,8 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
             host.tick();
         }
         left_at = host.simulation().character(two).feet;
+        // Another client comes, to a world with sites in it.
+        Follower late(host);
         static_cast<void>(asked(host, host::Leave{.seat = 2}));
         const std::vector<host::Character> all = listed(host);
         expect(apart(left_at, host.simulation().character(one).feet) > 20.0F && all.size() == 2 &&
@@ -278,6 +340,9 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
         for (int tick = 0; tick < 60; ++tick) {
             host.tick();
         }
+        expect(early.in_step(host) && late.in_step(host) && early.ticks == 360 &&
+                   late.ticks == 60 && early.holes() >= 2,
+               "a simulation that follows a world, sites and all, stands as the host's does");
     }
     // Opened again: what the host kept as it went.
     std::optional<host::Opened> again = host::open_world(*map, setup);

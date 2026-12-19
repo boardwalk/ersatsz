@@ -25,21 +25,6 @@ namespace host {
 
 namespace {
 
-// What has been placed in the world near a square, for a simulation. The
-// places must outlive what is given back.
-sim::Nearby placed_near(const world::Places& places) {
-    return [&places](world::Cell low, world::Cell high) {
-        const world::PlacedNear near = places.near(low, high);
-        sim::Placed placed;
-        for (const world::PlacedSite::Group* group : near.groups) {
-            placed.groups.push_back({.id = group->id, .pieces = group->pieces});
-        }
-        placed.portals = near.portals;
-        placed.locks = near.locks;
-        return placed;
-    };
-}
-
 // The keys the world is kept under, in its store. A number in a key is
 // written with ten digits, so that keys are in the order of their numbers.
 //
@@ -206,6 +191,19 @@ world::Cell new_start(const world::MapLand& map, std::uint64_t number, int attem
 
 } // namespace
 
+sim::Nearby placed_near(const world::Places& places) {
+    return [&places](world::Cell low, world::Cell high) {
+        const world::PlacedNear near = places.near(low, high);
+        sim::Placed placed;
+        for (const world::PlacedSite::Group* group : near.groups) {
+            placed.groups.push_back({.id = group->id, .pieces = group->pieces});
+        }
+        placed.portals = near.portals;
+        placed.locks = near.locks;
+        return placed;
+    };
+}
+
 sim::Ground land_ground_of(const world::Land& land) {
     return [&land](world::Cell chunk) {
         return sim::ChunkGround{
@@ -251,9 +249,8 @@ std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& se
 
 Host::Host(world::Dungeon level, std::optional<WorldState> world,
            std::shared_ptr<const world::MapLand> map, bool bot)
-    : map_(std::move(map)), level_(std::move(level)), world_(std::move(world)),
-      link_(std::make_shared<Link>()), bot_(bot) {
-    link_->told.emplace_back(World{.level = level_});
+    : map_(std::move(map)), level_(std::move(level)), world_(std::move(world)), bot_(bot) {
+    static_cast<void>(connect());
     hole_new_sites();
     // The ground of a land is made where a character is, chunk by chunk.
     const sim::Ground ground =
@@ -264,17 +261,54 @@ Host::Host(world::Dungeon level, std::optional<WorldState> world,
     if (world_) {
         simulation_->carry(world_->unlocked.taken, world_->unlocked.opened);
     }
+    // Nobody follows yet: whoever does is told how all this left things.
+    changes_.clear();
+}
+
+std::shared_ptr<Link> Host::connect() {
+    // The level as it was before anything was placed in it, and then each
+    // site there is, as the first client was told them.
+    World told{.level = level_};
+    if (told.level.land) {
+        told.level.land->holes.clear();
+    }
+    const std::shared_ptr<Link>& link =
+        clients_.emplace_back(Client{.link = std::make_shared<Link>()}).link;
+    link->told.emplace_back(std::move(told));
+    for (std::size_t site = 0; site < holed_; ++site) {
+        link->told.emplace_back(Placed{.site = sites().at(site)});
+    }
+    return link;
+}
+
+void Host::add_character(sim::CharacterId id, const world::Position& spawn,
+                         std::vector<std::uint64_t> keys) {
+    changes_.emplace_back(Added{.character = id, .spawn = spawn, .keys = keys});
+    simulation_->add(id, spawn, std::move(keys));
+}
+
+void Host::remove_character(sim::CharacterId id) {
+    changes_.emplace_back(Removed{.character = id});
+    simulation_->remove(id);
+}
+
+void Host::carry_locks(std::vector<std::uint64_t> taken, std::vector<std::uint64_t> opened) {
+    changes_.emplace_back(Carried{.taken = taken, .opened = opened});
+    simulation_->carry(std::move(taken), std::move(opened));
 }
 
 Host::~Host() {
     try {
         // A character asked to be put somewhere, and not put there yet, is
         // kept there: nothing is simulated for it.
-        for (const Asked& asked : link_->asked) {
-            const Place* place = std::get_if<Place>(&asked);
-            if (Playing* playing = place != nullptr ? in_seat(place->seat) : nullptr) {
-                lift(*playing);
-                playing->player.feet = place->feet;
+        for (const Client& client : clients_) {
+            for (const Asked& asked : client.link->asked) {
+                const Place* place = std::get_if<Place>(&asked);
+                if (Playing* playing =
+                        place != nullptr ? in_seat(*client.link, place->seat) : nullptr) {
+                    lift(*playing);
+                    playing->player.feet = place->feet;
+                }
             }
         }
         keep();
@@ -287,9 +321,9 @@ Host::~Host() {
     }
 }
 
-Host::Playing* Host::in_seat(Seat seat) {
-    const auto found =
-        std::ranges::find(playing_, seat, [](const auto& each) { return each->seat; });
+Host::Playing* Host::in_seat(const Link& client, Seat seat) {
+    const auto found = std::ranges::find_if(
+        playing_, [&](const auto& each) { return each->client == &client && each->seat == seat; });
     return found == playing_.end() ? nullptr : found->get();
 }
 
@@ -304,7 +338,7 @@ void Host::lift(Playing& playing) {
     }
     playing.player.feet = feet(playing);
     playing.player.keys = simulation_->keys(playing.character);
-    simulation_->remove(playing.character);
+    remove_character(playing.character);
     playing.lifted = true;
 }
 
@@ -341,31 +375,47 @@ std::vector<Character> Host::characters() const {
 }
 
 void Host::hear() {
-    for (; !link_->asked.empty(); link_->asked.pop_front()) {
-        const Asked& asked = link_->asked.front();
+    for (Client& client : clients_) {
+        hear(client);
+    }
+}
+
+void Host::hear(Client& client) {
+    Link& link = *client.link;
+    for (; !link.asked.empty(); link.asked.pop_front()) {
+        const Asked& asked = link.asked.front();
         if (std::holds_alternative<List>(asked)) {
-            link_->told.emplace_back(Characters{.characters = characters()});
+            link.told.emplace_back(Characters{.characters = characters()});
         } else if (const Join* join_as = std::get_if<Join>(&asked)) {
-            join(*join_as);
+            join(link, *join_as);
         } else if (const Leave* leaving = std::get_if<Leave>(&asked)) {
-            leave(leaving->seat);
+            leave(link, leaving->seat);
         } else if (const Input* input = std::get_if<Input>(&asked)) {
-            if (Playing* playing = in_seat(input->seat)) {
+            if (Playing* playing = in_seat(link, input->seat)) {
                 playing->input = input->input;
             }
         } else if (const Lift* lifting = std::get_if<Lift>(&asked)) {
-            if (Playing* playing = in_seat(lifting->seat)) {
+            if (Playing* playing = in_seat(link, lifting->seat)) {
                 lift(*playing);
             }
         } else if (const Place* place = std::get_if<Place>(&asked)) {
-            if (Playing* playing = in_seat(place->seat)) {
+            if (Playing* playing = in_seat(link, place->seat)) {
                 start_again(*playing, place->feet);
             }
+        } else if (std::holds_alternative<Follow>(asked) && !client.follows) {
+            // As the simulation stands, with all that has been done to it
+            // since the last tick: of that, it is not told again.
+            client.follows = true;
+            client.knows = changes_.size();
+            link.told.emplace_back(Began{
+                .snapshot = simulation_->save(),
+                .sites = static_cast<std::uint32_t>(holed_),
+            });
         }
     }
 }
 
-void Host::join(const Join& asked) {
+void Host::join(Link& client, const Join& asked) {
     const std::vector<Character> all = characters();
     const auto there = [&](std::uint64_t number) {
         return std::ranges::find(all, number, &Character::number);
@@ -388,11 +438,12 @@ void Host::join(const Join& asked) {
     // in its place would be kept over it.
     std::optional<world::Player> kept;
     const bool readable = !world_ || !world_->store || taken || read_player(*world_, number, kept);
-    if (in_seat(asked.seat) != nullptr || taken || !readable) {
-        link_->told.emplace_back(Refused{.seat = asked.seat});
+    if (in_seat(client, asked.seat) != nullptr || taken || !readable) {
+        client.told.emplace_back(Refused{.seat = asked.seat});
         return;
     }
     auto playing = std::make_unique<Playing>();
+    playing->client = &client;
     playing->seat = asked.seat;
     playing->character = ++last_character_;
     playing->player.number = number;
@@ -421,15 +472,15 @@ void Host::join(const Join& asked) {
         // A key the player holds lies nowhere, whatever was kept of it.
         std::vector<std::uint64_t> held = simulation_->keys_taken();
         std::ranges::copy(player.keys, std::back_inserter(held));
-        simulation_->carry(std::move(held), simulation_->doors_opened());
+        carry_locks(std::move(held), simulation_->doors_opened());
     }
-    simulation_->add(joined.character, at, world_ ? player.keys : std::vector<std::uint64_t>());
+    add_character(joined.character, at, world_ ? player.keys : std::vector<std::uint64_t>());
     const std::vector<world::Position>& circuit =
         joined.journey ? joined.journey->circuit() : level_.circuit;
     if (bot_ && !circuit.empty()) {
         joined.walker.emplace(circuit);
     }
-    link_->told.emplace_back(Welcome{
+    client.told.emplace_back(Welcome{
         .seat = joined.seat,
         .number = number,
         .character = joined.character,
@@ -512,8 +563,8 @@ void Host::begin(Playing& playing) {
     }
 }
 
-void Host::leave(Seat seat) {
-    Playing* playing = in_seat(seat);
+void Host::leave(const Link& client, Seat seat) {
+    Playing* playing = in_seat(client, seat);
     if (playing == nullptr) {
         return;
     }
@@ -546,7 +597,7 @@ void Host::put_back(const std::vector<std::uint64_t>& keys) {
     std::vector<std::uint64_t> taken = simulation_->keys_taken();
     std::erase_if(taken,
                   [&](std::uint64_t key) { return std::ranges::find(keys, key) != keys.end(); });
-    simulation_->carry(std::move(taken), simulation_->doors_opened());
+    carry_locks(std::move(taken), simulation_->doors_opened());
 }
 
 void Host::tick() {
@@ -560,7 +611,24 @@ void Host::tick() {
         }
         playing->input = {};
     }
-    simulation_->step(inputs, {.characters_collide = true});
+    const sim::Rules rules{.characters_collide = true};
+    simulation_->step(inputs, rules);
+    // Those that follow are told the tick: what was done since the one
+    // before, and what it was taken with.
+    for (Client& client : clients_) {
+        if (client.follows) {
+            const auto first = changes_.begin() + static_cast<std::ptrdiff_t>(client.knows);
+            client.link->told.emplace_back(Ticked{
+                .tick = simulation_->tick(),
+                .changes = {first, changes_.end()},
+                .inputs = inputs,
+                .rules = rules,
+                .hash = simulation_->hash(),
+            });
+        }
+        client.knows = 0;
+    }
+    changes_.clear();
     for (const std::unique_ptr<Playing>& playing : playing_) {
         // One that is flying goes nowhere in the world.
         if (!playing->lifted) {
@@ -585,15 +653,15 @@ void Host::start_again(Playing& playing, const world::Position& feet) {
     playing.portals = 0;
     const std::vector<std::uint64_t> keys = playing.player.keys;
     if (world_) {
-        simulation_->add(playing.character, feet, keys);
+        add_character(playing.character, feet, keys);
     } else if (playing_.size() == 1) {
-        simulation_->carry({}, {});
-        simulation_->add(playing.character, feet);
+        carry_locks({}, {});
+        add_character(playing.character, feet, {});
     } else {
         // With others in, the level is as they have left it: only the keys
         // this one held lie where they lay again.
         put_back(keys);
-        simulation_->add(playing.character, feet);
+        add_character(playing.character, feet, {});
     }
 }
 
@@ -654,19 +722,30 @@ void Host::tell_going(Playing& playing) {
     };
     if (playing.going != going) {
         playing.going = going;
-        link_->told.emplace_back(going);
+        playing.client->told.emplace_back(going);
     }
 }
 
 // The ground is made with the land's surface taken away over the cuttings
 // of the sites that have been placed; and the client is told of each.
 void Host::hole_new_sites() {
+    if (holed_ == sites().size()) {
+        return;
+    }
     for (; holed_ < sites().size(); ++holed_) {
         const world::PlacedSite& site = sites().at(holed_);
         if (level_.land) {
             level_.land->holes.push_back(site.hole);
         }
-        link_->told.emplace_back(Placed{.site = site});
+        for (const Client& client : clients_) {
+            client.link->told.emplace_back(Placed{.site = site});
+        }
+        changes_.emplace_back(Sited{.site = site.number});
+    }
+    // What is gathered round the characters has changed. There is no
+    // simulation yet as the host is made, with what was kept.
+    if (simulation_) {
+        simulation_->placed();
     }
 }
 

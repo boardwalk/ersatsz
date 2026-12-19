@@ -707,8 +707,10 @@ public:
     // stay in the chunks they were in. Otherwise every body of it is taken
     // away and put back, in the same order and with the same IDs whatever
     // was there before, so that the physics engine is left the same however
-    // it got here. The doors come after it, and are put back too.
-    void gather() {
+    // it got here. The doors come after it, and are put back too. `anew`,
+    // it is done even where the characters have stayed: what there is to
+    // gather has changed.
+    void gather(bool anew = false) {
         if (!shared_.gathers()) {
             return;
         }
@@ -721,7 +723,7 @@ public:
             }
         }
         std::set<std::int32_t> slots = slots_round(rounds);
-        if (slots == slots_) {
+        if (slots == slots_ && !anew) {
             return;
         }
         // The doors' bodies come after those gathered, so they go first.
@@ -1341,6 +1343,14 @@ public:
         return hash;
     }
 
+    // What is gathered has changed: the shapes made of it are made again,
+    // and every partition gathers again.
+    void placed() {
+        shared_.made.clear();
+        shared_.groups.clear();
+        gather(true);
+    }
+
 private:
     // The partition of a column, made if there is none.
     [[nodiscard]] Partition& partition_of(world::Sector column) {
@@ -1366,14 +1376,14 @@ private:
     // Has every partition gather the ground its characters are near, and
     // keeps the shapes made of the ground only for as long as some
     // partition has them.
-    void gather() {
+    void gather(bool anew = false) {
         if (!shared_.gathers()) {
             return;
         }
         std::set<world::Cell> chunks;
         std::set<std::uint64_t> groups;
         for (const auto& [column, partition] : partitions_) {
-            partition->gather();
+            partition->gather(anew);
             for (const world::Cell chunk : partition->chunks()) {
                 chunks.insert(chunk);
             }
@@ -1414,6 +1424,10 @@ void Simulation::add(CharacterId id, const world::Position& spawn,
 
 void Simulation::remove(CharacterId id) {
     state_->remove(id);
+}
+
+void Simulation::placed() {
+    state_->placed();
 }
 
 void Simulation::step(const Inputs& inputs, const Rules& rules) {

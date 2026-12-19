@@ -47,6 +47,10 @@ constexpr std::int32_t kLandReach = 768;
 // must outlive the ground.
 sim::Ground land_ground_of(const world::Land& land);
 
+// What has been placed in the world near a square, for a simulation. The
+// places must outlive what is given back.
+sim::Nearby placed_near(const world::Places& places);
+
 // What the world has beside its level: what has been placed in it, what
 // had been unlocked in it when it was opened; the store that and its
 // players are kept in, if they are kept, with how many of the sites placed
@@ -112,12 +116,17 @@ public:
     Host(Host&&) = delete;
     Host& operator=(Host&&) = delete;
 
-    // The way to the host for its one client, which is in its own program.
+    // The way to the host for its first client, which is in its own
+    // program.
     [[nodiscard]] const std::shared_ptr<Link>& link() const {
-        return link_;
+        return clients_.front().link;
     }
 
-    // Takes what has been asked, in order. What is asked of a character is
+    // Another client's way to the host. It is told the level and what has
+    // been placed in it, as the first was.
+    [[nodiscard]] std::shared_ptr<Link> connect();
+
+    // Takes what each client has asked, in order. What is asked of a character is
     // for the next tick; everything else is done at once: players join and
     // leave, the characters are listed, a character is put somewhere. A
     // client in the host's own program has it hear as soon as it has asked
@@ -156,6 +165,8 @@ private:
     struct Playing {
         world::Player player;
         std::unique_ptr<world::Journey> journey;
+        // Whose player it is, and their seat there.
+        Link* client = nullptr;
         Seat seat = 0;
         sim::CharacterId character = 0;
         // Whether the character has been taken out of the world, to fly:
@@ -174,14 +185,30 @@ private:
         std::uint64_t ticks = 0;
     };
 
-    [[nodiscard]] Playing* in_seat(Seat seat);
+    // A client: its link, and for one that follows the simulation, how
+    // many of the changes since the last tick it need not be told, since
+    // they had been made when it was told how the simulation stood.
+    struct Client {
+        std::shared_ptr<Link> link;
+        bool follows = false;
+        std::size_t knows = 0;
+    };
+
+    [[nodiscard]] Playing* in_seat(const Link& client, Seat seat);
+    void hear(Client& client);
     [[nodiscard]] std::vector<Character> characters() const;
-    void join(const Join& asked);
+    void join(Link& client, const Join& asked);
+    // What changes the simulation between ticks: each is done, and is put
+    // down to be told to the clients that follow.
+    void add_character(sim::CharacterId id, const world::Position& spawn,
+                       std::vector<std::uint64_t> keys);
+    void remove_character(sim::CharacterId id);
+    void carry_locks(std::vector<std::uint64_t> taken, std::vector<std::uint64_t> opened);
     [[nodiscard]] std::unique_ptr<world::Journey> journey_of(world::Player& player);
     // A new character's place in the world, with its way placed ahead of
     // it: beside whoever has been in longest, or where the world begins.
     void begin(Playing& playing);
-    void leave(Seat seat);
+    void leave(const Link& client, Seat seat);
     // Takes a player's character out of the simulation, if it is in it.
     void lift(Playing& playing);
     // Where a player's character is, or where it stood when it was lifted.
@@ -203,7 +230,7 @@ private:
     // outside the world scene.
     [[nodiscard]] const std::deque<world::PlacedSite>& sites() const;
     void hole_new_sites();
-    void tell_going(Playing& playing);
+    static void tell_going(Playing& playing);
     void came_through_portal(Playing& playing);
     void follow(Playing& playing);
     void look_for_next(Playing& playing);
@@ -217,11 +244,15 @@ private:
     // that has been placed.
     world::Dungeon level_;
     std::optional<WorldState> world_;
-    std::shared_ptr<Link> link_;
+    // The clients, the first in the host's own program. A link stays where
+    // it is: players are known by theirs.
+    std::vector<Client> clients_;
     bool bot_;
     // How many of the sites placed have a hole in the level's land, and
-    // have been told to the client.
+    // have been told to the clients.
     std::size_t holed_ = 0;
+    // What has been done to the simulation since the last tick, in order.
+    std::vector<Change> changes_;
     physics::Runtime runtime_;
     // What is simulated: the players' characters, on the level's ground.
     std::unique_ptr<sim::Simulation> simulation_;

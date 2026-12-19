@@ -304,5 +304,38 @@ devices and the character select.**
   after a failed write. The user's answers the same day: flying is
   no-clip, so a flying character is out of the simulation (`host::Lift`,
   put back by `Place`; `Playing::lifted`); the settings panel taking
-  every player's input is fine for now.
+  every player's input is fine for now. Committed as 7821502. The user
+  then played two players (keyboard and gamepad) and said that part is
+  checked; three and four are untried.
+
+**Step 5, begun 2026-12-18 ("Let's continue onto step 5").** My split,
+told to the user, not yet answered when written:
+(a) the host tells a follower every tick exactly; (b) the client looks
+ahead of the host and rolls back, over a link with made-up delay and
+loss; (c) the stage draws from that, behind an option.
+- (a) built (uncommitted when written). `Host::connect()` gives another
+  client a link; a player is known by its client and seat. Everything
+  that changes the host's simulation between ticks goes through
+  `add_character`, `remove_character`, `carry_locks` and
+  `hole_new_sites`, which put it down as a `Change` (`Added`, `Removed`,
+  `Carried`, `Sited`). A client that asks `Follow` is told `Began`
+  (snapshot, how many sites are in) and then `Ticked` each tick (tick,
+  changes, inputs, rules, hash). `host::Replica` (host/replica.h) is a
+  simulation fed by that alone. `sim::Simulation::placed()` gathers the
+  ground again when something is placed, so ground follows from what is
+  placed now and where the characters are (before, a site placed near a
+  character was there only once it moved a chunk, which a rollback could
+  not reproduce). hostcheck has followers, early and late, in every run:
+  hash for hash with the host each tick.
+- My design for (b), not yet built: the client stamps each input with
+  the tick it is for and runs ahead of the host by the delay; the host
+  uses it on that tick, or as soon after as it comes, never rolls back,
+  and repeats a player's last input when one is missing; the client
+  keeps the last state the host confirmed and what it looked ahead to,
+  and steps again from the confirmed state only when a tick comes out
+  other than it guessed (another player's input, a late input of its
+  own, anything in `changes`); other players are guessed to go on as
+  they were. The link gets two kinds of sending: in order and never
+  lost (joins, sites, snapshots) and may-be-lost (inputs, ticks, each
+  carrying what has not been acknowledged).
 

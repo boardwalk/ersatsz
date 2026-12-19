@@ -43,11 +43,9 @@ commit.
 
 ## Several players on one screen
 
-- **Nobody has played it.** There is no display where it was built
-  (2026-12-18): joining, choosing a character, playing side by side and
-  leaving were all run from recordings made by hand, and looked at as
-  pictures. How it feels, and whether the devices behave as said, is
-  untried.
+- **Three and four players have not been played.** The user played two,
+  with a keyboard and a gamepad, on 2026-12-18. More were only run from
+  recordings made by hand, where it was built without a display.
 - **Every device is a player of its own.** Someone playing alone cannot
   go from the keyboard to a gamepad and back as they could: the other
   device asks to join as a second player. Chosen without being asked
@@ -82,6 +80,20 @@ commit.
 - **A new player is put beside the first without looking at what is
   there:** to their right, their left or behind them, clear of the other
   characters but not of walls. In a narrow place they may start in one.
+
+## Playing on a host somewhere else
+
+- **Nothing plays that way yet.** The host tells a client that follows
+  it every tick, and `host::Replica` keeps a simulation in step from
+  that alone (2026-12-18); it does not look ahead of the host, nothing
+  draws from it, and the link has no delay. Those are the rest of step 5.
+- **A client that follows is told of every character in the world,** and
+  simulates them all. Telling it only of those near its own players is
+  for when there are many.
+- **What is told is not bytes yet:** the level goes over the link whole,
+  as it is in memory. A host on another machine will tell what the level
+  is made from, for the client to make it.
+- **A client that goes away is not noticed:** its players stay in.
 
 ## Portals
 

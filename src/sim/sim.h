@@ -221,10 +221,10 @@ public:
     // With `nearby`, what has been placed is there as well as the pieces,
     // portals and locks given here, over the same chunks as the ground made
     // as wanted, and gathered whenever that is: so it is only what is near
-    // a character, however much has been placed. Something placed where
-    // the ground is gathered already is there only once a character there
-    // has moved on a chunk. Whoever places things keeps a record of when,
-    // for a simulation that is played again to be given the same.
+    // a character, however much has been placed. Whoever places something,
+    // or changes the ground that is made as wanted, says so with placed(),
+    // and keeps a record of when, for a simulation that is played again to
+    // be given the same.
     explicit Simulation(const std::vector<world::Piece>& pieces, Ground ground = {},
                         std::vector<world::Portal> portals = {},
                         std::vector<world::Lock> locks = {}, Nearby nearby = {});
@@ -245,6 +245,13 @@ public:
     void add(CharacterId id, const world::Position& spawn, std::vector<std::uint64_t> keys = {});
     // Takes a character out. Between ticks.
     void remove(CharacterId id);
+
+    // Something has been placed, or the ground that is made as wanted has
+    // changed: all that is gathered round the characters is gathered again,
+    // so that what there is to stand on follows from what is placed now and
+    // where the characters are, and from nothing that was there before.
+    // Between ticks.
+    void placed();
 
     // Advances by one tick.
     void step(const Inputs& inputs, const Rules& rules = {});

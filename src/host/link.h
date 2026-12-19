@@ -16,9 +16,10 @@
 // told, and each thing asked or told is whole in itself, with nothing in it
 // that points into the host, so that it could as well go to another machine.
 //
-// A client may have several players, each in a seat of its own: a number
-// the client chooses for it, which is how it and the host speak of that
-// player from when they ask to join until they leave. Who plays is a
+// A host may have several clients, each with a link of its own. A client
+// may have several players, each in a seat of its own: a number the client
+// chooses for it, which is how it and the host speak of that player from
+// when they ask to join until they leave. Who plays is a
 // character: one of those the host keeps, by its number, or a new one.
 namespace host {
 
@@ -62,12 +63,18 @@ struct Place {
     world::Position feet;
 };
 
-using Asked = std::variant<List, Join, Leave, Input, Lift, Place>;
+// To be told all that happens to the simulation, a tick at a time: by a
+// client that has a simulation of its own to keep in step with the host's,
+// as one on another machine has to. It is told how the simulation stands
+// (Began), and from then on of every tick (Ticked).
+struct Follow {};
+
+using Asked = std::variant<List, Join, Leave, Input, Lift, Place, Follow>;
 
 // ---- What a client is told ----
 
-// The first thing told: the level the players are in, as it is before
-// anything has been placed in it.
+// The first thing told to a client: the level the players are in, as it is
+// before anything has been placed in it.
 struct World {
     world::Dungeon level;
 };
@@ -104,7 +111,8 @@ struct Refused {
 };
 
 // A site that has been placed in the world: each one there is, oldest
-// first, after the world, and then each as it is placed.
+// first, after the world, and then each as it is placed. Every client is
+// told.
 struct Placed {
     world::PlacedSite site;
 };
@@ -120,7 +128,54 @@ struct Going {
     bool operator==(const Going&) const = default;
 };
 
-using Told = std::variant<World, Characters, Welcome, Refused, Placed, Going>;
+// How the simulation stands, for a client that asked to follow it: all
+// that changes in it, and how many of the sites that have been told are in
+// the world already. Any told after that many is in the world only from
+// the tick that says so.
+struct Began {
+    sim::Snapshot snapshot;
+    std::uint32_t sites = 0;
+};
+
+// One thing done to the simulation between two ticks.
+//
+// A character put in, standing at `spawn` and holding `keys`.
+struct Added {
+    sim::CharacterId character = 0;
+    world::Position spawn;
+    std::vector<std::uint64_t> keys;
+};
+// A character taken out.
+struct Removed {
+    sim::CharacterId character = 0;
+};
+// The keys that are taken and the doors that are open made to be these.
+struct Carried {
+    std::vector<std::uint64_t> taken;
+    std::vector<std::uint64_t> opened;
+};
+// The site told with this number is in the world.
+struct Sited {
+    std::uint32_t site = 0;
+};
+using Change = std::variant<Added, Removed, Carried, Sited>;
+
+// A tick that has been taken, for a client that follows the simulation:
+// what was done to the simulation since the tick before, in order; what was
+// asked of each character in it and the rules it was taken by; and after
+// it, which tick the simulation is at and its hash. A simulation that began
+// as the host's stood, and is given each tick's changes and then stepped
+// with what was asked, stands as the host's does: that is all that changes
+// the host's.
+struct Ticked {
+    std::uint64_t tick = 0;
+    std::vector<Change> changes;
+    sim::Inputs inputs;
+    sim::Rules rules;
+    std::uint64_t hash = 0;
+};
+
+using Told = std::variant<World, Characters, Welcome, Refused, Placed, Going, Began, Ticked>;
 
 // The way between the host and a client in its own program: what each has
 // sent that the other has not taken yet, in the order it was sent.
