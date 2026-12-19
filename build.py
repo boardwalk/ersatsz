@@ -189,6 +189,20 @@ LIBRARIES = [
         include_dirs=("libraries/liblmdb",),
         public_include_dirs=("libraries/liblmdb",),
     ),
+    # What the transport is sealed with: one C file of X25519, ChaCha20,
+    # Poly1305 and BLAKE2b, in the public domain. Its tests and the parts
+    # kept apart from the one file are left out.
+    Library(
+        name="monocypher",
+        version="4.0.3",
+        sha256="8cc9bc341a66249016db9bd70e9142d8d0aef9945973744b1ac05dbc55d8ee66",
+        url="https://monocypher.org/download/monocypher-{version}.tar.gz",
+        archive_dir="monocypher-{version}",
+        marker="src/monocypher.h",
+        sources=("src/monocypher.c",),
+        include_dirs=("src",),
+        public_include_dirs=("src",),
+    ),
     # Vulkan. The headers, volk and vk-bootstrap are released together and
     # share a version number. VK_NO_PROTOTYPES because every call goes through
     # volk, which finds the machine's Vulkan library when the program starts;
@@ -465,7 +479,7 @@ MODULES = [
     # What a client has of a host that is somewhere else.
     Module("remote"),
     # The transport: how bytes get between machines.
-    Module("net"),
+    Module("net", libraries=("monocypher",)),
     Module("netcheck", program="ersatsz-netcheck", uses=("net",), shipped=False),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
     Module("text", libraries=("stb",)),

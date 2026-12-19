@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace remote {
@@ -29,7 +30,10 @@ constexpr std::uint16_t kPort = 24642;
 // its players leave.
 class Hosting {
 public:
-    Hosting(host::Host& host, std::unique_ptr<net::Datagrams> datagrams, std::uint64_t seed);
+    // `own` is the host's own keys, which it keeps: a client knows it is
+    // the same host by them.
+    Hosting(host::Host& host, std::unique_ptr<net::Datagrams> datagrams, std::uint64_t seed,
+            const net::KeyPair& own);
 
     // A tick of the host goes between these two: before it, what has come
     // from the clients is given to the host to hear; after it, what the
@@ -55,9 +59,12 @@ private:
 class Joining {
 public:
     // `map_path` is where the map of the world is read from, for a level
-    // made from it.
+    // made from it. `own` is the client's own keys, by which the host
+    // knows it; `expected` is the key the host is to have, if the client
+    // has met it before.
     Joining(std::unique_ptr<net::Datagrams> datagrams, const net::Address& host,
-            std::string map_path, std::uint64_t seed);
+            std::string map_path, std::uint64_t seed, const net::KeyPair& own,
+            std::optional<net::Key> expected = std::nullopt);
 
     // The client's end.
     [[nodiscard]] const std::shared_ptr<host::Link>& link() const {
@@ -84,6 +91,10 @@ public:
     }
     [[nodiscard]] std::uint64_t garbled() const {
         return garbled_;
+    }
+    // The host's key, once it has answered.
+    [[nodiscard]] const std::optional<net::Key>& host_key() const {
+        return client_.host_key();
     }
 
 private:

@@ -7,9 +7,11 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <fstream>
 #include <optional>
 #include <random>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -59,6 +61,35 @@ std::unique_ptr<host::Host> world_host(const WorldSetup& setup) {
                                         std::move(made->map), setup.bot, recipe);
 }
 
+net::KeyPair kept_keys(const std::optional<std::filesystem::path>& file) {
+    if (file) {
+        std::string kept;
+        if (std::ifstream in(*file); in && std::getline(in, kept)) {
+            if (const std::optional<net::Key> secret = net::key_of(kept)) {
+                return net::keys_of(*secret);
+            }
+            std::fprintf(stderr, "ersatsz: %s does not hold a key; a new one is made\n",
+                         file->string().c_str());
+        }
+    }
+    const net::KeyPair made = net::keys_of(net::random_key());
+    if (file) {
+        std::error_code error;
+        std::filesystem::create_directories(file->parent_path(), error);
+        std::ofstream out(*file, std::ios::trunc);
+        out << net::written(made.secret) << '\n';
+        out.close();
+        // Nobody else on the machine is to read it.
+        std::filesystem::permissions(
+            *file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, error);
+        if (!out) {
+            std::fprintf(stderr, "ersatsz: the keys could not be kept in %s\n",
+                         file->string().c_str());
+        }
+    }
+    return made;
+}
+
 std::unique_ptr<net::Udp> listen_on(const Listening& where) {
     net::Address on{.ip = 0, .port = where.port};
     if (!where.address.empty()) {
@@ -84,14 +115,18 @@ std::unique_ptr<net::Udp> listen_on(const Listening& where) {
     return socket;
 }
 
-int serve(std::unique_ptr<host::Host> host, const Listening& where) {
+int serve(std::unique_ptr<host::Host> host, const Listening& where,
+          const std::optional<std::filesystem::path>& keys) {
     std::unique_ptr<net::Udp> socket = listen_on(where);
     if (!socket) {
         return 1;
     }
     std::printf("ersatsz: a host with no window\n");
     std::fflush(stdout);
-    remote::Hosting hosting(*host, std::move(socket), std::random_device()());
+    const net::KeyPair own = kept_keys(keys);
+    std::printf("ersatsz: the host's key is %s\n", net::written(own.shown).c_str());
+    std::fflush(stdout);
+    remote::Hosting hosting(*host, std::move(socket), std::random_device()(), own);
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
     using Clock = std::chrono::steady_clock;

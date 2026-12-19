@@ -24,3 +24,10 @@ before accounts exist. When accounts are built, give them flags (admin at
 least), check them where the host hears privileged asks, and expect more
 such asks to come. The user said "characters" and "player" both; whether
 a flag belongs to the account or the character is not settled: ask.
+
+**Later the same day:** the user decided accounts are a username and a
+password (see [[play-modes-architecture]], step 7 (b)), with flags
+changed, and passwords reset, by the store tool: "probably all we need
+for now". They agreed with flags living on the account (my proposal;
+they did not object).
+

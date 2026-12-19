@@ -522,7 +522,9 @@ private:
 // has of the host comes over the transport.
 struct Elsewhere {
     Elsewhere(Wires& wires, const net::Address& at, const net::Address& host)
-        : joining(std::make_unique<End>(wires, at), host, "", at.ip), ahead(joining.link()) {}
+        : joining(std::make_unique<End>(wires, at), host, "", at.ip,
+                  net::keys_of(net::random_key())),
+          ahead(joining.link()) {}
 
     void tick(const std::map<host::Seat, sim::Input>& asked = {}) {
         joining.receive();
@@ -553,7 +555,8 @@ void checks_transport() {
     host::Host host(std::move(made->level), std::nullopt, nullptr, false, recipe);
     Wires wires;
     const net::Address host_at{.ip = 1, .port = remote::kPort};
-    remote::Hosting hosting(host, std::make_unique<End>(wires, host_at), 9);
+    remote::Hosting hosting(host, std::make_unique<End>(wires, host_at), 9,
+                            net::keys_of(net::random_key()));
     Elsewhere one(wires, {.ip = 2, .port = 5}, host_at);
     Elsewhere two(wires, {.ip = 3, .port = 5}, host_at);
     bool two_there = true;

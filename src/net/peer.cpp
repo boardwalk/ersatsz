@@ -12,45 +12,59 @@ namespace net {
 namespace {
 
 // A hello is said again this often until it is answered: a quarter of a
-// second.
+// second. So is the finish, until the server is heard from.
 constexpr std::uint64_t kHelloEvery = 15;
 
 // A hello is as long as the longest answer to it and longer, so that
 // nobody can have a server send more than they sent it to somewhere else.
-constexpr std::size_t kHelloLength = 64;
+constexpr std::size_t kHelloLength = 160;
 
-std::string hello_of(std::uint64_t build, std::uint64_t greeting) {
+// A goodbye is said this many times, since any of them may be lost.
+constexpr int kByes = 3;
+
+// A connection whose client has not finished is kept this long, five
+// seconds; and no more than this many of them at once, the oldest making
+// way.
+constexpr std::uint64_t kUnshownFor = 300;
+constexpr std::size_t kMostUnshown = 256;
+
+// What both ends know before they agree keys, and must agree on: the
+// protocol and the build.
+std::string before(std::uint64_t build) {
+    Writer known;
+    known.bytes("ersatsz");
+    known.u32(kProtocol);
+    known.u64(build);
+    return known.take();
+}
+
+std::string hello_of(std::uint64_t build, std::uint64_t greeting, std::string_view first) {
     Writer hello;
     hello.u8(static_cast<std::uint8_t>(Kind::Hello));
     hello.u32(kProtocol);
     hello.u64(build);
     hello.u64(greeting);
+    hello.bytes(first);
     hello.bytes(std::string(kHelloLength - hello.size(), '\0'));
     return hello.take();
 }
 
-std::string welcome_of(std::uint64_t greeting, std::uint64_t id) {
+std::string welcome_of(std::uint64_t greeting, std::uint64_t id, std::string_view second) {
     Writer welcome;
     welcome.u8(static_cast<std::uint8_t>(Kind::Welcome));
     welcome.u64(greeting);
     welcome.u64(id);
+    welcome.bytes(second);
     return welcome.take();
 }
 
-std::string bye_of(std::uint64_t id) {
-    Writer bye;
-    bye.u8(static_cast<std::uint8_t>(Kind::Bye));
-    bye.u64(id);
-    return bye.take();
+std::string finish_of(std::uint64_t id, std::string_view third) {
+    Writer finish;
+    finish.u8(static_cast<std::uint8_t>(Kind::Finish));
+    finish.u64(id);
+    finish.bytes(third);
+    return finish.take();
 }
-
-// A goodbye is said this many times, since any of them may be lost.
-constexpr int kByes = 3;
-
-// A connection no packet has come on is kept this long, five seconds; and
-// no more than this many of them at once, the oldest making way.
-constexpr std::uint64_t kUnshownFor = 300;
-constexpr std::size_t kMostUnshown = 256;
 
 std::string refusal_of(std::uint64_t greeting, Refusal why) {
     Writer refusal;
@@ -63,14 +77,15 @@ std::string refusal_of(std::uint64_t greeting, Refusal why) {
 } // namespace
 
 Server::Server(std::unique_ptr<Datagrams> datagrams, std::uint64_t build, std::uint64_t seed,
-               std::size_t most_clients)
-    : datagrams_(std::move(datagrams)), build_(build), most_clients_(most_clients), chance_(seed) {}
+               const KeyPair& own, std::size_t most_clients)
+    : datagrams_(std::move(datagrams)), build_(build), own_(own), most_clients_(most_clients),
+      chance_(seed) {}
 
 Server::~Server() {
     try {
         for (const auto& [id, client] : clients_) {
             for (int time = 0; client->shown && !client->gone && time < kByes; ++time) {
-                datagrams_->send(client->address, bye_of(id));
+                datagrams_->send(client->address, client->connection.goodbye());
             }
         }
     } catch (const std::exception&) { // NOLINT(bugprone-empty-catch)
@@ -86,6 +101,7 @@ void Server::hello(const Address& from, std::string_view datagram) {
     const std::uint32_t protocol = reader.u32();
     const std::uint64_t build = reader.u64();
     const std::uint64_t greeting = reader.u64();
+    const std::string_view first = reader.bytes(Handshake::kFirst);
     if (protocol != kProtocol || build != build_) {
         datagrams_->send(
             from, refusal_of(greeting, protocol != kProtocol ? Refusal::Protocol : Refusal::Build));
@@ -96,7 +112,9 @@ void Server::hello(const Address& from, std::string_view datagram) {
         return each.second->address == from && each.second->greeting == greeting;
     });
     if (known != clients_.end()) {
-        datagrams_->send(from, welcome_of(greeting, known->first));
+        if (!known->second->shown) {
+            datagrams_->send(from, known->second->answer);
+        }
         return;
     }
     const auto shown = static_cast<std::size_t>(std::ranges::count_if(
@@ -105,7 +123,11 @@ void Server::hello(const Address& from, std::string_view datagram) {
         datagrams_->send(from, refusal_of(greeting, Refusal::Full));
         return;
     }
-    // Those that have shown nothing are not let pile up: the oldest goes.
+    Handshake agreeing(false, own_, random_key(), before(build_));
+    if (!agreeing.read(first)) {
+        return;
+    }
+    // Those that have not finished are not let pile up: the oldest goes.
     if (clients_.size() - shown >= kMostUnshown) {
         auto oldest = clients_.end();
         for (auto each = clients_.begin(); each != clients_.end(); ++each) {
@@ -122,43 +144,67 @@ void Server::hello(const Address& from, std::string_view datagram) {
     while (id == 0 || clients_.contains(id)) {
         id = chance_();
     }
-    clients_.emplace(id, std::make_unique<Client>(Client{
-                             .address = from,
-                             .greeting = greeting,
-                             .made = now_,
-                             .shown = false,
-                             .gone = false,
-                             .connection = Connection(id),
-                         }));
-    datagrams_->send(from, welcome_of(greeting, id));
+    auto client = std::make_unique<Client>(Client{
+        .address = from,
+        .greeting = greeting,
+        .made = now_,
+        .shown = false,
+        .gone = false,
+        .connection = Connection(id),
+        .agreeing = std::nullopt,
+        .answer = welcome_of(greeting, id, agreeing.write()),
+        .key = {},
+    });
+    client->agreeing = std::move(agreeing);
+    datagrams_->send(from, client->answer);
+    clients_.emplace(id, std::move(client));
 }
 
-// A packet of a connection, or a goodbye from it: only from where the
-// client said hello, since nothing else shows yet that it is the client's.
-void Server::packet(const Address& from, std::string_view datagram, bool bye) {
-    Reader reader(datagram.substr(1, 8));
+// The last of the three messages: the client had the answer, the two have
+// keys nobody else has, and the connection is there.
+void Server::finish(const Address& from, std::string_view datagram) {
+    Reader reader(datagram.substr(1));
     const std::uint64_t id = reader.u64();
     const auto found = clients_.find(id);
-    if (found == clients_.end() || found->second->address != from || found->second->gone) {
+    if (found == clients_.end() || found->second->shown) {
         return;
     }
     Client& client = *found->second;
-    if (bye) {
-        let_go(id, client);
+    // On a copy: one that is not right must not spoil the right one that
+    // comes after.
+    std::optional<Handshake> agreeing = client.agreeing;
+    if (!agreeing || !agreeing->read(reader.bytes(reader.left())) || !agreeing->done()) {
         return;
     }
-    if (!client.connection.take(datagram.substr(9), now_)) {
+    client.connection.seal_with(agreeing->keys());
+    client.key = agreeing->theirs();
+    client.agreeing.reset();
+    client.answer.clear();
+    client.address = from;
+    client.shown = true;
+    came_.push_back(id);
+}
+
+// A packet of a connection: the connection's by its seal, wherever it
+// comes from, and from there the client is from then on.
+void Server::packet(const Address& from, std::string_view datagram) {
+    Reader reader(datagram.substr(1, 8));
+    const auto found = clients_.find(reader.u64());
+    if (found == clients_.end() || !found->second->shown || found->second->gone) {
         return;
     }
-    if (!client.shown) {
-        // It had the answer: it is where it said it was.
-        client.shown = true;
-        came_.push_back(id);
+    Client& client = *found->second;
+    if (!client.connection.take(datagram, now_)) {
+        return;
+    }
+    client.address = from;
+    if (client.connection.said_goodbye()) {
+        let_go(found->first, client);
     }
 }
 
 // A client has gone: said so once, to whoever asks, and kept until then.
-// One that never showed itself was never there for anyone.
+// One that never finished was never there for anyone.
 void Server::let_go(std::uint64_t id, Client& client) {
     if (client.gone) {
         return;
@@ -173,14 +219,16 @@ void Server::receive() {
     now_ += 1;
     while (std::optional<std::pair<Address, std::string>> come = datagrams_->receive()) {
         const std::string_view datagram = come->second;
-        if (datagram.empty()) {
+        if (datagram.size() < 9) {
             continue;
         }
         const auto kind = static_cast<Kind>(datagram.front());
         if (kind == Kind::Hello) {
             hello(come->first, datagram);
-        } else if ((kind == Kind::Packet || kind == Kind::Bye) && datagram.size() >= 9) {
-            packet(come->first, datagram, kind == Kind::Bye);
+        } else if (kind == Kind::Finish) {
+            finish(come->first, datagram);
+        } else if (kind == Kind::Packet) {
+            packet(come->first, datagram);
         }
     }
     // Those not heard from for too long have gone: counted from when the
@@ -224,15 +272,24 @@ Connection* Server::connection(std::uint64_t id) {
                                                               : &client->second->connection;
 }
 
+std::optional<Key> Server::key_of(std::uint64_t id) const {
+    const auto client = clients_.find(id);
+    return client == clients_.end() || !client->second->shown ? std::nullopt
+                                                              : std::optional(client->second->key);
+}
+
 Client::Client(std::unique_ptr<Datagrams> datagrams, const Address& server, std::uint64_t build,
-               std::uint64_t seed)
+               std::uint64_t seed, const KeyPair& own, std::optional<Key> expected)
     : datagrams_(std::move(datagrams)), server_(server), build_(build),
-      greeting_(std::mt19937_64(seed)()) {}
+      greeting_(std::mt19937_64(seed)()), agreeing_(true, own, random_key(), before(build)),
+      expected_(expected) {
+    hello_ = hello_of(build_, greeting_, agreeing_.write());
+}
 
 Client::~Client() {
     try {
         for (int time = 0; connection_ && !gone_ && time < kByes; ++time) {
-            datagrams_->send(server_, bye_of(connection_->id()));
+            datagrams_->send(server_, connection_->goodbye());
         }
     } catch (const std::exception&) { // NOLINT(bugprone-empty-catch)
         // A goodbye that cannot be said is one that was lost.
@@ -243,36 +300,53 @@ Connection* Client::connection() {
     return connection_ && !gone_ ? &*connection_ : nullptr;
 }
 
-// A datagram: the server's answer to the hello, a packet of the connection,
-// or its goodbye.
+// The server's answer to the hello: with it the two have their keys. From
+// wherever it comes, if it answers this client's own number: a machine
+// with several addresses may answer from another than the one it was
+// asked at, and that is where it is from then on.
+void Client::welcomed(const Address& from, std::string_view datagram) {
+    Reader reader(datagram.substr(1));
+    const std::uint64_t greeting = reader.u64();
+    const std::uint64_t id = reader.u64();
+    if (!reader.good() || greeting != greeting_ || id == 0) {
+        return;
+    }
+    // On a copy: an answer that is not the server's must not spoil the
+    // server's own, which comes after.
+    Handshake agreeing = agreeing_;
+    if (!agreeing.read(reader.bytes(reader.left()))) {
+        return;
+    }
+    if (expected_ && agreeing.theirs() != *expected_) {
+        refused_ = Refusal::Stranger;
+        return;
+    }
+    finish_ = finish_of(id, agreeing.write());
+    host_key_ = agreeing.theirs();
+    server_ = from;
+    connection_.emplace(id);
+    connection_->seal_with(agreeing.keys());
+    connection_->say_something();
+    heard_ = now_;
+}
+
+// A datagram: the server's answer to the hello, or a packet of the
+// connection.
 void Client::hear(const Address& from, std::string_view datagram) {
     const auto kind = static_cast<Kind>(datagram.front());
-    Reader reader(datagram.substr(1));
     if (kind == Kind::Welcome && !connection_) {
-        // From wherever it comes, if it answers this client's own number:
-        // a machine with several addresses may answer from another than
-        // the one it was asked at, and that is where it is from then on.
-        const std::uint64_t greeting = reader.u64();
-        const std::uint64_t id = reader.u64();
-        if (reader.good() && greeting == greeting_ && id != 0) {
-            server_ = from;
-            connection_.emplace(id);
-            connection_->say_something();
-            heard_ = now_;
-        }
+        welcomed(from, datagram);
     } else if (kind == Kind::Refuse && !connection_) {
+        Reader reader(datagram.substr(1));
         const std::uint64_t greeting = reader.u64();
         const std::uint8_t why = reader.u8();
         if (reader.good() && greeting == greeting_) {
             refused_ = why >= 1 && why <= 3 ? static_cast<Refusal>(why) : Refusal::Protocol;
         }
-    } else if (connection_ && from == server_ && datagram.size() >= 9 &&
-               reader.u64() == connection_->id()) {
-        if (kind == Kind::Packet) {
-            connection_->take(datagram.substr(9), now_);
-        } else if (kind == Kind::Bye) {
-            gone_ = true;
-        }
+    } else if (kind == Kind::Packet && connection_ && connection_->take(datagram, now_)) {
+        // The server's by its seal, wherever it came from.
+        server_ = from;
+        gone_ = gone_ || connection_->said_goodbye();
     }
 }
 
@@ -282,7 +356,7 @@ void Client::receive() {
         return;
     }
     while (std::optional<std::pair<Address, std::string>> come = datagrams_->receive()) {
-        if (!come->second.empty()) {
+        if (come->second.size() >= 9) {
             hear(come->first, come->second);
         }
     }
@@ -298,9 +372,13 @@ void Client::send() {
     }
     if (!connection_) {
         if (now_ % kHelloEvery == 1) {
-            datagrams_->send(server_, hello_of(build_, greeting_));
+            datagrams_->send(server_, hello_);
         }
         return;
+    }
+    // The finish, until a packet has come from the server: then it had it.
+    if (connection_->heard_at() == 0 && (now_ - heard_) % kHelloEvery == 0) {
+        datagrams_->send(server_, finish_);
     }
     for (const std::string& packet : connection_->packets(now_)) {
         datagrams_->send(server_, packet);

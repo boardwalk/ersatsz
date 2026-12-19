@@ -2,6 +2,7 @@
 
 #include "net/bytes.h"
 #include "net/datagrams.h"
+#include "net/noise.h"
 
 #include <cstdint>
 #include <deque>
@@ -39,9 +40,11 @@ struct ConnectionStats {
 //
 // A packet is one datagram: which connection it is of, its number, which
 // counts up and is never used twice, and then frames, each a piece of the
-// stream, a loose message, or which packets have come from the other end.
-// Sixteen bytes at its end are kept for sealing it, once the two ends
-// agree a key: its number is what it will be sealed with.
+// stream, a loose message, which packets have come from the other end, or
+// a goodbye. Once the two ends have agreed keys (net/noise.h) the frames
+// are sealed, with the packet's number and with what goes before them
+// beside: nobody else can read a packet, change one, or make one, and one
+// that comes twice is taken once. Its last sixteen bytes are the seal.
 //
 // This does not send or take datagrams itself: it is given what has come
 // and gives what is to go, and time is told it, in ticks. Something else
@@ -63,15 +66,28 @@ public:
         to_say_ = true;
     }
 
+    // From now on packets are sealed with these keys as they go and
+    // unsealed as they come, and one that does not unseal is no packet.
+    void seal_with(const Handshake::Keys& keys) {
+        keys_ = keys;
+    }
+    // A packet that says this end is done with the connection: to be sent
+    // as it is, more than once since any may be lost. And whether the
+    // other end has said so.
+    [[nodiscard]] std::string goodbye();
+    [[nodiscard]] bool said_goodbye() const {
+        return goodbye_;
+    }
+
     // The messages that have come since last asked: those that come in
     // order, in order; and those sent loose.
     [[nodiscard]] std::vector<std::string> received();
     [[nodiscard]] std::vector<std::string> received_loose();
 
-    // A packet of this connection that has come, from after the connection
-    // it is of. False if it is not a packet at all; one that came before
-    // is nothing new, and not wrong.
-    bool take(std::string_view packet, std::uint64_t now);
+    // A datagram that has come, said to be a packet of this connection.
+    // False if it is not one: not a packet at all, or not sealed by the
+    // other end. One that came before is nothing new, and not wrong.
+    bool take(std::string_view datagram, std::uint64_t now);
 
     // The datagrams to send now, whole: what was sent loose, what of the
     // stream is new or lost, and which packets have come. A few at most,
@@ -118,6 +134,7 @@ private:
     void stream_came(std::uint64_t from, std::string_view bytes);
     [[nodiscard]] bool seen(std::uint64_t number);
     void put_loose(Writer& frames);
+    [[nodiscard]] std::string packet_of(std::string_view frames);
     [[nodiscard]] std::optional<Piece> next_piece(std::size_t room);
     [[nodiscard]] std::vector<Piece> put_stream(Writer& frames);
 
@@ -161,6 +178,10 @@ private:
     std::vector<std::string> loose_in_;
     std::uint64_t heard_at_ = 0;
     bool broken_ = false;
+    // The keys packets are sealed with, once there are any; and whether
+    // the other end has said goodbye.
+    std::optional<Handshake::Keys> keys_;
+    bool goodbye_ = false;
     ConnectionStats stats_;
 };
 
@@ -170,7 +191,7 @@ enum class Kind : std::uint8_t {
     Welcome = 2,
     Refuse = 3,
     Packet = 4,
-    Bye = 5,
+    Finish = 5,
 };
 
 } // namespace net

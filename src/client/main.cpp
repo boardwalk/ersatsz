@@ -45,7 +45,12 @@
 //                   another program on this one, found at HOST, or at
 //                   HOST:PORT if it is not on the usual port. As a new
 //                   character unless --player says which. Whatever the
-//                   host's scene is; nothing is kept here
+//                   host's scene is. Nothing of the world is kept here;
+//                   what is, in the folder --keep names or the game's own,
+//                   is the player's own keys (identity.key), by which the
+//                   host knows them again, and the keys of the hosts they
+//                   have met (hosts.txt): a host met before that has
+//                   another key now is not joined
 //   --keep DIR      keep what is placed in the world, and the players, in
 //                   the folder DIR: the game's own folder for the user
 //                   unless told otherwise, and nowhere with --headless.
@@ -696,7 +701,12 @@ std::optional<std::filesystem::path> where_set(const Options& options) {
 
 // How the stage's own host is reached.
 client::Reaching reaching(const Options& options) {
-    return {.away = away(options), .open = options.open, .pace = options.headless};
+    return {
+        .away = away(options),
+        .open = options.open,
+        .pace = options.headless,
+        .own = where_kept(options),
+    };
 }
 
 // How the world scene is set up, its world kept in `keep` if anywhere.
@@ -748,6 +758,7 @@ client::JoinSetup join_setup(const Options& options) {
         .player = options.player,
         .steady = options.headless,
         .pace = options.headless,
+        .own = where_kept(options),
     };
 }
 
@@ -1169,7 +1180,10 @@ int run(const Options& options) {
                          options.scene.c_str());
             return 1;
         }
-        return client::serve(std::move(host), *options.serve);
+        // Its own keys are kept with its world, if that is kept.
+        const std::optional<std::filesystem::path> keep = where_kept(options);
+        return client::serve(std::move(host), *options.serve,
+                             keep ? std::optional(*keep / "host.key") : std::nullopt);
     }
     SDL_Window* window = nullptr;
     render::Options render_options;

@@ -14,10 +14,13 @@
 #include <cstdio>
 #include <deque>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <iterator>
 #include <optional>
 #include <random>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -42,14 +45,57 @@ private:
     Clock::time_point due_ = Clock::now();
 };
 
+// The player's own keys, kept in their folder if they have one.
+net::KeyPair keys_in(const std::optional<std::filesystem::path>& own) {
+    return kept_keys(own ? std::optional(*own / "identity.key") : std::nullopt);
+}
+
+net::KeyPair keys_of(const Reaching& how) {
+    return keys_in(how.own);
+}
+
+// The keys of the hosts that have been met, as they are remembered in the
+// player's folder: a line for each, where it was found and its key.
+std::filesystem::path hosts_file(const std::filesystem::path& own) {
+    return own / "hosts.txt";
+}
+
+std::optional<net::Key> met_before(const std::optional<std::filesystem::path>& own,
+                                   const std::string& where) {
+    if (!own) {
+        return std::nullopt;
+    }
+    std::ifstream in(hosts_file(*own));
+    std::string at;
+    std::string key;
+    while (in >> at >> key) {
+        if (at == where) {
+            return net::key_of(key);
+        }
+    }
+    return std::nullopt;
+}
+
+void remember(const std::optional<std::filesystem::path>& own, const std::string& where,
+              const net::Key& key) {
+    if (!own) {
+        return;
+    }
+    std::error_code error;
+    std::filesystem::create_directories(*own, error);
+    std::ofstream out(hosts_file(*own), std::ios::app);
+    out << where << ' ' << net::written(key) << '\n';
+}
+
 // A host right here: the stage draws from the host's own simulation, as it
 // stands, and what it asks the host hears at once.
 class Near final : public Reach {
 public:
-    Near(std::unique_ptr<host::Host> host, std::unique_ptr<net::Udp> open, bool pace)
+    Near(std::unique_ptr<host::Host> host, std::unique_ptr<net::Udp> open, const Reaching& how)
         : host_(std::move(host)) {
+        const bool pace = how.pace;
         if (open) {
-            others_.emplace(*host_, std::move(open), std::random_device()());
+            others_.emplace(*host_, std::move(open), std::random_device()(), keys_of(how));
             if (pace) {
                 pacer_.emplace();
             }
@@ -115,7 +161,7 @@ private:
 class Far final : public Reach {
 public:
     Far(std::unique_ptr<host::Host> host, const Away& away, std::unique_ptr<net::Udp> open,
-        bool pace)
+        const Reaching& how)
         : host_(std::move(host)), lag_(host_->connect(),
                                        {
                                            .delay = away.delay,
@@ -126,8 +172,8 @@ public:
                                        std::make_unique<host::Reading>(away.map)),
           ahead_(lag_.link()) {
         if (open) {
-            others_.emplace(*host_, std::move(open), std::random_device()());
-            if (pace) {
+            others_.emplace(*host_, std::move(open), std::random_device()(), keys_of(how));
+            if (how.pace) {
                 pacer_.emplace();
             }
         }
@@ -210,7 +256,10 @@ private:
 class Joined final : public Reach {
 public:
     Joined(std::unique_ptr<net::Udp> socket, const net::Address& host, const JoinSetup& setup)
-        : joining_(std::move(socket), host, setup.map, std::random_device()()),
+        : where_(setup.host + ":" + std::to_string(setup.port)),
+          expected_(met_before(setup.own, where_)),
+          joining_(std::move(socket), host, setup.map, std::random_device()(), keys_in(setup.own),
+                   expected_),
           ahead_(joining_.link()), pace_(setup.pace) {
         // Until the host has said how things stand, or will not, or has
         // not answered for the ten seconds it is given, and a little over.
@@ -218,6 +267,11 @@ public:
         for (int tick = 0; tick < kLongest && !begun() && !over(); ++tick) {
             this->tick({});
             wait();
+        }
+        // A host met for the first time is the one this place means from
+        // now on.
+        if (begun() && !expected_ && joining_.host_key()) {
+            remember(setup.own, where_, *joining_.host_key());
         }
     }
 
@@ -246,6 +300,9 @@ public:
             return "the host is another build of the game";
         case net::Refusal::Full:
             return "the host has as many clients as it takes";
+        case net::Refusal::Stranger:
+            return "the host there is not the one met before: it has another key. If that is "
+                   "as it should be, take its line out of hosts.txt in the game's own folder";
         case net::Refusal::None:
             break;
         }
@@ -312,6 +369,10 @@ private:
         return joining_.refused() != net::Refusal::None || joining_.gone();
     }
 
+    // Where the host was asked for, as it is remembered, and the key it had
+    // when it was met before, if it was.
+    std::string where_;
+    std::optional<net::Key> expected_;
     // The simulations use the physics engine, and there is no host here to
     // have set it up.
     physics::Runtime runtime_;
@@ -334,9 +395,9 @@ std::unique_ptr<Reach> reach_to(std::unique_ptr<host::Host> host, const Reaching
         }
     }
     if (!how.away) {
-        return std::make_unique<Near>(std::move(host), std::move(open), how.pace);
+        return std::make_unique<Near>(std::move(host), std::move(open), how);
     }
-    auto far = std::make_unique<Far>(std::move(host), *how.away, std::move(open), how.pace);
+    auto far = std::make_unique<Far>(std::move(host), *how.away, std::move(open), how);
     if (!far->begun()) {
         std::fprintf(stderr, "ersatsz: the host did not say how the world stands\n");
         return nullptr;

@@ -3,10 +3,13 @@
 #include "client/stage.h"
 #include "host/host.h"
 #include "host/level.h"
+#include "net/noise.h"
 #include "net/udp.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <optional>
 
 namespace client {
 
@@ -17,6 +20,12 @@ namespace client {
 [[nodiscard]] std::unique_ptr<host::Host> level_host(const host::Recipe& recipe, bool bot);
 [[nodiscard]] std::unique_ptr<host::Host> world_host(const WorldSetup& setup);
 
+// An end's own keys (net/noise.h), as kept in a file: read from it, or made
+// and written there if it is not there yet, for the end to be the same one
+// next time. With no file, or one that cannot be written, made for this
+// once.
+[[nodiscard]] net::KeyPair kept_keys(const std::optional<std::filesystem::path>& file);
+
 // The socket a host is found on by clients over the transport. Nothing,
 // having said why, if there is no such address on this machine or the
 // port cannot be had.
@@ -25,6 +34,9 @@ namespace client {
 // Has a host go on with no window, a tick a sixtieth of a second, found by
 // clients over the transport, until the program is told to stop. What it
 // kept is kept as it goes. The program's result.
-int serve(std::unique_ptr<host::Host> host, const Listening& where);
+//
+// `keys` is the file the host's own keys are kept in, if they are kept.
+int serve(std::unique_ptr<host::Host> host, const Listening& where,
+          const std::optional<std::filesystem::path>& keys);
 
 } // namespace client

@@ -164,16 +164,23 @@ commit.
 
 ## The transport
 
-- **Nothing is sealed or proved.** Anyone who can see the packets can
-  read them, and anyone who knows a connection's number and can send
-  from its address can speak as it. The packets are made to be sealed
-  (a number never used twice, sixteen bytes kept at the end) and the
-  hello is where the keys go: step 7.
-- **A hello has one short answer and no more** until a packet comes back
-  from where it said it was, and up to 256 such are kept five seconds:
-  enough that a forged one gets nothing sent to someone else and takes
-  no client's place. A cookie that keeps nothing at all comes with the
-  sealing.
+- **A host met for the first time is taken for whoever answers.** Every
+  packet is sealed and each end knows the other by its key (Noise XX,
+  2026-12-18), and a client remembers the key of each host it has met;
+  but the first time, nothing says the key is the right host's. When a
+  host's key changes, its line is taken out of `hosts.txt` by hand.
+- **A refusal is not sealed:** someone who sees a client's hello can
+  answer it with one before the host does. And each hello costs the host
+  three workings of keys before the sender has shown it is there, up to
+  256 unfinished at once: a cookie that costs nothing would come first.
+- **A client's keys are a file anyone who can read it can use,** kept
+  for its owner only (`identity.key`; a host's is `host.key` with its
+  world). A client with no window and no `--keep` is someone new every
+  time.
+- **The keys come from `std::random_device`,** which is the machine's own
+  source on Linux; to be looked at on Windows.
+- **Monocypher's licence is not in what players get.** It is in the
+  public domain where that can be, and two-clause BSD elsewhere.
 - **Nothing holds back for a crowded network:** a connection sends up to
   sixteen packets a tick, about a megabyte a second, whatever becomes
   of them.
@@ -184,8 +191,6 @@ commit.
 - **IPv4 only, and sockets as POSIX has them only.** The Windows build
   needs its own.
 - **Sockets are asked once a tick, on the thread that ticks.**
-- **A client keeps the address it said hello from:** one whose address
-  changes is not known, and is taken to have gone after ten seconds.
 - **The check opens two sockets on this machine.** A machine that
   forbids that fails it.
 

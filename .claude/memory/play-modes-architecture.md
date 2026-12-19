@@ -477,4 +477,54 @@ joins one, drawing other clients' characters, noticing clients that go;
   in together are hard to bring together ("something we also need to
   rectify eventually"); and one person cannot test two clients, with a
   client-side bot set aside ("I doubt I could keep up with the bot").
+- (c) and the review's fixes committed as cc016a6. The user: who may do
+  what (flying on a server) waits for accounts with flags: see
+  [[permissions-with-accounts]].
+
+**Step 7, begun 2026-12-18** ("continue on to step 7, which is, I
+believe, the encryption step"). My split: (a) sealing; (b) accounts.
+- (a) built (uncommitted when written). Monocypher 4.0.3 pinned in
+  build.py (`vendor/monocypher`, one C file; CC0 or BSD-2; checked on
+  monocypher.org that day: `crypto_aead_init_ietf` and one write is RFC
+  8439). `net/noise.h`: `Key`, `KeyPair`, `keys_of`, `random_key`,
+  `written`/`key_of` (hex), `seal`/`unseal` (ChaCha20-Poly1305, nonce
+  four noughts and a 64-bit number), `Handshake` (Noise_XX_25519_
+  ChaChaPoly_BLAKE2b, HMAC-BLAKE2b by hand). Checked byte for byte
+  against the cacophony library's published vector for that name (three
+  messages, the handshake hash, two transport messages); snow's file has
+  one too. Protocol 3: hello (160 bytes, carries message 1), welcome
+  (message 2), `Kind::Finish` (message 3, resent until the host is
+  heard), then packets sealed with the packet number as nonce and the
+  17-byte head beside; the goodbye is a frame in a sealed packet; a
+  packet is the connection's by its seal, from any address.
+  `Server::key_of(id)`, `Client::host_key()`, `Refusal::Stranger` when a
+  client told a key meets another. Client app: `kept_keys(file)`
+  (hex, owner-only), `identity.key` and `hosts.txt` (trust on first use)
+  in the folder `--keep` names or the game's own; a server's `host.key`
+  is with its world. netcheck 28 checks.
+- (b) accounts, decided by the user 2026-12-18: an account is a
+  **username and password**, not a key ("people don't understand PK
+  encryption, and I want people to actually be able to log into their
+  account from new devices and not copy key files around"), so a
+  password hash is needed; an account is made on first connect; a client
+  lists and plays only the characters of the account it is connected
+  as; several characters to an account (they half thought one, "more
+  restrictive than useful"); the store tool changes an account's flags
+  and resets its password, "probably all we need for now". The world in
+  their game folder may go: "There's no progress worth keeping" (I
+  proposed raising the world's format so it is moved aside, not deleting
+  it myself). Not built when written.
+- The user asked, before committing (a), whether the algorithms are
+  good given "recent rumblings" about elliptic curves, and whether a
+  better curve or something post-quantum is worth it if it is not "a
+  whole bunch of gunky code or libraries". What a search found that day
+  (secondary reports, not checked against the originals): an NSA
+  advisory of 2026-12-02 whose inventory list flags curves other than
+  P-384 and P-521; ePrint 2026/3187, an unreviewed subexponential
+  classical ECDLP algorithm whose authors put the crossover far above
+  deployed sizes; a Google estimate (March 2026) of under 500,000
+  physical qubits for 256-bit ECDLP; RFC 10024 (August 2026) defining
+  X25519MLKEM768 for TLS. I recommended keeping X25519 and adding
+  ML-KEM-768 beside it in the handshake (a hybrid), as its own piece,
+  since passwords will cross this channel; awaiting their answer.
 

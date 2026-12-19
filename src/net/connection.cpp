@@ -15,6 +15,7 @@ namespace {
 constexpr std::uint8_t kCame = 1;
 constexpr std::uint8_t kStream = 2;
 constexpr std::uint8_t kLoose = 3;
+constexpr std::uint8_t kGone = 4;
 
 // A packet's head: what it is, its connection and its number. And the
 // bytes kept at its end for sealing it.
@@ -115,18 +116,33 @@ bool Connection::seen(std::uint64_t number) {
     return had;
 }
 
-bool Connection::take(std::string_view packet, std::uint64_t now) {
-    if (packet.size() < 8 + kSeal) {
+bool Connection::take(std::string_view datagram, std::uint64_t now) {
+    if (datagram.size() < kHead + kSeal) {
         return false;
     }
-    Reader reader(packet.substr(0, packet.size() - kSeal));
-    const std::uint64_t number = reader.u64();
-    if (number == 0) {
+    Reader head(datagram.substr(1, kHead - 1));
+    const std::uint64_t id = head.u64();
+    const std::uint64_t number = head.u64();
+    if (id != id_ || number == 0) {
         return false;
+    }
+    // Unsealed before anything is made of it: what is not from the other
+    // end is not even counted as having come.
+    std::string unsealed;
+    std::string_view frames = datagram.substr(kHead, datagram.size() - kHead - kSeal);
+    if (keys_) {
+        std::optional<std::string> opened =
+            unseal(keys_->receiving, number, datagram.substr(0, kHead), datagram.substr(kHead));
+        if (!opened) {
+            return false;
+        }
+        unsealed = std::move(*opened);
+        frames = unsealed;
     }
     if (seen(number)) {
         return true;
     }
+    Reader reader(frames);
     heard_at_ = now;
     stats_.packets_come += 1;
     // Any packet but one that only says what has come is to be answered.
@@ -151,6 +167,8 @@ bool Connection::take(std::string_view packet, std::uint64_t now) {
                 loose_in_.emplace_back(bytes);
                 to_say_ = true;
             }
+        } else if (frame == kGone) {
+            goodbye_ = true;
         } else {
             return false;
         }
@@ -363,6 +381,26 @@ std::vector<Connection::Piece> Connection::put_stream(Writer& frames) {
     return pieces;
 }
 
+// A packet with these frames and the next number: sealed, if there are
+// keys, with its head beside.
+std::string Connection::packet_of(std::string_view frames) {
+    Writer head;
+    head.u8(static_cast<std::uint8_t>(Kind::Packet));
+    head.u64(id_);
+    head.u64(next_number_);
+    std::string packet = head.take();
+    packet += keys_ ? seal(keys_->sending, next_number_, packet, frames)
+                    : std::string(frames) + std::string(kSeal, '\0');
+    next_number_ += 1;
+    return packet;
+}
+
+std::string Connection::goodbye() {
+    Writer frames;
+    frames.u8(kGone);
+    return packet_of(frames.take());
+}
+
 std::vector<std::string> Connection::packets(std::uint64_t now) {
     find_lost(now);
     std::vector<std::string> packets;
@@ -383,19 +421,12 @@ std::vector<std::string> Connection::packets(std::uint64_t now) {
         if (!carries && !owed) {
             break;
         }
-        Writer packet;
-        packet.u8(static_cast<std::uint8_t>(Kind::Packet));
-        packet.u64(id_);
-        packet.u64(next_number_);
-        packet.bytes(frames.take());
-        packet.bytes(std::string(kSeal, '\0'));
         if (!sent.pieces.empty()) {
             flying_.emplace(next_number_, std::move(sent));
         }
-        next_number_ += 1;
         to_say_ = false;
         sent_at_ = now;
-        packets.push_back(packet.take());
+        packets.push_back(packet_of(frames.take()));
         stats_.packets_sent += 1;
         stats_.bytes_sent += packets.back().size();
         if (!carries) {

@@ -119,10 +119,15 @@ struct Listening {
 // others let in and `pace`, the stage keeps time by itself, a tick a
 // sixtieth of a second, as it must with no window to keep it: those on
 // other machines cannot follow a host that goes as fast as it can.
+//
+// `own` is the folder the player's own keys are kept in, by which those
+// who join know the host for the same one: with none, keys are made for
+// this once.
 struct Reaching {
     std::optional<Away> away;
     std::optional<Listening> open;
     bool pace = false;
+    std::optional<std::filesystem::path> own;
 };
 
 // The first dungeon, with a character to run and jump around it. With `bot`,
@@ -178,6 +183,12 @@ struct WorldSetup {
 // it; which character to play, or a new one; and whether the stage is to
 // keep time by itself, a tick a sixtieth of a second, as it must with no
 // window to keep it.
+//
+// `own` is the folder the player's own keys are kept in, by which the host
+// knows the player for the same one each time, and where the keys of the
+// hosts met are remembered: a host met before that has another key now is
+// not joined. With none, keys are made for this once and any host is
+// taken for itself.
 struct JoinSetup {
     std::string host;
     std::uint16_t port = 0;
@@ -185,6 +196,7 @@ struct JoinSetup {
     std::optional<std::uint64_t> player;
     bool steady = false;
     bool pace = false;
+    std::optional<std::filesystem::path> own;
 };
 
 // The stage of a client of such a host: whatever level the host has, as the
