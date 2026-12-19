@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <deque>
 #include <exception>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -45,8 +46,11 @@ struct Wires {
         std::string bytes;
     };
 
-    void send(const net::Address& from, const net::Address& to, std::string_view bytes) {
+    void send(const net::Address& from, const net::Address& asked, std::string_view bytes) {
         constexpr std::uint64_t kParts = 1000;
+        // A machine may be reached at one address and answer from another.
+        const auto other = also.find(asked);
+        const net::Address to = other == also.end() ? asked : other->second;
         if (chance() % kParts < loss) {
             return;
         }
@@ -81,6 +85,9 @@ struct Wires {
     // NOLINTNEXTLINE(bugprone-random-generator-seed)
     std::mt19937_64 chance{11};
     std::map<net::Address, std::deque<Crossing>> crossing;
+    // Addresses that are another machine's too: what is sent to one goes
+    // to the other.
+    std::map<net::Address, net::Address> also;
 };
 
 // One end's place on the made-up network.
@@ -185,6 +192,21 @@ void checks_sending() {
            "what is sent loose arrives whole and once, or not at all");
     up.send_loose(std::string(5000, 'x'));
     expect(up.stats().dropped == 1, "and what is too long for a packet is not sent loose");
+    // A great many at once: the newest go, and the rest are let go.
+    for (int number = 0; number < 1000; ++number) {
+        up.send_loose(message(9000 + number, 100));
+    }
+    wires.loss = 0;
+    wires.twice = 0;
+    std::vector<std::string> flood;
+    for (int ticks = 0; ticks < 30; ++ticks) {
+        tick();
+        std::ranges::move(down.received_loose(), std::back_inserter(flood));
+    }
+    expect(up.stats().dropped > 900 && flood.size() <= 80 &&
+               std::ranges::find(flood, message(9999, 100)) != flood.end() &&
+               std::ranges::find(flood, message(9000, 100)) == flood.end(),
+           "of more loose messages than a few packets hold, the newest go and the oldest do not");
 }
 
 // Who is not let in, and what does not disturb a server.
@@ -271,11 +293,98 @@ void checks_going() {
            "and a client for a server that never answers");
 }
 
+// What a hello with someone else's address gets, and what a goodbye does.
+void checks_showing() {
+    Wires wires;
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1);
+    // A hello as a client's is, sent as if from somewhere that never
+    // hears the answer.
+    const net::Address forged{.ip = 50, .port = 9};
+    std::string hello;
+    hello.push_back(static_cast<char>(net::Kind::Hello));
+    hello.append({static_cast<char>(net::kProtocol), 0, 0, 0});
+    for (int part = 0; part < 8; ++part) {
+        hello.push_back(static_cast<char>((kBuild >> (8U * static_cast<unsigned>(part))) & 0xFFU));
+    }
+    hello.append(8, '\x07');
+    hello.resize(64, '\0');
+    wires.send(forged, kServerAt, hello);
+    for (int ticks = 0; ticks < 400; ++ticks) {
+        wires.now += 1;
+        server.tick();
+    }
+    expect(server.came().empty() && wires.crossing[forged].size() == 1,
+           "a hello from somewhere that never answers gets one short answer and no connection");
+
+    auto client = std::make_unique<net::Client>(
+        std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), kServerAt, kBuild, 2);
+    std::vector<std::uint64_t> came;
+    for (int ticks = 0; ticks < 10; ++ticks) {
+        wires.now += 1;
+        client->tick();
+        server.tick();
+        std::ranges::move(server.came(), std::back_inserter(came));
+    }
+    // The client is done with, and says so.
+    client.reset();
+    std::vector<std::uint64_t> went;
+    for (int ticks = 0; ticks < 5; ++ticks) {
+        wires.now += 1;
+        server.tick();
+        std::ranges::move(server.went(), std::back_inserter(went));
+    }
+    expect(came.size() == 1 && went == came && server.connection(came.front()) == nullptr,
+           "a client that says goodbye is gone at once, not ten seconds on");
+}
+
+// A network whose answers take longer than was first waited for, and a
+// host that answers from another address than it was asked at.
+void checks_slow_and_elsewhere() {
+    Wires wires;
+    wires.delay = 40;
+    const net::Address asked_at{.ip = 77, .port = 7000};
+    wires.also[asked_at] = kServerAt;
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1);
+    net::Client client(std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), asked_at,
+                       kBuild, 2);
+    std::vector<std::string> sent;
+    std::vector<std::string> got;
+    std::uint64_t id = 0;
+    for (int ticks = 0; ticks < 3000 && (got.size() < 20 || !client.connection()->all_arrived());
+         ++ticks) {
+        wires.now += 1;
+        client.tick();
+        server.tick();
+        for (const std::uint64_t each : server.came()) {
+            id = each;
+        }
+        if (net::Connection* connection = client.connection();
+            connection != nullptr && sent.empty()) {
+            for (int number = 0; number < 20; ++number) {
+                sent.push_back(message(number, 3000));
+                connection->send(sent.back());
+            }
+        }
+        if (net::Connection* connection = server.connection(id)) {
+            std::ranges::move(connection->received(), std::back_inserter(got));
+        }
+        if (ticks > 200 && client.connection() == nullptr) {
+            break;
+        }
+    }
+    expect(client.connection() != nullptr && got == sent && !sent.empty(),
+           "a host that answers from another address than it was asked at is still found");
+    expect(client.connection() != nullptr && client.connection()->all_arrived() &&
+               client.connection()->stats().sent_again < 400 && wires.now < 2000,
+           "answers that take longer than was waited for still count, and the wait grows to fit");
+}
+
 // The same over real sockets, on this machine.
 void checks_sockets() {
     std::string why;
-    std::unique_ptr<net::Udp> listening = net::open_udp(0, true, &why);
-    std::unique_ptr<net::Udp> calling = net::open_udp(0, true, &why);
+    const net::Address here{.ip = net::kThisMachine, .port = 0};
+    std::unique_ptr<net::Udp> listening = net::open_udp(here, &why);
+    std::unique_ptr<net::Udp> calling = net::open_udp(here, &why);
     expect(listening && calling, "sockets are opened on this machine");
     if (!listening || !calling) {
         std::printf("  %s\n", why.c_str());
@@ -322,6 +431,8 @@ int main() {
         checks_sending();
         checks_refusing();
         checks_going();
+        checks_showing();
+        checks_slow_and_elsewhere();
         checks_sockets();
     } catch (const std::exception& error) {
         std::printf("FAILED: %s\n", error.what());

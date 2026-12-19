@@ -105,23 +105,42 @@ struct Away {
     std::string map;
 };
 
+// Where on this machine a host is found by clients over the transport
+// (src/net): on one of the machine's addresses, by name or as written, or
+// on all of them if none is given; and on a port.
+struct Listening {
+    std::string address;
+    std::uint16_t port = 0;
+};
+
+// How a stage's host, which is in this program, is reached other than
+// straight: made out to be some way off, for the stage itself; and by
+// others, over the transport, who then play in the same world. With
+// others let in and `pace`, the stage keeps time by itself, a tick a
+// sixtieth of a second, as it must with no window to keep it: those on
+// other machines cannot follow a host that goes as fast as it can.
+struct Reaching {
+    std::optional<Away> away;
+    std::optional<Listening> open;
+    bool pace = false;
+};
+
 // The first dungeon, with a character to run and jump around it. With `bot`,
 // a bot plays instead of the player's devices.
 //
-// With `away`, here and for the stages after it, the host is made out to
-// be some way off: it is still in this program, but the stage reaches it
-// as it would one on another machine, with that much between them, and
-// draws from a simulation of its own that looks ahead of the host's
-// (remote/ahead.h).
+// `how`, here and for the stages after it, is how the host is reached.
+// Made out to be some way off, it is still in this program, but the stage
+// reaches it as it would one on another machine, with that much between
+// them, and draws from a simulation of its own that looks ahead of the
+// host's (remote/ahead.h).
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot,
-                                          const std::optional<Away>& away = std::nullopt);
+                                          const Reaching& how = {});
 
 // A dungeon made by rule from a seed (world/made_dungeon.h), the same way,
 // in an envelope of so many columns eastwards, floors, and columns
 // southwards. Nothing if that is too small for a dungeon, or too high.
 std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t seed,
-                                       world::Cell shape, bool bot,
-                                       const std::optional<Away>& away = std::nullopt);
+                                       world::Cell shape, bool bot, const Reaching& how = {});
 
 // A made-up stretch of land, with a character to run and jump around it. Its
 // ground is blocks world::kLandBlock cells on a side, and it is drawn in
@@ -130,7 +149,7 @@ std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t
 // in step, at the cost of a pause now and then, so that the same frame always
 // shows the same thing.
 std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool steady,
-                                       const std::optional<Away>& away = std::nullopt);
+                                       const Reaching& how = {});
 
 // How the world scene is set up.
 struct WorldSetup {
@@ -149,9 +168,29 @@ struct WorldSetup {
     // in, if they are kept.
     std::optional<std::filesystem::path> keep;
     bool bot = false;
-    // How far off the host is made out to be, if it is.
-    std::optional<Away> away;
+    // How the host is reached.
+    Reaching how;
 };
+
+// A host on another machine, or run by another program on this one, found
+// over the transport: where it is, by name or address as written, and its
+// port; where the map of the world is read from, for a level made from
+// it; which character to play, or a new one; and whether the stage is to
+// keep time by itself, a tick a sixtieth of a second, as it must with no
+// window to keep it.
+struct JoinSetup {
+    std::string host;
+    std::uint16_t port = 0;
+    std::string map;
+    std::optional<std::uint64_t> player;
+    bool steady = false;
+    bool pace = false;
+};
+
+// The stage of a client of such a host: whatever level the host has, as the
+// host tells it. Nothing, having said why, if the host is not found or
+// does not let the player in.
+std::unique_ptr<Stage> make_joined_stage(render::Renderer& renderer, const JoinSetup& setup);
 
 // The game: the land of a map, with what has been placed in it, and a
 // player with their way through it. What has been placed and the player are

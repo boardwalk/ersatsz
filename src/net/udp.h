@@ -16,12 +16,11 @@ public:
     [[nodiscard]] virtual std::uint16_t port() const = 0;
 };
 
-// Opens a socket on a port of this machine, or on any free one if the port
-// is nought; on every address the machine has, or only the one it reaches
-// itself by. Nothing, and `why` says why if it is given, if that cannot be
-// done.
-[[nodiscard]] std::unique_ptr<Udp> open_udp(std::uint16_t port, bool only_this_machine,
-                                            std::string* why = nullptr);
+// Opens a socket on this machine: on one of the addresses it has, or on
+// all of them if the address is nought; on a port, or on any free one if
+// the port is nought. Nothing, and `why` says why if it is given, if that
+// cannot be done.
+[[nodiscard]] std::unique_ptr<Udp> open_udp(const Address& on, std::string* why = nullptr);
 
 // Where a machine is reached, from its name or its address as written and
 // a port: nothing if there is no such machine to be found.

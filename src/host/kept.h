@@ -90,6 +90,8 @@ template <typename Fields> void describe(Fields& fields, Began& began) {
     fields("sites", began.sites);
 }
 
+template <typename Fields> void describe(Fields& /*fields*/, Dropped& /*dropped*/) {}
+
 template <typename Fields> void describe(Fields& fields, Added& added) {
     fields("character", added.character);
     fields("spawn", added.spawn);

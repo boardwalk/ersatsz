@@ -110,6 +110,9 @@ constexpr const char* name_of(const Began* /*unused*/) {
 constexpr const char* name_of(const Ticked* /*unused*/) {
     return "ticked";
 }
+constexpr const char* name_of(const Dropped* /*unused*/) {
+    return "dropped";
+}
 
 // The name of a kind of thing.
 template <typename T> constexpr const char* name() {
@@ -136,9 +139,9 @@ constexpr std::array<Kind<Asked>, 8> kAsked = {
     kind<List, Asked>(), kind<Join, Asked>(),  kind<Leave, Asked>(),  kind<Input, Asked>(),
     kind<Lift, Asked>(), kind<Place, Asked>(), kind<Follow, Asked>(), kind<Reached, Asked>(),
 };
-constexpr std::array<Kind<Told>, 6> kTold = {
-    kind<Characters, Told>(), kind<Welcome, Told>(), kind<Refused, Told>(),
-    kind<Going, Told>(),      kind<Began, Told>(),   kind<Ticked, Told>(),
+constexpr std::array<Kind<Told>, 7> kTold = {
+    kind<Characters, Told>(), kind<Welcome, Told>(), kind<Refused, Told>(), kind<Going, Told>(),
+    kind<Began, Told>(),      kind<Ticked, Told>(),  kind<Dropped, Told>(),
 };
 
 // Reads a named thing as whichever of some kinds has its name: nothing if

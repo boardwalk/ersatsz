@@ -424,4 +424,57 @@ joins one, drawing other clients' characters, noticing clients that go;
 - (c) to do: glue between `net::Connection` and `host::Link` both ends,
   a server with no window, `--join`, other clients' characters drawn,
   clients that go have their players leave, a build number.
+- (b) committed as 81e3a28.
+- (c) built 2026-12-18 (uncommitted when written). `remote/carry.h`:
+  `Hosting` (a host's end: a `net::Server`, a link from `host.connect()`
+  for each connection, `receive()` before the host's tick and `send()`
+  after; `Ticked` goes loose, all else in order; a connection that goes
+  is `host.disconnect(link)`, which has its players leave) and `Joining`
+  (a client's end: a `net::Client`, a link, a `host::Reading`); `kBuild`
+  and `kPort` 24642. `net::Server` and `Client` have `receive()` and
+  `send()` apart. Client: `client/hosts.h` (`level_host`, `world_host`,
+  `serve(host, port)`: 60 ticks a second until SIGINT or SIGTERM),
+  `Reach` gained `goes_on()` (was `at_once()`), `wait()`, and a third
+  kind, `Joined`, which has its own `physics::Runtime`; `Reaching{away,
+  open}` replaces the makers' `away`; `make_joined_stage(JoinSetup)`.
+  Options `--serve PORT`, `--open PORT`, `--join HOST[:PORT]`;
+  `--player` is optional now (a joiner without it is a new character);
+  a server keeps in `<own>/server`. The stage draws every character in
+  the simulation that is no seat's (`Shared::strangers`). hostcheck:
+  two clients and a host joined only by the transport over a made-up
+  network losing a tenth; one goes and its player leaves. Run by hand:
+  a server and two headless clients on loopback, dungeon and world.
+- For my own runs: start a server with `&` directly (not under
+  `timeout`, which ignores SIGINT as a background job), keep its pid,
+  `kill -INT` that pid; always `--settings - --keep SCRATCH` (the
+  server reads the user's settings otherwise); never `pkill` by name.
+- The user played (c) the same day: a windowless server and two windowed
+  clients over loopback, "everything looks like it worked fine"; they
+  have one pair of hands and want a better way to test. At their note,
+  `--serve` and `--open` take `[ADDRESS:]PORT` (`client::Listening`,
+  `listen_on`; `net::open_udp(Address)`), as `--join` takes
+  `HOST[:PORT]`.
+- Reviewed again at the user's asking (`/code-review high` over src/net,
+  src/remote, src/host and the client's reach, hosts and stage), eight
+  findings, all real, fixed 2026-12-18 (uncommitted when written):
+  packets taken for lost are remembered ten seconds so a late answer
+  counts, and the wait doubles on each loss up to 16 times; loose
+  messages waiting are bounded at 8000 bytes, oldest dropped; a
+  connection is not there (not in `came()`, nothing sent) until a packet
+  of it comes from the hello's address, with up to 256 unshown kept 300
+  ticks; both ends say goodbye (`Kind::Bye`, protocol 2), `went()` keeps
+  a gone connection readable until asked, and `Hosting` hears the last
+  asked before disconnecting; a client takes the welcome from any
+  address by its greeting and holds the host to that; the host tells
+  again 8 to 40 unsaid ticks a tick in rotation (`tell_again`) and tells
+  `Dropped` when it gives up, at which `Ahead` asks to follow again;
+  `Join` numbers are 1 to 9,999,999,999 and a client has at most 8
+  seats, `Place` must be somewhere (`somewhere()`), stamped inputs are
+  for at most 600 ticks ahead and 256 waiting; `Reaching::pace` paces a
+  windowless game that lets others in; `Joined` sends what was last
+  asked before its goodbye. netcheck 19 checks, hostcheck 47.
+- The user's notes from playing two clients: players who did not come
+  in together are hard to bring together ("something we also need to
+  rectify eventually"); and one person cannot test two clients, with a
+  client-side bot set aside ("I doubt I could keep up with the bot").
 

@@ -89,9 +89,6 @@ commit.
   played it at a second each way on 2026-12-18 and saw this; they
   found it otherwise as expected, two players of one client being in
   step with each other since both are looked ahead to together.
-- **Only this client's own players are drawn.** A character played from
-  another client is in the simulation and stops the others, but no seat
-  draws it. Nothing has two clients yet; the first that does needs it.
 - **While a host some way off has not answered,** a player who joins
   sees nothing of theirs for the way there and back, one put down
   somewhere is drawn standing there, and the first player's joining
@@ -105,10 +102,46 @@ commit.
 - **A client that follows is told of every character in the world,** and
   simulates them all. Telling it only of those near its own players is
   for when there are many.
-- **Nothing plays over the transport yet.** `src/net` gets bytes
-  between two machines over UDP, in order and never lost or loose
-  (2026-12-18), and only its own check uses it: there is no server and
-  no way to join one. That is the rest of step 6.
+- **Not played between two machines.** The user played it on one, with
+  windows: a host with no window (`--serve`) and two clients (`--join`)
+  over the machine's own address, on 2026-12-18, and saw nothing wrong;
+  one pair of hands plays one client at a time. `--open` has not been
+  run by anyone beyond what it shares with `--serve`.
+- **Two players who did not come in together are hard to bring
+  together.** A new character comes in beside whoever has been in
+  longest, but one that was kept comes back where it was, and nothing
+  shows a player where the others are. The user found this playing two
+  clients on 2026-12-18: "something we also need to rectify eventually".
+- **One person cannot play two clients at once,** which is what testing
+  this needs. A bot for the client's own player was offered and set
+  aside by the user, who doubted they could keep near one: to come back
+  to.
+- **A client whose program is killed, or whose network goes, is waited
+  for ten seconds;** one that quits says goodbye and is gone at once
+  (2026-12-18, from the review).
+- **A client on another machine may fly, and be put down anywhere in the
+  world.** Flying is a way of getting about while building, and the host
+  does what it is asked so long as the place is a place. The user's
+  decision, 2026-12-18: it is a question of who is allowed what, to be
+  left until there are accounts with somewhere to put flags; then a
+  player flagged as an admin may fly and one who is not may not, as one
+  example of several things that will want it.
+- **The ticks a client has not said it has are told again a few at a
+  time,** eight to forty a tick, each one message. To be bundled when
+  what is sent is cut down.
+- **Anyone may play any character:** a client says which with
+  `--player`, and the host takes its word. Who a player is comes with
+  step 7.
+- **Two builds are told apart by a number changed by hand**
+  (`remote::kBuild`). Nothing changes it when the simulation or what is
+  sent changes, and nothing compares the maps the two ends have.
+- **When the host is not heard from, the world stops** and only the
+  readout says why. A client does not look for the host again.
+- **A session on someone else's host is not recorded,** and one played
+  with no window keeps its own time, since nothing else does.
+- **A character played on another machine is drawn plainly:** straight
+  from where one tick left it to the next, with no shadow under it, and
+  it jumps when the client had guessed it wrong.
 - **What goes as bytes is not small.** With one character, about 650
   bytes a tick both ways at a sixth of a second there and back: a tick
   told is some 80 bytes, with every field's name in it, and each is told
@@ -117,12 +150,6 @@ commit.
 - **A site is made again by everything that is told of it:** by what
   reads the bytes, and by each of a far client's two simulations, as
   well as by the host. Each could take the one made already.
-- **A client that goes away is not noticed:** its players stay in. One
-  that follows and says nothing for ten seconds is no longer told of
-  ticks, and nothing has it ask to follow again.
-- **Every tick a client has not said it has is told again each tick,**
-  one message each. Right for a link that loses things; to be bundled
-  and bounded when it is bytes.
 - **Something asked that comes too late is taken with the next:** where
   the latest said to go, with every button any of them held. A press is
   not lost, but a tap and a release that come together are one tick's
@@ -142,10 +169,11 @@ commit.
   from its address can speak as it. The packets are made to be sealed
   (a number never used twice, sixteen bytes kept at the end) and the
   hello is where the keys go: step 7.
-- **A hello makes the server keep something** before the sender has
-  shown it is where it says it is. It is padded so the answer is never
-  longer than what was sent; a cookie before anything is kept comes
-  with the sealing.
+- **A hello has one short answer and no more** until a packet comes back
+  from where it said it was, and up to 256 such are kept five seconds:
+  enough that a forged one gets nothing sent to someone else and takes
+  no client's place. A cookie that keeps nothing at all comes with the
+  sealing.
 - **Nothing holds back for a crowded network:** a connection sends up to
   sixteen packets a tick, about a megabyte a second, whatever becomes
   of them.

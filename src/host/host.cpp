@@ -44,6 +44,23 @@ constexpr std::string_view kUnlockedKey = "world/unlocked";
 constexpr std::string_view kSites = "site/";
 constexpr std::string_view kPlayers = "player/";
 
+// The highest number anything is kept under: all that ten digits hold. And
+// the most players one client has.
+constexpr std::uint64_t kMostNumber = 9'999'999'999;
+constexpr std::size_t kMostSeats = 8;
+
+// Whether a place is somewhere in the world: all of it a number, within a
+// sector or so of the sector it is measured from, and that within the
+// world. What comes from another machine is not taken on trust.
+bool somewhere(const world::Position& at) {
+    constexpr float kFurthest = 2.0F * static_cast<float>(world::kSectorCells) * world::kCellSize;
+    constexpr std::int32_t kHalf = world::kWorldSectors / 2;
+    const auto near = [](float part) { return std::isfinite(part) && std::abs(part) <= kFurthest; };
+    const auto within = [](std::int32_t part) { return part >= -kHalf && part <= kHalf; };
+    return near(at.offset.x) && near(at.offset.y) && near(at.offset.z) && within(at.sector.x) &&
+           within(at.sector.y) && within(at.sector.z);
+}
+
 std::string numbered(std::string_view kind, std::uint64_t number) {
     return std::format("{}{:010}", kind, number);
 }
@@ -278,6 +295,23 @@ std::shared_ptr<Link> Host::connect() {
     return link;
 }
 
+void Host::disconnect(const Link& link) {
+    if (clients_.empty() || clients_.front().link.get() == &link) {
+        return;
+    }
+    // Each leaving takes one out of the players.
+    for (auto theirs = std::ranges::find(
+             playing_, &link,
+             [](const auto& each) { return static_cast<const Link*>(each->client); });
+         theirs != playing_.end();
+         theirs = std::ranges::find(playing_, &link, [](const auto& each) {
+             return static_cast<const Link*>(each->client);
+         })) {
+        leave(link, (*theirs)->seat);
+    }
+    std::erase_if(clients_, [&](const Client& client) { return client.link.get() == &link; });
+}
+
 void Host::add_character(sim::CharacterId id, const world::Position& spawn,
                          std::vector<std::uint64_t> keys) {
     changes_.emplace_back(Added{.character = id, .spawn = spawn, .keys = keys});
@@ -397,26 +431,38 @@ bool Host::hear_player(Link& link, const Asked& asked) {
         leave(link, leaving->seat);
     } else if (const Input* input = std::get_if<Input>(&asked)) {
         if (Playing* playing = in_seat(link, input->seat)) {
-            playing->stamped = input->tick != 0;
-            if (!playing->stamped) {
-                playing->input = input->input;
-            } else if (input->tick > playing->taken_to) {
-                // Whatever is sent twice, to be sure of it, counts once.
-                playing->ahead.emplace(input->tick, input->input);
-            }
+            hear_input(*playing, *input);
         }
     } else if (const Lift* lifting = std::get_if<Lift>(&asked)) {
         if (Playing* playing = in_seat(link, lifting->seat)) {
             lift(*playing);
         }
     } else if (const Place* place = std::get_if<Place>(&asked)) {
-        if (Playing* playing = in_seat(link, place->seat)) {
+        // Somewhere that is nowhere is not asked for by anything of ours.
+        if (Playing* playing = in_seat(link, place->seat);
+            playing != nullptr && somewhere(place->feet)) {
             start_again(*playing, place->feet);
         }
     } else {
         return false;
     }
     return true;
+}
+
+// What a player asks of their character: for the next tick, or for a tick
+// it names. Whatever is sent twice, to be sure of it, counts once; and what
+// is for a tick too far off to be meant, or more than would ever wait, is
+// passed by.
+void Host::hear_input(Playing& playing, const Input& input) const {
+    constexpr std::uint64_t kFurthest = std::uint64_t{10} * sim::kTicksPerSecond;
+    constexpr std::size_t kMostWaiting = 256;
+    playing.stamped = input.tick != 0;
+    if (!playing.stamped) {
+        playing.input = input.input;
+    } else if (input.tick > playing.taken_to && input.tick <= simulation_->tick() + kFurthest &&
+               playing.ahead.size() < kMostWaiting) {
+        playing.ahead.emplace(input.tick, input.input);
+    }
 }
 
 // What a client asks so as to follow the simulation with one of its own.
@@ -459,7 +505,15 @@ void Host::join(Link& client, const Join& asked) {
             return true;
         });
     }
+    // A number is one that can be kept under: ten digits at the most. And
+    // a client has only so many players.
     const std::uint64_t number = asked.character.value_or(highest + 1);
+    const auto seats = static_cast<std::size_t>(
+        std::ranges::count_if(playing_, [&](const auto& each) { return each->client == &client; }));
+    if (number == 0 || number > kMostNumber || seats >= kMostSeats) {
+        client.told.emplace_back(Refused{.seat = asked.seat});
+        return;
+    }
     const bool taken = there(number) != all.end() && there(number)->playing;
     // One that is kept and cannot be read is not played: a new character
     // in its place would be kept over it.
@@ -692,10 +746,27 @@ sim::Input Host::asked_of(Playing& playing, std::uint64_t tick) const {
     return {};
 }
 
+// Tells a client that is told again of a tick, and with it a few of the
+// ticks it has not said it has: different ones each tick, and more of them
+// the more there are, so that one that has fallen behind catches up and
+// one that has not is not told the same things over and over.
+void Host::tell_again(Client& client, Ticked ticked) {
+    constexpr std::size_t kFewest = 8;
+    constexpr std::size_t kMost = 40;
+    const std::size_t older = client.unsaid.size();
+    client.link->told.emplace_back(ticked);
+    client.unsaid.push_back(std::move(ticked));
+    const std::size_t count = std::min(older, std::clamp(older / 8, kFewest, kMost));
+    for (std::size_t told = 0; told < count; ++told) {
+        client.again_at = (client.again_at + 1) % older;
+        client.link->told.emplace_back(client.unsaid.at(client.again_at));
+    }
+}
+
 // Those that follow are told the tick: what was done since the one before,
-// and what it was taken with. One that is told again is told every tick it
-// has not said it has; one that has said nothing for ten seconds is taken
-// to have gone, and is not told any more.
+// and what it was taken with. One that is told again is told some of the
+// ticks it has not said it has, too; one that has said nothing for ten
+// seconds is told that it is told no more.
 void Host::tell_tick(const sim::Inputs& inputs, const sim::Rules& rules) {
     constexpr std::size_t kMostUnsaid = std::size_t{10} * sim::kTicksPerSecond;
     const std::uint64_t tick = simulation_->tick();
@@ -717,13 +788,12 @@ void Host::tell_tick(const sim::Inputs& inputs, const sim::Rules& rules) {
             if (!client.again) {
                 client.link->told.emplace_back(std::move(ticked));
             } else if (client.unsaid.size() >= kMostUnsaid) {
+                // Given up on, and told so, which is not lost on the way.
                 client.follows = false;
                 client.unsaid.clear();
+                client.link->told.emplace_back(Dropped{});
             } else {
-                client.unsaid.push_back(std::move(ticked));
-                for (const Ticked& each : client.unsaid) {
-                    client.link->told.emplace_back(each);
-                }
+                tell_again(client, std::move(ticked));
             }
         }
         client.knows = 0;

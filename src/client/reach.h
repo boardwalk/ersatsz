@@ -26,10 +26,9 @@ public:
     Reach(Reach&&) = delete;
     Reach& operator=(Reach&&) = delete;
 
-    // Whether what is asked is done, and told of, by the time ask gives
-    // back: so it is with a host in this program that is not made out to
-    // be anywhere else.
-    [[nodiscard]] virtual bool at_once() const = 0;
+    // Whether the host goes on when none of the stage's own players is in
+    // the world: not one that only they play in, which waits for them.
+    [[nodiscard]] virtual bool goes_on() const = 0;
 
     // Asks the host for something other than what a character does in a
     // tick.
@@ -42,6 +41,11 @@ public:
     // One tick, with what each player asks of their character, by seat.
     virtual void tick(const std::map<host::Seat, sim::Input>& asked) = 0;
 
+    // Lets a tick's time go by, for whoever takes ticks one after another
+    // while waiting for the host: nothing, with a host in this program,
+    // which goes on as the ticks do.
+    virtual void wait() {}
+
     // The simulation to draw from: the host's own, or the client's, looked
     // ahead of a host some way off.
     [[nodiscard]] virtual const sim::Simulation& simulation() const = 0;
@@ -53,9 +57,15 @@ public:
 
 // The way to a host in this program, which goes with it: as it is, or made
 // out to be some way off, with all between them as it would be between
-// two machines. Nothing if a host some way off does not say how things
-// stand.
+// two machines; and with others let in over the transport, if that is
+// asked. Nothing, having said why, if a host some way off does not say
+// how things stand, or the port others are to find it on cannot be had.
 [[nodiscard]] std::unique_ptr<Reach> reach_to(std::unique_ptr<host::Host> host,
-                                              const std::optional<Away>& away);
+                                              const Reaching& how);
+
+// The way to a host found over the transport. Nothing, having said why, if
+// it is not found, does not let the client in, or does not say how things
+// stand.
+[[nodiscard]] std::unique_ptr<Reach> reach_joined(const JoinSetup& setup);
 
 } // namespace client

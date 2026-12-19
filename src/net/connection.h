@@ -34,7 +34,8 @@ struct ConnectionStats {
 //   - loose: a message sent this way goes once, in one packet, and arrives
 //     once, or not at all, in any order. For what is soon out of date and
 //     is sent again or made up for by whoever sends it. It must fit a
-//     packet.
+//     packet; and when more wait to go than a few packets hold, the oldest
+//     are let go, since the newest are worth more.
 //
 // A packet is one datagram: which connection it is of, its number, which
 // counts up and is never used twice, and then frames, each a piece of the
@@ -56,6 +57,11 @@ public:
 
     void send(std::string_view message);
     void send_loose(std::string message);
+    // Has a packet go at the next chance though there is nothing to send:
+    // so that the other end hears from this one.
+    void say_something() {
+        to_say_ = true;
+    }
 
     // The messages that have come since last asked: those that come in
     // order, in order; and those sent loose.
@@ -96,10 +102,14 @@ private:
         std::uint64_t from = 0;
         std::uint64_t length = 0;
     };
-    // A packet sent that carried pieces of the stream, and when.
+    // A packet sent that carried pieces of the stream, and when; and
+    // whether it has been taken for lost, and its pieces sent again. It is
+    // remembered a while after that: an answer that comes late still says
+    // the pieces arrived, and how long answers take.
     struct Sent {
         std::uint64_t at = 0;
         std::vector<Piece> pieces;
+        bool lost = false;
     };
 
     void came(std::uint64_t largest, std::uint64_t before);
@@ -124,6 +134,7 @@ private:
     std::deque<Piece> again_;
     std::map<std::uint64_t, Sent> flying_;
     std::deque<std::string> loose_out_;
+    std::size_t loose_bytes_ = 0;
     std::uint64_t next_number_ = 1;
     std::uint64_t sent_at_ = 0;
     // How long the other end's answers have taken, in ticks, once one has
@@ -131,6 +142,9 @@ private:
     // for lost.
     double took_ = 0.0;
     bool timed_ = false;
+    // How many times as long as that it is waited, which doubles each time
+    // a packet is taken for lost and is one again once an answer comes.
+    std::uint64_t patience_ = 1;
     // In. The highest packet that has come, and which of the sixty-four
     // before it have; whether that is to be said; the stream's bytes that
     // have come in order and not been read as messages yet, and how far
@@ -156,6 +170,7 @@ enum class Kind : std::uint8_t {
     Welcome = 2,
     Refuse = 3,
     Packet = 4,
+    Bye = 5,
 };
 
 } // namespace net

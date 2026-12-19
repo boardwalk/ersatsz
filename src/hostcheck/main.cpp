@@ -16,8 +16,10 @@
 #include "host/level.h"
 #include "host/link.h"
 #include "host/wire.h"
+#include "net/datagrams.h"
 #include "physics/runtime.h"
 #include "remote/ahead.h"
+#include "remote/carry.h"
 #include "remote/lag.h"
 #include "remote/replica.h"
 #include "sim/sim.h"
@@ -27,6 +29,7 @@
 #include "world/pieces.h"
 #include "world/position.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -35,10 +38,13 @@
 #include <deque>
 #include <exception>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <variant>
@@ -371,6 +377,20 @@ void checks_ahead_together() {
     const Far::Alike alike = far.alike(quiet);
     expect(far.ahead.stats().apart == 0 && alike.all && alike.ticks >= 40,
            "and once all is still, it looks ahead to just what the host then takes");
+    // The client is not heard from for eleven seconds: the host gives up
+    // telling it. When it is back it asks to follow again, and goes on.
+    for (int tick = 0; tick < 660; ++tick) {
+        far.lag.advance();
+        host.tick();
+    }
+    for (int tick = 0; tick < 200; ++tick) {
+        host.link()->asked.emplace_back(host::Input{.seat = 1, .input = round_square(tick, 25)});
+        far.turn(host, {{1, {}}});
+    }
+    const remote::AheadStats again = far.ahead.stats();
+    expect(again.apart == 0 && host.simulation().tick() - again.told < 20 &&
+               far.ahead.told()->hash() != 0,
+           "a client the host gave up telling follows again when it is back");
 }
 
 // A client all of whose dealings with the host go as bytes, as they do
@@ -446,6 +466,146 @@ void checks_bytes() {
                !reading.told("not a record") && !host::asked_of(host::wire_of(going)) &&
                host::wire_of(host::Told(host::World{})).empty(),
            "what is not something asked or told is not read as one");
+}
+
+// A network made up of nothing: what one end sends another gets a tick or
+// a few later, or never, as chance has it.
+struct Wires {
+    struct Crossing {
+        std::uint64_t due = 0;
+        net::Address from;
+        std::string bytes;
+    };
+
+    // Of a thousand datagrams, how many are lost; and up to how many ticks
+    // more than one each takes.
+    std::uint64_t loss = 0;
+    std::uint64_t jitter = 0;
+    std::uint64_t now = 0;
+    // The same chances every time it is run.
+    // NOLINTNEXTLINE(bugprone-random-generator-seed)
+    std::mt19937_64 chance{21};
+    std::map<net::Address, std::deque<Crossing>> crossing;
+};
+
+class End final : public net::Datagrams {
+public:
+    End(Wires& wires, const net::Address& at) : wires_(wires), at_(at) {}
+
+    void send(const net::Address& to, std::string_view bytes) override {
+        if (wires_.chance() % 1000 < wires_.loss) {
+            return;
+        }
+        const std::uint64_t more = wires_.jitter > 0 ? wires_.chance() % (wires_.jitter + 1) : 0;
+        wires_.crossing[to].push_back(
+            {.due = wires_.now + 1 + more, .from = at_, .bytes = std::string(bytes)});
+    }
+
+    [[nodiscard]] std::optional<std::pair<net::Address, std::string>> receive() override {
+        std::deque<Wires::Crossing>& coming = wires_.crossing[at_];
+        const auto due = std::ranges::find_if(
+            coming, [&](const Wires::Crossing& each) { return each.due <= wires_.now; });
+        if (due == coming.end()) {
+            return std::nullopt;
+        }
+        std::pair<net::Address, std::string> come(due->from, std::move(due->bytes));
+        coming.erase(due);
+        return come;
+    }
+
+private:
+    Wires& wires_;
+    net::Address at_;
+};
+
+// A client on another machine, as far as anything here can tell: all it
+// has of the host comes over the transport.
+struct Elsewhere {
+    Elsewhere(Wires& wires, const net::Address& at, const net::Address& host)
+        : joining(std::make_unique<End>(wires, at), host, "", at.ip), ahead(joining.link()) {}
+
+    void tick(const std::map<host::Seat, sim::Input>& asked = {}) {
+        joining.receive();
+        for (const host::Told& told : ahead.hear()) {
+            if (const auto* welcome = std::get_if<host::Welcome>(&told)) {
+                welcomes.push_back(*welcome);
+            }
+        }
+        ahead.tick(asked);
+        joining.send();
+    }
+
+    remote::Joining joining;
+    remote::Ahead ahead;
+    std::vector<host::Welcome> welcomes;
+};
+
+// Two clients on other machines and a host, with the transport between
+// them over a network that loses a tenth and is uneven: each plays, sees
+// the other, and stays with the host; and one that goes is gone.
+void checks_transport() {
+    const host::Recipe recipe = host::first_dungeon_recipe();
+    std::optional<host::Level> made = host::make_level(recipe, {});
+    if (!made) {
+        expect(false, "the first dungeon is made, for clients on other machines");
+        return;
+    }
+    host::Host host(std::move(made->level), std::nullopt, nullptr, false, recipe);
+    Wires wires;
+    const net::Address host_at{.ip = 1, .port = remote::kPort};
+    remote::Hosting hosting(host, std::make_unique<End>(wires, host_at), 9);
+    Elsewhere one(wires, {.ip = 2, .port = 5}, host_at);
+    Elsewhere two(wires, {.ip = 3, .port = 5}, host_at);
+    bool two_there = true;
+    const auto turn = [&](const sim::Input& first, const sim::Input& second) {
+        wires.now += 1;
+        one.tick({{1, first}});
+        if (two_there) {
+            two.tick({{1, second}});
+        }
+        hosting.receive();
+        host.tick();
+        hosting.send();
+    };
+    wires.loss = 100;
+    wires.jitter = 2;
+    one.joining.link()->asked.emplace_back(host::Join{.seat = 1, .character = std::nullopt});
+    two.joining.link()->asked.emplace_back(host::Join{.seat = 1, .character = std::nullopt});
+    for (int tick = 0; tick < 500; ++tick) {
+        turn(round_square(tick, 25), round_square(tick + 40, 30));
+    }
+    const remote::AheadStats first = one.ahead.stats();
+    const remote::AheadStats second = two.ahead.stats();
+    expect(one.welcomes.size() == 1 && two.welcomes.size() == 1 && host.players() == 2 &&
+               hosting.clients() == 2,
+           "two clients find a host over the transport, and a player of each joins");
+    expect(first.apart == 0 && second.apart == 0 && first.told > 400 && second.told > 400 &&
+               first.wrong > 0 && one.joining.garbled() == 0 && two.joining.garbled() == 0 &&
+               one.ahead.simulation() != nullptr &&
+               one.ahead.simulation()->characters().size() == 2,
+           "each has the other's character in its own simulation, and stays with the host");
+    // The first is not heard from for four seconds, and comes back: it
+    // has every tick it missed within two more.
+    for (int tick = 0; tick < 240; ++tick) {
+        wires.now += 1;
+        two.tick({{1, round_square(tick, 30)}});
+        hosting.receive();
+        host.tick();
+        hosting.send();
+    }
+    for (int tick = 0; tick < 120; ++tick) {
+        turn(round_square(tick, 25), round_square(tick + 40, 30));
+    }
+    expect(one.ahead.stats().apart == 0 && host.simulation().tick() - one.ahead.stats().told < 20,
+           "a client not heard from for a few seconds catches up when it is back");
+    // The second's machine is gone: ten seconds on, so are its players.
+    two_there = false;
+    for (int tick = 0; tick < 700; ++tick) {
+        turn(round_square(tick, 25), {});
+    }
+    expect(host.players() == 1 && hosting.clients() == 1 && one.ahead.stats().apart == 0 &&
+               one.ahead.simulation()->characters().size() == 1,
+           "a client that goes has its players leave, and the other sees them go");
 }
 
 // A character that flies is out of the world until it is put down.
@@ -534,6 +694,21 @@ void checks_level() {
     expect(left.size() == 1 && left.front().number == 2 &&
                asked(host, host::Join{.seat = 1, .character = 1}).welcomes.size() == 1,
            "a player who leaves is gone, and their seat and their number can be had again");
+    // What no client of ours asks is not done: a number nothing could be
+    // kept under, and somewhere that is nowhere.
+    const sim::CharacterId back = host.simulation().characters().front();
+    const world::Position stands = host.simulation().character(back).feet;
+    world::Position nowhere = stands;
+    nowhere.offset.x = std::numeric_limits<float>::quiet_NaN();
+    const std::size_t before = host.players();
+    expect(asked(host, host::Join{.seat = 7, .character = ~std::uint64_t{0}}).refused.size() == 1 &&
+               asked(host, host::Join{.seat = 7, .character = 0}).refused.size() == 1 &&
+               host.players() == before,
+           "a player is not let in as a character with a number nothing is kept under");
+    static_cast<void>(asked(host, host::Place{.seat = 1, .feet = nowhere}));
+    static_cast<void>(asked(host, host::Place{.seat = 2, .feet = nowhere}));
+    expect(apart(stands, host.simulation().character(back).feet) < 0.001F,
+           "and a character is not put somewhere that is nowhere");
     host.tick();
     expect(early.in_step(host) && late.in_step(host) && early.ticks == 151 && late.ticks == 61,
            "a simulation given only what the host tells stands as the host's, tick for tick");
@@ -636,6 +811,7 @@ int run(const char* map_path) {
     checks_ahead_alone();
     checks_ahead_together();
     checks_bytes();
+    checks_transport();
     std::optional<world::Map> read = world::load_map(map_path);
     if (!read || !world::makes_land(*read)) {
         std::printf("FAILED: %s is not a map that makes land\n", map_path);

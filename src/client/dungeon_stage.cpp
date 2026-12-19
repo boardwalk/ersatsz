@@ -2,6 +2,7 @@
 #include "client/devices.h"
 #include "client/stage.h"
 
+#include "client/hosts.h"
 #include "client/reach.h"
 #include "ease/ease.h"
 #include "host/host.h"
@@ -202,6 +203,15 @@ struct Shared {
     render::MeshId sphere;
     // The seats there are, for each to draw the others' characters.
     std::vector<const Seat*> seats;
+    // The characters in the simulation that are no seat's: those of players
+    // on other machines. Each as the last tick left it and as the one
+    // before did.
+    struct Stranger {
+        sim::CharacterId id = 0;
+        sim::CharacterView last;
+        sim::CharacterView latest;
+    };
+    std::vector<Stranger> strangers;
 };
 
 // One player's place at the stage: their character, as it is drawn; the
@@ -256,6 +266,10 @@ public:
 
     [[nodiscard]] host::Seat seat() const {
         return seat_;
+    }
+    // Which character of the simulation is the player's.
+    [[nodiscard]] sim::CharacterId who() const {
+        return who_;
     }
     [[nodiscard]] std::uint64_t number() const {
         return number_;
@@ -649,6 +663,17 @@ private:
             if (other != this) {
                 std::ranges::move(other->seen_by_others(view), std::back_inserter(instances));
             }
+        }
+        // And those of players on other machines, part of the way from
+        // where the tick before left them to where the last did.
+        for (const Shared::Stranger& stranger : shared_.strangers) {
+            const world::Vec3 step = world::from_to(stranger.last.feet, stranger.latest.feet);
+            const bool far = std::hypot(step.x, step.y, step.z) > kFurthestStep;
+            const world::Position feet =
+                far ? stranger.latest.feet
+                    : world::moved(stranger.last.feet, step * std::min(between_, 1.0F));
+            std::ranges::move(body_instances(view, feet, stranger.latest.facing),
+                              std::back_inserter(instances));
         }
         return instances;
     }
@@ -1333,6 +1358,7 @@ public:
               .cube = renderer.add_mesh(render::cube()),
               .sphere = renderer.add_mesh(render::sphere()),
               .seats = {},
+              .strangers = {},
           } {
         // The world is the first thing the host has told; the rest is
         // taken as anything told is.
@@ -1353,6 +1379,7 @@ public:
         for (int tick = 0; tick < kLongest && asked && seats_.empty() && !joining_.empty();
              ++tick) {
             shared_.reach->tick({});
+            shared_.reach->wait();
             listen(false);
         }
         if (seats_.empty()) {
@@ -1455,7 +1482,7 @@ public:
     // that really was would.
     void tick() override {
         const bool ticks =
-            !shared_.reach->at_once() ||
+            shared_.reach->goes_on() ||
             std::ranges::any_of(seats_, [](const auto& seat) { return !seat->flying(); });
         if (ticks) {
             std::map<host::Seat, sim::Input> asked;
@@ -1468,6 +1495,9 @@ public:
         }
         for (const std::unique_ptr<Seat>& seat : seats_) {
             seat->after_tick(ticks);
+        }
+        if (ticks) {
+            meet_strangers();
         }
         listen(true);
     }
@@ -1540,6 +1570,26 @@ private:
                 !event.key.repeat) ||
                (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
                 event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH);
+    }
+
+    // Takes the characters of players on other machines as the tick left
+    // them: every character in the simulation that is no seat's.
+    void meet_strangers() {
+        const sim::Simulation& simulation = shared_.reach->simulation();
+        std::vector<Shared::Stranger> now;
+        for (const sim::CharacterId id : simulation.characters()) {
+            if (std::ranges::any_of(seats_, [&](const auto& seat) { return seat->who() == id; })) {
+                continue;
+            }
+            const sim::CharacterView latest = simulation.character(id);
+            const auto known = std::ranges::find(shared_.strangers, id, &Shared::Stranger::id);
+            now.push_back({
+                .id = id,
+                .last = known == shared_.strangers.end() ? latest : known->latest,
+                .latest = latest,
+            });
+        }
+        shared_.strangers = std::move(now);
     }
 
     // Asks the host which characters there are, for whoever is choosing.
@@ -1742,13 +1792,11 @@ private:
 
 namespace {
 
-// The stage of the client of a host in this program, which goes with it,
-// and is reached as if it were `away` if that is given: its first player
-// joins as `character`, or as a new one. Nothing if they are not let in.
-std::unique_ptr<Stage> stage_of(render::Renderer& renderer, std::unique_ptr<host::Host> host,
-                                const std::optional<Away>& away,
+// The stage of the client of a host, reached by `reach`: its first player
+// joins as `character`, or as a new one. Nothing if there is no way to
+// the host, or they are not let in.
+std::unique_ptr<Stage> stage_of(render::Renderer& renderer, std::unique_ptr<Reach> reach,
                                 std::optional<std::uint64_t> character, bool bot, bool steady) {
-    std::unique_ptr<Reach> reach = reach_to(std::move(host), away);
     if (!reach) {
         return nullptr;
     }
@@ -1762,60 +1810,42 @@ std::unique_ptr<Stage> stage_of(render::Renderer& renderer, std::unique_ptr<host
 // A stage of a level on its own, with no world round it, made from a
 // recipe. Nothing if nothing makes a level from that.
 std::unique_ptr<Stage> level_stage(render::Renderer& renderer, const host::Recipe& recipe,
-                                   const std::optional<Away>& away, bool bot, bool steady) {
-    std::optional<host::Level> made = host::make_level(recipe, {});
-    if (!made) {
+                                   const Reaching& how, bool bot, bool steady) {
+    std::unique_ptr<host::Host> host = level_host(recipe, bot);
+    if (!host) {
         return nullptr;
     }
-    return stage_of(
-        renderer,
-        std::make_unique<host::Host>(std::move(made->level), std::nullopt, nullptr, bot, recipe),
-        away, std::nullopt, bot, steady);
+    return stage_of(renderer, reach_to(std::move(host), how), std::nullopt, bot, steady);
 }
 
 } // namespace
 
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot,
-                                          const std::optional<Away>& away) {
-    return level_stage(renderer, host::first_dungeon_recipe(), away, bot, true);
+                                          const Reaching& how) {
+    return level_stage(renderer, host::first_dungeon_recipe(), how, bot, true);
 }
 
 std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t seed,
-                                       world::Cell shape, bool bot,
-                                       const std::optional<Away>& away) {
-    return level_stage(renderer, host::made_dungeon_recipe(seed, shape), away, bot, true);
+                                       world::Cell shape, bool bot, const Reaching& how) {
+    return level_stage(renderer, host::made_dungeon_recipe(seed, shape), how, bot, true);
 }
 
 std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool steady,
-                                       const std::optional<Away>& away) {
-    return level_stage(renderer, host::trial_land_recipe(levels), away, false, steady);
+                                       const Reaching& how) {
+    return level_stage(renderer, host::trial_land_recipe(levels), how, false, steady);
 }
 
 std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup) {
-    // The level's land points into the land of the map, so the host keeps
-    // that for as long as it is.
-    const host::Recipe recipe = host::world_recipe(
-        setup.level, setup.start.value_or(host::kWorldStart), world::kLandBlock, setup.levels);
-    std::optional<host::Level> made = host::make_level(recipe, setup.map);
-    if (!made) {
+    std::unique_ptr<host::Host> host = world_host(setup);
+    if (!host) {
         return nullptr;
     }
-    std::optional<host::Opened> opened =
-        host::open_world(*made->map, {
-                                         .start = setup.start,
-                                         .keep = setup.keep,
-                                         .block = world::kLandBlock,
-                                         .levels = setup.levels,
-                                     });
-    if (!opened) {
-        return nullptr;
-    }
-    // The level as the recipe makes it, which is how a client that is told
-    // the recipe has it.
-    return stage_of(renderer,
-                    std::make_unique<host::Host>(std::move(made->level), std::move(opened->state),
-                                                 std::move(made->map), setup.bot, recipe),
-                    setup.away, setup.player, setup.bot, setup.steady);
+    return stage_of(renderer, reach_to(std::move(host), setup.how), setup.player, setup.bot,
+                    setup.steady);
+}
+
+std::unique_ptr<Stage> make_joined_stage(render::Renderer& renderer, const JoinSetup& setup) {
+    return stage_of(renderer, reach_joined(setup), setup.player, false, setup.steady);
 }
 
 } // namespace client

@@ -29,6 +29,23 @@
 //                   and draws from a simulation of its own that looks ahead
 //                   of the host's and goes back when it guessed wrong
 //                   (remote/ahead.h). The readout says how far ahead it is
+//   --serve WHERE   be a host with no window, which clients on other
+//                   machines find and play in: the scene asked for, with
+//                   nobody in it until someone joins. Until the program is
+//                   told to stop. WHERE is a port (24642 is the usual one),
+//                   on every address this machine has; or ADDRESS:PORT, on
+//                   that one of them only, as 127.0.0.1:24642 lets in only
+//                   what runs on this machine. Its world is kept in the
+//                   folder server of the game's own folder unless told
+//                   otherwise
+//   --open WHERE    play as usual, and let clients on other machines join,
+//                   on a port or an address and a port as for --serve: they
+//                   play in the same world
+//   --join HOST     play in the world of a host on another machine, or in
+//                   another program on this one, found at HOST, or at
+//                   HOST:PORT if it is not on the usual port. As a new
+//                   character unless --player says which. Whatever the
+//                   host's scene is; nothing is kept here
 //   --keep DIR      keep what is placed in the world, and the players, in
 //                   the folder DIR: the game's own folder for the user
 //                   unless told otherwise, and nowhere with --headless.
@@ -105,12 +122,14 @@
 // top left says it too. --replay FILE --frames N --headless --screenshot F draws that
 // frame.
 
+#include "client/hosts.h"
 #include "client/interface_events.h"
 #include "client/recording.h"
 #include "client/stage.h"
 #include "client/type.h"
 #include "host/host.h"
 #include "interface/host.h"
+#include "remote/carry.h"
 #include "render/renderer.h"
 #include "settings/settings.h"
 #include "sim/sim.h"
@@ -124,6 +143,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -210,7 +230,7 @@ struct Options {
     // Which dungeon the made scene makes.
     std::uint64_t seed = 1;
     // Who plays the world scene, and where the world is kept, if asked.
-    std::uint64_t player = 1;
+    std::optional<std::uint64_t> player;
     std::optional<std::string> keep;
     std::optional<std::string> settings;
     // The recording to play again, if one is asked for.
@@ -229,7 +249,32 @@ struct Options {
     bool far = false;
     std::array<double, 2> start{};
     std::array<double, 3> away{};
+    // Where to be a host with no window, and where others may join, if
+    // asked: a port, or an address of this machine and a port. And the
+    // host to join, if one is.
+    std::optional<client::Listening> serve;
+    std::optional<client::Listening> open;
+    std::optional<std::string> join;
 };
+
+// Where a host is to be found, as written: a port, or an address and a
+// port with a colon between. Nothing if the port is not a port.
+std::optional<client::Listening> listening(std::string_view written) {
+    const std::size_t colon = written.rfind(':');
+    const std::string_view port =
+        colon == std::string_view::npos ? written : written.substr(colon + 1);
+    unsigned number = 0;
+    const auto read = std::from_chars(port.data(), port.data() + port.size(), number);
+    if (port.empty() || read.ec != std::errc() || read.ptr != port.data() + port.size() ||
+        number > 65535) {
+        return std::nullopt;
+    }
+    return client::Listening{
+        .address =
+            colon == std::string_view::npos ? std::string() : std::string(written.substr(0, colon)),
+        .port = static_cast<std::uint16_t>(number),
+    };
+}
 
 // Reads numbers with commas between, as many as there is room for. False if
 // that is not what it is.
@@ -293,6 +338,14 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
         return parse_size(value, options.size);
     } else if (name == "--player") {
         options.player = std::max<std::uint64_t>(std::strtoull(value, nullptr, 10), 1);
+    } else if (name == "--serve") {
+        options.serve = listening(value);
+        return options.serve.has_value();
+    } else if (name == "--open") {
+        options.open = listening(value);
+        return options.open.has_value();
+    } else if (name == "--join") {
+        options.join = value;
     } else if (name == "--keep") {
         options.keep = value;
     } else if (name == "--settings") {
@@ -604,7 +657,9 @@ bool bot_plays(const Options& options) {
 }
 
 // Where the world is kept, if it is: where asked, or in the game's own
-// folder for the user, or with --headless nowhere.
+// folder for the user, or with --headless nowhere. A host with no window
+// keeps its own in the folder server there: what is played on a host for
+// others is not what is played alone.
 std::optional<std::filesystem::path> where_kept(const Options& options) {
     if (options.keep) {
         if (*options.keep == "-") {
@@ -615,7 +670,8 @@ std::optional<std::filesystem::path> where_kept(const Options& options) {
     if (options.headless) {
         return std::nullopt;
     }
-    return own_folder();
+    const std::optional<std::filesystem::path> own = own_folder();
+    return own && options.serve ? *own / "server" : own;
 }
 
 // Where the settings are read from, if they are: where asked, or in the
@@ -638,34 +694,84 @@ std::optional<std::filesystem::path> where_set(const Options& options) {
     return *own / "settings.luau";
 }
 
+// How the stage's own host is reached.
+client::Reaching reaching(const Options& options) {
+    return {.away = away(options), .open = options.open, .pace = options.headless};
+}
+
+// How the world scene is set up, its world kept in `keep` if anywhere.
+client::WorldSetup world_setup(const Options& options,
+                               const std::optional<std::filesystem::path>& keep) {
+    return {
+        .map = kMap,
+        .level = !options.map_land,
+        .levels = static_cast<int>(std::lround(kLandLevels.get())),
+        .steady = options.headless,
+        .player = options.player.value_or(1),
+        .start = world_start(options),
+        .keep = keep,
+        .bot = options.bot,
+        .how = reaching(options),
+    };
+}
+
+// The host of the scene asked for, for a host with no window: nothing if
+// there is no such scene, or it has no host.
+std::unique_ptr<host::Host> make_host(const Options& options,
+                                      const std::optional<std::filesystem::path>& keep) {
+    if (options.scene == "dungeon") {
+        return client::level_host(host::first_dungeon_recipe(), options.bot);
+    }
+    if (options.scene == "made") {
+        return client::level_host(host::made_dungeon_recipe(options.seed, world::Cell(4, 8, 4)),
+                                  options.bot);
+    }
+    if (options.scene == "land") {
+        return client::level_host(
+            host::trial_land_recipe(static_cast<int>(std::lround(kLandLevels.get()))), false);
+    }
+    return options.scene == "world" ? client::world_host(world_setup(options, keep)) : nullptr;
+}
+
+// The host to join, as it was asked for: a machine, and a port after a
+// colon if it is not the usual one.
+client::JoinSetup join_setup(const Options& options) {
+    const std::string& asked = options.join.value_or(std::string());
+    const std::size_t colon = asked.rfind(':');
+    const bool has_port = colon != std::string::npos;
+    return {
+        .host = asked.substr(0, colon),
+        .port = has_port ? static_cast<std::uint16_t>(
+                               std::strtoul(asked.substr(colon + 1).c_str(), nullptr, 10))
+                         : remote::kPort,
+        .map = kMap,
+        .player = options.player,
+        .steady = options.headless,
+        .pace = options.headless,
+    };
+}
+
 // The stage asked for, its world kept in `keep` if anywhere.
 std::unique_ptr<client::Stage> make_stage(const Options& options, render::Renderer& renderer,
                                           const std::optional<std::filesystem::path>& keep) {
+    if (options.join) {
+        return client::make_joined_stage(renderer, join_setup(options));
+    }
     if (options.scene == "dungeon") {
-        return client::make_dungeon_stage(renderer, bot_plays(options), away(options));
+        return client::make_dungeon_stage(renderer, bot_plays(options), reaching(options));
     }
     const int levels = static_cast<int>(std::lround(kLandLevels.get()));
     if (options.scene == "made") {
         // In an envelope of 4 columns eastwards, 8 floors and 4 columns
         // southwards.
         return client::make_made_stage(renderer, options.seed, world::Cell(4, 8, 4),
-                                       bot_plays(options), away(options));
+                                       bot_plays(options), reaching(options));
     }
     if (options.scene == "land") {
-        return client::make_land_stage(renderer, levels, options.headless, away(options));
+        return client::make_land_stage(renderer, levels, options.headless, reaching(options));
     }
     if (options.scene == "world") {
-        return client::make_world_stage(renderer, {
-                                                      .map = kMap,
-                                                      .level = !options.map_land,
-                                                      .levels = levels,
-                                                      .steady = options.headless,
-                                                      .player = options.player,
-                                                      .start = world_start(options),
-                                                      .keep = keep,
-                                                      .bot = options.bot,
-                                                      .away = away(options),
-                                                  });
+        return client::make_world_stage(renderer, world_setup(options, keep));
     }
     if (options.scene == "tumble") {
         return client::make_tumble_stage(renderer);
@@ -678,7 +784,9 @@ std::unique_ptr<client::Stage> make_stage(const Options& options, render::Render
 std::unique_ptr<client::Stage> placed_stage(const Options& options, render::Renderer& renderer,
                                             const std::optional<std::filesystem::path>& keep) {
     std::unique_ptr<client::Stage> stage = make_stage(options, renderer, keep);
-    if (stage == nullptr && options.scene == "world") {
+    if (stage == nullptr && options.join) {
+        // Why not has been said.
+    } else if (stage == nullptr && options.scene == "world") {
         std::fprintf(stderr, "ersatsz: there is no map of the world at %s\n", kMap);
     } else if (stage == nullptr) {
         std::fprintf(stderr, "ersatsz: there is no scene called %s\n", options.scene.c_str());
@@ -1053,6 +1161,16 @@ int run(const Options& options) {
         return 1;
     }
     settings::load(where_set(options));
+    if (options.serve) {
+        // No window, no renderer, nobody playing here: only the host.
+        std::unique_ptr<host::Host> host = make_host(options, where_kept(options));
+        if (!host) {
+            std::fprintf(stderr, "ersatsz: there is no host for the scene %s\n",
+                         options.scene.c_str());
+            return 1;
+        }
+        return client::serve(std::move(host), *options.serve);
+    }
     SDL_Window* window = nullptr;
     render::Options render_options;
     render_options.validation = options.validate;
@@ -1085,7 +1203,9 @@ int run(const Options& options) {
         keep = replay_folder->path();
         session.replay = &*replay;
     } else if (const std::optional<std::filesystem::path> own = own_folder();
-               own && !options.headless) {
+               own && !options.headless && !options.join) {
+        // A session on someone else's host is not recorded: there would be
+        // no playing it again without them.
         const std::filesystem::path path =
             client::next_recording(*own / "recordings", kRecordingsKept);
         if (recorder.start(path, keep ? host::kept_world(*keep) : std::string())) {

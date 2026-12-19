@@ -76,7 +76,7 @@ struct Place {
 //
 // With `again`, what it is told of a tick may be lost on the way: the
 // client says how far it has got (Reached), and until it has said it has a
-// tick, it is told that tick again with every one after.
+// tick, it is told that tick again now and then, a few of them each tick.
 struct Follow {
     bool again = false;
 };
@@ -204,7 +204,13 @@ struct Ticked {
     std::optional<std::int64_t> early;
 };
 
-using Told = std::variant<World, Characters, Welcome, Refused, Placed, Going, Began, Ticked>;
+// The host has stopped telling a client that follows of ticks: it had not
+// said for ten seconds that it had them. To go on, the client asks to
+// follow again, and begins from how the simulation stands then.
+struct Dropped {};
+
+using Told =
+    std::variant<World, Characters, Welcome, Refused, Placed, Going, Began, Ticked, Dropped>;
 
 // The way between the host and a client in its own program: what each has
 // sent that the other has not taken yet, in the order it was sent.

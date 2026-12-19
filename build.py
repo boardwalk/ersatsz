@@ -489,6 +489,7 @@ MODULES = [
             "store",
             "host",
             "remote",
+            "net",
             "tumble",
             "text",
             "interface",
@@ -528,7 +529,9 @@ MODULES = [
     Module(
         "hostcheck",
         program="ersatsz-hostcheck",
-        uses=("record", "store", "world", "physics", "sim", "bot", "host", "remote"),
+        uses=(
+            "record", "store", "world", "physics", "sim", "bot", "host", "remote", "net",
+        ),  # fmt: skip
         shipped=False,
     ),
     # Looks into a store and changes it, as text.

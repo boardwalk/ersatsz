@@ -72,7 +72,7 @@ private:
 
 } // namespace
 
-std::unique_ptr<Udp> open_udp(std::uint16_t port, bool only_this_machine, std::string* why) {
+std::unique_ptr<Udp> open_udp(const Address& on, std::string* why) {
     const auto failed = [&](int socket) -> std::unique_ptr<Udp> {
         if (why != nullptr) {
             *why = std::strerror(errno);
@@ -92,8 +92,7 @@ std::unique_ptr<Udp> open_udp(std::uint16_t port, bool only_this_machine, std::s
     if (flags < 0 || ::fcntl(socket, F_SETFL, flags | O_NONBLOCK) < 0) {
         return failed(socket);
     }
-    sockaddr_in address =
-        socket_address({.ip = only_this_machine ? kThisMachine : INADDR_ANY, .port = port});
+    sockaddr_in address = socket_address(on);
     socklen_t length = sizeof(address);
     // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast)
     if (::bind(socket, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) < 0 ||

@@ -45,6 +45,14 @@ constexpr std::uint64_t kQuiet = 60;
 constexpr std::uint32_t kLongestMessage = 16U << 20U;
 // The most kept of the stream that has come before what goes before it.
 constexpr std::size_t kMostEarly = 4U << 20U;
+// The most loose messages kept to go, in bytes: about seven packets, so
+// that they never take all a tick's packets from the stream.
+constexpr std::size_t kMostLoose = 8000;
+// The longest a packet is waited for is this many times the usual; and a
+// packet taken for lost is remembered for this many ticks, ten seconds, in
+// case its answer is only late.
+constexpr std::uint64_t kMostPatience = 16;
+constexpr std::uint64_t kRemembered = 600;
 
 } // namespace
 
@@ -62,7 +70,14 @@ void Connection::send_loose(std::string message) {
         stats_.dropped += 1;
         return;
     }
+    loose_bytes_ += message.size();
     loose_out_.push_back(std::move(message));
+    // What has waited longest is the most out of date.
+    while (loose_bytes_ > kMostLoose) {
+        loose_bytes_ -= loose_out_.front().size();
+        loose_out_.pop_front();
+        stats_.dropped += 1;
+    }
 }
 
 std::vector<std::string> Connection::received() {
@@ -164,11 +179,13 @@ void Connection::came(std::uint64_t largest, std::uint64_t before) {
         }
         if (sent->first == largest && heard_at_ >= sent->second.at) {
             // How long the answer took: a running mean, an eighth of each
-            // new one.
+            // new one. One that took longer than was waited for counts as
+            // any other, or the wait would never grow to fit.
             const auto took = static_cast<double>(heard_at_ - sent->second.at);
             took_ = timed_ ? took_ + ((took - took_) / 8.0) : took;
             timed_ = true;
         }
+        patience_ = 1;
         for (const Piece& piece : sent->second.pieces) {
             arrived(piece);
         }
@@ -206,9 +223,16 @@ void Connection::arrived(const Piece& piece) {
 // The packets that carried pieces and are now taken for lost: their pieces
 // go again.
 void Connection::find_lost(std::uint64_t now) {
-    const std::uint64_t wait =
+    const std::uint64_t usual =
         timed_ ? static_cast<std::uint64_t>(took_ * kWaits) + kWaitsMore : kFirstWait;
+    const std::uint64_t wait = usual * patience_;
+    bool any = false;
     for (auto sent = flying_.begin(); sent != flying_.end();) {
+        if (sent->second.lost) {
+            // Its answer is not coming.
+            sent = now >= sent->second.at + kRemembered ? flying_.erase(sent) : std::next(sent);
+            continue;
+        }
         if (now < sent->second.at + wait) {
             ++sent;
             continue;
@@ -223,7 +247,13 @@ void Connection::find_lost(std::uint64_t now) {
                 again_.push_back(piece);
             }
         }
-        sent = flying_.erase(sent);
+        sent->second.lost = true;
+        any = true;
+        ++sent;
+    }
+    // Perhaps the answers are only slow: the next are waited for longer.
+    if (any) {
+        patience_ = std::min(patience_ * 2, kMostPatience);
     }
 }
 
@@ -278,6 +308,7 @@ void Connection::put_loose(Writer& frames) {
         frames.u8(kLoose);
         frames.u16(static_cast<std::uint16_t>(loose_out_.front().size()));
         frames.bytes(loose_out_.front());
+        loose_bytes_ -= loose_out_.front().size();
         loose_out_.pop_front();
     }
 }

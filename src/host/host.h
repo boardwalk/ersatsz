@@ -137,6 +137,16 @@ public:
     // been placed in it, as the first was.
     [[nodiscard]] std::shared_ptr<Link> connect();
 
+    // A client has gone, and its link with it: its players leave, each
+    // kept as one who leaves is, and it is told nothing more. Not the
+    // first client, which is the host's own program's.
+    void disconnect(const Link& link);
+
+    // How many players are in.
+    [[nodiscard]] std::size_t players() const {
+        return playing_.size();
+    }
+
     // Takes what each client has asked, in order. What is asked of a character is
     // for the next tick; everything else is done at once: players join and
     // leave, the characters are listed, a character is put somewhere. A
@@ -217,16 +227,20 @@ private:
         std::size_t knows = 0;
         bool again = false;
         std::deque<Ticked> unsaid;
+        // Which of those is told again next.
+        std::size_t again_at = 0;
         std::optional<std::uint64_t> ahead;
     };
 
     [[nodiscard]] Playing* in_seat(const Link& client, Seat seat);
     void hear(Client& client);
     [[nodiscard]] bool hear_player(Link& link, const Asked& asked);
+    void hear_input(Playing& playing, const Input& input) const;
     void hear_follower(Client& client, const Asked& asked);
     // What is asked of a player's character in the tick that leaves the
     // simulation at `tick`.
     [[nodiscard]] sim::Input asked_of(Playing& playing, std::uint64_t tick) const;
+    static void tell_again(Client& client, Ticked ticked);
     // Tells the clients that follow of the tick just taken.
     void tell_tick(const sim::Inputs& inputs, const sim::Rules& rules);
     [[nodiscard]] std::vector<Character> characters() const;

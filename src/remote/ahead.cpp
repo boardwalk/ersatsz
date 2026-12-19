@@ -67,7 +67,16 @@ std::vector<host::Told> Ahead::hear() {
             if (!told_->began(*began) || !ahead_->match(*told_)) {
                 stats_.apart += 1;
             }
+            // From here, and nothing that went before.
             last_ = {};
+            waiting_.clear();
+            guessed_.clear();
+            continue;
+        } else if (std::holds_alternative<host::Dropped>(each)) {
+            // The host gave up telling: asked again, it says how things
+            // stand now, and goes on from there.
+            waiting_.clear();
+            link_->asked.emplace_back(host::Follow{.again = true});
             continue;
         } else if (auto* ticked = std::get_if<host::Ticked>(&each)) {
             // One that has been taken already was told again before the
