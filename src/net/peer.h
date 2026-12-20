@@ -64,9 +64,11 @@ class Server {
 public:
     // `build` is which build of the game this is: only a client of the
     // same is let in. `seed` is for the numbers connections are known by.
-    // `own` is the server's own keys.
+    // `own` is the server's own keys. With a `dictionary`, what packets
+    // carry goes packed with it (net/pack.h): a client has to have the
+    // same, as one of the same build does.
     Server(std::unique_ptr<Datagrams> datagrams, std::uint64_t build, std::uint64_t seed,
-           const KeyPair& own, std::size_t most_clients = 64);
+           const KeyPair& own, std::size_t most_clients = 64, std::string_view dictionary = {});
     // Says goodbye to every client.
     ~Server();
     Server(const Server&) = delete;
@@ -116,6 +118,8 @@ private:
     void let_go(std::uint64_t id, Client& client);
 
     std::unique_ptr<Datagrams> datagrams_;
+    // What packs what packets carry, if they are packed.
+    std::shared_ptr<Packer> packer_;
     std::uint64_t build_;
     KeyPair own_;
     std::size_t most_clients_;
@@ -132,9 +136,11 @@ class Client {
 public:
     // `own` is the client's own keys; `expected` is the key the server is
     // to have, if the client was told one: a server with another is a
-    // stranger.
+    // stranger. With a `dictionary`, what packets carry goes packed with
+    // it, as the server's do.
     Client(std::unique_ptr<Datagrams> datagrams, const Address& server, std::uint64_t build,
-           std::uint64_t seed, const KeyPair& own, std::optional<Key> expected = std::nullopt);
+           std::uint64_t seed, const KeyPair& own, std::optional<Key> expected = std::nullopt,
+           std::string_view dictionary = {});
     // Says goodbye to the server.
     ~Client();
     Client(const Client&) = delete;
@@ -173,6 +179,8 @@ private:
     void welcomed(const Address& from, std::string_view datagram);
 
     std::unique_ptr<Datagrams> datagrams_;
+    // What packs what packets carry, if they are packed.
+    std::shared_ptr<Packer> packer_;
     Address server_;
     std::uint64_t build_;
     std::uint64_t greeting_;

@@ -202,6 +202,23 @@ LIBRARIES = [
         include_dirs=("src",),
         public_include_dirs=("src",),
     ),
+    # What the transport makes its packets smaller with: Zstandard, which
+    # can be given a dictionary of what is likely to be said, so that even a
+    # packet of a hundred bytes is worth compressing. The parts that write
+    # and read it; its old formats, its dictionary maker, its tools and the
+    # assembly it can use on one processor are left out.
+    Library(
+        name="zstd",
+        version="1.6.0",
+        sha256="2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8",
+        url="https://github.com/facebook/zstd/releases/download/v{version}/zstd-{version}.tar.gz",
+        archive_dir="zstd-{version}",
+        marker="lib/zstd.h",
+        sources=("lib/common/*.c", "lib/compress/*.c", "lib/decompress/*.c"),
+        include_dirs=("lib", "lib/common"),
+        public_include_dirs=("lib",),
+        defines=("ZSTD_DISABLE_ASM", "ZSTD_LEGACY_SUPPORT=0"),
+    ),
     # Vulkan. The headers, volk and vk-bootstrap are released together and
     # share a version number. VK_NO_PROTOTYPES because every call goes through
     # volk, which finds the machine's Vulkan library when the program starts;
@@ -449,7 +466,7 @@ MODULES = [
     # The machinery of a session: links, following, looking ahead, carrying.
     Module("session"),
     # The transport: how bytes get between machines.
-    Module("net", libraries=("monocypher",)),
+    Module("net", libraries=("monocypher", "zstd")),
     Module("netcheck", program="ersatsz-netcheck", uses=("net",), shipped=False),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
     Module("text", libraries=("stb",)),

@@ -25,6 +25,13 @@ namespace session {
 // cannot go as bytes.
 [[nodiscard]] std::string wire_of(const Told& told);
 
+// What is likely to come up in what goes as bytes, for the transport to
+// pack its packets with (net/pack.h): one of each thing that is asked or
+// told, with nothing in it, one after another, which is every name there
+// is in the order it goes. It is made from the kinds there are, so it is
+// never behind them, and is the same at both ends of one build.
+[[nodiscard]] std::string wire_dictionary();
+
 // Reads what one client is told, from first to last. What the game does
 // not send whole it makes whole again as it arrives (game::Arrival), with
 // the map of the world read from where this is given.

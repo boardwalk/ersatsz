@@ -134,8 +134,19 @@ worth building, which are in `ideas.md`.
   to 45 more for each other that moves, most of it their camera. Every
   field's name is in everything. A tick is told once unless it is lost
   (it was told seven times over at a tenth of a second there and back).
-  Still to do: fewer bytes for each thing, one thing a tick from a
-  client, and two ticks to a packet.
+  Since 2026-12-20 a packet's frames go packed with a dictionary of one
+  empty thing of each kind (`net/pack.h`, `session::wire_dictionary`),
+  which makes the names cost little: 127 bytes a tick from a client (7.6
+  kB/s) and 123 to it (7.4). A dictionary made from real traffic took the
+  same sessions to about 94 and 105 bytes a packet when tried by hand,
+  but more than a third of that gain was it knowing where those
+  sessions' characters stood: with the same traffic moved elsewhere and
+  later it is about 113 and 125. What no dictionary shortens is what is
+  new each tick: each camera's twelve numbers (over twenty bytes a
+  player), the hash (8), the ticks. Still to do: that dictionary, made
+  by the build from a session it plays; one thing a tick from a client;
+  and two ticks to a packet, whose own 53 bytes are
+  now near half of it.
 - **A tick that is lost is a round trip late, and one lost twice, two.**
   The host tells a tick again only when it is overdue. With a fifth of
   everything lost a client falls a second behind at the worst. Telling
@@ -476,7 +487,7 @@ clean.
 ## Packages
 
 - **`build.py package` carries only the fonts' and FidelityFX's
-  licences.** SDL, Luau, Jolt, LMDB, the Vulkan Memory Allocator, volk
+  licences.** SDL, Luau, Jolt, LMDB, Zstandard, the Vulkan Memory Allocator, volk
   and vk-bootstrap are built into the programs too, and their licences ask
   for their notices to go with them.
 

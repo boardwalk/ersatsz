@@ -13,12 +13,15 @@ namespace {
 // The longest thing sent loose: what is longer goes in order, since a
 // packet would not hold it.
 constexpr std::size_t kLongestLoose = 1000;
+// The most clients on other machines a host has.
+constexpr std::size_t kMostClients = 64;
 
 } // namespace
 
 Hosting::Hosting(Server& host, std::unique_ptr<net::Datagrams> datagrams, std::uint64_t seed,
                  const net::KeyPair& own)
-    : host_(host), server_(std::move(datagrams), kBuild, seed, own) {}
+    : host_(host),
+      server_(std::move(datagrams), kBuild, seed, own, kMostClients, wire_dictionary()) {}
 
 void Hosting::receive() {
     server_.receive();
@@ -81,7 +84,7 @@ void Hosting::send() {
 Joining::Joining(std::unique_ptr<net::Datagrams> datagrams, const net::Address& host,
                  std::string map_path, std::uint64_t seed, const net::KeyPair& own,
                  std::optional<net::Key> expected)
-    : client_(std::move(datagrams), host, kBuild, seed, own, expected),
+    : client_(std::move(datagrams), host, kBuild, seed, own, expected, wire_dictionary()),
       reading_(std::move(map_path)), link_(std::make_shared<Link>()) {}
 
 void Joining::receive() {

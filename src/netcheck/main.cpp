@@ -380,6 +380,79 @@ void checks_stream_kept() {
            "a stream with more ahead than is kept goes on once what was missing comes");
 }
 
+// Forty ticks of the same message sent both ways it can be, between two
+// ends that pack what they carry or two that do not: whether every one
+// arrived as it was sent, and how many bytes it took.
+std::pair<bool, std::uint64_t> carried(const std::string& message, const std::string& dictionary,
+                                       bool packs) {
+    constexpr std::uint64_t kId = 9;
+    net::Connection from(kId);
+    net::Connection to(kId);
+    if (packs) {
+        const auto shared = std::make_shared<net::Packer>(dictionary);
+        from.pack_with(shared);
+        to.pack_with(shared);
+    }
+    std::vector<std::string> came;
+    for (std::uint64_t now = 1; now <= 40; ++now) {
+        from.send(message);
+        from.send_loose(message);
+        for (const std::string& packet : from.packets(now)) {
+            to.take(packet, now);
+        }
+        for (const std::string& packet : to.packets(now)) {
+            from.take(packet, now);
+        }
+        std::ranges::move(to.received(), std::back_inserter(came));
+        std::ranges::move(to.received_loose(), std::back_inserter(came));
+    }
+    const bool all = came.size() == 80 && std::ranges::all_of(came, [&](const std::string& each) {
+                         return each == message;
+                     });
+    return {all, from.stats().bytes_sent};
+}
+
+// What packets carry goes packed with a dictionary both ends have, and
+// comes out as it went in; what does not get shorter goes as it is; and
+// what says it is packed and is not, or would unpack to more than a packet
+// holds, is refused.
+void checks_packing() {
+    const std::string dictionary = "a message of the usual kind, with its usual names: ";
+    net::Packer packer(dictionary);
+    const std::string usual = "a message of the usual kind, with its usual names: 42";
+    const std::optional<std::string> packed = packer.pack(usual);
+    // Bytes that are like nothing: each from the one before.
+    std::string noise(200, '\0');
+    std::uint64_t state = 11;
+    for (char& each : noise) {
+        state = (state * 6364136223846793005ULL) + 1442695040888963407ULL;
+        each = static_cast<char>(state >> 56U);
+    }
+    expect(packed && packed->size() < usual.size() / 2 && packer.unpack(*packed, 100) == usual &&
+               !packer.pack(noise) && !packer.unpack(noise, 4096),
+           "what is like the dictionary packs to less than half and unpacks the same; what is "
+           "like nothing does not pack, and what is not packed does not unpack");
+    const std::optional<std::string> much = packer.pack(std::string(100'000, 'z'));
+    expect(much && much->size() < 100 && !packer.unpack(*much, 1200) &&
+               packer.unpack(*much, 100'000).has_value(),
+           "what would unpack to more than it may is refused");
+    const auto [plain_came, plain_bytes] = carried(usual, dictionary, false);
+    const auto [packed_came, packed_bytes] = carried(usual, dictionary, true);
+    expect(plain_came && packed_came && packed_bytes * 2 < plain_bytes,
+           "two ends that pack carry the same messages in under half the bytes");
+    // One that does not pack takes nothing that says it is packed.
+    net::Connection packs(7);
+    packs.pack_with(std::make_shared<net::Packer>(dictionary));
+    net::Connection plain(7);
+    packs.send(usual);
+    bool taken = false;
+    for (const std::string& packet : packs.packets(1)) {
+        taken = plain.take(packet, 1) || taken;
+    }
+    expect(!taken && plain.received().empty(),
+           "an end with nothing to unpack with does not take a packed packet");
+}
+
 // An end that stops is noticed by the other, after ten seconds.
 void checks_going() {
     Wires wires;
@@ -705,6 +778,7 @@ int main() {
         checks_sending();
         checks_refusing();
         checks_stream_kept();
+        checks_packing();
         checks_going();
         checks_showing();
         checks_sealed();

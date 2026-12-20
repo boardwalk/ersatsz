@@ -77,9 +77,10 @@ std::string refusal_of(std::uint64_t greeting, Refusal why) {
 } // namespace
 
 Server::Server(std::unique_ptr<Datagrams> datagrams, std::uint64_t build, std::uint64_t seed,
-               const KeyPair& own, std::size_t most_clients)
-    : datagrams_(std::move(datagrams)), build_(build), own_(own), most_clients_(most_clients),
-      chance_(seed) {}
+               const KeyPair& own, std::size_t most_clients, std::string_view dictionary)
+    : datagrams_(std::move(datagrams)),
+      packer_(dictionary.empty() ? nullptr : std::make_shared<Packer>(dictionary)), build_(build),
+      own_(own), most_clients_(most_clients), chance_(seed) {}
 
 Server::~Server() {
     try {
@@ -177,6 +178,7 @@ void Server::finish(const Address& from, std::string_view datagram) {
         return;
     }
     client.connection.seal_with(agreeing->keys());
+    client.connection.pack_with(packer_);
     client.key = agreeing->theirs();
     client.agreeing.reset();
     client.answer.clear();
@@ -227,7 +229,7 @@ void Server::receive() {
             hello(come->first, datagram);
         } else if (kind == Kind::Finish) {
             finish(come->first, datagram);
-        } else if (kind == Kind::Packet) {
+        } else if (kind == Kind::Packet || kind == Kind::Packed) {
             packet(come->first, datagram);
         }
     }
@@ -279,10 +281,12 @@ std::optional<Key> Server::key_of(std::uint64_t id) const {
 }
 
 Client::Client(std::unique_ptr<Datagrams> datagrams, const Address& server, std::uint64_t build,
-               std::uint64_t seed, const KeyPair& own, std::optional<Key> expected)
-    : datagrams_(std::move(datagrams)), server_(server), build_(build),
-      greeting_(std::mt19937_64(seed)()), agreeing_(true, own, random_key(), before(build)),
-      expected_(expected) {
+               std::uint64_t seed, const KeyPair& own, std::optional<Key> expected,
+               std::string_view dictionary)
+    : datagrams_(std::move(datagrams)),
+      packer_(dictionary.empty() ? nullptr : std::make_shared<Packer>(dictionary)), server_(server),
+      build_(build), greeting_(std::mt19937_64(seed)()),
+      agreeing_(true, own, random_key(), before(build)), expected_(expected) {
     hello_ = hello_of(build_, greeting_, agreeing_.write());
 }
 
@@ -326,6 +330,7 @@ void Client::welcomed(const Address& from, std::string_view datagram) {
     server_ = from;
     connection_.emplace(id);
     connection_->seal_with(agreeing.keys());
+    connection_->pack_with(packer_);
     connection_->say_something();
     heard_ = now_;
 }
@@ -343,7 +348,8 @@ void Client::hear(const Address& from, std::string_view datagram) {
         if (reader.good() && greeting == greeting_) {
             refused_ = why >= 1 && why <= 3 ? static_cast<Refusal>(why) : Refusal::Protocol;
         }
-    } else if (kind == Kind::Packet && connection_ && connection_->take(datagram, now_)) {
+    } else if ((kind == Kind::Packet || kind == Kind::Packed) && connection_ &&
+               connection_->take(datagram, now_)) {
         // The server's by its seal, wherever it came from.
         server_ = from;
         gone_ = gone_ || connection_->said_goodbye();

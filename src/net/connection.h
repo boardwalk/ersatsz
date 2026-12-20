@@ -3,10 +3,12 @@
 #include "net/bytes.h"
 #include "net/datagrams.h"
 #include "net/noise.h"
+#include "net/pack.h"
 
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,6 +48,8 @@ struct ConnectionStats {
 // are sealed, with the packet's number and with what goes before them
 // beside: nobody else can read a packet, change one, or make one, and one
 // that comes twice is taken once. Its last sixteen bytes are the seal.
+// With a packer, the frames of a packet go packed where that is shorter,
+// and the packet says that they are (net/pack.h).
 //
 // This does not send or take datagrams itself: it is given what has come
 // and gives what is to go, and time is told it, in ticks. Something else
@@ -71,6 +75,12 @@ public:
     // unsealed as they come, and one that does not unseal is no packet.
     void seal_with(const Handshake::Keys& keys) {
         keys_ = keys;
+    }
+    // From now on what a packet carries goes packed, where that makes it
+    // shorter, and what comes packed is unpacked: the other end has to
+    // have a packer with the same dictionary.
+    void pack_with(std::shared_ptr<Packer> packer) {
+        packer_ = std::move(packer);
     }
     // A packet that says this end is done with the connection: to be sent
     // as it is, more than once since any may be lost. And whether the
@@ -190,6 +200,8 @@ private:
     // the other end has said goodbye.
     std::optional<Handshake::Keys> keys_;
     bool goodbye_ = false;
+    // What packs and unpacks what packets carry, if anything does.
+    std::shared_ptr<Packer> packer_;
     ConnectionStats stats_;
 };
 
@@ -200,6 +212,8 @@ enum class Kind : std::uint8_t {
     Refuse = 3,
     Packet = 4,
     Finish = 5,
+    // A packet whose frames are packed.
+    Packed = 6,
 };
 
 } // namespace net

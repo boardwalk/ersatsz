@@ -5,7 +5,9 @@
 #include "record/value.h"
 #include "session/kept.h"
 
+#include <cstddef>
 #include <utility>
+#include <variant>
 
 namespace session {
 
@@ -36,6 +38,29 @@ std::optional<Asked> asked_of(std::string_view wire) {
 
 std::string wire_of(const Told& told) {
     return game::goes_as_bytes(told) ? record::cbor_of(record::named_of(told)) : std::string();
+}
+
+namespace {
+
+// Adds one of each kind of thing in a list of kinds, with nothing in it,
+// as bytes.
+template <typename Kinds, std::size_t... Each>
+void add_empty(std::string& all, std::index_sequence<Each...> /*each*/) {
+    ((all += wire_of(Kinds(std::in_place_index<Each>))), ...);
+}
+
+} // namespace
+
+std::string wire_dictionary() {
+    std::string all;
+    add_empty<Told>(all, std::make_index_sequence<std::variant_size_v<Told>>());
+    add_empty<Asked>(all, std::make_index_sequence<std::variant_size_v<Asked>>());
+    // What goes every tick comes last, where it is nearest to hand.
+    all += wire_of(Told(Ticked{}));
+    all += wire_of(Asked(Input{}));
+    all += wire_of(Asked(Looked{}));
+    all += wire_of(Asked(Reached{}));
+    return all;
 }
 
 Reading::Reading(std::string map_path) : arrival_(std::move(map_path)) {}

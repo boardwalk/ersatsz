@@ -148,6 +148,18 @@ bool Connection::take(std::string_view datagram, std::uint64_t now) {
         unsealed = std::move(*opened);
         frames = unsealed;
     }
+    // Unpacked, if it says it is packed: to no more than a packet's frames
+    // ever come to, whatever it would unpack to.
+    std::string unpacked;
+    if (static_cast<Kind>(datagram.front()) == Kind::Packed) {
+        std::optional<std::string> plain =
+            packer_ ? packer_->unpack(frames, kMostFrames) : std::nullopt;
+        if (!plain) {
+            return false;
+        }
+        unpacked = std::move(*plain);
+        frames = unpacked;
+    }
     if (seen(number)) {
         return true;
     }
@@ -423,8 +435,13 @@ std::vector<Connection::Piece> Connection::put_stream(Writer& frames) {
 // A packet with these frames and the next number: sealed, if there are
 // keys, with its head beside.
 std::string Connection::packet_of(std::string_view frames) {
+    // Packed, if there is something to pack with and it comes out shorter.
+    const std::optional<std::string> packed = packer_ ? packer_->pack(frames) : std::nullopt;
+    if (packed) {
+        frames = *packed;
+    }
     Writer head;
-    head.u8(static_cast<std::uint8_t>(Kind::Packet));
+    head.u8(static_cast<std::uint8_t>(packed ? Kind::Packed : Kind::Packet));
     head.u64(id_);
     head.u64(next_number_);
     std::string packet = head.take();
