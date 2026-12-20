@@ -8,8 +8,9 @@
 //   --validate   have Vulkan's validation layers check every call, and fail
 //                if they report anything
 //
-// Exits 0 if every picture was right. Wrong pictures are saved under
-// screenshots/, with the wrong pixels marked.
+// Exits 0 if every picture was right. Wrong pictures are saved in the
+// system's temporary folder, under ersatsz-viewcheck/, with the wrong pixels
+// marked, and each is named as it is found.
 
 #include "render/renderer.h"
 #include "viewcheck/view_check.h"

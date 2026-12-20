@@ -609,6 +609,8 @@ public:
             }
         }
         if (wrong(verdict)) {
+            std::error_code failed;
+            std::filesystem::create_directories(std::filesystem::path(path).parent_path(), failed);
             view::save_png(marked, path.c_str());
             std::fputs(notes.c_str(), stdout);
         }
@@ -699,8 +701,11 @@ bool check_views(render::Renderer& renderer, std::uint64_t cases) {
                 world::made_dungeon(seed, world::made_envelope(world::kFirstDungeonBase)).dungeon,
         });
     }
+    // Wrong pictures go outside the folder the check is run from, in one that
+    // is made only when there is a picture to save.
     std::error_code failed;
-    std::filesystem::create_directories("screenshots", failed);
+    const std::filesystem::path folder =
+        std::filesystem::temp_directory_path(failed) / "ersatsz-viewcheck";
     bool all_right = true;
     for (const world::Awkward& level : dungeons) {
         Checker checker(renderer, level.dungeon);
@@ -714,7 +719,7 @@ bool check_views(render::Renderer& renderer, std::uint64_t cases) {
         for (std::uint64_t i = 0; i < cases; ++i) {
             const Case what = checker.some_case(random);
             const std::string path =
-                "screenshots/viewcheck-" + level.name + "-" + std::to_string(i) + ".png";
+                (folder / ("viewcheck-" + level.name + "-" + std::to_string(i) + ".png")).string();
             const Verdict verdict = checker.check(what, path);
             checked += verdict.checked;
             wrong += verdict.wrong;

@@ -30,7 +30,10 @@ from pathlib import Path
 
 from PIL import Image
 
-import measure_map
+# Python is not to leave its compiled copy of the tool below in the repository.
+sys.dont_write_bytecode = True
+
+import measure_map  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 

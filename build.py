@@ -36,6 +36,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -385,10 +386,10 @@ SCRIPT_CHECKSUM = "c3095fc16ff337c7"
 PHYSICS_CHECKSUM = "c086281db64cff95"
 
 # The frames `build.py check` draws and the pictures they have to match: for
-# each, the client's arguments and the picture's name under tests/render. After
-# an intended change, replace a picture with the frame the check left in the
-# build directory:
-#   uv run tools/compare_images.py --update build/.../render-check-NAME.png tests/render/NAME.png
+# each, the client's arguments and the picture's name under tests/render. A
+# check that fails says which folder it left its frames in. After an intended
+# change, replace a picture with the frame left there:
+#   uv run tools/compare_images.py --update FOLDER/render-check-NAME.png tests/render/NAME.png
 RENDER_CHECK_SIZE = "640x360"
 
 # The check whose session is also recorded, and then played again from the
@@ -1121,6 +1122,20 @@ def command_run(args: argparse.Namespace) -> None:
 
 def command_check(args: argparse.Namespace) -> None:
     plan = command_build(args)
+    # What the check writes goes in a folder of the system's for temporary
+    # files, never in the repository. It goes away when the check passes, and
+    # is left to be looked at when it does not.
+    wrote = Path(tempfile.mkdtemp(prefix="ersatsz-check-"))
+    try:
+        check(plan, args.config, wrote)
+    except BaseException:
+        print(f"build.py: what the check wrote is left in {wrote}")
+        raise
+    shutil.rmtree(wrote, ignore_errors=True)
+
+
+def check(plan: Plan, config: str, wrote: Path) -> None:
+    """Run every check of a build, writing what they write under `wrote`."""
     # Every program the check runs is started at once, since none depends on
     # another, and what each says is shown, and judged, in this order.
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
@@ -1141,7 +1156,7 @@ def command_check(args: argparse.Namespace) -> None:
         # The map generator checks the map it makes: a small one is enough here.
         made = start(
             [plan.programs["mapgen"], "--across", "128", "--steps", "40", "--pixels", "64",
-             "--out", str(plan.out_dir / "map")]
+             "--out", str(wrote / "map")]
         )  # fmt: skip
         checks = [
             ("simulation", "CHECK_CHECKSUM", CHECK_CHECKSUM, [plan.programs["headless"], str(CHECK_TICKS)]),
@@ -1149,7 +1164,7 @@ def command_check(args: argparse.Namespace) -> None:
             ("physics", "PHYSICS_CHECKSUM", PHYSICS_CHECKSUM, [plan.programs["physicscheck"]]),
         ]  # fmt: skip
         sums = [start(command) for _, _, _, command in checks]
-        frames = start_rendering(plan, start)
+        frames = start_rendering(plan, start, wrote)
 
         for name, future in selves.items():
             result = future.result()
@@ -1162,7 +1177,7 @@ def command_check(args: argparse.Namespace) -> None:
             fail(f"ersatsz-mapgen failed (exit code {result.returncode})")
         # The host is checked on the land of the map that has just been made.
         result = start(
-            [plan.programs["hostcheck"], str(plan.out_dir / "map" / "world.map")]
+            [plan.programs["hostcheck"], str(wrote / "map" / "world.map")]
         ).result()
         print(result.stdout + result.stderr, end="")
         if result.returncode != 0:
@@ -1182,16 +1197,18 @@ def command_check(args: argparse.Namespace) -> None:
                 )
         if wrong:
             sys.exit(1)
-        print(f"checksums match ({args.config})")
-        check_rendering(plan, frames, args.config)
+        print(f"checksums match ({config})")
+        check_rendering(plan, frames, config, wrote)
 
 
-def replayed_recording(plan: Plan) -> Path:
+def replayed_recording(wrote: Path) -> Path:
     """Where the recording of the check that is played again goes."""
-    return plan.out_dir / f"render-check-{REPLAYED_CHECK}.rec"
+    return wrote / f"render-check-{REPLAYED_CHECK}.rec"
 
 
-def start_rendering(plan: Plan, start) -> dict[str, tuple[Path, concurrent.futures.Future]] | None:
+def start_rendering(
+    plan: Plan, start, wrote: Path
+) -> dict[str, tuple[Path, concurrent.futures.Future]] | None:
     """Start drawing a frame of each scene off screen, with Vulkan's validation
     layers watching: for each, where the frame goes and the run drawing it.
     Nothing if rendering is not to be checked: see check_rendering."""
@@ -1207,10 +1224,9 @@ def start_rendering(plan: Plan, start) -> dict[str, tuple[Path, concurrent.futur
     )
     frames = {}
     for name, arguments in RENDER_CHECKS.items():
-        frame = plan.out_dir / f"render-check-{name}.png"
-        frame.unlink(missing_ok=True)
+        frame = wrote / f"render-check-{name}.png"
         if name == REPLAYED_CHECK:
-            arguments = [*arguments, "--record", str(replayed_recording(plan))]
+            arguments = [*arguments, "--record", str(replayed_recording(wrote))]
         command = [
             plan.programs["client"], "--headless", "--validate", *arguments,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
@@ -1220,7 +1236,10 @@ def start_rendering(plan: Plan, start) -> dict[str, tuple[Path, concurrent.futur
 
 
 def check_rendering(
-    plan: Plan, frames: dict[str, tuple[Path, concurrent.futures.Future]] | None, config: str
+    plan: Plan,
+    frames: dict[str, tuple[Path, concurrent.futures.Future]] | None,
+    config: str,
+    wrote: Path,
 ) -> None:
     """Compare the frames start_rendering drew with their reference pictures.
 
@@ -1241,16 +1260,15 @@ def check_rendering(
         reference = RENDER_CHECK_REFERENCES / f"{name}.png"
         run([sys.executable, "tools/compare_images.py", str(frame), str(reference)])
         if name == REPLAYED_CHECK:
-            check_replay(plan, RENDER_CHECKS[name], RENDER_CHECK_REFERENCES / "replay.png")
+            check_replay(plan, RENDER_CHECKS[name], RENDER_CHECK_REFERENCES / "replay.png", wrote)
     print(f"rendering matches ({config})")
 
 
-def check_replay(plan: Plan, arguments: list[str], reference: Path) -> None:
+def check_replay(plan: Plan, arguments: list[str], reference: Path, wrote: Path) -> None:
     """Play the recording a check made of its session up to the frame the
     check drew, which fails if the world does not come out as it went, and
     compare what that shows with its picture."""
-    frame = plan.out_dir / "render-check-replay.png"
-    frame.unlink(missing_ok=True)
+    frame = wrote / "render-check-replay.png"
     frames = arguments[arguments.index("--frames") + 1]
     environment = dict(os.environ)
     environment["ASAN_OPTIONS"] = ":".join(
@@ -1259,7 +1277,7 @@ def check_replay(plan: Plan, arguments: list[str], reference: Path) -> None:
     run(
         [
             plan.programs["client"], "--headless", "--validate", "--settings", "-",
-            "--replay", str(replayed_recording(plan)), "--frames", frames,
+            "--replay", str(replayed_recording(wrote)), "--frames", frames,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
         ],
         env=environment,

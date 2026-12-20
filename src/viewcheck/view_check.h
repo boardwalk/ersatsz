@@ -17,8 +17,9 @@ namespace viewcheck {
 // Pixels on the edge of something are left out, since which side of an edge
 // a pixel falls on is not what is being checked.
 //
-// Says what it found, saves the pictures that were wrong under `screenshots`,
-// and returns whether every picture was right.
+// Says what it found, saves the pictures that were wrong in the system's
+// temporary folder, under `ersatsz-viewcheck`, and returns whether every
+// picture was right.
 bool check_views(render::Renderer& renderer, std::uint64_t cases);
 
 } // namespace viewcheck
