@@ -1368,8 +1368,9 @@ MadeDungeon made_in(std::uint64_t seed, const Box& envelope,
                     const std::optional<Cutting>& cutting) {
     const Lattice lattice = lattice_of(envelope);
     if (lattice.east < 2 || lattice.south < 1 || lattice.floors < 5 ||
-        lattice.floors > kMostEnvelopeFloors) {
-        throw std::invalid_argument("an envelope is too small or too high for a dungeon");
+        lattice.floors > kMostEnvelopeFloors || lattice.east > kMostEnvelopeColumns ||
+        lattice.south > kMostEnvelopeColumns) {
+        throw std::invalid_argument("an envelope is too small or too big for a dungeon");
     }
     const std::size_t most_rooms = rooms_for(lattice);
     const std::size_t least_rooms = std::min<std::size_t>(most_rooms, 3);

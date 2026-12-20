@@ -1215,6 +1215,56 @@ void checks_world_again(const std::shared_ptr<const world::MapLand>& map,
            "their columns, as they were");
 }
 
+// A level is made only from a recipe that asks for what this build makes,
+// and a site only from one that could have been found: both come from
+// another machine, which could ask for anything.
+void checks_recipes() {
+    const auto made = [](const game::Recipe& recipe) {
+        return game::make_level(recipe, "").has_value();
+    };
+    const auto world = [](std::int64_t east, std::int64_t block, std::int64_t levels) {
+        game::Recipe recipe = game::world_recipe(true, game::kWorldStart, 4, 11);
+        recipe.with.at(1) = east;
+        recipe.with.at(3) = block;
+        recipe.with.at(4) = levels;
+        return recipe;
+    };
+    expect(made(game::made_dungeon_recipe(3, world::Cell(4, 8, 4))) &&
+               !made(game::made_dungeon_recipe(3, world::Cell(100'000, 8, 4))) &&
+               !made(game::made_dungeon_recipe(3, world::Cell(4, 8, 100'000))) &&
+               !made(game::made_dungeon_recipe(3, world::Cell(4, 100, 4))) &&
+               !made(game::trial_land_recipe(0)) && !made(game::trial_land_recipe(100'000)),
+           "a dungeon or a land of a size this build does not make is not made");
+    expect(!made(world(0, 0, 11)) && !made(world(0, -4, 11)) && !made(world(0, 1'000'000, 11)) &&
+               !made(world(0, 4, 0)) && !made(world(1'099'511'627'776, 4, 11)),
+           "nor the land of a world with blocks of no size, or somewhere that is nowhere");
+}
+
+void checks_sites_sound(const world::Placement& placed) {
+    const auto refused = [](const world::Placement& placement) {
+        world::Places places;
+        try {
+            static_cast<void>(places.add(placement));
+        } catch (const std::exception&) {
+            return true;
+        }
+        return false;
+    };
+    world::Placement wide = placed;
+    wide.site.envelope.size.x = 1'000'000;
+    world::Placement far = placed;
+    far.site.envelope.low.x = 2'000'000'000;
+    world::Placement long_cut = placed;
+    long_cut.site.cutting.length = 1'000'000;
+    long_cut.site.cutting.rims.assign(125'000, long_cut.site.cutting.top + 1);
+    world::Placement towers = placed;
+    towers.site.tower.assign(1000, towers.site.tower.front());
+    expect(world::sound(placed.site) && !refused(placed) && refused(wide) && refused(far) &&
+               refused(long_cut) && refused(towers),
+           "a site that was placed is made again, and one that could not have been found is "
+           "not made at all");
+}
+
 void checks_world(const std::shared_ptr<const world::MapLand>& map,
                   const std::filesystem::path& keep, const char* map_path) {
     const game::WorldSetup setup = {.start = std::nullopt, .keep = keep, .block = 4, .levels = 11};
@@ -1322,6 +1372,7 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
     if (!again) {
         return;
     }
+    checks_sites_sound(again->state.places->sites().front().placement);
     // What it kept of its things, by the column each is over.
     const std::vector<std::string> left_things = kept_things(*again->state.store);
     expect(count_of(left_things, "baddie") == 3 && count_of(left_things, "door") >= 2 &&
@@ -1334,6 +1385,7 @@ int run(const char* map_path) {
     const physics::Runtime runtime;
     checks_level();
     checks_looks();
+    checks_recipes();
     checks_key_kept();
     checks_level_shared();
     checks_flying();

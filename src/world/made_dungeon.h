@@ -85,13 +85,14 @@ struct MadeDungeon {
     return {.low = low, .size = {4 * kColumnCells, 8 * kFloorCells, 4 * kColumnCells}};
 }
 
-// The most floors an envelope may hold.
+// The most floors an envelope may hold, and the most columns each way.
 constexpr std::int32_t kMostEnvelopeFloors = 31;
+constexpr std::int32_t kMostEnvelopeColumns = 8;
 
 // The dungeon of a seed in an envelope. The envelope has to hold two
 // columns from west to east, one from north to south and five floors, at
-// the least, and no more floors than `kMostEnvelopeFloors`: anything else
-// is refused.
+// the least, and no more floors than `kMostEnvelopeFloors` nor columns
+// either way than `kMostEnvelopeColumns`: anything else is refused.
 [[nodiscard]] MadeDungeon made_dungeon(std::uint64_t seed, const Box& envelope);
 
 // How a dungeon under the land of a map is come into and gone out of, when

@@ -20,16 +20,22 @@ constexpr const char* kWorld = "world";
 // the sea.
 constexpr std::int16_t kLevelLand = 100;
 
+// Whether a number a recipe gives is one of these, which a level is made
+// with: a recipe comes from another machine, and nothing is made from one
+// that asks for what this build does not make.
+bool within(std::int64_t given, std::int64_t least, std::int64_t most) {
+    return given >= least && given <= most;
+}
+
 std::optional<Level> made_dungeon(const std::vector<std::int64_t>& with) {
-    if (with.size() != 4) {
+    if (with.size() != 4 || !within(with[1], 2, world::kMostEnvelopeColumns) ||
+        !within(with[2], 5, world::kMostEnvelopeFloors) ||
+        !within(with[3], 1, world::kMostEnvelopeColumns)) {
         return std::nullopt;
     }
     const auto seed = std::bit_cast<std::uint64_t>(with[0]);
     const world::Cell shape(static_cast<std::int32_t>(with[1]), static_cast<std::int32_t>(with[2]),
                             static_cast<std::int32_t>(with[3]));
-    if (shape.x < 2 || shape.y < 5 || shape.z < 1 || shape.y > world::kMostEnvelopeFloors) {
-        return std::nullopt;
-    }
     // Where the first dungeon is, for no reason but to be somewhere.
     const world::Cell size(shape.x * world::kColumnCells, shape.y * world::kFloorCells,
                            shape.z * world::kColumnCells);
@@ -39,7 +45,14 @@ std::optional<Level> made_dungeon(const std::vector<std::int64_t>& with) {
 
 std::optional<Level> world_land(const std::vector<std::int64_t>& with,
                                 const std::string& map_path) {
-    if (with.size() != 5) {
+    // Somewhere in the world, with blocks of a size and as many sizes of
+    // them as land is made with.
+    constexpr std::int64_t kHalfWorld =
+        std::int64_t{world::kWorldSectors / 2} * world::kSectorCells;
+    constexpr std::int64_t kBiggestBlock = 16;
+    if (with.size() != 5 || !within(with[1], -kHalfWorld, kHalfWorld) ||
+        !within(with[2], -kHalfWorld, kHalfWorld) || !within(with[3], 1, kBiggestBlock) ||
+        !within(with[4], 1, world::kMostLandLevels)) {
         return std::nullopt;
     }
     std::optional<world::Map> read = world::load_map(map_path.c_str());
@@ -86,7 +99,8 @@ std::optional<Level> make_level(const Recipe& recipe, const std::string& map_pat
     if (recipe.kind == kMade) {
         return made_dungeon(recipe.with);
     }
-    if (recipe.kind == kTrial && recipe.with.size() == 1) {
+    if (recipe.kind == kTrial && recipe.with.size() == 1 &&
+        within(recipe.with[0], 1, world::kMostLandLevels)) {
         // Three kilometres east of home and one south, for no reason but to
         // be somewhere.
         const auto levels = static_cast<std::int32_t>(recipe.with[0]);

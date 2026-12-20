@@ -552,6 +552,36 @@ private:
 
 } // namespace
 
+bool sound(const Site& site) {
+    // As far from the middle of the world as it goes, east and south; and
+    // as far up or down, or across, as anything of a site is.
+    constexpr std::int32_t kHalfWorld = (kWorldSectors / 2) * kSectorCells;
+    constexpr std::int32_t kHighest = 1'048'576;
+    constexpr std::int32_t kWidest = 4096;
+    constexpr std::size_t kMostTower = 16;
+    const auto in_world = [](Cell at) {
+        return std::abs(at.x) <= kHalfWorld && std::abs(at.z) <= kHalfWorld &&
+               std::abs(at.y) <= kHighest;
+    };
+    const auto high = [](std::int32_t at) { return std::abs(at) <= kHighest; };
+    const Cell size = site.envelope.size;
+    const Cutting& cutting = site.cutting;
+    const bool envelope = in_world(site.envelope.low) && size.x > 0 && size.y > 0 && size.z > 0 &&
+                          size.x <= (kMostEnvelopeColumns + 1) * kColumnCells &&
+                          size.z <= (kMostEnvelopeColumns + 1) * kColumnCells &&
+                          size.y <= (kMostEnvelopeFloors + 1) * kFloorCells;
+    const bool cut = cutting.length > 0 && cutting.length <= kWidest &&
+                     cutting.rims.size() <= static_cast<std::size_t>(kWidest / kCuttingStep) &&
+                     high(cutting.top) && high(cutting.back) && high(cutting.plinth_bottom) &&
+                     in_world(cutting.out) && std::ranges::all_of(cutting.rims, high);
+    const bool tower =
+        site.tower.size() <= kMostTower && std::ranges::all_of(site.tower, [&](const Box& box) {
+            return in_world(box.low) && box.size.x > 0 && box.size.y > 0 && box.size.z > 0 &&
+                   box.size.x <= kWidest && box.size.y <= kWidest && box.size.z <= kWidest;
+        });
+    return envelope && cut && tower;
+}
+
 std::vector<Box> site_marks(const Site& site) {
     const Cell mouth = mouth_of_site(site);
     const std::int32_t side = kCuttingReach + kCuttingWall;

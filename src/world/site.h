@@ -33,6 +33,13 @@ struct Site {
     std::vector<Box> tower;
 };
 
+// Whether a site is one that could have been found: somewhere in the
+// world, its envelope no bigger than a dungeon is made in, its cutting no
+// longer than one is dug, and its tower a few boxes of a size to be a
+// tower's. What is told of a site by another machine, or read back, is
+// not made into anything until it is.
+[[nodiscard]] bool sound(const Site& site);
+
 // What of a site stands over the ground, seen from above: the cutting and
 // its walls, and the tower. Only how far they reach east and south counts.
 // Nobody walks through them. The block of stone the way out leads to is low

@@ -47,6 +47,9 @@ Box joined(const Box& a, const Box& b) {
 
 PlacedSite made(std::uint32_t number, const Placement& placement) {
     const Site& site = placement.site;
+    if (!sound(site)) {
+        throw std::invalid_argument("a site is not one that could have been placed");
+    }
     PlacedSite placed;
     placed.number = number;
     placed.placement = placement;
