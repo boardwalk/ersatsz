@@ -2,6 +2,7 @@
 
 #include "account/account.h"
 #include "bot/walker.h"
+#include "game/locks.h"
 #include "game/seam.h"
 #include "game/shelf.h"
 #include "physics/runtime.h"
@@ -52,10 +53,11 @@ struct WorldState {
     // The things as they were kept, until the simulation has them.
     std::optional<sim::ThingsKept> things;
     std::unique_ptr<store::Store> store;
-    // How many of the sites are kept, as far as is known; and how many
-    // were when the world was opened, which are kept for certain.
-    std::size_t kept_sites = 0;
-    std::size_t opened_sites = 0;
+    // The sites that have been placed, changed or taken away since the
+    // world was last kept, by number; and since it was opened, which are
+    // given again if something could not be written.
+    std::set<std::uint32_t> unkept_sites;
+    std::set<std::uint32_t> changed_sites;
     std::optional<world::Cell> start;
     // The world's own number, which the passwords of its accounts are
     // worked with (account/account.h): made when the world is.
@@ -96,8 +98,11 @@ public:
     // `made_from` is what the level was made from, if something that
     // makes levels made it: a client on another machine is told that, and
     // makes the level itself.
+    // `kinds` are the rules of the kinds of thing there are: the game's own
+    // unless told otherwise.
     Host(world::Dungeon level, std::optional<WorldState> world,
-         std::shared_ptr<const world::MapLand> map, bool bot, Recipe made_from = {});
+         std::shared_ptr<const world::MapLand> map, bool bot, Recipe made_from = {},
+         sim::Kinds kinds = game::kinds());
     // The world is kept as this goes, where it is kept.
     ~Host() override;
     Host(const Host&) = delete;
@@ -164,9 +169,7 @@ private:
         std::optional<Going> going;
         // The next site of their way, while it is being looked for.
         work::Aside<std::optional<world::SiteAndWay>> searching;
-        // How many times the character had gone through a portal at the
-        // last tick, and how many ticks it has been followed for.
-        std::uint32_t portals = 0;
+        // How many ticks it has been followed for.
         std::uint64_t ticks = 0;
     };
 
@@ -257,10 +260,23 @@ private:
     void keep();
     // The sites that have been placed in the world, oldest first: none
     // outside the world scene.
-    [[nodiscard]] const std::deque<world::PlacedSite>& sites() const;
+    [[nodiscard]] const std::map<std::uint32_t, world::PlacedSite>& sites() const;
     void hole_new_sites();
+    // The land has a hole over each site there is; a site is changed, to
+    // have another dungeon in the same place; and one is taken away. Its
+    // keys and doors that lie go with what it was.
+    void hole_land();
+    void change_site(std::uint32_t number, std::uint64_t seed);
+    void take_site(std::uint32_t number);
+    void forget_site(const world::PlacedSite& site);
+    // What the rules of the simulation said to the world in the tick just
+    // taken; and of that, one more site asked for along a player's way,
+    // and a player's character said to have been through a site.
+    void hear_rules();
+    [[nodiscard]] Playing* named_in(const sim::Message& message, std::string_view name);
+    void place_along(const sim::Message& asked);
+    void went_through(const sim::Message& said);
     void tell_going(Playing& playing);
-    void came_through_portal(Playing& playing);
     void follow(Playing& playing);
     void look_for_next(Playing& playing);
     void place_what_was_found(Playing& playing);
@@ -281,7 +297,8 @@ private:
     bool bot_;
     // How many of the sites placed have a hole in the level's land, and
     // have been told to the clients.
-    std::size_t holed_ = 0;
+    // The sites the clients have been told of, and the simulation has.
+    std::set<std::uint32_t> told_sites_;
     physics::Runtime runtime_;
     // What is simulated: the players' characters, on the level's ground.
     // The columns at rest, which the simulation asks for as they wake.
@@ -303,6 +320,7 @@ private:
 [[nodiscard]] std::unique_ptr<session::Game> host(world::Dungeon level,
                                                   std::optional<WorldState> world,
                                                   std::shared_ptr<const world::MapLand> map,
-                                                  bool bot, Recipe made_from = {});
+                                                  bool bot, Recipe made_from = {},
+                                                  sim::Kinds kinds = game::kinds());
 
 } // namespace game

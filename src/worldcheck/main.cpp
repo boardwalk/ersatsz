@@ -2862,14 +2862,11 @@ void check_places() {
     if (places.sites().size() < 2) {
         return;
     }
-    // Going into it, and not before.
-    const world::Box& envelope = places.site(1).placement.site.envelope;
-    const world::Position inside = world::position_of(
-        envelope.low + world::Cell(envelope.size.x / 2, envelope.size.y / 2, envelope.size.z / 2));
-    const bool outside_not = !journey.went_in(world::position_of(envelope.low - Cell(4, 0, 4)));
-    const bool inside_is = journey.went_in(inside);
-    expect(outside_not && inside_is && player.entered == 1 && journey.wanted(std::nullopt) &&
-               journey.place_ahead() == std::vector<std::uint32_t>{3} && !journey.went_in(inside),
+    // Going into it, and not into the one after.
+    const bool other_not = !journey.went_in(2);
+    const bool first_is = journey.went_in(1);
+    expect(other_not && first_is && player.entered == 1 && journey.wanted(std::nullopt) &&
+               journey.place_ahead() == std::vector<std::uint32_t>{3} && !journey.went_in(1),
            "going into the dungeon of the site gone to wants the next, and it is placed");
     const world::PlacedSite& first = places.site(1);
     const world::PlacedSite& second = places.site(2);
@@ -2922,13 +2919,11 @@ void check_places() {
            "what is placed over a square is everything there and nothing else");
 
     // Coming out of a way out.
-    expect(!journey.came_out(world::position_of(second.placement.site.cutting.out)) &&
-               player.done == 0,
+    expect(!journey.came_out(2) && player.done == 0,
            "coming out of the way out of a site not yet gone to does not count");
-    expect(
-        journey.came_out(world::moved(world::position_of(site.cutting.out), {0.5F, 0.5F, 0.0F})) &&
-            player.done == 1 && journey.going_to() == 2U && journey.place_ahead().empty(),
-        "coming out of the way out of the site gone to does, and the next is gone to");
+    expect(journey.came_out(1) && player.done == 1 && journey.going_to() == 2U &&
+               journey.place_ahead().empty(),
+           "coming out of the way out of the site gone to does, and the next is gone to");
     // A trail kept with the player.
     world::walked(player.trail, world::position_of(site.cutting.out));
     world::walked(player.trail, world::position_of(site.cutting.out));
@@ -2951,7 +2946,7 @@ template <typename T> std::optional<T> kept_and_read(const T& thing) {
 void check_kept(const world::Places& places, world::Player player) {
     world::Places back;
     bool same = true;
-    for (const world::PlacedSite& was : places.sites()) {
+    for (const auto& [number, was] : places.sites()) {
         const std::optional<world::Placement> kept = kept_and_read(was.placement);
         same = same && kept.has_value();
         if (!same) {

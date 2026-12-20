@@ -1,0 +1,43 @@
+---
+name: placements
+description: 2026-12-20: a general mechanism for what is put on the land (sites first, a house as the user's example): added, changed and removed, only by a thing's rule (B: a site's own rule asks for the next along a way), whole where a client holds the simulation and its outside to about 2 km; the four steps and how far they are built
+metadata:
+  type: project
+---
+
+**What the user asked for, 2026-12-20.** When I asked which sites a client should be told, they answered: "how specific id this choice to sites? i'd rather like to have a general mechanism for changing the look and content of the land and it seems like sites are a good analog. you could imagine placing or removing a house, just as an example."
+
+**Their decisions on my three questions:** "added, removed and changed should all be possible. these actions would only happen through a thing (trusted game logic) triggering it. 2km sounds about right."
+- So a placement can be added, changed in place, and removed.
+- Players do not ask the host for it directly: a thing's rule does, and that is trusted game logic (see [[things-and-partitions]]: "all the code that ticks and perform actions on things is trusted").
+- A placement's outside is seen to about 2 km.
+
+**My reading, not confirmed point by point:** a thing asks the world tier, which is the host, and the host does it between ticks and tells followers; the thing does not make the placement inside the tick (making a site takes 150 ms, and the world tier is the one that is not re-run by anyone). The journey's own placing of sites stays the world tier's.
+
+**The shape I described and they did not object to**
+- A placement: an id, a kind, a place and whatever the kind is made from. Each kind says how to make its footprint, holes, pieces, portals and things, and separately its outside. Sites are the first kind; no second kind is to be invented until the game has one ([[no-unused-support]]).
+- What changes while it stands (a door opening) is a thing in the simulation; a placement is fixed between being placed, changed and removed.
+- Two ranges for every kind: whole where a client holds the simulation, outside only as far as it is seen.
+- Kept and found by column, as things are.
+
+**Order agreed by my saying it and their going on:** (1) placements stand alone by id, added, changed and removed; (2) told by range; (3) a thing's rule can ask the world; (4) kept by column in the store.
+
+**Step 1 and the rule's way in (step 3), built 2026-12-20, uncommitted when written**
+- `world::Places` keeps sites by number (`add`, `put`, `remove`, `find`, `next`); `world::placed(number, placement)` makes one by itself. The next number is kept (`world/next_site`) so a number is never given twice.
+- Changes `Sited` (put or replace) and `Unsited`; told `Placed` (carries its number over bytes) and `Unplaced`. Followers hold sites by number (`Following::placed` rebuilds the land's holes); the stage holds them in a map and rebuilds the level from its base and every site on any change (`relevel`), with a site's meshes kept spare when it goes.
+- `Turn::world(what, with)` / `sim:world(what, with)`: a rule says something to the world; `Simulation::said()`; `Host::hear_rules` handles `unplace {site}` and `replace {site, seed}` after each tick. Placing by a rule is not built: nothing in the game needs it yet.
+- Keys and doors of a site that changes or goes are taken away by the partition rule (`gone`).
+- The host and a follower can be given kinds (`game::host(..., kinds)`, `game::begins(told, kinds)`), which the check uses for a kind of its own that asks.
+- Correction to what I told the user: sites are placed up to 1,100 *cells* off, which is 550 m, not 1,100 m. They still chose about 2 km for how far an outside is seen.
+
+**B chosen 2026-12-20 ("let's do B"): rules ask for placing too.** I had told them sites were placed by the host's journey code with no rule, against their "only through a thing", and offered A (one door on the host for the journey and a rule) or B (the went-in and came-out tests become a rule's, which asks the world). Built, uncommitted when written:
+- Each site has a thing of kind `site` (`assets/kinds/site.luau`), made by the partition's rule when the host says `site {id, at, size, out}` and taken away on `site_gone {id}` (`game::site_stands`, `game::site_gone` in `game/locks.h`). It lies at the lowest corner of the envelope and carries `within`, the ids of the characters that were inside last tick.
+- A character newly inside: `sim:world("place", {kind = "site", along = character, after = site})`. One that was inside and is now within 3 m of the way out: `sim:world("through", {site, who})`.
+- `Host::hear_rules` does both through the journey (`Journey::went_in(number)`, `came_out(number)`, `pass_over()`); the host no longer reads positions or counts portals for this, and no longer looks for a site every tick. World format 8, since a kept world from before has no site things.
+- **Not as I had described it:** I said the rule would say `place {kind = "site", near = ...}`. It cannot: the next site is placed from the way out of the *last* site of the way (two are kept ahead so that one is never placed where the player has just been), which the site being gone into does not know while the way is kept by the host. So the ask is `along` a character. `near` comes with the first rule that knows where.
+- **Still the host's with no rule asking:** the two sites placed before a new character is in the world (`Host::begin`, which also picks the start by whether they can be placed), and looking for what a way lacks as a character joins.
+- Check: `checks_way` in hostcheck (put inside, placed; put at the way out, through); removing `site.luau` fails three checks.
+
+**Facts found:** a site is made from its number and placement alone (`world::made(number, placement)`); `Places::add` and `Following::site` take sites only in the order placed; nothing removes one; the stage and renderer cannot drop a site's meshes; sites are placed up to 1,100 m off (`kSitesWithin`) with a tower 36 m high.
+
+Related: [[telling-clients-what-they-need]], [[world-as-pipeline]], [[world-storage-direction]].

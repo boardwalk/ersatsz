@@ -307,6 +307,10 @@ public:
     [[nodiscard]] Whole whole(world::Sector column) const;
     void put(Whole whole);
     void drop(world::Sector column);
+    // What the rules said to the world in the tick just taken, in the
+    // order of their turns (Turn::world): for whoever runs the simulation
+    // to do something about before the next.
+    [[nodiscard]] const std::vector<Message>& said() const;
     // In the tick just taken, what went from over one column to over
     // another that those between could not see: something said, or a
     // character through a portal. From which, and to which.

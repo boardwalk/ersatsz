@@ -29,10 +29,12 @@
 #include "sim/sim.h"
 #include "store/store.h"
 #include "world/dungeon.h"
+#include "world/made_dungeon.h"
 #include "world/map.h"
 #include "world/map_land.h"
 #include "world/pieces.h"
 #include "world/position.h"
+#include "world/site.h"
 
 #include <algorithm>
 #include <array>
@@ -44,6 +46,7 @@
 #include <exception>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -53,6 +56,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -77,6 +81,11 @@ struct Heard {
     std::vector<game::Characters> lists;
     std::vector<game::Going> goings;
     std::size_t placed = 0;
+    // The numbers of the sites told of, and of those told to be gone; and
+    // each one told of, as it was told.
+    std::vector<std::uint32_t> sites;
+    std::vector<std::uint32_t> gone;
+    std::map<std::uint32_t, world::Site> told_sites;
     std::size_t worlds = 0;
     int logged_in = 0;
     std::vector<session::Unseated> left;
@@ -125,8 +134,12 @@ Heard heard(session::Server& host) {
             all.lists.push_back(*list);
         } else if (const auto* going = std::get_if<game::Going>(&each)) {
             all.goings.push_back(*going);
-        } else if (std::holds_alternative<game::Placed>(each)) {
+        } else if (const auto* placed = std::get_if<game::Placed>(&each)) {
             all.placed += 1;
+            all.sites.push_back(placed->site.number);
+            all.told_sites[placed->site.number] = placed->site.placement.site;
+        } else if (const auto* unplaced = std::get_if<game::Unplaced>(&each)) {
+            all.gone.push_back(unplaced->number);
         } else if (std::holds_alternative<game::World>(each)) {
             all.worlds += 1;
         } else if (const auto* gone = std::get_if<session::Unseated>(&each)) {
@@ -180,7 +193,8 @@ struct Follower {
         std::deque<session::Told>& told = apart ? link->told : sorted(link).following;
         for (; !told.empty(); told.pop_front()) {
             const session::Told& each = told.front();
-            if (std::unique_ptr<game::Following> world = game::begins(each)) {
+            if (std::unique_ptr<game::Following> world =
+                    kinds ? game::begins(each, kinds()) : game::begins(each)) {
                 // The first client is told the world again as each player
                 // joins: only the first begins anything.
                 if (replica == nullptr) {
@@ -229,6 +243,9 @@ struct Follower {
     std::unique_ptr<session::Replica> replica;
     bool good = true;
     int ticks = 0;
+    // The rules of the kinds of thing there are, where the host was given
+    // others than the game's own.
+    std::function<sim::Kinds()> kinds;
     // Every character it has been told anything was asked of, and every
     // one it has been told how the player of looks at the world.
     std::set<sim::CharacterId> asked_of;
@@ -1486,7 +1503,9 @@ void checks_sites_sound(const world::Placement& placed) {
     long_cut.site.cutting.length = 1'000'000;
     long_cut.site.cutting.rims.assign(125'000, long_cut.site.cutting.top + 1);
     world::Placement towers = placed;
-    towers.site.tower.assign(1000, towers.site.tower.front());
+    // A copy of its first box: the tower is not read while it is filled.
+    const world::Box storey = towers.site.tower.front();
+    towers.site.tower.assign(1000, storey);
     expect(world::sound(placed.site) && !refused(placed) && refused(wide) && refused(far) &&
                refused(long_cut) && refused(towers),
            "a site that was placed is made again, and one that could not have been found is "
@@ -1603,7 +1622,7 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
     if (!again) {
         return;
     }
-    checks_sites_sound(again->state.places->sites().front().placement);
+    checks_sites_sound(again->state.places->sites().begin()->second.placement);
     // What it kept of its things, by the column each is over.
     const std::vector<std::string> left_things = kept_things(*again->state.store);
     expect(count_of(left_things, "baddie") == 3 && count_of(left_things, "door") >= 2 &&
@@ -1743,6 +1762,224 @@ void checks_parts(const std::shared_ptr<const world::MapLand>& map) {
            "otherwise than the host");
 }
 
+// A kind of thing for these checks: one that waits so many ticks, asks the
+// world what it carries to ask, and is gone.
+class Asks final : public sim::Kind {
+public:
+    void step(sim::Turn& turn) const override {
+        const auto number = [&](std::string_view name) {
+            const sim::Value* value = turn.carried(turn.self(), name);
+            const double* is = value != nullptr ? std::get_if<double>(value) : nullptr;
+            return is != nullptr ? *is : 0.0;
+        };
+        if (const double wait = number("wait"); wait > 0.0) {
+            turn.carry(turn.self(), "wait", wait - 1.0);
+            return;
+        }
+        const sim::Value* ask = turn.carried(turn.self(), "ask");
+        if (const auto* what = ask != nullptr ? std::get_if<std::string>(ask) : nullptr) {
+            turn.world(*what, {{"seed", number("seed")}, {"site", number("site")}});
+        }
+        turn.destroy(turn.self());
+    }
+};
+
+// What is put on the land can be changed and taken away, and only a rule
+// of the simulation asks for it: here, things of a kind of the checks' own,
+// which lie by where the player comes in.
+void checks_placed(const std::shared_ptr<const world::MapLand>& map,
+                   const std::filesystem::path& keep) {
+    const game::WorldSetup setup = {.start = std::nullopt, .keep = keep, .block = 4, .levels = 11};
+    constexpr double kSeed = 987654.0;
+    std::size_t sites_left = 0;
+    {
+        std::optional<game::Opened> opened = game::open_world(*map, setup);
+        if (!opened) {
+            expect(false, "a world is begun, to change what is placed in it");
+            return;
+        }
+        // One that asks for the first site to be made again from another
+        // seed, after a second; and one that asks for the second to be
+        // taken away, a second after that.
+        const world::Position by = world::moved(opened->level.start, {3.0F, 0.0F, 3.0F});
+        sim::ThingsKept things;
+        things.next_id = sim::IdAllocator::kFirst + sim::IdAllocator::kBlock;
+        things.things.push_back({
+            .id = sim::IdAllocator::kFirst,
+            .kind = "asks",
+            .owner = 0,
+            .place = by,
+            .carrying =
+                {{"ask", std::string("replace")}, {"seed", kSeed}, {"site", 1.0}, {"wait", 60.0}},
+            .velocity = {},
+        });
+        things.things.push_back({
+            .id = sim::IdAllocator::kFirst + 1,
+            .kind = "asks",
+            .owner = 0,
+            .place = by,
+            .carrying = {{"ask", std::string("unplace")}, {"site", 2.0}, {"wait", 120.0}},
+            .velocity = {},
+        });
+        opened->state.things = std::move(things);
+        const auto kinds = [] {
+            sim::Kinds all = game::kinds();
+            all.emplace("asks", std::make_unique<Asks>());
+            return all;
+        };
+        session::Server host(game::host(std::move(opened->level), std::move(opened->state), map,
+                                        false, {}, kinds()));
+        Follower follower(host);
+        follower.kinds = kinds;
+        static_cast<void>(heard(host));
+        // More sites may be placed as it goes, whenever looking for one is
+        // done: the sites there are, are those told of and not told gone.
+        std::set<std::uint32_t> there;
+        const auto told = [&](const Heard& heard_now) {
+            there.insert(heard_now.sites.begin(), heard_now.sites.end());
+            for (const std::uint32_t number : heard_now.gone) {
+                there.erase(number);
+            }
+            return heard_now;
+        };
+        const Heard first =
+            told(logs_in(host, 1, "ann")
+                     ? asked(host, game::Join{.seat = 1, .character = {}, .name = "Ann"})
+                     : Heard());
+        expect(first.welcomes.size() == 1 && there.contains(1) && there.contains(2),
+               "a player joins a world, and two sites are placed ahead");
+        const auto ticks = [&](int count) {
+            for (int tick = 0; tick < count; ++tick) {
+                host.tick();
+            }
+            return told(heard(host));
+        };
+        const Heard before = ticks(30);
+        expect(follower.in_step(host) && follower.holes() == there.size() &&
+                   std::ranges::count(before.sites, 1U) == 0 && before.gone.empty(),
+               "which one that follows has, and nothing more is told of them");
+        const Heard changed = ticks(60);
+        expect(std::ranges::count(changed.sites, 1U) == 1 && changed.gone.empty() &&
+                   follower.in_step(host) && follower.holes() == there.size(),
+               "a rule asks for a site to be changed: the clients are told of it again, as it "
+               "now is, and one that follows has it so");
+        const Heard taken = ticks(60);
+        expect(taken.gone == std::vector<std::uint32_t>{2} && !there.contains(2) &&
+                   follower.in_step(host) && follower.holes() == there.size(),
+               "and for one to be taken away: the clients are told it is gone, and one that "
+               "follows has it no longer");
+        sites_left = there.size();
+    }
+    // Opened again: what the host kept.
+    std::optional<game::Opened> again = game::open_world(*map, setup);
+    if (!again) {
+        expect(false, "the world is opened again after what was placed was changed");
+        return;
+    }
+    const world::Places& places = *again->state.places;
+    const world::PlacedSite* one = places.find(1);
+    expect(one != nullptr && one->placement.seed == static_cast<std::uint64_t>(kSeed) &&
+               places.find(2) == nullptr && places.sites().size() == sites_left,
+           "the site that was changed is kept as it was changed, and the one taken away is "
+           "not kept");
+    expect(places.next() >= 3, "and no site to come is given the number of the one that went");
+    // The keys and doors there are, are those of the site there is, as it
+    // now is.
+    const std::vector<std::string> things = kept_things(*again->state.store);
+    const auto count_of = [&](std::string_view kind) {
+        return static_cast<std::size_t>(
+            std::ranges::count_if(things, [&](const std::string& thing) {
+                return thing.find(std::format(" {} ", kind)) != std::string::npos;
+            }));
+    };
+    std::size_t locks = 0;
+    for (const auto& [number, site] : places.sites()) {
+        locks += site.dungeon.locks.size();
+    }
+    expect(one != nullptr && locks > 0 && count_of("door") == locks && count_of("key") == locks &&
+               count_of("site") == places.sites().size() && count_of("asks") == 0,
+           "the keys and doors of what was there went with it, and those of what is there now "
+           "are there, with the thing that stands for each site");
+}
+
+// A player's way goes on by what the rules of the simulation say, and by
+// nothing the host sees for itself: the thing that stands for a site asks
+// for one more when a character goes into its dungeon, and says who has
+// come out of its way out.
+void checks_way(const std::shared_ptr<const world::MapLand>& map) {
+    const game::WorldSetup setup = {
+        .start = std::nullopt,
+        .keep = std::nullopt,
+        .block = 4,
+        .levels = 11,
+    };
+    std::optional<game::Opened> opened = game::open_world(*map, setup);
+    if (!opened) {
+        expect(false, "a world is begun, for a player to go along a way in");
+        return;
+    }
+    session::Server host(
+        game::host(std::move(opened->level), std::move(opened->state), map, false));
+    Follower follower(host);
+    std::map<std::uint32_t, world::Site> sites;
+    std::optional<game::Going> going;
+    const auto told = [&](const Heard& now) {
+        for (const auto& [number, site] : now.told_sites) {
+            sites[number] = site;
+        }
+        if (!now.goings.empty()) {
+            going = now.goings.back();
+        }
+    };
+    const auto ticks = [&](int count) {
+        for (int tick = 0; tick < count; ++tick) {
+            host.tick();
+        }
+        told(heard(host));
+    };
+    const auto put = [&](const world::Position& feet) {
+        told(asked(host, game::Place{.seat = 1, .feet = feet}));
+        ticks(3);
+    };
+    told(asked(host, game::Join{.seat = 1, .character = {}, .name = "Ann"}));
+    ticks(10);
+    const game::Going at_first{.seat = 1, .site = 1, .done = 0};
+    if (!sites.contains(1) || !sites.contains(2) || going != at_first) {
+        expect(false, "a player joins a world, and is going to the first of two sites ahead");
+        return;
+    }
+    const world::Site first = sites.at(1);
+    const world::Site second = sites.at(2);
+    const auto way_out = [](const world::Site& site) {
+        return world::moved(world::position_of(site.cutting.out), {0.5F, 0.5F, 0.0F});
+    };
+    // By the way out of the first, and of the second, without having been
+    // in either; and just inside the way into the second.
+    put(way_out(first));
+    put(way_out(second));
+    put(world::moved(world::made_mouth(second.envelope), {2.0F, 0.5F, 0.0F}));
+    ticks(30);
+    expect(sites.size() == 2 && going == at_first,
+           "one who comes to a way out from outside has not been through, and going into a "
+           "site that is not the next of their way asks for nothing");
+    // Just inside the way into the first: the site after the two is asked
+    // for, and is looked for aside, which takes as long as it takes.
+    put(world::moved(world::made_mouth(first.envelope), {2.0F, 0.5F, 0.0F}));
+    const auto began = std::chrono::steady_clock::now();
+    while (sites.size() < 3 && std::chrono::steady_clock::now() - began < std::chrono::seconds(5)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        ticks(1);
+    }
+    expect(sites.size() == 3 && going == at_first && follower.in_step(host),
+           "the rule of a site asks for one more along the way of a character that goes into "
+           "its dungeon, and it is placed");
+    // And from inside it to its way out, as its portal puts them.
+    put(way_out(first));
+    const game::Going at_second{.seat = 1, .site = 2, .done = 1};
+    expect(going == at_second && follower.in_step(host),
+           "and says who has come out of its way out, who then goes on to the next");
+}
+
 int run(const char* map_path) {
     const physics::Runtime runtime;
     checks_level();
@@ -1772,6 +2009,9 @@ int run(const char* map_path) {
     checks_world(map, keep, map_path);
     std::error_code error;
     std::filesystem::remove_all(keep, error);
+    checks_placed(map, keep);
+    std::filesystem::remove_all(keep, error);
+    checks_way(map);
     checks_accounts(map, keep);
     std::filesystem::remove_all(keep, error);
     std::printf("ersatsz-hostcheck: %d of %d checks passed\n", checks - failures, checks);

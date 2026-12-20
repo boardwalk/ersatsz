@@ -2,6 +2,7 @@
 
 #include "game/carried.h"
 #include "game/following.h"
+#include "game/locks.h"
 #include "game/said.h"
 #include "session/said.h"
 #include "world/map_land.h"
@@ -32,15 +33,18 @@ using Asked = std::variant<Input, Looked, Follow, Reached, game::List, game::Joi
                            game::Mode, game::Place, game::Login>;
 using Told = std::variant<Began, Ticked, Dropped, Seated, Unseated, game::World, game::Accounts,
                           game::LoggedIn, game::Denied, game::Characters, game::Welcome,
-                          game::Refused, game::Placed, game::Going>;
+                          game::Refused, game::Placed, game::Unplaced, game::Going>;
 
 } // namespace session
 
 namespace game {
 
 // The world as one that follows begins with it, if something told is what
-// a world begins from: nothing if it is not.
+// a world begins from: nothing if it is not. With the rules of the kinds
+// of thing there are, which are the host's: the game's own, which are read
+// only when a world does begin, or those given.
 [[nodiscard]] std::unique_ptr<Following> begins(const session::Told& told);
+[[nodiscard]] std::unique_ptr<Following> begins(const session::Told& told, sim::Kinds kinds);
 
 // Whether something told can go as bytes: not a level that nothing makes
 // again from a recipe.
@@ -50,7 +54,7 @@ namespace game {
 // not go as they are, since either end can make them. A level goes as its
 // recipe, and is made here with the map of the world read from where this
 // is given; a site as how it was placed, and they have to come in the
-// order they were placed.
+// number it has.
 class Arrival {
 public:
     explicit Arrival(std::string map_path);
@@ -61,9 +65,8 @@ public:
 private:
     std::string map_path_;
     // The land of the map the level is made from, if it is made from one,
-    // kept for as long as this is; and the sites made so far.
+    // kept for as long as this is.
     std::shared_ptr<const world::MapLand> map_;
-    world::Places places_;
 };
 
 } // namespace game

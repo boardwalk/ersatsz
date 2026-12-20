@@ -674,20 +674,32 @@ public:
     // meshes yet among them, to be drawn. They come into view over kFadeIn
     // if they are to `fade`, or at once.
     void show_sites(bool fade) {
-        const std::size_t first = meshes_.pieces.size();
-        for (std::size_t piece = first; piece < shared_.pieces.pieces.size(); ++piece) {
-            meshes_.pieces.push_back(shared_.pieces.pieces.at(piece));
+        // Each as it was shown, if it was; and one that is new comes into
+        // view.
+        std::vector<view::DungeonMeshes::Placed> now = shared_.pieces.pieces;
+        bool changed = now.size() != meshes_.pieces.size();
+        for (view::DungeonMeshes::Placed& each : now) {
+            const auto was = std::ranges::find(meshes_.pieces, each.mesh.value,
+                                               [](const auto& piece) { return piece.mesh.value; });
+            if (was != meshes_.pieces.end()) {
+                each.shown = was->shown;
+                continue;
+            }
+            changed = true;
+            if (fade) {
+                each.shown = 0.0F;
+                appearing_.push_back({.mesh = each.mesh, .along = 0.0F});
+            }
         }
-        for (std::size_t piece = meshes_.buried.size(); piece < shared_.pieces.buried.size();
-             ++piece) {
-            meshes_.buried.push_back(shared_.pieces.buried.at(piece));
-        }
-        if (meshes_.pieces.size() == first) {
+        meshes_.pieces = std::move(now);
+        meshes_.buried = shared_.pieces.buried;
+        std::erase_if(appearing_, [&](const Appearing& appearing) {
+            return std::ranges::find(meshes_.pieces, appearing.mesh.value, [](const auto& piece) {
+                       return piece.mesh.value;
+                   }) == meshes_.pieces.end();
+        });
+        if (!changed) {
             return;
-        }
-        for (std::size_t piece = first; fade && piece < meshes_.pieces.size(); ++piece) {
-            meshes_.pieces.at(piece).shown = 0.0F;
-            appearing_.push_back({.piece = piece, .along = 0.0F});
         }
         // The spaces may have moved among themselves.
         here_ = std::nullopt;
@@ -993,7 +1005,11 @@ private:
     void fade_in(float seconds) {
         for (Appearing& appearing : appearing_) {
             appearing.along = ease::toward(appearing.along, 1.0F, seconds / kFadeIn);
-            meshes_.pieces.at(appearing.piece).shown = ease::slow_ends(appearing.along);
+            const auto piece = std::ranges::find(meshes_.pieces, appearing.mesh.value,
+                                                 [](const auto& each) { return each.mesh.value; });
+            if (piece != meshes_.pieces.end()) {
+                piece->shown = ease::slow_ends(appearing.along);
+            }
         }
         std::erase_if(appearing_,
                       [](const Appearing& appearing) { return appearing.along >= 1.0F; });
@@ -1223,7 +1239,7 @@ private:
     // The meshes of pieces coming into view, and how far along they are,
     // from 0 to 1.
     struct Appearing {
-        std::size_t piece = 0;
+        render::MeshId mesh;
         float along = 0.0F;
     };
     std::vector<Appearing> appearing_;
@@ -1353,6 +1369,11 @@ public:
         told_.erase(told_.begin());
         shared_.portals.assign(shared_.level.portals.begin(), shared_.level.portals.end());
         shared_.pieces = view::add_piece_meshes(renderer, shared_.level);
+        // The level as it is before any site, which those there are are
+        // put into again whenever one comes, changes or goes.
+        base_ = shared_.level;
+        base_pieces_ = shared_.pieces.pieces.size();
+        base_buried_ = shared_.pieces.buried.size();
         if (replayed_) {
             listen(false);
         } else {
@@ -2167,6 +2188,8 @@ private:
     // A site has been placed: its meshes are made, `aside` or here and now,
     // and with them it is put into the level.
     void placed(const game::Placed& site, std::vector<world::Box>& holes, bool aside) {
+        // One that is told again before it was made is made as it now is.
+        forget_coming(site.site.number);
         std::optional<world::Land> land = land_with(site.site.hole);
         if (!aside) {
             put_site(site, view::make_site(land ? &*land : nullptr, site.site.dungeon), holes);
@@ -2192,16 +2215,91 @@ private:
         }
     }
 
-    // Puts a site into the level, with its meshes.
-    void put_site(const game::Placed& placed, view::SiteMade made, std::vector<world::Box>& holes) {
-        world::Dungeon& level = shared_.level;
-        if (level.land) {
-            level.land->holes.push_back(placed.site.hole);
+    // A site whose meshes were being made is not wanted as it was: what is
+    // being made is left to finish by itself.
+    void forget_coming(std::uint32_t number) {
+        for (auto each = coming_.begin(); each != coming_.end();) {
+            if (each->placed.site.number == number) {
+                unwanted_sites_.push_back(std::move(each->made));
+                each = coming_.erase(each);
+            } else {
+                ++each;
+            }
         }
-        world::add_spaces(level, placed.site.dungeon);
-        std::ranges::copy(placed.site.dungeon.portals, std::back_inserter(shared_.portals));
-        view::add_site_pieces(shared_.renderer, shared_.pieces, std::move(made));
+        std::erase_if(unwanted_sites_, [](const auto& made) { return made.ready(); });
+    }
+
+    // A mesh for something of a site's: one that a site taken out has
+    // left, if there is one.
+    [[nodiscard]] render::MeshId site_mesh(render::PackedMesh made) {
+        if (spare_meshes_.empty()) {
+            return shared_.renderer.add_mesh(std::move(made));
+        }
+        const render::MeshId mesh = spare_meshes_.back();
+        spare_meshes_.pop_back();
+        shared_.renderer.replace_mesh(mesh, std::move(made));
+        return mesh;
+    }
+
+    // Puts a site into the level, with its meshes: in place of what was
+    // there of that number, if anything was.
+    void put_site(const game::Placed& placed, view::SiteMade made, std::vector<world::Box>& holes) {
+        take_site(placed.site.number, holes);
+        Shown shown{
+            .site = placed.site,
+            .origin = made.origin,
+            .pieces = site_mesh(std::move(made.pieces)),
+            .buried = std::nullopt,
+        };
+        if (made.buried) {
+            shown.buried = site_mesh(std::move(*made.buried));
+        }
+        sites_.insert_or_assign(placed.site.number, std::move(shown));
+        relevel();
         holes.push_back(placed.site.hole);
+    }
+
+    // Takes a site out of the level, if it is in it: its meshes are spare,
+    // with nothing in them, and the land is whole again where its cutting
+    // was.
+    void take_site(std::uint32_t number, std::vector<world::Box>& holes) {
+        const auto found = sites_.find(number);
+        if (found == sites_.end()) {
+            return;
+        }
+        const auto spare = [&](render::MeshId mesh) {
+            shared_.renderer.replace_mesh(mesh, render::PackedMesh{});
+            spare_meshes_.push_back(mesh);
+        };
+        spare(found->second.pieces);
+        if (found->second.buried) {
+            spare(*found->second.buried);
+        }
+        holes.push_back(found->second.site.hole);
+        sites_.erase(found);
+        relevel();
+    }
+
+    // The level is as it was before any site, with each site there is put
+    // into it: its spaces, to be looked into; its portals; the hole in the
+    // land over its cutting; and its meshes, to be drawn.
+    void relevel() {
+        world::Dungeon level = base_;
+        shared_.portals.assign(level.portals.begin(), level.portals.end());
+        shared_.pieces.pieces.resize(base_pieces_);
+        shared_.pieces.buried.resize(base_buried_);
+        for (const auto& [number, shown] : sites_) {
+            if (level.land) {
+                level.land->holes.push_back(shown.site.hole);
+            }
+            world::add_spaces(level, shown.site.dungeon);
+            std::ranges::copy(shown.site.dungeon.portals, std::back_inserter(shared_.portals));
+            shared_.pieces.pieces.push_back({.mesh = shown.pieces, .origin = shown.origin});
+            if (shown.buried) {
+                shared_.pieces.buried.push_back({.mesh = *shown.buried, .origin = shown.origin});
+            }
+        }
+        shared_.level = std::move(level);
     }
 
     // What the host has told and the stage has not taken, in order.
@@ -2241,6 +2339,9 @@ private:
                 login_answered(denied->seat, false, denied->wait);
             } else if (const auto* site = std::get_if<game::Placed>(&each)) {
                 placed(*site, holes, aside);
+            } else if (const auto* taken = std::get_if<game::Unplaced>(&each)) {
+                forget_coming(taken->number);
+                take_site(taken->number, holes);
             }
         }
     }
@@ -2297,8 +2398,25 @@ private:
     // Proofs still being made for those who stayed out after all.
     std::vector<work::Aside<account::Proof>> unwanted_;
     // The sites that have been placed and are not in the level yet, in the
-    // order they were placed in.
+    // order they were placed in; and meshes still being made of sites that
+    // are not wanted as they were.
     std::deque<Coming> coming_;
+    std::vector<work::Aside<view::SiteMade>> unwanted_sites_;
+    // The level as it was told, before any site; how many of the meshes
+    // that every seat draws are its own; the sites that are in the level,
+    // by number, each with its meshes and the cell they are measured from;
+    // and the meshes that sites taken out have left.
+    struct Shown {
+        world::PlacedSite site;
+        world::Cell origin;
+        render::MeshId pieces;
+        std::optional<render::MeshId> buried;
+    };
+    world::Dungeon base_;
+    std::size_t base_pieces_ = 0;
+    std::size_t base_buried_ = 0;
+    std::map<std::uint32_t, Shown> sites_;
+    std::vector<render::MeshId> spare_meshes_;
     // A seat that is saying who its player is, until the host answers; and
     // for whoever waits for one, the last answer, the characters last
     // listed, and why a player was last not let in.

@@ -269,6 +269,40 @@ worth building, which are in `ideas.md`.
   player's character, since 2026-12-20. To come: a site whole only
   where a client holds the simulation, and only what of it stands above
   ground as far as it is seen, about two kilometres.
+- **A site is the only kind of thing that can be put on the land.** What
+  is placed can be changed and taken away since 2026-12-20, each by its
+  own number, and only a rule of the simulation asks for it
+  (`sim:world`); but a site can be changed only to another dungeon in
+  the same place.
+- **A rule can ask for a site only along a character's way.** Since
+  2026-12-20 the thing that stands for a site (`assets/kinds/site.luau`)
+  sees who goes into its dungeon and who comes out, and asks the world
+  for the next site; the host no longer watches where characters are.
+  But which sites are a player's, and how far along they are, is still
+  kept by the host, so the rule cannot say where the next one goes: it
+  says whose way, and the host knows where that has got to. Nothing can
+  ask for a site near a place yet.
+- **The first sites of a way are placed by the host, with no rule
+  asking.** A new character's start is chosen where two sites can be
+  placed ahead, before the character is in the simulation, so that they
+  are there when the player first looks; and a character that comes in
+  with fewer than two ahead has them looked for as it joins.
+- **A site's rule looks at everything near it every tick** to find the
+  characters, keys and doors among them. For two sites that is about a
+  microsecond a simulated tick, too little to show in a local run
+  (0.015 ms a tick with the rule or without). It shows on a client some
+  way from its host, which simulates about nine ticks for each one it
+  is told: 0.125 to 0.133 ms at 80 ms. Every rule that wants only the
+  characters pays the same.
+- **A site remembers who was in it only while it is awake.** A character
+  taken out of a dungeon and put straight at its way out some time
+  later, as only an admin can be, counts as having come through.
+- **A key that someone holds outlives its lock.** When a site is changed
+  or taken away its keys and doors that lie go with it, and a key in a
+  character's hand is left: a site made again has locks of the same
+  ids, so such a key opens the new door.
+- **A journey passes over a site that has been taken away** as if the
+  player had been through it, and says nothing of it.
 
 ## The transport
 

@@ -31,6 +31,8 @@ struct Site {
     Cutting cutting;
     // The tower: boxes of stone, from the lowest up.
     std::vector<Box> tower;
+
+    bool operator==(const Site&) const = default;
 };
 
 // Whether a site is one that could have been found: somewhere in the

@@ -70,15 +70,19 @@ public:
     // The site the player is going to, if there is one.
     [[nodiscard]] std::optional<std::uint32_t> going_to() const;
 
-    // To be told where the player is, now and then: if they have gone into
-    // the dungeon of the site they were to go into next, they have, and
-    // the next site is wanted. Whether they had.
-    bool went_in(const Position& feet);
+    // To be told that the player has gone into the dungeon of a site: if
+    // that is the site they were to go into next, they have, and the next
+    // site is wanted. Whether it was.
+    bool went_in(std::uint32_t site);
 
-    // To be told when a portal has put the player somewhere: if that is
-    // the way out of the site they were going to, it is done, and they go
-    // on to the next. Whether it was.
-    bool came_out(const Position& feet);
+    // To be told that the player has come out of the way out of a site: if
+    // that is the site they were going to, it is done, and they go on to
+    // the next. Whether it was.
+    bool came_out(std::uint32_t site);
+
+    // To be told that a site has been taken away: one of their way that is
+    // no longer there is as good as gone through.
+    void pass_over();
 
     // Places for a bot to walk to: from where the player is, the way to
     // each site ahead and round it, in order. It grows as sites are placed.

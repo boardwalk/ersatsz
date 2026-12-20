@@ -118,11 +118,12 @@ struct DungeonMeshes {
         render::PackedMesh mesh;
     };
     // They are made aside, in parts. What has been cut out of the land
-    // since they were begun is not cut out of them: how many holes the
-    // land had then says which they are.
+    // since they were begun is not cut out of them, and what has been
+    // filled in again is not filled in: the holes the land had then say
+    // which those are.
     struct Making {
         world::Cell round;
-        std::size_t holes = 0;
+        std::vector<world::Box> holes;
         std::vector<work::Aside<std::vector<Made>>> parts;
     };
     std::optional<Making> making;
@@ -162,12 +163,11 @@ struct SiteMade {
 };
 [[nodiscard]] SiteMade make_site(const world::Land* land, const world::Dungeon& site);
 
-// Adds a site's meshes, once made, to the meshes whose pieces the views of
-// a level copy; and, once the land's surface has been taken away over its
-// cutting, has the tiles that are drawn there made again, at once, each
-// once however many of the views draw it. Tiles that are being made aside
-// meanwhile are put right when they come (follow_land).
-void add_site_pieces(render::Renderer& renderer, DungeonMeshes& meshes, SiteMade made);
+// Once the land's surface has been taken away over a site's cutting, or
+// is whole again where one was, has the tiles that are drawn there made
+// again, at once, each once however many of the views draw it. Tiles that
+// are being made aside meanwhile are put right when they come
+// (follow_land).
 void remake_land(render::Renderer& renderer, const world::Dungeon& level,
                  std::span<DungeonMeshes* const> views, const world::Box& over);
 

@@ -113,6 +113,8 @@ constexpr Cell operator-(Cell a, Cell b) {
 struct Box {
     Cell low;  // its lowest corner
     Cell size; // how many cells it is along x, y and z
+
+    friend constexpr bool operator==(const Box&, const Box&) = default;
 };
 
 // A size or a step in cells, as metres. Exact.

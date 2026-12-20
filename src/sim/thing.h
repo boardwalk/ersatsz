@@ -141,6 +141,13 @@ public:
     // depend on its being heard.
     virtual void send(ThingId to, std::string what, Values with) = 0;
 
+    // Says something to the world, which is whoever runs the simulation:
+    // it hears it once the tick is taken, and does what it will about it
+    // before the next. That is how a rule has something done that is not
+    // the simulation's to do: something put on the land, changed there or
+    // taken off it.
+    virtual void world(std::string what, Values with) = 0;
+
     // Has its own thing go over the ground at a velocity this tick, if it
     // walks (kWalks): it stands still in a tick it is not told to go in.
     // This is done as the tick is taken, whatever comes of the turn.

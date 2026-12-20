@@ -174,12 +174,16 @@ struct Refused {
     static constexpr std::string_view kNameTaken = "taken";
 };
 
-// A site that has been placed in the world: each one there is, oldest
-// first, after the world, and then each as it is placed. Every client is
-// told.
+// A site that is in the world: each one there is, after the world, then
+// each as it is placed, and one that is changed again, as it now is. And
+// a site that has been taken out of the world. Every client is told.
 struct Placed {
     static constexpr std::string_view kName = "placed";
     world::PlacedSite site;
+};
+struct Unplaced {
+    static constexpr std::string_view kName = "unplaced";
+    std::uint32_t number = 0;
 };
 
 // Where a player's way through the world has got to: the site they are

@@ -49,3 +49,4 @@
 - [Nothing in the repo from testing](nothing-in-the-repo-from-testing.md) — 2026-12-20: checks and my own scripts write to temporary folders, never the repo, empty directories included; how the 1,505 strays happened
 - [Work out of frames](work-out-of-frames.md) — 2026-12-20: src/work, one pool and one allowance a frame that jobs ask, taken from bzr's frame budget; what a windowed run measured; how to run in a window by hand, not as a regular thing
 - [Telling clients what they need](telling-clients-what-they-need.md) — 2026-12-20: a client holds only the groups of awake columns its characters are in; the user's decisions, why groups are exact, the protocol, how far it is built
+- [Placements](placements.md) — 2026-12-20: a general mechanism for what is put on the land, sites first: added, changed and removed, only by a thing's rule (B: a site's own rule asks for the next along a way); whole where a client holds the simulation, outside to 2 km; four steps

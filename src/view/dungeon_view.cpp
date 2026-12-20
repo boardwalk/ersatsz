@@ -462,19 +462,6 @@ SiteMade make_site(const world::Land* land, const world::Dungeon& site) {
     return made;
 }
 
-void add_site_pieces(render::Renderer& renderer, DungeonMeshes& meshes, SiteMade made) {
-    meshes.pieces.push_back({
-        .mesh = renderer.add_mesh(std::move(made.pieces)),
-        .origin = made.origin,
-    });
-    if (made.buried) {
-        meshes.buried.push_back({
-            .mesh = renderer.add_mesh(std::move(*made.buried)),
-            .origin = made.origin,
-        });
-    }
-}
-
 void remake_land(render::Renderer& renderer, const world::Dungeon& level,
                  std::span<DungeonMeshes* const> views, const world::Box& over) {
     if (!level.land) {
@@ -519,8 +506,17 @@ void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, Dung
         }
         const work::Item timed(kLandWork);
         put_in_place(renderer, land, meshes, meshes.making->round, gathered(meshes.making->parts));
-        for (std::size_t hole = meshes.making->holes; hole < land.holes.size(); ++hole) {
-            remake_tiles(renderer, land, meshes, land.holes[hole]);
+        // Over every hole there is now and was not, or was and is not.
+        const std::vector<world::Box>& then = meshes.making->holes;
+        for (const world::Box& hole : land.holes) {
+            if (std::ranges::find(then, hole) == then.end()) {
+                remake_tiles(renderer, land, meshes, hole);
+            }
+        }
+        for (const world::Box& hole : then) {
+            if (std::ranges::find(land.holes, hole) == land.holes.end()) {
+                remake_tiles(renderer, land, meshes, hole);
+            }
         }
         meshes.making.reset();
     }
@@ -536,7 +532,7 @@ void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, Dung
     }
     meshes.making = DungeonMeshes::Making{
         .round = focus,
-        .holes = land.holes.size(),
+        .holes = land.holes,
         .parts = start_tiles(std::make_shared<const world::Land>(land),
                              std::make_shared<const std::vector<Wanted>>(std::move(wanted)), 0),
     };

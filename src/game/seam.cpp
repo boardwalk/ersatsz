@@ -10,7 +10,12 @@ namespace game {
 
 std::unique_ptr<Following> begins(const session::Told& told) {
     const auto* world = std::get_if<World>(&told);
-    return world != nullptr ? std::make_unique<Following>(world->level) : nullptr;
+    return world != nullptr ? std::make_unique<Following>(world->level, kinds()) : nullptr;
+}
+
+std::unique_ptr<Following> begins(const session::Told& told, sim::Kinds kinds) {
+    const auto* world = std::get_if<World>(&told);
+    return world != nullptr ? std::make_unique<Following>(world->level, std::move(kinds)) : nullptr;
 }
 
 bool goes_as_bytes(const session::Told& told) {
@@ -31,7 +36,7 @@ bool Arrival::arrived(session::Told& told) {
         world->level = std::move(made->level);
     } else if (auto* placed = std::get_if<Placed>(&told)) {
         try {
-            placed->site = places_.add(placed->site.placement);
+            placed->site = world::placed(placed->site.number, placed->site.placement);
         } catch (const std::exception&) {
             // Its dungeon cannot be made in it: not a site this build
             // places.

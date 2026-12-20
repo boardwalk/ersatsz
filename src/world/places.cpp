@@ -45,7 +45,9 @@ Box joined(const Box& a, const Box& b) {
     return {.low = low, .size = high - low};
 }
 
-PlacedSite made(std::uint32_t number, const Placement& placement) {
+} // namespace
+
+PlacedSite placed(std::uint32_t number, const Placement& placement) {
     const Site& site = placement.site;
     if (!sound(site)) {
         throw std::invalid_argument("a site is not one that could have been placed");
@@ -73,16 +75,23 @@ PlacedSite made(std::uint32_t number, const Placement& placement) {
     return placed;
 }
 
-} // namespace
-
 const PlacedSite& Places::add(const Placement& placement) {
-    const auto number = static_cast<std::uint32_t>(sites_.size() + 1);
-    return sites_.emplace_back(made(number, placement));
+    return put(next_, placement);
+}
+
+const PlacedSite& Places::put(std::uint32_t number, const Placement& placement) {
+    PlacedSite made = placed(number, placement);
+    next_ = std::max(next_, number + 1);
+    return sites_.insert_or_assign(number, std::move(made)).first->second;
+}
+
+bool Places::remove(std::uint32_t number) {
+    return sites_.erase(number) > 0;
 }
 
 PlacedNear Places::near(Cell low, Cell high) const {
     PlacedNear nearby;
-    for (const PlacedSite& site : sites_) {
+    for (const auto& [number, site] : sites_) {
         if (!overlap(site.extent, low, high)) {
             continue;
         }
@@ -103,7 +112,7 @@ PlacedNear Places::near(Cell low, Cell high) const {
 std::vector<Box> Places::extents() const {
     std::vector<Box> extents;
     extents.reserve(sites_.size());
-    for (const PlacedSite& site : sites_) {
+    for (const auto& [number, site] : sites_) {
         extents.push_back(site.extent);
     }
     return extents;
@@ -111,7 +120,7 @@ std::vector<Box> Places::extents() const {
 
 std::vector<Box> Places::marks() const {
     std::vector<Box> marks;
-    for (const PlacedSite& site : sites_) {
+    for (const auto& [number, site] : sites_) {
         for (const Box& mark : site_marks(site.placement.site)) {
             marks.push_back(mark);
         }

@@ -55,11 +55,12 @@ const logging::Tag kLog("game");
 // be read as it is, and then a world kept the old way is left where it is
 // and a new one begun; adding a field to what is kept does not need that
 // (see record/fields.h).
-constexpr std::uint64_t kFormat = 7;
+constexpr std::uint64_t kFormat = 8;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kThingsKey = "world/things";
 constexpr std::string_view kSites = "site/";
+constexpr std::string_view kNextSiteKey = "world/next_site";
 constexpr std::string_view kPlayers = "player/";
 constexpr std::string_view kHolding = "holding/";
 
@@ -139,12 +140,14 @@ bool read_world(WorldState& state) {
     bool good = true;
     state.store->scan(kSites, [&](std::string_view key, std::string_view bytes) {
         world::Placement placement;
-        // The sites have to come as they were placed, none missing.
-        good = read_record(bytes, placement) &&
-               key == numbered(kSites, state.places->sites().size() + 1);
+        // Each under its own number, which its key says.
+        std::uint32_t number = 0;
+        const std::string_view digits = key.substr(kSites.size());
+        const auto read = std::from_chars(digits.data(), digits.data() + digits.size(), number);
+        good = read.ec == std::errc() && number != 0 && read_record(bytes, placement);
         try {
             if (good) {
-                state.places->add(placement);
+                state.places->put(number, placement);
             }
         } catch (const std::exception&) {
             // A site its dungeon cannot be made in, as a newer rule has it.
@@ -171,8 +174,13 @@ bool read_world(WorldState& state) {
     if (!good) {
         logging::error(kLog, "what is kept of the world cannot be read");
     }
-    state.kept_sites = state.places->sites().size();
-    state.opened_sites = state.kept_sites;
+    // The number the next site gets: no number is ever given twice, since
+    // what was a site's, its locks among it, goes by its number.
+    std::uint32_t next = 0;
+    if (const std::optional<std::string> kept = state.store->get(kNextSiteKey);
+        kept && read_record(*kept, next)) {
+        state.places->next_is(next);
+    }
     return good;
 }
 
@@ -186,9 +194,8 @@ bool read_player(const WorldState& state, std::uint64_t number,
     }
     world::Player player;
     if (!read_record(*bytes, player) || !world::sound(player) ||
-        std::ranges::any_of(player.sites, [&](std::uint32_t site) {
-            return site > state.places->sites().size();
-        })) {
+        std::ranges::any_of(player.sites,
+                            [&](std::uint32_t site) { return site >= state.places->next(); })) {
         logging::error(kLog, "what is kept of player {} cannot be read", number);
         return false;
     }
@@ -244,6 +251,14 @@ world::Cell new_start(const world::MapLand& map, std::uint64_t number, int attem
     return cell;
 }
 
+// A number that goes with something a rule said, by name: nothing if there
+// is none, or it is less than nought.
+std::optional<double> number_in(const sim::Message& message, std::string_view name) {
+    const sim::Value* value = sim::value_of(message.with, name);
+    const double* number = value != nullptr ? std::get_if<double>(value) : nullptr;
+    return number != nullptr && *number >= 0.0 ? std::optional(*number) : std::nullopt;
+}
+
 } // namespace
 
 std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& setup) {
@@ -265,7 +280,7 @@ std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& se
 }
 
 Host::Host(world::Dungeon level, std::optional<WorldState> world,
-           std::shared_ptr<const world::MapLand> map, bool bot, Recipe made_from)
+           std::shared_ptr<const world::MapLand> map, bool bot, Recipe made_from, sim::Kinds kinds)
     : map_(std::move(map)), level_(std::move(level)), made_from_(std::move(made_from)),
       world_(std::move(world)), bot_(bot) {
     hole_new_sites();
@@ -275,7 +290,7 @@ Host::Host(world::Dungeon level, std::optional<WorldState> world,
                                    : sim::Ground();
     simulation_ = std::make_unique<sim::Simulation>(
         level_.pieces, ground, level_.portals,
-        world_ ? game::placed_near(*world_->places) : sim::Nearby(), game::kinds());
+        world_ ? game::placed_near(*world_->places) : sim::Nearby(), std::move(kinds));
     // What is over a column no character is near is kept aside, and those
     // that follow are told what a column wakes with.
     shelf_ = std::make_unique<Shelf>(
@@ -319,8 +334,8 @@ void Host::came(session::ClientId client) {
                               .kept = keeps_accounts(),
                               .realm = world_ ? world_->realm : account::Realm(),
                           });
-    for (std::size_t site = 0; site < holed_; ++site) {
-        server_->tell(client, Placed{.site = sites().at(site)});
+    for (const std::uint32_t number : told_sites_) {
+        server_->tell(client, Placed{.site = sites().at(number)});
     }
 }
 
@@ -341,8 +356,8 @@ void Host::went(session::ClientId client) {
 // before anything else.
 std::vector<Change> Host::before() const {
     std::vector<Change> changes;
-    for (std::size_t site = 0; site < holed_; ++site) {
-        const world::PlacedSite& placed = sites().at(site);
+    for (const std::uint32_t number : told_sites_) {
+        const world::PlacedSite& placed = sites().at(number);
         changes.emplace_back(Sited{.number = placed.number, .placement = placed.placement});
     }
     return changes;
@@ -362,23 +377,19 @@ Rules Host::rules() const {
     return {.characters_collide = true};
 }
 
-// After a tick. In the world scene, a second at a time, where each
-// character is goes on its player's trail; when it goes into the dungeon it
-// was to go into, or comes out of the way out of one, the next site is
-// looked for, aside while the world goes on, and the world is kept; and
-// once one has been found, it is placed, and the clients told.
+// After a tick. What the rules said to the world in it is done: that is
+// how anything is placed, changed or taken away. In the world scene, a
+// second at a time, where each character is goes on its player's trail;
+// and once a site that was looked for has been found, it is placed, and
+// the clients told.
 void Host::ticked() {
+    hear_rules();
     for (const std::unique_ptr<Playing>& playing : playing_) {
         // One that is out of the world goes nowhere in it.
         if (!playing->lifted) {
-            if (simulation_->portals(playing->character) != playing->portals) {
-                playing->portals = simulation_->portals(playing->character);
-                came_through_portal(*playing);
-            }
             follow(*playing);
         }
         place_what_was_found(*playing);
-        look_for_next(*playing);
         tell_going(*playing);
     }
     std::erase_if(abandoned_, [](const auto& search) { return search.ready(); });
@@ -456,7 +467,7 @@ void Host::through(Where column, const std::map<Where, std::size_t>& group_of,
         }
     };
     std::ranges::for_each(level_.portals, leads);
-    for (const world::PlacedSite& site : sites()) {
+    for (const auto& [number, site] : sites()) {
         std::ranges::for_each(site.dungeon.portals, leads);
     }
 }
@@ -973,12 +984,18 @@ void Host::leave(session::ClientId client, Seat seat) {
     // back.
     keep();
     lift(*playing);
-    // What is being looked for for them is not waited for.
-    if (playing->searching.valid()) {
+    // What is being looked for for them is not waited for: and whoever
+    // waited for it to be done, to have their own looked for, waits no
+    // longer.
+    const bool looking = playing->searching.valid();
+    if (looking) {
         abandoned_.push_back(std::move(playing->searching));
     }
     std::erase_if(playing_, [&](const auto& each) { return each.get() == playing; });
     server_->unseat(client, seat);
+    for (std::size_t next = 0; looking && next < playing_.size(); ++next) {
+        look_for_next(*playing_.at(next));
+    }
 }
 
 bool Host::clear_of_others(const Playing& playing, const world::Position& at) const {
@@ -1021,7 +1038,6 @@ void Host::start_again(Playing& playing, const world::Position& feet) {
     }
     lift(playing);
     playing.lifted = false;
-    playing.portals = 0;
     if (!world_ && playing_.size() == 1) {
         for (const world::Lock& lock : level_.locks) {
             hear(key_lies(lock));
@@ -1035,24 +1051,27 @@ void Host::keep() {
     if (!world_ || !world_->store) {
         return;
     }
-    // The sites that have been placed since the world was last kept, the
-    // things and the players who are in, all at once or not at all.
+    // The sites that have been placed, changed or taken away since the
+    // world was last kept, the things and the players who are in, all at
+    // once or not at all.
     // The store takes them and writes them behind: nothing here waits for
     // the disk.
     // If something could not be written, it may have been a site: every
-    // site placed since the world was opened is given again, since one that
-    // is missing leaves those after it, and the players, unreadable.
+    // one touched since the world was opened is given again.
     const bool lost = world_->store->lost();
     if (lost) {
-        world_->kept_sites = world_->opened_sites;
+        world_->unkept_sites.insert(world_->changed_sites.begin(), world_->changed_sites.end());
     }
     store::Batch batch;
     batch.put(std::string(kFormatKey), record_of(kFormat));
-    const std::deque<world::PlacedSite>& placed = world_->places->sites();
-    for (; world_->kept_sites < placed.size(); ++world_->kept_sites) {
-        const world::PlacedSite& site = placed.at(world_->kept_sites);
-        batch.put(numbered(kSites, site.number), record_of(site.placement));
+    for (const std::uint32_t number : std::exchange(world_->unkept_sites, {})) {
+        if (const world::PlacedSite* site = world_->places->find(number)) {
+            batch.put(numbered(kSites, number), record_of(site->placement));
+        } else {
+            batch.erase(numbered(kSites, number));
+        }
     }
+    batch.put(std::string(kNextSiteKey), record_of(world_->places->next()));
     // The things are kept by the column they are over, each column its
     // own; and what a character holds with its player, read when that
     // player comes in and at no other time.
@@ -1074,8 +1093,8 @@ void Host::keep() {
     world_->store->write(std::move(batch));
 }
 
-const std::deque<world::PlacedSite>& Host::sites() const {
-    static const std::deque<world::PlacedSite> kNone;
+const std::map<std::uint32_t, world::PlacedSite>& Host::sites() const {
+    static const std::map<std::uint32_t, world::PlacedSite> kNone;
     return world_ ? world_->places->sites() : kNone;
 }
 
@@ -1096,31 +1115,52 @@ void Host::tell_going(Playing& playing) {
     }
 }
 
-// The ground is made with the land's surface taken away over the cuttings
-// of the sites that have been placed; and the client is told of each.
-void Host::hole_new_sites() {
-    if (holed_ == sites().size()) {
+// The ground is made with the land's surface taken away over the cutting
+// of each site there is.
+void Host::hole_land() {
+    if (!level_.land) {
         return;
     }
-    for (; holed_ < sites().size(); ++holed_) {
-        const world::PlacedSite& site = sites().at(holed_);
-        if (level_.land) {
-            level_.land->holes.push_back(site.hole);
+    level_.land->holes.clear();
+    for (const auto& [number, site] : sites()) {
+        level_.land->holes.push_back(site.hole);
+    }
+}
+
+// The sites that have been placed and not told of yet: the land has its
+// hole over each, the clients are told, and so are those that follow.
+void Host::hole_new_sites() {
+    if (!world_) {
+        return;
+    }
+    WorldState& world = *world_;
+    bool any = false;
+    for (const auto& [number, site] : world.places->sites()) {
+        if (!told_sites_.insert(number).second) {
+            continue;
         }
+        any = true;
+        world.unkept_sites.insert(number);
+        world.changed_sites.insert(number);
         if (server_ != nullptr) {
             server_->tell_all(Placed{.site = site});
         }
         // Every follower has every site, whatever it holds.
         did(Sited{.number = site.number, .placement = site.placement}, std::nullopt);
-        // Its locks are told of once, as it is placed: those of a site
-        // that was kept are among the things that were.
+        // It and its locks are told of once, as it is placed: those of a
+        // site that was kept are among the things that were.
         if (simulation_) {
+            hear(site_stands(site));
             for (const world::Lock& lock : site.dungeon.locks) {
                 hear(key_lies(lock));
                 hear(door_shut(lock));
             }
         }
     }
+    if (!any) {
+        return;
+    }
+    hole_land();
     // What is gathered round the characters has changed. There is no
     // simulation yet as the host is made, with what was kept.
     if (simulation_) {
@@ -1128,29 +1168,170 @@ void Host::hole_new_sites() {
     }
 }
 
-// In the world scene: when a portal has put a character somewhere, and
-// that is the way out of the site its player was going to, the world is
-// kept.
-void Host::came_through_portal(Playing& playing) {
-    if (!playing.journey || !playing.journey->came_out(feet(playing))) {
+// What was a site's is no more: its keys and doors that lie are taken
+// away by the partitions they are over, and it is to be kept as it now is,
+// or as gone.
+void Host::forget_site(const world::PlacedSite& site) {
+    if (!world_) {
         return;
     }
-    look_for_next(playing);
+    WorldState& world = *world_;
+    world.unkept_sites.insert(site.number);
+    world.changed_sites.insert(site.number);
+    hear(site_gone(site));
+    for (const world::Lock& lock : site.dungeon.locks) {
+        for (Heard& gone : lock_gone(lock)) {
+            hear(std::move(gone));
+        }
+    }
+}
+
+// A site has another dungeon, made from another seed, in the place it
+// has: it is the same site, changed, to everyone who is told.
+void Host::change_site(std::uint32_t number, std::uint64_t seed) {
+    if (!world_) {
+        return;
+    }
+    world::Places& places = *world_->places;
+    const world::PlacedSite* site = places.find(number);
+    if (site == nullptr || site->placement.seed == seed) {
+        return;
+    }
+    world::Placement placement = site->placement;
+    placement.seed = seed;
+    const world::PlacedSite was = *site;
+    try {
+        static_cast<void>(places.put(number, placement));
+    } catch (const std::exception&) {
+        // No dungeon can be made of that seed there: it is as it was.
+        return;
+    }
+    forget_site(was);
+    // Told of again, as it now is.
+    told_sites_.erase(number);
+    hole_new_sites();
     keep();
+}
+
+void Host::take_site(std::uint32_t number) {
+    if (!world_) {
+        return;
+    }
+    world::Places& places = *world_->places;
+    const world::PlacedSite* site = places.find(number);
+    if (site == nullptr) {
+        return;
+    }
+    forget_site(*site);
+    static_cast<void>(places.remove(number));
+    told_sites_.erase(number);
+    // A way it was on goes on past it.
+    for (const std::unique_ptr<Playing>& playing : playing_) {
+        if (playing->journey) {
+            playing->journey->pass_over();
+        }
+    }
+    hole_land();
+    if (server_ != nullptr) {
+        server_->tell_all(Unplaced{.number = number});
+    }
+    did(Unsited{.number = number}, std::nullopt);
+    if (simulation_) {
+        simulation_->placed();
+    }
+    keep();
+}
+
+// What the rules of the simulation said to the world in the tick just
+// taken (sim::Turn::world), which is how anything is done to what is on the
+// land: only a rule asks, and rules are the game's own.
+//
+//   place     kind ("site"), along (a character), after (a site): one more
+//             site is wanted further along the way of that character,
+//             which has gone into the dungeon of the site of that number
+//   replace   site, seed: the site of that number is made again from
+//             another seed, where it is
+//   unplace   site: the site of that number is taken away
+//
+// And what a rule tells of a player's way, which is kept here:
+//
+//   through   site, who (a character): that character has come out of the
+//             way out of the site of that number
+void Host::hear_rules() {
+    // What is asked may bring more to be said: what was said is taken first.
+    const std::vector<sim::Message> said = simulation_->said();
+    for (const sim::Message& message : said) {
+        const std::optional<double> site = number_in(message, "site");
+        const std::optional<double> seed = number_in(message, "seed");
+        if (message.what == "place") {
+            place_along(message);
+        } else if (message.what == "through") {
+            went_through(message);
+        } else if (message.what == "unplace" && site) {
+            take_site(static_cast<std::uint32_t>(*site));
+        } else if (message.what == "replace" && site && seed) {
+            change_site(static_cast<std::uint32_t>(*site), static_cast<std::uint64_t>(*seed));
+        }
+    }
+}
+
+// The player whose character something said names, if they are in.
+Host::Playing* Host::named_in(const sim::Message& message, std::string_view name) {
+    const sim::Value* value = sim::value_of(message.with, name);
+    const sim::Ref* who = value != nullptr ? std::get_if<sim::Ref>(value) : nullptr;
+    if (who == nullptr) {
+        return nullptr;
+    }
+    const auto found = std::ranges::find_if(playing_, [&](const std::unique_ptr<Playing>& each) {
+        return each->character == who->id && !each->lifted;
+    });
+    return found != playing_.end() ? found->get() : nullptr;
+}
+
+// A rule has asked for one more site along a player's way, their character
+// having gone into the dungeon of a site: if that was the site they were to
+// go into next, it is looked for, aside while the world goes on, and the
+// world is kept.
+void Host::place_along(const sim::Message& asked) {
+    const sim::Value* kind = sim::value_of(asked.with, "kind");
+    const auto* named = kind != nullptr ? std::get_if<std::string>(kind) : nullptr;
+    Playing* playing = named_in(asked, "along");
+    const std::optional<double> after = number_in(asked, "after");
+    if (named == nullptr || *named != "site" || playing == nullptr || !playing->journey || !after) {
+        return;
+    }
+    const auto site = static_cast<std::uint32_t>(*after);
+    if (playing->journey->went_in(site)) {
+        logging::debug(kLog, "player {} has gone into site {}", playing->player.number, site);
+        look_for_next(*playing);
+        keep();
+    }
+}
+
+// A rule has said a player's character came out of the way out of a site:
+// if that was the site they were going to, they go on to the next, and the
+// world is kept.
+void Host::went_through(const sim::Message& said) {
+    Playing* playing = named_in(said, "who");
+    const std::optional<double> number = number_in(said, "site");
+    if (playing == nullptr || !playing->journey || !number) {
+        return;
+    }
+    const auto site = static_cast<std::uint32_t>(*number);
+    if (playing->journey->came_out(site)) {
+        logging::debug(kLog, "player {} has been through site {}", playing->player.number, site);
+        look_for_next(*playing);
+        keep();
+    }
 }
 
 void Host::follow(Playing& playing) {
     if (!playing.journey) {
         return;
     }
-    const world::Position at = feet(playing);
     playing.ticks += 1;
     if (playing.ticks % sim::kTicksPerSecond == 0) {
-        world::walked(playing.player.trail, at);
-    }
-    if (playing.journey->went_in(at)) {
-        look_for_next(playing);
-        keep();
+        world::walked(playing.player.trail, feet(playing));
     }
 }
 
@@ -1200,9 +1381,9 @@ void Host::place_what_was_found(Playing& playing) {
 
 std::unique_ptr<session::Game> host(world::Dungeon level, std::optional<WorldState> world,
                                     std::shared_ptr<const world::MapLand> map, bool bot,
-                                    Recipe made_from) {
+                                    Recipe made_from, sim::Kinds kinds) {
     return std::make_unique<Host>(std::move(level), std::move(world), std::move(map), bot,
-                                  std::move(made_from));
+                                  std::move(made_from), std::move(kinds));
 }
 
 } // namespace game

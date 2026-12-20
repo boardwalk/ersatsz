@@ -250,6 +250,12 @@ public:
         });
     }
 
+    void world(std::string what, Values with) override {
+        steps().emplace_back(ToWorld{
+            .message = {.from = self_, .what = std::move(what), .with = std::move(with)},
+        });
+    }
+
     void go(world::Vec3 velocity) override {
         if (self_ != 0 && things_.thing(self_) != nullptr) {
             things_.going_[self_] = velocity;
@@ -924,6 +930,8 @@ void Things::done(Asked asked) {
                 crossed_.emplace_back(asked.column, *to);
             }
             sent_.push_back(std::move(*said));
+        } else if (ToWorld* to_world = std::get_if<ToWorld>(&step)) {
+            said_.push_back(std::move(to_world->message));
         }
     }
 }
@@ -932,6 +940,7 @@ void Things::begin(std::vector<Seen> characters) {
     characters_ = std::move(characters);
     std::ranges::sort(characters_, {}, &Seen::id);
     crossed_.clear();
+    said_.clear();
     std::set<world::Sector> awake = waking(characters_);
     partitions_hearing_.clear();
     for (Told& told : std::exchange(told_, {})) {

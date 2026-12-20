@@ -1598,6 +1598,10 @@ void Simulation::drop(world::Sector column) {
     state_->drop(column);
 }
 
+const std::vector<Message>& Simulation::said() const {
+    return state_->things().said();
+}
+
 std::vector<std::pair<world::Sector, world::Sector>> Simulation::crossed() const {
     return state_->crossed();
 }

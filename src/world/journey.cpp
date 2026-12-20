@@ -3,10 +3,10 @@
 #include "world/site.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -14,35 +14,32 @@ namespace world {
 
 namespace {
 
-// A portal that puts feet within this far of a site's way out, seen from
-// above, in metres, is that site's.
-constexpr float kAtWayOut = 3.0F;
 // Who has been this far from where a site is looked for, in cells, could
 // see it.
 constexpr std::int32_t kSeenWithin = kSitesWithin + kStandsOutWithin;
-
-// Whether a cell is in a box.
-bool inside(const Box& box, Cell cell) {
-    return cell.x >= box.low.x && cell.x < box.low.x + box.size.x && cell.y >= box.low.y &&
-           cell.y < box.low.y + box.size.y && cell.z >= box.low.z &&
-           cell.z < box.low.z + box.size.z;
-}
 
 } // namespace
 
 Journey::Journey(Land land, Places& places, Player& player, std::vector<Trail> others)
     : land_(std::move(land)), places_(places), player_(player), others_(std::move(others)) {
+    // A site of their way that has been taken away since is passed over.
+    pass_over();
     for (std::size_t at = player_.done; at < player_.sites.size(); ++at) {
-        const Dungeon& dungeon = places_.site(player_.sites.at(at)).dungeon;
-        circuit_.insert(circuit_.end(), dungeon.circuit.begin(), dungeon.circuit.end());
+        if (const PlacedSite* site = places_.find(player_.sites.at(at))) {
+            circuit_.insert(circuit_.end(), site->dungeon.circuit.begin(),
+                            site->dungeon.circuit.end());
+        }
     }
 }
 
 Cell Journey::placed_from() const {
-    if (player_.sites.empty()) {
-        return cell_of(player_.start);
+    // From the way out of the last site of their way that is still there.
+    for (const std::uint32_t number : std::views::reverse(player_.sites)) {
+        if (const PlacedSite* site = places_.find(number)) {
+            return site->placement.site.cutting.out;
+        }
     }
-    return places_.site(player_.sites.back()).placement.site.cutting.out;
+    return cell_of(player_.start);
 }
 
 std::vector<std::uint32_t> Journey::place_ahead(const std::optional<Position>& now) {
@@ -104,32 +101,35 @@ std::optional<std::uint32_t> Journey::going_to() const {
     return player_.sites.at(player_.done);
 }
 
-bool Journey::went_in(const Position& feet) {
-    if (player_.entered >= player_.sites.size()) {
-        return false;
-    }
-    const PlacedSite& site = places_.site(player_.sites.at(player_.entered));
-    if (!inside(site.placement.site.envelope, cell_of(feet))) {
+bool Journey::went_in(std::uint32_t site) {
+    if (player_.entered >= player_.sites.size() || player_.sites.at(player_.entered) != site) {
         return false;
     }
     player_.entered += 1;
     return true;
 }
 
-bool Journey::came_out(const Position& feet) {
-    const std::optional<std::uint32_t> site = going_to();
-    if (!site) {
-        return false;
-    }
-    const Cell out = places_.site(*site).placement.site.cutting.out;
-    const Vec3 off = from_to(position_of(out), feet);
-    if (std::hypot(off.x, off.z) > kAtWayOut) {
+bool Journey::came_out(std::uint32_t site) {
+    if (going_to() != site) {
         return false;
     }
     player_.done += 1;
     // Gone through it, so gone into it, whether or not that was seen.
     player_.entered = std::max(player_.entered, player_.done);
     return true;
+}
+
+void Journey::pass_over() {
+    const auto gone = [&](std::size_t at) {
+        return at < player_.sites.size() && places_.find(player_.sites.at(at)) == nullptr;
+    };
+    while (gone(player_.done)) {
+        player_.done += 1;
+    }
+    player_.entered = std::max(player_.entered, player_.done);
+    while (gone(player_.entered)) {
+        player_.entered += 1;
+    }
 }
 
 } // namespace world

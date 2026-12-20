@@ -204,6 +204,12 @@ public:
     [[nodiscard]] std::uint64_t hash_over(std::uint64_t hash, world::Sector column,
                                           const std::vector<ThingId>& characters) const;
 
+    // What was said to the world in the tick just taken, in the order of
+    // the turns.
+    [[nodiscard]] const std::vector<Message>& said() const {
+        return said_;
+    }
+
     // In the tick just taken, each time something was said from over one
     // column to what is over another: from which, and to which.
     [[nodiscard]] const std::vector<std::pair<world::Sector, world::Sector>>& crossed() const {
@@ -289,7 +295,10 @@ private:
     struct Destroy {
         ThingId id = 0;
     };
-    using Steps = std::vector<std::variant<Carry, Give, Destroy, Thing, Due>>;
+    struct ToWorld {
+        Message message;
+    };
+    using Steps = std::vector<std::variant<Carry, Give, Destroy, Thing, Due, ToWorld>>;
     struct Asked {
         // The column the turn was taken over, whose partition nought is.
         world::Sector column;
@@ -345,8 +354,10 @@ private:
     std::set<ThingId> changed_;
     std::vector<Due> sent_;
     std::map<ThingId, world::Vec3> going_;
-    // What was said across columns in the tick last taken.
+    // What was said across columns in the tick last taken; and to the
+    // world.
     std::vector<std::pair<world::Sector, world::Sector>> crossed_;
+    std::vector<Message> said_;
 };
 
 } // namespace sim

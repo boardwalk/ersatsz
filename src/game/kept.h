@@ -144,7 +144,14 @@ template <typename Fields> void describe(Fields& fields, World& world) {
 }
 
 template <typename Fields> void describe(Fields& fields, Placed& placed) {
+    fields("number", placed.site.number);
     fields("placement", placed.site.placement);
+}
+template <typename Fields> void describe(Fields& fields, Unplaced& unplaced) {
+    fields("number", unplaced.number);
+}
+template <typename Fields> void describe(Fields& fields, Unsited& unsited) {
+    fields("number", unsited.number);
 }
 
 template <typename Fields> void describe(Fields& fields, Sited& sited) {

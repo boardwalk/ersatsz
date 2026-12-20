@@ -32,12 +32,12 @@ sim::Ground land_ground_of(const world::Land& land) {
     };
 }
 
-Following::Following(world::Dungeon level) : level_(std::move(level)) {
+Following::Following(world::Dungeon level, sim::Kinds kinds) : level_(std::move(level)) {
     // As the host makes its own.
     const sim::Ground ground =
         level_.land && level_.land->levels >= 2 ? land_ground_of(*level_.land) : sim::Ground();
     simulation_ = std::make_unique<Simulation>(level_.pieces, ground, level_.portals,
-                                               placed_near(places_), kinds());
+                                               placed_near(places_), std::move(kinds));
     // What is over a column at rest is the host's to keep: it is given
     // here as the column wakes. And the ids a column gives are the host's
     // to hand out.
@@ -45,25 +45,32 @@ Following::Following(world::Dungeon level) : level_(std::move(level)) {
     simulation_->given_ids();
 }
 
-bool Following::site(const Sited& sited) {
-    if (sited.number <= places_.sites().size()) {
-        return true;
+// The land has a hole over each site there is.
+void Following::placed() {
+    if (level_.land) {
+        level_.land->holes.clear();
+        for (const auto& [number, site] : places_.sites()) {
+            level_.land->holes.push_back(site.hole);
+        }
     }
-    if (sited.number != places_.sites().size() + 1) {
-        return false;
+    simulation_->placed();
+}
+
+bool Following::site(const Sited& sited) {
+    // One that is there already, placed the same, is not made again.
+    if (const world::PlacedSite* here = places_.find(sited.number);
+        here != nullptr && here->placement == sited.placement) {
+        return true;
     }
     try {
         // Made here as the host made it: a site is the same wherever it
-        // is made from how it was placed.
-        const world::PlacedSite& made = places_.add(sited.placement);
-        if (level_.land) {
-            level_.land->holes.push_back(made.hole);
-        }
+        // is made from its number and how it is placed.
+        static_cast<void>(places_.put(sited.number, sited.placement));
     } catch (const std::exception&) {
         // Its dungeon cannot be made in it: not a site this build places.
         return false;
     }
-    simulation_->placed();
+    placed();
     return true;
 }
 
@@ -96,6 +103,9 @@ bool Following::change(const Change& change) {
         simulation_->grant(granted->column, granted->range);
     } else if (const auto* sited = std::get_if<Sited>(&change)) {
         return site(*sited);
+    } else if (const auto* unsited = std::get_if<Unsited>(&change);
+               unsited != nullptr && places_.remove(unsited->number)) {
+        placed();
     }
     return true;
 }
@@ -125,10 +135,32 @@ void Following::hold_only(const std::vector<Where>& parts) {
 }
 
 bool Following::match(const Following& other) {
-    for (const world::PlacedSite& each : other.places_.sites()) {
-        if (!site({.number = each.number, .placement = each.placement})) {
+    // The sites the other has, as it has them, and no others. Mostly they
+    // are the same already, and nothing is made or gathered again.
+    std::vector<std::uint32_t> gone;
+    for (const auto& [number, each] : places_.sites()) {
+        if (other.places_.find(number) == nullptr) {
+            gone.push_back(number);
+        }
+    }
+    bool changed = !gone.empty();
+    for (const std::uint32_t number : gone) {
+        static_cast<void>(places_.remove(number));
+    }
+    for (const auto& [number, each] : other.places_.sites()) {
+        const world::PlacedSite* here = places_.find(number);
+        if (here != nullptr && here->placement == each.placement) {
+            continue;
+        }
+        try {
+            static_cast<void>(places_.put(number, each.placement));
+        } catch (const std::exception&) {
             return false;
         }
+        changed = true;
+    }
+    if (changed) {
+        placed();
     }
     return simulation_->restore(other.simulation_->save());
 }

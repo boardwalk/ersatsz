@@ -127,6 +127,13 @@ struct Cutting {
     std::int32_t plinth_bottom = 0;
     // Where to stand on the ground just west of it, for a test to begin at.
     Position approach;
+
+    // Whether two are cut the same: where a test begins by one is no part
+    // of that.
+    bool operator==(const Cutting& other) const {
+        return length == other.length && top == other.top && rims == other.rims &&
+               back == other.back && out == other.out && plinth_bottom == other.plinth_bottom;
+    }
 };
 
 // The air of a dungeon's cutting: from the foot of its ramp up to the top of

@@ -136,13 +136,17 @@ struct Heard {
     std::string what;
     sim::Values with;
 };
-// A site put in the world: which it is, counted from one in the order they
-// were placed, and how it was placed, from which it is the same site
-// wherever it is made. One that is there already is not put there twice.
+// A site put in the world, or one that is there changed: its number, and
+// how it is placed now, from which it is the same site wherever it is
+// made. And a site taken out of the world.
 struct Sited {
     static constexpr std::string_view kName = "sited";
     std::uint32_t number = 0;
     world::Placement placement;
+};
+struct Unsited {
+    static constexpr std::string_view kName = "unsited";
+    std::uint32_t number = 0;
 };
 // A column of sectors handed more ids to give the things made over it,
 // as a tick begins: by the host alone, which tells of each.
@@ -158,6 +162,6 @@ struct Moded {
     sim::CharacterId character = 0;
     std::uint8_t modes = 0;
 };
-using Change = std::variant<Added, Removed, Laid, Woke, Heard, Sited, Moded, Granted>;
+using Change = std::variant<Added, Removed, Laid, Woke, Heard, Sited, Unsited, Moded, Granted>;
 
 } // namespace game

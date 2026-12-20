@@ -298,6 +298,14 @@ int sim_send(lua_State* L) {
     return 0;
 }
 
+// sim:world(what, with)
+int sim_world(lua_State* L) {
+    Turn& turn = turn_of(L);
+    std::string what = luaL_checkstring(L, 2);
+    turn.world(std::move(what), values_at(L, 3));
+    return 0;
+}
+
 // sim:make(kind, where, carrying)
 int sim_make(lua_State* L) {
     Turn& turn = turn_of(L);
@@ -385,6 +393,7 @@ void open(Vm& vm) {
         {"held", sim_held},
         {"messages", sim_messages},
         {"send", sim_send},
+        {"world", sim_world},
         {"make", sim_make},
         {"give", sim_give},
         {"destroy", sim_destroy},

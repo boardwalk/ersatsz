@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/carried.h"
+#include "game/locks.h"
 #include "world/dungeon.h"
 #include "world/land.h"
 #include "world/places.h"
@@ -28,7 +29,8 @@ sim::Nearby placed_near(const world::Places& places);
 // a map that the level's land is made from, for as long as this is.
 class Following {
 public:
-    explicit Following(world::Dungeon level);
+    // With the rules of the kinds of thing there are: as the host has them.
+    Following(world::Dungeon level, sim::Kinds kinds);
 
     // One thing done between ticks. False if it cannot be: a site that is
     // not the next, or a mode for a character that is not there.
@@ -59,6 +61,7 @@ public:
 
 private:
     [[nodiscard]] bool site(const Sited& sited);
+    void placed();
 
     world::Dungeon level_;
     world::Places places_;
