@@ -65,9 +65,4 @@ struct Recording {
 // one.
 std::optional<Recording> read_recording(const std::filesystem::path& path);
 
-// Where the next recording goes in `folder`, by when it is: the oldest
-// recordings there are deleted so that there are no more than `kept` with
-// the new one.
-std::filesystem::path next_recording(const std::filesystem::path& folder, std::size_t kept);
-
 } // namespace client

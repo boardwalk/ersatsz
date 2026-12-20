@@ -77,6 +77,8 @@
 //                   what is played. With --headless, as fast as it can, and
 //                   with the settings a window would have
 //   --record FILE   record the session to FILE, with a window or without
+//   --log FILE      write the log to FILE (see below). --log - writes it to
+//                   the terminal
 //   --frames N      exit after N frames
 //   --screenshot F  save the last frame as a PNG
 //   --headless      no window: one tick for every frame, so the same frame
@@ -141,7 +143,16 @@
 // also marks the frame in the recording, and says which frame it is; the
 // readout at the top left says it too. --replay FILE --frames N --headless
 // --screenshot F draws that frame.
+//
+// What the game says of itself as it runs is its log (logging/logging.h):
+// a file for each run, named by when it began, in logs in the game's own
+// folder for the user, of which the newest 20 are kept. Without a window,
+// unless it is a host, the log goes to the terminal, as --log - sends it;
+// --log FILE sends it to FILE. The environment's ERSATSZ_LOG says which
+// lines are written, as in ERSATSZ_LOG=warn,net=debug. A run that ends on
+// an error says on the terminal where its log is.
 
+#include "client/dated.h"
 #include "client/hosts.h"
 #include "client/interface_events.h"
 #include "client/reach.h"
@@ -150,6 +161,7 @@
 #include "client/type.h"
 #include "game/host.h"
 #include "interface/host.h"
+#include "logging/logging.h"
 #include "render/renderer.h"
 #include "session/carry.h"
 #include "settings/settings.h"
@@ -188,6 +200,8 @@
 
 namespace {
 
+const logging::Tag kLog("client");
+
 constexpr Uint64 kNanosecondsPerSecond = 1'000'000'000;
 
 // Where the interface's scripts are, from the folder the game is run in, as
@@ -204,6 +218,8 @@ constexpr Uint64 kFramesGathered = 8;
 constexpr Uint64 kMaxCatchUpNanoseconds = kNanosecondsPerSecond / 4;
 // How many recordings of play are kept: the newest.
 constexpr std::size_t kRecordingsKept = 20;
+// And how many logs.
+constexpr std::size_t kLogsKept = 20;
 
 const settings::Section kScreen("screen", "How the game is shown in its window.");
 const settings::Number kMostFrames(kScreen, "max_frame_rate", 0.0F, 0.0F, 1000.0F,
@@ -259,6 +275,8 @@ struct Options {
     // session is recorded, if that is said.
     std::optional<std::string> replay;
     std::optional<std::string> record;
+    // Where the log goes, if that is said.
+    std::optional<std::string> log;
     render::Extent size{.width = 1280, .height = 720};
     // Where the camera is put, if anywhere is asked for: how far round, how
     // far above the horizon, and how far off.
@@ -369,6 +387,8 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
         options.replay = value;
     } else if (name == "--record") {
         options.record = value;
+    } else if (name == "--log") {
+        options.log = value;
     } else if (name == "--interface") {
         options.interface = value;
     } else if (name == "--frames") {
@@ -532,7 +552,7 @@ std::optional<std::filesystem::path> own_folder() {
 void save_screenshot(render::Renderer& renderer) {
     const std::optional<std::filesystem::path> own = own_folder();
     if (!own) {
-        std::fprintf(stderr, "ersatsz: there is no folder of the game's own to save in\n");
+        logging::error(kLog, "there is no folder of the game's own to save in");
         return;
     }
     const std::filesystem::path folder = *own / "screenshots";
@@ -547,9 +567,9 @@ void save_screenshot(render::Renderer& renderer) {
         }
         const std::string path = std::filesystem::absolute(file, failed).string();
         if (view::save_png(renderer.read_pixels(), path.c_str())) {
-            std::printf("ersatsz: saved %s\n", path.c_str());
+            logging::info(kLog, "saved {}", path);
         } else {
-            std::fprintf(stderr, "ersatsz: could not save %s\n", path.c_str());
+            logging::error(kLog, "could not save {}", path);
         }
         return;
     }
@@ -832,9 +852,9 @@ std::unique_ptr<client::Stage> placed_stage(const Options& options, render::Rend
     if (stage == nullptr && options.join) {
         // Why not has been said.
     } else if (stage == nullptr && options.scene == "world") {
-        std::fprintf(stderr, "ersatsz: the world could not be begun, with its map at %s\n", kMap);
+        logging::error(kLog, "the world could not be begun, with its map at {}", kMap);
     } else if (stage == nullptr) {
-        std::fprintf(stderr, "ersatsz: there is no scene called %s\n", options.scene.c_str());
+        logging::error(kLog, "there is no scene called {}", options.scene);
     } else if (options.placed) {
         stage->look(static_cast<float>(options.camera[0]), static_cast<float>(options.camera[1]),
                     static_cast<float>(options.camera[2]));
@@ -943,8 +963,7 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
     }
     replay = client::read_recording(*options.replay);
     if (!replay) {
-        std::fprintf(stderr, "ersatsz: %s is not a recording that can be read\n",
-                     options.replay->c_str());
+        logging::error(kLog, "{} is not a recording that can be read", *options.replay);
         return false;
     }
     std::string marks;
@@ -953,8 +972,7 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
             marks += (marks.empty() ? "; marked at frame " : ", ") + std::to_string(i + 1);
         }
     }
-    std::printf("ersatsz: playing %zu frames of %s%s\n", replay->frames.size(),
-                options.replay->c_str(), marks.c_str());
+    logging::info(kLog, "playing {} frames of {}{}", replay->frames.size(), *options.replay, marks);
     return true;
 }
 
@@ -974,7 +992,7 @@ bool draw(render::Renderer& renderer, const client::Stage& stage, Interface& int
     }
     client::put_fields(renderer, interface.type.fonts);
     if (!renderer.draw(picture)) {
-        std::fprintf(stderr, "ersatsz: %s\n", renderer.error().c_str());
+        logging::error(kLog, "{}", renderer.error());
         return false;
     }
     return true;
@@ -1041,7 +1059,7 @@ std::optional<Frame> advance(const Options& options, const Session& session, cli
     std::optional<Frame> now =
         next_frame(options, session, clock, frame, std::move(events), std::move(requests));
     if (!now) {
-        std::printf("ersatsz: the recording is over, at frame %" SDL_PRIu64 "\n", frame);
+        logging::info(kLog, "the recording is over, at frame {}", frame);
         over = true;
         return std::nullopt;
     }
@@ -1056,7 +1074,7 @@ void record(const Session& session, const Asked& asked, const Frame& played, cli
             Uint64 frame) {
     if (session.recorder == nullptr) {
         if (asked.screenshot) {
-            std::printf("ersatsz: that is frame %" SDL_PRIu64 "\n", frame);
+            logging::info(kLog, "that is frame {}", frame);
         }
         return;
     }
@@ -1069,8 +1087,7 @@ void record(const Session& session, const Asked& asked, const Frame& played, cli
     };
     session.recorder->frame(now);
     if (now.marked) {
-        std::printf("ersatsz: marked frame %" SDL_PRIu64 " of %s\n", frame,
-                    session.recorded_to.string().c_str());
+        logging::info(kLog, "marked frame {} of {}", frame, session.recorded_to.string());
     }
 }
 
@@ -1088,7 +1105,7 @@ std::vector<interface::Request> requests_of(Interface& interface, const Session&
 // for, its scripts. False, having said why, if the type cannot be read.
 bool start_interface(const Options& options, Interface& interface) {
     if (!client::start_type(interface.type)) {
-        std::fprintf(stderr, "ersatsz: the interface's font could not be read\n");
+        logging::error(kLog, "the interface's font could not be read");
         return false;
     }
     if (!options.headless || options.interface) {
@@ -1216,13 +1233,13 @@ void start_recording(const Options& options, client::Stage& stage, client::Recor
     }
     const std::filesystem::path path =
         options.record ? std::filesystem::path(*options.record)
-                       : client::next_recording(*own / "recordings", kRecordingsKept);
+                       : client::next_dated(*own / "recordings", ".rec", kRecordingsKept);
     if (recorder.start(path, *before)) {
         session.recorder = &recorder;
         session.recorded_to = path;
-        std::printf("ersatsz: recording to %s\n", path.string().c_str());
+        logging::info(kLog, "recording to {}", path.string());
     } else {
-        std::fprintf(stderr, "ersatsz: could not record to %s\n", path.string().c_str());
+        logging::error(kLog, "could not record to {}", path.string());
     }
 }
 
@@ -1246,7 +1263,7 @@ std::unique_ptr<client::Stage> chosen_stage(const Options& options, render::Rend
 int serve(const Options& options, const client::Listening& where) {
     std::unique_ptr<session::Server> host = make_host(options, where_kept(options));
     if (!host) {
-        std::fprintf(stderr, "ersatsz: there is no host for the scene %s\n", options.scene.c_str());
+        logging::error(kLog, "there is no host for the scene {}", options.scene);
         return 1;
     }
     // Its keys are those kept beside its world, if that is kept: the same
@@ -1314,6 +1331,35 @@ bool play_from_menu(const Playing& playing, const std::optional<std::filesystem:
     return good;
 }
 
+// Sends the log where it goes: where it was asked to; or, with a window or
+// as a host with none, to the next file in logs in the game's own folder.
+// Otherwise it stays on the terminal. The file it goes to, if it is one.
+std::optional<std::filesystem::path> start_log(const Options& options) {
+    std::optional<std::filesystem::path> file;
+    if (options.log) {
+        if (*options.log != "-") {
+            file = *options.log;
+        }
+    } else if (!options.headless) {
+        if (const std::optional<std::filesystem::path> own = own_folder()) {
+            file = client::next_dated(*own / "logs", ".log", kLogsKept);
+        }
+    }
+    if (file && !logging::to(*file)) {
+        logging::error(kLog, "the log could not be written to {}", file->string());
+        file.reset();
+    }
+    // Lines say how long after the start they were said: this says when
+    // that was.
+    SDL_Time now = 0;
+    SDL_DateTime when{};
+    if (SDL_GetCurrentTime(&now) && SDL_TimeToDateTime(now, &when, true)) {
+        logging::info(kLog, "begun {:04}-{:02}-{:02} at {:02}:{:02}:{:02}, build {}", when.year,
+                      when.month, when.day, when.hour, when.minute, when.second, session::kBuild);
+    }
+    return file;
+}
+
 int run(const Options& options) {
     std::optional<client::Recording> replay;
     if (!read_replay(options, replay)) {
@@ -1330,7 +1376,7 @@ int run(const Options& options) {
     if (!options.headless) {
         window = open_window();
         if (window == nullptr) {
-            std::fprintf(stderr, "ersatsz: could not open a window: %s\n", SDL_GetError());
+            logging::error(kLog, "could not open a window: {}", SDL_GetError());
             return 1;
         }
         render_options.window = describe(window);
@@ -1340,7 +1386,7 @@ int run(const Options& options) {
     const std::unique_ptr<render::Renderer> renderer =
         render::Renderer::create(render_options, error);
     if (renderer == nullptr) {
-        std::fprintf(stderr, "ersatsz: %s\n", error.c_str());
+        logging::error(kLog, "{}", error);
         return 1;
     }
     const std::optional<std::filesystem::path> keep = where_kept(options);
@@ -1372,8 +1418,8 @@ int run(const Options& options) {
         start_recording(options, *stage, recorder, session);
         good = play(options, *renderer, *stage, window, timer, frame, session, quit);
         if (good && stage->astray()) {
-            std::fprintf(stderr, "ersatsz: the recording did not play as it went: it is of "
-                                 "another build, or is not whole\n");
+            logging::error(kLog, "the recording did not play as it went: it is of another build, "
+                                 "or is not whole");
             good = false;
         }
     }
@@ -1383,13 +1429,12 @@ int run(const Options& options) {
 
     if (options.screenshot_path != nullptr &&
         !view::save_png(renderer->read_pixels(), options.screenshot_path)) {
-        std::fprintf(stderr, "ersatsz: could not save %s\n", options.screenshot_path);
+        logging::error(kLog, "could not save {}", options.screenshot_path);
         return 1;
     }
-    std::printf("ersatsz: %" SDL_PRIu64 " frames on %s; a tick took %.3f ms on average"
-                "; %" SDL_PRIu64 " validation messages\n",
-                frame, renderer->device_name().c_str(), mean_milliseconds(timer),
-                renderer->validation_messages());
+    logging::info(kLog, "{} frames on {}; a tick took {:.3f} ms on average; {} validation messages",
+                  frame, renderer->device_name(), mean_milliseconds(timer),
+                  renderer->validation_messages());
     if (window != nullptr) {
         SDL_DestroyWindow(window);
     }
@@ -1400,10 +1445,21 @@ int run(const Options& options) {
 
 int main(int argc, char** argv) {
     int result = 1;
+    // The file the log goes to, if it goes to one.
+    std::string log;
     try {
-        result = run(parse_options(argc, argv));
+        const Options options = parse_options(argc, argv);
+        if (const std::optional<std::filesystem::path> file = start_log(options)) {
+            log = file->string();
+        }
+        result = run(options);
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "ersatsz: %s\n", error.what());
+        logging::error(kLog, "{}", error.what());
+    }
+    if (result != 0 && !log.empty()) {
+        // Whoever started it from a terminal is not left with nothing.
+        static_cast<void>(
+            std::fprintf(stderr, "ersatsz: stopped on an error: see %s\n", log.c_str()));
     }
     SDL_Quit();
     return result;

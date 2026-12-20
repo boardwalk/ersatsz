@@ -1,5 +1,6 @@
 #include "sim/scripts.h"
 
+#include "logging/logging.h"
 #include "lua.h"
 #include "luacode.h"
 #include "lualib.h"
@@ -20,6 +21,23 @@ namespace sim {
 
 namespace {
 
+const logging::Tag kLog("sim.kinds");
+
+// What a script prints: a line of the log, what it was given with tabs
+// between.
+int print(lua_State* L) {
+    std::string line;
+    const int count = lua_gettop(L);
+    for (int i = 1; i <= count; ++i) {
+        std::size_t size = 0;
+        const char* text = luaL_tolstring(L, i, &size);
+        line.append(i > 1 ? "\t" : "").append(text, size);
+        lua_pop(L, 1);
+    }
+    logging::info(kLog, "{}", line);
+    return 0;
+}
+
 constexpr int kPlaceTag = 1;
 
 // The Lua state the scripts of one simulation run in, the turn that is
@@ -36,7 +54,7 @@ struct Vm {
 
     void report(const std::string& what) {
         if (reported.insert(what).second) {
-            std::fprintf(stderr, "ersatsz: a kind's script: %s\n", what.c_str());
+            logging::error(kLog, "{}", what);
         }
     }
 
@@ -336,6 +354,8 @@ void open(Vm& vm) {
     lua_State* L = vm.state;
     lua_callbacks(L)->userdata = &vm;
     luaL_openlibs(L);
+    lua_pushcfunction(L, print, "print");
+    lua_setglobal(L, "print");
     for (const char* gone : {"os", "debug"}) {
         lua_pushnil(L);
         lua_setglobal(L, gone);
@@ -425,10 +445,9 @@ Kinds scripted_kinds(const std::filesystem::path& folder) {
         }
     }
     if (files.empty()) {
-        std::fprintf(stderr,
-                     "ersatsz: there are no kinds of thing in %s: nothing in the world "
-                     "will have a rule\n",
-                     folder.string().c_str());
+        logging::warn(kLog,
+                      "there are no kinds of thing in {}: nothing in the world will have a rule",
+                      folder.string());
         return kinds;
     }
     std::ranges::sort(files);

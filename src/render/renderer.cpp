@@ -1,5 +1,6 @@
 #include "render/renderer.h"
 
+#include "logging/logging.h"
 #include "render/fsr3.h"
 #include "render/shaders.h"
 #include "render/shapes.h"
@@ -27,6 +28,9 @@
 namespace render {
 
 namespace {
+
+const logging::Tag kLog("render");
+const logging::Tag kVulkanLog("render.vulkan");
 
 // The world is drawn as light, where 1 is white and more is brighter, in the
 // first of these formats that the device can draw, blend and read: a small
@@ -387,10 +391,14 @@ struct ViewCalls {
 };
 
 VKAPI_ATTR VkBool32 VKAPI_CALL on_validation_message(
-    VkDebugUtilsMessageSeverityFlagBitsEXT /*severity*/, VkDebugUtilsMessageTypeFlagsEXT /*types*/,
+    VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT /*types*/,
     const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
     static_cast<std::atomic<std::uint64_t>*>(user)->fetch_add(1);
-    std::fprintf(stderr, "vulkan: %s\n", data->pMessage);
+    if (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
+        logging::error(kVulkanLog, "{}", data->pMessage);
+    } else {
+        logging::warn(kVulkanLog, "{}", data->pMessage);
+    }
     return VK_FALSE;
 }
 
@@ -1982,8 +1990,8 @@ private:
         std::size_t count = overlay.size();
         if (count > kMaxQuads) {
             if (!said_too_many_quads_) {
-                std::fprintf(stderr, "render: %zu quads over the picture; only %u are drawn\n",
-                             count, kMaxQuads);
+                logging::warn(kLog, "{} quads over the picture; only {} are drawn", count,
+                              kMaxQuads);
                 said_too_many_quads_ = true;
             }
             count = kMaxQuads;
@@ -2464,7 +2472,7 @@ private:
         return std::max(hdr_.headroom, 1.0F);
     }
 
-    // Says on the error stream what the screen is sent, when that changes.
+    // Says what the screen is sent, when that changes.
     void say_hdr() {
         std::string now = kSentSrgb;
         if (hdr10_) {
@@ -2477,7 +2485,7 @@ private:
             now += ": HDR is on, but the screen's surface offers no HDR10";
         }
         if (now != said_hdr_) {
-            std::fprintf(stderr, "render: sending %s\n", now.c_str());
+            logging::info(kLog, "sending {}", now);
         }
         said_hdr_ = now;
     }
@@ -2627,9 +2635,8 @@ private:
                 // Never without saying so: what is left out is missing
                 // from the picture.
                 if (!said_too_many_) {
-                    std::fprintf(stderr,
-                                 "ersatsz: more to draw than there is room for: some of it is "
-                                 "left out\n");
+                    logging::warn(kLog,
+                                  "more to draw than there is room for: some of it is left out");
                     said_too_many_ = true;
                 }
                 break;

@@ -2,6 +2,8 @@
 
 #include "store/store.h"
 
+#include "logging/logging.h"
+
 #include <lmdb.h>
 
 #include <condition_variable>
@@ -15,6 +17,8 @@
 namespace store {
 
 namespace {
+
+const logging::Tag kLog("store");
 
 // How big the store may ever get: what it may take of the program's
 // addresses, not of the disk, which it takes only as it fills.
@@ -171,8 +175,7 @@ private:
             mdb_txn_abort(txn);
         }
         if (result != MDB_SUCCESS && batches.size() == 1) {
-            std::fprintf(stderr, "ersatsz: the store could not be written: %s\n",
-                         mdb_strerror(result));
+            logging::error(kLog, "the store could not be written: {}", mdb_strerror(result));
         }
         return result == MDB_SUCCESS;
     }

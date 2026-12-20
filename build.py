@@ -442,6 +442,8 @@ class Module:
 
 
 MODULES = [
+    # What the program says of itself as it runs. Anything may use it.
+    Module("logging"),
     Module("ease"),
     Module("settings", libraries=("Luau",)),
     Module("image"),
@@ -452,7 +454,7 @@ MODULES = [
     Module(
         "headless",
         program="ersatsz-headless",
-        uses=("record", "world", "physics", "sim", "bot"),
+        uses=("logging", "record", "world", "physics", "sim", "bot"),
     ),
     # What is kept and sent, as values, as bytes and as text; and the store
     # it is kept in.
@@ -468,6 +470,7 @@ MODULES = [
     # The transport: how bytes get between machines.
     Module("net", libraries=("monocypher", "zstd")),
     Module("netcheck", program="ersatsz-netcheck", uses=("net",), shipped=False),
+    Module("loggingcheck", program="ersatsz-loggingcheck", uses=("logging",), shipped=False),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
     Module("text", libraries=("stb",)),
     Module("interface", libraries=("Luau",)),
@@ -478,6 +481,7 @@ MODULES = [
         "client",
         program="ersatsz",
         uses=(
+            "logging",
             "ease",
             "settings",
             "render",
@@ -502,13 +506,14 @@ MODULES = [
     Module(
         "viewcheck",
         program="ersatsz-viewcheck",
-        uses=("view", "render", "image", "record", "world"),
+        uses=("logging", "view", "render", "image", "record", "world"),
         shipped=False,
     ),
     Module(
         "landcheck",
         program="ersatsz-landcheck",
         uses=(
+            "logging",
             "view", "render", "image", "record", "store", "world", "physics", "sim", "bot",
             "account", "session", "game", "net",
         ),  # fmt: skip
@@ -522,16 +527,17 @@ MODULES = [
     Module(
         "luaucheck",
         program="ersatsz-luaucheck",
-        uses=("interface", "text", "settings", "record"),
+        uses=("logging", "interface", "text", "settings", "record"),
         libraries=("LuauAnalysis",),
         shipped=False,
     ),
-    Module("settingscheck", program="ersatsz-settingscheck", uses=("settings",), shipped=False),
-    Module("storecheck", program="ersatsz-storecheck", uses=("record", "store"), shipped=False),
+    Module("settingscheck", program="ersatsz-settingscheck", uses=("logging", "settings",), shipped=False),
+    Module("storecheck", program="ersatsz-storecheck", uses=("logging", "record", "store"), shipped=False),
     Module(
         "hostcheck",
         program="ersatsz-hostcheck",
         uses=(
+            "logging",
             "record", "store", "world", "physics", "sim", "bot", "account", "session", "game",
             "net",
         ),  # fmt: skip
@@ -541,27 +547,27 @@ MODULES = [
     Module(
         "storetool",
         program="ersatsz-store",
-        uses=("record", "store", "account", "net"),
+        uses=("logging", "record", "store", "account", "net"),
         shipped=False,
     ),
     Module(
         "textcheck",
         program="ersatsz-textcheck",
-        uses=("text",),
+        uses=("logging", "text",),
         libraries=("stb",),
         shipped=False,
     ),
     Module(
         "interfacecheck",
         program="ersatsz-interfacecheck",
-        uses=("interface", "text", "settings", "record"),
+        uses=("logging", "interface", "text", "settings", "record"),
         libraries=("Luau",),
         shipped=False,
     ),
     Module(
         "physicscheck",
         program="ersatsz-physicscheck",
-        uses=("tumble", "physics"),
+        uses=("logging", "tumble", "physics"),
         shipped=False,
     ),
 ]
@@ -1129,6 +1135,7 @@ def command_check(args: argparse.Namespace) -> None:
                 "worldcheck", "settingscheck", "storecheck", "netcheck", "textcheck",
                 "interfacecheck",
                 "luaucheck",
+                "loggingcheck",
             )  # fmt: skip
         }
         # The map generator checks the map it makes: a small one is enough here.

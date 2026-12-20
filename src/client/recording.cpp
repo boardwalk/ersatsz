@@ -149,37 +149,4 @@ std::optional<Recording> read_recording(const std::filesystem::path& path) {
     return recording;
 }
 
-std::filesystem::path next_recording(const std::filesystem::path& folder, std::size_t kept) {
-    std::error_code error;
-    std::filesystem::create_directories(folder, error);
-    std::vector<std::filesystem::path> there;
-    for (std::filesystem::directory_iterator file(folder, error);
-         !error && file != std::filesystem::directory_iterator(); file.increment(error)) {
-        if (file->path().extension() == ".rec") {
-            there.push_back(file->path());
-        }
-    }
-    // Named by when they were made, so the oldest come first.
-    std::ranges::sort(there);
-    while (!there.empty() && there.size() + 1 > kept) {
-        std::filesystem::remove(there.front(), error);
-        there.erase(there.begin());
-    }
-
-    SDL_Time now = 0;
-    SDL_DateTime when{};
-    std::array<char, 32> name{};
-    if (SDL_GetCurrentTime(&now) && SDL_TimeToDateTime(now, &when, true)) {
-        SDL_snprintf(name.data(), name.size(), "%04d-%02d-%02d-%02d%02d%02d", when.year, when.month,
-                     when.day, when.hour, when.minute, when.second);
-    } else {
-        SDL_snprintf(name.data(), name.size(), "recording");
-    }
-    std::filesystem::path path = folder / (std::string(name.data()) + ".rec");
-    for (int again = 2; std::filesystem::exists(path, error); ++again) {
-        path = folder / (std::string(name.data()) + "-" + std::to_string(again) + ".rec");
-    }
-    return path;
-}
-
 } // namespace client

@@ -1,5 +1,6 @@
 #include "settings/settings.h"
 
+#include "logging/logging.h"
 #include "lua.h"
 #include "luacode.h"
 #include "lualib.h"
@@ -21,6 +22,8 @@
 namespace settings {
 
 namespace {
+
+const logging::Tag kLog("settings");
 
 // The first section and setting declared, and the last: each links to the
 // next. Constants, so they are set before any declaration runs, in whatever
@@ -71,7 +74,7 @@ bool plain_name(const char* name) {
 
 void require_plain(const char* what, const char* name) noexcept {
     if (!plain_name(name)) {
-        std::fprintf(stderr, "ersatsz: the %s \"%s\" is not a plain name\n", what, name);
+        logging::error(kLog, "the {} \"{}\" is not a plain name", what, name);
         std::abort();
     }
 }
@@ -164,7 +167,7 @@ std::string marked(const Setting& setting, const Given& given) {
 }
 
 void report(const std::string& where, const std::string& why) {
-    std::fprintf(stderr, "ersatsz: settings: %s ignored: %s\n", where.c_str(), why.c_str());
+    logging::warn(kLog, "{} ignored: {}", where, why);
 }
 
 // What a file gives: each section's settings, by name, as it gives them.
@@ -328,7 +331,7 @@ std::optional<Document> read(const std::filesystem::path& path, bool& missing) {
         report(path.string(), *why);
         return std::nullopt;
     }
-    std::fprintf(stderr, "ersatsz: settings read from %s\n", path.string().c_str());
+    logging::info(kLog, "read from {}", path.string());
     return std::get<Document>(std::move(result));
 }
 
@@ -485,11 +488,10 @@ void rewrite(const std::filesystem::path& path, const Document* document, bool m
     }
     if (failed) {
         std::filesystem::remove(beside, failed);
-        std::fprintf(stderr, "ersatsz: settings could not be written to %s\n",
-                     path.string().c_str());
+        logging::error(kLog, "could not be written to {}", path.string());
         return;
     }
-    std::fprintf(stderr, "ersatsz: settings written to %s\n", path.string().c_str());
+    logging::info(kLog, "written to {}", path.string());
 }
 
 // Every setting that is not at its default, a section to a line.
@@ -503,7 +505,7 @@ void report_values() {
             }
         }
         if (!line.empty()) {
-            std::fprintf(stderr, "ersatsz: settings: %s: %s\n", section->name(), line.c_str());
+            logging::info(kLog, "{}: {}", section->name(), line);
         }
     }
 }
@@ -538,13 +540,11 @@ void reload(const std::filesystem::path& path) {
         if (setting->reload() == Reload::AtStart) {
             if (waiting[setting] != to) {
                 waiting[setting] = to;
-                std::fprintf(stderr, "ersatsz: settings: %s: %s -> %s at the next start\n",
-                             where.c_str(), from.c_str(), to.c_str());
+                logging::info(kLog, "{}: {} -> {} at the next start", where, from, to);
             }
             continue;
         }
-        std::fprintf(stderr, "ersatsz: settings: %s: %s -> %s\n", where.c_str(), from.c_str(),
-                     to.c_str());
+        logging::info(kLog, "{}: {} -> {}", where, from, to);
         setting->commit();
         setting->section().changed();
     }
@@ -576,8 +576,7 @@ Setting::Setting(const Section& section, const char* key, const char* help, Relo
 }
 
 void too_many_names(const char* key) noexcept {
-    std::fprintf(stderr, "ersatsz: the setting \"%s\" has more names than a choice can hold\n",
-                 key);
+    logging::error(kLog, "the setting \"{}\" has more names than a choice can hold", key);
     std::abort();
 }
 

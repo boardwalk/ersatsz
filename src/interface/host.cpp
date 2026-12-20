@@ -1,6 +1,7 @@
 #include "interface/host.h"
 
 #include "interface/settings_script.h"
+#include "logging/logging.h"
 #include "record/fields.h"
 #include "record/value.h"
 
@@ -29,6 +30,24 @@
 namespace interface {
 
 namespace {
+
+const logging::Tag kLog("interface");
+const logging::Tag kScriptLog("interface.script");
+
+// What a script prints: a line of the log, what it was given with tabs
+// between.
+int print(lua_State* L) {
+    std::string line;
+    const int count = lua_gettop(L);
+    for (int i = 1; i <= count; ++i) {
+        std::size_t size = 0;
+        const char* text = luaL_tolstring(L, i, &size);
+        line.append(i > 1 ? "\t" : "").append(text, size);
+        lua_pop(L, 1);
+    }
+    logging::info(kScriptLog, "{}", line);
+    return 0;
+}
 
 using Clock = std::chrono::steady_clock;
 
@@ -430,7 +449,7 @@ struct Host::Running {
     void fail(std::string why) {
         error = std::move(why);
         if (error != reported) {
-            std::fprintf(stderr, "ersatsz: interface: %s\n", error.c_str());
+            logging::error(kLog, "{}", error);
             reported = error;
         }
     }
@@ -454,6 +473,8 @@ struct Host::Running {
         register_host(L);
         lua_pushcfunction(L, require, "require");
         lua_setglobal(L, "require");
+        lua_pushcfunction(L, print, "print");
+        lua_setglobal(L, "print");
         luaL_sandbox(L);
 
         deadline = Clock::now() + kStartFor;
@@ -483,8 +504,7 @@ struct Host::Running {
         entry_ref = lua_ref(L, -1);
         lua_pop(L, 1);
         reported.clear();
-        std::fprintf(stderr, "ersatsz: interface: started from %s\n",
-                     (folder / (entry + ".luau")).string().c_str());
+        logging::info(kLog, "started from {}", (folder / (entry + ".luau")).string());
     }
 
     void frame(const Facts& facts, float width, float height, float scale_,

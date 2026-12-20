@@ -1,5 +1,7 @@
 #include "text/fonts.h"
 
+#include "logging/logging.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
@@ -7,6 +9,12 @@
 #include <utility>
 
 namespace text {
+
+namespace {
+
+const logging::Tag kLog("text");
+
+} // namespace
 
 Fonts::Fonts() = default;
 
@@ -97,8 +105,7 @@ const Cell& Fonts::place(std::uint64_t key, const std::optional<Field>& field) {
     if (page == nullptr || page->row_y + height + 1 > kPageTexels) {
         if (pages_.size() == kMostPages) {
             if (!said_full_) {
-                std::fprintf(stderr,
-                             "text: every page of glyphs is full; new glyphs are not drawn\n");
+                logging::warn(kLog, "every page of glyphs is full; new glyphs are not drawn");
                 said_full_ = true;
             }
             return cells_[key] = cell;

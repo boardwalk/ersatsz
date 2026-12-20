@@ -379,6 +379,19 @@ clean.
   between machines, and packing it, are for later (the user,
   2026-12-19).
 
+## The log
+
+- **A log's last lines are not in its file until later.** The file is
+  written as files are, a few thousand bytes at a time, and at once only
+  after an error. A host with no window says its address and its key in
+  its log, and they are not there to read until much more has been said or
+  the host stops (`--log -` shows them); and a program that dies without
+  ending loses what it had not yet written.
+- **Not everything goes to the log.** SDL still writes what it has to say
+  to the terminal; the programs that check and the tools print as they
+  did, which is their result.
+- **Nothing in the game shows the log.** It is read as a file.
+
 ## Simulation
 
 - **When a site is placed depends on the clock.** The search for the next

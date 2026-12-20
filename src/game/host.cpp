@@ -1,6 +1,7 @@
 #include "game/host.h"
 
 #include "game/locks.h"
+#include "logging/logging.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "record/value.h"
@@ -25,6 +26,8 @@
 namespace game {
 
 namespace {
+
+const logging::Tag kLog("game");
 
 // The keys the world is kept under, in its store. A number in a key is
 // written with ten digits, so that keys are in the order of their numbers.
@@ -115,14 +118,14 @@ std::unique_ptr<store::Store> open_store(const std::filesystem::path& keep) {
         std::error_code error;
         std::filesystem::remove_all(aside, error);
         std::filesystem::rename(folder, aside, error);
-        std::printf("ersatsz: the world in %s is kept another way than this program keeps one, "
-                    "and has been moved to %s; a new world is begun\n",
-                    folder.string().c_str(), aside.string().c_str());
+        logging::warn(kLog,
+                      "the world in {} is kept another way than this program keeps one, and has "
+                      "been moved to {}; a new world is begun",
+                      folder.string(), aside.string());
         store = error ? nullptr : store::Store::open(folder, &why);
     }
     if (!store) {
-        std::fprintf(stderr, "ersatsz: the world kept in %s cannot be opened: %s\n",
-                     folder.string().c_str(), why.c_str());
+        logging::error(kLog, "the world kept in {} cannot be opened: {}", folder.string(), why);
     }
     return store;
 }
@@ -163,7 +166,7 @@ bool read_world(WorldState& state) {
         state.store->write(std::move(batch));
     }
     if (!good) {
-        std::fprintf(stderr, "ersatsz: what is kept of the world cannot be read\n");
+        logging::error(kLog, "what is kept of the world cannot be read");
     }
     state.kept_sites = state.places->sites().size();
     state.opened_sites = state.kept_sites;
@@ -183,8 +186,7 @@ bool read_player(const WorldState& state, std::uint64_t number,
         std::ranges::any_of(player.sites, [&](std::uint32_t site) {
             return site > state.places->sites().size();
         })) {
-        std::fprintf(stderr, "ersatsz: what is kept of player %llu cannot be read\n",
-                     static_cast<unsigned long long>(number));
+        logging::error(kLog, "what is kept of player {} cannot be read", number);
         return false;
     }
     kept = std::move(player);
@@ -196,8 +198,7 @@ bool read_player(const WorldState& state, std::uint64_t number,
 bool read_holding(const WorldState& state, std::uint64_t number, std::vector<sim::Thing>& holding) {
     const std::optional<std::string> bytes = state.store->get(numbered(kHolding, number));
     if (bytes && !read_record(*bytes, holding)) {
-        std::fprintf(stderr, "ersatsz: what is kept of what player %llu holds cannot be read\n",
-                     static_cast<unsigned long long>(number));
+        logging::error(kLog, "what is kept of what player {} holds cannot be read", number);
         return false;
     }
     return true;
@@ -578,7 +579,7 @@ Host::~Host() {
             keep();
         }
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "ersatsz: could not keep the world: %s\n", error.what());
+        logging::error(kLog, "could not keep the world: {}", error.what());
     }
 }
 
@@ -838,11 +839,11 @@ void Host::begin(Playing& playing) {
         if (asked || !player.sites.empty()) {
             break;
         }
-        std::printf("ersatsz: no way could be placed for player %llu at %.3f km east, %.3f km "
-                    "south; trying somewhere else\n",
-                    static_cast<unsigned long long>(number),
-                    from.x / (1000.0 * world::kCellsPerMetre),
-                    from.z / (1000.0 * world::kCellsPerMetre));
+        logging::info(kLog,
+                      "no way could be placed for player {} at {:.3f} km east, {:.3f} km south; "
+                      "trying somewhere else",
+                      number, from.x / (1000.0 * world::kCellsPerMetre),
+                      from.z / (1000.0 * world::kCellsPerMetre));
     }
 }
 
@@ -1074,11 +1075,11 @@ void Host::place_what_was_found(Playing& playing) {
     }
     if (const std::optional<std::uint32_t> placed =
             playing.journey->place(playing.searching.get())) {
-        std::printf("ersatsz: site %u placed, where it would be noticed for %.0f s\n", *placed,
-                    static_cast<double>(playing.journey->noticed()));
+        logging::info(kLog, "site {} placed, where it would be noticed for {:.0f} s", *placed,
+                      playing.journey->noticed());
         hole_new_sites();
     } else {
-        std::printf("ersatsz: no site could be placed next\n");
+        logging::info(kLog, "no site could be placed next");
     }
     keep();
     const auto self =

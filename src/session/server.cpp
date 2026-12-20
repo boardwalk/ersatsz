@@ -1,5 +1,7 @@
 #include "session/server.h"
 
+#include "logging/logging.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <exception>
@@ -7,6 +9,12 @@
 #include <variant>
 
 namespace session {
+
+namespace {
+
+const logging::Tag kLog("session");
+
+} // namespace
 
 Server::Server(std::unique_ptr<Game> game) : game_(std::move(game)) {
     game_->run_by(*this);
@@ -21,7 +29,7 @@ Server::~Server() {
         // is to be put, for one.
         hear();
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "ersatsz: what was asked last was not heard: %s\n", error.what());
+        logging::error(kLog, "what was asked last was not heard: {}", error.what());
     }
     // The game goes before its clients do.
     game_.reset();

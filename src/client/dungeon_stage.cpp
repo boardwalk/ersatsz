@@ -1,6 +1,8 @@
 #include "client/camera.h"
+
 #include "client/devices.h"
 #include "client/stage.h"
+#include "logging/logging.h"
 
 #include "account/account.h"
 #include "client/hosts.h"
@@ -49,6 +51,8 @@
 namespace client {
 
 namespace {
+
+const logging::Tag kLog("client.stage");
 
 constexpr render::Color kCharacter{0.22F, 0.72F, 0.30F};
 constexpr render::Color kNose{0.80F, 0.95F, 0.80F};
@@ -251,7 +255,7 @@ public:
         try {
             view::release_land(meshes_);
         } catch (const std::exception& error) {
-            std::fprintf(stderr, "ersatsz: could not give up the land drawn: %s\n", error.what());
+            logging::error(kLog, "could not give up the land drawn: {}", error.what());
         }
     }
     Seat(const Seat&) = delete;
@@ -1338,7 +1342,7 @@ public:
         // taken as anything told is.
         told_ = shared_.reach->told();
         if (told_.empty() || !std::holds_alternative<game::World>(told_.front())) {
-            std::fprintf(stderr, "ersatsz: the host did not tell the world\n");
+            logging::error(kLog, "the host did not tell the world");
             return;
         }
         shared_.level = std::get<game::World>(std::move(told_.front())).level;
@@ -1703,22 +1707,22 @@ private:
     // are.
     void begin_first() {
         if (!await([&] { return accounts_told_; })) {
-            std::fprintf(stderr, "ersatsz: the host did not say whether it keeps accounts\n");
+            logging::error(kLog, "the host did not say whether it keeps accounts");
             return;
         }
         if (!accounts_.kept) {
             join(std::nullopt, free_seat(), std::nullopt, {});
             static_cast<void>(await([&] { return !seats_.empty() || joining_.empty(); }));
             if (seats_.empty()) {
-                std::fprintf(stderr, "ersatsz: the player could not join the world\n");
+                logging::error(kLog, "the player could not join the world");
             }
         } else if (who_.first.login) {
             first_as_said(*who_.first.login);
         } else if (who_.asks) {
             static_cast<void>(choose(std::nullopt));
         } else {
-            std::fprintf(stderr, "ersatsz: the world keeps accounts: --login NAME says who "
-                                 "plays, and --character NAME as whom\n");
+            logging::error(kLog, "the world keeps accounts: --login NAME says who plays, and "
+                                 "--character NAME as whom");
         }
     }
 
@@ -1769,10 +1773,10 @@ private:
     void first_as_said(const std::string& login) {
         const std::optional<std::string> name = account::name_of(login);
         if (!name) {
-            std::fprintf(stderr,
-                         "ersatsz: %s is not a name an account can have: three to twenty-four "
-                         "letters, digits, hyphens and underlines\n",
-                         login.c_str());
+            logging::error(kLog,
+                           "{} is not a name an account can have: three to twenty-four letters, "
+                           "digits, hyphens and underlines",
+                           login);
             return;
         }
         const session::Seat seat = free_seat();
@@ -1787,11 +1791,11 @@ private:
             choosing.name = *name;
             choosing.told = known.tried ? "That's not the right password." : "";
         } else {
-            std::fprintf(stderr, "ersatsz: %s\n",
-                         known.tried
-                             ? "that is not the account's password"
-                             : "the world keeps accounts: the password is wanted, a line of "
-                               "what the program is given to read");
+            logging::error(kLog, "{}",
+                           known.tried
+                               ? "that is not the account's password"
+                               : "the world keeps accounts: the password is wanted, a line of "
+                                 "what the program is given to read");
         }
     }
 
@@ -1820,8 +1824,8 @@ private:
         }
         static_cast<void>(await([&] { return !seats_.empty() || joining_.empty(); }));
         if (seats_.empty()) {
-            std::fprintf(stderr, "ersatsz: the player could not join the world as %s: %s\n",
-                         called.c_str(), why_refused_.c_str());
+            logging::error(kLog, "the player could not join the world as {}: {}", called,
+                           why_refused_);
         }
     }
 

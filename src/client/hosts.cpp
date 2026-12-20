@@ -1,5 +1,6 @@
 #include "client/hosts.h"
 
+#include "logging/logging.h"
 #include "net/udp.h"
 #include "session/carry.h"
 
@@ -18,6 +19,8 @@
 namespace client {
 
 namespace {
+
+const logging::Tag kLog("client.hosts");
 
 // Whether the program has been told to stop.
 std::atomic<bool> stopped = false; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -69,8 +72,7 @@ net::KeyPair kept_keys(const std::optional<std::filesystem::path>& file) {
             if (const std::optional<net::Key> secret = net::key_of(kept)) {
                 return net::keys_of(*secret);
             }
-            std::fprintf(stderr, "ersatsz: %s does not hold a key; a new one is made\n",
-                         file->string().c_str());
+            logging::warn(kLog, "{} does not hold a key; a new one is made", file->string());
         }
     }
     const net::KeyPair made = net::keys_of(net::random_key());
@@ -84,8 +86,7 @@ net::KeyPair kept_keys(const std::optional<std::filesystem::path>& file) {
         std::filesystem::permissions(
             *file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, error);
         if (!out) {
-            std::fprintf(stderr, "ersatsz: the keys could not be kept in %s\n",
-                         file->string().c_str());
+            logging::error(kLog, "the keys could not be kept in {}", file->string());
         }
     }
     return made;
@@ -96,8 +97,7 @@ std::unique_ptr<net::Udp> listen_on(const Listening& where) {
     if (!where.address.empty()) {
         const std::optional<net::Address> found = net::address_of(where.address, where.port);
         if (!found) {
-            std::fprintf(stderr, "ersatsz: there is no address %s to be found\n",
-                         where.address.c_str());
+            logging::error(kLog, "there is no address {} to be found", where.address);
             return nullptr;
         }
         on = *found;
@@ -105,14 +105,13 @@ std::unique_ptr<net::Udp> listen_on(const Listening& where) {
     std::string why;
     std::unique_ptr<net::Udp> socket = net::open_udp(on, &why);
     if (!socket) {
-        std::fprintf(stderr, "ersatsz: %s%sport %u cannot be had: %s\n", where.address.c_str(),
-                     where.address.empty() ? "" : ", ", unsigned{where.port}, why.c_str());
+        logging::error(kLog, "{}{}port {} cannot be had: {}", where.address,
+                       where.address.empty() ? "" : ", ", where.port, why);
         return nullptr;
     }
-    std::printf("ersatsz: clients find the host on %s, port %u\n",
-                where.address.empty() ? "every address of this machine" : where.address.c_str(),
-                unsigned{socket->port()});
-    std::fflush(stdout);
+    logging::info(kLog, "clients find the host on {}, port {}",
+                  where.address.empty() ? "every address of this machine" : where.address.c_str(),
+                  socket->port());
     return socket;
 }
 
@@ -122,11 +121,9 @@ int serve(std::unique_ptr<session::Server> host, const Listening& where,
     if (!socket) {
         return 1;
     }
-    std::printf("ersatsz: a host with no window\n");
-    std::fflush(stdout);
+    logging::info(kLog, "a host with no window");
     const net::KeyPair own = kept_keys(keys);
-    std::printf("ersatsz: the host's key is %s\n", net::written(own.shown).c_str());
-    std::fflush(stdout);
+    logging::info(kLog, "the host's key is {}", net::written(own.shown));
     session::Hosting hosting(*host, std::move(socket), std::random_device()(), own);
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
@@ -144,8 +141,7 @@ int serve(std::unique_ptr<session::Server> host, const Listening& where,
         if (hosting.clients() != clients || host->players() != players) {
             clients = hosting.clients();
             players = host->players();
-            std::printf("ersatsz: %zu clients, %zu players\n", clients, players);
-            std::fflush(stdout);
+            logging::info(kLog, "{} clients, {} players", clients, players);
         }
         next += kTick;
         const Clock::time_point now = Clock::now();
@@ -154,7 +150,7 @@ int serve(std::unique_ptr<session::Server> host, const Listening& where,
         }
         std::this_thread::sleep_until(next);
     }
-    std::printf("ersatsz: the host is told to stop\n");
+    logging::info(kLog, "the host is told to stop");
     return 0;
 }
 

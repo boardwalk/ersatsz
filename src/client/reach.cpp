@@ -2,6 +2,7 @@
 
 #include "client/hosts.h"
 #include "client/tape.h"
+#include "logging/logging.h"
 
 #include "net/udp.h"
 #include "session/ahead.h"
@@ -28,6 +29,8 @@
 namespace client {
 
 namespace {
+
+const logging::Tag kLog("client.reach");
 
 // Keeps ticks a sixtieth of a second apart, for when nothing else does.
 class Pacer {
@@ -383,7 +386,7 @@ public:
         try {
             joining_.send();
         } catch (const std::exception& error) {
-            std::fprintf(stderr, "ersatsz: the host was not told the last: %s\n", error.what());
+            logging::error(kLog, "the host was not told the last: {}", error.what());
         }
     }
     Joined(const Joined&) = delete;
@@ -583,7 +586,7 @@ public:
     void play(std::string_view taped) override {
         catch_up();
         if (!read_tape(taped, reading_, kept_) && !std::exchange(garbled_, true)) {
-            std::fprintf(stderr, "ersatsz: not all of the recording could be read\n");
+            logging::error(kLog, "not all of the recording could be read");
         }
     }
 
@@ -669,7 +672,7 @@ private:
 std::unique_ptr<Reach> reach_replayed(std::string_view before, const std::string& map) {
     auto replayed = std::make_unique<Replayed>(before, map);
     if (!replayed->begun()) {
-        std::fprintf(stderr, "ersatsz: the recording does not say how the world stood\n");
+        logging::error(kLog, "the recording does not say how the world stood");
         return nullptr;
     }
     return replayed;
@@ -689,7 +692,7 @@ std::unique_ptr<Reach> reach_to(std::unique_ptr<session::Server> host, const Rea
     }
     auto far = std::make_unique<Far>(std::move(host), *how.away, std::move(open), how);
     if (!far->begun()) {
-        std::fprintf(stderr, "ersatsz: the host did not say how the world stands\n");
+        logging::error(kLog, "the host did not say how the world stands");
         return nullptr;
     }
     return far;
@@ -751,12 +754,10 @@ std::unique_ptr<Reach> reach_joined(const JoinSetup& setup) {
     std::string why;
     const std::unique_ptr<Finding> finding = find_host(setup, why);
     if (!finding) {
-        std::fprintf(stderr, "ersatsz: %s\n", why.c_str());
+        logging::error(kLog, "{}", why);
         return nullptr;
     }
-    std::printf("ersatsz: finding the host at %s, port %u\n", setup.host.c_str(),
-                unsigned{setup.port});
-    std::fflush(stdout);
+    logging::info(kLog, "finding the host at {}, port {}", setup.host, setup.port);
     // A tick at a time: with a window nothing else keeps time here.
     while (finding->step()) {
         if (!setup.pace) {
@@ -765,7 +766,7 @@ std::unique_ptr<Reach> reach_joined(const JoinSetup& setup) {
     }
     std::unique_ptr<Reach> reach = finding->take();
     if (!reach) {
-        std::fprintf(stderr, "ersatsz: %s\n", finding->why().c_str());
+        logging::error(kLog, "{}", finding->why());
     }
     return reach;
 }

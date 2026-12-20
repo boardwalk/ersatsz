@@ -1,5 +1,6 @@
 #include "game/shelf.h"
 
+#include "logging/logging.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "record/value.h"
@@ -16,6 +17,8 @@
 namespace game {
 
 namespace {
+
+const logging::Tag kLog("game");
 
 std::string key_of(world::Sector column) {
     return std::format("column/{}/{}", column.x, column.z);
@@ -43,10 +46,8 @@ sim::Rested Shelf::kept_of(world::Sector column) {
     stored_.insert(column);
     const std::optional<record::Value> value = record::value_of_cbor(*bytes);
     if (!value || !record::read(*value, kept)) {
-        std::fprintf(stderr,
-                     "ersatsz: what is kept of the things at %d east, %d south cannot be "
-                     "read\n",
-                     column.x, column.z);
+        logging::error(kLog, "what is kept of the things at {} east, {} south cannot be read",
+                       column.x, column.z);
         return {.column = column, .carrying = {}, .things = {}};
     }
     kept.column = column;
