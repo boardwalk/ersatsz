@@ -339,7 +339,34 @@ clean.
   recordings replay at about 90 fps here, over the same stream. Seen in
   bzr too, possibly to do with focus. The readout at the top left of the window now says whether
   a frame waits on the graphics card or on the screen: look there the
-  next time.
+  next time. Seen again 2026-12-20: two sessions with a bot, begun from
+  a shell outside the desktop and so never given the keyboard, each ran
+  at 50 ms a frame from first to last on the 120 Hz screen, the main
+  thread working 1.2 ms of each and waiting 49.
+- **Giving the graphics card a site's meshes takes one frame some 26
+  ms.** A site is about 2.4 million corners, 110 MB as the card has
+  them. Making them is done aside now, but they are copied into the
+  card's memory in one piece as the next frame is drawn
+  (`put_meshes` in renderer.cpp; `render.meshes` in the log). To be
+  copied over several frames before the site is first drawn, or the
+  site made of fewer corners.
+- **Every batch of land tiles holds its frame up 5 to 9 ms.** Before
+  any mesh is written, the renderer waits until the graphics card has
+  finished everything it was given, though tiles that are new are not
+  drawn from yet. It happens each time the camera has gone a block
+  further. Measured 2026-12-20 in a window.
+- **A site is in the simulation some frames before it is seen.** Its
+  meshes take about 150 ms to make aside, and until they are made the
+  cutting, the rooms and the portals are not drawn or looked into,
+  though a character can already fall into them.
+- **On the map's land, a tick that brings new ground takes 2 to 9 ms,**
+  and the host's cutting the land for a new site 3 to 12. Both are
+  inside the simulation's tick, where work cannot be spread by the
+  clock. The level land the game uses now does neither.
+- **Nothing puts work that matters now before work that can wait.** Work
+  aside is done in the order it was asked for, so a site nobody will
+  see for a minute is made before tiles under the camera. Not seen to
+  matter yet.
 
 ## The picture
 

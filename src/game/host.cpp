@@ -372,9 +372,7 @@ void Host::ticked() {
         look_for_next(*playing);
         tell_going(*playing);
     }
-    std::erase_if(abandoned_, [](const auto& search) {
-        return search.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-    });
+    std::erase_if(abandoned_, [](const auto& search) { return search.ready(); });
 }
 
 // Something done to the simulation between ticks is put down for those
@@ -1060,8 +1058,7 @@ void Host::look_for_next(Playing& playing) {
     }
     if (std::optional<world::Journey::Search> search =
             playing.journey->wanted(feet(playing), others)) {
-        playing.searching =
-            std::async(std::launch::async, [search = std::move(*search)] { return search.look(); });
+        playing.searching = work::aside([search = std::move(*search)] { return search.look(); });
     }
 }
 
@@ -1069,12 +1066,11 @@ void Host::look_for_next(Playing& playing) {
 // hole in the land over its cutting, and keeps the world; and looks for the
 // one after for whoever wants one, the others before this player.
 void Host::place_what_was_found(Playing& playing) {
-    if (!playing.searching.valid() ||
-        playing.searching.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+    if (!playing.searching.ready()) {
         return;
     }
     if (const std::optional<std::uint32_t> placed =
-            playing.journey->place(playing.searching.get())) {
+            playing.journey->place(playing.searching.take())) {
         logging::info(kLog, "site {} placed, where it would be noticed for {:.0f} s", *placed,
                       playing.journey->noticed());
         hole_new_sites();

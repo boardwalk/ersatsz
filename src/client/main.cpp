@@ -167,6 +167,7 @@
 #include "settings/settings.h"
 #include "sim/sim.h"
 #include "view/png.h"
+#include "work/work.h"
 #include "world/land.h"
 #include "world/position.h"
 
@@ -476,6 +477,9 @@ struct Interface {
 struct Asked {
     bool quit = false;
     bool screenshot = false;
+    // The window is on another screen, or its screen shows frames at
+    // another rate.
+    bool screen_changed = false;
 };
 
 // Whether the interface, if there is one, takes an event: one the stage
@@ -507,6 +511,10 @@ Asked handle_events(interface::Host* host, const client::Stage& stage, client::S
     while (SDL_PollEvent(&event)) {
         const bool taken = interface_takes(host, stage, event);
         answer_keys(event, asked);
+        if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
+            event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
+            asked.screen_changed = true;
+        }
         if (event.type == SDL_EVENT_QUIT) {
             asked.quit = true;
         }
@@ -1000,8 +1008,9 @@ bool draw(render::Renderer& renderer, const client::Stage& stage, Interface& int
 
 // Waits, if frames are coming faster than max_frame_rate allows, until the
 // next may begin; `began` is when the last one did, and becomes when this
-// one does.
-void hold_to_rate(Uint64& began) {
+// one does. How long it waited, in nanoseconds.
+Uint64 hold_to_rate(Uint64& began) {
+    const Uint64 before = SDL_GetTicksNS();
     const float most = kMostFrames.get();
     if (most > 0.0F) {
         const auto gap = static_cast<Uint64>(static_cast<double>(kNanosecondsPerSecond) /
@@ -1012,6 +1021,7 @@ void hold_to_rate(Uint64& began) {
         }
     }
     began = SDL_GetTicksNS();
+    return began - before;
 }
 
 // Draws what the stage shows now, timing it. False, having said why, if it
@@ -1026,6 +1036,66 @@ bool timed_draw(render::Renderer& renderer, const client::Stage& stage, Interfac
     frames.waited.screen += waited.screen;
     frames.frames += 1;
     return drew;
+}
+
+// How long the screen a window is on shows a frame for, in milliseconds: 0
+// with no window, or if the screen does not say.
+double screen_period(SDL_Window* window) {
+    if (window == nullptr) {
+        return 0.0;
+    }
+    const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+    return mode != nullptr && mode->refresh_rate > 0.0F
+               ? 1000.0 / static_cast<double>(mode->refresh_rate)
+               : 0.0;
+}
+
+// How long a frame should be, in milliseconds: as long as the screen shows
+// one for, or longer if max_frame_rate has fewer drawn.
+double frame_period(double screen) {
+    const float most = kMostFrames.get();
+    return most > 0.0F ? std::max(screen, 1000.0 / static_cast<double>(most)) : screen;
+}
+
+double milliseconds(Uint64 nanoseconds) {
+    return static_cast<double>(nanoseconds) / 1e6;
+}
+
+// The frames of a session in a window, as they are measured for the work
+// that is done a little a frame (work/work.h): how long the window's
+// screen shows a frame for, and when the frame that is going on began.
+// With no window nothing is measured.
+struct Measure {
+    SDL_Window* window = nullptr;
+    double screen = 0.0;
+    Uint64 began = 0;
+};
+
+Measure begin_measure(SDL_Window* window) {
+    work::paced(window != nullptr);
+    return {.window = window, .screen = screen_period(window), .began = SDL_GetTicksNS()};
+}
+
+// The frame numbered `frame` is over: it waited `held` nanoseconds for its
+// turn, besides what drawing it waited, and its ticks took `ticked`.
+void measure_frame(Measure& measure, const render::Renderer& renderer, const Asked& asked,
+                   Uint64 frame, Uint64 held, Uint64 ticked) {
+    if (measure.window == nullptr) {
+        return;
+    }
+    if (asked.screen_changed) {
+        measure.screen = screen_period(measure.window);
+    }
+    const Uint64 ended = SDL_GetTicksNS();
+    const render::Waited waited = renderer.waited();
+    work::frame_over({
+        .number = frame,
+        .length = milliseconds(ended - measure.began),
+        .waited = milliseconds(held + waited.gpu + waited.screen),
+        .ticks = milliseconds(ticked),
+        .period = frame_period(measure.screen),
+    });
+    measure.began = ended;
 }
 
 // Gives the stage what came to it for a frame, ticks the world on, and moves
@@ -1173,17 +1243,22 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     bool over = false;
     bool running = true;
     client::StageShare shared;
+    // In a window the frames are paced, and each is measured: work that is
+    // done a little a frame has what they leave spare.
+    Measure measure = begin_measure(options.headless ? nullptr : window);
     while (running) {
         settings::poll();
         follow_wires(stage, wires);
         Asked asked;
         std::vector<SDL_Event> events;
         follow_window(window, interface);
+        Uint64 held = 0;
         if (!options.headless) {
-            hold_to_rate(began);
+            held = hold_to_rate(began);
             asked = handle_events(interface.host ? &*interface.host : nullptr, stage, shared,
                                   session.replay == nullptr ? &events : nullptr);
         }
+        const Uint64 ticked = timer.nanoseconds;
         const std::optional<Frame> now =
             advance(options, session, stage, timer, clock, frame, over, std::move(events),
                     requests_of(interface, session));
@@ -1203,6 +1278,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         if (now) {
             record(session, asked, *now, stage, frame);
         }
+        measure_frame(measure, renderer, asked, frame, held, timer.nanoseconds - ticked);
         quit = asked.quit;
         running = !asked.quit && !stage.over() &&
                   (options.frame_limit == 0 || frame < options.frame_limit);

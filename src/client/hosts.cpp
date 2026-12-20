@@ -3,10 +3,12 @@
 #include "logging/logging.h"
 #include "net/udp.h"
 #include "session/carry.h"
+#include "work/work.h"
 
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <optional>
@@ -134,9 +136,18 @@ int serve(std::unique_ptr<session::Server> host, const Listening& where,
     Clock::time_point next = Clock::now();
     std::size_t clients = 0;
     std::size_t players = 0;
+    // Each turn is measured as a frame is, for the log to say when one was
+    // long (work/work.h): its number is how many there have been.
+    const auto milliseconds = [](Clock::duration time) {
+        return std::chrono::duration<double, std::milli>(time).count();
+    };
+    std::uint64_t turn = 0;
+    Clock::time_point began = next;
     while (!stopped) {
         hosting.receive();
+        const Clock::time_point before = Clock::now();
         host->tick();
+        const Clock::time_point after = Clock::now();
         hosting.send();
         if (hosting.clients() != clients || host->players() != players) {
             clients = hosting.clients();
@@ -149,6 +160,16 @@ int serve(std::unique_ptr<session::Server> host, const Listening& where,
             next = now;
         }
         std::this_thread::sleep_until(next);
+        const Clock::time_point ended = Clock::now();
+        turn += 1;
+        work::frame_over({
+            .number = turn,
+            .length = milliseconds(ended - began),
+            .waited = milliseconds(ended - now),
+            .ticks = milliseconds(after - before),
+            .period = milliseconds(kTick),
+        });
+        began = ended;
     }
     logging::info(kLog, "the host is told to stop");
     return 0;

@@ -17,6 +17,7 @@
 #include "sim/sim.h"
 #include "view/dungeon_view.h"
 #include "view/piece_mesh.h"
+#include "work/work.h"
 #include "world/dungeon.h"
 #include "world/land.h"
 #include "world/made_dungeon.h"
@@ -36,7 +37,6 @@
 #include <deque>
 #include <exception>
 #include <filesystem>
-#include <future>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -53,6 +53,10 @@ namespace client {
 namespace {
 
 const logging::Tag kLog("client.stage");
+
+// A site that is placed while the game goes on has its meshes made aside,
+// and is put into what is drawn when they are made and a frame has room.
+const work::Kind kSiteWork("client.site");
 
 constexpr render::Color kCharacter{0.22F, 0.72F, 0.30F};
 constexpr render::Color kNose{0.80F, 0.95F, 0.80F};
@@ -1638,7 +1642,7 @@ private:
         std::string told;
         std::string account;
         std::string name;
-        std::future<account::Proof> working;
+        work::Aside<account::Proof> working;
         std::string proving;
         bool remember = false;
         std::vector<SavedLogin> saved;
@@ -1936,25 +1940,22 @@ private:
             choosing.remember = login.remember;
             choosing.proving = *name;
             choosing.working =
-                std::async(std::launch::async,
-                           [realm = accounts_.realm, name = *name, password = login.password] {
-                               return account::proof_of(realm, name, password);
-                           });
+                work::aside([realm = accounts_.realm, name = *name, password = login.password] {
+                    return account::proof_of(realm, name, password);
+                });
         }
     }
 
     // Once the proof of a password has been made, it is sent.
     void proved() {
-        std::erase_if(unwanted_, [](const std::future<account::Proof>& each) {
-            return each.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-        });
+        std::erase_if(unwanted_,
+                      [](const work::Aside<account::Proof>& each) { return each.ready(); });
         if (!choosing_) {
             return;
         }
         Choosing& choosing = *choosing_;
-        if (choosing.working.valid() &&
-            choosing.working.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            ask_login(choosing.seat, choosing.proving, choosing.working.get(), false,
+        if (choosing.working.ready()) {
+            ask_login(choosing.seat, choosing.proving, choosing.working.take(), false,
                       choosing.remember);
         }
     }
@@ -2120,14 +2121,87 @@ private:
     // the level, to be drawn and to be looked into, with its portals and its
     // locks: the land's surface is taken away over its cutting. It comes
     // into view over kFadeIn if it is to `fade`, or at once.
+    //
+    // While the game goes on, a site's meshes are made aside, and all of it
+    // is put into the level once they are made and a frame has room: until
+    // then nothing of it is drawn or looked into, though the simulation
+    // has it. Before the game goes on, and where what is drawn keeps
+    // exactly in step with what happens, it is all done here and now.
     void listen(bool fade) {
+        const bool aside = fade && !shared_.steady;
+        std::vector<world::Box> holes;
+        if (!aside) {
+            put_coming(holes, true);
+        }
         // With a host right here, hearing a refusal asks for the characters
         // again, which are told at once: so until nothing more is told.
-        std::vector<world::Box> holes;
         for (std::vector<session::Told> told = take_told(); !told.empty(); told = take_told()) {
-            hear(told, holes);
+            hear(told, holes, aside);
         }
+        put_coming(holes, false);
         show_holes(holes, fade);
+    }
+
+    // A site that has been placed and is not in the level yet: what the
+    // host told of it, and its meshes, being made.
+    struct Coming {
+        game::Placed placed;
+        work::Aside<view::SiteMade> made;
+    };
+
+    // The level's land as it will be with a hole more in it, after those
+    // of the sites that are not in the level yet: for a site's meshes to
+    // be made from. Nothing if the level is not part of a land.
+    [[nodiscard]] std::optional<world::Land> land_with(const world::Box& hole) const {
+        if (!shared_.level.land) {
+            return std::nullopt;
+        }
+        world::Land land = *shared_.level.land;
+        for (const Coming& coming : coming_) {
+            land.holes.push_back(coming.placed.site.hole);
+        }
+        land.holes.push_back(hole);
+        return land;
+    }
+
+    // A site has been placed: its meshes are made, `aside` or here and now,
+    // and with them it is put into the level.
+    void placed(const game::Placed& site, std::vector<world::Box>& holes, bool aside) {
+        std::optional<world::Land> land = land_with(site.site.hole);
+        if (!aside) {
+            put_site(site, view::make_site(land ? &*land : nullptr, site.site.dungeon), holes);
+            return;
+        }
+        coming_.push_back({
+            .placed = site,
+            .made = work::aside([land = std::move(land), made = site.site.dungeon] {
+                return view::make_site(land ? &*land : nullptr, made);
+            }),
+        });
+    }
+
+    // Puts the sites whose meshes were being made into the level, in the
+    // order they were placed in: those that are made, while a frame has
+    // room for another; or with `all`, every one, waited for.
+    void put_coming(std::vector<world::Box>& holes, bool all) {
+        while (!coming_.empty() &&
+               (all || (coming_.front().made.ready() && work::may_begin(kSiteWork)))) {
+            const work::Item timed(kSiteWork);
+            put_site(coming_.front().placed, coming_.front().made.take(), holes);
+            coming_.pop_front();
+        }
+    }
+
+    // Puts a site into the level, with its meshes.
+    void put_site(const game::Placed& placed, view::SiteMade made, std::vector<world::Box>& holes) {
+        world::Dungeon& level = shared_.level;
+        if (level.land) {
+            level.land->holes.push_back(placed.site.hole);
+        }
+        world::add_spaces(level, placed.site.dungeon);
+        std::ranges::copy(placed.site.dungeon.portals, std::back_inserter(shared_.portals));
+        view::add_site_pieces(shared_.renderer, shared_.pieces, std::move(made));
+        holes.push_back(placed.site.hole);
     }
 
     // What the host has told and the stage has not taken, in order.
@@ -2137,7 +2211,7 @@ private:
         return told;
     }
 
-    void hear(const std::vector<session::Told>& told, std::vector<world::Box>& holes) {
+    void hear(const std::vector<session::Told>& told, std::vector<world::Box>& holes, bool aside) {
         for (const session::Told& each : told) {
             if (const auto* going = std::get_if<game::Going>(&each)) {
                 goings_.push_back(*going);
@@ -2166,14 +2240,7 @@ private:
             } else if (const auto* denied = std::get_if<game::Denied>(&each)) {
                 login_answered(denied->seat, false, denied->wait);
             } else if (const auto* site = std::get_if<game::Placed>(&each)) {
-                world::Dungeon& level = shared_.level;
-                if (level.land) {
-                    level.land->holes.push_back(site->site.hole);
-                }
-                world::add_spaces(level, site->site.dungeon);
-                std::ranges::copy(site->site.dungeon.portals, std::back_inserter(shared_.portals));
-                view::add_site_pieces(shared_.renderer, level, shared_.pieces, site->site.dungeon);
-                holes.push_back(site->site.hole);
+                placed(*site, holes, aside);
             }
         }
     }
@@ -2228,7 +2295,10 @@ private:
     // join as, if one is.
     std::optional<Choosing> choosing_;
     // Proofs still being made for those who stayed out after all.
-    std::vector<std::future<account::Proof>> unwanted_;
+    std::vector<work::Aside<account::Proof>> unwanted_;
+    // The sites that have been placed and are not in the level yet, in the
+    // order they were placed in.
+    std::deque<Coming> coming_;
     // A seat that is saying who its player is, until the host answers; and
     // for whoever waits for one, the last answer, the characters last
     // listed, and why a player was last not let in.

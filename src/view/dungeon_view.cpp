@@ -2,18 +2,18 @@
 
 #include "view/land_mesh.h"
 #include "view/piece_mesh.h"
+#include "work/work.h"
 #include "world/land.h"
 #include "world/spaces.h"
 
 #include <algorithm>
-#include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <future>
+#include <iterator>
+#include <memory>
 #include <optional>
 #include <set>
-#include <thread>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -100,32 +100,70 @@ render::MeshData land_tile(const world::Land& land, std::size_t level, world::Ce
 
 namespace {
 
-// The meshes of tiles, made on as many threads as the machine has to spare.
-// Which thread makes which makes no difference to what is made.
+// The land's surface is made in tiles a few at a time, as the camera moves,
+// and put in place a batch a frame.
+const work::Kind kLandWork("view.land");
+
+// The meshes of some tiles, one after another.
+std::vector<DungeonMeshes::Made> make_some(const world::Land& land,
+                                           std::span<const Wanted> wanted) {
+    std::vector<DungeonMeshes::Made> made;
+    made.reserve(wanted.size());
+    for (const Wanted& tile : wanted) {
+        made.push_back({
+            .level = tile.level,
+            .corner = tile.corner,
+            .mesh = render::pack(make_tile(land, tile)),
+        });
+    }
+    return made;
+}
+
+// Begins making the meshes of tiles aside, in as many parts as there are
+// threads for it and no part of fewer than four, but for `kept` of them,
+// which are left for whoever asked to make. Which thread makes which makes
+// no difference to what is made.
+std::vector<work::Aside<std::vector<DungeonMeshes::Made>>>
+start_tiles(const std::shared_ptr<const world::Land>& land,
+            const std::shared_ptr<const std::vector<Wanted>>& wanted, std::size_t kept) {
+    const std::size_t count = wanted->size() - kept;
+    const std::size_t parts =
+        std::clamp<std::size_t>(count / 4, count == 0 ? 0 : 1, work::threads());
+    std::vector<work::Aside<std::vector<DungeonMeshes::Made>>> making;
+    making.reserve(parts);
+    for (std::size_t part = 0; part < parts; ++part) {
+        const std::size_t first = kept + (count * part / parts);
+        const std::size_t end = kept + (count * (part + 1) / parts);
+        making.push_back(work::aside([land, wanted, first, end] {
+            return make_some(*land, std::span(*wanted).subspan(first, end - first));
+        }));
+    }
+    return making;
+}
+
+// The tiles that were being made, all of them, waited for if need be.
+std::vector<DungeonMeshes::Made>
+gathered(std::vector<work::Aside<std::vector<DungeonMeshes::Made>>>& parts) {
+    std::vector<DungeonMeshes::Made> made;
+    for (work::Aside<std::vector<DungeonMeshes::Made>>& part : parts) {
+        std::vector<DungeonMeshes::Made> some = part.take();
+        std::ranges::move(some, std::back_inserter(made));
+    }
+    return made;
+}
+
+// The meshes of tiles, made now: aside, on as many threads as there are
+// for it, and a share of them here meanwhile.
 std::vector<DungeonMeshes::Made> make_tiles(const world::Land& land,
                                             const std::vector<Wanted>& wanted) {
-    std::vector<DungeonMeshes::Made> made(wanted.size());
-    std::atomic<std::size_t> next{0};
-    const auto work = [&] {
-        for (std::size_t i = next.fetch_add(1); i < wanted.size(); i = next.fetch_add(1)) {
-            made[i] = {
-                .level = wanted[i].level,
-                .corner = wanted[i].corner,
-                .mesh = make_tile(land, wanted[i]),
-            };
-        }
-    };
-    const std::size_t threads = std::min<std::size_t>(
-        std::max<std::size_t>(std::thread::hardware_concurrency(), 2) - 1, wanted.size() / 4);
-    std::vector<std::future<void>> others;
-    others.reserve(threads);
-    for (std::size_t i = 0; i < threads; ++i) {
-        others.push_back(std::async(std::launch::async, work));
-    }
-    work();
-    for (std::future<void>& other : others) {
-        other.get();
-    }
+    // A few are sooner made here than handed out.
+    const std::size_t here =
+        wanted.size() < 8 ? wanted.size() : wanted.size() / (work::threads() + 1);
+    std::vector<work::Aside<std::vector<DungeonMeshes::Made>>> parts =
+        start_tiles(std::make_shared<const world::Land>(land),
+                    std::make_shared<const std::vector<Wanted>>(wanted), here);
+    std::vector<DungeonMeshes::Made> made = make_some(land, std::span(wanted).first(here));
+    std::ranges::move(gathered(parts), std::back_inserter(made));
     return made;
 }
 
@@ -171,7 +209,7 @@ void give_up(DungeonMeshes& meshes, std::size_t level, const DungeonMeshes::Tile
 // they share their tiles and one has; or else one made of `made`, a mesh
 // that is spare if there is one.
 void take(render::Renderer& renderer, DungeonMeshes& meshes, std::size_t level, world::Cell corner,
-          const render::MeshData& made) {
+          render::PackedMesh made) {
     DungeonMeshes::Ground& ground = meshes.ground.at(level);
     LandPool* pool = meshes.pool.get();
     if (pool != nullptr) {
@@ -185,11 +223,11 @@ void take(render::Renderer& renderer, DungeonMeshes& meshes, std::size_t level, 
     std::vector<render::MeshId>& spare = pool != nullptr ? pool->spare : ground.spare;
     render::MeshId mesh;
     if (spare.empty()) {
-        mesh = renderer.add_mesh(made);
+        mesh = renderer.add_mesh(std::move(made));
     } else {
         mesh = spare.back();
         spare.pop_back();
-        renderer.replace_mesh(mesh, made);
+        renderer.replace_mesh(mesh, std::move(made));
     }
     if (pool != nullptr) {
         pool->tiles[{level, corner}] = {.mesh = mesh, .views = 1};
@@ -236,8 +274,8 @@ void take_shared(render::Renderer& renderer, const world::Land& land, DungeonMes
             }
             const bool shared = meshes.pool->tiles.contains({level, corner});
             take(renderer, meshes, level, corner,
-                 shared ? render::MeshData{}
-                        : make_tile(land, Wanted{.level = level, .corner = corner}));
+                 shared ? render::PackedMesh{}
+                        : render::pack(make_tile(land, Wanted{.level = level, .corner = corner})));
         }
     }
     meshes.round = round;
@@ -246,10 +284,10 @@ void take_shared(render::Renderer& renderer, const world::Land& land, DungeonMes
 // Has the land be drawn round `round`: the tiles that are no longer part of
 // it give up their meshes, and the tiles that were made take them over.
 void put_in_place(render::Renderer& renderer, const world::Land& land, DungeonMeshes& meshes,
-                  world::Cell round, const std::vector<DungeonMeshes::Made>& made) {
+                  world::Cell round, std::vector<DungeonMeshes::Made> made) {
     give_up_others(land, meshes, round);
-    for (const DungeonMeshes::Made& tile : made) {
-        take(renderer, meshes, tile.level, tile.corner, tile.mesh);
+    for (DungeonMeshes::Made& tile : made) {
+        take(renderer, meshes, tile.level, tile.corner, std::move(tile.mesh));
     }
     take_shared(renderer, land, meshes, round);
 }
@@ -264,10 +302,10 @@ void bring_land(render::Renderer& renderer, const world::Land& land, DungeonMesh
     give_up_others(land, meshes, round);
     for (std::size_t first = 0; first < all.size(); first += kAtATime) {
         const std::size_t end = std::min(all.size(), first + kAtATime);
-        for (const DungeonMeshes::Made& tile :
+        for (DungeonMeshes::Made& tile :
              make_tiles(land, {all.begin() + static_cast<std::ptrdiff_t>(first),
                                all.begin() + static_cast<std::ptrdiff_t>(end)})) {
-            take(renderer, meshes, tile.level, tile.corner, tile.mesh);
+            take(renderer, meshes, tile.level, tile.corner, std::move(tile.mesh));
         }
     }
     // Only once all that was missing is made: before, the tiles still to
@@ -312,14 +350,9 @@ std::vector<world::Piece> ground_round(const world::Land& land,
 }
 
 // Makes again, at once, every tile of a land's surface that is drawn and
-// has any of a box under it, seen from above, once what was being made is
-// in place.
+// has any of a box under it, seen from above.
 void remake_tiles(render::Renderer& renderer, const world::Land& land, DungeonMeshes& meshes,
                   const world::Box& over) {
-    if (meshes.making) {
-        put_in_place(renderer, land, meshes, meshes.making->round, meshes.making->tiles.get());
-        meshes.making.reset();
-    }
     for (std::size_t level = 0; level < meshes.ground.size(); ++level) {
         const DungeonMeshes::Ground& ground = meshes.ground[level];
         const std::int32_t across = land.levels == 1 ? ground.drawn.blocks * ground.drawn.block
@@ -416,27 +449,29 @@ DungeonMeshes add_piece_meshes(render::Renderer& renderer, const world::Dungeon&
     };
 }
 
-void add_site_pieces(render::Renderer& renderer, const world::Dungeon& level, DungeonMeshes& meshes,
-                     const world::Dungeon& site) {
-    const world::Cell origin = origin_of(site.pieces);
-    meshes.pieces.push_back({
-        .mesh = renderer.add_mesh(pieces_mesh(site.pieces, origin)),
-        .origin = origin,
-    });
-    if (!level.land) {
-        return;
+SiteMade make_site(const world::Land* land, const world::Dungeon& site) {
+    SiteMade made{
+        .origin = origin_of(site.pieces),
+        .pieces = {},
+        .buried = std::nullopt,
+    };
+    made.pieces = render::pack(pieces_mesh(site.pieces, made.origin));
+    if (land != nullptr) {
+        made.buried = render::pack(pieces_mesh(ground_round(*land, site.spaces), made.origin));
     }
-    meshes.buried.push_back({
-        .mesh = renderer.add_mesh(pieces_mesh(ground_round(*level.land, site.spaces), origin)),
-        .origin = origin,
-    });
+    return made;
 }
 
-void add_site_meshes(render::Renderer& renderer, const world::Dungeon& level, DungeonMeshes& meshes,
-                     const world::Dungeon& site, const world::Box& hole) {
-    add_site_pieces(renderer, level, meshes, site);
-    if (level.land) {
-        remake_tiles(renderer, *level.land, meshes, hole);
+void add_site_pieces(render::Renderer& renderer, DungeonMeshes& meshes, SiteMade made) {
+    meshes.pieces.push_back({
+        .mesh = renderer.add_mesh(std::move(made.pieces)),
+        .origin = made.origin,
+    });
+    if (made.buried) {
+        meshes.buried.push_back({
+            .mesh = renderer.add_mesh(std::move(*made.buried)),
+            .origin = made.origin,
+        });
     }
 }
 
@@ -449,11 +484,6 @@ void remake_land(render::Renderer& renderer, const world::Dungeon& level,
     // Each mesh once, however many of the views draw its tile.
     std::set<std::uint32_t> remade;
     for (DungeonMeshes* meshes : views) {
-        if (meshes->making) {
-            put_in_place(renderer, land, *meshes, meshes->making->round,
-                         meshes->making->tiles.get());
-            meshes->making.reset();
-        }
         for (std::size_t level_of = 0; level_of < meshes->ground.size(); ++level_of) {
             const DungeonMeshes::Ground& ground = meshes->ground[level_of];
             const std::int32_t across = land.levels == 1 ? ground.drawn.blocks * ground.drawn.block
@@ -478,16 +508,25 @@ void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, Dung
         return;
     }
     const world::Land land = *dungeon.land;
-    // What was being made is put in place once it is all made.
-    if (meshes.making && (at_once || meshes.making->tiles.wait_for(std::chrono::seconds(0)) ==
-                                         std::future_status::ready)) {
-        put_in_place(renderer, land, meshes, meshes.making->round, meshes.making->tiles.get());
+    // What was being made is put in place once it is all made and the frame
+    // has room for it; and whatever has been cut out of the land since it
+    // was begun is then cut out of it.
+    if (meshes.making) {
+        if (!at_once && (!std::ranges::all_of(meshes.making->parts, [](const auto& part) {
+                return part.ready();
+            }) || !work::may_begin(kLandWork))) {
+            return;
+        }
+        const work::Item timed(kLandWork);
+        put_in_place(renderer, land, meshes, meshes.making->round, gathered(meshes.making->parts));
+        for (std::size_t hole = meshes.making->holes; hole < land.holes.size(); ++hole) {
+            remake_tiles(renderer, land, meshes, land.holes[hole]);
+        }
         meshes.making.reset();
     }
     // If the finest blocks would sit somewhere else round where the camera
     // looks now, the tiles that brings in are made, from there.
-    if (meshes.making ||
-        world::land_level(land, 0, focus) == world::land_level(land, 0, meshes.round)) {
+    if (world::land_level(land, 0, focus) == world::land_level(land, 0, meshes.round)) {
         return;
     }
     std::vector<Wanted> wanted = missing(land, focus, meshes.ground, meshes.pool.get());
@@ -497,10 +536,9 @@ void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, Dung
     }
     meshes.making = DungeonMeshes::Making{
         .round = focus,
-        .tiles = std::async(std::launch::async,
-                            [land = world::Land(land), wanted = std::move(wanted)] {
-                                return make_tiles(land, wanted);
-                            }),
+        .holes = land.holes.size(),
+        .parts = start_tiles(std::make_shared<const world::Land>(land),
+                             std::make_shared<const std::vector<Wanted>>(std::move(wanted)), 0),
     };
 }
 

@@ -2,12 +2,12 @@
 
 #include "render/renderer.h"
 #include "render/scene.h"
+#include "work/work.h"
 #include "world/dungeon.h"
 #include "world/land.h"
 #include "world/position.h"
 
 #include <cstddef>
-#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -115,11 +115,15 @@ struct DungeonMeshes {
     struct Made {
         std::size_t level = 0;
         world::Cell corner;
-        render::MeshData mesh;
+        render::PackedMesh mesh;
     };
+    // They are made aside, in parts. What has been cut out of the land
+    // since they were begun is not cut out of them: how many holes the
+    // land had then says which they are.
     struct Making {
         world::Cell round;
-        std::future<std::vector<Made>> tiles;
+        std::size_t holes = 0;
+        std::vector<work::Aside<std::vector<Made>>> parts;
     };
     std::optional<Making> making;
 
@@ -145,26 +149,33 @@ DungeonMeshes share_meshes(render::Renderer& renderer, const world::Dungeon& dun
 // with.
 void release_land(DungeonMeshes& meshes);
 
-// Adds the meshes of a site that has been placed in a level that is part of
-// a land: its pieces, and the ground round its spaces. Once the land's
-// surface has been taken away over its cutting, has the tiles that are
-// drawn there made again, at once.
-void add_site_meshes(render::Renderer& renderer, const world::Dungeon& level, DungeonMeshes& meshes,
-                     const world::Dungeon& site, const world::Box& hole);
+// The meshes of a site that has been placed in a level: of its pieces, and,
+// in a level that is part of a land, of the ground round its spaces; and
+// the cell both are measured from. Making them takes a while and reads
+// nothing but what it is given, so it can be done aside: `land` is the
+// level's land, if it has one, as it is with the site's cutting taken out
+// of it.
+struct SiteMade {
+    world::Cell origin;
+    render::PackedMesh pieces;
+    std::optional<render::PackedMesh> buried;
+};
+[[nodiscard]] SiteMade make_site(const world::Land* land, const world::Dungeon& site);
 
-// The same in two parts, for a level that several views share the meshes
-// of: the site's pieces and the ground round its spaces, added to the
-// meshes whose pieces the views copy; and the tiles over its cutting made
-// again, at once, each once however many of the views draw it.
-void add_site_pieces(render::Renderer& renderer, const world::Dungeon& level, DungeonMeshes& meshes,
-                     const world::Dungeon& site);
+// Adds a site's meshes, once made, to the meshes whose pieces the views of
+// a level copy; and, once the land's surface has been taken away over its
+// cutting, has the tiles that are drawn there made again, at once, each
+// once however many of the views draw it. Tiles that are being made aside
+// meanwhile are put right when they come (follow_land).
+void add_site_pieces(render::Renderer& renderer, DungeonMeshes& meshes, SiteMade made);
 void remake_land(render::Renderer& renderer, const world::Dungeon& level,
                  std::span<DungeonMeshes* const> views, const world::Box& over);
 
 // Has the surface of a level's land follow the camera: brings it round
 // `focus`, the cell the camera looks at. Only the tiles that this brings in
 // are made; the rest are kept as they are. The making is done aside while
-// the game goes on, and the tiles change together when it is done. With `at_once`, it waits for the
+// the game goes on, and the tiles change together when it is done and the
+// frame has room for it (work/work.h). With `at_once`, it waits for the
 // making instead, so that the same frame always shows the same thing.
 void follow_land(render::Renderer& renderer, const world::Dungeon& dungeon, DungeonMeshes& meshes,
                  world::Cell focus, bool at_once);

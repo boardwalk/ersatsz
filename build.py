@@ -445,6 +445,8 @@ class Module:
 MODULES = [
     # What the program says of itself as it runs. Anything may use it.
     Module("logging"),
+    # Work kept from holding a frame up: done aside, or a little a frame.
+    Module("work"),
     Module("ease"),
     Module("settings", libraries=("Luau",)),
     Module("image"),
@@ -472,6 +474,7 @@ MODULES = [
     Module("net", libraries=("monocypher", "zstd")),
     Module("netcheck", program="ersatsz-netcheck", uses=("net",), shipped=False),
     Module("loggingcheck", program="ersatsz-loggingcheck", uses=("logging",), shipped=False),
+    Module("workcheck", program="ersatsz-workcheck", uses=("logging", "work"), shipped=False),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
     Module("text", libraries=("stb",)),
     Module("interface", libraries=("Luau",)),
@@ -483,6 +486,7 @@ MODULES = [
         program="ersatsz",
         uses=(
             "logging",
+            "work",
             "ease",
             "settings",
             "render",
@@ -507,14 +511,14 @@ MODULES = [
     Module(
         "viewcheck",
         program="ersatsz-viewcheck",
-        uses=("logging", "view", "render", "image", "record", "world"),
+        uses=("logging", "work", "view", "render", "image", "record", "world"),
         shipped=False,
     ),
     Module(
         "landcheck",
         program="ersatsz-landcheck",
         uses=(
-            "logging",
+            "logging", "work",
             "view", "render", "image", "record", "store", "world", "physics", "sim", "bot",
             "account", "session", "game", "net",
         ),  # fmt: skip
@@ -538,7 +542,7 @@ MODULES = [
         "hostcheck",
         program="ersatsz-hostcheck",
         uses=(
-            "logging",
+            "logging", "work",
             "record", "store", "world", "physics", "sim", "bot", "account", "session", "game",
             "net",
         ),  # fmt: skip
@@ -1151,6 +1155,7 @@ def check(plan: Plan, config: str, wrote: Path) -> None:
                 "interfacecheck",
                 "luaucheck",
                 "loggingcheck",
+                "workcheck",
             )  # fmt: skip
         }
         # The map generator checks the map it makes: a small one is enough here.

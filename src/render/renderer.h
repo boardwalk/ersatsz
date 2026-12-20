@@ -79,6 +79,16 @@ struct Waited {
     std::uint64_t screen = 0;
 };
 
+// A mesh as the graphics card is given it: its corners, packed, and its
+// triangles. Making one of a MeshData takes a while when the mesh is
+// large, and can be done on any thread (pack), so that giving the mesh to
+// the renderer costs the frame only the handing over.
+struct PackedMesh {
+    std::vector<std::byte> corners;
+    std::vector<std::uint32_t> indices;
+};
+[[nodiscard]] PackedMesh pack(const MeshData& mesh);
+
 class Renderer {
 public:
     // Null if no renderer could be made; `error` then says why.
@@ -88,11 +98,14 @@ public:
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
-    // Takes a copy of the mesh. The ID is good for as long as the renderer is.
+    // Takes a copy of the mesh, or one that is packed already. The ID is
+    // good for as long as the renderer is.
     MeshId add_mesh(const MeshData& mesh);
+    MeshId add_mesh(PackedMesh mesh);
 
     // Makes a mesh that was added be this one from now on.
     void replace_mesh(MeshId id, const MeshData& mesh);
+    void replace_mesh(MeshId id, PackedMesh mesh);
 
     // Puts texels into a page of the distance fields that glyphs are drawn
     // from: `width` by `height` of them, a byte each, a row at a time, at `x`

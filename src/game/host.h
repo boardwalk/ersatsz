@@ -8,6 +8,7 @@
 #include "session/server.h"
 #include "sim/sim.h"
 #include "store/store.h"
+#include "work/work.h"
 #include "world/dungeon.h"
 #include "world/journey.h"
 #include "world/land.h"
@@ -21,7 +22,6 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
-#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -160,7 +160,7 @@ private:
         // Where their way had got to when the client was last told.
         std::optional<Going> going;
         // The next site of their way, while it is being looked for.
-        std::future<std::optional<world::SiteAndWay>> searching;
+        work::Aside<std::optional<world::SiteAndWay>> searching;
         // How many times the character had gone through a portal at the
         // last tick, and how many ticks it has been followed for.
         std::uint32_t portals = 0;
@@ -285,8 +285,8 @@ private:
     std::vector<std::unique_ptr<Playing>> playing_;
     // Sites still being looked for, for players who have left: what they
     // find is not placed. They are let go once they are done, since letting
-    // one go waits for it.
-    std::vector<std::future<std::optional<world::SiteAndWay>>> abandoned_;
+    // go of one that is being done waits for it.
+    std::vector<work::Aside<std::optional<world::SiteAndWay>>> abandoned_;
 };
 
 // The game's half of a host, for a server to run.

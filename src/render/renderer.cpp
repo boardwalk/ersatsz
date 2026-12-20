@@ -5,6 +5,7 @@
 #include "render/shaders.h"
 #include "render/shapes.h"
 #include "render/vk.h"
+#include "work/work.h"
 
 #include <VkBootstrap.h>
 
@@ -31,6 +32,11 @@ namespace {
 
 const logging::Tag kLog("render");
 const logging::Tag kVulkanLog("render.vulkan");
+
+// Meshes that are given to the renderer are put into the graphics card's
+// memory as the next frame is drawn: counted as work that is spread over
+// frames, which is what brings them.
+const work::Kind kMeshWork("render.meshes");
 
 // The world is drawn as light, where 1 is white and more is brighter, in the
 // first of these formats that the device can draw, blend and read: a small
@@ -529,15 +535,20 @@ public:
     }
 
     MeshId add_mesh(const MeshData& mesh) {
+        return add_mesh(pack(mesh));
+    }
+
+    MeshId add_mesh(PackedMesh mesh) {
         meshes_.emplace_back();
         const MeshId id{static_cast<std::uint32_t>(meshes_.size() - 1)};
-        replace_mesh(id, mesh);
+        replace_mesh(id, std::move(mesh));
         return id;
     }
 
-    void replace_mesh(MeshId id, const MeshData& mesh) {
+    void replace_mesh(MeshId id, PackedMesh mesh) {
         MeshRange& range = meshes_.at(id.value);
-        if (mesh.vertices.size() > range.vertex_room || mesh.indices.size() > range.index_room) {
+        const std::size_t corners = mesh.corners.size() / sizeof(PackedVertex);
+        if (corners > range.vertex_room || mesh.indices.size() > range.index_room) {
             // It has no place yet, or has outgrown the one it had: that is
             // given up for something else to use, and it is put wherever
             // there is room.
@@ -547,21 +558,16 @@ public:
             };
             give_room(spare_vertices_, old_vertices);
             give_room(spare_indices_, {.first = range.first_index, .count = range.index_room});
-            range.vertex_room = static_cast<std::uint32_t>(mesh.vertices.size());
+            range.vertex_room = static_cast<std::uint32_t>(corners);
             range.index_room = static_cast<std::uint32_t>(mesh.indices.size());
             range.first_vertex = static_cast<std::int32_t>(
                 take_room(spare_vertices_, vertices_used_, range.vertex_room));
             range.first_index = take_room(spare_indices_, indices_used_, range.index_room);
         }
         range.index_count = static_cast<std::uint32_t>(mesh.indices.size());
-        // It is kept, packed, until the next frame is drawn, and put into
-        // the buffers then.
-        Waiting waiting{.id = id.value, .vertices = {}, .indices = mesh.indices};
-        waiting.vertices.reserve(mesh.vertices.size());
-        for (const Vertex& vertex : mesh.vertices) {
-            waiting.vertices.push_back(packed(vertex));
-        }
-        meshes_waiting_.push_back(std::move(waiting));
+        // It is kept until the next frame is drawn, and put into the
+        // buffers then.
+        meshes_waiting_.push_back({.id = id.value, .mesh = std::move(mesh)});
     }
 
     void put_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y, std::uint32_t width,
@@ -2581,6 +2587,7 @@ private:
         if (meshes_waiting_.empty()) {
             return true;
         }
+        const work::Item timed(kMeshWork);
         // Nothing may be drawing from the buffers while they change.
         vkDeviceWaitIdle(device_.device);
         if (!make_room(vertices_, vertex_bytes_, vertex_bytes_held_,
@@ -2593,9 +2600,10 @@ private:
             const MeshRange& range = meshes_[waiting.id];
             // A mesh that was replaced again since has another place by now;
             // and a mesh with nothing in it has nothing to put anywhere.
-            if (waiting.vertices.size() > range.vertex_room ||
-                waiting.indices.size() > range.index_room || waiting.vertices.empty() ||
-                waiting.indices.empty()) {
+            const PackedMesh& mesh = waiting.mesh;
+            if (mesh.corners.size() / sizeof(PackedVertex) > range.vertex_room ||
+                mesh.indices.size() > range.index_room || mesh.corners.empty() ||
+                mesh.indices.empty()) {
                 continue;
             }
             const std::size_t vertex_from =
@@ -2603,9 +2611,9 @@ private:
             const std::size_t index_from =
                 static_cast<std::size_t>(range.first_index) * sizeof(std::uint32_t);
             std::memcpy(static_cast<std::byte*>(vertices_.mapped) + vertex_from,
-                        waiting.vertices.data(), waiting.vertices.size() * sizeof(PackedVertex));
-            std::memcpy(static_cast<std::byte*>(indices_.mapped) + index_from,
-                        waiting.indices.data(), waiting.indices.size() * sizeof(std::uint32_t));
+                        mesh.corners.data(), mesh.corners.size());
+            std::memcpy(static_cast<std::byte*>(indices_.mapped) + index_from, mesh.indices.data(),
+                        mesh.indices.size() * sizeof(std::uint32_t));
         }
         vmaFlushAllocation(allocator_, vertices_.allocation, 0, VK_WHOLE_SIZE);
         vmaFlushAllocation(allocator_, indices_.allocation, 0, VK_WHOLE_SIZE);
@@ -3163,8 +3171,7 @@ private:
     // them.
     struct Waiting {
         std::uint32_t id = 0;
-        std::vector<PackedVertex> vertices;
-        std::vector<std::uint32_t> indices;
+        PackedMesh mesh;
     };
     std::vector<Waiting> meshes_waiting_;
     // Whether it has been said that there was more to draw than room for.
@@ -3222,12 +3229,32 @@ std::unique_ptr<Renderer> Renderer::create(Options options, std::string& error) 
     return std::unique_ptr<Renderer>(new Renderer(std::move(vulkan)));
 }
 
+PackedMesh pack(const MeshData& mesh) {
+    PackedMesh made{.corners = {}, .indices = mesh.indices};
+    made.corners.resize(mesh.vertices.size() * sizeof(PackedVertex));
+    std::byte* to = made.corners.data();
+    for (const Vertex& vertex : mesh.vertices) {
+        const PackedVertex corner = packed(vertex);
+        std::memcpy(to, &corner, sizeof(PackedVertex));
+        to += sizeof(PackedVertex);
+    }
+    return made;
+}
+
 MeshId Renderer::add_mesh(const MeshData& mesh) {
-    return vulkan_->add_mesh(mesh);
+    return vulkan_->add_mesh(pack(mesh));
+}
+
+MeshId Renderer::add_mesh(PackedMesh mesh) {
+    return vulkan_->add_mesh(std::move(mesh));
 }
 
 void Renderer::replace_mesh(MeshId id, const MeshData& mesh) {
-    vulkan_->replace_mesh(id, mesh);
+    vulkan_->replace_mesh(id, pack(mesh));
+}
+
+void Renderer::replace_mesh(MeshId id, PackedMesh mesh) {
+    vulkan_->replace_mesh(id, std::move(mesh));
 }
 
 void Renderer::put_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y,
