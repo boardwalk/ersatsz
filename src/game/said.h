@@ -122,6 +122,9 @@ struct LoggedIn {
 struct Denied {
     static constexpr std::string_view kName = "denied";
     Seat seat = 0;
+    // The proof was not looked at: there have been wrong ones for the
+    // account, and it is to be tried again after a while.
+    bool wait = false;
 };
 
 // A character there is to play: the number it is kept under and its name,

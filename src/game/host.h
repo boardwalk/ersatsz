@@ -174,6 +174,14 @@ private:
         std::map<Seat, std::string> accounts;
         int denied = 0;
     };
+    // An account that has been given wrong proofs: how many, one after
+    // another, and the tick until which no proof for it is looked at. It
+    // is whoever's the tries were: closing a connection and opening
+    // another does not begin again.
+    struct Slowed {
+        std::uint64_t wrong = 0;
+        std::uint64_t until = 0;
+    };
 
     // Whether the host keeps accounts; the client a link is of; the
     // account a seat of a client's has said is its own, as it is kept now,
@@ -267,6 +275,9 @@ private:
     physics::Runtime runtime_;
     // What is simulated: the players' characters, on the level's ground.
     // The columns at rest, which the simulation asks for as they wake.
+    // The accounts that have been given wrong proofs, by name, until one
+    // is given the right one.
+    std::map<std::string, Slowed, std::less<>> slowed_;
     std::unique_ptr<Shelf> shelf_;
     std::unique_ptr<sim::Simulation> simulation_;
     // The players who are in, in the order they joined: each stays where it

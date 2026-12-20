@@ -415,8 +415,15 @@ bool Host::may(session::ClientId client, Seat seat, std::string_view flag) const
 // account, whose password is the one this proof is of; one whose password
 // was taken away, with the store tool, has this one from now on. A seat
 // that had said who it was is the new account's and not the old one's.
+//
+// Guessing at an account is slow, whoever guesses and over however many
+// connections: after a second wrong proof for it, none is looked at for a
+// second, and after each wrong one more for twice as long, up to a minute,
+// until it is given the right one. Whoever runs the host does not wait.
 void Host::login(session::ClientId client, const Login& login) {
     constexpr int kMostDenied = 5;
+    constexpr std::uint64_t kFirstWait = kTicksPerSecond;
+    constexpr std::uint64_t kLongestWait = std::uint64_t{60} * kTicksPerSecond;
     Known& known = known_[client];
     const auto denied = [&] {
         // Whoever runs the host may try as often as they like.
@@ -438,11 +445,27 @@ void Host::login(session::ClientId client, const Login& login) {
     account::Account account = kept_account(*name).value_or(account::Account());
     account::Kept known_by{};
     if (account.kept.bytes.size() == known_by.size()) {
+        const bool waits = !server_->trusted(client);
+        const std::uint64_t now = simulation_->tick();
+        if (const auto slowed = slowed_.find(*name);
+            waits && slowed != slowed_.end() && now < slowed->second.until) {
+            server_->tell(client, Denied{.seat = login.seat, .wait = true});
+            return;
+        }
         std::ranges::copy(account.kept.bytes, known_by.begin());
         if (!account::proves(login.proof, known_by)) {
+            if (waits) {
+                Slowed& slowed = slowed_[*name];
+                slowed.wrong += 1;
+                if (slowed.wrong >= 2) {
+                    const std::uint64_t doubled = std::min<std::uint64_t>(slowed.wrong - 2, 6);
+                    slowed.until = now + std::min(kFirstWait << doubled, kLongestWait);
+                }
+            }
             denied();
             return;
         }
+        slowed_.erase(*name);
     } else {
         const account::Kept made = account::kept_of(login.proof);
         account.name = *name;

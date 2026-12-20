@@ -1749,7 +1749,8 @@ private:
         const auto kept = std::ranges::find(saved, name, &SavedLogin::name);
         if (kept != saved.end()) {
             known = {.in = logs_in(seat, name, kept->proof), .tried = true};
-            if (!known.in) {
+            // One the host would not look at yet may still be right.
+            if (!known.in && !told_to_wait_) {
                 forget_login(own_, accounts_.realm, name);
             }
         }
@@ -1978,13 +1979,14 @@ private:
     }
 
     // The host has said whether a seat's player is who they said.
-    void login_answered(session::Seat seat, bool in) {
+    void login_answered(session::Seat seat, bool in, bool wait) {
         if (!logging_ || logging_->seat != seat) {
             return;
         }
         const Asking asked = *logging_;
         logging_.reset();
         answered_ = in;
+        told_to_wait_ = wait;
         if (!choosing_ || choosing_->seat != seat) {
             return;
         }
@@ -2003,7 +2005,7 @@ private:
             shared_.reach->ask(game::List{.seat = seat});
             return;
         }
-        if (asked.saved) {
+        if (asked.saved && !wait) {
             // One remembered that is not right any more is not kept.
             forget_login(own_, accounts_.realm, asked.name);
             std::erase_if(choosing.saved,
@@ -2018,6 +2020,10 @@ private:
         }
         choosing.account.clear();
         choosing.name = asked.name;
+        if (wait) {
+            choosing.told = "Too many wrong tries. Try again in a minute.";
+            return;
+        }
         choosing.told = asked.saved ? "The saved password is no longer right. Type the new one."
                                     : "That's not the right password.";
     }
@@ -2147,9 +2153,9 @@ private:
                 accounts_told_ = true;
             } else if (const auto* in = std::get_if<game::LoggedIn>(&each)) {
                 flags_[in->seat] = in->flags;
-                login_answered(in->seat, true);
+                login_answered(in->seat, true, false);
             } else if (const auto* denied = std::get_if<game::Denied>(&each)) {
-                login_answered(denied->seat, false);
+                login_answered(denied->seat, false, denied->wait);
             } else if (const auto* site = std::get_if<game::Placed>(&each)) {
                 world::Dungeon& level = shared_.level;
                 if (level.land) {
@@ -2217,6 +2223,8 @@ private:
     // listed, and why a player was last not let in.
     std::optional<Asking> logging_;
     std::optional<bool> answered_;
+    // Whether the host's last answer was that it would not look yet.
+    bool told_to_wait_ = false;
     std::optional<std::vector<game::Character>> listed_;
     std::string why_refused_;
     // Whether the stage is done with: the first player did not join after

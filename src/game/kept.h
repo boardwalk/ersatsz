@@ -91,6 +91,7 @@ template <typename Fields> void describe(Fields& fields, Going& going) {
 
 template <typename Fields> void describe(Fields& fields, Denied& denied) {
     fields("seat", denied.seat);
+    fields("wait", denied.wait);
 }
 
 template <typename Fields> void describe(Fields& fields, LoggedIn& logged_in) {

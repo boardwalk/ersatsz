@@ -920,6 +920,7 @@ struct Answered {
     std::optional<std::vector<game::Character>> listed;
     std::optional<game::LoggedIn> logged_in;
     int denied = 0;
+    int waits = 0;
     std::optional<game::Accounts> accounts;
 };
 
@@ -940,8 +941,9 @@ Answered ask(session::Server& host, session::Link& link, std::vector<session::As
             all.listed = list->characters;
         } else if (const auto* in = std::get_if<game::LoggedIn>(&each)) {
             all.logged_in = *in;
-        } else if (std::holds_alternative<game::Denied>(each)) {
+        } else if (const auto* denied = std::get_if<game::Denied>(&each)) {
             all.denied += 1;
+            all.waits += denied->wait ? 1 : 0;
         } else if (const auto* accounts = std::get_if<game::Accounts>(&each)) {
             all.accounts = *accounts;
         }
@@ -1109,6 +1111,24 @@ void checks_accounts(const std::shared_ptr<const world::MapLand>& map,
     static_cast<void>(ask(host, *link, {game::Mode{.seat = 1, .mode = sim::kFlying, .on = true}}));
     expect(host.simulation().character(who).modes == sim::kFlying,
            "and an account that is let to fly does");
+    // Guessing is slow, over however many connections: after a second
+    // wrong proof none is looked at for a second, not even the right one
+    // from somewhere else; and then the right one is.
+    const std::shared_ptr<session::Link> guesser = host.connect();
+    const std::shared_ptr<session::Link> owner = host.connect();
+    const game::Login guess{.seat = 2, .name = "ann", .proof = wrong};
+    const game::Login right{.seat = 2, .name = "ann", .proof = ann};
+    const Answered twice = ask(host, *guesser, {guess, guess});
+    const Answered third = ask(host, *guesser, {guess});
+    const Answered early = ask(host, *owner, {right});
+    for (int tick = 0; tick < 60; ++tick) {
+        host.tick();
+    }
+    const Answered later = ask(host, *owner, {right});
+    expect(twice.denied == 2 && twice.waits == 0 && third.waits == 1 && early.waits == 1 &&
+               !early.logged_in && later.logged_in,
+           "guessing at an account is slow, whoever guesses, and the right password is taken "
+           "once the wait is over");
 }
 
 // The things of a simulation that lie somewhere, and those a store keeps

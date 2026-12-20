@@ -187,9 +187,12 @@ worth building, which are in `ideas.md`.
   showing one knows it without sending it is for later.
 - **A host that is met for the first time, and is not the host, is told
   it** like the real one: see the transport's first meeting.
-- **Five wrong tries and a client is refused until it comes again;**
-  nothing counts tries by account or by where they come from, and the
-  client in the host's own program may try for ever.
+- **Someone who keeps guessing at an account keeps its owner waiting.**
+  After a second wrong try for an account nothing is looked at for it for
+  a second, then two, up to a minute, whoever asks: the owner is told to
+  try again in a minute like the guesser. Five wrong tries and a client
+  is refused until it comes again; the client in the host's own program
+  may try for ever and never waits.
 - **Anyone can make an account,** as many as they like, on a host that
   lets clients in.
 - **What the store tool changes of an account while a host has the
