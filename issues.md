@@ -407,12 +407,21 @@ clean.
   kept world the door it opens stays shut for everyone until its holder is
   back. A level on its own gives a leaver's keys back; a kept world does
   not, as it never did.
-- **All the world's things are kept as one record** (`world/things`): read
-  whole when the world is opened, written whole each time it is kept, sent
-  whole to a client that joins, and gone through each tick for the hash,
-  those at rest far from anyone among them. What characters hold is kept
-  apart, with each player (`holding/N`), and read when that player comes
-  in; the things of a partition at rest are not kept apart yet.
+- **A column that has gone to rest stays in the host's memory until the
+  host stops** (`game::Shelf`), beside its record in the store. It is not
+  in the simulation, hashed or sent, but a host that runs long with
+  players going far holds every column they have been near. Letting one
+  go once the store has it needs the store to say that a batch was
+  written, which it does not yet.
+- **A column's record is read as the column wakes, inside the tick,** and
+  reading the store waits for whatever is still being written to it. A
+  column wakes a sector away from the nearest character, so it could be
+  read ahead, off the tick, if the wait ever shows.
+- **A column whose record cannot be read wakes with nothing,** with a line
+  on the terminal, and is kept over as it then stands.
+- **What is said to a thing at rest goes unheard,** and nothing tells the
+  sender. Only the world, speaking to a partition by its place, wakes
+  one.
 - **The character sometimes stops dead on the made-up land,** on the
   ground, often going downhill, and stays exactly where it is until it
   jumps. Found 2026-12-18 in the headless check's walk, which it held for

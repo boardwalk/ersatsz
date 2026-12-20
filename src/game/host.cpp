@@ -32,9 +32,13 @@ namespace {
 //   world/format     which way of keeping the world this is: kFormat
 //   world/realm      the world's own number, for its accounts' passwords
 //   account/NAME     an account: account::Account
-//   world/things     the things of the simulation that are not players'
-//                    characters nor held by them, and all that goes with
-//                    them: sim::ThingsKept
+//   world/things     what the simulation keeps of things beside the things
+//                    themselves, with every column at rest: the ids not
+//                    yet given, and what the world has said that is not
+//                    heard yet: sim::ThingsKept (sim::at_rest)
+//   column/E/S       what is over the column of sectors E east and S
+//                    south, if anything is: sim::Rested, read when the
+//                    column wakes (game/shelf.h)
 //   site/N           site N as it was placed: world::Placement
 //   player/N         player N: world::Player
 //   holding/N        what player N's character holds, all the way down:
@@ -44,7 +48,7 @@ namespace {
 // be read as it is, and then a world kept the old way is left where it is
 // and a new one begun; adding a field to what is kept does not need that
 // (see record/fields.h).
-constexpr std::uint64_t kFormat = 5;
+constexpr std::uint64_t kFormat = 6;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kThingsKey = "world/things";
@@ -267,6 +271,13 @@ Host::Host(world::Dungeon level, std::optional<WorldState> world,
     simulation_ = std::make_unique<sim::Simulation>(
         level_.pieces, ground, level_.portals,
         world_ ? game::placed_near(*world_->places) : sim::Nearby(), game::kinds());
+    // What is over a column no character is near is kept aside, and those
+    // that follow are told what a column wakes with.
+    shelf_ = std::make_unique<Shelf>(
+        world_ && world_->store ? world_->store.get() : nullptr, [this](const sim::Rested& woke) {
+            did(Woke{.column = woke.column, .carrying = woke.carrying, .things = woke.things});
+        });
+    simulation_->kept_by(*shelf_);
     // The things of a world that was kept are as they were left. A level's
     // own locks are told of once, as it begins.
     if (world_) {
@@ -897,7 +908,8 @@ void Host::keep() {
     // If something could not be written, it may have been a site: every
     // site placed since the world was opened is given again, since one that
     // is missing leaves those after it, and the players, unreadable.
-    if (world_->store->lost()) {
+    const bool lost = world_->store->lost();
+    if (lost) {
         world_->kept_sites = world_->opened_sites;
     }
     store::Batch batch;
@@ -907,10 +919,11 @@ void Host::keep() {
         const world::PlacedSite& site = placed.at(world_->kept_sites);
         batch.put(numbered(kSites, site.number), record_of(site.placement));
     }
-    // What a character holds is kept with its player, and not among the
-    // things of the world: it is read when that player comes in, and at no
-    // other time.
-    sim::ThingsKept things = simulation_->save().things;
+    // The things are kept by the column they are over, each column its
+    // own; and what a character holds with its player, read when that
+    // player comes in and at no other time.
+    batch.put(std::string(kThingsKey), record_of(sim::at_rest(simulation_->save().things)));
+    shelf_->keep(batch, simulation_->columns(), lost);
     for (const std::unique_ptr<Playing>& playing : playing_) {
         world::Player& player = playing->player;
         // One whose character has been taken out of the world is kept as
@@ -923,11 +936,7 @@ void Host::keep() {
                                                     ? simulation_->holding(playing->character)
                                                     : playing->holding;
         batch.put(numbered(kHolding, player.number), record_of(holding));
-        std::erase_if(things.things, [&](const sim::Thing& each) {
-            return std::ranges::binary_search(holding, each.id, {}, &sim::Thing::id);
-        });
     }
-    batch.put(std::string(kThingsKey), record_of(things));
     world_->store->write(std::move(batch));
 }
 

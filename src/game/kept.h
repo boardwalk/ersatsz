@@ -114,6 +114,12 @@ template <typename Fields> void describe(Fields& fields, Laid& laid) {
     fields("at", laid.at);
 }
 
+template <typename Fields> void describe(Fields& fields, Woke& woke) {
+    fields("column", woke.column);
+    fields("carrying", woke.carrying);
+    fields("things", woke.things);
+}
+
 template <typename Fields> void describe(Fields& fields, Heard& heard) {
     fields("at", heard.at);
     fields("what", heard.what);

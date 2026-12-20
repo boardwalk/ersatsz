@@ -282,7 +282,156 @@ private:
     std::size_t asked_;
 };
 
-Things::Things(Kinds kinds) : kinds_(std::move(kinds)) {}
+namespace {
+
+// Keeps the columns at rest in memory: what a column woke with is still
+// kept until the column rests again, so that a simulation put back to
+// before it woke is given the same.
+class Remembering final : public Keeper {
+public:
+    [[nodiscard]] Rested wake(world::Sector column) override {
+        const auto found = resting_.find(column);
+        return found == resting_.end() ? Rested{.column = column, .carrying = {}, .things = {}}
+                                       : found->second;
+    }
+
+    void rest(Rested rested, bool whole) override {
+        Rested& kept = resting_[rested.column];
+        if (whole) {
+            kept = std::move(rested);
+            return;
+        }
+        kept.column = rested.column;
+        std::ranges::move(rested.things, std::back_inserter(kept.things));
+        std::ranges::sort(kept.things, {}, &Thing::id);
+    }
+
+private:
+    std::map<world::Sector, Rested> resting_;
+};
+
+class Nobody final : public Keeper {
+public:
+    [[nodiscard]] Rested wake(world::Sector column) override {
+        return {.column = column, .carrying = {}, .things = {}};
+    }
+    void rest(Rested /*rested*/, bool /*whole*/) override {}
+};
+
+} // namespace
+
+Keeper& nobody() {
+    static Nobody nobody;
+    return nobody;
+}
+
+ThingsKept at_rest(ThingsKept kept) {
+    IdAllocator allocator;
+    allocator.restore(kept.next_id, std::move(kept.free_ids));
+    for (const ColumnKept& column : kept.columns) {
+        allocator.take_back(column.ids);
+    }
+    kept.things.clear();
+    kept.columns.clear();
+    kept.due.clear();
+    kept.next_id = allocator.next();
+    kept.free_ids = allocator.free();
+    return kept;
+}
+
+Things::Things(Kinds kinds)
+    : kinds_(std::move(kinds)), own_(std::make_unique<Remembering>()), keeper_(own_.get()) {}
+
+Things::~Things() = default;
+
+void Things::kept_by(Keeper& keeper) {
+    keeper_ = &keeper;
+}
+
+// What is over a column, as it would go to rest: the things that lie over
+// it, and all that each holds.
+Rested Things::rested(world::Sector column) const {
+    Rested rested{.column = column, .carrying = {}, .things = {}};
+    const auto found = columns_.find(column);
+    if (found == columns_.end()) {
+        return rested;
+    }
+    rested.carrying = found->second.carrying;
+    for (const Thing& lying : found->second.things) {
+        rested.things.push_back(lying);
+        std::ranges::move(holding(lying.id), std::back_inserter(rested.things));
+    }
+    std::ranges::sort(rested.things, {}, &Thing::id);
+    return rested;
+}
+
+std::vector<Rested> Things::columns() const {
+    std::vector<Rested> all;
+    for (const auto& [column, each] : columns_) {
+        if (!each.carrying.empty() || !each.things.empty()) {
+            all.push_back(rested(column));
+        }
+    }
+    return all;
+}
+
+// A column goes to rest: what is over it is its keeper's, and what it
+// had left of ids goes back. One that was not awake has only what has
+// come to be over it since it rested.
+void Things::rest(world::Sector column) {
+    Rested going = rested(column);
+    for (const Thing& each : going.things) {
+        where_.erase(each.id);
+        holder_.erase(each.id);
+        held_.erase(each.id);
+    }
+    allocator_.take_back(columns_.at(column).ids.give_back());
+    columns_.erase(column);
+    const bool whole = awake_.contains(column);
+    if (whole || !going.things.empty()) {
+        keeper_->rest(std::move(going), whole);
+    }
+}
+
+void Things::wake(Rested rested) {
+    // Whose each is, of those given that are not here already.
+    std::map<ThingId, const Thing*> given;
+    for (const Thing& each : rested.things) {
+        if (thing(each.id) == nullptr) {
+            given.emplace(each.id, &each);
+        }
+    }
+    // One is the column's if it lies over it, or what holds it is the
+    // column's, all the way up: no further up than there are things given.
+    const auto here = [&](const Thing* each) {
+        for (std::size_t up = 0; up <= given.size() && each->owner != 0; ++up) {
+            const auto owner = given.find(each->owner);
+            if (owner == given.end()) {
+                return false;
+            }
+            each = owner->second;
+        }
+        return each->owner == 0 && column_of(world::normalized(each->place)) == rested.column;
+    };
+    std::vector<ThingId> sound;
+    for (const auto& [id, each] : given) {
+        if (here(each)) {
+            sound.push_back(id);
+        }
+    }
+    Column& into = columns_[rested.column];
+    if (!rested.carrying.empty()) {
+        into.carrying = std::move(rested.carrying);
+    }
+    for (Thing& each : rested.things) {
+        const auto found = std::ranges::lower_bound(sound, each.id);
+        if (found != sound.end() && *found == each.id) {
+            sound.erase(found);
+            each.place = each.owner == 0 ? world::normalized(each.place) : world::Position();
+            put(std::move(each));
+        }
+    }
+}
 
 void Things::tell(const world::Position& at, std::string what, Values with) {
     told_.push_back({
@@ -583,21 +732,25 @@ void Things::begin(std::vector<Seen> characters) {
         awake.insert(told.column);
         partitions_hearing_[told.column].push_back(std::move(told.message));
     }
-    // What is said to a thing that lies wakes the column it is over, as
-    // what is said to a partition does.
-    for (const Due& due : due_) {
-        if (where_.contains(due.to)) {
-            awake.insert(column_of(thing(due.to)->place));
+    // What is no longer awake goes to rest, and what has come to be over a
+    // column at rest with it; what is newly awake is asked of whoever
+    // keeps it; and what is awake has ids enough for the tick. Lowest
+    // column first, so that every machine does the same.
+    std::vector<world::Sector> resting;
+    for (const auto& [column, each] : columns_) {
+        if (!awake.contains(column)) {
+            resting.push_back(column);
         }
     }
-    // What goes to rest gives back the ids it did not use; what is awake
-    // has enough for the tick. Lowest column first, so that every machine
-    // hands out the same.
-    for (const world::Sector column : awake_) {
-        if (!awake.contains(column)) {
-            const auto resting = columns_.find(column);
-            if (resting != columns_.end()) {
-                allocator_.take_back(resting->second.ids.give_back());
+    for (const world::Sector column : resting) {
+        rest(column);
+    }
+    for (const world::Sector column : awake) {
+        if (!awake_.contains(column)) {
+            Rested kept = keeper_->wake(column);
+            if (!kept.carrying.empty() || !kept.things.empty()) {
+                kept.column = column;
+                wake(std::move(kept));
             }
         }
     }

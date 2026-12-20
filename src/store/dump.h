@@ -12,7 +12,7 @@
 // both written as record/text.h writes values, the key as text:
 //
 //   "player/0000000001": {"done": 2, "number": 1}
-//   "world/format": 5
+//   "world/format": 6
 //
 // A value that is not CBOR is shown as its bytes, after the word raw:
 //

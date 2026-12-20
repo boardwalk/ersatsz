@@ -263,9 +263,16 @@ public:
     Simulation& operator=(Simulation&&) noexcept;
 
     // Has the things that are not players' characters be these: as a world
-    // that was kept is taken up again. By whoever makes the simulation,
-    // before anything else.
+    // that was kept is taken up again. And has what is over the columns
+    // at rest be kept by `keeper`, which must outlive this, and not in the
+    // simulation's own memory (sim::Keeper). By whoever makes the
+    // simulation, before anything else.
     void carry(const ThingsKept& things);
+    void kept_by(Keeper& keeper);
+
+    // Puts in what is kept of a column that is about to wake, for a
+    // simulation that follows another and is given it. Between ticks.
+    void wake(Rested rested);
 
     // The world says something to the partition over a place, which its
     // rule hears in its next turn. Between ticks.
@@ -316,6 +323,9 @@ public:
     [[nodiscard]] std::vector<Seen> things() const;
     [[nodiscard]] std::vector<Seen> held(ThingId by) const;
     [[nodiscard]] std::vector<Thing> holding(ThingId by) const;
+    // Every column that has anything over it, as it would go to rest: for
+    // keeping those that are awake.
+    [[nodiscard]] std::vector<Rested> columns() const;
     [[nodiscard]] const Value* carried(ThingId id, std::string_view name) const;
 
     // How far straight down the ground is from a point near a character,

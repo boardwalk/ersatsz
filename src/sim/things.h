@@ -56,6 +56,51 @@ struct ThingsKept {
     std::vector<IdRange> free_ids;
 };
 
+// A column of sectors as it goes to rest and wakes: what its partition's
+// own rule carries, and the things that lie over it, each with all it
+// holds, lowest id first.
+struct Rested {
+    world::Sector column;
+    Values carrying;
+    std::vector<Thing> things;
+};
+
+// Who keeps the columns that are at rest. What is over a column that no
+// character is near is not in the simulation: it is handed to its keeper
+// as the column goes to rest, and asked of it as the column wakes, at the
+// beginning of a tick. So a simulation holds what is near its characters,
+// however much there is in the world.
+//
+// What a keeper gives is not part of what the simulation was: one that
+// follows another simulation keeps nothing (nobody()), and is given what
+// wakes by whoever it follows (Things::wake), before the tick.
+class Keeper {
+public:
+    Keeper() = default;
+    virtual ~Keeper() = default;
+    Keeper(const Keeper&) = delete;
+    Keeper& operator=(const Keeper&) = delete;
+    Keeper(Keeper&&) = delete;
+    Keeper& operator=(Keeper&&) = delete;
+
+    // A column wakes: what is kept of it, which is the simulation's until
+    // it rests again.
+    [[nodiscard]] virtual Rested wake(world::Sector column) = 0;
+    // A column that was awake goes to rest with all that is over it, in
+    // place of whatever was kept of it (`whole`); or things have come to
+    // be over a column that is at rest, to be kept with what is kept of
+    // it.
+    virtual void rest(Rested rested, bool whole) = 0;
+};
+
+// A keeper that keeps nothing and has nothing to give.
+[[nodiscard]] Keeper& nobody();
+
+// What is kept of things with every column at rest: no things, since each
+// column's are its keeper's, nothing said to a thing, and each column's
+// unused ids given back.
+[[nodiscard]] ThingsKept at_rest(ThingsKept kept);
+
 // A thing that is solid and still: a box, from its lowest corner.
 struct Still {
     ThingId id = 0;
@@ -79,9 +124,10 @@ inline constexpr std::string_view kPartitionKind = "partition";
 //
 // Things that lie are kept by the column of sectors they are over. Those
 // over a column a player's character is over or beside are awake: their
-// rules have turns. The rest are at rest, and nothing happens to them; but
-// a column is awake for the tick in which its partition, or a thing over
-// it, hears something. A thing that is held has no turn.
+// rules have turns. The rest are at rest: they are not here but with a
+// keeper (Keeper), and nothing happens to them; but a column is awake for
+// the tick in which the world says something to its partition. A thing
+// that is held has no turn.
 //
 // What a character holds goes out of the simulation with it, and comes in
 // with it again: whoever takes a character out is handed all it holds, to
@@ -95,6 +141,23 @@ inline constexpr std::string_view kPartitionKind = "partition";
 class Things {
 public:
     explicit Things(Kinds kinds);
+    ~Things();
+    Things(const Things&) = delete;
+    Things& operator=(const Things&) = delete;
+    Things(Things&&) = delete;
+    Things& operator=(Things&&) = delete;
+
+    // Has the columns at rest be kept by `keeper`, which must outlive
+    // this: until then they are kept here, in memory, which is enough for
+    // a simulation that only goes forward. Before anything else.
+    void kept_by(Keeper& keeper);
+    // Puts in what is kept of a column that is about to wake: of what is
+    // given, only what lies over that column or is held by what does, and
+    // is not here already. For one that follows another simulation,
+    // between ticks.
+    void wake(Rested rested);
+    // Every column that has anything over it, as it would go to rest.
+    [[nodiscard]] std::vector<Rested> columns() const;
 
     // The world says something to the partition over a place, which hears
     // it in its next turn: a partition at rest wakes for that. Between
@@ -112,7 +175,8 @@ public:
     void hold(ThingId by, std::vector<Thing> things);
 
     // A tick begins: the players' characters as they stand, for the things
-    // to see. What was said in the tick before is to be heard.
+    // to see. The columns no longer near one go to rest, and those newly
+    // near one wake. What was said in the tick before is to be heard.
     void begin(std::vector<Seen> characters);
     // The turns of the partitions that are awake and of the things in
     // them, lowest column and lowest id first.
@@ -189,8 +253,13 @@ private:
     [[nodiscard]] Thing take(ThingId id);
     void destroy(ThingId id);
     void drop_unheld();
+    [[nodiscard]] Rested rested(world::Sector column) const;
+    void rest(world::Sector column);
 
     Kinds kinds_;
+    // Who keeps the columns at rest: its own, until it is given another.
+    std::unique_ptr<Keeper> own_;
+    Keeper* keeper_;
     std::map<world::Sector, Column> columns_;
     std::map<ThingId, world::Sector> where_;
     // The things that are held, by what holds them, lowest id first; and

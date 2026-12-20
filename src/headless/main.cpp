@@ -998,6 +998,61 @@ bool turns_are_whole(const std::vector<world::Piece>& floor, const world::Positi
     return true;
 }
 
+// What is over a column that no character is near is not in the
+// simulation: a key lies near a character; when the character is far off
+// it is at rest, with whoever keeps it; and it is there again, the same,
+// when the character is back. A simulation that keeps nothing itself has
+// it only when it is given it.
+bool columns_rest(const std::vector<world::Piece>& floor, const world::Position& at) {
+    const world::Position far = world::moved(at, {4.0F * world::kSectorSize, 0.0F, 0.0F});
+    sim::Simulation simulation(floor, {}, {}, {}, game::kinds());
+    simulation.tell(at, "key", {{"at", at}, {"id", 7.0}});
+    simulation.add(kWho, world::moved(at, {3.0F, 0.0F, 0.0F}));
+    const auto put_at = [&](sim::Simulation& which, const world::Position& where) {
+        static_cast<void>(which.remove(kWho));
+        which.add(kWho, where);
+        which.step({});
+        which.step({});
+    };
+    simulation.step({});
+    simulation.step({});
+    const std::vector<sim::Seen> near = simulation.things();
+    const std::vector<sim::Rested> columns = simulation.columns();
+    put_at(simulation, far);
+    const bool rests = simulation.things().empty();
+    // One that keeps nothing: the same as far as here, and then given
+    // the column, or not.
+    sim::Simulation following(floor, {}, {}, {}, game::kinds());
+    following.kept_by(sim::nobody());
+    const bool followed =
+        following.restore(simulation.save()) && following.hash() == simulation.hash();
+    put_at(simulation, world::moved(at, {3.0F, 0.0F, 0.0F}));
+    const std::vector<sim::Seen> back = simulation.things();
+    put_at(following, world::moved(at, {3.0F, 0.0F, 0.0F}));
+    const bool without = following.things().empty();
+    put_at(following, far);
+    static_cast<void>(following.remove(kWho));
+    following.add(kWho, world::moved(at, {3.0F, 0.0F, 0.0F}));
+    for (const sim::Rested& column : columns) {
+        following.wake(column);
+    }
+    following.step({});
+    following.step({});
+    const bool given = following.things().size() == 1 && following.things().front().kind == "key";
+    if (near.size() != 1 || columns.size() != 1 || !rests || back.size() != 1 ||
+        back.front().id != near.front().id || back.front().kind != "key" || !followed || !without ||
+        !given) {
+        std::fprintf(stderr,
+                     "ersatsz-headless: what is over a column does not rest when nobody is near "
+                     "and wake the same when someone is: %zu near, at rest %d, %zu back, "
+                     "followed %d, without %d, given %d\n",
+                     near.size(), rests ? 1 : 0, back.size(), followed ? 1 : 0, without ? 1 : 0,
+                     given ? 1 : 0);
+        return false;
+    }
+    return true;
+}
+
 // Things are owned, and are not lost: of two characters that come to a key
 // in one tick, one holds it; it goes out of the simulation with that
 // character, and is held again when the character is back with it; laid
@@ -1068,7 +1123,7 @@ bool things_are_owned() {
     static_cast<void>(simulation.remove(kOther));
     expect(keys() == 0 && !simulation.has(kOther),
            "what a character held is still there when the character is gone");
-    return turns_are_whole(floor, at) && good;
+    return turns_are_whole(floor, at) && columns_rest(floor, at) && good;
 }
 
 int run(std::size_t ticks) {

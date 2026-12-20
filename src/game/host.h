@@ -3,6 +3,7 @@
 #include "account/account.h"
 #include "bot/walker.h"
 #include "game/seam.h"
+#include "game/shelf.h"
 #include "physics/runtime.h"
 #include "session/server.h"
 #include "sim/sim.h"
@@ -265,6 +266,8 @@ private:
     std::size_t holed_ = 0;
     physics::Runtime runtime_;
     // What is simulated: the players' characters, on the level's ground.
+    // The columns at rest, which the simulation asks for as they wake.
+    std::unique_ptr<Shelf> shelf_;
     std::unique_ptr<sim::Simulation> simulation_;
     // The players who are in, in the order they joined: each stays where it
     // is, since its way through the world is told which player it is for.

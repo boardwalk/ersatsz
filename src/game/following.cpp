@@ -37,6 +37,9 @@ Following::Following(world::Dungeon level) : level_(std::move(level)) {
         level_.land && level_.land->levels >= 2 ? land_ground_of(*level_.land) : sim::Ground();
     simulation_ = std::make_unique<Simulation>(level_.pieces, ground, level_.portals,
                                                placed_near(places_), kinds());
+    // What is over a column at rest is the host's to keep: it is given
+    // here as the column wakes.
+    simulation_->kept_by(sim::nobody());
 }
 
 bool Following::site(const Sited& sited) {
@@ -74,6 +77,9 @@ bool Following::change(const Change& change) {
         // It is gone from here with all it holds, which the host keeps if
         // it is to come back.
         static_cast<void>(simulation_->remove(removed->character));
+    } else if (const auto* woke = std::get_if<Woke>(&change)) {
+        simulation_->wake(
+            {.column = woke->column, .carrying = woke->carrying, .things = woke->things});
     } else if (const auto* laid = std::get_if<Laid>(&change)) {
         simulation_->lay(laid->thing, laid->at);
     } else if (const auto* heard = std::get_if<Heard>(&change)) {

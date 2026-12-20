@@ -104,6 +104,15 @@ struct Laid {
     sim::ThingId thing = 0;
     world::Position at;
 };
+// What a column of sectors that was at rest wakes with, at the next tick:
+// what its partition's rule carries, and the things over it. Whoever
+// follows keeps nothing of a column at rest, and is given it so.
+struct Woke {
+    static constexpr std::string_view kName = "woke";
+    world::Sector column;
+    sim::Values carrying;
+    std::vector<sim::Thing> things;
+};
 // Something the world said to the partition over a place, which its rule
 // hears in its next turn.
 struct Heard {
@@ -126,6 +135,6 @@ struct Moded {
     sim::CharacterId character = 0;
     std::uint8_t modes = 0;
 };
-using Change = std::variant<Added, Removed, Laid, Heard, Sited, Moded>;
+using Change = std::variant<Added, Removed, Laid, Woke, Heard, Sited, Moded>;
 
 } // namespace game

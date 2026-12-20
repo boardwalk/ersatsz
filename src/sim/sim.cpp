@@ -1029,6 +1029,15 @@ public:
         gather();
     }
 
+    void kept_by(Keeper& keeper) {
+        things_.kept_by(keeper);
+    }
+
+    void wake(Rested rested) {
+        things_.wake(std::move(rested));
+        gather();
+    }
+
     [[nodiscard]] const Things& things() const {
         return things_;
     }
@@ -1316,6 +1325,18 @@ Simulation& Simulation::operator=(Simulation&&) noexcept = default;
 
 void Simulation::carry(const ThingsKept& things) {
     state_->carry(things);
+}
+
+void Simulation::kept_by(Keeper& keeper) {
+    state_->kept_by(keeper);
+}
+
+void Simulation::wake(Rested rested) {
+    state_->wake(std::move(rested));
+}
+
+std::vector<Rested> Simulation::columns() const {
+    return state_->things().columns();
 }
 
 void Simulation::tell(const world::Position& at, std::string what, Values with) {
