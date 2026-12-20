@@ -15,13 +15,14 @@
 namespace net {
 
 // How a connection has gone: packets sent and come, bytes sent, pieces of
-// the stream sent again, and messages that were too big to send loose or
-// came broken.
+// the stream sent again, pieces that came too far ahead to be kept, and
+// messages that were too big to send loose or came broken.
 struct ConnectionStats {
     std::uint64_t packets_sent = 0;
     std::uint64_t packets_come = 0;
     std::uint64_t bytes_sent = 0;
     std::uint64_t sent_again = 0;
+    std::uint64_t refused = 0;
     std::uint64_t dropped = 0;
 };
 
@@ -102,6 +103,11 @@ public:
     [[nodiscard]] bool all_arrived() const {
         return out_.empty();
     }
+    // How many pieces of the stream are kept that came before what goes
+    // before them.
+    [[nodiscard]] std::size_t waiting() const {
+        return early_.size();
+    }
     // Whether what came could not be a stream of messages: the other end
     // is not one of ours, and the connection is done with.
     [[nodiscard]] bool broken() const {
@@ -131,8 +137,10 @@ private:
     void came(std::uint64_t largest, std::uint64_t before);
     void arrived(const Piece& piece);
     void find_lost(std::uint64_t now);
-    void stream_came(std::uint64_t from, std::string_view bytes);
-    [[nodiscard]] bool seen(std::uint64_t number);
+    [[nodiscard]] bool frames_came(std::string_view frames, bool& kept);
+    [[nodiscard]] bool stream_came(std::uint64_t from, std::string_view bytes);
+    [[nodiscard]] bool seen(std::uint64_t number) const;
+    void note(std::uint64_t number);
     void put_loose(Writer& frames);
     [[nodiscard]] std::string packet_of(std::string_view frames);
     [[nodiscard]] std::optional<Piece> next_piece(std::size_t room);

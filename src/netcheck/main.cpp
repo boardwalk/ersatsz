@@ -283,6 +283,103 @@ void checks_refusing() {
            "a packet of a connection from somewhere else is not taken for the client's");
 }
 
+// A packet of a connection that is not sealed, as its bytes: its number
+// and its frames; and a frame that is a piece of the stream.
+std::string packet_of(std::uint64_t id, std::uint64_t number, std::string_view frames) {
+    net::Writer head;
+    head.u8(static_cast<std::uint8_t>(net::Kind::Packet));
+    head.u64(id);
+    head.u64(number);
+    return head.take() + std::string(frames) + std::string(16, '\0');
+}
+
+std::string piece_of(std::uint64_t from, std::string_view bytes) {
+    net::Writer frame;
+    frame.u8(2);
+    frame.u64(from);
+    frame.u16(static_cast<std::uint16_t>(bytes.size()));
+    frame.bytes(bytes);
+    return frame.take();
+}
+
+// Whether a packet that is not sealed carries the start of the stream.
+bool carries_start(std::string_view packet) {
+    net::Reader frames(packet.substr(17, packet.size() - 17 - 16));
+    while (frames.left() > 0 && frames.good()) {
+        const std::uint8_t frame = frames.u8();
+        if (frame == 1) {
+            static_cast<void>(frames.bytes(16));
+        } else if (frame == 2) {
+            const std::uint64_t from = frames.u64();
+            static_cast<void>(frames.bytes(frames.u16()));
+            if (from == 0) {
+                return true;
+            }
+        } else {
+            static_cast<void>(frames.bytes(frames.u16()));
+        }
+    }
+    return false;
+}
+
+// What comes of the stream ahead of what goes before it is kept within
+// bounds, whatever the other end sends; and a piece that is not kept is
+// not said to have come, so the stream never stops for want of it.
+void checks_stream_kept() {
+    constexpr std::uint64_t kId = 7;
+    // Pieces of nothing, pieces far ahead, and more small ones than are
+    // kept: nothing grows without end.
+    net::Connection flooded(kId);
+    std::uint64_t number = 0;
+    for (std::uint64_t each = 0; each < 20000; ++each) {
+        flooded.take(packet_of(kId, ++number, piece_of(1'000'000 + (each * 70'000), "")), 1);
+        flooded.take(packet_of(kId, ++number, piece_of((1ULL << 40U) + each, "x")), 1);
+    }
+    const std::uint64_t far = flooded.stats().refused;
+    for (std::uint64_t each = 0; each < 20000; ++each) {
+        flooded.take(packet_of(kId, ++number, piece_of(2 + (each * 2), "x")), 1);
+    }
+    expect(far == 20000 && flooded.waiting() == 8192 &&
+               flooded.stats().refused == 20000 + (20000 - 8192),
+           "pieces of nothing, pieces far ahead and too many small ones are not kept");
+    // The longer of two pieces from the same place is the one kept: a
+    // message of fourteen bytes, whose end comes first, short and then
+    // whole.
+    net::Connection pieced(kId);
+    net::Writer stream;
+    stream.u32(14);
+    stream.bytes("fourteen bytes");
+    const std::string bytes = stream.take();
+    pieced.take(packet_of(kId, 1, piece_of(10, std::string_view(bytes).substr(10, 2))), 1);
+    pieced.take(packet_of(kId, 2, piece_of(10, std::string_view(bytes).substr(10))), 1);
+    pieced.take(packet_of(kId, 3, piece_of(0, std::string_view(bytes).substr(0, 10))), 1);
+    const std::vector<std::string> whole = pieced.received();
+    expect(whole.size() == 1 && whole.front() == "fourteen bytes" && pieced.waiting() == 0,
+           "of two pieces from the same place, the longer is kept");
+    // More sent than is kept ahead, with the start of it lost for a long
+    // while: what was not kept was not said to have come, and is sent
+    // again until it is.
+    net::Connection from(kId);
+    net::Connection to(kId);
+    const std::string much(std::size_t{5} << 20U, 'm');
+    from.send(much);
+    std::vector<std::string> came;
+    std::uint64_t now = 0;
+    for (; now < 6000 && came.empty(); ++now) {
+        for (const std::string& packet : from.packets(now)) {
+            if (now >= 400 || !carries_start(packet)) {
+                to.take(packet, now);
+            }
+        }
+        for (const std::string& packet : to.packets(now)) {
+            from.take(packet, now);
+        }
+        came = to.received();
+    }
+    expect(came.size() == 1 && came.front() == much && to.stats().refused > 0 && to.waiting() == 0,
+           "a stream with more ahead than is kept goes on once what was missing comes");
+}
+
 // An end that stops is noticed by the other, after ten seconds.
 void checks_going() {
     Wires wires;
@@ -607,6 +704,7 @@ int main() {
     try {
         checks_sending();
         checks_refusing();
+        checks_stream_kept();
         checks_going();
         checks_showing();
         checks_sealed();

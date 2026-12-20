@@ -44,8 +44,12 @@ constexpr std::uint64_t kQuiet = 60;
 // A message's length goes before it in the stream. One longer than this is
 // no message of ours: sixteen megabytes.
 constexpr std::uint32_t kLongestMessage = 16U << 20U;
-// The most kept of the stream that has come before what goes before it.
+// The most kept of the stream that has come before what goes before it:
+// so many bytes, no further on than that from what has come in order, in
+// no more pieces than this. A piece that is not kept is not said to have
+// come, so it is sent again.
 constexpr std::size_t kMostEarly = 4U << 20U;
+constexpr std::size_t kMostEarlyPieces = 8192;
 // The most loose messages kept to go, in bytes: about seven packets, so
 // that they never take all a tick's packets from the stream.
 constexpr std::size_t kMostLoose = 8000;
@@ -89,9 +93,25 @@ std::vector<std::string> Connection::received_loose() {
     return std::exchange(loose_in_, {});
 }
 
-// Whether a packet has come before; and from now on it has.
-bool Connection::seen(std::uint64_t number) {
-    constexpr std::uint64_t kKept = 64;
+namespace {
+
+// How many packets before the highest that has come are kept track of.
+constexpr std::uint64_t kKept = 64;
+
+} // namespace
+
+// Whether a packet has come before.
+bool Connection::seen(std::uint64_t number) const {
+    if (number >= largest_) {
+        return number == largest_;
+    }
+    const std::uint64_t back = largest_ - number;
+    // Too long ago to know: taken to have come.
+    return back > kKept || (before_ & (std::uint64_t{1} << (back - 1))) != 0;
+}
+
+// A packet that had not come before has, and is said to have.
+void Connection::note(std::uint64_t number) {
     if (number > largest_) {
         const std::uint64_t by = number - largest_;
         // The one that was highest is now `by` before the highest.
@@ -100,20 +120,9 @@ bool Connection::seen(std::uint64_t number) {
             before_ |= std::uint64_t{1} << (by - 1);
         }
         largest_ = number;
-        return false;
+    } else if (number < largest_ && largest_ - number <= kKept) {
+        before_ |= std::uint64_t{1} << (largest_ - number - 1);
     }
-    if (number == largest_) {
-        return true;
-    }
-    const std::uint64_t back = largest_ - number;
-    if (back > kKept) {
-        // Too long ago to know: taken to have come.
-        return true;
-    }
-    const std::uint64_t bit = std::uint64_t{1} << (back - 1);
-    const bool had = (before_ & bit) != 0;
-    before_ |= bit;
-    return had;
 }
 
 bool Connection::take(std::string_view datagram, std::uint64_t now) {
@@ -142,9 +151,24 @@ bool Connection::take(std::string_view datagram, std::uint64_t now) {
     if (seen(number)) {
         return true;
     }
-    Reader reader(frames);
     heard_at_ = now;
     stats_.packets_come += 1;
+    // Whether all it carried of the stream was kept: if not, it is as if
+    // it had not come, and what it carried is sent again.
+    bool kept = true;
+    if (!frames_came(frames, kept)) {
+        return false;
+    }
+    if (kept) {
+        note(number);
+    }
+    return true;
+}
+
+// Takes a packet's frames, and says whether all they carried of the
+// stream was kept. False if they are not frames of ours.
+bool Connection::frames_came(std::string_view frames, bool& kept) {
+    Reader reader(frames);
     // Any packet but one that only says what has come is to be answered.
     while (reader.left() > 0 && reader.good()) {
         const std::uint8_t frame = reader.u8();
@@ -158,7 +182,7 @@ bool Connection::take(std::string_view datagram, std::uint64_t now) {
             const std::uint64_t from = reader.u64();
             const std::string_view bytes = reader.bytes(reader.u16());
             if (reader.good()) {
-                stream_came(from, bytes);
+                kept = stream_came(from, bytes) && kept;
                 to_say_ = true;
             }
         } else if (frame == kLoose) {
@@ -276,17 +300,31 @@ void Connection::find_lost(std::uint64_t now) {
 }
 
 // A piece of the stream has come: what is in order is added to what has
-// come, and read as messages.
-void Connection::stream_came(std::uint64_t from, std::string_view bytes) {
-    if (broken_ || from + bytes.size() <= in_to_) {
-        return;
+// come, and read as messages; what is ahead of that is kept until what
+// goes before it comes. False if it is ahead and there is no room to keep
+// it.
+bool Connection::stream_came(std::uint64_t from, std::string_view bytes) {
+    // Nothing, and what has come already, need no keeping.
+    const bool old = from <= in_to_ && in_to_ - from >= bytes.size();
+    if (broken_ || bytes.empty() || old) {
+        return true;
     }
     if (from > in_to_) {
-        if (early_bytes_ + bytes.size() <= kMostEarly && !early_.contains(from)) {
-            early_bytes_ += bytes.size();
-            early_.emplace(from, bytes);
+        const auto held = early_.find(from);
+        const std::size_t had = held != early_.end() ? held->second.size() : 0;
+        if (bytes.size() <= had) {
+            return true;
         }
-        return;
+        if (from - in_to_ > kMostEarly - bytes.size() ||
+            early_bytes_ - had + bytes.size() > kMostEarly ||
+            (held == early_.end() && early_.size() >= kMostEarlyPieces)) {
+            stats_.refused += 1;
+            return false;
+        }
+        // The longer of two from the same place is the one kept.
+        early_bytes_ += bytes.size() - had;
+        early_[from] = bytes;
+        return true;
     }
     in_ += bytes.substr(static_cast<std::size_t>(in_to_ - from));
     in_to_ = from + bytes.size();
@@ -317,6 +355,7 @@ void Connection::stream_came(std::uint64_t from, std::string_view bytes) {
         at += 4 + size;
     }
     in_.erase(0, at);
+    return true;
 }
 
 // Puts the loose messages that fit into a packet's frames.
