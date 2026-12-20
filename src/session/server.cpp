@@ -12,6 +12,18 @@ namespace session {
 
 namespace {
 
+bool among(const std::vector<game::Where>& parts, game::Where part) {
+    return std::ranges::binary_search(parts, part);
+}
+
+// Puts a part among others that are in order, if it is not there.
+void add_to(std::vector<game::Where>& parts, game::Where part) {
+    const auto at = std::ranges::lower_bound(parts, part);
+    if (at == parts.end() || *at != part) {
+        parts.insert(at, part);
+    }
+}
+
 const logging::Tag kLog("session");
 
 } // namespace
@@ -230,11 +242,10 @@ void Server::begin_following(Client& client) {
             began.parts.push_back(simulation.whole(part));
         }
     }
-    for (const Sitting& each : seats_) {
-        if (each.look) {
-            began.looks.push_back({.character = each.entity, .look = *each.look});
-        }
-    }
+    // How the players of the characters in those parts look at the world:
+    // told now, and not again until it changes.
+    client.looks.clear();
+    began.looks = looks_for(client);
     client.link->told.emplace_back(std::move(began));
 }
 
@@ -275,22 +286,6 @@ std::vector<std::vector<game::Where>> Server::parts_held() const {
     }
     return game_->parts(players);
 }
-
-namespace {
-
-bool among(const std::vector<game::Where>& parts, game::Where part) {
-    return std::ranges::binary_search(parts, part);
-}
-
-// Puts a part among others that are in order, if it is not there.
-void add_to(std::vector<game::Where>& parts, game::Where part) {
-    const auto at = std::ranges::lower_bound(parts, part);
-    if (at == parts.end() || *at != part) {
-        parts.insert(at, part);
-    }
-}
-
-} // namespace
 
 // What a client is told of a tick before the tick itself, given the parts
 // it held and those it holds now: see Ticked.
@@ -465,19 +460,29 @@ void Server::after_for(const Client& client, Ticked& ticked) const {
     }
 }
 
+std::vector<Looking> Server::looks_for(Client& client) const {
+    const game::Simulation& simulation = game_->simulation();
+    std::vector<Looking> looks;
+    std::map<game::Entity, game::Look> told;
+    for (const Sitting& each : seats_) {
+        if (!each.look || !simulation.has(each.entity) ||
+            !among(client.holds, game::where(simulation, each.entity))) {
+            continue;
+        }
+        const auto before = client.looks.find(each.entity);
+        if (before == client.looks.end() || before->second != *each.look) {
+            looks.push_back({.character = each.entity, .look = *each.look});
+        }
+        told.emplace(each.entity, *each.look);
+    }
+    client.looks = std::move(told);
+    return looks;
+}
+
 void Server::tell_tick(std::vector<Ticked> begun, const game::Rules& rules) {
     constexpr std::size_t kMostUnsaid = std::size_t{10} * game::kTicksPerSecond;
     const game::Simulation& simulation = game_->simulation();
     const std::uint64_t tick = simulation.tick();
-    // How each player whose way of looking at the world has changed looks
-    // at it now.
-    std::vector<Looking> looks;
-    for (Sitting& each : seats_) {
-        if (each.look && each.look != each.look_told) {
-            looks.push_back({.character = each.entity, .look = *each.look});
-            each.look_told = each.look;
-        }
-    }
     // Clients that hold the same parts, as those whose players are
     // together do, are told the same hash: it is worked out once.
     std::map<std::vector<game::Where>, std::uint64_t> hashes;
@@ -496,7 +501,7 @@ void Server::tell_tick(std::vector<Ticked> begun, const game::Rules& rules) {
                 ? hashed->second
                 : hashes.emplace(client.holds, simulation.hash(client.holds)).first->second;
         ticked.early = std::nullopt;
-        ticked.looks = looks;
+        ticked.looks = looks_for(client);
         if (client.ahead) {
             ticked.early =
                 static_cast<std::int64_t>(*client.ahead) - static_cast<std::int64_t>(tick);

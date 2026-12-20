@@ -107,6 +107,12 @@ worth building, which are in `ideas.md`.
   that is over the column goes for one message.
 - **Nothing says anything to a thing far off yet,** so that way across
   is checked only by a character through a portal.
+- **A crowd's cameras all go to each of the crowd.** A client is told how
+  the player of every character it holds looks at the world, each tick
+  it changes, so that a recording can be played from where any of them
+  looked: over twenty bytes a tick for each that moves. Nothing plays a
+  recording from another player's place yet; when something does, they
+  could be told less often than every tick.
 - **Two players who did not come in together are hard to bring
   together.** A new character comes in beside whoever has been in
   longest, but one that was kept comes back where it was, and nothing
@@ -156,7 +162,13 @@ worth building, which are in `ideas.md`.
   player), the hash (8), the ticks. Still to do: that dictionary, made
   by the build from a session it plays; one thing a tick from a client;
   and two ticks to a packet, whose own 53 bytes are
-  now near half of it.
+  now near half of it. Since a client is told only of the part of the
+  simulation its players reach, and only the cameras of those in it
+  (2026-12-20),
+  what a host sends each client no longer grows with the players there
+  are when they are apart: 7.7 kB/s with one, 6.7 each with four, 7.1
+  each with eight, where four had been 12.5 each. What a client sends is
+  134 bytes a tick, seven more than it was.
 - **A tick that is lost is a round trip late, and one lost twice, two.**
   The host tells a tick again only when it is overdue. With a fifth of
   everything lost a client falls a second behind at the worst. Telling
@@ -248,13 +260,15 @@ worth building, which are in `ideas.md`.
 - **An account that may not fly may not go back to its start either**
   (R, or a gamepad's back button): both are being put somewhere.
 - **Following the simulation needs no account.** Since 2026-12-20 a
-  client with no player is told nothing of what is in the simulation,
-  but anyone who finds a host is still told every site and how every
-  player looks at the world.
-- **Every client is told every camera and every site,** however far off.
-  The simulation itself is kept to what a client's players reach since
-  2026-12-20; cameras and sites are the next step, and sites are the
-  dear one: each is made and drawn by every client wherever it is.
+  client with no player is told nothing of what is in the simulation or
+  of how anyone looks at it, but anyone who finds a host is still told
+  every site.
+- **Every client is told every site,** however far off, and makes and
+  draws each one. The simulation is kept to what a client's players
+  reach, and a camera is told only to the clients that hold its
+  player's character, since 2026-12-20. To come: a site whole only
+  where a client holds the simulation, and only what of it stands above
+  ground as far as it is seen, about two kilometres.
 
 ## The transport
 

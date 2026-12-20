@@ -77,8 +77,11 @@ struct Spot {
 //
 // It is not part of the simulation, and nothing in the world goes by it.
 // A client says it each tick, beside what its player asks, and the host
-// only passes it on to whoever follows the simulation, so that any of them
-// can see the world as that player does, to within a tick.
+// only passes it on, with the tick it goes with, to the clients that hold
+// the part of the simulation the player's character is in: so that what
+// such a client was told has how that player saw the world, to within a
+// tick, and a recording of it can be played from where any of them
+// looked.
 struct Look {
     Spot eye;
     Spot aim;

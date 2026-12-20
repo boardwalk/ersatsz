@@ -93,11 +93,14 @@ struct Sorted {
     std::deque<session::Told> said;
 };
 
-Sorted& sorted(session::Link& link) {
-    static std::map<const session::Link*, Sorted> all;
-    Sorted& piles = all[&link];
-    for (; !link.told.empty(); link.told.pop_front()) {
-        session::Told& each = link.told.front();
+// Kept by the link itself, which is held for as long as the checks run: a
+// link made later is then never where an earlier one was, and is not
+// taken for it.
+Sorted& sorted(const std::shared_ptr<session::Link>& link) {
+    static std::map<std::shared_ptr<session::Link>, Sorted> all;
+    Sorted& piles = all[link];
+    for (; !link->told.empty(); link->told.pop_front()) {
+        session::Told& each = link->told.front();
         if (std::holds_alternative<game::World>(each) ||
             std::holds_alternative<session::Began>(each) ||
             std::holds_alternative<session::Ticked>(each)) {
@@ -111,7 +114,7 @@ Sorted& sorted(session::Link& link) {
 Heard heard(session::Server& host) {
     host.hear();
     Heard all;
-    std::deque<session::Told>& told = sorted(*host.link()).said;
+    std::deque<session::Told>& told = sorted(host.link()).said;
     for (; !told.empty(); told.pop_front()) {
         const session::Told& each = told.front();
         if (const auto* welcome = std::get_if<game::Welcome>(&each)) {
@@ -154,27 +157,27 @@ struct Follower {
     }
 
     // Takes what has been told. Whether every tick so far left what it
-    // holds as the host's was, and it stands as the host's does now: all
-    // of it, for one that holds what every player reaches.
+    // holds as the host's was; and it holds all of the host's simulation
+    // that a character is in, for one that holds what every player
+    // reaches.
     [[nodiscard]] bool in_step(const session::Server& host) {
         return takes(host) && (apart || has_all(host));
     }
 
     // Whether it holds every part of the host's simulation that has a
-    // character or a thing in it. What the world has said to a part since
-    // the last tick, and nothing has heard yet, it is not told until the
-    // next.
+    // character in it. Further off there may be something for a tick that
+    // is nobody's to hold: what the world has just said to a part at rest,
+    // and what that part's rule then makes, before it rests again.
     [[nodiscard]] bool has_all(const session::Server& host) const {
         return std::ranges::all_of(host.simulation().occupied(), [&](game::Where part) {
-            const game::Part whole = host.simulation().whole(part);
             return std::ranges::binary_search(replica->holds(), part) ||
-                   (whole.characters.empty() && whole.things.things.empty());
+                   host.simulation().whole(part).characters.empty();
         });
     }
 
     // The same of what it holds, and no more.
     [[nodiscard]] bool takes(const session::Server& host) {
-        std::deque<session::Told>& told = apart ? link->told : sorted(*link).following;
+        std::deque<session::Told>& told = apart ? link->told : sorted(link).following;
         for (; !told.empty(); told.pop_front()) {
             const session::Told& each = told.front();
             if (std::unique_ptr<game::Following> world = game::begins(each)) {
@@ -196,12 +199,16 @@ struct Follower {
                 for (const auto& [character, input] : ticked->inputs) {
                     asked_of.insert(character);
                 }
+                for (const session::Looking& looking : ticked->looks) {
+                    looks_of.insert(looking.character);
+                }
             }
         }
+        // Each tick was held to the host's hash of it as it was taken. How
+        // the host stands now is not compared: what it has done since the
+        // last tick, a site placed among it, is told with the next.
         return good && replica && replica->begun() &&
-               replica->simulation().tick() == host.simulation().tick() &&
-               replica->simulation().hash(replica->holds()) ==
-                   host.simulation().hash(replica->holds());
+               replica->simulation().tick() == host.simulation().tick();
     }
 
     // Whether its simulation has a character in it.
@@ -222,8 +229,10 @@ struct Follower {
     std::unique_ptr<session::Replica> replica;
     bool good = true;
     int ticks = 0;
-    // Every character it has been told anything was asked of.
+    // Every character it has been told anything was asked of, and every
+    // one it has been told how the player of looks at the world.
     std::set<sim::CharacterId> asked_of;
+    std::set<sim::CharacterId> looks_of;
 };
 
 // A client some way from the host: a link with a made-up way between its
@@ -927,9 +936,25 @@ void checks_flying() {
            "and one that follows has it there as the host does");
 }
 
+// How many ways of looking at the world a client has been told of, which
+// are taken off its link with all else it was told.
+std::size_t looks_told(session::Link& link) {
+    std::size_t looks = 0;
+    for (; !link.told.empty(); link.told.pop_front()) {
+        const session::Told& each = link.told.front();
+        if (const auto* began = std::get_if<session::Began>(&each)) {
+            looks += began->looks.size();
+        } else if (const auto* ticked = std::get_if<session::Ticked>(&each)) {
+            looks += ticked->looks.size();
+        }
+    }
+    return looks;
+}
+
 // How a player looks at the world is not in the simulation: the host only
-// passes it on to whoever follows, with the tick after it changes; and a
-// player who leaves is told that they have.
+// passes it on, with the tick after it changes, to the clients that hold
+// the part of the simulation the player's character is in; and a player
+// who leaves is told that they have.
 void checks_looks() {
     session::Server host(game::host(floor_level(), std::nullopt, nullptr, false));
     static_cast<void>(heard(host));
@@ -951,19 +976,25 @@ void checks_looks() {
     };
     static_cast<void>(asked(host, session::Looked{.seat = 1, .look = look}));
     host.tick();
-    // Whoever begins to follow is told how everyone looks; then nothing
-    // more of it until it changes.
-    const std::shared_ptr<session::Link> watching = host.connect();
-    watching->asked.emplace_back(session::Follow{.again = false});
+    // The player's own client begins to follow, and is told how its
+    // player looks; then nothing more of it until it changes. Another
+    // client, with a player of its own beside the first, is told as much
+    // once its player is in.
+    host.link()->asked.emplace_back(session::Follow{.again = false});
+    const std::shared_ptr<session::Link> other = host.connect();
+    other->asked.emplace_back(session::Follow{.again = false});
+    other->asked.emplace_back(game::Join{.seat = 1, .character = std::nullopt, .name = {}});
     host.tick();
     std::vector<session::Looking> began;
-    std::size_t since = 0;
+    std::size_t others = 0;
     session::Reading reading("");
     bool as_bytes = true;
     const auto take = [&] {
+        others += looks_told(*other);
         std::vector<session::Looking> looks;
-        for (; !watching->told.empty(); watching->told.pop_front()) {
-            const session::Told& each = watching->told.front();
+        std::deque<session::Told>& told = sorted(host.link()).following;
+        for (; !told.empty(); told.pop_front()) {
+            const session::Told& each = told.front();
             if (const auto* start = std::get_if<session::Began>(&each)) {
                 began = start->looks;
             } else if (const auto* ticked = std::get_if<session::Ticked>(&each)) {
@@ -980,11 +1011,11 @@ void checks_looks() {
         }
         return looks;
     };
-    since = take().size();
+    const std::size_t since = take().size();
     expect(began.size() == 1 && began.front().character == in.welcomes.front().character &&
                began.front().look == look && since == 0,
-           "one that begins to follow is told how each player looks, and no more until it "
-           "changes");
+           "a client that begins to follow is told how the players it holds look, and no "
+           "more until it changes");
     look.aim = game::spot_of(world::moved(at, {0.5F, 0.0F, 0.0F}));
     look.jumped = false;
     const std::uint64_t hash = host.simulation().hash();
@@ -995,6 +1026,9 @@ void checks_looks() {
     host.tick();
     expect(changed.size() == 1 && changed.front().look == look && take().empty() && as_bytes,
            "a look that changes is passed on with the next tick, once, and crosses as bytes");
+    expect(host.players() == 2 && others == 2,
+           "and a client whose player is by another's is told how that one looks, as it comes "
+           "to hold it and as it changes");
     const Heard gone = asked(host, game::Leave{.seat = 1});
     const Heard nobody = asked(host, game::Leave{.seat = 1});
     expect(gone.left.size() == 1 && gone.left.front().seat == 1 && nobody.left.empty(),
@@ -1642,6 +1676,15 @@ void checks_parts(const std::shared_ptr<const world::MapLand>& map) {
     expect(mine.takes(host) && theirs.takes(host), "one of them is put far off");
     mine.asked_of.clear();
     theirs.asked_of.clear();
+    // The first says how it looks at the world, as it goes.
+    const game::Look look{
+        .eye = game::spot_of(world::moved(start, {0.0F, 3.0F, -5.0F})),
+        .aim = game::spot_of(start),
+        .wider = 0,
+        .behind = false,
+        .jumped = false,
+    };
+    static_cast<void>(asked(host, session::Looked{.seat = 1, .look = look}));
     ticks(60, {.move_z = 127});
     const bool apart_now = std::ranges::none_of(mine.replica->holds(), [&](game::Where part) {
         return std::ranges::binary_search(theirs.replica->holds(), part);
@@ -1651,15 +1694,19 @@ void checks_parts(const std::shared_ptr<const world::MapLand>& map) {
            "far apart, each client holds its own player's part of the simulation, and stands "
            "in it as the host does");
     expect(mine.has(one) && !mine.has(two) && theirs.has(two) && !theirs.has(one) &&
-               !mine.asked_of.contains(two) && !theirs.asked_of.contains(one),
-           "and is told nothing of the other's character, nor has it");
+               !mine.asked_of.contains(two) && !theirs.asked_of.contains(one) &&
+               mine.looks_of.contains(one) && !theirs.looks_of.contains(one),
+           "and is told nothing of the other's character, nor has it, nor how its player "
+           "looks at the world");
     expect(!mine.has_all(host) && !theirs.has_all(host), "which the host, with both, has");
 
     // And comes back to within a few hundred metres.
     put(world::moved(host.simulation().character(one).feet, {300.0F, 0.0F, 0.0F}));
     ticks(10);
-    expect(mine.in_step(host) && theirs.in_step(host) && mine.has(two) && theirs.has(one),
-           "near each other again, each is given the other's part whole, and has it all");
+    expect(mine.in_step(host) && theirs.in_step(host) && mine.has(two) && theirs.has(one) &&
+               theirs.looks_of.contains(one),
+           "near each other again, each is given the other's part whole, and has it all, and "
+           "how the other's player looks");
 
     // Then to where the portal by the first leads: the first holds that
     // too, far as it is.

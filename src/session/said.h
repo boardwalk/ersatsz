@@ -38,7 +38,9 @@ struct Input {
 
 // How the player in a seat looks at the world now: said each tick, and
 // soon out of date, so that one lost on the way is made up for by the
-// next. The host passes it on and does nothing else with it.
+// next. The host does nothing with it but pass it on, with the tick it
+// goes with, to each client that holds the part of the simulation the
+// player's character is in: their own, and any whose players are near.
 struct Looked {
     static constexpr std::string_view kName = "looked";
     Seat seat = 0;
@@ -95,8 +97,8 @@ struct Looking {
 // How the simulation stands, for a client that asked to follow it: what
 // was done to it before any tick that a follower has to do too, in order;
 // the tick it is at; the parts of it the client holds, and each of those
-// that has anything in it, whole; and how each player whose client has
-// said looks at the world.
+// that has anything in it, whole; and how the player of each character
+// in those parts looks at the world, as their client last said.
 //
 // A client holds the parts its own players' characters reach, and no
 // others: one with no player holds none.
@@ -137,8 +139,10 @@ struct Began {
 // as the host had heard when it took the tick, if it had heard: what a
 // client keeps a little over nought, for what it asks to come in time.
 //
-// `looks` is how each player whose way of looking at the world has changed
-// since the tick before looks at it now: beside the simulation, not in it.
+// `looks` is how the player of each character in the parts the client
+// holds looks at the world now, where that has changed since the client
+// was last told, or the character has come into those parts: beside the
+// simulation, not in it.
 struct Ticked {
     static constexpr std::string_view kName = "ticked";
     std::uint64_t tick = 0;

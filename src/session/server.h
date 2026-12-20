@@ -171,8 +171,11 @@ private:
         std::shared_ptr<Link> link;
         bool trusted = false;
         bool follows = false;
-        // The parts of the simulation it holds, lowest first.
+        // The parts of the simulation it holds, lowest first; and how the
+        // player of each character in them looked at the world when the
+        // client was last told.
         std::vector<game::Where> holds;
+        std::map<game::Entity, game::Look> looks;
         std::size_t knows = 0;
         bool again = false;
         std::deque<Unsaid> unsaid;
@@ -187,8 +190,7 @@ private:
     // that says which tick it means, what is asked for each tick to come,
     // the last tick whose asking was taken, what was asked then, and for
     // how many ticks that has been gone on with since; and how they look
-    // at the world, as their client last said and as those who follow
-    // were last told.
+    // at the world, as their client last said.
     struct Sitting {
         ClientId client = 0;
         Seat seat = 0;
@@ -200,7 +202,6 @@ private:
         game::Input held;
         int held_for = 0;
         std::optional<game::Look> look;
-        std::optional<game::Look> look_told;
     };
 
     [[nodiscard]] Client* client_of(ClientId client);
@@ -224,6 +225,11 @@ private:
     [[nodiscard]] Ticked before_for(const Client& client, const std::vector<game::Where>& was,
                                     const std::vector<game::Where>& occupied) const;
     void after_for(const Client& client, Ticked& ticked) const;
+    // How the players of the characters in the parts a client holds look
+    // at the world, where the client has not been told as much: which it
+    // now has. Of one whose character it holds no longer, it is told
+    // afresh when it does again.
+    [[nodiscard]] std::vector<Looking> looks_for(Client& client) const;
     // Tells the clients that follow of the tick just taken.
     void tell_tick(std::vector<Ticked> begun, const game::Rules& rules);
 
