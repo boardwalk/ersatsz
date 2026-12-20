@@ -97,6 +97,8 @@ private:
     // Ticks told that cannot be taken yet: one before them, or a site one
     // of them names, has not come.
     std::map<std::uint64_t, Ticked> waiting_;
+    // The newest tick the host has told of at all.
+    std::uint64_t seen_ = 0;
     // Which seat of the client's each of its characters is played from.
     std::map<game::Entity, Seat> seats_;
     // How each player looks at the world, as the host last told.

@@ -27,6 +27,7 @@ template <typename Fields> void describe(Fields& fields, Follow& follow) {
 template <typename Fields> void describe(Fields& fields, Reached& reached) {
     fields("told", reached.told);
     fields("ahead", reached.ahead);
+    fields("seen", reached.seen);
 }
 
 template <typename Fields> void describe(Fields& /*fields*/, Dropped& /*dropped*/) {}

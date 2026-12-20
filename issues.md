@@ -125,11 +125,21 @@ worth building, which are in `ideas.md`.
 - **A character played on another machine is drawn plainly:** straight
   from where one tick left it to the next, with no shadow under it, and
   it jumps when the client had guessed it wrong.
-- **What goes as bytes is not small.** With one character, about 650
-  bytes a tick both ways at a sixth of a second there and back: a tick
-  told is some 80 bytes, with every field's name in it, and each is told
-  again until the client says it has it. To be bundled and cut down with
-  the transport.
+- **What goes as bytes is not small.** Measured 2026-12-19 through a
+  relay, a packet each way each tick: a client sends 242 bytes a tick
+  (14.5 kB/s) whatever happens, the last three ticks' inputs as three
+  things of 32 bytes, its camera (47 to 57) though it has not moved, how
+  far it has got (35), and 53 of the packet's own; a host sends each
+  client 178 bytes a tick (10.7 kB/s) for one character moving, and 33
+  to 45 more for each other that moves, most of it their camera. Every
+  field's name is in everything. A tick is told once unless it is lost
+  (it was told seven times over at a tenth of a second there and back).
+  Still to do: fewer bytes for each thing, one thing a tick from a
+  client, and two ticks to a packet.
+- **A tick that is lost is a round trip late, and one lost twice, two.**
+  The host tells a tick again only when it is overdue. With a fifth of
+  everything lost a client falls a second behind at the worst. Telling
+  each tick with the one before it would cover one loss at no wait.
 - **A site is made again by everything that is told of it:** by what
   reads the bytes, and by each of a far client's two simulations, as
   well as by the host. Each could take the one made already.
@@ -170,6 +180,13 @@ worth building, which are in `ideas.md`.
 - **A new account's first character comes into the world where chance
   puts it,** unless someone is already in: see players being hard to
   bring together, under the network.
+- **A client whose host has gone stays where it is.** With nothing heard
+  from the host it looks ahead for two seconds and then stops, and after
+  ten the host is taken for gone: the readout says "host: not heard
+  from", and nothing else happens. It is not taken back to the menu, and
+  it does not join again when the host can be reached, though the host
+  has let its players go by then. Seen 2026-12-19 with a relay that
+  passed nothing for 14 s.
 - **The menu comes back only from before anyone has joined:** going
   back from saying who the first player is. Once someone is in, leaving
   a game is closing the window. The menu has nothing behind it but the

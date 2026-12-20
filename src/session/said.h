@@ -59,12 +59,16 @@ struct Follow {
 };
 
 // How far a client that follows has got: the last tick it has been told
-// of, with every one before it; and the tick its own simulation has looked
-// ahead to, which is the one it last asked something for.
+// of, with every one before it; the tick its own simulation has looked
+// ahead to, which is the one it last asked something for; and the newest
+// tick it has been told of at all, whether or not it has those before it,
+// by which the host knows how long its telling and the client's word take
+// there and back.
 struct Reached {
     static constexpr std::string_view kName = "reached";
     std::uint64_t told = 0;
     std::uint64_t ahead = 0;
+    std::uint64_t seen = 0;
 };
 
 // ---- What a client is told ----

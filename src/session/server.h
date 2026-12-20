@@ -138,12 +138,23 @@ public:
     void did(game::Change change);
 
 private:
+    // A tick a client has been told and has not said it has: at which tick
+    // it was last told, and how many times it has been.
+    struct Unsaid {
+        Ticked ticked;
+        std::uint64_t told_at = 0;
+        std::uint32_t times = 0;
+    };
+
     // A client: its link, and whether it is whoever runs the host. For one
     // that follows the simulation, how many of the changes since the last
     // tick it need not be told, since they had been made when it was told
     // how the simulation stood. One that is told again keeps the ticks it
-    // has not said it has; and how far ahead it has said it has looked,
-    // once it has.
+    // has not said it has; how many ticks its word that it has one has
+    // taken to come back, at the most lately, once any has, with how many
+    // times in a row it has since come sooner; the tick at which it was
+    // last heard from; and how far ahead it has said it has looked, once
+    // it has.
     struct Client {
         ClientId id = 0;
         std::shared_ptr<Link> link;
@@ -151,9 +162,10 @@ private:
         bool follows = false;
         std::size_t knows = 0;
         bool again = false;
-        std::deque<Ticked> unsaid;
-        // Which of those is told again next.
-        std::size_t again_at = 0;
+        std::deque<Unsaid> unsaid;
+        std::optional<std::uint64_t> behind;
+        std::uint32_t sooner = 0;
+        std::uint64_t heard_at = 0;
         std::optional<std::uint64_t> ahead;
     };
 

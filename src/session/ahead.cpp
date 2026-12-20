@@ -81,6 +81,7 @@ std::vector<Told> Ahead::hear() {
             link_->asked.emplace_back(Follow{.again = true});
             continue;
         } else if (auto* ticked = std::get_if<Ticked>(&each)) {
+            seen_ = std::max(seen_, ticked->tick);
             // One that has been taken already was told again before the
             // host heard it had come.
             if (told_->begun() && ticked->tick > told_->simulation().tick()) {
@@ -251,6 +252,7 @@ void Ahead::tick(const std::map<Seat, game::Input>& asked) {
     link_->asked.emplace_back(Reached{
         .told = told_->simulation().tick(),
         .ahead = ahead_->simulation().tick(),
+        .seen = std::max(seen_, told_->simulation().tick()),
     });
 }
 

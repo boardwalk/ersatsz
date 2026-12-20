@@ -49,6 +49,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -297,6 +298,101 @@ bool holds(const sim::Simulation& simulation, sim::CharacterId who, std::uint64_
            keys_of(simulation, simulation.held(who), lock) == 1;
 }
 
+// A client some way off that only follows: a telling takes `kAway` ticks
+// to reach it, and its word of how far it has got as long to come back.
+struct Followed {
+    static constexpr std::uint64_t kAway = 5;
+
+    Followed(session::Server& host, std::shared_ptr<session::Link> to)
+        : link(std::move(to)), told(host.simulation().tick()), seen(told) {}
+
+    // A tick of the host's, and what is told in it: `lost` is a tick whose
+    // first telling does not arrive, and with `dark` nothing arrives at
+    // either end.
+    void turn(session::Server& host, std::uint64_t lost, bool dark) {
+        host.tick();
+        const std::uint64_t now = host.simulation().tick();
+        for (const session::Told& each : link->told) {
+            if (const auto* ticked = std::get_if<session::Ticked>(&each)) {
+                tellings += 1;
+                times[ticked->tick] += 1;
+                if (!dark && (ticked->tick != lost || times[ticked->tick] > 1)) {
+                    coming[now + kAway].push_back(ticked->tick);
+                }
+            }
+        }
+        link->told.clear();
+        for (const std::uint64_t tick : coming[now]) {
+            has.insert(tick);
+            seen = std::max(seen, tick);
+        }
+        while (has.contains(told + 1)) {
+            told += 1;
+        }
+        if (!dark) {
+            saying[now + kAway] = {.told = told, .ahead = told, .seen = seen};
+        }
+        if (const auto said = saying.find(now); said != saying.end()) {
+            link->asked.emplace_back(said->second);
+        }
+    }
+
+    // Whether it has every tick that could have reached it.
+    [[nodiscard]] bool caught_up(const session::Server& host) const {
+        return told + kAway == host.simulation().tick();
+    }
+
+    std::shared_ptr<session::Link> link;
+    // What is on its way to it, by when it arrives; its word, by when the
+    // host hears it; the ticks it has; how far it has them all; and the
+    // newest. And how many tellings there have been, and of each tick.
+    std::map<std::uint64_t, std::vector<std::uint64_t>> coming;
+    std::map<std::uint64_t, session::Reached> saying;
+    std::set<std::uint64_t> has;
+    std::uint64_t told;
+    std::uint64_t seen;
+    std::map<std::uint64_t, int> times;
+    std::uint64_t tellings = 0;
+};
+
+// A client that follows is told each tick once, however far off it is,
+// when nothing is lost: a tick that is on its way, or whose word is, is
+// not told again. One that is lost is told again a round trip later, and
+// a few after it that have been waited for as long. And a client not
+// heard from at all is told little until it is, and then all it lacks.
+void checks_telling_again() {
+    session::Server host(game::host(floor_level(), std::nullopt, nullptr, false));
+    static_cast<void>(heard(host));
+    const std::shared_ptr<session::Link> link = host.connect();
+    link->asked.emplace_back(session::Follow{.again = true});
+    host.hear();
+    Followed client(host, link);
+    for (int tick = 0; tick < 200; ++tick) {
+        client.turn(host, 0, false);
+    }
+    expect(client.tellings == 200 && client.caught_up(host),
+           "a client some way off is told each tick once when nothing is lost");
+    // One tick's telling is lost.
+    const std::uint64_t lost = host.simulation().tick() + 20;
+    for (int tick = 0; tick < 100; ++tick) {
+        client.turn(host, lost, false);
+    }
+    expect(client.times[lost] == 2 && client.caught_up(host) &&
+               client.tellings - 300 <= 2 * ((2 * Followed::kAway) + 3),
+           "a tick that is lost is told again, and no more than a round trip's worth of others");
+    // Nothing gets through for two seconds, and then it does.
+    const std::uint64_t before = client.tellings;
+    for (int tick = 0; tick < 120; ++tick) {
+        client.turn(host, 0, true);
+    }
+    const std::uint64_t dark = client.tellings - before;
+    for (int tick = 0; tick < 60; ++tick) {
+        client.turn(host, 0, false);
+    }
+    expect(dark < 300 && client.caught_up(host),
+           "a client not heard from is told little until it is heard, and then all it lacks");
+}
+
 // A key is never lost by whoever is taking it leaving: whenever they
 // leave, before they come to it, as they take it or after, the one key
 // lies where it lay.
@@ -454,8 +550,11 @@ void checks_ahead_together() {
         gone = std::max(gone, apart(from, host.simulation().character(who).feet));
     }
     const session::AheadStats busy = far.ahead.stats();
+    // With a fifth of everything lost, a tick may be lost three or four
+    // times over, each a round trip apart: it falls a second behind at the
+    // worst, and not the two it would wait at.
     expect(busy.apart == 0 && busy.wrong > 10 && busy.again > busy.wrong && gone > 1.5F &&
-               far.furthest < 40,
+               far.furthest < 90,
            "it goes back when another player does what it did not guess, and stays with the host");
     // Everyone stands still: what it looks ahead to is right again.
     for (int tick = 0; tick < 100; ++tick) {
@@ -1414,6 +1513,7 @@ int run(const char* map_path) {
     checks_level();
     checks_looks();
     checks_recipes();
+    checks_telling_again();
     checks_key_kept();
     checks_level_shared();
     checks_flying();

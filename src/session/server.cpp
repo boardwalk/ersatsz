@@ -155,9 +155,32 @@ void Server::hear_input(Sitting& sitting, const Input& input) const {
 // What a client asks so as to follow the simulation with one of its own.
 void Server::hear_follower(Client& client, const Asked& asked) {
     if (const auto* reached = std::get_if<Reached>(&asked)) {
+        // How many of its last words in a row have to come sooner than the
+        // longest lately for that to be taken for a tick less.
+        constexpr std::uint32_t kSooner = 16;
+        const std::uint64_t now = game_->simulation().tick();
+        client.heard_at = now;
+        // How long the telling of a tick and the client's word of it took,
+        // there and back: by the newest tick it has been told of, if that
+        // was told once. One told again might have been had by either
+        // telling. What is waited before a tick is taken for lost goes up
+        // to the longest at once, and comes down slowly.
+        const auto newest = std::ranges::lower_bound(
+            client.unsaid, reached->seen, {}, [](const Unsaid& each) { return each.ticked.tick; });
+        if (newest != client.unsaid.end() && newest->ticked.tick == reached->seen &&
+            newest->times == 1) {
+            const std::uint64_t took = now - reached->seen;
+            if (!client.behind || took > *client.behind) {
+                client.behind = took;
+                client.sooner = 0;
+            } else if (took < *client.behind && ++client.sooner >= kSooner) {
+                client.behind = *client.behind - 1;
+                client.sooner = 0;
+            }
+        }
         // What it has, it need not be told again. One may come after a
         // later one: the furthest counts.
-        while (!client.unsaid.empty() && client.unsaid.front().tick <= reached->told) {
+        while (!client.unsaid.empty() && client.unsaid.front().ticked.tick <= reached->told) {
             client.unsaid.pop_front();
         }
         client.ahead = std::max(client.ahead.value_or(0), reached->ahead);
@@ -168,6 +191,7 @@ void Server::hear_follower(Client& client, const Asked& asked) {
         client.follows = true;
         client.again = follow->again;
         client.knows = changes_.size();
+        client.heard_at = game_->simulation().tick();
         Began began{
             .before = game_->before(),
             .snapshot = game_->simulation().save(),
@@ -230,21 +254,37 @@ game::Input Server::asked_of(Sitting& sitting, std::uint64_t tick) {
     return {};
 }
 
-// Tells a client that is told again of a tick, and with it a few of the
-// ticks it has not said it has: different ones each tick, and more of them
-// the more there are, so that one that has fallen behind catches up and
-// one that has not is not told the same things over and over.
+// Tells a client that is told again of a tick, and with it those of the
+// ticks it has not said it has that are overdue: told longer ago than its
+// word that it has a tick takes to come back, with a little to spare. One
+// that is still on its way, or whose word is, is not told again: with
+// nothing lost, every tick is told once. The oldest first, since a client
+// takes them in order, and no more than a few at once.
+//
+// A client that has not been heard from for a while may not be there to
+// hear: it is told only the oldest again, so that when it is heard from
+// it is told the rest, and nothing is poured down a way that is shut.
 void Server::tell_again(Client& client, Ticked ticked) {
-    constexpr std::size_t kFewest = 8;
+    constexpr std::uint64_t kSpare = 2;
+    constexpr std::uint64_t kUnknown = 30;
     constexpr std::size_t kMost = 40;
-    const std::size_t older = client.unsaid.size();
-    client.link->told.emplace_back(ticked);
-    client.unsaid.push_back(std::move(ticked));
-    const std::size_t count = std::min(older, std::clamp(older / 8, kFewest, kMost));
-    for (std::size_t told = 0; told < count; ++told) {
-        client.again_at = (client.again_at + 1) % older;
-        client.link->told.emplace_back(client.unsaid.at(client.again_at));
+    const std::uint64_t now = ticked.tick;
+    const std::uint64_t overdue = client.behind.value_or(kUnknown) + kSpare;
+    const std::size_t most = now - client.heard_at > 2 * overdue ? 1 : kMost;
+    std::size_t again = 0;
+    for (Unsaid& each : client.unsaid) {
+        if (again >= most) {
+            break;
+        }
+        if (now - each.told_at > overdue) {
+            client.link->told.emplace_back(each.ticked);
+            each.told_at = now;
+            each.times += 1;
+            again += 1;
+        }
     }
+    client.link->told.emplace_back(ticked);
+    client.unsaid.push_back({.ticked = std::move(ticked), .told_at = now, .times = 1});
 }
 
 // Those that follow are told the tick: what was done since the one before,
