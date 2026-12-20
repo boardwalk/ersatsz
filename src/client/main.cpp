@@ -1249,10 +1249,12 @@ int serve(const Options& options, const client::Listening& where) {
         std::fprintf(stderr, "ersatsz: there is no host for the scene %s\n", options.scene.c_str());
         return 1;
     }
-    // Its own keys are kept with its world, if that is kept.
+    // Its keys are those kept beside its world, if that is kept: the same
+    // that the game shows when it is the host, since the passwords of the
+    // world's accounts are worked with the key its host shows.
     const std::optional<std::filesystem::path> keep = where_kept(options);
     return client::serve(std::move(host), where,
-                         keep ? std::optional(*keep / "host.key") : std::nullopt);
+                         keep ? std::optional(*keep / "identity.key") : std::nullopt);
 }
 
 // What playing a stage is given, whichever stage it is.

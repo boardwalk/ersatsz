@@ -522,7 +522,10 @@ MODULES = [
     ),
     # Looks into a store and changes it, as text.
     Module(
-        "storetool", program="ersatsz-store", uses=("record", "store", "account"), shipped=False
+        "storetool",
+        program="ersatsz-store",
+        uses=("record", "store", "account", "net"),
+        shipped=False,
     ),
     Module(
         "textcheck",

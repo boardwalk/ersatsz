@@ -1,6 +1,7 @@
 #pragma once
 
 #include "client/stage.h"
+#include "net/noise.h"
 #include "session/link.h"
 #include "session/server.h"
 
@@ -44,6 +45,13 @@ public:
     // known and is to be drawn as it was: of a recording being played. No
     // other way says.
     [[nodiscard]] virtual std::optional<game::Look> look_of(game::Entity /*character*/) const {
+        return std::nullopt;
+    }
+
+    // The key the host showed as it was reached, which only that host
+    // could: of a host in this program, the program's own. Nothing where
+    // there is no host to show one.
+    [[nodiscard]] virtual std::optional<net::Key> host_key() const {
         return std::nullopt;
     }
 

@@ -30,7 +30,8 @@ namespace {
 // written with ten digits, so that keys are in the order of their numbers.
 //
 //   world/format     which way of keeping the world this is: kFormat
-//   world/realm      the world's own number, for its accounts' passwords
+//   world/realm      the world's own number, for its accounts' passwords,
+//                    which are worked with it and with the host's key
 //   account/NAME     an account: account::Account
 //   world/things     what the simulation keeps of things beside the things
 //                    themselves, with every column at rest: the ids not
@@ -48,7 +49,7 @@ namespace {
 // be read as it is, and then a world kept the old way is left where it is
 // and a new one begun; adding a field to what is kept does not need that
 // (see record/fields.h).
-constexpr std::uint64_t kFormat = 6;
+constexpr std::uint64_t kFormat = 7;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kThingsKey = "world/things";

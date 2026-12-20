@@ -101,6 +101,18 @@ Proof proof_of(const Realm& realm, std::string_view name, std::string_view passw
     return proof;
 }
 
+Realm realm_at(const Realm& realm, const HostKey& host) {
+    constexpr std::string_view kWhat = "ersatsz realm";
+    Realm at{};
+    crypto_blake2b_ctx hash;
+    crypto_blake2b_init(&hash, at.size());
+    crypto_blake2b_update(&hash, bytes(kWhat), kWhat.size());
+    crypto_blake2b_update(&hash, realm.data(), realm.size());
+    crypto_blake2b_update(&hash, host.data(), host.size());
+    crypto_blake2b_final(&hash, at.data());
+    return at;
+}
+
 Kept kept_of(const Proof& proof) {
     constexpr std::string_view kWhat = "ersatsz account";
     Kept kept{};

@@ -18,16 +18,20 @@
 // The password never leaves the player's machine. What the client sends is
 // a proof: the password worked on slowly, with the name and with a number
 // that is the host's own, its realm, so that the same password is another
-// proof for another name or another host. The host keeps not the proof but
-// a hash of it. So whoever reads what a host keeps cannot say the proof,
-// and whoever hears a proof has still to work through every password they
-// can think of, slowly, to learn the password; and the host itself does
-// nothing slow when someone logs in. The arithmetic is Monocypher's:
-// Argon2id for the slow working, BLAKE2b for the hash.
+// proof for another name or another host. The realm a client works with is
+// not the one the host says alone, but that and the key the host showed
+// as the client reached it (realm_at), which no other host can show: so a
+// host that says another's realm is given proofs that are no use to the
+// other. The host keeps not the proof but a hash of it. So whoever reads what a host keeps cannot
+// say the proof, and whoever hears a proof has still to work through every password they can think
+// of, slowly, to learn the password; and the host itself does nothing slow when someone logs in.
+// The arithmetic is Monocypher's: Argon2id for the slow working, BLAKE2b for the hash.
 namespace account {
 
 // A host's own number, made once when its world is.
 using Realm = std::array<std::uint8_t, 16>;
+// The key a host shows to whoever reaches it, and no other host can.
+using HostKey = std::array<std::uint8_t, 32>;
 // What a client sends to show it knows the password; and what a host
 // keeps to know a proof by.
 using Proof = std::array<std::uint8_t, 32>;
@@ -47,9 +51,14 @@ using Kept = std::array<std::uint8_t, 32>;
 [[nodiscard]] std::optional<std::string> character_name_of(std::string_view written);
 [[nodiscard]] bool same_name(std::string_view one, std::string_view other);
 
+// A host's realm as it is to a client that reached a host showing this
+// key: what the client's proofs are made with, and what it keeps of them
+// is kept under.
+[[nodiscard]] Realm realm_at(const Realm& realm, const HostKey& host);
+
 // The proof that goes with a password, for a name as it is kept, on a host
-// with this realm. Takes a tenth of a second or so, and thirty-two
-// megabytes while it does.
+// with this realm, as it is to the client (realm_at). Takes a tenth of a second or so, and
+// thirty-two megabytes while it does.
 [[nodiscard]] Proof proof_of(const Realm& realm, std::string_view name, std::string_view password);
 
 // What a host keeps of a proof, and whether a proof is the one kept.

@@ -2149,7 +2149,12 @@ private:
                     choosing_->characters = list->characters;
                 }
             } else if (const auto* accounts = std::get_if<game::Accounts>(&each)) {
+                // The realm passwords are worked with is the host's with
+                // the key it showed: another host that says the same realm
+                // showed another key, and is given nothing of use there.
                 accounts_ = *accounts;
+                accounts_.realm = account::realm_at(accounts->realm,
+                                                    shared_.reach->host_key().value_or(net::Key()));
                 accounts_told_ = true;
             } else if (const auto* in = std::get_if<game::LoggedIn>(&each)) {
                 flags_[in->seat] = in->flags;
@@ -2210,6 +2215,8 @@ private:
     // Whether the host keeps accounts, and its realm, once it has said;
     // and what each seat's account is let do, as the host said when the
     // seat said whose it was.
+    // Whether the host keeps accounts; and its realm as it is to this
+    // client (account::realm_at), not as the host said it.
     game::Accounts accounts_;
     bool accounts_told_ = false;
     std::map<session::Seat, std::vector<std::string>> flags_;

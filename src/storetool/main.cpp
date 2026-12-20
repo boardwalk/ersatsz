@@ -27,6 +27,10 @@
 //                                                 from what the program is
 //                                                 given to read
 //
+// A password is worked with the key the host shows, which is of the keys
+// the host keeps beside the world's folder (identity.key): they are read
+// from there.
+//
 // What is changed of an account while a host has the world open, the host
 // may write over when the account next has a new character.
 //
@@ -37,6 +41,7 @@
 // it then, the game does not see, and may write over.
 
 #include "account/account.h"
+#include "net/noise.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "record/text.h"
@@ -225,6 +230,16 @@ std::optional<std::string> new_password() {
     return std::getline(std::cin, line) && !line.empty() ? std::optional(line) : std::nullopt;
 }
 
+// The key that the host that keeps a world shows: of the keys kept beside
+// the world's folder.
+std::optional<account::HostKey> host_key(const std::filesystem::path& folder) {
+    std::ifstream in(folder / ".." / "identity.key");
+    std::string kept;
+    const std::optional<net::Key> secret =
+        in && std::getline(in, kept) ? net::key_of(kept) : std::nullopt;
+    return secret ? std::optional(net::keys_of(*secret).shown) : std::nullopt;
+}
+
 int accounts(const std::filesystem::path& folder, std::span<const std::string_view> rest) {
     const std::unique_ptr<store::Store> store = opened(folder, false);
     if (!store) {
@@ -255,15 +270,21 @@ int accounts(const std::filesystem::path& folder, std::span<const std::string_vi
         const std::optional<account::Realm> realm =
             read_kept(*store, account::kRealmKey, kept_realm) ? account::realm_of(kept_realm)
                                                               : std::nullopt;
-        const std::optional<std::string> password = new_password();
-        if (!realm || !password) {
+        const std::optional<account::HostKey> host = host_key(folder);
+        if (!realm || !host) {
             std::fprintf(stderr, "ersatsz-store: %s\n",
-                         realm ? "there is no password to give it"
+                         realm ? "the host's keys are not beside the store, in identity.key: a "
+                                 "password cannot be worked for it"
                                : "the store has no realm: it is not a world's");
             return 1;
         }
-        const account::Kept kept =
-            account::kept_of(account::proof_of(*realm, account.name, *password));
+        const std::optional<std::string> password = new_password();
+        if (!password) {
+            std::fprintf(stderr, "ersatsz-store: there is no password to give it\n");
+            return 1;
+        }
+        const account::Kept kept = account::kept_of(
+            account::proof_of(account::realm_at(*realm, *host), account.name, *password));
         account.kept.bytes.assign(kept.begin(), kept.end());
     } else {
         return usage();

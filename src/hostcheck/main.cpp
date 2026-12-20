@@ -983,6 +983,14 @@ void checks_accounts(const std::shared_ptr<const world::MapLand>& map,
                 {game::List{.seat = 1}, game::Join{.seat = 1, .character = {}, .name = "Ann"}});
         expect(early.refused == 1 && early.listed && early.listed->empty() && host.players() == 0,
                "a seat that has not said who it is has no characters and is not let in");
+        // To a client the realm is the host's with the key the host showed:
+        // one that says the same realm and shows another key is another.
+        const account::HostKey here{1};
+        const account::HostKey there{2};
+        expect(account::realm_at(realm, here) == account::realm_at(realm, here) &&
+                   account::realm_at(realm, here) != account::realm_at(realm, there) &&
+                   account::realm_at(realm, here) != realm,
+               "a realm is another to a client for each key a host shows");
         ann = account::proof_of(realm, "ann", "a password of ann's");
         // The host makes nothing of a proof but to know it again.
         const account::Proof bob{7, 7, 7};

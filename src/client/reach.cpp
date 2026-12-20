@@ -121,7 +121,7 @@ void say_looks(session::Link& link, const std::map<session::Seat, game::Look>& l
 class Near final : public Reach {
 public:
     Near(std::unique_ptr<session::Server> host, std::unique_ptr<net::Udp> open, const Reaching& how)
-        : host_(std::move(host)) {
+        : host_(std::move(host)), keys_(keys_of(how)) {
         if (how.taped) {
             tape_.emplace();
             host_->link()->asked.emplace_back(session::Follow{.again = false});
@@ -129,7 +129,7 @@ public:
         }
         const bool pace = how.pace;
         if (open) {
-            others_.emplace(*host_, std::move(open), std::random_device()(), keys_of(how));
+            others_.emplace(*host_, std::move(open), std::random_device()(), keys_);
             if (pace) {
                 pacer_.emplace();
             }
@@ -188,6 +188,10 @@ public:
         return {"host: " + std::to_string(others_->clients()) + " other clients"};
     }
 
+    [[nodiscard]] std::optional<net::Key> host_key() const override {
+        return keys_.shown;
+    }
+
 private:
     // Takes what the host has told off the link: all of it onto the tape,
     // if there is one, and all but how the simulation goes for the stage.
@@ -203,6 +207,8 @@ private:
     }
 
     std::unique_ptr<session::Server> host_;
+    // The host's own keys: what clients on other machines know it by.
+    net::KeyPair keys_;
     // What is kept for a recording, if one is being made; and what has
     // been told for the stage and not taken yet.
     std::optional<Tape> tape_;
@@ -230,9 +236,9 @@ public:
                    .seed = 1,
                },
                std::make_unique<session::Reading>(away.map)),
-          ahead_(lag_.link()) {
+          ahead_(lag_.link()), keys_(keys_of(how)) {
         if (open) {
-            others_.emplace(*host_, std::move(open), std::random_device()(), keys_of(how));
+            others_.emplace(*host_, std::move(open), std::random_device()(), keys_);
             if (how.pace) {
                 pacer_.emplace();
             }
@@ -310,12 +316,18 @@ public:
         return status;
     }
 
+    [[nodiscard]] std::optional<net::Key> host_key() const override {
+        return keys_.shown;
+    }
+
 private:
     std::unique_ptr<session::Server> host_;
     // What is kept for a recording, if one is being made.
     std::optional<Tape> tape_;
     session::Lag lag_;
     session::Ahead ahead_;
+    // The host's own keys: what clients on other machines know it by.
+    net::KeyPair keys_;
     std::optional<session::Hosting> others_;
     std::optional<Pacer> pacer_;
     // What has been told for the stage and not taken yet.
@@ -385,6 +397,9 @@ public:
     }
     [[nodiscard]] bool runs_host() const override {
         return false;
+    }
+    [[nodiscard]] std::optional<net::Key> host_key() const override {
+        return joining_.host_key();
     }
     // Why there is no playing with the host, if there is not.
     [[nodiscard]] const char* why_not() const {

@@ -179,12 +179,18 @@ worth building, which are in `ideas.md`.
   that is taken, for one.
 - **What a client sends of a password lets whoever has it log in to that
   host** until the password is changed: it is the password worked on
-  slowly with the host's realm and the name, not the password, so it is
-  no use on another host or for another name and gives the password up
-  only to someone who works through guesses as slowly; but it is all the
-  host asks for. It is what `logins.txt` keeps of an account that asked
-  to be remembered, for the machine's owner alone to read. A way of
-  showing one knows it without sending it is for later.
+  slowly with the name, the host's realm and the key the host showed, not
+  the password, so it is no use on another host, even one that says the
+  same realm, or for another name, and gives the password up only to
+  someone who works through guesses as slowly; but it is all the host
+  asks for. It is what `logins.txt` keeps of an account that asked to be
+  remembered, for the machine's owner alone to read. A way of showing one
+  knows it without sending it is for later.
+- **An account is the host's key's as well as its world's.** A password
+  is worked with the key the host shows (`identity.key`, beside the
+  world's folder). A world moved without it, or a host whose key is made
+  again, knows nobody's password any more: each has to be given again
+  with the store tool.
 - **A host that is met for the first time, and is not the host, is told
   it** like the real one: see the transport's first meeting.
 - **Someone who keeps guessing at an account keeps its owner waiting.**
