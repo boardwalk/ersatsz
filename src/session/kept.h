@@ -34,9 +34,14 @@ template <typename Fields> void describe(Fields& /*fields*/, Dropped& /*dropped*
 
 template <typename Fields> void describe(Fields& fields, Ticked& ticked) {
     fields("tick", ticked.tick);
+    fields("leaving", ticked.leaving);
     fields("changes", ticked.changes);
+    fields("given", ticked.given);
+    fields("coming", ticked.coming);
+    fields("begins", ticked.begins);
     fields("inputs", ticked.inputs);
     fields("rules", ticked.rules);
+    fields("after", ticked.after);
     fields("hash", ticked.hash);
     fields("early", ticked.early);
     fields("looks", ticked.looks);
@@ -57,7 +62,9 @@ template <typename Fields> void describe(Fields& fields, Unseated& unseated) {
 
 template <typename Fields> void describe(Fields& fields, Began& began) {
     fields("before", began.before);
-    fields("snapshot", began.snapshot);
+    fields("tick", began.tick);
+    fields("holds", began.holds);
+    fields("parts", began.parts);
     fields("looks", began.looks);
 }
 

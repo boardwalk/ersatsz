@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
+#include <functional>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <utility>
 
@@ -375,6 +378,205 @@ std::vector<Rested> Things::columns() const {
     return all;
 }
 
+void Things::given_ids() {
+    given_ids_ = true;
+}
+
+void Things::grant(world::Sector column, IdRange range) {
+    columns_[column].ids.add(range);
+}
+
+void Things::granting(std::function<void(world::Sector, IdRange)> granted) {
+    granted_ = std::move(granted);
+}
+
+std::set<world::Sector> Things::waking(const std::vector<Seen>& characters) const {
+    // Awake: over a column a character is over or beside, or told
+    // something.
+    std::set<world::Sector> awake;
+    for (const Seen& character : characters) {
+        const world::Sector over = column_of(character.place);
+        for (std::int32_t south = -1; south <= 1; ++south) {
+            for (std::int32_t east = -1; east <= 1; ++east) {
+                awake.insert({over.x + east, 0, over.z + south});
+            }
+        }
+    }
+    for (const Told& told : told_) {
+        awake.insert(told.column);
+    }
+    return awake;
+}
+
+std::vector<world::Sector> Things::occupied() const {
+    // What has been said to a column's partition and not heard is over it
+    // too.
+    std::set<world::Sector> all;
+    for (const auto& [column, each] : columns_) {
+        all.insert(column);
+    }
+    for (const Told& told : told_) {
+        all.insert(told.column);
+    }
+    return {all.begin(), all.end()};
+}
+
+// What holds a thing, all the way up: itself, if nothing holds it; and
+// nought of one that is held by itself, by way of others.
+ThingId Things::top(ThingId id) const {
+    for (std::size_t up = 0; up <= holder_.size(); ++up) {
+        const auto holder = holder_.find(id);
+        if (holder == holder_.end()) {
+            return id;
+        }
+        id = holder->second;
+    }
+    return 0;
+}
+
+// Whether a thing or a character is over a column: it lies over it, or is
+// one of the characters over it, or what holds it does or is, all the way
+// up.
+bool Things::is_over(ThingId id, world::Sector column,
+                     const std::vector<ThingId>& characters) const {
+    const ThingId top = this->top(id);
+    if (const auto where = where_.find(top); where != where_.end()) {
+        return where->second == column;
+    }
+    return std::ranges::find(characters, top) != characters.end();
+}
+
+// The column a thing or a character is over, as the tick began, if it is
+// anywhere.
+std::optional<world::Sector> Things::home(ThingId id) const {
+    if (const Seen* seen = character(id)) {
+        return column_of(seen->place);
+    }
+    const Thing* found = thing(id);
+    const world::Position* place = found != nullptr ? place_of(*found) : nullptr;
+    return place != nullptr ? std::optional(column_of(*place)) : std::nullopt;
+}
+
+namespace {
+
+// Whether a column is another or beside it.
+bool reaches(world::Sector column, world::Sector other) {
+    return std::abs(column.x - other.x) <= 1 && std::abs(column.z - other.z) <= 1;
+}
+
+} // namespace
+
+// Whether a thing or a character is where a turn taken over a column may
+// change it: over that column or one beside it.
+bool Things::within_reach(world::Sector column, ThingId id) const {
+    const std::optional<world::Sector> over = home(id);
+    return over && reaches(column, *over);
+}
+
+ColumnThings Things::over(world::Sector column, const std::vector<ThingId>& characters) const {
+    ColumnThings all{
+        .column = column,
+        .carrying = {},
+        .ids = {},
+        .things = {},
+        .due = {},
+        .told = {},
+    };
+    if (const auto found = columns_.find(column); found != columns_.end()) {
+        all.carrying = found->second.carrying;
+        all.ids = found->second.ids.ranges();
+        for (const Thing& lying : found->second.things) {
+            all.things.push_back(lying);
+            std::ranges::move(holding(lying.id), std::back_inserter(all.things));
+        }
+    }
+    for (const ThingId character : characters) {
+        std::ranges::move(holding(character), std::back_inserter(all.things));
+    }
+    std::ranges::sort(all.things, {}, &Thing::id);
+    for (const Due& due : due_) {
+        if (is_over(due.to, column, characters)) {
+            all.due.push_back(due);
+        }
+    }
+    for (const Told& told : told_) {
+        if (told.column == column) {
+            all.told.push_back(told.message);
+        }
+    }
+    return all;
+}
+
+void Things::drop_over(world::Sector column, const std::vector<ThingId>& characters) {
+    std::erase_if(due_, [&](const Due& due) { return is_over(due.to, column, characters); });
+    std::erase_if(told_, [&](const Told& told) { return told.column == column; });
+    if (const auto found = columns_.find(column); found != columns_.end()) {
+        for (const Thing& lying : found->second.things) {
+            static_cast<void>(take_held(lying.id));
+            where_.erase(lying.id);
+        }
+        columns_.erase(found);
+    }
+    for (const ThingId character : characters) {
+        static_cast<void>(take_held(character));
+    }
+    awake_.erase(column);
+}
+
+void Things::put_over(ColumnThings all, const std::vector<ThingId>& characters) {
+    drop_over(all.column, characters);
+    Column& into = columns_[all.column];
+    into.carrying = std::move(all.carrying);
+    // One with ids to give is awake, as one that is restored is.
+    if (!all.ids.empty()) {
+        awake_.insert(all.column);
+    }
+    into.ids.restore(std::move(all.ids));
+    for (Thing& each : all.things) {
+        // What lies is over this column, or is not taken; and what is
+        // here already, somewhere else, is here no longer.
+        if (each.owner == 0) {
+            each.place = world::normalized(each.place);
+            if (column_of(each.place) != all.column) {
+                continue;
+            }
+        }
+        if (thing(each.id) != nullptr) {
+            static_cast<void>(take(each.id));
+        }
+        put(std::move(each));
+    }
+    drop_unheld();
+    std::ranges::move(all.due, std::back_inserter(due_));
+    for (Message& message : all.told) {
+        told_.push_back({.column = all.column, .message = std::move(message)});
+    }
+}
+
+std::uint64_t Things::hash_over(std::uint64_t hash, world::Sector column,
+                                const std::vector<ThingId>& characters) const {
+    const ColumnThings all = over(column, characters);
+    hash = hash_bytes(hash, all.things.size(), 4);
+    for (const Thing& thing : all.things) {
+        hash = hash_thing(hash, thing, column);
+    }
+    hash = hash_values(hash, all.carrying, column);
+    for (const IdRange& range : all.ids) {
+        hash = hash_bytes(hash, range.first, 8);
+        hash = hash_bytes(hash, range.end, 8);
+    }
+    hash = hash_bytes(hash, all.due.size(), 4);
+    for (const Due& due : all.due) {
+        hash = hash_bytes(hash, due.to, 8);
+        hash = hash_message(hash, due.message, column);
+    }
+    hash = hash_bytes(hash, all.told.size(), 4);
+    for (const Message& message : all.told) {
+        hash = hash_message(hash, message, column);
+    }
+    return hash;
+}
+
 // A column goes to rest: what is over it is its keeper's, and what it
 // had left of ids goes back. One that was not awake has only what has
 // come to be over it since it rested.
@@ -645,35 +847,45 @@ void Things::drop_unheld() {
 bool Things::can(const Asked& asked) const {
     // What the turn itself makes may hold what it makes after.
     std::vector<ThingId> made;
+    // Only what is over the turn's own column or one beside it: what is
+    // further off may be over a column that someone who takes this turn
+    // too does not hold.
     const auto changes = [&](ThingId id) {
-        return thing(id) != nullptr && there(id) && !changed_.contains(id);
+        return thing(id) != nullptr && there(id) && !changed_.contains(id) &&
+               within_reach(asked.column, id);
     };
     const auto holder = [&](ThingId by) {
-        return there(by) || std::ranges::find(made, by) != made.end();
+        return (there(by) && within_reach(asked.column, by)) ||
+               std::ranges::find(made, by) != made.end();
     };
-    for (const auto& step : asked.steps) {
-        if (const Carry* carry = std::get_if<Carry>(&step)) {
-            if (carry->id != 0 && !changes(carry->id)) {
-                return false;
-            }
-        } else if (const Give* give = std::get_if<Give>(&step)) {
-            const ThingId* to = std::get_if<ThingId>(&give->where);
-            if (!changes(give->id) ||
-                (to != nullptr && (*to == give->id || !holder(*to) || holds(give->id, *to)))) {
-                return false;
-            }
-        } else if (const Destroy* destroyed = std::get_if<Destroy>(&step)) {
-            if (!changes(destroyed->id)) {
-                return false;
-            }
-        } else if (const Thing* making = std::get_if<Thing>(&step)) {
-            if (making->owner != 0 && !holder(making->owner)) {
-                return false;
-            }
-            made.push_back(making->id);
+    const auto lies = [&](const world::Position& place) {
+        return reaches(asked.column, column_of(world::normalized(place)));
+    };
+    // Whether something may be given to where it is asked to be.
+    const auto given = [&](const Give& give) {
+        if (const ThingId* to = std::get_if<ThingId>(&give.where)) {
+            return *to != give.id && holder(*to) && !holds(give.id, *to);
         }
-    }
-    return true;
+        return lies(std::get<world::Position>(give.where));
+    };
+    const auto each = [&](const auto& step) {
+        if (const Carry* carry = std::get_if<Carry>(&step)) {
+            return carry->id == 0 || changes(carry->id);
+        }
+        if (const Give* give = std::get_if<Give>(&step)) {
+            return changes(give->id) && given(*give);
+        }
+        if (const Destroy* destroyed = std::get_if<Destroy>(&step)) {
+            return changes(destroyed->id);
+        }
+        if (const Thing* making = std::get_if<Thing>(&step)) {
+            const bool may = making->owner != 0 ? holder(making->owner) : lies(making->place);
+            made.push_back(making->id);
+            return may;
+        }
+        return true;
+    };
+    return std::ranges::all_of(asked.steps, each);
 }
 
 // Does what a turn asked for.
@@ -708,6 +920,9 @@ void Things::done(Asked asked) {
         } else if (Thing* made = std::get_if<Thing>(&step)) {
             put(std::move(*made));
         } else if (Due* said = std::get_if<Due>(&step)) {
+            if (const std::optional<world::Sector> to = home(said->to); to && *to != asked.column) {
+                crossed_.emplace_back(asked.column, *to);
+            }
             sent_.push_back(std::move(*said));
         }
     }
@@ -716,20 +931,10 @@ void Things::done(Asked asked) {
 void Things::begin(std::vector<Seen> characters) {
     characters_ = std::move(characters);
     std::ranges::sort(characters_, {}, &Seen::id);
-    // Awake: over a column a character is over or beside, or told
-    // something.
-    std::set<world::Sector> awake;
-    for (const Seen& character : characters_) {
-        const world::Sector over = column_of(character.place);
-        for (std::int32_t south = -1; south <= 1; ++south) {
-            for (std::int32_t east = -1; east <= 1; ++east) {
-                awake.insert({over.x + east, 0, over.z + south});
-            }
-        }
-    }
+    crossed_.clear();
+    std::set<world::Sector> awake = waking(characters_);
     partitions_hearing_.clear();
     for (Told& told : std::exchange(told_, {})) {
-        awake.insert(told.column);
         partitions_hearing_[told.column].push_back(std::move(told.message));
     }
     // What is no longer awake goes to rest, and what has come to be over a
@@ -755,8 +960,16 @@ void Things::begin(std::vector<Seen> characters) {
         }
     }
     awake_ = std::move(awake);
+    // One that follows is given its ids by the one it follows, which
+    // tells of each range it hands out.
     for (const world::Sector column : awake_) {
-        allocator_.refill(columns_[column].ids);
+        if (given_ids_) {
+            continue;
+        }
+        if (const std::optional<IdRange> range = allocator_.refill(columns_[column].ids);
+            range && granted_) {
+            granted_(column, *range);
+        }
     }
     // What was said is heard by whoever is still there to have a turn.
     hearing_.clear();
@@ -964,36 +1177,6 @@ void Things::restore(const ThingsKept& kept) {
     asked_.clear();
     sent_.clear();
     going_.clear();
-}
-
-std::uint64_t Things::hash(std::uint64_t hash, world::Sector from) const {
-    const ThingsKept kept = save();
-    hash = hash_bytes(hash, kept.things.size(), 4);
-    for (const Thing& thing : kept.things) {
-        hash = hash_thing(hash, thing, from);
-    }
-    for (const ColumnKept& column : kept.columns) {
-        hash = hash_sector(hash, column.column, from);
-        hash = hash_values(hash, column.carrying, from);
-        for (const IdRange& range : column.ids) {
-            hash = hash_bytes(hash, range.first, 8);
-            hash = hash_bytes(hash, range.end, 8);
-        }
-    }
-    for (const Due& due : kept.due) {
-        hash = hash_bytes(hash, due.to, 8);
-        hash = hash_message(hash, due.message, from);
-    }
-    for (const Told& told : kept.told) {
-        hash = hash_sector(hash, told.column, from);
-        hash = hash_message(hash, told.message, from);
-    }
-    hash = hash_bytes(hash, kept.next_id, 8);
-    for (const IdRange& range : kept.free_ids) {
-        hash = hash_bytes(hash, range.first, 8);
-        hash = hash_bytes(hash, range.end, 8);
-    }
-    return hash;
 }
 
 } // namespace sim

@@ -3,10 +3,13 @@
 #include "sim/thing.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -63,6 +66,21 @@ struct Rested {
     world::Sector column;
     Values carrying;
     std::vector<Thing> things;
+};
+
+// All there is of things over one column of sectors, whole, for one that
+// holds only part of a simulation and is given the column: what its
+// partition's own rule carries and the ids it has left to give; the things
+// that lie over it, and all that they and the characters over it hold,
+// lowest id first; and what has been said to any of those, and to its
+// partition, and not heard yet, in the order it was said.
+struct ColumnThings {
+    world::Sector column;
+    Values carrying;
+    std::vector<IdRange> ids;
+    std::vector<Thing> things;
+    std::vector<Due> due;
+    std::vector<Message> told;
 };
 
 // Who keeps the columns that are at rest. What is over a column that no
@@ -134,6 +152,15 @@ inline constexpr std::string_view kPartitionKind = "partition";
 // keep with it. That is how a character is away, with all it has, and not
 // destroyed; and nothing of one that is away is here.
 //
+// A turn sees, and may change, only what is over its own column and the
+// columns beside it, and what it makes or gives to lie goes no further
+// than that either. So the columns that are awake fall into groups, each
+// joined to the next, and within a tick no group has anything to do with
+// another: one that holds only some of the groups (over, put_over,
+// drop_over) takes their ticks as one that holds them all does. What
+// crosses from one group to another is what is said, which is heard in
+// the next tick (crossed).
+//
 // A tick has four parts: it begins, with where the characters stand; the
 // partitions' rules and the things' take their turns; each character's own
 // rule takes a turn of the same shape, as the simulation moves it; and it
@@ -151,6 +178,38 @@ public:
     // this: until then they are kept here, in memory, which is enough for
     // a simulation that only goes forward. Before anything else.
     void kept_by(Keeper& keeper);
+    // For one that follows another simulation: it hands out no ids of its
+    // own, and each column's are given it (grant) as the one it follows
+    // hands them out. And for one that is followed: to be told each range
+    // a column is handed, as a tick begins.
+    void given_ids();
+    void grant(world::Sector column, IdRange range);
+    void granting(std::function<void(world::Sector, IdRange)> granted);
+
+    // The columns that will be awake in the next tick, with the players'
+    // characters standing as given.
+    [[nodiscard]] std::set<world::Sector> waking(const std::vector<Seen>& characters) const;
+
+    // Every column that has anything of things over it, lowest first. And
+    // one column whole: all there is over it, with what the characters
+    // over it hold, and what has been said to them; having it be exactly
+    // what is given, in place of whatever was there; having nothing be
+    // over it; and its hash, with sectors counted from the column itself.
+    // Between ticks.
+    [[nodiscard]] std::vector<world::Sector> occupied() const;
+    [[nodiscard]] ColumnThings over(world::Sector column,
+                                    const std::vector<ThingId>& characters) const;
+    void put_over(ColumnThings all, const std::vector<ThingId>& characters);
+    void drop_over(world::Sector column, const std::vector<ThingId>& characters);
+    [[nodiscard]] std::uint64_t hash_over(std::uint64_t hash, world::Sector column,
+                                          const std::vector<ThingId>& characters) const;
+
+    // In the tick just taken, each time something was said from over one
+    // column to what is over another: from which, and to which.
+    [[nodiscard]] const std::vector<std::pair<world::Sector, world::Sector>>& crossed() const {
+        return crossed_;
+    }
+
     // Puts in what is kept of a column that is about to wake: of what is
     // given, only what lies over that column or is held by what does, and
     // is not here already. For one that follows another simulation,
@@ -207,9 +266,6 @@ public:
 
     [[nodiscard]] ThingsKept save() const;
     void restore(const ThingsKept& kept);
-    // Sectors are counted from `from`, so that the same things somewhere
-    // else in the world come to the same.
-    [[nodiscard]] std::uint64_t hash(std::uint64_t hash, world::Sector from) const;
 
 private:
     class Taking;
@@ -245,6 +301,11 @@ private:
     [[nodiscard]] const Seen* character(ThingId id) const;
     [[nodiscard]] const world::Position* place_of(const Thing& thing) const;
     [[nodiscard]] bool there(ThingId id) const;
+    [[nodiscard]] ThingId top(ThingId id) const;
+    [[nodiscard]] bool is_over(ThingId id, world::Sector column,
+                               const std::vector<ThingId>& characters) const;
+    [[nodiscard]] std::optional<world::Sector> home(ThingId id) const;
+    [[nodiscard]] bool within_reach(world::Sector column, ThingId id) const;
     [[nodiscard]] bool holds(ThingId holder, ThingId id) const;
     [[nodiscard]] bool beside(world::Sector column, world::Sector other) const;
     [[nodiscard]] bool can(const Asked& asked) const;
@@ -267,6 +328,9 @@ private:
     std::map<ThingId, std::vector<Thing>> held_;
     std::map<ThingId, ThingId> holder_;
     IdAllocator allocator_;
+    // Whether its ids are given it, and who is told of those it hands out.
+    bool given_ids_ = false;
+    std::function<void(world::Sector, IdRange)> granted_;
     // Said, to be heard in the next tick.
     std::vector<Due> due_;
     std::vector<Told> told_;
@@ -281,6 +345,8 @@ private:
     std::set<ThingId> changed_;
     std::vector<Due> sent_;
     std::map<ThingId, world::Vec3> going_;
+    // What was said across columns in the tick last taken.
+    std::vector<std::pair<world::Sector, world::Sector>> crossed_;
 };
 
 } // namespace sim

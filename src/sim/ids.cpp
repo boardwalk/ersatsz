@@ -51,10 +51,13 @@ IdRange IdAllocator::grant() {
     return fresh;
 }
 
-void IdAllocator::refill(Ids& ids) {
-    if (ids.left() < kLeast) {
-        ids.add(grant());
+std::optional<IdRange> IdAllocator::refill(Ids& ids) {
+    if (ids.left() >= kLeast) {
+        return std::nullopt;
     }
+    const IdRange range = grant();
+    ids.add(range);
+    return range;
 }
 
 void IdAllocator::take_back(const std::vector<IdRange>& ranges) {

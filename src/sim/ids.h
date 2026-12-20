@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace sim {
@@ -70,8 +71,9 @@ public:
     // A range nobody has: the first that was given back and is big
     // enough, or else a fresh one.
     [[nodiscard]] IdRange grant();
-    // Gives a maker another range if it is running low.
-    void refill(Ids& ids);
+    // Gives a maker another range if it is running low: the range, if it
+    // was given one.
+    std::optional<IdRange> refill(Ids& ids);
     // Takes back ranges that were not used: each joins what lies beside
     // it.
     void take_back(const std::vector<IdRange>& ranges);

@@ -31,6 +31,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -1073,20 +1075,8 @@ public:
         partitions_.at(where_.at(id))->character(id).controller.modes = modes;
     }
 
-    void step(const Inputs& inputs, const Rules& rules) {
-        // Where every character stands as the tick begins, lowest id first.
-        std::vector<Standing> standing;
-        if (rules.characters_collide) {
-            for (const auto& [column, partition] : partitions_) {
-                partition->standing(standing);
-            }
-            std::ranges::sort(standing, {}, &Standing::id);
-        }
-        for (const auto& [column, partition] : partitions_) {
-            partition->meet(rules.characters_collide ? &standing : nullptr);
-        }
-        // The things have their turns, with the characters as they stand
-        // for them to see; then each character has its own as it is moved.
+    // The players' characters as they stand, for the things to see.
+    [[nodiscard]] std::vector<Seen> standing_players() const {
         std::vector<Seen> characters;
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->characters()) {
@@ -1102,7 +1092,37 @@ public:
                 });
             }
         }
-        things_.begin(std::move(characters));
+        return characters;
+    }
+
+    void given_ids() {
+        things_.given_ids();
+    }
+
+    void grant(world::Sector column, IdRange range) {
+        things_.grant(column, range);
+    }
+
+    void granting(std::function<void(world::Sector, IdRange)> granted) {
+        things_.granting(std::move(granted));
+    }
+
+    void step(const Inputs& inputs, const Rules& rules) {
+        // Where every character stands as the tick begins, lowest id first.
+        std::vector<Standing> standing;
+        if (rules.characters_collide) {
+            for (const auto& [column, partition] : partitions_) {
+                partition->standing(standing);
+            }
+            std::ranges::sort(standing, {}, &Standing::id);
+        }
+        for (const auto& [column, partition] : partitions_) {
+            partition->meet(rules.characters_collide ? &standing : nullptr);
+        }
+        // The things have their turns, with the characters as they stand
+        // for them to see; then each character has its own as it is moved.
+        crossed_.clear();
+        things_.begin(standing_players());
         things_.take_turns();
         for (const auto& [column, partition] : partitions_) {
             partition->step(inputs, things_);
@@ -1120,7 +1140,12 @@ public:
             const world::Sector column = column_of(each.at.sector);
             partition_of(column).arrive(each, left);
             where_[each.id] = column;
+            // Through a portal it may have come out anywhere.
+            if (each.through_portal) {
+                crossed_.emplace_back(each.from, column);
+            }
         }
+        std::ranges::copy(things_.crossed(), std::back_inserter(crossed_));
         // A thing that walks is where its body has got to.
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->characters()) {
@@ -1183,20 +1208,110 @@ public:
         return restored;
     }
 
-    [[nodiscard]] std::uint64_t hash() const {
-        const Snapshot snapshot = save();
-        std::uint64_t hash = kFnvOffset;
-        hash = hash_bytes(hash, snapshot.tick, 8);
-        // What says where is counted from the column the first character
-        // is over.
-        const world::Sector first =
-            snapshot.characters.empty() ? world::Sector() : snapshot.characters.front().column;
-        hash = things_.hash(hash, first);
-        for (const Snapshot::Character& character : snapshot.characters) {
+    // The players' characters over a column, lowest id first.
+    [[nodiscard]] std::vector<ThingId> players_over(world::Sector column) const {
+        std::vector<ThingId> players;
+        if (const auto found = partitions_.find(column); found != partitions_.end()) {
+            for (const Character& character : found->second->characters()) {
+                if (!is_thing(character.id)) {
+                    players.push_back(character.id);
+                }
+            }
+        }
+        std::ranges::sort(players);
+        return players;
+    }
+
+    // The characters over a column as they are kept, lowest id first.
+    [[nodiscard]] std::vector<Snapshot::Character> kept_over(world::Sector column) const {
+        std::vector<Snapshot::Character> kept;
+        if (const auto found = partitions_.find(column); found != partitions_.end()) {
+            for (const Character& character : found->second->characters()) {
+                kept.push_back({
+                    .id = character.id,
+                    .column = column,
+                    .controller = character.controller,
+                    .body = saved(*character.body),
+                });
+            }
+        }
+        std::ranges::sort(kept, {}, &Snapshot::Character::id);
+        return kept;
+    }
+
+    [[nodiscard]] std::vector<world::Sector> occupied() const {
+        std::set<world::Sector> all;
+        for (const world::Sector column : things_.occupied()) {
+            all.insert(column);
+        }
+        for (const auto& [column, partition] : partitions_) {
+            all.insert(column);
+        }
+        return {all.begin(), all.end()};
+    }
+
+    [[nodiscard]] std::vector<world::Sector> waking() const {
+        const std::set<world::Sector> awake = things_.waking(standing_players());
+        return {awake.begin(), awake.end()};
+    }
+
+    [[nodiscard]] Whole whole(world::Sector column) const {
+        return {
+            .things = things_.over(column, players_over(column)),
+            .characters = kept_over(column),
+        };
+    }
+
+    // Takes out whatever is over a column.
+    void clear(world::Sector column) {
+        things_.drop_over(column, players_over(column));
+        if (const auto found = partitions_.find(column); found != partitions_.end()) {
+            for (const Snapshot::Character& character : kept_over(column)) {
+                found->second->remove(character.id);
+                where_.erase(character.id);
+            }
+        }
+    }
+
+    void drop(world::Sector column) {
+        clear(column);
+        drop_empty();
+        gather();
+    }
+
+    void put(Whole all) {
+        const world::Sector column = all.things.column;
+        clear(column);
+        std::vector<ThingId> players;
+        for (const Snapshot::Character& character : all.characters) {
+            // One that was somewhere else is there no longer.
+            if (const auto was = where_.find(character.id); was != where_.end()) {
+                partitions_.at(was->second)->remove(character.id);
+                where_.erase(was);
+            }
+            if (!is_thing(character.id)) {
+                players.push_back(character.id);
+            }
+        }
+        things_.put_over(std::move(all.things), players);
+        for (Snapshot::Character& character : all.characters) {
+            character.column = column;
+            static_cast<void>(partition_of(column).add(character));
+            where_[character.id] = column;
+        }
+        drop_empty();
+        gather();
+    }
+
+    [[nodiscard]] const std::vector<std::pair<world::Sector, world::Sector>>& crossed() const {
+        return crossed_;
+    }
+
+    [[nodiscard]] std::uint64_t hash(world::Sector column) const {
+        std::uint64_t hash = things_.hash_over(kFnvOffset, column, players_over(column));
+        for (const Snapshot::Character& character : kept_over(column)) {
             const Controller& controller = character.controller;
             hash = hash_bytes(hash, character.id, 8);
-            hash = hash_bytes(hash, static_cast<std::uint32_t>(character.column.x - first.x), 4);
-            hash = hash_bytes(hash, static_cast<std::uint32_t>(character.column.z - first.z), 4);
             hash = hash_bytes(hash, controller.modes, 1);
             hash = hash_bytes(hash, controller.buttons, 1);
             hash = hash_bytes(hash, controller.late_jump, 1);
@@ -1212,6 +1327,22 @@ public:
             }
         }
         return hash;
+    }
+
+    // Where each column is is counted from the first of them, so that the
+    // same thing somewhere else in the world comes to the same.
+    [[nodiscard]] std::uint64_t hash(const std::vector<world::Sector>& columns) const {
+        std::uint64_t hash = hash_bytes(kFnvOffset, tick_, 8);
+        for (const world::Sector column : columns) {
+            hash = hash_bytes(hash, static_cast<std::uint32_t>(column.x - columns.front().x), 4);
+            hash = hash_bytes(hash, static_cast<std::uint32_t>(column.z - columns.front().z), 4);
+            hash = hash_bytes(hash, this->hash(column), 8);
+        }
+        return hash;
+    }
+
+    [[nodiscard]] std::uint64_t hash() const {
+        return hash(occupied());
     }
 
     [[nodiscard]] bool has(CharacterId id) const {
@@ -1313,6 +1444,9 @@ private:
     std::map<world::Sector, std::unique_ptr<Partition>> partitions_;
     std::map<CharacterId, world::Sector> where_;
     std::uint64_t tick_ = 0;
+    // What crossed from over one column to over another in the tick last
+    // taken, unseen between: from which, and to which.
+    std::vector<std::pair<world::Sector, world::Sector>> crossed_;
 };
 
 Simulation::Simulation(const std::vector<world::Piece>& pieces, Ground ground,
@@ -1422,6 +1556,50 @@ bool Simulation::restore(const Snapshot& snapshot) {
 
 std::uint64_t Simulation::hash() const {
     return state_->hash();
+}
+
+std::uint64_t Simulation::hash(world::Sector column) const {
+    return state_->hash(column);
+}
+
+std::uint64_t Simulation::hash(const std::vector<world::Sector>& columns) const {
+    return state_->hash(columns);
+}
+
+void Simulation::given_ids() {
+    state_->given_ids();
+}
+
+void Simulation::grant(world::Sector column, IdRange range) {
+    state_->grant(column, range);
+}
+
+void Simulation::granting(std::function<void(world::Sector, IdRange)> granted) {
+    state_->granting(std::move(granted));
+}
+
+std::vector<world::Sector> Simulation::occupied() const {
+    return state_->occupied();
+}
+
+std::vector<world::Sector> Simulation::waking() const {
+    return state_->waking();
+}
+
+Whole Simulation::whole(world::Sector column) const {
+    return state_->whole(column);
+}
+
+void Simulation::put(Whole whole) {
+    state_->put(std::move(whole));
+}
+
+void Simulation::drop(world::Sector column) {
+    state_->drop(column);
+}
+
+std::vector<std::pair<world::Sector, world::Sector>> Simulation::crossed() const {
+    return state_->crossed();
 }
 
 } // namespace sim

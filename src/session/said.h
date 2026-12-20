@@ -94,22 +94,44 @@ struct Looking {
 
 // How the simulation stands, for a client that asked to follow it: what
 // was done to it before any tick that a follower has to do too, in order;
-// all that changes in it; and how each player whose client has said looks
-// at the world.
+// the tick it is at; the parts of it the client holds, and each of those
+// that has anything in it, whole; and how each player whose client has
+// said looks at the world.
+//
+// A client holds the parts its own players' characters reach, and no
+// others: one with no player holds none.
 struct Began {
     static constexpr std::string_view kName = "began";
     std::vector<game::Change> before;
-    game::Snapshot snapshot;
+    std::uint64_t tick = 0;
+    std::vector<game::Where> holds;
+    std::vector<game::Part> parts;
     std::vector<Looking> looks;
 };
 
-// A tick that has been taken, for a client that follows the simulation:
-// what was done to the simulation since the tick before, in order; what was
-// asked of each character in it and the rules it was taken by; and after
-// it, which tick the simulation is at and its hash. A simulation that began
-// as the host's stood, and is given each tick's changes and then stepped
-// with what was asked, stands as the host's does: that is all that changes
-// the host's.
+// A tick that has been taken, for a client that follows the simulation,
+// as far as it has to do with the parts the client holds. In the order it
+// is to be taken in:
+//
+//   leaving   the parts it holds no longer, which it drops
+//   changes   what was done since the tick before to parts it held and
+//             still holds, in order
+//   given     parts given whole, each to be exactly that: those it comes
+//             to hold that have anything in them, and those it holds that
+//             something was done to that it could not be told, since
+//             that touched a part it does not hold
+//   coming    the parts it comes to hold with nothing given
+//   begins    what the beginning of the tick brings to the parts it now
+//             holds, in order: what a column wakes with, and ids
+//   inputs    what was asked of each character in those parts, and the
+//   rules     rules the tick was taken by
+//   after     parts given whole again once the tick is taken: those that
+//             something came into, in the tick, from a part it does not
+//             hold
+//   hash      of the parts it holds, as they then stand
+//
+// A simulation that began as the host's stood in those parts, and takes
+// each tick so, stands in them as the host's does.
 //
 // `early` is how many ticks ahead of this one the client had looked, as far
 // as the host had heard when it took the tick, if it had heard: what a
@@ -120,9 +142,14 @@ struct Began {
 struct Ticked {
     static constexpr std::string_view kName = "ticked";
     std::uint64_t tick = 0;
+    std::vector<game::Where> leaving;
     std::vector<game::Change> changes;
+    std::vector<game::Part> given;
+    std::vector<game::Where> coming;
+    std::vector<game::Change> begins;
     game::Inputs inputs;
     game::Rules rules;
+    std::vector<game::Part> after;
     std::uint64_t hash = 0;
     std::optional<std::int64_t> early;
     std::vector<Looking> looks;

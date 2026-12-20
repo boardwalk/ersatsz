@@ -25,6 +25,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -132,6 +133,8 @@ public:
     // at the level's start.
     void asked(session::ClientId client, const session::Asked& asked) override;
     [[nodiscard]] std::vector<Change> before() const override;
+    [[nodiscard]] std::vector<std::vector<Where>>
+    parts(const std::vector<std::vector<Entity>>& players) const override;
     void asks(Inputs& inputs) override;
     [[nodiscard]] Rules rules() const override;
     void ticked() override;
@@ -210,7 +213,14 @@ private:
     void join(session::ClientId client, const Join& asked);
     // What changes the simulation between ticks: each is done, and is put
     // down to be told to the clients that follow.
-    void did(Change change);
+    // Something done to the simulation, with the columns it had to do
+    // with, or nothing of what every follower does (session::Server::did).
+    void did(Change change, std::optional<std::vector<Where>> touched);
+    // The column a character is over; and the groups of columns at the
+    // far side of the portals near a column, added to some.
+    [[nodiscard]] Where over(sim::CharacterId character) const;
+    void through(Where column, const std::map<Where, std::size_t>& group_of,
+                 std::set<std::size_t>& groups) const;
     void add_character(sim::CharacterId id, const world::Position& spawn,
                        std::vector<sim::Thing> holding);
     [[nodiscard]] std::vector<sim::Thing> remove_character(sim::CharacterId id);

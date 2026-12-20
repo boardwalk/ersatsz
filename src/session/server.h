@@ -57,6 +57,13 @@ public:
     // before it is made to stand as the host's does, in order.
     [[nodiscard]] virtual std::vector<game::Change> before() const = 0;
 
+    // The parts of the simulation that whoever plays each of some lots of
+    // characters holds in the tick about to be taken, lowest first: all
+    // that those characters, and what is round them, reach in a tick, so
+    // that one who has those parts and no others takes the tick in them
+    // as the host does (game/carried.h). One lot for each client.
+    [[nodiscard]] virtual std::vector<std::vector<game::Where>>
+    parts(const std::vector<std::vector<game::Entity>>& players) const = 0;
     // Before a tick: what the game itself asks in it, over what the players
     // have asked, as where something plays for a player; and the rules the
     // tick is taken by. After it: whatever the game does with how the
@@ -133,9 +140,13 @@ public:
     void seat(ClientId client, Seat seat, game::Entity entity);
     void unseat(ClientId client, Seat seat);
 
-    // The game has done something to the simulation between ticks: those
-    // that follow are told with the next tick, to do the same.
-    void did(game::Change change);
+    // The game has done something to the simulation, between ticks or as
+    // one begins: those that follow are told with the tick, to do the
+    // same. `touched` is every part of the simulation that had a hand in
+    // it or was changed by it, for those who hold all of them to be told
+    // of it, and those who hold only some to be given the parts they hold
+    // whole; or nothing, of what every follower does whatever it holds.
+    void did(game::Change change, std::optional<std::vector<game::Where>> touched);
 
 private:
     // A tick a client has been told and has not said it has: at which tick
@@ -160,6 +171,8 @@ private:
         std::shared_ptr<Link> link;
         bool trusted = false;
         bool follows = false;
+        // The parts of the simulation it holds, lowest first.
+        std::vector<game::Where> holds;
         std::size_t knows = 0;
         bool again = false;
         std::deque<Unsaid> unsaid;
@@ -195,12 +208,24 @@ private:
     void hear(Client& client);
     void hear_input(Sitting& sitting, const Input& input) const;
     void hear_follower(Client& client, const Asked& asked);
+    void begin_following(Client& client);
     // What is asked of what a player plays in the tick that leaves the
     // simulation at `tick`.
     [[nodiscard]] static game::Input asked_of(Sitting& sitting, std::uint64_t tick);
     static void tell_again(Client& client, Ticked ticked);
+    // The parts each client that follows holds in the tick about to be
+    // taken, in the order of the clients.
+    [[nodiscard]] std::vector<std::vector<game::Where>> parts_held() const;
+    // Before a tick is taken: has each client that follows hold what it
+    // is to, and begins what it is told of the tick with all that comes
+    // before the tick itself. For each client, in order; nothing for one
+    // that does not follow.
+    [[nodiscard]] std::vector<Ticked> before_tick(const game::Inputs& inputs);
+    [[nodiscard]] Ticked before_for(const Client& client, const std::vector<game::Where>& was,
+                                    const std::vector<game::Where>& occupied) const;
+    void after_for(const Client& client, Ticked& ticked) const;
     // Tells the clients that follow of the tick just taken.
-    void tell_tick(const game::Inputs& inputs, const game::Rules& rules);
+    void tell_tick(std::vector<Ticked> begun, const game::Rules& rules);
 
     std::unique_ptr<Game> game_;
     // The clients, the first in the server's own program.
@@ -208,8 +233,17 @@ private:
     ClientId last_client_ = 0;
     // The players who are seated, in the order they were.
     std::vector<Sitting> seats_;
-    // What has been done to the simulation since the last tick, in order.
-    std::vector<game::Change> changes_;
+    // What has been done to the simulation since the last tick, in order:
+    // each with the parts it touched, if it is not everyone's, and whether
+    // it was done as a tick began and not between two.
+    struct Done {
+        game::Change change;
+        std::optional<std::vector<game::Where>> touched;
+        bool begins = false;
+    };
+    std::vector<Done> changes_;
+    // Whether a tick is being taken.
+    bool stepping_ = false;
 };
 
 } // namespace session

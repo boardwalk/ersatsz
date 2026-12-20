@@ -111,8 +111,12 @@ void Ahead::take_told() {
     while (!waiting_.empty() && told_->ready_for(waiting_.begin()->second)) {
         const Ticked& ticked = waiting_.begin()->second;
         const auto guessed = guessed_.find(ticked.tick);
-        if (guessed == guessed_.end() || !ticked.changes.empty() ||
-            guessed->second.inputs != ticked.inputs || guessed->second.rules != ticked.rules) {
+        // Anything done but the tick itself was not guessed.
+        const bool only_ticked = ticked.leaving.empty() && ticked.changes.empty() &&
+                                 ticked.given.empty() && ticked.coming.empty() &&
+                                 ticked.begins.empty() && ticked.after.empty();
+        if (guessed == guessed_.end() || !only_ticked || guessed->second.inputs != ticked.inputs ||
+            guessed->second.rules != ticked.rules) {
             wrong_ = true;
         }
         if (!told_->ticked(ticked)) {

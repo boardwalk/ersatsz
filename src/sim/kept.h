@@ -233,6 +233,15 @@ template <typename Fields> void describe(Fields& fields, Told& told) {
     fields("message", told.message);
 }
 
+template <typename Fields> void describe(Fields& fields, ColumnThings& column) {
+    fields("column", column.column);
+    fields("carrying", column.carrying);
+    fields("ids", column.ids);
+    fields("things", column.things);
+    fields("due", column.due);
+    fields("told", column.told);
+}
+
 template <typename Fields> void describe(Fields& fields, ThingsKept& things) {
     fields("things", things.things);
     fields("columns", things.columns);
@@ -246,6 +255,11 @@ template <typename Fields> void describe(Fields& fields, Snapshot& snapshot) {
     fields("tick", snapshot.tick);
     fields("things", snapshot.things);
     fields("characters", snapshot.characters);
+}
+
+template <typename Fields> void describe(Fields& fields, Whole& whole) {
+    fields("things", whole.things);
+    fields("characters", whole.characters);
 }
 
 } // namespace sim

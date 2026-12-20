@@ -3,6 +3,7 @@
 #include "session/link.h"
 
 #include <memory>
+#include <vector>
 
 // What a client has of a host that is somewhere else: nothing of the
 // host's own, only what it is told over a link (session/link.h).
@@ -51,9 +52,15 @@ public:
         return *world_;
     }
 
+    // The parts of the simulation it holds, lowest first.
+    [[nodiscard]] const std::vector<game::Where>& holds() const {
+        return holds_;
+    }
+
 private:
     std::unique_ptr<game::Following> world_;
     bool begun_ = false;
+    std::vector<game::Where> holds_;
 };
 
 } // namespace session

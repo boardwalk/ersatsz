@@ -2,6 +2,7 @@
 
 #include "game/locks.h"
 
+#include <algorithm>
 #include <exception>
 #include <utility>
 #include <variant>
@@ -38,8 +39,10 @@ Following::Following(world::Dungeon level) : level_(std::move(level)) {
     simulation_ = std::make_unique<Simulation>(level_.pieces, ground, level_.portals,
                                                placed_near(places_), kinds());
     // What is over a column at rest is the host's to keep: it is given
-    // here as the column wakes.
+    // here as the column wakes. And the ids a column gives are the host's
+    // to hand out.
     simulation_->kept_by(sim::nobody());
+    simulation_->given_ids();
 }
 
 bool Following::site(const Sited& sited) {
@@ -89,6 +92,8 @@ bool Following::change(const Change& change) {
             return false;
         }
         simulation_->mode(moded->character, moded->modes);
+    } else if (const auto* granted = std::get_if<Granted>(&change)) {
+        simulation_->grant(granted->column, granted->range);
     } else if (const auto* sited = std::get_if<Sited>(&change)) {
         return site(*sited);
     }
@@ -99,8 +104,24 @@ void Following::step(const Inputs& inputs, const Rules& rules) {
     simulation_->step(inputs, rules);
 }
 
-bool Following::restore(const Snapshot& snapshot) {
-    return simulation_->restore(snapshot);
+void Following::begin(std::uint64_t tick) {
+    static_cast<void>(simulation_->restore({.tick = tick, .things = {}, .characters = {}}));
+}
+
+void Following::put(Part part) {
+    simulation_->put(std::move(part));
+}
+
+void Following::drop(Where part) {
+    simulation_->drop(part);
+}
+
+void Following::hold_only(const std::vector<Where>& parts) {
+    for (const Where each : simulation_->occupied()) {
+        if (!std::ranges::binary_search(parts, each)) {
+            simulation_->drop(each);
+        }
+    }
 }
 
 bool Following::match(const Following& other) {

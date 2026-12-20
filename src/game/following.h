@@ -37,8 +37,13 @@ public:
     // One tick taken with what is asked.
     void step(const Inputs& inputs, const Rules& rules);
 
-    // Makes the simulation stand as a snapshot says. False if it cannot.
-    [[nodiscard]] bool restore(const Snapshot& snapshot);
+    // Has the simulation be at a tick, with nothing in it; has a part of
+    // it be exactly what is given; drops a part; and drops every part
+    // there is anything in but those named, lowest first.
+    void begin(std::uint64_t tick);
+    void put(Part part);
+    void drop(Where part);
+    void hold_only(const std::vector<Where>& parts);
 
     // Makes this stand as another does. False if that cannot be done.
     [[nodiscard]] bool match(const Following& other);

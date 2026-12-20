@@ -127,6 +127,11 @@ template <typename Fields> void describe(Fields& fields, Heard& heard) {
     fields("with", heard.with);
 }
 
+template <typename Fields> void describe(Fields& fields, Granted& granted) {
+    fields("column", granted.column);
+    fields("range", granted.range);
+}
+
 template <typename Fields> void describe(Fields& fields, Moded& moded) {
     fields("character", moded.character);
     fields("modes", moded.modes);

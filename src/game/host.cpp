@@ -14,10 +14,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <format>
 #include <iterator>
+#include <map>
 #include <random>
+#include <set>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -277,9 +280,15 @@ Host::Host(world::Dungeon level, std::optional<WorldState> world,
     // that follow are told what a column wakes with.
     shelf_ = std::make_unique<Shelf>(
         world_ && world_->store ? world_->store.get() : nullptr, [this](const sim::Rested& woke) {
-            did(Woke{.column = woke.column, .carrying = woke.carrying, .things = woke.things});
+            did(Woke{.column = woke.column, .carrying = woke.carrying, .things = woke.things},
+                std::vector{woke.column});
         });
     simulation_->kept_by(*shelf_);
+    // And of the ids each column is handed, which only the host hands
+    // out.
+    simulation_->granting([this](world::Sector column, sim::IdRange range) {
+        did(Granted{.column = column, .range = range}, std::vector{column});
+    });
     // The things of a world that was kept are as they were left. A level's
     // own locks are told of once, as it begins.
     if (world_) {
@@ -377,10 +386,108 @@ void Host::ticked() {
 
 // Something done to the simulation between ticks is put down for those
 // that follow to be told: not as this is made, with no server yet.
-void Host::did(Change change) {
+void Host::did(Change change, std::optional<std::vector<Where>> touched) {
     if (server_ != nullptr) {
-        server_->did(std::move(change));
+        server_->did(std::move(change), std::move(touched));
     }
+}
+
+namespace {
+
+// The column of sectors a place is over.
+Where column_over(const world::Position& place) {
+    const world::Sector sector = world::normalized(place).sector;
+    return {sector.x, 0, sector.z};
+}
+
+} // namespace
+
+Where Host::over(sim::CharacterId character) const {
+    return column_over(simulation_->character(character).feet);
+}
+
+namespace {
+
+// The columns that are awake, in groups: every one that is beside one of a
+// group is of it. Which group each column is in, and the columns of each.
+struct Groups {
+    std::map<Where, std::size_t> of;
+    std::vector<std::vector<Where>> columns;
+};
+
+Groups groups_of(const std::vector<Where>& awake) {
+    Groups groups;
+    const auto join = [&](Where beside, std::vector<Where>& group) {
+        if (std::ranges::binary_search(awake, beside) &&
+            groups.of.emplace(beside, groups.columns.size() - 1).second) {
+            group.push_back(beside);
+        }
+    };
+    for (const Where first : awake) {
+        if (groups.of.contains(first)) {
+            continue;
+        }
+        std::vector<Where>& group = groups.columns.emplace_back();
+        join(first, group);
+        for (std::size_t next = 0; next < group.size(); ++next) {
+            const Where from = group[next];
+            for (std::int32_t south = -1; south <= 1; ++south) {
+                for (std::int32_t east = -1; east <= 1; ++east) {
+                    join({from.x + east, 0, from.z + south}, group);
+                }
+            }
+        }
+    }
+    return groups;
+}
+
+} // namespace
+
+// The groups at the far side of the portals near a column: those whose
+// doorway is over it or a column beside it.
+void Host::through(Where column, const std::map<Where, std::size_t>& group_of,
+                   std::set<std::size_t>& groups) const {
+    const auto leads = [&](const world::Portal& portal) {
+        const Where at = column_over(portal.at);
+        const auto far = group_of.find(column_over(portal.to));
+        if (std::abs(at.x - column.x) <= 1 && std::abs(at.z - column.z) <= 1 &&
+            far != group_of.end()) {
+            groups.insert(far->second);
+        }
+    };
+    std::ranges::for_each(level_.portals, leads);
+    for (const world::PlacedSite& site : sites()) {
+        std::ranges::for_each(site.dungeon.portals, leads);
+    }
+}
+
+// The columns that will be awake fall into groups, each joined to the
+// next, and nothing in one has to do with another within a tick
+// (sim/things.h). Whoever plays a character holds the group it is in; and
+// the group at the far side of any portal near it, so that what goes on
+// there is seen through the doorway, and going through finds it there.
+std::vector<std::vector<Where>> Host::parts(const std::vector<std::vector<Entity>>& players) const {
+    const Groups groups = groups_of(simulation_->waking());
+    std::vector<std::vector<Where>> held;
+    for (const std::vector<Entity>& each : players) {
+        std::set<std::size_t> theirs;
+        for (const Entity character : each) {
+            if (!simulation_->has(character)) {
+                continue;
+            }
+            const Where column = over(character);
+            if (const auto group = groups.of.find(column); group != groups.of.end()) {
+                theirs.insert(group->second);
+            }
+            through(column, groups.of, theirs);
+        }
+        std::vector<Where>& parts = held.emplace_back();
+        for (const std::size_t group : theirs) {
+            std::ranges::copy(groups.columns[group], std::back_inserter(parts));
+        }
+        std::ranges::sort(parts);
+    }
+    return held;
 }
 
 std::optional<account::Account> Host::kept_account(std::string_view name) const {
@@ -538,23 +645,25 @@ std::optional<std::string> Host::why_not(session::ClientId client, const Join& a
 
 void Host::add_character(sim::CharacterId id, const world::Position& spawn,
                          std::vector<sim::Thing> holding) {
-    did(Added{.character = id, .spawn = spawn, .holding = holding});
+    did(Added{.character = id, .spawn = spawn, .holding = holding},
+        std::vector{column_over(spawn)});
     simulation_->add(id, spawn, std::move(holding));
 }
 
 std::vector<sim::Thing> Host::remove_character(sim::CharacterId id) {
-    did(Removed{.character = id});
+    did(Removed{.character = id}, std::vector{over(id)});
     return simulation_->remove(id);
 }
 
 void Host::mode_character(sim::CharacterId id, std::uint8_t modes) {
-    did(Moded{.character = id, .modes = modes});
+    did(Moded{.character = id, .modes = modes}, std::vector{over(id)});
     simulation_->mode(id, modes);
 }
 
 void Host::hear(Heard heard) {
     simulation_->tell(heard.at, heard.what, heard.with);
-    did(std::move(heard));
+    std::vector<Where> touched{column_over(heard.at)};
+    did(std::move(heard), std::move(touched));
 }
 
 void Host::put_baddie(const world::Position& near) {
@@ -894,7 +1003,9 @@ void Host::lay_keys(sim::CharacterId character) {
             return static_cast<double>(each.id) == *number;
         });
         if (lock != level_.locks.end()) {
-            did(Laid{.thing = held.id, .at = lock->key});
+            // From over where its holder is to over where it is to lie.
+            did(Laid{.thing = held.id, .at = lock->key},
+                std::vector{over(character), column_over(lock->key)});
             simulation_->lay(held.id, lock->key);
         }
     }
@@ -999,7 +1110,8 @@ void Host::hole_new_sites() {
         if (server_ != nullptr) {
             server_->tell_all(Placed{.site = site});
         }
-        did(Sited{.number = site.number, .placement = site.placement});
+        // Every follower has every site, whatever it holds.
+        did(Sited{.number = site.number, .placement = site.placement}, std::nullopt);
         // Its locks are told of once, as it is placed: those of a site
         // that was kept are among the things that were.
         if (simulation_) {

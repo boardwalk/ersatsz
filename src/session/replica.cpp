@@ -1,5 +1,6 @@
 #include "session/replica.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace session {
@@ -11,7 +12,13 @@ bool Replica::began(const Began& began) {
     for (const game::Change& each : began.before) {
         good = world_->change(each) && good;
     }
-    begun_ = good && world_->restore(began.snapshot);
+    world_->begin(began.tick);
+    for (const game::Part& each : began.parts) {
+        world_->put(each);
+    }
+    holds_ = began.holds;
+    std::ranges::sort(holds_);
+    begun_ = good;
     return begun_;
 }
 
@@ -31,16 +38,43 @@ bool Replica::ticked(const Ticked& ticked) {
     if (!ready_for(ticked)) {
         return false;
     }
+    // In the order the host did it: see Ticked.
+    const auto holds = [this](game::Where part) {
+        const auto at = std::ranges::lower_bound(holds_, part);
+        if (at == holds_.end() || *at != part) {
+            holds_.insert(at, part);
+        }
+    };
+    for (const game::Where each : ticked.leaving) {
+        std::erase(holds_, each);
+        world_->drop(each);
+    }
     bool good = true;
     for (const game::Change& each : ticked.changes) {
         good = change(each) && good;
     }
+    for (const game::Part& each : ticked.given) {
+        holds(each.things.column);
+        world_->put(each);
+    }
+    for (const game::Where each : ticked.coming) {
+        holds(each);
+    }
+    // Whatever is in a part it does not hold is not its to keep.
+    world_->hold_only(holds_);
+    for (const game::Change& each : ticked.begins) {
+        good = change(each) && good;
+    }
     step(ticked.inputs, ticked.rules);
-    return good && world_->simulation().hash() == ticked.hash;
+    for (const game::Part& each : ticked.after) {
+        world_->put(each);
+    }
+    return good && world_->simulation().hash(holds_) == ticked.hash;
 }
 
 bool Replica::match(const Replica& other) {
     begun_ = other.begun_ && world_->match(*other.world_);
+    holds_ = other.holds_;
     return begun_;
 }
 

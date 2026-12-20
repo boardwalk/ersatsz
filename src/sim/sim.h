@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The simulation: all shared game state, and the one function that changes it.
@@ -212,6 +213,21 @@ struct Snapshot {
     std::vector<Character> characters;
 };
 
+// A column of sectors, whole: all of a simulation that is over it. The
+// things there are over it (ColumnThings), and the characters, among them
+// the bodies of the things that walk, lowest id first.
+//
+// It is what one that holds only part of a simulation holds it in: the
+// columns that are awake fall into groups that have nothing to do with
+// each other within a tick (sim/things.h), so a simulation that has every
+// column of a group, as whole as the other has them, takes the group's
+// ticks as the other does. A column is put in whole (Simulation::put),
+// and is then exactly what was given; and it is dropped.
+struct Whole {
+    ColumnThings things;
+    std::vector<Snapshot::Character> characters;
+};
+
 // A character, for drawing and for tests.
 struct CharacterView {
     world::Position feet; // the bottom of the capsule
@@ -273,6 +289,28 @@ public:
     // Puts in what is kept of a column that is about to wake, for a
     // simulation that follows another and is given it. Between ticks.
     void wake(Rested rested);
+    // For a simulation that follows another: it hands out no ids of its
+    // own, and is given each range a column of its is handed (grant), by
+    // the one it follows, which is told of each as a tick begins
+    // (granting). Before anything else; and a range between ticks.
+    void given_ids();
+    void grant(world::Sector column, IdRange range);
+    void granting(std::function<void(world::Sector, IdRange)> granted);
+    // Every column there is anything over, lowest first; and those that
+    // will be awake in the next tick, as things stand.
+    [[nodiscard]] std::vector<world::Sector> occupied() const;
+    [[nodiscard]] std::vector<world::Sector> waking() const;
+    // One column, whole; having a column be exactly what is given, with
+    // whatever was over it gone, and any of its characters that was
+    // somewhere else there no longer; and having nothing be over one.
+    // Between ticks.
+    [[nodiscard]] Whole whole(world::Sector column) const;
+    void put(Whole whole);
+    void drop(world::Sector column);
+    // In the tick just taken, what went from over one column to over
+    // another that those between could not see: something said, or a
+    // character through a portal. From which, and to which.
+    [[nodiscard]] std::vector<std::pair<world::Sector, world::Sector>> crossed() const;
 
     // The world says something to the partition over a place, which its
     // rule hears in its next turn. Between ticks.
@@ -346,6 +384,11 @@ public:
     // simulation, and so do two runs of the same thing in different parts
     // of the world.
     [[nodiscard]] std::uint64_t hash() const;
+    // The same of one column, with nothing of where in the world it is;
+    // and of some columns, lowest first, with the tick: of every column
+    // there is anything over, it is the hash above.
+    [[nodiscard]] std::uint64_t hash(world::Sector column) const;
+    [[nodiscard]] std::uint64_t hash(const std::vector<world::Sector>& columns) const;
 
 private:
     class State;

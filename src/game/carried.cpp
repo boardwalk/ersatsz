@@ -21,6 +21,11 @@ float metres_of(std::uint16_t steps) {
 
 } // namespace
 
+Where where(const Simulation& simulation, Entity entity) {
+    const world::Sector sector = world::normalized(simulation.character(entity).feet).sector;
+    return {sector.x, 0, sector.z};
+}
+
 Spot spot_of(const world::Position& position) {
     // Measured from its own sector, whatever sector it was given by.
     const world::Position within = world::moved(position, {});

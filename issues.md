@@ -94,9 +94,19 @@ worth building, which are in `ideas.md`.
 - **Going back over ticks can undo a portal,** and the seat takes a
   change in how many a character has been through for going through
   one. Not seen; it would be a wrong camera cut.
-- **A client that follows is told of every character in the world,** and
-  simulates them all. Telling it only of those near its own players is
-  for when there are many.
+- **Players strung out across the land are all one client's to
+  simulate.** A client holds the columns its players' characters make
+  awake, and every column joined to those by others that are awake: two
+  players three columns apart are joined, and so is a whole line of
+  them, each within three of the next. Keeping a client to its own
+  surroundings needs each column to keep copies of what is beside it,
+  as was first drawn up; not seen to cost anything yet.
+- **A column is sent whole again when anything comes into it from a
+  part the client does not hold:** something said to a thing there from
+  far off, a character through a portal. Right, and simple, but all
+  that is over the column goes for one message.
+- **Nothing says anything to a thing far off yet,** so that way across
+  is checked only by a character through a portal.
 - **Two players who did not come in together are hard to bring
   together.** A new character comes in beside whoever has been in
   longest, but one that was kept comes back where it was, and nothing
@@ -237,12 +247,14 @@ worth building, which are in `ideas.md`.
   account's, and its name is taken.
 - **An account that may not fly may not go back to its start either**
   (R, or a gamepad's back button): both are being put somewhere.
-- **Following the simulation needs no account:** anyone who finds a host
-  can see all that happens in its world, and how every player looks at
-  it.
-- **Every client is told of every character and every camera,** however
-  far off: nothing is kept to those nearby yet (the user, 2026-12-19:
-  to be put right soon).
+- **Following the simulation needs no account.** Since 2026-12-20 a
+  client with no player is told nothing of what is in the simulation,
+  but anyone who finds a host is still told every site and how every
+  player looks at the world.
+- **Every client is told every camera and every site,** however far off.
+  The simulation itself is kept to what a client's players reach since
+  2026-12-20; cameras and sites are the next step, and sites are the
+  dear one: each is made and drawn by every client wherever it is.
 
 ## The transport
 
@@ -491,9 +503,14 @@ clean.
   go once the store has it needs the store to say that a batch was
   written, which it does not yet.
 - **A column's record is read as the column wakes, inside the tick,** and
-  reading the store waits for whatever is still being written to it. A
-  column wakes a sector away from the nearest character, so it could be
-  read ahead, off the tick, if the wait ever shows.
+  reading the store waits for whatever is still being written to it. Not
+  seen to take long yet. The way out is to tell ahead which columns will
+  be wanted: a column wakes a sector away from the nearest character, so
+  the columns just beyond those that are awake, the way a character is
+  heading, can be read aside (`work::aside`) before they are needed. A
+  column then wakes on the same tick as it does now, with what was read
+  ahead, and the tick reads the store itself, waiting, only for one that
+  was not foreseen: through a portal, or as a player comes in.
 - **A column whose record cannot be read wakes with nothing,** with a line
   on the terminal, and is kept over as it then stands.
 - **What is said to a thing at rest goes unheard,** and nothing tells the

@@ -31,6 +31,18 @@ using sim::Snapshot;
 using Entity = sim::CharacterId;
 using sim::Simulation;
 
+// A simulation can be held in part. It is in parts, each with a place
+// that names it (Where) and all that there is of it (Part): a simulation
+// that has some of the parts, each exactly as another has it, takes their
+// ticks as the other does, so long as it has every part that those reach
+// within a tick, which the game says (session::Game::parts). A part is
+// put in whole, hashed and dropped.
+using Where = world::Sector;
+using Part = sim::Whole;
+
+// The part of a simulation that something in it is in.
+[[nodiscard]] Where where(const Simulation& simulation, Entity entity);
+
 // What has to be alive round every simulation in the program: exactly
 // one, kept by whoever has no host of their own to keep it.
 using physics::Runtime;
@@ -129,12 +141,20 @@ struct Sited {
     std::uint32_t number = 0;
     world::Placement placement;
 };
+// A column of sectors handed more ids to give the things made over it,
+// as a tick begins: by the host alone, which tells of each.
+struct Granted {
+    static constexpr std::string_view kName = "granted";
+    world::Sector column;
+    sim::IdRange range;
+};
+
 // A character made to be in these modes and no others.
 struct Moded {
     static constexpr std::string_view kName = "moded";
     sim::CharacterId character = 0;
     std::uint8_t modes = 0;
 };
-using Change = std::variant<Added, Removed, Laid, Woke, Heard, Sited, Moded>;
+using Change = std::variant<Added, Removed, Laid, Woke, Heard, Sited, Moded, Granted>;
 
 } // namespace game
