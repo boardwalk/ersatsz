@@ -93,12 +93,6 @@ PlacedNear Places::near(Cell low, Cell high) const {
                 nearby.portals.push_back(portal);
             }
         }
-        for (const Lock& lock : site.dungeon.locks) {
-            const Cell key = cell_of(lock.key);
-            if (overlap(lock.door, low, high) || overlap(key, key + Cell(1, 0, 1), low, high)) {
-                nearby.locks.push_back(lock);
-            }
-        }
     }
     return nearby;
 }

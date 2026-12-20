@@ -5,8 +5,12 @@
 #include "sim/sim.h"
 #include "world/kept.h"
 
+#include <concepts>
 #include <cstdint>
+#include <string>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 // What the things of the simulation are kept as, to send them: see
 // record/fields.h. They are the same on every machine of one build, and
@@ -79,7 +83,6 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
     fields("portals", controller.portals);
     fields("facing", controller.facing);
     fields("safe", controller.safe);
-    fields("keys", controller.keys);
 }
 
 // A character of a snapshot is a map of its fields, with the physics
@@ -112,10 +115,130 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
     return true;
 }
 
+// Something a thing carries is kept as what it is: a truth, a number,
+// text, three numbers for metres, a map with `thing` for another thing,
+// and a place as a place is kept; nothing is nothing.
+[[nodiscard]] inline record::Value kept(const Value& value) {
+    return std::visit(
+        [](const auto& each) {
+            using Kind = std::decay_t<decltype(each)>;
+            if constexpr (std::same_as<Kind, std::monostate>) {
+                return record::Value(record::Nothing{});
+            } else if constexpr (std::same_as<Kind, Ref>) {
+                record::Map map;
+                map.set("thing", record::value_of(each.id));
+                return record::Value(std::move(map));
+            } else {
+                return record::value_of(each);
+            }
+        },
+        value);
+}
+
+[[nodiscard]] inline bool kept_as(const record::Value& value, Value& into) {
+    const auto read = [&]<typename Kind>(Kind made) {
+        const bool good = record::read(value, made);
+        into = std::move(made);
+        return good;
+    };
+    if (value.as<record::Nothing>() != nullptr) {
+        into = {};
+        return true;
+    }
+    if (value.as<bool>() != nullptr) {
+        return read(false);
+    }
+    if (value.as<std::string>() != nullptr) {
+        return read(std::string());
+    }
+    if (value.as<record::List>() != nullptr) {
+        return read(world::Vec3());
+    }
+    if (const auto* map = value.as<record::Map>()) {
+        if (const record::Value* thing = map->find("thing")) {
+            Ref ref;
+            const bool good = record::read(*thing, ref.id);
+            into = ref;
+            return good;
+        }
+        return read(world::Position());
+    }
+    // A number, however it was written.
+    return read(0.0);
+}
+
+// What a thing carries by name is a map of them.
+[[nodiscard]] inline record::Value kept(const Values& values) {
+    record::Map map;
+    for (const auto& [name, value] : values) {
+        map.set(name, kept(value));
+    }
+    return record::Value(std::move(map));
+}
+
+[[nodiscard]] inline bool kept_as(const record::Value& value, Values& values) {
+    const auto* map = value.as<record::Map>();
+    if (map == nullptr) {
+        return false;
+    }
+    values.clear();
+    bool good = true;
+    for (const auto& [name, each] : map->fields()) {
+        Value read;
+        good = kept_as(each, read) && good;
+        set_value(values, name, std::move(read));
+    }
+    return good;
+}
+
+template <typename Fields> void describe(Fields& fields, Message& message) {
+    fields("from", message.from);
+    fields("what", message.what);
+    fields("with", message.with);
+}
+
+template <typename Fields> void describe(Fields& fields, Thing& thing) {
+    fields("id", thing.id);
+    fields("kind", thing.kind);
+    fields("owner", thing.owner);
+    fields("place", thing.place);
+    fields("carrying", thing.carrying);
+    fields("velocity", thing.velocity);
+}
+
+template <typename Fields> void describe(Fields& fields, IdRange& range) {
+    fields("first", range.first);
+    fields("end", range.end);
+}
+
+template <typename Fields> void describe(Fields& fields, ColumnKept& column) {
+    fields("column", column.column);
+    fields("carrying", column.carrying);
+    fields("ids", column.ids);
+}
+
+template <typename Fields> void describe(Fields& fields, Due& due) {
+    fields("to", due.to);
+    fields("message", due.message);
+}
+
+template <typename Fields> void describe(Fields& fields, Told& told) {
+    fields("column", told.column);
+    fields("message", told.message);
+}
+
+template <typename Fields> void describe(Fields& fields, ThingsKept& things) {
+    fields("things", things.things);
+    fields("columns", things.columns);
+    fields("due", things.due);
+    fields("told", things.told);
+    fields("next_id", things.next_id);
+    fields("free_ids", things.free_ids);
+}
+
 template <typename Fields> void describe(Fields& fields, Snapshot& snapshot) {
     fields("tick", snapshot.tick);
-    fields("taken", snapshot.taken);
-    fields("opened", snapshot.opened);
+    fields("things", snapshot.things);
     fields("characters", snapshot.characters);
 }
 

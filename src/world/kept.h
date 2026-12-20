@@ -75,12 +75,6 @@ template <typename Fields> void describe(Fields& fields, Player& player) {
     fields("done", player.done);
     fields("trail", player.trail);
     fields("feet", player.feet);
-    fields("keys", player.keys);
-}
-
-template <typename Fields> void describe(Fields& fields, Unlocked& unlocked) {
-    fields("taken", unlocked.taken);
-    fields("opened", unlocked.opened);
 }
 
 } // namespace world

@@ -1,5 +1,7 @@
 #include "game/following.h"
 
+#include "game/locks.h"
+
 #include <exception>
 #include <utility>
 #include <variant>
@@ -14,7 +16,6 @@ sim::Nearby placed_near(const world::Places& places) {
             placed.groups.push_back({.id = group->id, .pieces = group->pieces});
         }
         placed.portals = near.portals;
-        placed.locks = near.locks;
         return placed;
     };
 }
@@ -34,8 +35,8 @@ Following::Following(world::Dungeon level) : level_(std::move(level)) {
     // As the host makes its own.
     const sim::Ground ground =
         level_.land && level_.land->levels >= 2 ? land_ground_of(*level_.land) : sim::Ground();
-    simulation_ = std::make_unique<Simulation>(level_.pieces, ground, level_.portals, level_.locks,
-                                               placed_near(places_));
+    simulation_ = std::make_unique<Simulation>(level_.pieces, ground, level_.portals,
+                                               placed_near(places_), kinds());
 }
 
 bool Following::site(const Sited& sited) {
@@ -62,11 +63,21 @@ bool Following::site(const Sited& sited) {
 
 bool Following::change(const Change& change) {
     if (const auto* added = std::get_if<Added>(&change)) {
-        simulation_->add(added->character, added->spawn, added->keys);
+        if (simulation_->has(added->character)) {
+            return false;
+        }
+        simulation_->add(added->character, added->spawn, added->holding);
     } else if (const auto* removed = std::get_if<Removed>(&change)) {
-        simulation_->remove(removed->character);
-    } else if (const auto* carried = std::get_if<Carried>(&change)) {
-        simulation_->carry(carried->taken, carried->opened);
+        if (!simulation_->has(removed->character)) {
+            return false;
+        }
+        // It is gone from here with all it holds, which the host keeps if
+        // it is to come back.
+        static_cast<void>(simulation_->remove(removed->character));
+    } else if (const auto* laid = std::get_if<Laid>(&change)) {
+        simulation_->lay(laid->thing, laid->at);
+    } else if (const auto* heard = std::get_if<Heard>(&change)) {
+        simulation_->tell(heard->at, heard->what, heard->with);
     } else if (const auto* moded = std::get_if<Moded>(&change)) {
         if (!simulation_->has(moded->character)) {
             return false;

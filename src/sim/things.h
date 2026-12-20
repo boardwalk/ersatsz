@@ -1,0 +1,217 @@
+#pragma once
+
+#include "sim/thing.h"
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace sim {
+
+// A thing as it is kept: its id, its kind's name, whose it is, where it
+// lies, and what it carries. `owner` is nought of one that lies, which is
+// its partition's; one that is held has no place of its own.
+struct Thing {
+    ThingId id = 0;
+    std::string kind;
+    ThingId owner = 0;
+    world::Position place;
+    Values carrying;
+    // How fast it is going, if it has a body that moves.
+    world::Vec3 velocity;
+};
+
+// What is kept of a column of sectors beside the things over it: what its
+// partition's own rule carries, and the ids it has left to give.
+struct ColumnKept {
+    world::Sector column;
+    Values carrying;
+    std::vector<IdRange> ids;
+};
+
+// Something said that has not been heard yet: to a thing, or to the
+// partition over a column.
+struct Due {
+    ThingId to = 0;
+    Message message;
+};
+struct Told {
+    world::Sector column;
+    Message message;
+};
+
+// All there is of things that is kept, to save a simulation and to have
+// another stand the same: every thing, lowest id first; each column's own;
+// what has been said and not heard; and the ids not yet given to anyone.
+struct ThingsKept {
+    std::vector<Thing> things;
+    std::vector<ColumnKept> columns;
+    std::vector<Due> due;
+    std::vector<Told> told;
+    ThingId next_id = IdAllocator::kFirst;
+    std::vector<IdRange> free_ids;
+};
+
+// A thing that is solid and still: a box, from its lowest corner.
+struct Still {
+    ThingId id = 0;
+    world::Position low;
+    world::Vec3 size;
+
+    bool operator==(const Still& other) const {
+        return id == other.id && low.sector == other.low.sector && low.offset == other.low.offset &&
+               size == other.size;
+    }
+};
+
+// The name of the kind a player's character is, which is seen like any
+// other thing and has no rule here.
+inline constexpr std::string_view kCharacterKind = "character";
+// The name of the kind that is each partition's own rule.
+inline constexpr std::string_view kPartitionKind = "partition";
+
+// The things of a simulation that are not players' characters: whose each
+// is, where it is, what it carries, and the turns their rules take.
+//
+// Things that lie are kept by the column of sectors they are over. Those
+// over a column a player's character is over or beside are awake: their
+// rules have turns. The rest are at rest, and nothing happens to them; but
+// a column is awake for the tick in which its partition, or a thing over
+// it, hears something. A thing that is held has no turn.
+//
+// What a character holds goes out of the simulation with it, and comes in
+// with it again: whoever takes a character out is handed all it holds, to
+// keep with it. That is how a character is away, with all it has, and not
+// destroyed; and nothing of one that is away is here.
+//
+// A tick has four parts: it begins, with where the characters stand; the
+// partitions' rules and the things' take their turns; each character's own
+// rule takes a turn of the same shape, as the simulation moves it; and it
+// ends, when what each turn asked for is done, or not (sim/thing.h).
+class Things {
+public:
+    explicit Things(Kinds kinds);
+
+    // The world says something to the partition over a place, which hears
+    // it in its next turn: a partition at rest wakes for that. Between
+    // ticks.
+    void tell(const world::Position& at, std::string what, Values with);
+    // The world gives a thing to lie at a place, whoever had it. Between
+    // ticks.
+    void lay(ThingId id, const world::Position& at);
+    // Everything a character holds, and all that those things hold, lowest
+    // id first; the same, taken out, as the character is; and put in, as
+    // the character is: of what is given, only what is that character's,
+    // and is not here already. Between ticks.
+    [[nodiscard]] std::vector<Thing> holding(ThingId by) const;
+    std::vector<Thing> take_held(ThingId by);
+    void hold(ThingId by, std::vector<Thing> things);
+
+    // A tick begins: the players' characters as they stand, for the things
+    // to see. What was said in the tick before is to be heard.
+    void begin(std::vector<Seen> characters);
+    // The turns of the partitions that are awake and of the things in
+    // them, lowest column and lowest id first.
+    void take_turns();
+    // A turn for a character's own rule.
+    [[nodiscard]] std::unique_ptr<Turn> turn_of(ThingId character);
+    // The tick ends: what each turn asked for is done, in the order the
+    // turns were taken, or none of it is; and what was said is on its way.
+    void end();
+
+    // The still, solid things over a column or one beside it, lowest id
+    // first.
+    [[nodiscard]] std::vector<Still> stills_near(world::Sector column) const;
+
+    // The things that walk and are awake, lowest id first, and where each
+    // is; the velocity one was told to go at in the tick being taken; and
+    // where one has got to, and how fast it is going, as the tick ends.
+    [[nodiscard]] std::vector<std::pair<ThingId, world::Position>> walking() const;
+    [[nodiscard]] world::Vec3 going(ThingId id) const;
+    void moved(ThingId id, const world::Position& place, world::Vec3 velocity);
+
+    // Every thing, awake or at rest, lying or held, lowest id first: one
+    // that is held is given no place here. What a thing or a character
+    // itself holds, lowest id first. And what a thing carries.
+    [[nodiscard]] std::vector<Seen> all() const;
+    [[nodiscard]] std::vector<Seen> held(ThingId by) const;
+    [[nodiscard]] const Value* carried(ThingId id, std::string_view name) const;
+
+    [[nodiscard]] ThingsKept save() const;
+    void restore(const ThingsKept& kept);
+    // Sectors are counted from `from`, so that the same things somewhere
+    // else in the world come to the same.
+    [[nodiscard]] std::uint64_t hash(std::uint64_t hash, world::Sector from) const;
+
+private:
+    class Taking;
+    struct Column {
+        Values carrying;
+        Ids ids;
+        // Lowest id first.
+        std::vector<Thing> things;
+    };
+    // What one turn asked for, in the order it asked: something carried,
+    // a thing given, one destroyed, one made, something said.
+    struct Carry {
+        ThingId id = 0;
+        std::string name;
+        Value value;
+    };
+    struct Give {
+        ThingId id = 0;
+        Where where;
+    };
+    struct Destroy {
+        ThingId id = 0;
+    };
+    using Steps = std::vector<std::variant<Carry, Give, Destroy, Thing, Due>>;
+    struct Asked {
+        // The column the turn was taken over, whose partition nought is.
+        world::Sector column;
+        Steps steps;
+    };
+
+    [[nodiscard]] const Thing* thing(ThingId id) const;
+    [[nodiscard]] Thing* thing(ThingId id);
+    [[nodiscard]] const Seen* character(ThingId id) const;
+    [[nodiscard]] const world::Position* place_of(const Thing& thing) const;
+    [[nodiscard]] bool there(ThingId id) const;
+    [[nodiscard]] bool holds(ThingId holder, ThingId id) const;
+    [[nodiscard]] bool beside(world::Sector column, world::Sector other) const;
+    [[nodiscard]] bool can(const Asked& asked) const;
+    void done(Asked asked);
+    void put(Thing made);
+    [[nodiscard]] Thing take(ThingId id);
+    void destroy(ThingId id);
+    void drop_unheld();
+
+    Kinds kinds_;
+    std::map<world::Sector, Column> columns_;
+    std::map<ThingId, world::Sector> where_;
+    // The things that are held, by what holds them, lowest id first; and
+    // what holds each.
+    std::map<ThingId, std::vector<Thing>> held_;
+    std::map<ThingId, ThingId> holder_;
+    IdAllocator allocator_;
+    // Said, to be heard in the next tick.
+    std::vector<Due> due_;
+    std::vector<Told> told_;
+    // For the tick that is being taken: the characters, which columns are
+    // awake, what each thing and each partition hears, what each turn has
+    // asked for, and as the tick ends, what has been changed in it.
+    std::vector<Seen> characters_;
+    std::set<world::Sector> awake_;
+    std::map<ThingId, std::vector<Message>> hearing_;
+    std::map<world::Sector, std::vector<Message>> partitions_hearing_;
+    std::vector<Asked> asked_;
+    std::set<ThingId> changed_;
+    std::vector<Due> sent_;
+    std::map<ThingId, world::Vec3> going_;
+};
+
+} // namespace sim

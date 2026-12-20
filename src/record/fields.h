@@ -139,6 +139,10 @@ template <typename T> Value value_of(const T& thing) {
         return Value(std::uint64_t{thing});
     } else if constexpr (std::signed_integral<T>) {
         return Value(std::int64_t{thing});
+    } else if constexpr (detail::KeptItself<T>) {
+        // Before a list of whatever it holds: what says how it is kept is
+        // kept that way.
+        return kept(thing);
     } else if constexpr (detail::IsVector<T>::value) {
         List list;
         list.items.reserve(thing.size());
@@ -148,8 +152,6 @@ template <typename T> Value value_of(const T& thing) {
         return Value(std::move(list));
     } else if constexpr (detail::IsOptional<T>::value) {
         return thing ? value_of(*thing) : Value(Nothing{});
-    } else if constexpr (detail::KeptItself<T>) {
-        return kept(thing);
     } else {
         static_assert(detail::Described<T>, "nothing says what this is kept as");
         detail::Putting putting;
@@ -171,6 +173,8 @@ template <typename T> bool read(const Value& value, T& thing) {
         return detail::read_whole(value, thing);
     } else if constexpr (std::floating_point<T>) {
         return detail::read_real(value, thing);
+    } else if constexpr (detail::KeptItself<T>) {
+        return kept_as(value, thing);
     } else if constexpr (detail::IsVector<T>::value) {
         const auto* list = value.as<List>();
         if (list == nullptr) {
@@ -190,8 +194,6 @@ template <typename T> bool read(const Value& value, T& thing) {
         }
         thing.emplace();
         return read(value, *thing);
-    } else if constexpr (detail::KeptItself<T>) {
-        return kept_as(value, thing);
     } else {
         static_assert(detail::Described<T>, "nothing says what this is kept as");
         const auto* map = value.as<Map>();

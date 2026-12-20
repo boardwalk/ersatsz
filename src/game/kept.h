@@ -102,16 +102,22 @@ template <typename Fields> void describe(Fields& fields, LoggedIn& logged_in) {
 template <typename Fields> void describe(Fields& fields, Added& added) {
     fields("character", added.character);
     fields("spawn", added.spawn);
-    fields("keys", added.keys);
+    fields("holding", added.holding);
 }
 
 template <typename Fields> void describe(Fields& fields, Removed& removed) {
     fields("character", removed.character);
 }
 
-template <typename Fields> void describe(Fields& fields, Carried& carried) {
-    fields("taken", carried.taken);
-    fields("opened", carried.opened);
+template <typename Fields> void describe(Fields& fields, Laid& laid) {
+    fields("thing", laid.thing);
+    fields("at", laid.at);
+}
+
+template <typename Fields> void describe(Fields& fields, Heard& heard) {
+    fields("at", heard.at);
+    fields("what", heard.what);
+    fields("with", heard.with);
 }
 
 template <typename Fields> void describe(Fields& fields, Moded& moded) {

@@ -47,7 +47,8 @@ namespace game {
 // for. Each is where it is for as long as the host is.
 struct WorldState {
     std::unique_ptr<world::Places> places;
-    world::Unlocked unlocked;
+    // The things as they were kept, until the simulation has them.
+    std::optional<sim::ThingsKept> things;
     std::unique_ptr<store::Store> store;
     // How many of the sites are kept, as far as is known; and how many
     // were when the world was opened, which are kept for certain.
@@ -147,10 +148,13 @@ private:
         Seat seat = 0;
         sim::CharacterId character = 0;
         // Whether the character has been taken out of the world, as it is
-        // on its way to being put somewhere else or kept: the simulation
-        // does not have it, and `player` has where it stood and the keys
-        // it holds.
+        // on its way to being put somewhere else or kept: it is away from
+        // the simulation, `player` has where it stood, and `holding` all
+        // it held, which went out with it.
         bool lifted = false;
+        // What the character holds: as it was kept, until the character
+        // is put in; and as it went out with it, while it is lifted.
+        std::vector<sim::Thing> holding;
         std::optional<bot::Walker> walker;
         // Where their way had got to when the client was last told.
         std::optional<Going> going;
@@ -199,10 +203,15 @@ private:
     // down to be told to the clients that follow.
     void did(Change change);
     void add_character(sim::CharacterId id, const world::Position& spawn,
-                       std::vector<std::uint64_t> keys);
-    void remove_character(sim::CharacterId id);
+                       std::vector<sim::Thing> holding);
+    [[nodiscard]] std::vector<sim::Thing> remove_character(sim::CharacterId id);
     void mode_character(sim::CharacterId id, std::uint8_t modes);
-    void carry_locks(std::vector<std::uint64_t> taken, std::vector<std::uint64_t> opened);
+    // Says something to the partition over a place.
+    void hear(Heard heard);
+    // Has there be a baddie on the land a little way from a place, where
+    // there is land. For now this is all that puts one in the world: one
+    // for each new character, near where it begins.
+    void put_baddie(const world::Position& near);
     [[nodiscard]] std::unique_ptr<world::Journey> journey_of(world::Player& player);
     // A new character's place in the world, with its way placed ahead of
     // it: beside whoever has been in longest, or where the world begins.
@@ -215,13 +224,15 @@ private:
     // Whether a place is clear of every character but a player's own, for
     // one to be put there.
     [[nodiscard]] bool clear_of_others(const Playing& playing, const world::Position& at) const;
-    // In a level on its own, has keys lie where they lay again.
-    void put_back(const std::vector<std::uint64_t>& keys);
+    // In a level on its own, gives the keys a character holds back to the
+    // level, to lie where they lay.
+    void lay_keys(sim::CharacterId character);
     // Puts a player's character down at `feet` as one new to the world: in
-    // the world scene, holding the keys it held; in a level on its own,
-    // with none, and every key back where it lay and every door shut.
+    // the world scene, holding what it held; in a level on its own, with
+    // the keys it held back where they lay, and with nobody else in, every
+    // key back and every door shut.
     void start_again(Playing& playing, const world::Position& feet);
-    // In the world scene, keeps what has been placed and unlocked and every
+    // In the world scene, keeps what has been placed, the things and every
     // player who is in, if they are kept: gives them to the store, which
     // writes them behind.
     void keep();
@@ -258,8 +269,6 @@ private:
     // The players who are in, in the order they joined: each stays where it
     // is, since its way through the world is told which player it is for.
     std::vector<std::unique_ptr<Playing>> playing_;
-    // The number of the last character put into the simulation.
-    sim::CharacterId last_character_ = 0;
     // Sites still being looked for, for players who have left: what they
     // find is not placed. They are let go once they are done, since letting
     // one go waits for it.

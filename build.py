@@ -356,7 +356,7 @@ FIDELITYFX_FILES = {
 # first dungeon, the land or those inputs are changed on purpose, run the
 # check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "97cf6b36c18b172f"
+CHECK_CHECKSUM = "b668d7072f74f01e"
 
 # What src/scriptcheck prints: a checksum of the results of number arithmetic
 # done by a Luau script. The same rule applies: one value for every machine and
@@ -401,6 +401,7 @@ RENDER_CHECKS = {
 }
 RENDER_CHECK_REFERENCES = ROOT / "tests" / "render"
 INTERFACE_SCRIPTS = ROOT / "assets" / "interface"
+KIND_SCRIPTS = ROOT / "assets" / "kinds"
 
 # --- What gets built ----------------------------------------------------------
 
@@ -429,7 +430,7 @@ MODULES = [
     Module("image"),
     Module("world"),
     Module("physics", libraries=("Jolt",)),
-    Module("sim", libraries=("Jolt",)),
+    Module("sim", libraries=("Jolt", "Luau")),
     Module("bot"),
     Module(
         "headless",
@@ -1262,7 +1263,9 @@ def command_package(args: argparse.Namespace) -> None:
         tar.addfile(entry, io.BytesIO(licence))
         # The interface's scripts are read where the game is run from, as
         # the map is, and so can be changed while it runs.
-        for script in sorted(INTERFACE_SCRIPTS.glob("*.luau")):
+        # So are the rules of the kinds of thing: a host and its clients
+        # need the same.
+        for script in sorted([*INTERFACE_SCRIPTS.glob("*.luau"), *KIND_SCRIPTS.glob("*.luau")]):
             tar.add(script, arcname=f"{name}/{script.relative_to(ROOT)}")
     print(f"wrote {archive.relative_to(ROOT)}")
 

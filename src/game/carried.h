@@ -83,23 +83,34 @@ struct Look {
 //
 // One thing done to the simulation between two ticks.
 //
-// A character put in, standing at `spawn` and holding `keys`.
+// A character put in, standing at `spawn` and holding `holding`: all it
+// held when it was taken out, if it was.
 struct Added {
     static constexpr std::string_view kName = "added";
     sim::CharacterId character = 0;
     world::Position spawn;
-    std::vector<std::uint64_t> keys;
+    std::vector<sim::Thing> holding;
 };
-// A character taken out.
+// A character taken out, and all it holds with it. It is away, if the
+// host keeps it and what it holds to put in again, and destroyed if not:
+// to whoever follows, it is gone either way.
 struct Removed {
     static constexpr std::string_view kName = "removed";
     sim::CharacterId character = 0;
 };
-// The keys that are taken and the doors that are open made to be these.
-struct Carried {
-    static constexpr std::string_view kName = "carried";
-    std::vector<std::uint64_t> taken;
-    std::vector<std::uint64_t> opened;
+// A thing given to lie at a place, whoever had it.
+struct Laid {
+    static constexpr std::string_view kName = "laid";
+    sim::ThingId thing = 0;
+    world::Position at;
+};
+// Something the world said to the partition over a place, which its rule
+// hears in its next turn.
+struct Heard {
+    static constexpr std::string_view kName = "heard";
+    world::Position at;
+    std::string what;
+    sim::Values with;
 };
 // A site put in the world: which it is, counted from one in the order they
 // were placed, and how it was placed, from which it is the same site
@@ -115,6 +126,6 @@ struct Moded {
     sim::CharacterId character = 0;
     std::uint8_t modes = 0;
 };
-using Change = std::variant<Added, Removed, Carried, Sited, Moded>;
+using Change = std::variant<Added, Removed, Laid, Heard, Sited, Moded>;
 
 } // namespace game

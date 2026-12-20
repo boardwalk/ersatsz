@@ -33,5 +33,5 @@ See [[sim-architecture]] and [[discuss-before-reworking]].
 - A site placed is a change that carries its placement (`Sited{number, placement}`), so a tick depends on nothing told separately; `Began.before` is what a new follower does first.
 - **The line is checked:** `build.py lint` runs `check_seam`, which fails if a machinery file includes a game header that is not one of the three, names anything of `sim::`, `world::`, `account::`, `store::`, `bot::`, `physics::`, `view::` or `render::`, or names a `game::` thing not in `SEAM_NAMES`. To add something the machinery must carry, add it to `game/carried.h` and to `SEAM_NAMES`; to add a game message or change, add the struct with its `kName` and `describe`, put it in the variant, and the machinery is not touched.
 - **To construct a host:** `session::Server host(game::host(level, world, map, bot, recipe))`.
-- Still to do: step 4, the simulation's inside ([[things-and-partitions]]).
+- Step 4, the simulation's inside, was built 2026-12-19 ([[things-and-partitions]]): things and their rules are apart from the partitions; the player's character and portals are still in `sim/sim.cpp`.
 

@@ -58,12 +58,10 @@ struct PlacedSite {
 
 // What of the sites that have been placed is over a square of the grid,
 // seen from above, from `low` to `high`, `high` not in it: every group with
-// a piece over it, every portal whose air is over it, and every lock whose
-// door or key is.
+// a piece over it, and every portal whose air is over it.
 struct PlacedNear {
     std::vector<const PlacedSite::Group*> groups;
     std::vector<Portal> portals;
-    std::vector<Lock> locks;
 };
 
 class Places {
@@ -108,25 +106,13 @@ struct Player {
     std::size_t done = 0;
     // Where they have been.
     Trail trail;
-    // Where they were when last kept, and the keys they held, by the ids of
-    // their locks.
+    // Where they were when last kept.
     std::optional<Position> feet;
-    std::vector<std::uint64_t> keys;
 };
 
 // Whether a player that has been read back is one a player can be: with
 // no more sites done than gone into, nor gone into than there are, and a
 // trail that keeps within how long they have played.
 [[nodiscard]] bool sound(const Player& player);
-
-// What has been done to the locks of the world: the keys that have been
-// taken from where they lay, and the doors that have been opened, by the
-// ids of their locks, lowest first. They are the world's and not a
-// player's: a door that is open is open to everyone, and a key that has
-// been taken lies there for no one.
-struct Unlocked {
-    std::vector<std::uint64_t> taken;
-    std::vector<std::uint64_t> opened;
-};
 
 } // namespace world

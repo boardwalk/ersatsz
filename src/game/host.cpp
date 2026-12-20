@@ -1,8 +1,10 @@
 #include "game/host.h"
 
+#include "game/locks.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "record/value.h"
+#include "sim/kept.h"
 #include "world/kept.h"
 #include "world/map.h"
 
@@ -30,24 +32,30 @@ namespace {
 //   world/format     which way of keeping the world this is: kFormat
 //   world/realm      the world's own number, for its accounts' passwords
 //   account/NAME     an account: account::Account
-//   world/unlocked   the keys taken and the doors opened: world::Unlocked
+//   world/things     the things of the simulation that are not players'
+//                    characters nor held by them, and all that goes with
+//                    them: sim::ThingsKept
 //   site/N           site N as it was placed: world::Placement
 //   player/N         player N: world::Player
+//   holding/N        what player N's character holds, all the way down:
+//                    a list of sim::Thing, read when that player comes in
 //
 // The way of keeping the world. It goes up when what is kept can no longer
 // be read as it is, and then a world kept the old way is left where it is
 // and a new one begun; adding a field to what is kept does not need that
 // (see record/fields.h).
-constexpr std::uint64_t kFormat = 3;
+constexpr std::uint64_t kFormat = 5;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
-constexpr std::string_view kUnlockedKey = "world/unlocked";
+constexpr std::string_view kThingsKey = "world/things";
 constexpr std::string_view kSites = "site/";
 constexpr std::string_view kPlayers = "player/";
+constexpr std::string_view kHolding = "holding/";
 
-// The highest number anything is kept under: all that ten digits hold. And
-// the most players one client has.
-constexpr std::uint64_t kMostNumber = 9'999'999'999;
+// The highest number a character has, which is its id in the simulation,
+// where the ids after are things': ten digits hold it. And the most
+// players one client has.
+constexpr std::uint64_t kMostNumber = sim::IdAllocator::kFirst - 1;
 constexpr std::size_t kMostSeats = 8;
 
 // Whether a place is somewhere in the world: all of it a number, within a
@@ -114,7 +122,7 @@ std::unique_ptr<store::Store> open_store(const std::filesystem::path& keep) {
     return store;
 }
 
-// Reads what has been placed and unlocked in the world from where it is
+// Reads what has been placed in the world, and its things, from where it is
 // kept, if anything has been. False, and says why, if it cannot be read.
 bool read_world(WorldState& state) {
     bool good = true;
@@ -133,8 +141,8 @@ bool read_world(WorldState& state) {
         }
         return good;
     });
-    if (const std::optional<std::string> bytes = state.store->get(kUnlockedKey)) {
-        good = good && read_record(*bytes, state.unlocked);
+    if (const std::optional<std::string> bytes = state.store->get(kThingsKey)) {
+        good = good && read_record(*bytes, state.things.emplace());
     }
     // The world's own number: made now, if this is the world's beginning.
     const std::optional<std::string> realm = state.store->get(account::kRealmKey);
@@ -175,6 +183,18 @@ bool read_player(const WorldState& state, std::uint64_t number,
         return false;
     }
     kept = std::move(player);
+    return true;
+}
+
+// What the character of the player kept as `number` holds, if anything is
+// kept of that. False, and says why, if it cannot be read.
+bool read_holding(const WorldState& state, std::uint64_t number, std::vector<sim::Thing>& holding) {
+    const std::optional<std::string> bytes = state.store->get(numbered(kHolding, number));
+    if (bytes && !read_record(*bytes, holding)) {
+        std::fprintf(stderr, "ersatsz: what is kept of what player %llu holds cannot be read\n",
+                     static_cast<unsigned long long>(number));
+        return false;
+    }
     return true;
 }
 
@@ -245,10 +265,18 @@ Host::Host(world::Dungeon level, std::optional<WorldState> world,
                                    ? game::land_ground_of(*level_.land)
                                    : sim::Ground();
     simulation_ = std::make_unique<sim::Simulation>(
-        level_.pieces, ground, level_.portals, level_.locks,
-        world_ ? game::placed_near(*world_->places) : sim::Nearby());
+        level_.pieces, ground, level_.portals,
+        world_ ? game::placed_near(*world_->places) : sim::Nearby(), game::kinds());
+    // The things of a world that was kept are as they were left. A level's
+    // own locks are told of once, as it begins.
     if (world_) {
-        simulation_->carry(world_->unlocked.taken, world_->unlocked.opened);
+        if (const std::optional<sim::ThingsKept> kept = std::exchange(world_->things, {})) {
+            simulation_->carry(*kept);
+        }
+    }
+    for (const world::Lock& lock : level_.locks) {
+        hear(key_lies(lock));
+        hear(door_shut(lock));
     }
 }
 
@@ -475,14 +503,14 @@ std::optional<std::string> Host::why_not(session::ClientId client, const Join& a
 }
 
 void Host::add_character(sim::CharacterId id, const world::Position& spawn,
-                         std::vector<std::uint64_t> keys) {
-    did(Added{.character = id, .spawn = spawn, .keys = keys});
-    simulation_->add(id, spawn, std::move(keys));
+                         std::vector<sim::Thing> holding) {
+    did(Added{.character = id, .spawn = spawn, .holding = holding});
+    simulation_->add(id, spawn, std::move(holding));
 }
 
-void Host::remove_character(sim::CharacterId id) {
+std::vector<sim::Thing> Host::remove_character(sim::CharacterId id) {
     did(Removed{.character = id});
-    simulation_->remove(id);
+    return simulation_->remove(id);
 }
 
 void Host::mode_character(sim::CharacterId id, std::uint8_t modes) {
@@ -490,9 +518,21 @@ void Host::mode_character(sim::CharacterId id, std::uint8_t modes) {
     simulation_->mode(id, modes);
 }
 
-void Host::carry_locks(std::vector<std::uint64_t> taken, std::vector<std::uint64_t> opened) {
-    did(Carried{.taken = taken, .opened = opened});
-    simulation_->carry(std::move(taken), std::move(opened));
+void Host::hear(Heard heard) {
+    simulation_->tell(heard.at, heard.what, heard.with);
+    did(std::move(heard));
+}
+
+void Host::put_baddie(const world::Position& near) {
+    if (!level_.land) {
+        return;
+    }
+    const world::Cell beside = world::cell_of(world::moved(near, {6.0F, 0.0F, 4.0F}));
+    const std::int32_t ground =
+        world::land_top(*level_.land, world::position_of({beside.x, 0, beside.z}));
+    const world::Position at = world::position_of(
+        {beside.x, world::floor_divide(ground, world::kStepsPerCell) + 1, beside.z});
+    hear(Heard{.at = at, .what = "baddie", .with = {{"at", at}}});
 }
 
 Host::~Host() {
@@ -523,8 +563,7 @@ void Host::lift(Playing& playing) {
         return;
     }
     playing.player.feet = feet(playing);
-    playing.player.keys = simulation_->keys(playing.character);
-    remove_character(playing.character);
+    playing.holding = remove_character(playing.character);
     playing.lifted = true;
 }
 
@@ -630,7 +669,10 @@ void Host::join(session::ClientId client, const Join& asked) {
     // One that is kept and cannot be read is not played: a new character
     // in its place would be kept over it.
     std::optional<world::Player> kept;
-    const bool readable = why || !world_ || !world_->store || read_player(*world_, number, kept);
+    std::vector<sim::Thing> holding;
+    const bool readable =
+        why || !world_ || !world_->store ||
+        (read_player(*world_, number, kept) && read_holding(*world_, number, holding));
     if (!why && (in_seat(client, asked.seat) != nullptr || !readable)) {
         why = std::string();
     }
@@ -641,9 +683,12 @@ void Host::join(session::ClientId client, const Join& asked) {
     auto playing = std::make_unique<Playing>();
     playing->client = client;
     playing->seat = asked.seat;
-    playing->character = ++last_character_;
+    // A character's number is its id in the simulation, for as long as
+    // there is that character: what it holds is its own by that.
+    playing->character = number;
     playing->player.number = number;
     playing->player.name = name;
+    playing->holding = std::move(holding);
     Playing& joined = *playing_.emplace_back(std::move(playing));
     if (kept) {
         joined.player = std::move(*kept);
@@ -663,15 +708,10 @@ void Host::join(session::ClientId client, const Join& asked) {
         joined.journey = journey_of(player);
     } else {
         begin(joined);
+        put_baddie(player.start);
     }
     const world::Position at = player.feet.value_or(player.start);
-    if (world_) {
-        // A key the player holds lies nowhere, whatever was kept of it.
-        std::vector<std::uint64_t> held = simulation_->keys_taken();
-        std::ranges::copy(player.keys, std::back_inserter(held));
-        carry_locks(std::move(held), simulation_->doors_opened());
-    }
-    add_character(joined.character, at, world_ ? player.keys : std::vector<std::uint64_t>());
+    add_character(joined.character, at, std::exchange(joined.holding, {}));
     const std::vector<world::Position>& circuit =
         joined.journey ? joined.journey->circuit() : level_.circuit;
     if (bot_ && !circuit.empty()) {
@@ -780,13 +820,16 @@ void Host::leave(session::ClientId client, Seat seat) {
     if (playing == nullptr) {
         return;
     }
+    if (!world_ && !playing->lifted) {
+        // Nothing is kept of a character in a level on its own: it is
+        // destroyed, and the keys it held are first given back to the
+        // level, or they would be destroyed with it.
+        lay_keys(playing->character);
+    }
+    // In a world it is away, kept with all it holds until its player is
+    // back.
     keep();
     lift(*playing);
-    if (!world_) {
-        // Nothing is kept of a character in a level on its own: the keys it
-        // held would be nowhere.
-        put_back(playing->player.keys);
-    }
     // What is being looked for for them is not waited for.
     if (playing->searching.valid()) {
         abandoned_.push_back(std::move(playing->searching));
@@ -806,41 +849,49 @@ bool Host::clear_of_others(const Playing& playing, const world::Position& at) co
     });
 }
 
-void Host::put_back(const std::vector<std::uint64_t>& keys) {
-    std::vector<std::uint64_t> taken = simulation_->keys_taken();
-    std::erase_if(taken,
-                  [&](std::uint64_t key) { return std::ranges::find(keys, key) != keys.end(); });
-    carry_locks(std::move(taken), simulation_->doors_opened());
+void Host::lay_keys(sim::CharacterId character) {
+    for (const sim::Seen& held : simulation_->held(character)) {
+        const sim::Value* carried = simulation_->carried(held.id, "lock");
+        const double* number = carried != nullptr ? std::get_if<double>(carried) : nullptr;
+        if (held.kind != "key" || number == nullptr) {
+            continue;
+        }
+        const auto lock = std::ranges::find_if(level_.locks, [&](const world::Lock& each) {
+            return static_cast<double>(each.id) == *number;
+        });
+        if (lock != level_.locks.end()) {
+            did(Laid{.thing = held.id, .at = lock->key});
+            simulation_->lay(held.id, lock->key);
+        }
+    }
 }
 
 void Host::start_again(Playing& playing, const world::Position& feet) {
+    // In a level on its own, the keys this one held lie where they lay
+    // again; and with nobody else in, so does every other, and every door
+    // is shut. With others in, the rest of the level is as they have left
+    // it.
+    if (!world_ && !playing.lifted) {
+        lay_keys(playing.character);
+    }
     lift(playing);
     playing.lifted = false;
     playing.portals = 0;
-    const std::vector<std::uint64_t> keys = playing.player.keys;
-    if (world_) {
-        add_character(playing.character, feet, keys);
-    } else if (playing_.size() == 1) {
-        carry_locks({}, {});
-        add_character(playing.character, feet, {});
-    } else {
-        // With others in, the level is as they have left it: only the keys
-        // this one held lie where they lay again.
-        put_back(keys);
-        add_character(playing.character, feet, {});
+    if (!world_ && playing_.size() == 1) {
+        for (const world::Lock& lock : level_.locks) {
+            hear(key_lies(lock));
+            hear(door_shut(lock));
+        }
     }
+    add_character(playing.character, feet, std::exchange(playing.holding, {}));
 }
 
 void Host::keep() {
     if (!world_ || !world_->store) {
         return;
     }
-    const world::Unlocked unlocked = {
-        .taken = simulation_->keys_taken(),
-        .opened = simulation_->doors_opened(),
-    };
-    // The sites that have been placed since the world was last kept, what
-    // is unlocked and the players who are in, all at once or not at all.
+    // The sites that have been placed since the world was last kept, the
+    // things and the players who are in, all at once or not at all.
     // The store takes them and writes them behind: nothing here waits for
     // the disk.
     // If something could not be written, it may have been a site: every
@@ -856,17 +907,27 @@ void Host::keep() {
         const world::PlacedSite& site = placed.at(world_->kept_sites);
         batch.put(numbered(kSites, site.number), record_of(site.placement));
     }
-    batch.put(std::string(kUnlockedKey), record_of(unlocked));
+    // What a character holds is kept with its player, and not among the
+    // things of the world: it is read when that player comes in, and at no
+    // other time.
+    sim::ThingsKept things = simulation_->save().things;
     for (const std::unique_ptr<Playing>& playing : playing_) {
         world::Player& player = playing->player;
         // One whose character has been taken out of the world is kept as
         // it was left.
         if (!playing->lifted) {
             player.feet = feet(*playing);
-            player.keys = simulation_->keys(playing->character);
         }
         batch.put(numbered(kPlayers, player.number), record_of(player));
+        const std::vector<sim::Thing> holding = simulation_->has(playing->character)
+                                                    ? simulation_->holding(playing->character)
+                                                    : playing->holding;
+        batch.put(numbered(kHolding, player.number), record_of(holding));
+        std::erase_if(things.things, [&](const sim::Thing& each) {
+            return std::ranges::binary_search(holding, each.id, {}, &sim::Thing::id);
+        });
     }
+    batch.put(std::string(kThingsKey), record_of(things));
     world_->store->write(std::move(batch));
 }
 
@@ -907,6 +968,14 @@ void Host::hole_new_sites() {
             server_->tell_all(Placed{.site = site});
         }
         did(Sited{.number = site.number, .placement = site.placement});
+        // Its locks are told of once, as it is placed: those of a site
+        // that was kept are among the things that were.
+        if (simulation_) {
+            for (const world::Lock& lock : site.dungeon.locks) {
+                hear(key_lies(lock));
+                hear(door_shut(lock));
+            }
+        }
     }
     // What is gathered round the characters has changed. There is no
     // simulation yet as the host is made, with what was kept.

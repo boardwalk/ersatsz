@@ -113,8 +113,11 @@ worth building, which are in `ideas.md`.
   time,** eight to forty a tick, each one message. To be bundled when
   what is sent is cut down.
 - **Two builds are told apart by a number changed by hand**
-  (`remote::kBuild`). Nothing changes it when the simulation or what is
-  sent changes, and nothing compares the maps the two ends have.
+  (`session::kBuild`). Nothing changes it when the simulation or what is
+  sent changes, and nothing compares the maps the two ends have, nor the
+  rules of the kinds of thing, which each end reads from its own
+  `assets/kinds`: a client with other scripts than its host no longer
+  stands as the host does, and nothing says so.
 - **When the host is not heard from, the world stops** and only the
   readout says why. A client does not look for the host again.
 - **A session played with no window keeps its own time,** since nothing
@@ -244,20 +247,22 @@ thing of the game's, `src/game/seam.h`, and `build.py lint` fails if it
 names anything else. These are the places where the line is still not
 clean.
 
-- **`sim::Simulation` is the game's simulation and the machine that
-  steps it at once:** partitions, hand-off, gathering, snapshots and the
-  hash are not apart from characters, keys, doors and portals. To be
-  split next; the user has said what it has to serve (2026-12-19):
-  things at a place and a few facts of the whole world, a reach of about
-  100 m, what one thing does to another landing on the next tick with no
-  pass of its own for keys, monsters that decide for themselves, rules
-  that make and remove things, and only what is near a player stepped.
+- **The player's character and portals are still built into the
+  partitions.** Since 2026-12-19 keys, doors and baddies are things with
+  rules in scripts (`assets/kinds`), on machinery that knows none of them
+  (`sim/things.*`), and the character's rule is apart from the physics
+  engine (`sim/character.*` behind `sim/body.h`). But `sim/sim.cpp` still
+  makes the character's body, steps it and carries it through portals
+  itself, and the character's rule names keys and doors by their kinds. A
+  character owns things, by its id, and is not itself among them: it is
+  taken out and destroyed by the host, not by a turn.
 - **The client's ways to a host and its tape are machinery kept in the
   client's folder** (`client/reach.*`, `client/tape.*`), since they are
   made from what the client is started with.
 - **A welcome says which thing in the simulation is the player's, and so
   does being seated:** the game's message and the machinery's each carry
-  it.
+  it. And since a character's id in the simulation is its number
+  (2026-12-19), a welcome says that number twice.
 - **The game's half of a host is one class** (`game::Host`): accounts,
   who plays as what, journeys and sites, where a new player stands,
   modes, the bot and keeping the world. It is all the game's, but it is
@@ -354,11 +359,60 @@ clean.
   stood when the tick began. But the scratch memory the physics engine is
   given is shared, and the ground's shapes are made as they are gathered;
   stepping them on several threads needs scratch memory for each thread.
-- **Nothing in the game makes characters solid to each other.** The
-  simulation takes it as a rule with each tick (`sim::Rules`), and only
-  the headless check sets it: the host has one player, and gives no rules.
-  When they are solid, one stops another and cannot shove it; whether it
-  should, or should stand on it, has not been tried by anyone playing.
+- **Characters are solid to each other, and to the things that walk, and
+  none can shove another.** Whether one should, or should stand on
+  another, has not been tried by anyone playing.
+- **Baddies come from one line in the host:** one for each new character,
+  a few metres from where it begins on the land (`Host::put_baddie`), to
+  show that a scripted thing works. Nothing puts them where a site's
+  content would, and a level on its own has none.
+- **A thing has one of two bodies or none:** a still box, or one that
+  walks, which is a character's capsule moved by the character's own rule
+  and no faster than a run. Nothing says how a kind looks either: the
+  client draws whatever walks as a red character, with no shadow, and keys
+  and doors as it always drew them.
+- **How far things are stepped and seen is by whole columns of sectors,**
+  not by distance: everything over the nine columns round a character has
+  its turn, and a rule may look as far as those reach, 256 m to 512 m. The
+  100 m or so that was talked of is not a limit anywhere.
+- **Every thing in the world is gone through to draw a frame,** once for
+  each pane, to find the keys and doors (`Simulation::things`); and the
+  things of nine columns are gone through each tick for each partition, to
+  find the still ones. Fine with a few sites; to be found by where they
+  are when there are many.
+- **The world hears nothing back from the things.** The host speaks to a
+  partition (`game::Heard`), and reads what it wants from the simulation;
+  there is no message from a thing to the world yet, since nothing needs
+  one.
+- **The rules of kinds are read from `assets/kinds` under the folder the
+  game is run from.** Run from anywhere else there are no keys, doors or
+  baddies, and one line on the terminal says so.
+- **A thing that some turn changes every tick shuts out the turns after
+  it.** A thing is changed by one turn in a tick, the first in the order
+  they are taken (`sim/thing.h`), and a turn that comes after and would
+  change it comes to nothing, all of it. That is what keeps two from
+  having the same coins. But a thing whose own rule sets something on it
+  each tick is then never changed by a character, whose turn is after the
+  things'. Knowing what each turn read, and failing it only if that has
+  changed, would put it right.
+- **A thing that is held has no turn and hears nothing.** What is said to
+  it goes unheard. Nothing held has anything to do yet.
+- **The bot starts its way again when its player comes back.** Its way is
+  the places of each site not yet done, from the first (`world::Journey`),
+  and it goes straight for that one from wherever the character was
+  kept: from inside a dungeon, that is into a wall, where it stays. Seen
+  2026-12-19 reopening a kept world with `--bot`; in one unbroken session
+  it went through three sites.
+- **A key held by a character that is away is out of the world.** In a
+  kept world the door it opens stays shut for everyone until its holder is
+  back. A level on its own gives a leaver's keys back; a kept world does
+  not, as it never did.
+- **All the world's things are kept as one record** (`world/things`): read
+  whole when the world is opened, written whole each time it is kept, sent
+  whole to a client that joins, and gone through each tick for the hash,
+  those at rest far from anyone among them. What characters hold is kept
+  apart, with each player (`holding/N`), and read when that player comes
+  in; the things of a partition at rest are not kept apart yet.
 - **The character sometimes stops dead on the made-up land,** on the
   ground, often going downhill, and stays exactly where it is until it
   jumps. Found 2026-12-18 in the headless check's walk, which it held for
@@ -411,6 +465,10 @@ clean.
 
 ## Luau types
 
+- **The scripts of kinds are not checked at all** (`assets/kinds`): no
+  types are written for a thing or for the simulation as a script sees
+  them, and `ersatsz-luaucheck` does not read them. A mistake shows as a
+  line on the terminal when the script runs.
 - **A request's fields that are left out are not refused where it is
   asked,** only by the checker: the game takes what is missing as empty,
   nought or false. A name there is no request of, or a field of the wrong

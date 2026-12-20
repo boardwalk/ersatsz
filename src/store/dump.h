@@ -11,8 +11,8 @@
 // A dump is the store's keys in order, each with its value after a colon,
 // both written as record/text.h writes values, the key as text:
 //
-//   "player/0000000001": {"keys": [65536], "number": 1}
-//   "world/unlocked": {"taken": [65536], "opened": []}
+//   "player/0000000001": {"done": 2, "number": 1}
+//   "world/format": 5
 //
 // A value that is not CBOR is shown as its bytes, after the word raw:
 //

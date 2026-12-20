@@ -52,6 +52,7 @@ namespace {
 
 constexpr render::Color kCharacter{0.22F, 0.72F, 0.30F};
 constexpr render::Color kNose{0.80F, 0.95F, 0.80F};
+constexpr render::Color kBaddie{0.78F, 0.16F, 0.14F};
 constexpr render::Color kShadow{0.012F, 0.012F, 0.016F};
 // What a door and its key are coloured, lock by lock, and how big a key is
 // drawn and how far off the floor: half its size each way, in metres.
@@ -195,7 +196,6 @@ struct Shared {
     std::unique_ptr<Reach> reach;
     world::Dungeon level;
     std::deque<world::Portal> portals;
-    std::deque<world::Lock> locks;
     // The meshes of the level's pieces and of the sites placed, which every
     // seat draws; and the tiles of the land's surface, which each seat
     // draws round where its own camera looks, and shares where another
@@ -208,12 +208,13 @@ struct Shared {
     // The seats there are, for each to draw the others' characters.
     std::vector<const Seat*> seats;
     // The characters in the simulation that are no seat's: those of players
-    // on other machines. Each as the last tick left it and as the one
-    // before did.
+    // on other machines, and the things that walk. Each as the last tick
+    // left it and as the one before did, and the colour it is drawn in.
     struct Stranger {
         sim::CharacterId id = 0;
         sim::CharacterView last;
         sim::CharacterView latest;
+        render::Color color = kCharacter;
     };
     std::vector<Stranger> strangers;
 };
@@ -230,7 +231,7 @@ public:
     Seat(Shared& shared, const game::Welcome& welcome, bool may_fly)
         : shared_(shared), renderer_(shared.renderer), reach_(shared.reach.get()),
           placing_(welcome.feet), number_(welcome.number), name_(welcome.name),
-          level_(shared.level), portals_(shared.portals), locks_(shared.locks), seat_(welcome.seat),
+          level_(shared.level), portals_(shared.portals), seat_(welcome.seat),
           who_(welcome.character), steady_(shared.steady), bot_(shared.bot), start_(welcome.start),
           focus_(world::moved(level_.start, {0.0F, kFocusHeight, 0.0F})), may_fly_(may_fly),
           capsule_(shared.capsule), cube_(shared.cube), sphere_(shared.sphere),
@@ -626,7 +627,9 @@ public:
         if (in && (simulation.character(who_).modes & sim::kFlying) != 0) {
             status.emplace_back("flying");
         }
-        const std::size_t held = in ? simulation.keys(who_).size() : 0;
+        const std::size_t held = in ? static_cast<std::size_t>(std::ranges::count(
+                                          simulation.held(who_), "key", &sim::Seen::kind))
+                                    : 0;
         const bool out = in && simulation.portals(who_) > 0;
         const std::string keys = "keys held: " + std::to_string(held);
         if (going_) {
@@ -699,15 +702,16 @@ private:
                 std::ranges::move(other->seen_by_others(view), std::back_inserter(instances));
             }
         }
-        // And those of players on other machines, part of the way from
-        // where the tick before left them to where the last did.
+        // And those of players on other machines, and the things that
+        // walk, part of the way from where the tick before left them to
+        // where the last did.
         for (const Shared::Stranger& stranger : shared_.strangers) {
             const world::Vec3 step = world::from_to(stranger.last.feet, stranger.latest.feet);
             const bool far = std::hypot(step.x, step.y, step.z) > kFurthestStep;
             const world::Position feet =
                 far ? stranger.latest.feet
                     : world::moved(stranger.last.feet, step * std::min(between_, 1.0F));
-            std::ranges::move(body_instances(view, feet, stranger.latest.facing),
+            std::ranges::move(body_instances(view, feet, stranger.latest.facing, stranger.color),
                               std::back_inserter(instances));
         }
         return instances;
@@ -987,37 +991,40 @@ private:
                       [](const Appearing& appearing) { return appearing.along >= 1.0F; });
     }
 
-    // The doors that are shut and the keys that lie where they were put: a
-    // slab for a door and a small block for a key, off the floor, each lock
-    // in a colour of its own so that a key can be told for its door.
+    // The doors that are shut and the keys that lie where they were put,
+    // which are things of the simulation: a slab for a door and a small
+    // block for a key, off the floor, each lock in a colour of its own so
+    // that a key can be told for its door.
     [[nodiscard]] std::vector<render::Instance> lock_instances(const world::Position& view) const {
         std::vector<render::Instance> instances;
         const sim::Simulation& simulation = reach_->simulation();
-        for (const world::Lock& made : locks_) {
+        for (const sim::Seen& thing : simulation.things()) {
+            // One that is held lies nowhere.
+            const bool door = thing.kind == "door";
+            if ((!door && thing.kind != "key") || thing.owner != 0) {
+                continue;
+            }
+            const sim::Value* lock = simulation.carried(thing.id, "lock");
+            const double* number = lock != nullptr ? std::get_if<double>(lock) : nullptr;
+            const sim::Value* box = simulation.carried(thing.id, sim::kBox);
+            const auto* size = box != nullptr ? std::get_if<world::Vec3>(box) : nullptr;
+            if (number == nullptr || (door && size == nullptr)) {
+                continue;
+            }
             // Coloured by which of its dungeon's locks it is.
-            const render::Color color = kLockColours.at((made.id & 0xffffU) % kLockColours.size());
-            if (!simulation.opened(made.id)) {
-                const world::Vec3 half = world::to_metres(made.door.size) * 0.5F;
-                const world::Position middle =
-                    world::moved(world::position_of(made.door.low), half);
-                instances.push_back({
-                    .mesh = cube_,
-                    .transform = render::transform(to_render(world::from_to(view, middle)), {},
-                                                   to_render(half)),
-                    .color = color,
-                    .far_form = {},
-                });
-            }
-            if (!simulation.taken(made.id)) {
-                const world::Position middle = world::moved(made.key, {0.0F, kKeyHeight, 0.0F});
-                instances.push_back({
-                    .mesh = cube_,
-                    .transform = render::transform(to_render(world::from_to(view, middle)), {},
-                                                   render::Vec3(kKeySize, kKeySize, kKeySize)),
-                    .color = color,
-                    .far_form = {},
-                });
-            }
+            const render::Color color = kLockColours.at(
+                (static_cast<std::uint64_t>(*number) & 0xffffU) % kLockColours.size());
+            const world::Vec3 half =
+                door ? *size * 0.5F : world::Vec3(kKeySize, kKeySize, kKeySize);
+            const world::Position middle =
+                world::moved(thing.place, door ? half : world::Vec3(0.0F, kKeyHeight, 0.0F));
+            instances.push_back({
+                .mesh = cube_,
+                .transform =
+                    render::transform(to_render(world::from_to(view, middle)), {}, to_render(half)),
+                .color = color,
+                .far_form = {},
+            });
         }
         return instances;
     }
@@ -1052,9 +1059,9 @@ private:
     // The character's body with its feet at `feet`, facing `facing`: a
     // capsule, and a nose to show which way it faces. `view` is where the
     // scene is measured from.
-    [[nodiscard]] std::vector<render::Instance> body_instances(const world::Position& view,
-                                                               const world::Position& feet,
-                                                               world::Vec3 facing) const {
+    [[nodiscard]] std::vector<render::Instance>
+    body_instances(const world::Position& view, const world::Position& feet, world::Vec3 facing,
+                   render::Color color = kCharacter) const {
         const render::Vec3 at = to_render(world::from_to(view, feet));
         const render::Vec3 whole(1.0F, 1.0F, 1.0F);
         const render::Vec3 middle = at + to_render(kMiddle);
@@ -1069,7 +1076,7 @@ private:
             {
                 .mesh = capsule_,
                 .transform = render::transform(middle, {}, whole),
-                .color = kCharacter,
+                .color = color,
                 .far_form = {},
             },
             {
@@ -1193,7 +1200,6 @@ private:
     std::string name_;
     const world::Dungeon& level_;
     const std::deque<world::Portal>& portals_;
-    const std::deque<world::Lock>& locks_;
     // The device the player plays with, once they have one.
     std::optional<Device> device_;
     std::optional<game::Going> going_;
@@ -1318,7 +1324,6 @@ public:
               .reach = std::move(reach),
               .level = {},
               .portals = {},
-              .locks = {},
               .pieces = {},
               .land = std::make_shared<view::LandPool>(),
               .capsule = renderer.add_mesh(
@@ -1339,7 +1344,6 @@ public:
         shared_.level = std::get<game::World>(std::move(told_.front())).level;
         told_.erase(told_.begin());
         shared_.portals.assign(shared_.level.portals.begin(), shared_.level.portals.end());
-        shared_.locks.assign(shared_.level.locks.begin(), shared_.level.locks.end());
         shared_.pieces = view::add_piece_meshes(renderer, shared_.level);
         if (replayed_) {
             listen(false);
@@ -1569,21 +1573,30 @@ private:
     }
 
     // Takes the characters of players on other machines as the tick left
-    // them: every character in the simulation that is no seat's.
+    // them: every character in the simulation that is no seat's. And the
+    // things that walk, which have bodies as characters have.
     void meet_strangers() {
         const sim::Simulation& simulation = shared_.reach->simulation();
         std::vector<Shared::Stranger> now;
-        for (const sim::CharacterId id : simulation.characters()) {
-            if (std::ranges::any_of(seats_, [&](const auto& seat) { return seat->who() == id; })) {
-                continue;
-            }
+        const auto meet = [&](sim::CharacterId id, render::Color color) {
             const sim::CharacterView latest = simulation.character(id);
             const auto known = std::ranges::find(shared_.strangers, id, &Shared::Stranger::id);
             now.push_back({
                 .id = id,
                 .last = known == shared_.strangers.end() ? latest : known->latest,
                 .latest = latest,
+                .color = color,
             });
+        };
+        for (const sim::CharacterId id : simulation.characters()) {
+            if (std::ranges::none_of(seats_, [&](const auto& seat) { return seat->who() == id; })) {
+                meet(id, kCharacter);
+            }
+        }
+        for (const sim::Seen& thing : simulation.things()) {
+            if (simulation.has(thing.id)) {
+                meet(thing.id, kBaddie);
+            }
         }
         shared_.strangers = std::move(now);
     }
@@ -2144,7 +2157,6 @@ private:
                 }
                 world::add_spaces(level, site->site.dungeon);
                 std::ranges::copy(site->site.dungeon.portals, std::back_inserter(shared_.portals));
-                std::ranges::copy(site->site.dungeon.locks, std::back_inserter(shared_.locks));
                 view::add_site_pieces(shared_.renderer, level, shared_.pieces, site->site.dungeon);
                 holes.push_back(site->site.hole);
             }

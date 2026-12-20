@@ -2,6 +2,9 @@
 
 #include "sim/sim.h"
 
+#include "sim/body.h"
+#include "sim/character.h"
+
 #include "physics/layers.h"
 
 #include <Jolt/Core/JobSystemSingleThreaded.h>
@@ -70,33 +73,10 @@ world::Vec3 from_jolt(JPH::Vec3 value) {
     return {value.GetX(), value.GetY(), value.GetZ()};
 }
 
-// Speed along the ground, east and south.
-struct Speed {
-    float x = 0.0F;
-    float z = 0.0F;
-};
-
-// `from`, changed by at most `most` towards `to`.
-Speed approach(Speed from, Speed to, float most) {
-    const float x = to.x - from.x;
-    const float z = to.z - from.z;
-    const float distance = std::sqrt((x * x) + (z * z));
-    if (distance <= most) {
-        return to;
-    }
-    return {.x = from.x + (x * (most / distance)), .z = from.z + (z * (most / distance))};
-}
-
-// Puts an id among others, lowest first, if it is not there.
-void add_id(std::vector<std::uint64_t>& ids, std::uint64_t id) {
-    const auto at = std::ranges::lower_bound(ids, id);
-    if (at == ids.end() || *at != id) {
-        ids.insert(at, id);
-    }
-}
-
-bool has_id(const std::vector<std::uint64_t>& ids, std::uint64_t id) {
-    return std::ranges::binary_search(ids, id);
+// Whether a character is a thing that walks, and not a player's: by its
+// id, which was a partition's to give.
+bool is_thing(CharacterId id) {
+    return id >= IdAllocator::kFirst;
 }
 
 // How many bodies a partition can hold: the ground, what is placed and the
@@ -201,9 +181,8 @@ MadeGround make_group(const std::vector<world::Piece>& pieces) {
 // measured from.
 struct Shared {
     Shared(const std::vector<world::Piece>& pieces, Ground ground_, Nearby nearby_,
-           std::vector<world::Portal> portals_, std::vector<world::Lock> locks_)
-        : ground(std::move(ground_)), nearby(std::move(nearby_)), portals(std::move(portals_)),
-          locks(std::move(locks_)) {
+           std::vector<world::Portal> portals_)
+        : ground(std::move(ground_)), nearby(std::move(nearby_)), portals(std::move(portals_)) {
         // One shape for each chunk of the pieces given at the start.
         for (const auto& [chunk, chunk_pieces] : world::by_chunk(pieces)) {
             JPH::StaticCompoundShapeSettings shapes;
@@ -233,7 +212,13 @@ struct Shared {
     [[nodiscard]] JPH::Ref<JPH::CharacterVirtualSettings> character_as(CharacterId id) const {
         JPH::Ref<JPH::CharacterVirtualSettings> settings =
             new JPH::CharacterVirtualSettings(*character);
-        settings->mID = JPH::CharacterID(id);
+        // The physics engine knows a character by a shorter number. Those
+        // of players' characters are low, and fit; a thing's is folded
+        // into the upper half of them, where it is no player's.
+        const std::uint64_t folded = (id ^ (id >> 32U)) * 0x9E3779B1U;
+        settings->mID = JPH::CharacterID(
+            is_thing(id) ? 0x80000000U | static_cast<std::uint32_t>((folded >> 16U) & 0x7FFFFFFFU)
+                         : static_cast<std::uint32_t>(id));
         return settings;
     }
 
@@ -295,14 +280,8 @@ struct Shared {
     Ground ground;
     Nearby nearby;
     JPH::Ref<JPH::CharacterVirtualSettings> character;
-    // The portals and the locks given at the start.
+    // The portals given at the start.
     std::vector<world::Portal> portals;
-    std::vector<world::Lock> locks;
-    // The locks whose keys have been taken from where they lay, and whose
-    // doors have been opened, wherever they are, by their ids, lowest
-    // first. They change only between one tick's stepping and the next.
-    std::vector<std::uint64_t> taken;
-    std::vector<std::uint64_t> opened;
     // The shapes of the pieces given at the start, a chunk at a time.
     struct Still {
         world::Cell chunk;
@@ -615,70 +594,108 @@ public:
         }
     }
 
-    // Has a character here take any key it has come to that still lies
-    // there, and open any door it has come up to whose key it holds.
-    // Whether it opened one: every partition then has to shut its doors
-    // again.
-    bool use_keys(CharacterId id) {
-        if (shared_.locks.empty() && placed_locks_.empty()) {
-            return false;
+    // The things that are solid and still, here or beside here, are these:
+    // their bodies are made again if they are not the ones there were.
+    void stills(std::vector<Still> stills) {
+        if (stills != stills_) {
+            stills_ = std::move(stills);
+            shut_doors();
         }
-        Character& who = character(id);
-        const world::Position at = feet(who);
-        Controller& c = who.controller;
-        bool any = false;
-        each_lock([&](const world::Lock& lock) {
-            const world::Vec3 to_key = world::from_to(lock.key, at);
-            if (!has_id(shared_.taken, lock.id) && std::abs(to_key.x) < kKeyReach &&
-                std::abs(to_key.z) < kKeyReach && to_key.y > -1.0F && to_key.y < 1.5F) {
-                add_id(shared_.taken, lock.id);
-                add_id(c.keys, lock.id);
-            }
-            if (!has_id(c.keys, lock.id) || has_id(shared_.opened, lock.id)) {
-                return;
-            }
-            const world::Vec3 in = world::from_to(world::position_of(lock.door.low), at);
-            const world::Vec3 size = world::to_metres(lock.door.size);
-            if (in.x > -kDoorReach && in.x < size.x + kDoorReach && in.z > -kDoorReach &&
-                in.z < size.z + kDoorReach && in.y > -1.0F && in.y < size.y) {
-                add_id(shared_.opened, lock.id);
-                any = true;
-            }
-        });
-        return any;
     }
 
-    // Makes the doors that are shut be there, and no others. Every door's
-    // body is taken away and those that are shut are put back, in the same
-    // order and with the same IDs whatever was there before, as the made
-    // ground is, so that the physics engine is left the same however it got
-    // here. The IDs come after those the ground and what is placed have.
+    // Makes the still things' bodies be there, and no others. Every one is
+    // taken away and put back, in the same order and with the same IDs
+    // whatever was there before, as the made ground is, so that the physics
+    // engine is left the same however it got here. The IDs come after
+    // those the ground and what is placed have.
     void shut_doors() {
         remove_bodies(door_bodies_);
         std::uint32_t id = first_door_;
-        each_lock([&](const world::Lock& lock) {
-            const std::uint32_t body_id = id++;
-            if (has_id(shared_.opened, lock.id)) {
-                return;
-            }
-            const world::Box& door = lock.door;
-            const JPH::Vec3 half = to_jolt(world::to_metres(door.size) * 0.5F);
+        for (const Still& still : stills_) {
+            const JPH::Vec3 half = to_jolt(still.size * 0.5F);
             const JPH::Ref<JPH::Shape> shape = new JPH::BoxShape(half);
-            door_bodies_.push_back(add_body(shape, corner(door.low) + from_jolt(half), body_id));
-        });
-        if (!shared_.locks.empty() || !placed_locks_.empty()) {
+            door_bodies_.push_back(
+                add_body(shape, world::from_to(origin_, still.low) + from_jolt(half), id++));
+        }
+        if (!stills_.empty()) {
             physics_.OptimizeBroadPhase();
         }
     }
 
-    // One tick for the characters here, lowest id first.
-    void step(const Inputs& inputs) {
+    // A character's body, as the rule that moves it is given it.
+    class Held final : public Body {
+    public:
+        Held(Partition& partition, Character& character)
+            : partition_(partition), character_(character) {}
+
+        [[nodiscard]] world::Vec3 at() const override {
+            return from_jolt(character_.body->GetPosition());
+        }
+        void put(world::Vec3 at) override {
+            character_.body->SetPosition(to_jolt(at));
+        }
+        [[nodiscard]] world::Vec3 velocity() const override {
+            return from_jolt(character_.body->GetLinearVelocity());
+        }
+        void go(world::Vec3 velocity) override {
+            character_.body->SetLinearVelocity(to_jolt(velocity));
+        }
+        [[nodiscard]] bool on_ground() const override {
+            return Partition::on_ground(character_);
+        }
+        [[nodiscard]] world::Vec3 ground_up() const override {
+            return from_jolt(ground_normal(character_));
+        }
+        void move(world::Vec3 velocity, float gravity, float step_up) override {
+            JPH::CharacterVirtual& body = *character_.body;
+            const JPH::DefaultBroadPhaseLayerFilter broad_phase =
+                partition_.physics_.GetDefaultBroadPhaseLayerFilter(physics::kLayerMoving);
+            const JPH::DefaultObjectLayerFilter layers =
+                partition_.physics_.GetDefaultLayerFilter(physics::kLayerMoving);
+            body.SetLinearVelocity(to_jolt(velocity));
+            JPH::CharacterVirtual::ExtendedUpdateSettings settings;
+            settings.mStickToFloorStepDown = JPH::Vec3::sZero(); // done by the rule instead
+            settings.mWalkStairsStepUp = JPH::Vec3(0.0F, step_up, 0.0F);
+            body.ExtendedUpdate(kTickSeconds, JPH::Vec3(0.0F, -gravity, 0.0F), settings,
+                                broad_phase, layers, {}, {}, partition_.shared_.temp);
+        }
+        void stick_down(float by) override {
+            const JPH::DefaultBroadPhaseLayerFilter broad_phase =
+                partition_.physics_.GetDefaultBroadPhaseLayerFilter(physics::kLayerMoving);
+            const JPH::DefaultObjectLayerFilter layers =
+                partition_.physics_.GetDefaultLayerFilter(physics::kLayerMoving);
+            character_.body->StickToFloor(JPH::Vec3(0.0F, -by, 0.0F), broad_phase, layers, {}, {},
+                                          partition_.shared_.temp);
+        }
+        [[nodiscard]] bool ground_below(world::Vec3 from, float reach) const override {
+            return partition_.ground_below(from, reach).has_value();
+        }
+
+    private:
+        Partition& partition_;
+        Character& character_;
+    };
+
+    // One tick for the characters here, lowest id first: each has a turn
+    // among the things, as any thing has, and is then moved.
+    void step(const Inputs& inputs, Things& things) {
         std::vector<world::Vec3> before;
         before.reserve(characters_.size());
         for (Character& character : characters_) {
             before.push_back(from_jolt(character.body->GetPosition()));
+            Held held(*this, character);
+            // A thing that walks goes as its rule said in its turn.
+            if (is_thing(character.id)) {
+                step_character(character.controller, held, walking(things.going(character.id)),
+                               fall_ends_);
+                continue;
+            }
             const auto asked = inputs.find(character.id);
-            move_character(character, asked == inputs.end() ? Input{} : asked->second);
+            if (const std::unique_ptr<Turn> turn = things.turn_of(character.id)) {
+                use_locks(*turn);
+            }
+            step_character(character.controller, held,
+                           asked == inputs.end() ? Input{} : asked->second, fall_ends_);
         }
         physics_.Update(kTickSeconds, 1, &shared_.temp, &shared_.jobs);
         for (std::size_t i = 0; i < characters_.size(); ++i) {
@@ -694,7 +711,7 @@ public:
             if (column_of(at.sector) != column_) {
                 leaving.push_back({
                     .id = character.id,
-                    .controller = std::move(character.controller),
+                    .controller = character.controller,
                     .body = saved(*character.body),
                     .at = at,
                     .through_portal = character.out.has_value(),
@@ -776,11 +793,9 @@ private:
 
     // Puts what has been placed over the squares round each of some chunks
     // into the physics engine, each group once, with IDs that come after
-    // the made ground's; and takes the portals and the locks there, each
-    // once.
+    // the made ground's; and takes the portals there, each once.
     void gather_placed(const std::vector<world::Cell>& rounds) {
         placed_portals_.clear();
-        placed_locks_.clear();
         groups_.clear();
         first_door_ = first_made_ + kSlots;
         if (!shared_.nearby) {
@@ -799,13 +814,6 @@ private:
                         return same(each, portal);
                     })) {
                     placed_portals_.push_back(portal);
-                }
-            }
-            for (const world::Lock& lock : placed.locks) {
-                if (std::ranges::none_of(placed_locks_, [&](const world::Lock& each) {
-                        return each.id == lock.id;
-                    })) {
-                    placed_locks_.push_back(lock);
                 }
             }
         }
@@ -897,70 +905,10 @@ private:
         }
     }
 
-    // Every lock there is here: those given at the start, then those placed.
-    template <typename Each> void each_lock(const Each& each) const {
-        for (const world::Lock& lock : shared_.locks) {
-            each(lock);
-        }
-        for (const world::Lock& lock : placed_locks_) {
-            each(lock);
-        }
-    }
-
     // Standing on something. The physics engine does not count ground that the
     // character is moving away from, so this is false from the tick of a jump.
     [[nodiscard]] static bool on_ground(const Character& character) {
         return character.body->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
-    }
-
-    // The speed along the ground to have this tick: nearer to the speed asked
-    // for, quickly on the ground and less quickly in the air.
-    static Speed run(Character& character, const Input& input, bool grounded) {
-        float ask_x = static_cast<float>(input.move_x) / 127.0F;
-        float ask_z = static_cast<float>(input.move_z) / 127.0F;
-        const float ask = std::sqrt((ask_x * ask_x) + (ask_z * ask_z));
-        const bool asking = ask > 0.05F;
-        if (asking) {
-            character.controller.facing = {ask_x / ask, 0.0F, ask_z / ask};
-        }
-        if (ask > 1.0F) {
-            ask_x /= ask;
-            ask_z /= ask;
-        }
-        float change = grounded ? kGroundBrake : kAirBrake;
-        if (asking) {
-            change = grounded ? kGroundPickUp : kAirPickUp;
-        }
-        const JPH::Vec3 velocity = character.body->GetLinearVelocity();
-        return approach({.x = velocity.GetX(), .z = velocity.GetZ()},
-                        {.x = ask_x * kRunSpeed, .z = ask_z * kRunSpeed}, change * kTickSeconds);
-    }
-
-    // Whether a jump starts this tick. A press counts for a few ticks before
-    // landing, and the ground for a few ticks after leaving it.
-    static bool jump_starts(Controller& c, const Input& input, bool grounded) {
-        if (grounded) {
-            c.grounded = static_cast<std::uint16_t>(std::min(c.grounded + 1, 60000));
-            c.late_jump = kLateJumpTicks;
-        } else {
-            c.grounded = 0;
-            c.late_jump = static_cast<std::uint8_t>(std::max(c.late_jump - 1, 0));
-        }
-        const bool pressed = (input.buttons & kJump) != 0 && (c.buttons & kJump) == 0;
-        if (pressed) {
-            c.early_jump = kEarlyJumpTicks;
-        } else {
-            c.early_jump = static_cast<std::uint8_t>(std::max(c.early_jump - 1, 0));
-        }
-        c.buttons = input.buttons;
-        if (c.early_jump == 0 || c.late_jump == 0) {
-            return false;
-        }
-        c.early_jump = 0;
-        c.late_jump = 0;
-        c.grounded = 0;
-        c.jumping = true;
-        return true;
     }
 
     // The way up from the ground the character walks on. The physics engine
@@ -977,36 +925,6 @@ private:
             return normal;
         }
         return JPH::Vec3::sAxisY();
-    }
-
-    // The speed to walk at: along the slope of the ground, so that a ramp is
-    // run at the same speed as the flat. Ground that can be stood on is never
-    // near upright, so its way up always points well up.
-    [[nodiscard]] static JPH::Vec3 along_ground(const Character& character, Speed along) {
-        const JPH::Vec3 normal = ground_normal(character);
-        const float slope =
-            -((normal.GetX() * along.x) + (normal.GetZ() * along.z)) / normal.GetY();
-        return {along.x, slope, along.z};
-    }
-
-    // The speed to go up or down at when not walking. Only a jump goes up:
-    // running off the top of a ramp does not launch the character.
-    static float rise_in_air(Character& character, bool jump, bool stepped_off) {
-        Controller& c = character.controller;
-        float rise = character.body->GetLinearVelocity().GetY();
-        if (jump) {
-            rise = kJumpSpeed;
-        } else if (c.jumping && (c.buttons & kJump) == 0) {
-            rise = std::min(rise, kShortHopSpeed);
-            c.jumping = false;
-        } else if (stepped_off) {
-            rise = std::min(rise, 0.0F);
-        }
-        if (rise <= 0.0F) {
-            c.jumping = false;
-        }
-        const float gravity = rise > 0.0F ? kRiseGravity : kFallGravity;
-        return std::max(rise - (gravity * kTickSeconds), -kFallSpeedLimit);
     }
 
     // Puts the character where a portal leads, if its middle went through
@@ -1052,112 +970,6 @@ private:
         c.safe = put;
     }
 
-    // After a fall out of the world, goes back to where it was last safe to
-    // stand. Otherwise remembers this spot if it is one: stood on for a
-    // while, with ground under the middle of the feet.
-    void recover_or_remember(Character& character, world::Vec3 at) const {
-        Controller& c = character.controller;
-        if (at.y < fall_ends_) {
-            character.body->SetPosition(to_jolt(c.safe));
-            character.body->SetLinearVelocity(JPH::Vec3::sZero());
-            c.falls += 1;
-            c.grounded = 0;
-            c.late_jump = 0;
-            c.early_jump = 0;
-            c.jumping = false;
-        } else if (c.grounded >= kSafeTicks &&
-                   ground_below(at + world::Vec3(0.0F, 0.25F, 0.0F), 0.75F)) {
-            c.safe = at;
-        }
-    }
-
-    // A tick of flying: where the stick is pushed and up or down as asked,
-    // at one speed, through anything. It faces the way it goes.
-    static void fly(Character& character, const Input& input) {
-        Controller& controller = character.controller;
-        float ask_x = static_cast<float>(input.move_x) / 127.0F;
-        float ask_z = static_cast<float>(input.move_z) / 127.0F;
-        const float ask = std::sqrt((ask_x * ask_x) + (ask_z * ask_z));
-        if (ask > 0.05F) {
-            controller.facing = {ask_x / ask, 0.0F, ask_z / ask};
-        }
-        if (ask > 1.0F) {
-            ask_x /= ask;
-            ask_z /= ask;
-        }
-        const float up = ((input.buttons & kJump) != 0 ? 1.0F : 0.0F) -
-                         ((input.buttons & kDown) != 0 ? 1.0F : 0.0F);
-        const JPH::Vec3 speed = JPH::Vec3(ask_x, up, ask_z) * kFlySpeed;
-        JPH::CharacterVirtual& body = *character.body;
-        body.SetPosition(body.GetPosition() + (speed * kTickSeconds));
-        body.SetLinearVelocity(speed);
-        controller.buttons = input.buttons;
-        controller.jumping = false;
-        controller.grounded = 0;
-        controller.late_jump = 0;
-        controller.early_jump = 0;
-    }
-
-    void move_character(Character& character, const Input& input) {
-        if ((character.controller.modes & kFlying) != 0) {
-            fly(character, input);
-            return;
-        }
-        Controller& controller = character.controller;
-        JPH::CharacterVirtual& body = *character.body;
-        const bool grounded = on_ground(character);
-        // Off the ground since the last tick, and not by jumping.
-        const bool stepped_off = !grounded && controller.grounded > 0;
-        const Speed along = run(character, input, grounded);
-        const bool jump = jump_starts(controller, input, grounded);
-        const bool walking = grounded && !jump;
-
-        // The speed to keep, and the speed to move at this tick. Walking, the
-        // character is also pressed straight into the ground, which holds it
-        // there without sliding it down a slope.
-        JPH::Vec3 keep;
-        JPH::Vec3 move;
-        if (walking) {
-            keep = along_ground(character, along);
-            move = keep - (ground_normal(character) * (kFallGravity * kTickSeconds));
-            controller.jumping = false;
-        } else {
-            keep = JPH::Vec3(along.x, rise_in_air(character, jump, stepped_off), along.z);
-            move = keep;
-        }
-
-        const float before = body.GetPosition().GetY();
-        const JPH::DefaultBroadPhaseLayerFilter broad_phase =
-            physics_.GetDefaultBroadPhaseLayerFilter(physics::kLayerMoving);
-        const JPH::DefaultObjectLayerFilter layers =
-            physics_.GetDefaultLayerFilter(physics::kLayerMoving);
-        const float gravity = keep.GetY() > 0.0F ? kRiseGravity : kFallGravity;
-        body.SetLinearVelocity(move);
-        JPH::CharacterVirtual::ExtendedUpdateSettings settings;
-        settings.mStickToFloorStepDown = JPH::Vec3::sZero(); // done below instead
-        settings.mWalkStairsStepUp = JPH::Vec3(0.0F, kStepUp, 0.0F);
-        body.ExtendedUpdate(kTickSeconds, JPH::Vec3(0.0F, -gravity, 0.0F), settings, broad_phase,
-                            layers, {}, {}, shared_.temp);
-        // Running on to a ramp that leads down, the ground falls away under
-        // the character. Put it back on ground that is only a little lower,
-        // so that it runs down the ramp instead of dropping on to it. The
-        // physics engine's own version of this gives up if the character was
-        // nudged up at all on the way, which a join between two pieces can do.
-        if (walking && !on_ground(character)) {
-            body.StickToFloor(JPH::Vec3(0.0F, -kStickDown, 0.0F), broad_phase, layers, {}, {},
-                              shared_.temp);
-        }
-        // The physics engine moves the character but leaves the speed as it
-        // was set. If something overhead stopped a jump, stop rising.
-        const world::Vec3 at = from_jolt(body.GetPosition());
-        if (!walking && keep.GetY() > 1.0F && at.y - before < 0.25F * keep.GetY() * kTickSeconds) {
-            keep.SetY(0.0F);
-            controller.jumping = false;
-        }
-        body.SetLinearVelocity(keep);
-        recover_or_remember(character, at);
-    }
-
     Shared& shared_;
     world::Sector column_;
     // Where everything is measured from: the lowest corner of the column,
@@ -1186,9 +998,10 @@ private:
     std::vector<std::uint64_t> groups_;
     // How low the lowest piece of the made ground is, in cells.
     std::int32_t lowest_made_ = std::numeric_limits<std::int32_t>::max();
-    // The portals and the locks of what has been placed that are gathered.
+    // The portals of what has been placed that are gathered; and the things
+    // that are solid and still, here or beside here.
     std::vector<world::Portal> placed_portals_;
-    std::vector<world::Lock> placed_locks_;
+    std::vector<Still> stills_;
     // The IDs of the first body of ground made as wanted and of the first
     // door, and the bodies of the doors that are shut.
     std::uint32_t first_made_ = 0;
@@ -1203,40 +1016,48 @@ private:
 class Simulation::State {
 public:
     State(const std::vector<world::Piece>& pieces, Ground ground,
-          std::vector<world::Portal> portals, std::vector<world::Lock> locks, Nearby nearby)
-        : shared_(pieces, std::move(ground), std::move(nearby), std::move(portals),
-                  std::move(locks)) {}
+          std::vector<world::Portal> portals, Nearby nearby, Kinds kinds)
+        : shared_(pieces, std::move(ground), std::move(nearby), std::move(portals)),
+          things_(std::move(kinds)) {}
 
-    void carry(std::vector<std::uint64_t> taken, std::vector<std::uint64_t> opened) {
-        std::ranges::sort(taken);
-        taken.erase(std::ranges::unique(taken).begin(), taken.end());
-        std::ranges::sort(opened);
-        opened.erase(std::ranges::unique(opened).begin(), opened.end());
-        shared_.taken = std::move(taken);
-        shared_.opened = std::move(opened);
-        shut_doors();
+    void tell(const world::Position& at, std::string what, Values with) {
+        things_.tell(at, std::move(what), std::move(with));
     }
 
-    void add(CharacterId id, const world::Position& spawn, std::vector<std::uint64_t> keys) {
+    void carry(const ThingsKept& things) {
+        things_.restore(things);
+        gather();
+    }
+
+    [[nodiscard]] const Things& things() const {
+        return things_;
+    }
+
+    void lay(ThingId thing, const world::Position& at) {
+        things_.lay(thing, at);
+        gather();
+    }
+
+    void add(CharacterId id, const world::Position& spawn, std::vector<Thing> holding) {
         if (where_.contains(id)) {
             throw std::invalid_argument("a character is in the simulation already");
         }
         const world::Position at = world::normalized(spawn);
         const world::Sector column = column_of(at.sector);
         Partition& partition = partition_of(column);
-        Character& character = partition.add(id, world::from_to(partition.origin(), at));
-        std::ranges::sort(keys);
-        character.controller.keys = std::move(keys);
+        partition.add(id, world::from_to(partition.origin(), at));
         where_[id] = column;
+        things_.hold(id, std::move(holding));
         gather();
     }
 
-    void remove(CharacterId id) {
+    std::vector<Thing> remove(CharacterId id) {
         const world::Sector column = where_.at(id);
         partitions_.at(column)->remove(id);
         where_.erase(id);
         drop_empty();
         gather();
+        return things_.take_held(id);
     }
 
     void mode(CharacterId id, std::uint8_t modes) {
@@ -1255,19 +1076,29 @@ public:
         for (const auto& [column, partition] : partitions_) {
             partition->meet(rules.characters_collide ? &standing : nullptr);
         }
-        // What the characters do to the locks, lowest id first: so two that
-        // come to one key in the same tick always find the same one takes
-        // it. A door that is opened is gone from every partition.
-        bool opened = false;
-        for (const auto& [id, column] : where_) {
-            opened = partitions_.at(column)->use_keys(id) || opened;
-        }
-        if (opened) {
-            shut_doors();
-        }
+        // The things have their turns, with the characters as they stand
+        // for them to see; then each character has its own as it is moved.
+        std::vector<Seen> characters;
         for (const auto& [column, partition] : partitions_) {
-            partition->step(inputs);
+            for (const Character& character : partition->characters()) {
+                if (is_thing(character.id)) {
+                    continue;
+                }
+                const CharacterView view = partition->view(character);
+                characters.push_back({
+                    .id = character.id,
+                    .kind = kCharacterKind,
+                    .place = view.feet,
+                    .velocity = view.velocity,
+                });
+            }
         }
+        things_.begin(std::move(characters));
+        things_.take_turns();
+        for (const auto& [column, partition] : partitions_) {
+            partition->step(inputs, things_);
+        }
+        things_.end();
         // Whatever has ended the tick over another column is handed to that
         // column's partition: in the order of the columns left, and of the
         // characters in each.
@@ -1281,6 +1112,16 @@ public:
             partition_of(column).arrive(each, left);
             where_[each.id] = column;
         }
+        // A thing that walks is where its body has got to.
+        for (const auto& [column, partition] : partitions_) {
+            for (const Character& character : partition->characters()) {
+                if (is_thing(character.id)) {
+                    const CharacterView view = partition->view(character);
+                    things_.moved(character.id, view.feet, view.velocity);
+                }
+            }
+        }
+        embody();
         drop_empty();
         gather();
         tick_ += 1;
@@ -1288,13 +1129,6 @@ public:
 
     [[nodiscard]] std::uint64_t tick() const {
         return tick_;
-    }
-
-    [[nodiscard]] const std::vector<std::uint64_t>& taken() const {
-        return shared_.taken;
-    }
-    [[nodiscard]] const std::vector<std::uint64_t>& opened() const {
-        return shared_.opened;
     }
 
     [[nodiscard]] const Partition& partition_with(CharacterId id) const {
@@ -1308,8 +1142,7 @@ public:
     [[nodiscard]] Snapshot save() const {
         Snapshot snapshot;
         snapshot.tick = tick_;
-        snapshot.taken = shared_.taken;
-        snapshot.opened = shared_.opened;
+        snapshot.things = things_.save();
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->characters()) {
                 snapshot.characters.push_back({
@@ -1329,11 +1162,7 @@ public:
             partition->clear();
         }
         where_.clear();
-        if (snapshot.opened != shared_.opened) {
-            shared_.opened = snapshot.opened;
-            shut_doors();
-        }
-        shared_.taken = snapshot.taken;
+        things_.restore(snapshot.things);
         bool restored = true;
         for (const Snapshot::Character& character : snapshot.characters) {
             restored = partition_of(character.column).add(character) && restored;
@@ -1349,18 +1178,14 @@ public:
         const Snapshot snapshot = save();
         std::uint64_t hash = kFnvOffset;
         hash = hash_bytes(hash, snapshot.tick, 8);
-        for (const std::vector<std::uint64_t>* ids : {&snapshot.taken, &snapshot.opened}) {
-            hash = hash_bytes(hash, ids->size(), 4);
-            for (const std::uint64_t id : *ids) {
-                hash = hash_bytes(hash, id, 8);
-            }
-        }
+        // What says where is counted from the column the first character
+        // is over.
+        const world::Sector first =
+            snapshot.characters.empty() ? world::Sector() : snapshot.characters.front().column;
+        hash = things_.hash(hash, first);
         for (const Snapshot::Character& character : snapshot.characters) {
             const Controller& controller = character.controller;
-            hash = hash_bytes(hash, character.id, 4);
-            // Counted from the column the first character is over, like
-            // everything else that says where.
-            const world::Sector first = snapshot.characters.front().column;
+            hash = hash_bytes(hash, character.id, 8);
             hash = hash_bytes(hash, static_cast<std::uint32_t>(character.column.x - first.x), 4);
             hash = hash_bytes(hash, static_cast<std::uint32_t>(character.column.z - first.z), 4);
             hash = hash_bytes(hash, controller.modes, 1);
@@ -1371,10 +1196,6 @@ public:
             hash = hash_bytes(hash, controller.grounded, 2);
             hash = hash_bytes(hash, controller.falls, 4);
             hash = hash_bytes(hash, controller.portals, 4);
-            hash = hash_bytes(hash, controller.keys.size(), 4);
-            for (const std::uint64_t id : controller.keys) {
-                hash = hash_bytes(hash, id, 8);
-            }
             hash = hash_vec3(hash, controller.facing);
             hash = hash_vec3(hash, controller.safe);
             for (const char c : character.body) {
@@ -1390,9 +1211,10 @@ public:
 
     [[nodiscard]] std::vector<CharacterId> characters() const {
         std::vector<CharacterId> ids;
-        ids.reserve(where_.size());
         for (const auto& [id, column] : where_) {
-            ids.push_back(id);
+            if (!is_thing(id)) {
+                ids.push_back(id);
+            }
         }
         return ids;
     }
@@ -1415,10 +1237,30 @@ private:
         return *partition;
     }
 
-    // Has every partition have the doors that are shut, and no others.
-    void shut_doors() {
-        for (const auto& [column, partition] : partitions_) {
-            partition->shut_doors();
+    // Has every thing that walks and is awake have a body, where it is,
+    // and no other thing have one: lowest id first.
+    void embody() {
+        const std::vector<std::pair<ThingId, world::Position>> walking = things_.walking();
+        const auto walks = [&](ThingId id) {
+            const auto at = std::ranges::lower_bound(walking, id, {},
+                                                     [](const auto& each) { return each.first; });
+            return at != walking.end() && at->first == id;
+        };
+        for (auto each = where_.begin(); each != where_.end();) {
+            if (is_thing(each->first) && !walks(each->first)) {
+                partitions_.at(each->second)->remove(each->first);
+                each = where_.erase(each);
+            } else {
+                ++each;
+            }
+        }
+        for (const auto& [id, place] : walking) {
+            if (!where_.contains(id)) {
+                const world::Sector column = column_of(place.sector);
+                Partition& partition = partition_of(column);
+                partition.add(id, world::from_to(partition.origin(), place));
+                where_[id] = column;
+            }
         }
     }
 
@@ -1431,26 +1273,32 @@ private:
     // keeps the shapes made of the ground only for as long as some
     // partition has them.
     void gather(bool anew = false) {
-        if (!shared_.gathers()) {
-            return;
+        if (shared_.gathers()) {
+            std::set<world::Cell> chunks;
+            std::set<std::uint64_t> groups;
+            for (const auto& [column, partition] : partitions_) {
+                partition->gather(anew);
+                for (const world::Cell chunk : partition->chunks()) {
+                    chunks.insert(chunk);
+                }
+                for (const std::uint64_t group : partition->groups()) {
+                    groups.insert(group);
+                }
+            }
+            std::erase_if(shared_.made,
+                          [&](const auto& each) { return !chunks.contains(each.first); });
+            std::erase_if(shared_.groups,
+                          [&](const auto& each) { return !groups.contains(each.first); });
         }
-        std::set<world::Cell> chunks;
-        std::set<std::uint64_t> groups;
+        // And each has the still things that are near it, as they are now.
         for (const auto& [column, partition] : partitions_) {
-            partition->gather(anew);
-            for (const world::Cell chunk : partition->chunks()) {
-                chunks.insert(chunk);
-            }
-            for (const std::uint64_t group : partition->groups()) {
-                groups.insert(group);
-            }
+            partition->stills(things_.stills_near(column));
         }
-        std::erase_if(shared_.made, [&](const auto& each) { return !chunks.contains(each.first); });
-        std::erase_if(shared_.groups,
-                      [&](const auto& each) { return !groups.contains(each.first); });
     }
 
     Shared shared_;
+    // The things that are not characters.
+    Things things_;
     // The partitions there are, by column, and the column each character
     // is over.
     std::map<world::Sector, std::unique_ptr<Partition>> partitions_;
@@ -1459,25 +1307,31 @@ private:
 };
 
 Simulation::Simulation(const std::vector<world::Piece>& pieces, Ground ground,
-                       std::vector<world::Portal> portals, std::vector<world::Lock> locks,
-                       Nearby nearby)
+                       std::vector<world::Portal> portals, Nearby nearby, Kinds kinds)
     : state_(std::make_unique<State>(pieces, std::move(ground), std::move(portals),
-                                     std::move(locks), std::move(nearby))) {}
+                                     std::move(nearby), std::move(kinds))) {}
 Simulation::~Simulation() = default;
 Simulation::Simulation(Simulation&&) noexcept = default;
 Simulation& Simulation::operator=(Simulation&&) noexcept = default;
 
-void Simulation::carry(std::vector<std::uint64_t> taken, std::vector<std::uint64_t> opened) {
-    state_->carry(std::move(taken), std::move(opened));
+void Simulation::carry(const ThingsKept& things) {
+    state_->carry(things);
 }
 
-void Simulation::add(CharacterId id, const world::Position& spawn,
-                     std::vector<std::uint64_t> keys) {
-    state_->add(id, spawn, std::move(keys));
+void Simulation::tell(const world::Position& at, std::string what, Values with) {
+    state_->tell(at, std::move(what), std::move(with));
 }
 
-void Simulation::remove(CharacterId id) {
-    state_->remove(id);
+void Simulation::lay(ThingId thing, const world::Position& at) {
+    state_->lay(thing, at);
+}
+
+void Simulation::add(CharacterId id, const world::Position& spawn, std::vector<Thing> holding) {
+    state_->add(id, spawn, std::move(holding));
+}
+
+std::vector<Thing> Simulation::remove(CharacterId id) {
+    return state_->remove(id);
 }
 
 void Simulation::mode(CharacterId id, std::uint8_t modes) {
@@ -1516,28 +1370,20 @@ std::uint32_t Simulation::portals(CharacterId id) const {
     return state_->character(id).controller.portals;
 }
 
-const std::vector<std::uint64_t>& Simulation::keys(CharacterId id) const {
-    return state_->character(id).controller.keys;
+std::vector<Seen> Simulation::held(ThingId by) const {
+    return state_->things().held(by);
 }
 
-const std::vector<std::uint64_t>& Simulation::keys_taken() const {
-    return state_->taken();
+std::vector<Thing> Simulation::holding(ThingId by) const {
+    return state_->things().holding(by);
 }
 
-const std::vector<std::uint64_t>& Simulation::doors_opened() const {
-    return state_->opened();
+std::vector<Seen> Simulation::things() const {
+    return state_->things().all();
 }
 
-bool Simulation::holds(CharacterId id, std::uint64_t lock) const {
-    return has_id(keys(id), lock);
-}
-
-bool Simulation::taken(std::uint64_t lock) const {
-    return has_id(keys_taken(), lock);
-}
-
-bool Simulation::opened(std::uint64_t lock) const {
-    return has_id(doors_opened(), lock);
+const Value* Simulation::carried(ThingId id, std::string_view name) const {
+    return state_->things().carried(id, name);
 }
 
 std::optional<float> Simulation::ground_below(CharacterId id, const world::Position& from,

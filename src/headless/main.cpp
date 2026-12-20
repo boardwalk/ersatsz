@@ -43,7 +43,9 @@
 // of each room piece by itself, out and back.
 
 #include "bot/walker.h"
+#include "game/locks.h"
 #include "physics/runtime.h"
+#include "sim/ids.h"
 #include "sim/sim.h"
 #include "world/dungeon.h"
 #include "world/land.h"
@@ -61,6 +63,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -112,14 +115,44 @@ Site site_at(world::Cell base) {
     return {.dungeon = world::first_dungeon(base), .ground = {}, .nearby = {}};
 }
 
+// Has a simulation told of locks, as the game's host tells its own.
+void tell_of_locks(sim::Simulation& simulation, const std::vector<world::Lock>& locks) {
+    for (const world::Lock& lock : locks) {
+        for (game::Heard heard : {game::key_lies(lock), game::door_shut(lock)}) {
+            simulation.tell(heard.at, std::move(heard.what), std::move(heard.with));
+        }
+    }
+}
+
+// How many things of a kind there are in a snapshot.
+std::size_t count_of(const sim::Snapshot& snapshot, std::string_view kind) {
+    return static_cast<std::size_t>(
+        std::ranges::count(snapshot.things.things, kind, &sim::Thing::kind));
+}
+
+// How many things of a kind lie somewhere, and how many things something
+// holds.
+std::size_t lying(const sim::Snapshot& snapshot, std::string_view kind) {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(snapshot.things.things, [&](const sim::Thing& thing) {
+            return thing.kind == kind && thing.owner == 0;
+        }));
+}
+
+std::size_t held_by(const sim::Snapshot& snapshot, sim::ThingId holder) {
+    return static_cast<std::size_t>(
+        std::ranges::count(snapshot.things.things, holder, &sim::Thing::owner));
+}
+
 // The first character of each run: any others are numbered on from it.
 constexpr sim::CharacterId kWho = 1;
 
 // The same simulation, from scratch, each time one is wanted: with the
 // first character at the start, and any others where they start.
 sim::Simulation simulation_of(const Site& site) {
-    sim::Simulation simulation(site.dungeon.pieces, site.ground, site.dungeon.portals,
-                               site.dungeon.locks, site.nearby);
+    sim::Simulation simulation(site.dungeon.pieces, site.ground, site.dungeon.portals, site.nearby,
+                               game::kinds());
+    tell_of_locks(simulation, site.dungeon.locks);
     simulation.add(kWho, site.dungeon.start);
     sim::CharacterId next = kWho;
     for (const world::Position& start : site.others.starts) {
@@ -168,13 +201,12 @@ Site placed_site(const world::Dungeon& dungeon) {
     world::Dungeon given = dungeon;
     given.pieces.clear();
     given.portals.clear();
-    given.locks.clear();
     return {
         .dungeon = std::move(given),
         .ground = {},
         .nearby =
-            [groups = std::move(groups), portals = dungeon.portals, locks = dungeon.locks,
-             over](world::Cell low, world::Cell high) {
+            [groups = std::move(groups), portals = dungeon.portals, over](world::Cell low,
+                                                                          world::Cell high) {
                 sim::Placed placed;
                 for (const Group& group : groups) {
                     if (over(low, high, group.low, group.high)) {
@@ -185,13 +217,6 @@ Site placed_site(const world::Dungeon& dungeon) {
                     const world::Box reach = world::portal_reach(portal);
                     if (over(low, high, reach.low, reach.low + reach.size)) {
                         placed.portals.push_back(portal);
-                    }
-                }
-                for (const world::Lock& lock : locks) {
-                    const world::Cell key = world::cell_of(lock.key);
-                    if (over(low, high, lock.door.low, lock.door.low + lock.door.size) ||
-                        over(low, high, key, key + world::Cell(1, 0, 1))) {
-                        placed.locks.push_back(lock);
                     }
                 }
                 return placed;
@@ -448,10 +473,11 @@ std::vector<std::size_t> event_ticks(const Journal& journal) {
     for (std::size_t tick = 0; tick + 1 < journal.snapshots.size(); ++tick) {
         const sim::Snapshot& was = journal.snapshots.at(tick);
         const sim::Snapshot& is = journal.snapshots.at(tick + 1);
-        const sim::Controller& before = was.characters.front().controller;
-        const sim::Controller& after = is.characters.front().controller;
-        if (before.keys != after.keys || was.opened != is.opened ||
-            before.portals != after.portals) {
+        const sim::Snapshot::Character& before = was.characters.front();
+        const sim::Snapshot::Character& after = is.characters.front();
+        if (held_by(was, before.id) != held_by(is, after.id) ||
+            count_of(was, "door") != count_of(is, "door") ||
+            before.controller.portals != after.controller.portals) {
             ticks.push_back(tick);
         }
     }
@@ -542,7 +568,8 @@ struct Walked {
 
 Walked walk(const world::Dungeon& dungeon, const world::Position& start,
             const std::vector<world::Position>& places, std::size_t ticks) {
-    sim::Simulation simulation(dungeon.pieces, {}, dungeon.portals, dungeon.locks);
+    sim::Simulation simulation(dungeon.pieces, {}, dungeon.portals, {}, game::kinds());
+    tell_of_locks(simulation, dungeon.locks);
     simulation.add(kWho, start);
     bot::Walker walker(places);
     for (std::size_t tick = 0; tick < ticks && walker.places_reached() < places.size(); ++tick) {
@@ -551,7 +578,7 @@ Walked walk(const world::Dungeon& dungeon, const world::Position& start,
     return {
         .round = walker.places_reached() >= places.size() && simulation.falls(kWho) == 0,
         .portals = simulation.portals(kWho),
-        .doors = simulation.doors_opened().size(),
+        .doors = dungeon.locks.size() - count_of(simulation.save(), "door"),
     };
 }
 
@@ -698,7 +725,7 @@ bool plays_together(std::size_t ticks, const Journal& alone, const Journal& toge
         }
     }
     const sim::Snapshot& end = together.snapshots.back();
-    const sim::Controller& second = end.characters.at(1).controller;
+    const sim::Snapshot::Character& second = end.characters.at(1);
     const world::Lock& lock = here.dungeon.locks.front();
     sim::Simulation simulation = simulation_of(here);
     if (!simulation.restore(end)) {
@@ -706,8 +733,8 @@ bool plays_together(std::size_t ticks, const Journal& alone, const Journal& toge
     }
     const float past_door =
         world::from_to(world::position_of(lock.door.low), simulation.character(kWho + 1).feet).x;
-    if (end.opened != std::vector<std::uint64_t>{lock.id} || end.taken != end.opened ||
-        !second.keys.empty() || second.portals != 0 || past_door < 20.0F) {
+    if (count_of(end, "door") != 0 || lying(end, "key") != 0 || held_by(end, second.id) != 0 ||
+        second.controller.portals != 0 || past_door < 20.0F) {
         std::fprintf(stderr, "ersatsz-headless: a door one character opened was not open to "
                              "another that has not its key\n");
         good = false;
@@ -766,6 +793,282 @@ bool plays_meeting(const Journal& met) {
         good = false;
     }
     return good;
+}
+
+// The ids of things: makers that take from ranges of their own never give
+// the same id, what a maker does not use comes back and is handed out
+// again, what it used never is, and one that runs low is given more.
+bool ids_hold() {
+    sim::IdAllocator all;
+    sim::Ids one;
+    sim::Ids two;
+    one.add(all.grant());
+    two.add(all.grant());
+    std::set<sim::ThingId> given;
+    bool good = true;
+    for (int i = 0; i < 1000; ++i) {
+        good = given.insert(one.take()).second && given.insert(two.take()).second && good;
+    }
+    good = !given.contains(0) && good;
+    // The first rests and comes up again: it has the range it gave back,
+    // less what it used.
+    const std::vector<sim::IdRange> left = one.give_back();
+    all.take_back(left);
+    sim::Ids again;
+    again.add(all.grant());
+    good = left.size() == 1 && again.ranges() == left && good;
+    for (int i = 0; i < 1000; ++i) {
+        good = given.insert(again.take()).second && good;
+    }
+    // One with little left is given more before it runs out: here, the
+    // rest of what the last one gave back.
+    const sim::IdRange rest = again.give_back().front();
+    sim::Ids low;
+    low.add({.first = rest.first, .end = rest.first + 10});
+    all.take_back({{.first = rest.first + 10, .end = rest.end}});
+    all.refill(low);
+    good = low.left() == rest.size() && low.ranges().size() == 2 && good;
+    // When all is given back, what was never used is whole again: one run
+    // between the ids the two used, and all above the second's untouched.
+    all.take_back(low.give_back());
+    all.take_back(two.give_back());
+    const sim::ThingId first = sim::IdAllocator::kFirst;
+    const sim::ThingId second = first + sim::IdAllocator::kBlock;
+    good = *given.begin() == first &&
+           all.free() == std::vector<sim::IdRange>{{.first = first + 2000, .end = second}} &&
+           all.next() == second + 1000 && good;
+    if (!good) {
+        std::fprintf(stderr,
+                     "ersatsz-headless: the ids of things are not given as they should be\n");
+    }
+    return good;
+}
+
+// The baddies there are in a simulation.
+std::vector<sim::Seen> baddies_of(const sim::Simulation& simulation) {
+    std::vector<sim::Seen> baddies = simulation.things();
+    std::erase_if(baddies, [](const sim::Seen& thing) { return thing.kind != "baddie"; });
+    return baddies;
+}
+
+// A thing that a script drives and that walks: a baddie ten metres off,
+// over a sector's line, comes up to a character that stands still, stops
+// short of it and does not shove it; the same comes of going on from a
+// snapshot in a new simulation; and a character that lands on the baddie's
+// head is rid of it.
+bool baddie_chases() {
+    constexpr int kTicks = 360;
+    constexpr int kMidway = 150;
+    const world::Cell base(4096 - 12, 40, -2000);
+    const std::vector<world::Piece> floor = {
+        world::on_grid(world::Shape::Box,
+                       {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
+                       world::Surface::Stone, world::Side::East),
+    };
+    const world::Position start = world::position_of(base + world::Cell(4, 0, 10));
+    const world::Position lair = world::position_of(base + world::Cell(24, 0, 10));
+    const sim::Rules rules = {.characters_collide = true};
+    sim::Simulation simulation(floor, {}, {}, {}, game::kinds());
+    simulation.tell(lair, "baddie", {{"at", lair}});
+    simulation.add(kWho, start);
+    sim::Snapshot midway;
+    for (int tick = 0; tick < kTicks; ++tick) {
+        if (tick == kMidway) {
+            midway = simulation.save();
+        }
+        simulation.step({}, rules);
+    }
+    const std::vector<sim::Seen> came = baddies_of(simulation);
+    if (came.size() != 1) {
+        std::fprintf(stderr, "ersatsz-headless: a baddie told of is not there\n");
+        return false;
+    }
+    const world::Vec3 off = world::from_to(came.front().place, simulation.character(kWho).feet);
+    const world::Vec3 shoved = world::from_to(start, simulation.character(kWho).feet);
+    bool good = true;
+    if (std::hypot(off.x, off.z) > 1.5F || std::hypot(off.x, off.z) < 0.6F ||
+        std::hypot(shoved.x, shoved.z) > 0.01F) {
+        std::fprintf(stderr,
+                     "ersatsz-headless: a baddie did not come up to a character and stop: it is "
+                     "%.2f m off, and the character %.2f m from where it stood\n",
+                     static_cast<double>(std::hypot(off.x, off.z)),
+                     static_cast<double>(std::hypot(shoved.x, shoved.z)));
+        good = false;
+    }
+    sim::Simulation again(floor, {}, {}, {}, game::kinds());
+    if (!again.restore(midway)) {
+        return false;
+    }
+    for (int tick = kMidway; tick < kTicks; ++tick) {
+        again.step({}, rules);
+    }
+    if (again.hash() != simulation.hash()) {
+        std::fprintf(stderr, "ersatsz-headless: a baddie does not go the same from a snapshot\n");
+        good = false;
+    }
+    // Put down well over its head, the character falls and lands on it:
+    // it is there while the character is still high over it, and then
+    // gone.
+    static_cast<void>(simulation.remove(kWho));
+    simulation.add(kWho, world::moved(came.front().place, {0.0F, 3.0F, 0.0F}));
+    simulation.step({}, rules);
+    const bool there_yet = baddies_of(simulation).size() == 1;
+    for (int tick = 0; tick < 60; ++tick) {
+        simulation.step({}, rules);
+    }
+    if (!there_yet || !baddies_of(simulation).empty()) {
+        std::fprintf(stderr, "ersatsz-headless: a baddie is not rid of by being landed on, and "
+                             "only by that\n");
+        good = false;
+    }
+    return good;
+}
+
+// A number a thing carries by a name, or nought.
+double number_of(const sim::Value* carried) {
+    const double* number = carried != nullptr ? std::get_if<double>(carried) : nullptr;
+    return number != nullptr ? *number : 0.0;
+}
+
+// Rules for a check of what a turn asks for: a pile of coins, which does
+// nothing; a grabber, which adds the coins of any pile near it to its own
+// and destroys the pile; and a partition that, told to, makes a pile and
+// two grabbers by it.
+class Pile final : public sim::Kind {
+public:
+    void step(sim::Turn& /*turn*/) const override {}
+};
+
+class Grabber final : public sim::Kind {
+public:
+    void step(sim::Turn& turn) const override {
+        for (const sim::ThingId other : turn.near(4.0F)) {
+            const std::optional<sim::Seen> seen = turn.seen(other);
+            if (seen && seen->kind == "pile") {
+                turn.carry(turn.self(), "coins",
+                           number_of(turn.carried(turn.self(), "coins")) +
+                               number_of(turn.carried(other, "coins")));
+                turn.destroy(other);
+            }
+        }
+    }
+};
+
+class Setting final : public sim::Kind {
+public:
+    void step(sim::Turn& turn) const override {
+        for (const sim::Message& message : turn.messages()) {
+            const sim::Value* at = sim::value_of(message.with, "at");
+            if (const auto* place = at != nullptr ? std::get_if<world::Position>(at) : nullptr) {
+                static_cast<void>(turn.make("pile", *place, {{"coins", 5.0}}));
+                static_cast<void>(turn.make("grabber", *place, {}));
+                static_cast<void>(turn.make("grabber", *place, {}));
+            }
+        }
+    }
+};
+
+// Two turns that would each have the same pile in one tick: one has all
+// of it, and the other, whose turn came after, has nothing of what it
+// asked for, so that there are as many coins after as before.
+bool turns_are_whole(const std::vector<world::Piece>& floor, const world::Position& at) {
+    sim::Kinds kinds;
+    kinds.emplace("partition", std::make_unique<Setting>());
+    kinds.emplace("pile", std::make_unique<Pile>());
+    kinds.emplace("grabber", std::make_unique<Grabber>());
+    sim::Simulation simulation(floor, {}, {}, {}, std::move(kinds));
+    simulation.tell(at, "set", {{"at", at}});
+    simulation.add(kWho, at);
+    for (int tick = 0; tick < 4; ++tick) {
+        simulation.step({});
+    }
+    double coins = 0.0;
+    std::size_t piles = 0;
+    for (const sim::Seen& thing : simulation.things()) {
+        coins += number_of(simulation.carried(thing.id, "coins"));
+        piles += thing.kind == "pile" ? 1 : 0;
+    }
+    if (piles != 0 || coins != 5.0) {
+        std::fprintf(stderr,
+                     "ersatsz-headless: two turns that took one pile of 5 coins in a tick left "
+                     "%zu piles and %.0f coins\n",
+                     piles, coins);
+        return false;
+    }
+    return true;
+}
+
+// Things are owned, and are not lost: of two characters that come to a key
+// in one tick, one holds it; it goes out of the simulation with that
+// character, and is held again when the character is back with it; laid
+// down, it is there for another to take; and it is gone with whoever
+// holds it, and not before.
+bool things_are_owned() {
+    const world::Cell base(4096 - 12, 40, -1900);
+    const std::vector<world::Piece> floor = {
+        world::on_grid(world::Shape::Box,
+                       {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
+                       world::Surface::Stone, world::Side::East),
+    };
+    const world::Position at = world::position_of(base + world::Cell(4, 0, 10));
+    constexpr sim::CharacterId kOther = kWho + 1;
+    sim::Simulation simulation(floor, {}, {}, {}, game::kinds());
+    simulation.tell(at, "key", {{"at", at}, {"id", 7.0}});
+    simulation.add(kWho, at);
+    simulation.add(kOther, at);
+    const auto steps = [&](int ticks) {
+        for (int tick = 0; tick < ticks; ++tick) {
+            simulation.step({});
+        }
+    };
+    const auto keys = [&] { return count_of(simulation.save(), "key"); };
+    bool good = true;
+    const auto expect = [&](bool held, const char* what) {
+        if (!held) {
+            std::fprintf(stderr, "ersatsz-headless: %s\n", what);
+            good = false;
+        }
+    };
+    steps(4);
+    expect(keys() == 1 && simulation.held(kWho).size() == 1 && simulation.held(kOther).empty(),
+           "a key two characters came to in one tick is not held by just the first");
+    // Away, the first has taken it out with it: it is nowhere in the
+    // simulation, a snapshot of which stands the same, and it is held
+    // again when the character is back with it.
+    std::vector<sim::Thing> held = simulation.remove(kWho);
+    steps(4);
+    sim::Simulation again(floor, {}, {}, {}, game::kinds());
+    expect(held.size() == 1 && held.front().kind == "key" && held.front().owner == kWho &&
+               keys() == 0 && simulation.held(kOther).empty() && again.restore(simulation.save()) &&
+               again.hash() == simulation.hash(),
+           "what a character holds does not go out of the simulation with it");
+    // Given with what is not its own, and with the key twice, it holds the
+    // key once.
+    sim::Thing others = held.front();
+    others.id += 1;
+    others.owner = kOther;
+    held.push_back(others);
+    held.push_back(held.front());
+    simulation.add(kWho, at, held);
+    steps(2);
+    expect(keys() == 1 && simulation.held(kWho).size() == 1 && simulation.held(kOther).empty(),
+           "a character that is back does not hold just what it held");
+    // Laid down, it is the other's to take.
+    simulation.lay(simulation.held(kWho).front().id, world::moved(at, {12.0F, 0.0F, 0.0F}));
+    steps(2);
+    expect(lying(simulation.save(), "key") == 1, "a thing laid down does not lie there");
+    static_cast<void>(simulation.remove(kOther));
+    simulation.add(kOther, world::moved(at, {12.0F, 0.0F, 0.0F}));
+    steps(2);
+    expect(keys() == 1 && simulation.held(kOther).size() == 1 && simulation.held(kWho).empty(),
+           "a key laid down is not taken by one who comes to it");
+    // Taken out and not kept, a character is destroyed, and what it held.
+    expect(simulation.remove(kWho).empty() && keys() == 1,
+           "a character that held nothing took something with it");
+    static_cast<void>(simulation.remove(kOther));
+    expect(keys() == 0 && !simulation.has(kOther),
+           "what a character held is still there when the character is gone");
+    return turns_are_whole(floor, at) && good;
 }
 
 int run(std::size_t ticks) {
@@ -831,6 +1134,9 @@ int run(std::size_t ticks) {
         std::fprintf(stderr, "ersatsz-headless: the walk across the land went wrong\n");
         good = false;
     }
+    good = ids_hold() && good;
+    good = baddie_chases() && good;
+    good = things_are_owned() && good;
     good = stands_on_turned() && good;
     good = plays_made_dungeons() && good;
     return good ? 0 : 1;

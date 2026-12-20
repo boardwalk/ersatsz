@@ -2917,9 +2917,8 @@ void check_places() {
     }
     const world::PlacedNear none =
         places.near(hill - Cell(20'000, 0, 20'000), hill - Cell(19'000, 0, 19'000));
-    expect(near_groups == first.groups.size() && !all.portals.empty() &&
-               all.locks.size() >= first.dungeon.locks.size() && none.groups.empty() &&
-               none.portals.empty() && none.locks.empty(),
+    expect(near_groups == first.groups.size() && !all.portals.empty() && none.groups.empty() &&
+               none.portals.empty(),
            "what is placed over a square is everything there and nothing else");
 
     // Coming out of a way out.
@@ -2977,11 +2976,10 @@ void check_kept(const world::Places& places, world::Player player) {
                !record::read(*wrong_tower, not_a_site),
            "and what is not a site as kept does not read as one");
     player.feet = world::moved(player.start, {0.25F, 0.0F, -0.125F});
-    player.keys = {1, 65537};
     const std::optional<world::Player> again = kept_and_read(player);
     expect(again && again->number == 7 && again->sites == player.sites && again->done == 1 &&
                again->entered == player.entered && again->feet &&
-               again->feet->offset == player.feet->offset && again->keys == player.keys &&
+               again->feet->offset == player.feet->offset &&
                again->trail.played == player.trail.played &&
                again->trail.stays.size() == player.trail.stays.size() &&
                !player.trail.stays.empty() &&
@@ -2996,12 +2994,6 @@ void check_kept(const world::Places& places, world::Player player) {
     expect(!world::sound(unsound) && !world::sound(overlong),
            "a player with more done than gone into, or a stay longer than they have played, is "
            "not a sound one");
-    const world::Unlocked unlocked = {.taken = {1, 65537}, .opened = {65537}};
-    const std::optional<world::Unlocked> undone = kept_and_read(unlocked);
-    expect(undone && undone->taken == unlocked.taken && undone->opened == unlocked.opened &&
-               record::text_of(record::value_of(unlocked)) ==
-                   R"({"taken": [1, 65537], "opened": [65537]})",
-           "what has been unlocked in the world reads back as it was kept");
 }
 
 } // namespace
