@@ -306,6 +306,25 @@ LIBRARIES = [
         public_include_dirs=("include",),
         uses=("Vulkan-Headers",),
     ),
+    # Tracy, the profiler: what the program gives it, which its viewer,
+    # tracy-capture and tracy-csvexport read. Its version is the AUR's
+    # package of the viewer, since the two must speak the same protocol. It
+    # is on only in the profile configuration: elsewhere its zones are
+    # nothing and its one file compiles to nothing. It finds Vulkan's
+    # functions as the renderer does, through vkGetInstanceProcAddr.
+    Library(
+        name="tracy",
+        version="0.15.0",
+        sha256="3d57da54aa67d7875da1e8fecd0bd5957675cef73c27dd52bffb6ab8d290a5e6",
+        url="https://github.com/wolfpld/tracy/archive/refs/tags/v{version}.tar.gz",
+        archive_dir="tracy-{version}",
+        marker="public/TracyClient.cpp",
+        sources=("public/TracyClient.cpp",),
+        include_dirs=("public",),
+        public_include_dirs=("public",),
+        defines=("TRACY_VK_USE_SYMBOL_TABLE",),
+        uses=("Vulkan-Headers",),
+    ),
 ]
 
 
@@ -490,7 +509,7 @@ MODULES = [
     # What the program says of itself as it runs. Anything may use it.
     Module("logging"),
     # Work kept from holding a frame up: done aside, or a little a frame.
-    Module("work"),
+    Module("work", libraries=("tracy",)),
     Module("ease"),
     # Numbers that look random, the same from a seed everywhere.
     Module("chance"),
@@ -530,7 +549,7 @@ MODULES = [
     Module("session"),
     # The transport: how bytes get between machines.
     Module("net", libraries=("monocypher", "zstd")),
-    Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
+    Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator", "tracy")),
     Module("text", libraries=("stb",)),
     Module("interface", libraries=("Luau",)),
     # What the world is drawn as: its meshes, and what is shown of it.
@@ -564,6 +583,7 @@ MODULES = [
             "interface",
             "view",
         ),
+        libraries=("tracy",),
         sdl=True,
     ),
     # --- The checks: `build.py check` runs all but view and land.
@@ -653,6 +673,10 @@ CONFIGS = {
     "asan": ["-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
              "-fno-sanitize-recover=all"],
     "tsan": ["-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=thread"],
+    # Release, measured by Tracy: never shipped, since it listens for the
+    # profiler. Only on this machine, and it announces itself to nobody.
+    "profile": ["-O2", "-g", "-DNDEBUG", "-DTRACY_ENABLE", "-DTRACY_ONLY_LOCALHOST",
+                "-DTRACY_NO_BROADCAST"],
 }
 SANITIZER_PREFIX = "-fsanitize="
 

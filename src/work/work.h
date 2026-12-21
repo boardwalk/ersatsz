@@ -205,9 +205,13 @@ public:
     [[nodiscard]] std::size_t index() const noexcept {
         return index_;
     }
+    [[nodiscard]] const char* name() const noexcept {
+        return name_;
+    }
 
 private:
     std::size_t index_ = 0;
+    const char* name_;
 };
 
 // Whether an item of a kind may begin now.
@@ -216,13 +220,20 @@ private:
 // An item of a kind took so long, in milliseconds. Item says this itself.
 void took(const Kind& kind, double milliseconds) noexcept;
 
+// An item of a kind is begun, and is over, for the profiler: in a build
+// that has it, a zone named by the kind; otherwise nothing. Item says these
+// itself.
+[[nodiscard]] std::uint64_t begun(const Kind& kind) noexcept;
+void over(std::uint64_t zone) noexcept;
+
 // An item of work being done: from where this is made to the end of its
 // scope is counted as its kind's.
 class Item {
 public:
     explicit Item(const Kind& kind) noexcept
-        : kind_(kind), began_(std::chrono::steady_clock::now()) {}
+        : kind_(kind), began_(std::chrono::steady_clock::now()), zone_(begun(kind)) {}
     ~Item() {
+        over(zone_);
         took(kind_,
              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began_)
                  .count());
@@ -235,6 +246,7 @@ public:
 private:
     const Kind& kind_;
     std::chrono::steady_clock::time_point began_;
+    std::uint64_t zone_;
 };
 
 // Whether frames are paced, as they are in a window: there is an allowance

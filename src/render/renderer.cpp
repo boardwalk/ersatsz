@@ -5,6 +5,8 @@
 #include "render/shaders.h"
 #include "render/shapes.h"
 #include "render/vk.h"
+#include "tracy/Tracy.hpp"
+#include "tracy/TracyVulkan.hpp"
 #include "work/work.h"
 
 #include <VkBootstrap.h>
@@ -482,6 +484,7 @@ public:
                 vkDestroyFence(device_.device, frame.drawn, nullptr);
                 vkDestroyCommandPool(device_.device, frame.pool, nullptr);
             }
+            TracyVkDestroy(gpu_zones_);
             vkDestroyCommandPool(device_.device, utility_pool_, nullptr);
             vkDestroyDescriptorPool(device_.device, descriptor_pool_, nullptr);
             vkDestroyPipeline(device_.device, pipeline_, nullptr);
@@ -523,7 +526,8 @@ public:
 
     bool start() {
         if (!create_instance() || !create_device() || !create_pipeline() ||
-            !create_overlay_pipeline() || !create_frames() || !create_present() ||
+            !create_overlay_pipeline() || !create_frames() || !start_gpu_zones() ||
+            !create_present() ||
             !resize(options_.window ? options_.window->size_in_pixels() : options_.size) ||
             // A picture is of one pane, to begin with: so that whatever
             // stops FSR 3 from running here is found now.
@@ -615,12 +619,16 @@ public:
 
         Frame& frame = frames_.at(frame_index_);
         const Clock::time_point before_fence = Clock::now();
-        vkWaitForFences(device_.device, 1, &frame.drawn, VK_TRUE, UINT64_MAX);
+        {
+            ZoneScopedN("waiting for the GPU");
+            vkWaitForFences(device_.device, 1, &frame.drawn, VK_TRUE, UINT64_MAX);
+        }
         waited_.gpu += since(before_fence);
 
         std::uint32_t screen_image = 0;
         if (options_.window) {
             const Clock::time_point before_image = Clock::now();
+            ZoneScopedN("waiting for the screen");
             const VkResult acquired =
                 vkAcquireNextImageKHR(device_.device, swapchain_.swapchain, UINT64_MAX,
                                       frame.acquired, VK_NULL_HANDLE, &screen_image);
@@ -640,6 +648,7 @@ public:
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(frame.commands, &begin);
+        TracyVkCollect(gpu_zones_, frame.commands);
         if (!put_waiting_texels(frame)) {
             return false;
         }
@@ -651,7 +660,10 @@ public:
             record_pane(frame, pane, picture.panes.at(pane).scene, slot);
         }
         vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
-        record_overlay(frame, picture.overlay);
+        {
+            TracyVkZone(gpu_zones_, frame.commands, "overlay");
+            record_overlay(frame, picture.overlay);
+        }
         // That and the interface ready to be put together, for the screen
         // or by read_pixels.
         change_layout(frame.commands, interface_.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -660,6 +672,7 @@ public:
             VkImage image = images_.at(screen_image);
             change_layout(frame.commands, image, VK_IMAGE_LAYOUT_UNDEFINED,
                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            TracyVkZone(gpu_zones_, frame.commands, "to the screen");
             record_present(frame.commands, views_.at(screen_image), screen_pipeline_,
                            hdr10_ ? Encoding::Hdr10 : Encoding::Srgb);
             change_layout(frame.commands, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -667,6 +680,7 @@ public:
         }
         vkEndCommandBuffer(frame.commands);
 
+        ZoneScopedN("submitting");
         if (!submit(frame, screen_image)) {
             return false;
         }
@@ -693,6 +707,7 @@ public:
                        through.camera.position, through.origin, scene.jumped);
             const ViewCalls through_calls = write_frame_data(frame, scene, through.camera, before,
                                                              through.view, through_view, slot);
+            TracyVkZone(gpu_zones_, frame.commands, "seen through doorways");
             record_scene(frame, scene, through.view, through_calls, through_view, false);
         } else {
             // Nothing is followed onto the next picture seen through a
@@ -705,7 +720,10 @@ public:
             follow(followed_.at(screen), sees, camera.position, scene.origin, scene.jumped);
         const ViewCalls calls =
             write_frame_data(frame, scene, camera, before, scene.view, screen, slot);
-        record_scene(frame, scene, scene.view, calls, screen, seen);
+        {
+            TracyVkZone(gpu_zones_, frame.commands, "world");
+            record_scene(frame, scene, scene.view, calls, screen, seen);
+        }
         // The world brought up to the pane's size, from its light, how
         // that moved, and its depth.
         for (const Target* target : {&pane.screen.color, &pane.screen.moved}) {
@@ -718,6 +736,7 @@ public:
         if (as_drawn_) {
             pane.fsr3.forget();
         } else {
+            TracyVkZone(gpu_zones_, frame.commands, "FSR 3");
             pane.fsr3.record(frame.commands,
                              {
                                  .view_projection = sees,
@@ -918,6 +937,10 @@ private:
         hdr_metadata_ = surface_ != VK_NULL_HANDLE &&
                         chosen->enable_extension_if_present(VK_EXT_HDR_METADATA_EXTENSION_NAME);
 
+#ifdef TRACY_ENABLE
+        // So that the GPU's times are put on the CPU's clock exactly.
+        chosen->enable_extension_if_present(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+#endif
         auto device = vkb::DeviceBuilder(chosen.value()).build();
         if (!device) {
             return fail("could not open " + device_name_ + ": " + device.error().message());
@@ -1727,6 +1750,36 @@ private:
             vkCmdDraw(commands, 3, 1, 0, 0);
         }
         vkCmdEndRendering(commands);
+    }
+
+    // The profiler's view of the GPU, in a build that has it: each part of
+    // a frame timed by the GPU itself. Tracy begins it with commands of its
+    // own, in a pool of its own that lets it begin them twice.
+    // NOLINTNEXTLINE(readability-convert-member-functions-to-static): it is not, with Tracy.
+    bool start_gpu_zones() {
+#ifdef TRACY_ENABLE
+        VkCommandPoolCreateInfo pool_info{};
+        pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        pool_info.queueFamilyIndex = queue_family_;
+        VkCommandPool pool = VK_NULL_HANDLE;
+        if (const VkResult result = vkCreateCommandPool(device_.device, &pool_info, nullptr, &pool);
+            result != VK_SUCCESS) {
+            return fail("vkCreateCommandPool", result);
+        }
+        VkCommandBufferAllocateInfo allocate{};
+        allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        allocate.commandPool = pool;
+        allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocate.commandBufferCount = 1;
+        VkCommandBuffer commands = VK_NULL_HANDLE;
+        vkAllocateCommandBuffers(device_.device, &allocate, &commands);
+        gpu_zones_ =
+            TracyVkContextCalibrated(instance_.instance, device_.physical_device, device_.device,
+                                     queue_, commands, vkGetInstanceProcAddr, vkGetDeviceProcAddr);
+        vkDestroyCommandPool(device_.device, pool, nullptr);
+#endif
+        return true;
     }
 
     bool create_frames() {
@@ -2848,16 +2901,32 @@ private:
         rendering.pStencilAttachment = &depth;
         vkCmdBeginRendering(commands, &rendering);
         if (view.cut) {
+            TracyVkZone(gpu_zones_, commands, "cut into");
             record_cut_view(commands, view);
         } else if (view.inside) {
+            TracyVkZone(gpu_zones_, commands, "from inside the ground");
             record_view_from_inside(commands, view);
         } else {
-            for (const std::vector<DrawCall>* calls :
-                 {&view.solids, &view.others, &view.ground, &view.whole}) {
-                draw_calls(commands, *calls, with(pipeline_));
+            // Each its own zone, so that what costs is seen apart.
+            {
+                TracyVkZone(gpu_zones_, commands, "solids");
+                draw_calls(commands, view.solids, with(pipeline_));
+            }
+            {
+                TracyVkZone(gpu_zones_, commands, "others");
+                draw_calls(commands, view.others, with(pipeline_));
+            }
+            {
+                TracyVkZone(gpu_zones_, commands, "ground");
+                draw_calls(commands, view.ground, with(pipeline_));
+            }
+            {
+                TracyVkZone(gpu_zones_, commands, "whole");
+                draw_calls(commands, view.whole, with(pipeline_));
             }
         }
         if (scene.wires && !view.cut) {
+            TracyVkZone(gpu_zones_, commands, "wires");
             // The edges of the world's triangles, over what has been drawn
             // of them and hidden by whatever is nearer.
             How wires = with(wire_pipeline_);
@@ -2879,7 +2948,10 @@ private:
             doorways.where = VK_COMPARE_OP_EQUAL;
             doorways.with = kEntersBit;
         }
-        draw_calls(commands, view.doorways, doorways);
+        {
+            TracyVkZone(gpu_zones_, commands, "doorways");
+            draw_calls(commands, view.doorways, doorways);
+        }
         vkCmdEndRendering(commands);
 
         // The picture seen through doorways, and how it moved, are ready to
@@ -3150,6 +3222,8 @@ private:
     MeshId cube_;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
     VkCommandPool utility_pool_ = VK_NULL_HANDLE;
+    // The profiler's view of the GPU: nothing in a build without it.
+    [[maybe_unused]] TracyVkCtx gpu_zones_ = nullptr;
     std::array<Frame, kFramesInFlight> frames_;
     std::size_t frame_index_ = 0;
 

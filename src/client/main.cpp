@@ -170,6 +170,7 @@
 #include "session/carry.h"
 #include "settings/settings.h"
 #include "sim/sim.h"
+#include "tracy/Tracy.hpp"
 #include "work/work.h"
 #include "world/position.h"
 
@@ -503,6 +504,7 @@ void answer_keys(const SDL_Event& event, Asked& asked) {
 // played.
 Asked handle_events(interface::Host* host, const client::Stage& stage, client::StageShare& shared,
                     std::vector<SDL_Event>* for_stage) {
+    ZoneScopedN("events");
     Asked asked;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -567,6 +569,7 @@ bool save_frame(render::Renderer& renderer, const char* path) {
 // Saves the frame just drawn as the next unused numbered file in the folder
 // screenshots in the game's own folder for the user, and says where.
 void save_screenshot(render::Renderer& renderer) {
+    ZoneScopedN("screenshot");
     const std::optional<std::filesystem::path> own = own_folder();
     if (!own) {
         logging::error(kLog, "there is no folder of the game's own to save in");
@@ -993,11 +996,13 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
 // Draws what the stage shows now, and what goes over it. False, having said
 // why, if it could not.
 bool draw(render::Renderer& renderer, const client::Stage& stage, Interface& interface) {
+    ZoneScopedN("drawing");
     render::Picture picture;
     picture.panes = stage.panes();
     picture.render_scale = kRenderScale.get();
     picture.sharpening = kSharpening.get();
     if (interface.host) {
+        ZoneScopedN("interface");
         interface.host->poll();
         const render::Extent size = renderer.picture_size();
         interface.host->frame(interface.facts, static_cast<float>(size.width),
@@ -1086,6 +1091,7 @@ Measure begin_measure(SDL_Window* window) {
 // turn, besides what drawing it waited, and its ticks took `ticked`.
 void measure_frame(Measure& measure, const render::Renderer& renderer, const Asked& asked,
                    Uint64 frame, Uint64 held, Uint64 ticked) {
+    ZoneScopedN("measuring");
     if (measure.window == nullptr) {
         return;
     }
@@ -1129,6 +1135,7 @@ std::optional<Frame> advance(const Options& options, const Session& session, cli
                              TickTimer& timer, Clock& clock, Uint64& frame, bool& over,
                              std::vector<SDL_Event> events,
                              std::vector<interface::Request> requests) {
+    ZoneScopedN("ticks");
     if (over) {
         return std::nullopt;
     }
@@ -1148,6 +1155,7 @@ std::optional<Frame> advance(const Options& options, const Session& session, cli
 // one is: marked if a screenshot was asked for, which says so.
 void record(const Session& session, const Asked& asked, const Frame& played, client::Stage& stage,
             Uint64 frame) {
+    ZoneScopedN("recording");
     if (session.recorder == nullptr) {
         if (asked.screenshot) {
             logging::info(kLog, "that is frame {}", frame);
@@ -1199,6 +1207,7 @@ bool start_interface(const Options& options, Interface& interface) {
 void tell_interface(const Options& options, const client::Stage& stage, const TickTimer& timer,
                     Uint64 frame, FrameTimer& frames, std::optional<Readout>& readout,
                     Interface& interface) {
+    ZoneScopedN("telling the interface");
     if (!options.headless) {
         read_out(frames, readout);
     }
@@ -1291,6 +1300,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         quit = asked.quit;
         running = !asked.quit && !stage.over() &&
                   (options.frame_limit == 0 || frame < options.frame_limit);
+        FrameMark;
     }
     return true;
 }

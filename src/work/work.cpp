@@ -1,18 +1,22 @@
 #include "work/work.h"
 
 #include "logging/logging.h"
+#include "tracy/Tracy.hpp"
+#include "tracy/TracyC.h"
 
 #include <algorithm>
 #include <array>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <format>
 #include <functional>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -63,6 +67,9 @@ public:
 
 private:
     void run() {
+#ifdef TRACY_ENABLE
+        tracy::SetThreadName("work");
+#endif
         for (;;) {
             std::function<void()> job;
             {
@@ -74,6 +81,7 @@ private:
                 job = std::move(waiting_.front());
                 waiting_.pop_front();
             }
+            ZoneScopedN("aside");
             job();
         }
     }
@@ -233,7 +241,7 @@ std::size_t threads() {
     return pool().threads();
 }
 
-Kind::Kind(const char* name) noexcept {
+Kind::Kind(const char* name) noexcept : name_(name) {
     try {
         State& all = state();
         index_ = all.sorts.size();
@@ -242,6 +250,27 @@ Kind::Kind(const char* name) noexcept {
         // With no room to count it apart, it is counted as the first.
         index_ = 0;
     }
+}
+
+std::uint64_t begun([[maybe_unused]] const Kind& kind) noexcept {
+#ifdef TRACY_ENABLE
+    constexpr std::string_view kFile = __FILE__;
+    constexpr std::string_view kFunction = "work::Item";
+    const std::uint64_t place =
+        ___tracy_alloc_srcloc_name(__LINE__, kFile.data(), kFile.size(), kFunction.data(),
+                                   kFunction.size(), kind.name(), std::strlen(kind.name()), 0);
+    const TracyCZoneCtx zone = ___tracy_emit_zone_begin_alloc(place, 1);
+    return (std::uint64_t{zone.id} << 1U) | (zone.active != 0 ? 1U : 0U);
+#else
+    return 0;
+#endif
+}
+
+void over([[maybe_unused]] std::uint64_t zone) noexcept {
+#ifdef TRACY_ENABLE
+    ___tracy_emit_zone_end(TracyCZoneCtx{.id = static_cast<std::uint32_t>(zone >> 1U),
+                                         .active = static_cast<std::int32_t>(zone & 1U)});
+#endif
 }
 
 bool may_begin(const Kind& kind) noexcept {
