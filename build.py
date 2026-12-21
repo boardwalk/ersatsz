@@ -381,10 +381,6 @@ CHECK_CHECKSUM = "2f15af89857f5aac"
 # configuration. It was recorded on x86-64 Linux.
 SCRIPT_CHECKSUM = "c3095fc16ff337c7"
 
-# What src/physicscheck prints: a checksum of every tick of a Jolt scene. The
-# same rule again, and also recorded on x86-64 Linux.
-PHYSICS_CHECKSUM = "c086281db64cff95"
-
 # The frames `build.py check` draws and the pictures they have to match: for
 # each, the client's arguments and the picture's name under tests/render. A
 # check that fails says which folder it left its frames in. After an intended
@@ -411,7 +407,6 @@ RENDER_CHECKS = {
     "widgets": ["--scene", "land", "--frames", "30", "--interface", "gallery"],
     # The menu the game begins with.
     "menu": ["--scene", "menu", "--frames", "30", "--interface", "main"],
-    "tumble": ["--scene", "tumble", "--frames", "240"],
     # The way out of a made dungeon, with what is seen through its doorway.
     "doorway": [
         "--scene", "made", "--frames", "3850", "--camera", "-0.7,0.15,6",
@@ -478,7 +473,6 @@ MODULES = [
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
     Module("text", libraries=("stb",)),
     Module("interface", libraries=("Luau",)),
-    Module("tumble", libraries=("Jolt",)),
     # What the world is drawn as: its meshes, and what is shown of it.
     Module("view"),
     Module(
@@ -501,7 +495,6 @@ MODULES = [
             "session",
             "game",
             "net",
-            "tumble",
             "text",
             "interface",
             "view",
@@ -567,12 +560,6 @@ MODULES = [
         program="ersatsz-interfacecheck",
         uses=("logging", "interface", "text", "settings", "record"),
         libraries=("Luau",),
-        shipped=False,
-    ),
-    Module(
-        "physicscheck",
-        program="ersatsz-physicscheck",
-        uses=("logging", "tumble", "physics"),
         shipped=False,
     ),
 ]
@@ -1166,7 +1153,6 @@ def check(plan: Plan, config: str, wrote: Path) -> None:
         checks = [
             ("simulation", "CHECK_CHECKSUM", CHECK_CHECKSUM, [plan.programs["headless"], str(CHECK_TICKS)]),
             ("script", "SCRIPT_CHECKSUM", SCRIPT_CHECKSUM, [plan.programs["scriptcheck"]]),
-            ("physics", "PHYSICS_CHECKSUM", PHYSICS_CHECKSUM, [plan.programs["physicscheck"]]),
         ]  # fmt: skip
         sums = [start(command) for _, _, _, command in checks]
         frames = start_rendering(plan, start, wrote)

@@ -9,8 +9,7 @@
 //                   looked for from where the game is run; or, left over
 //                   from building it, dungeon, one dungeon; made, a dungeon
 //                   made by rule, from seed 1 unless given as made:SEED;
-//                   land, a made-up stretch of ground to try its shapes on;
-//                   or tumble, the physics test scene
+//                   or land, a made-up stretch of ground to try its shapes on
 //   --bot           let a bot play the dungeon; in the world scene, walk the
 //                   player's way from site to site
 //   --map-land      in the world scene, the land as the map makes it, hills,
@@ -845,9 +844,6 @@ std::unique_ptr<client::Stage> make_stage(const Options& options, render::Render
     }
     if (options.scene == "world") {
         return client::make_world_stage(renderer, world_setup(options, keep));
-    }
-    if (options.scene == "tumble") {
-        return client::make_tumble_stage(renderer);
     }
     return nullptr;
 }

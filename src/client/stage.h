@@ -304,7 +304,4 @@ std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldS
 std::unique_ptr<Stage> make_replay_stage(render::Renderer& renderer, std::string_view before,
                                          const std::string& map, bool steady);
 
-// The physics test scene from src/tumble.
-std::unique_ptr<Stage> make_tumble_stage(render::Renderer& renderer);
-
 } // namespace client
