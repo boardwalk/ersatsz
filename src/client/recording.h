@@ -49,6 +49,12 @@ public:
     // Adds the next frame.
     void frame(const RecordedFrame& frame);
 
+    // How many frames it has: the number of the last, as a replay counts
+    // them, from 1.
+    [[nodiscard]] std::uint64_t frames() const {
+        return frames_;
+    }
+
 private:
     std::ofstream file_;
     std::uint64_t frames_ = 0;

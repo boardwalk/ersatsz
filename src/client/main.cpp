@@ -1162,8 +1162,11 @@ void record(const Session& session, const Asked& asked, const Frame& played, cli
         .taped = stage.taped().value_or(std::string()),
     };
     session.recorder->frame(now);
+    // Numbered as the recording is, which begins after whatever came
+    // before it in the session, such as the menu.
     if (now.marked) {
-        logging::info(kLog, "marked frame {} of {}", frame, session.recorded_to.string());
+        logging::info(kLog, "marked frame {} of {}", session.recorder->frames(),
+                      session.recorded_to.string());
     }
 }
 
