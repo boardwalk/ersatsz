@@ -7,10 +7,11 @@
 // May be in sight: its mesh's box, moved as the instance is, wider by as
 // far as the ground's far form moves a corner sideways and lower by as far
 // as the world's curve takes its furthest side down, is not wholly outside
-// any side of what the camera sees. Those four sides meet at the camera, so
-// nothing behind it is drawn; but nothing is left out for being nearer than
-// the nearest it sees, or further than the furthest, since a cut counts the
-// sides of things wherever they are along the line of sight.
+// any side of what the camera sees, nor of the plane a cut by one keeps
+// what is beyond. Those four sides meet at the camera, so nothing behind it
+// is drawn; but nothing is left out for being nearer than the nearest it
+// sees, or further than the furthest, since a cut counts the sides of
+// things wherever they are along the line of sight.
 //
 // In three passes over the slots, each a workgroup of kWide at a time:
 // `count` counts how many of each list each workgroup has, `scan` works out
@@ -30,10 +31,11 @@ static const uint kMostRings = 12;
 // What each view is culled by.
 struct View
 {
-    // The sides of what the camera sees: a point is on the inside of one
-    // where the dot product of it with xyz, plus w, is not less than
-    // nothing. xyz is of length one, so that is in metres.
-    float4 planes[4];
+    // The sides of what the camera sees, and a plane that what it sees is
+    // beyond: a point is on the inside of one where the dot product of it
+    // with xyz, plus w, is not less than nothing. xyz is of length one, so
+    // that is in metres.
+    float4 planes[5];
     // xyz: where the view is measured from, in whole metres.
     int4 origin;
     // xyz: where the camera is; w: the radius of the planet the world curves
@@ -130,7 +132,7 @@ bool in_sight(uint view, Instance instance, Mesh mesh)
         float out = max(length(away) - seen.curve.x, 0.0);
         least.y -= (out * out) / (2.0 * seen.eye.w);
     }
-    for (uint side = 0; side < 4; ++side)
+    for (uint side = 0; side < 5; ++side)
     {
         float4 plane = seen.planes[side];
         float3 furthest = float3(plane.x >= 0.0 ? most.x : least.x, plane.y >= 0.0 ? most.y : least.y,

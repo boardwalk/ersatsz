@@ -517,7 +517,7 @@ public:
         const world::Position target = world::moved(
             view, {scene.camera.target.x, scene.camera.target.y, scene.camera.target.z});
         if (const std::optional<world::Portal> portal = looked_through(eye, target)) {
-            scene.through = seen_through(*portal, scene.camera, eye, target);
+            scene.through = seen_through(*portal, scene.camera, view, eye, target);
         } else {
             coming_out_.keep({});
         }
@@ -555,10 +555,12 @@ public:
     }
 
     // What is seen through the doorway of `portal`, by `camera`, at `eye`
-    // looking at `target`: the world beyond where the portal goes, from the
-    // camera carried through the portal.
+    // looking at `target`, in a scene measured from `measured_from`: the
+    // world beyond where the portal goes, from the camera carried through
+    // the portal.
     [[nodiscard]] render::Through seen_through(const world::Portal& portal,
                                                const render::Camera& camera,
+                                               const world::Position& measured_from,
                                                const world::Position& eye,
                                                const world::Position& target) const {
         const world::Position far_eye = world::through(portal, eye);
@@ -574,6 +576,7 @@ public:
                     std::int64_t{view.sector.z} * world::kSectorSize,
                 },
             .view = {},
+            .doorway = doorway(portal, measured_from),
         };
         through.camera.position = to_render(world::from_to(view, far_eye));
         through.camera.target = to_render(world::from_to(view, far_target));
@@ -1102,24 +1105,26 @@ private:
     portal_instances(const world::Position& view) const {
         std::vector<render::Instance> instances;
         instances.reserve(portals_.size());
-        const render::Vec3 half(kDoorwayThick * 0.5F, world::kPortalHigh * 0.5F,
-                                world::kPortalWide * 0.5F);
         for (const world::Portal& portal : portals_) {
-            // Turned about the upright so that its thin side, along east to
-            // begin with, faces the way it faces.
-            const float turn =
-                static_cast<float>(portal.facing) * -0.5F * std::numbers::pi_v<float>;
-            const world::Position middle =
-                world::moved(portal.at, {0.0F, world::kPortalHigh * 0.5F, 0.0F});
-            instances.push_back({
-                .mesh = cube_,
-                .transform = render::transform(
-                    to_render(world::from_to(view, middle)),
-                    render::Quat(0.0F, std::sin(turn * 0.5F), 0.0F, std::cos(turn * 0.5F)), half),
-                .color = {},
-            });
+            instances.push_back({.mesh = cube_, .transform = doorway(portal, view), .color = {}});
         }
         return instances;
+    }
+
+    // Where the cube from -1 to 1 is put to be the doorway of `portal`, as
+    // measured from `view`.
+    [[nodiscard]] static render::Mat4 doorway(const world::Portal& portal,
+                                              const world::Position& view) {
+        const render::Vec3 half(kDoorwayThick * 0.5F, world::kPortalHigh * 0.5F,
+                                world::kPortalWide * 0.5F);
+        // Turned about the upright so that its thin side, along east to
+        // begin with, faces the way it faces.
+        const float turn = static_cast<float>(portal.facing) * -0.5F * std::numbers::pi_v<float>;
+        const world::Position middle =
+            world::moved(portal.at, {0.0F, world::kPortalHigh * 0.5F, 0.0F});
+        return render::transform(
+            to_render(world::from_to(view, middle)),
+            render::Quat(0.0F, std::sin(turn * 0.5F), 0.0F, std::cos(turn * 0.5F)), half);
     }
 
     // The character's body with its feet at `feet`, facing `facing`: a

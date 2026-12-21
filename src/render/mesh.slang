@@ -55,6 +55,9 @@ struct Globals
     // south; z, from how far; w, by how far, or 0 for none. The second's x,
     // how far a whole share of a corner's far shift is.
     float4 rings[kMostRings * 2];
+    // The pixels of what is seen through doorways that are drawn: from xy up
+    // to but not including zw.
+    int4 window;
 };
 
 // One the renderer keeps: see Instance in scene.h.
@@ -341,6 +344,10 @@ Drawn fragment_window(VertexOutput input)
         discard;
     }
     const int3 pixel = int3(int2(input.position.xy), 0);
+    if (any(pixel.xy < globals.window.xy) || any(pixel.xy >= globals.window.zw))
+    {
+        return drawn(float4(globals.background.rgb, 1.0), input);
+    }
     Drawn result;
     result.color = through.Load(pixel);
     result.moved = through_moved.Load(pixel);

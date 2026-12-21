@@ -217,6 +217,10 @@ struct Through {
     // Where it is measured from, as Scene::origin is.
     std::array<std::int64_t, 3> origin{};
     View view;
+    // The doorway it is seen through, as the scene is measured: where a cube
+    // from -1 to 1 on every axis is put to fill it. Only what is seen through
+    // that part of the picture is drawn; other doorways show the background.
+    std::optional<Mat4> doorway;
 };
 
 // A colour in linear light, and how much it covers, from 0 to 1, by which it

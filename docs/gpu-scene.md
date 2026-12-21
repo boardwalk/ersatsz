@@ -201,4 +201,26 @@ in Tracy in the profile build; Tracy's GPU zones gain the cull.
    The solids, the dungeon's pieces, now cost the most of what is
    drawn, with FSR 3 at 2.3 ms.
 3. **Portals narrowed to their doorways.** The rectangle, the doorway's
-   plane, the scissor. The second mark measured again.
+   plane, the scissor. The second mark measured again. Done 2026-12-21.
+
+   As built: a scene's `Through` says which doorway it is seen through,
+   as the transform that puts the cube from -1 to 1 in it. The renderer
+   takes its corners to the screen, lowered by the curve, unless one is
+   nearer than the camera sees; the rectangle they cover, two pixels wider
+   each way, narrows the four sides the doorway's view is culled by, its
+   cut's plane is a fifth, and its drawing is scissored to the same
+   rectangle. Its camera sees as the screen's, carried through the portal,
+   so the doorway is in the same part of both pictures. Outside the
+   rectangle the picture keeps the colour it starts as, so any other
+   doorway in sight shows the background there, as it does with nothing
+   seen through; before, it showed the nearest doorway's view from the
+   wrong camera. Pictures as before, to the pixel, in the checks and in
+   twelve frames across the profiled recording; the doorway check's
+   picture shows a doorway with the land beyond it.
+
+   Measured at the second mark: seen through doorways 2.03 → 1.26 ms of
+   the GPU, its draws 942 → 2. What is left there is the dungeon's
+   pieces, one mesh of about 1.2 million triangles, which culling whole
+   meshes cannot narrow: the solids cost 1.07 ms on the screen and 1.22
+   ms through the doorway, counted and then drawn. Split into parts, they
+   would be culled like the ground.

@@ -148,6 +148,9 @@ struct Globals {
     std::array<std::int32_t, 4> origin{}; // where the view is measured from, in whole metres
     // How each ring of the ground turns into its far form, two for each.
     std::array<std::array<float, 4>, kMostRings * 2> rings{};
+    // The pixels drawn of what is seen through doorways, from the first two
+    // up to the second two.
+    std::array<std::int32_t, 4> window{};
 };
 
 struct InstanceData {
@@ -168,9 +171,20 @@ struct DrawData {
     std::uint32_t listed = 0;
 };
 
+// The part of a pane's picture that what is seen through its doorway is
+// drawn in: in clip space, as a share of w, a little wider than the doorway
+// covers; and in the world's pixels.
+struct Opening {
+    float left = -1.0F;
+    float top = -1.0F;
+    float right = 1.0F;
+    float bottom = 1.0F;
+    VkRect2D pixels{};
+};
+
 // What cull.slang's View looks like in memory.
 struct CullView {
-    std::array<std::array<float, 4>, 4> planes{};
+    std::array<std::array<float, 4>, 5> planes{};
     std::array<std::int32_t, 4> origin{};
     std::array<float, 4> eye{};   // and the curve's radius
     std::array<float, 4> curve{}; // where the curve starts
@@ -3187,14 +3201,20 @@ private:
             const Scene& scene = picture.panes.at(pane).scene;
             const std::size_t screen = (pane * kViews) + kScreen;
             bits.at(screen) = scene.view.seen;
-            params.views.at(screen) =
-                culled_by(panes_.at(pane), scene, scene.camera, scene.view, scene.origin);
+            const PaneState& state = panes_.at(pane);
+            Opening& window = windows_.at(pane);
+            window = window_of(state, scene);
+            params.views.at(screen) = culled_by(state, scene, scene.camera, scene.view,
+                                                scene.origin, window_of(state, Scene{}));
             if (scene.through) {
+                // The doorway's view as seen through the doorway: its camera
+                // sees as the screen's does, carried through the portal, so
+                // the doorway is in the same part of its picture.
                 const Through& through = *scene.through;
                 const std::size_t beyond = (pane * kViews) + kThrough;
                 bits.at(beyond) = through.view.seen;
                 params.views.at(beyond) =
-                    culled_by(panes_.at(pane), scene, through.camera, through.view, through.origin);
+                    culled_by(state, scene, through.camera, through.view, through.origin, window);
             }
         }
         std::uint32_t first = 0;
@@ -3226,11 +3246,112 @@ private:
         vmaFlushAllocation(allocator_, frame.cull_params.allocation, 0, VK_WHOLE_SIZE);
     }
 
+    // Where on the screen of `pane` the doorway that `scene` sees through
+    // is, as the least and most of x and y in clip space as shares of w;
+    // or nothing, if none is seen through, or some of it is nearer than the
+    // camera sees.
+    [[nodiscard]] static std::optional<std::array<float, 4>> doorway_covers(const PaneState& pane,
+                                                                            const Scene& scene) {
+        if (!scene.through || !scene.through->doorway) {
+            return std::nullopt;
+        }
+        const Mat4& doorway = *scene.through->doorway;
+        const Camera& camera = scene.camera;
+        const Mat4 sees = view_projection(pane, camera);
+        std::array<float, 4> covers = {
+            std::numeric_limits<float>::max(),
+            std::numeric_limits<float>::max(),
+            std::numeric_limits<float>::lowest(),
+            std::numeric_limits<float>::lowest(),
+        };
+        for (std::uint32_t corner = 0; corner < 8; ++corner) {
+            std::array<float, 4> at = applied(doorway, {
+                                                           (corner & 1U) != 0 ? 1.0F : -1.0F,
+                                                           (corner & 2U) != 0 ? 1.0F : -1.0F,
+                                                           (corner & 4U) != 0 ? 1.0F : -1.0F,
+                                                           1.0F,
+                                                       });
+            // Lowered by the world's curve, as mesh.slang draws it.
+            if (scene.curve_radius > 0.0F) {
+                const float out =
+                    std::max(std::hypot(at[0] - camera.position.x, at[2] - camera.position.z) -
+                                 scene.curve_from,
+                             0.0F);
+                at[1] -= (out * out) / (2.0F * scene.curve_radius);
+            }
+            const std::array<float, 4> clip = applied(sees, at);
+            if (clip[3] < camera.near) {
+                return std::nullopt;
+            }
+            covers[0] = std::min(covers[0], clip[0] / clip[3]);
+            covers[1] = std::min(covers[1], clip[1] / clip[3]);
+            covers[2] = std::max(covers[2], clip[0] / clip[3]);
+            covers[3] = std::max(covers[3], clip[1] / clip[3]);
+        }
+        return covers;
+    }
+
+    // `point` as `matrix` takes it.
+    [[nodiscard]] static std::array<float, 4> applied(const Mat4& matrix,
+                                                      const std::array<float, 4>& point) {
+        std::array<float, 4> result{};
+        for (int row = 0; row < 4; ++row) {
+            for (int column = 0; column < 4; ++column) {
+                result.at(static_cast<std::size_t>(row)) +=
+                    matrix.at(column, row) * point.at(static_cast<std::size_t>(column));
+            }
+        }
+        return result;
+    }
+
+    // The part of the picture of `pane`, drawing `scene`, that its doorway's
+    // view is drawn in: where the doorway is on the screen, or all of it.
+    [[nodiscard]] static Opening window_of(const PaneState& pane, const Scene& scene) {
+        // Wider each way by two pixels, which is more than FSR 3's jitter
+        // ever moves anything.
+        const float wider_x = 4.0F / static_cast<float>(std::max(pane.world.width, 1U));
+        const float wider_y = 4.0F / static_cast<float>(std::max(pane.world.height, 1U));
+        Opening window{
+            .left = -1.0F - wider_x,
+            .top = -1.0F - wider_y,
+            .right = 1.0F + wider_x,
+            .bottom = 1.0F + wider_y,
+            .pixels = {},
+        };
+        if (const std::optional<std::array<float, 4>> covers = doorway_covers(pane, scene)) {
+            window.left = std::clamp((*covers)[0] - wider_x, window.left, window.right);
+            window.top = std::clamp((*covers)[1] - wider_y, window.top, window.bottom);
+            window.right = std::clamp((*covers)[2] + wider_x, window.left, window.right);
+            window.bottom = std::clamp((*covers)[3] + wider_y, window.top, window.bottom);
+        }
+        // Clip space runs from -1 at the left and top to 1 at the right and
+        // bottom: see perspective() in math.h.
+        const auto pixel = [](float at, std::uint32_t across, bool up) {
+            const float exact = (at + 1.0F) * 0.5F * static_cast<float>(across);
+            const float whole = up ? std::ceil(exact) : std::floor(exact);
+            return static_cast<std::int32_t>(std::clamp(whole, 0.0F, static_cast<float>(across)));
+        };
+        const std::int32_t left = pixel(window.left, pane.world.width, false);
+        const std::int32_t top = pixel(window.top, pane.world.height, false);
+        const std::int32_t right = std::max(pixel(window.right, pane.world.width, true), left);
+        const std::int32_t bottom = std::max(pixel(window.bottom, pane.world.height, true), top);
+        window.pixels = {
+            .offset = {.x = left, .y = top},
+            .extent =
+                {
+                    .width = static_cast<std::uint32_t>(right - left),
+                    .height = static_cast<std::uint32_t>(bottom - top),
+                },
+        };
+        return window;
+    }
+
     // What a view, of `scene`, from `camera`, measured from `origin`, is
-    // culled by.
+    // culled by: what of it is in `window`.
     [[nodiscard]] static CullView culled_by(const PaneState& pane, const Scene& scene,
                                             const Camera& camera, const View& view,
-                                            const std::array<std::int64_t, 3>& origin) {
+                                            const std::array<std::int64_t, 3>& origin,
+                                            const Opening& window) {
         CullView culled;
         const Mat4 sees = view_projection(pane, camera);
         const auto row = [&sees](int number) {
@@ -3241,25 +3362,21 @@ private:
                 sees.at(3, number),
             };
         };
-        // Wider each way by two pixels, which is more than FSR 3's jitter
-        // ever moves anything.
-        const float wider_x = 4.0F / static_cast<float>(std::max(pane.world.width, 1U));
-        const float wider_y = 4.0F / static_cast<float>(std::max(pane.world.height, 1U));
-        // Inside each side, x or y is no further from the middle than w,
-        // a little more.
+        // Inside a side, x or y is on its side of the window's edge, as a
+        // share of w: x - left w, right w - x, and the same for y, are not
+        // less than nothing.
         const std::array<float, 4> w = row(3);
-        const std::array<std::pair<std::array<float, 4>, float>, 4> sides = {
-            std::pair{row(0), 1.0F + wider_x},
-            std::pair{row(0), -1.0F - wider_x},
-            std::pair{row(1), 1.0F + wider_y},
-            std::pair{row(1), -1.0F - wider_y},
+        const std::array<std::tuple<std::array<float, 4>, float, float>, 4> sides = {
+            std::tuple{row(0), window.left, 1.0F},
+            std::tuple{row(0), window.right, -1.0F},
+            std::tuple{row(1), window.top, 1.0F},
+            std::tuple{row(1), window.bottom, -1.0F},
         };
         for (std::size_t side = 0; side < sides.size(); ++side) {
-            const auto& [of, by] = sides.at(side);
-            const float sign = by < 0.0F ? -1.0F : 1.0F;
+            const auto& [of, edge, sign] = sides.at(side);
             std::array<float, 4> plane{};
             for (std::size_t i = 0; i < 4; ++i) {
-                plane.at(i) = (w.at(i) * std::abs(by)) + (sign * of.at(i));
+                plane.at(i) = sign * (of.at(i) - (edge * w.at(i)));
             }
             const float length = std::hypot(plane[0], plane[1], plane[2]);
             if (length > 0.0F) {
@@ -3268,6 +3385,20 @@ private:
                 }
             }
             culled.planes.at(side) = plane;
+        }
+        // What a cut by a plane keeps; or everything.
+        culled.planes.at(4) = {0.0F, 0.0F, 0.0F, 1.0F};
+        if (view.cut && view.cut->beyond) {
+            const Cut::Plane& plane = *view.cut->beyond;
+            const float length = std::sqrt(dot(plane.toward, plane.toward));
+            if (length > 0.0F) {
+                culled.planes.at(4) = {
+                    plane.toward.x / length,
+                    plane.toward.y / length,
+                    plane.toward.z / length,
+                    -plane.from / length,
+                };
+            }
         }
         const auto metres = [](std::int64_t value) {
             return static_cast<std::int32_t>(
@@ -3403,6 +3534,13 @@ private:
                                          std::numeric_limits<std::int32_t>::max()));
         };
         globals.origin = {metres(origin[0]), metres(origin[1]), metres(origin[2]), 0};
+        const VkRect2D& window = windows_.at(which / kViews).pixels;
+        globals.window = {
+            window.offset.x,
+            window.offset.y,
+            window.offset.x + static_cast<std::int32_t>(window.extent.width),
+            window.offset.y + static_cast<std::int32_t>(window.extent.height),
+        };
         for (std::size_t ring = 0; ring < std::min(view.rings.size(), kMostRings); ++ring) {
             const FarForm& far = view.rings[ring];
             globals.rings.at(ring * 2) = {far.round.x, far.round.z, far.from, far.to};
@@ -3516,7 +3654,9 @@ private:
             .maxDepth = 1.0F,
         };
         vkCmdSetViewport(commands, 0, 1, &viewport);
-        vkCmdSetScissor(commands, 0, 1, &area);
+        // What is seen through doorways is only drawn where its doorway is,
+        // and starts as the rest does.
+        vkCmdSetScissor(commands, 0, 1, screen ? &area : &windows_.at(which / kViews).pixels);
         vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
                                 &frame.sets.at(which), 0, nullptr);
         const VkDeviceSize offset = 0;
@@ -3944,6 +4084,8 @@ private:
     };
     std::vector<Texels> texels_waiting_;
     // Whether it has been said that there were more quads than room for.
+    // Where each pane's doorway's view is drawn this frame.
+    std::array<Opening, kMostPanes> windows_{};
     bool said_too_many_quads_ = false;
     bool said_too_many_draws_ = false;
     // A cube from -1 to 1 on every axis, for the boxes of a cut.
