@@ -446,9 +446,10 @@ class Module:
 
 def check(name: str, uses: tuple[str, ...] = (), **options) -> Module:
     """A program that checks the game, in checks/<name>: ersatsz-<name>check.
-    Every one has what the checks share, in checks/common."""
+    Every one has what the checks share, in checks/common, and what that uses."""
+    shared = ("checks", "files", "fault", "logging")
     return Module(f"{name}check", program=f"ersatsz-{name}check", shipped=False,
-                  folder=f"checks/{name}", uses=("checks", "files", *uses), **options)  # fmt: skip
+                  folder=f"checks/{name}", uses=tuple(dict.fromkeys((*shared, *uses))), **options)  # fmt: skip
 
 
 def tool(folder: str, program: str, name: str = "", **options) -> Module:
@@ -468,6 +469,8 @@ MODULES = [
     Module("chance"),
     # Reading a file whole, and writing one whole or not at all.
     Module("files"),
+    # When the program fails: the log written out, and where it was.
+    Module("fault", uses=("logging",)),
     Module("settings", libraries=("Luau",)),
     Module("image", libraries=("stb",)),
     # Where things are, what the world is built from, and a level of it.
@@ -505,6 +508,7 @@ MODULES = [
         uses=(
             "logging",
             "files",
+            "fault",
             "work",
             "ease",
             "settings",
@@ -535,6 +539,7 @@ MODULES = [
     check("net", uses=("net",)),
     check("logging", uses=("logging",)),
     check("files"),
+    check("fault"),
     check("work", uses=("logging", "work")),
     check("settings", uses=("logging", "settings")),
     check("store", uses=("logging", "record", "store")),
@@ -1158,6 +1163,7 @@ def check(plan: Plan, config: str, wrote: Path) -> None:
                 "luaucheck",
                 "loggingcheck",
                 "filescheck",
+                "faultcheck",
                 "workcheck",
             )  # fmt: skip
         }

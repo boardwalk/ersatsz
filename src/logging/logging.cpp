@@ -134,6 +134,17 @@ bool to(const std::filesystem::path& file) {
     return true;
 }
 
+int flush() noexcept {
+    try {
+        std::FILE* out = state().out;
+        static_cast<void>(std::fflush(out));
+        return fileno(out);
+    } catch (...) {
+        // The log could not even be made: nothing waits to be written.
+        return fileno(stderr);
+    }
+}
+
 void write(const Tag& tag, Level level, std::string_view format, std::format_args with) noexcept {
     try {
         const State& all = state();

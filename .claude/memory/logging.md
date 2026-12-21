@@ -1,6 +1,6 @@
 ---
 name: logging
-description: 2026-12-20: the log (src/logging) is deliberately plain; the user's steers on what not to build, where it goes, and how I run the game without writing logs into their folder
+description: 2026-12-20: the log (src/logging) is deliberately plain; the user's steers on what not to build, where it goes, and how I run the game without writing logs into their folder; 2026-12-21 flushed on a crash (src/fault), never line-buffered
 metadata:
   type: project
 ---
@@ -18,3 +18,5 @@ The user's steers, said 2026-12-20 after I listed a dozen things a log might nee
 **How to apply:** new code says what it has to say with `logging::`, under a tag for its module (`const logging::Tag kLog("net");` in the file's unnamed namespace; dotted names, wider part first). The check programs and tools keep `printf` for their results. My additions beyond what was said, told to the user: an error line is written to the file at once; `--log FILE` and `--log -` (the terminal); without a window and not as a host the log stays on the terminal, so that `build.py check` and my own runs do not fill their folder; a run that fails says on the terminal where its log is; scripts' `print` goes to the log.
 
 For my own runs (see [[verifying-builds]]): `--headless` keeps the log on the terminal; a host started without `--headless` writes to the game's own folder, so give it `--log FILE` or `--log -`, or set `HOME` and `XDG_DATA_HOME` to a scratch folder to try the default.
+
+**2026-12-21, flushed on a crash:** the user, asking for crash handling: "if there's an opportunity to flush the log, before crashing, we can do that so it does end up in the log. I just didn't want to do line buffering, which would flush on every line... causing a hitch on the simulation thread is not great and causes every single client to resync if it's bad enough." So buffering stays as it is; `src/fault` calls `logging::flush()` (which gives the log's descriptor) when a fatal signal comes, then writes `crash:` lines and the trace straight to it with `write`. A failed `ERSATSZ_ASSERT` and an uncaught exception are logged as errors (which flush) and then `abort`, which comes to the same handler. `fault`'s tag is made when first wanted, not as a static, because the logging check depends on no tag being made before its main sets `ERSATSZ_LOG`; any module linked into the checks must do the same. Read a trace with `uv run tools/symbolize.py LOG [--program PROGRAM]`. See [[verifying-builds]].

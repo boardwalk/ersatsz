@@ -158,6 +158,7 @@
 #include "client/recording.h"
 #include "client/stage.h"
 #include "client/type.h"
+#include "fault/fault.h"
 #include "game/host.h"
 #include "image/png.h"
 #include "interface/host.h"
@@ -1522,6 +1523,7 @@ int run(const Options& options) {
 } // namespace
 
 int main(int argc, char** argv) {
+    fault::watch();
     int result = 1;
     // The file the log goes to, if it goes to one.
     std::string log;

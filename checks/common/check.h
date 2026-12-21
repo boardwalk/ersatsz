@@ -3,6 +3,8 @@
 // done, and the line it ends with.
 #pragma once
 
+#include "fault/fault.h"
+
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -25,6 +27,7 @@ int summary(std::string_view program);
 // Runs a program's checks, saying of an exception that comes out of them
 // that it failed.
 template <typename Body> int guarded(Body&& body) {
+    fault::watch();
     try {
         return body();
     } catch (const std::exception& failure) {

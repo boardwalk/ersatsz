@@ -72,6 +72,11 @@ private:
 // written, and then they go where they went.
 bool to(const std::filesystem::path& file);
 
+// Writes out every line still waiting to be, and gives the descriptor of
+// the file they go to: for a program that is failing, which writes what
+// it last has to say straight to it.
+[[nodiscard]] int flush() noexcept;
+
 // Writes a line, whatever its level: what the functions below come to.
 void write(const Tag& tag, Level level, std::string_view format, std::format_args with) noexcept;
 
