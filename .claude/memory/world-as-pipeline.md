@@ -8,7 +8,7 @@ metadata:
   modified: 2026-12-16T00:56:58.576Z
 ---
 
-On 2026-12-14, after filling in the questionnaire in `world-scale-and-travel.md`, the user set out how they want the world made. Their words:
+On 2026-12-14, after filling in the questionnaire in `docs/world-scale-and-travel.md`, the user set out how they want the world made. Their words:
 
 - "our world generation has to be game first, not geography. We're essentially doing this entire thing exactly backwards."
 - Next thing to think about: "density and placement of things like POIs and landmarks ... if we had a list of types of POIs, and the density we want to target, then we can start thinking about how to place those in an interesting way and build the geometry of the world around that."

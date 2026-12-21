@@ -12,11 +12,11 @@ Decided and built 2026-12-17. The user wants as many scripts as reasonably possi
 strictly checked, "just like we have lints for C++", without going overboard. Scripts
 that are only tests may be excluded.
 
-- `ersatsz-luaucheck` (`src/luaucheck`) uses Luau's Analysis and Config. These are
+- `ersatsz-luaucheck` (`tools/luaucheck`) uses Luau's Analysis and Config. These are
   built as a separate `LuauAnalysis` library, only for this program; the game never
   type-checks.
 - It checks every `.luau` under `assets/interface`, using that folder's `.luaurc`:
-  strict mode, all lints, and `lintErrors`. `tests/interface` is not checked.
+  strict mode, all lints, and `lintErrors`. `checks/interface` is not checked.
 - It runs in `build.py check` and after clang-tidy in `build.py lint`. It takes
   about 0.04 s.
 - `require` follows Luau's convention: `./name` for scripts and `@host` /
@@ -34,7 +34,7 @@ that are only tests may be excluded.
   - Effects carry `color = {...}` as a field, not as numbered entries.
 - Luau gotchas: intersections of table types fail checks, so props types are
   written out flat. Misspelt fields in literals are not caught by Luau, so the checker
-  adds an ExtraField rule (tested by tests/luaucheck). Untagged unions of tables with
+  adds an ExtraField rule (tested by tools/luaucheck/checks). Untagged unions of tables with
   optional fields refuse literals, so tag them, one member per tag value. Narrowing
   through `a or b` on two tags can leave fields `unknown`, so take tags apart. A
   function that reassigns its own parameters confuses the solver.

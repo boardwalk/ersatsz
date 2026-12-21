@@ -154,7 +154,7 @@ threads.
   `record/fields.h`: a struct lists its fields once in a `describe`
   function, or gives `kept`/`kept_as` for another shape. `world/kept.h`
   has those for the world's things.
-- `ersatsz-store dump|load|get|put|erase FOLDER ...` (src/storetool, not
+- `ersatsz-store dump|load|get|put|erase FOLDER ...` (tools/store, not
   shipped) looks into any store and changes it as text.
 - The host keeps the world in the folder `world` of where things are kept:
   `world/format` (1), `world/unlocked`, `site/NNNNNNNNNN`,

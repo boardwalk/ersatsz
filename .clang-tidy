@@ -14,7 +14,7 @@ Checks: >
   -readability-identifier-length,
   -readability-magic-numbers
 WarningsAsErrors: '*'
-HeaderFilterRegex: '(^|/)src/[a-z_]+/[a-z_]+\.h$'
+HeaderFilterRegex: '(^|/)(src|checks|tools)/[a-z_]+/[a-z_]+\.h$'
 CheckOptions:
   misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
   misc-const-correctness.WarnPointersAsPointers: false

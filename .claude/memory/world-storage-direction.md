@@ -8,7 +8,7 @@ metadata:
   modified: 2026-12-14T18:37:04.754Z
 ---
 
-Agreed with the user on 2026-12-14 as the likely direction, **for later: it comes after the scale tuning** (the questionnaire in `world-scale-and-travel.md`). Not a decision to build now.
+Agreed with the user on 2026-12-14 as the likely direction, **for later: it comes after the scale tuning** (the questionnaire in `docs/world-scale-and-travel.md`). Not a decision to build now.
 
 **The shape of it.** Three systems, not one. The user: "Sometimes you just need multiple systems."
 

@@ -3,18 +3,19 @@
     uv run build.py                      build everything (debug)
     uv run build.py --config release     debug, release, asan or tsan
     uv run build.py run client           build, then run a program
-    uv run build.py run headless -- 600  arguments after "--" go to the program
+    uv run build.py run simcheck -- 600  arguments after "--" go to the program
     uv run build.py check                build, then run the self-checks, check the Luau
                                          scripts' types, verify the recorded checksums
                                          and compare rendered frames with their references
     uv run build.py package              build release and archive it into build/dist/
-    uv run build.py lint                 clang-tidy over src/, then Luau's type checker
+    uv run build.py lint                 clang-tidy over our C++, then Luau's type checker
                                          and linter over assets/interface
-    uv run build.py format               clang-format src/ in place (--check only reports)
+    uv run build.py format               clang-format our C++ in place (--check only reports)
     uv run build.py clean                delete build/
 
 Each build finds the pinned LLVM, builds SDL from vendor/SDL through SDL's own
-CMake build, writes a Ninja file covering everything under src/ and the
+CMake build, writes a Ninja file covering our code (src/ for the game,
+checks/ and tools/ for the programs that check it and work on it) and the
 libraries we compile ourselves (under vendor/; see LIBRARIES), and runs Ninja.
 Shaders under src/ are compiled by a pinned Slang compiler that the build
 downloads into build/tools.
@@ -366,9 +367,9 @@ FIDELITYFX_FILES = {
     f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_accumulate.h": "d3d47fbf9c83bddbeb6f0d0f05f648b739a7edfaee287ea38fb18bf53ed478a3",
 }  # fmt: skip
 
-# What src/headless prints after CHECK_TICKS ticks, as `build.py check` expects
+# What checks/sim prints after CHECK_TICKS ticks, as `build.py check` expects
 # it: a checksum of every tick of runs whose inputs are fixed in advance,
-# along a course made in src/headless, about the first dungeon and across the
+# along a course made in checks/sim, about the first dungeon and across the
 # made-up land. Every machine and every configuration has to print this
 # value. It was recorded on x86-64 Linux. When the simulation, the course, the
 # first dungeon, the land or those inputs are changed on purpose, run the
@@ -376,16 +377,16 @@ FIDELITYFX_FILES = {
 CHECK_TICKS = 3600
 CHECK_CHECKSUM = "2f15af89857f5aac"
 
-# What src/scriptcheck prints: a checksum of the results of number arithmetic
+# What checks/script prints: a checksum of the results of number arithmetic
 # done by a Luau script. The same rule applies: one value for every machine and
 # configuration. It was recorded on x86-64 Linux.
 SCRIPT_CHECKSUM = "c3095fc16ff337c7"
 
 # The frames `build.py check` draws and the pictures they have to match: for
-# each, the client's arguments and the picture's name under tests/render. A
+# each, the client's arguments and the picture's name under checks/pictures. A
 # check that fails says which folder it left its frames in. After an intended
 # change, replace a picture with the frame left there:
-#   uv run tools/compare_images.py --update FOLDER/render-check-NAME.png tests/render/NAME.png
+#   uv run tools/compare_images.py --update FOLDER/render-check-NAME.png checks/pictures/NAME.png
 RENDER_CHECK_SIZE = "640x360"
 
 # The check whose session is also recorded, and then played again from the
@@ -412,7 +413,7 @@ RENDER_CHECKS = {
         "--scene", "made", "--frames", "3850", "--camera", "-0.7,0.15,6",
     ],  # fmt: skip
 }
-RENDER_CHECK_REFERENCES = ROOT / "tests" / "render"
+RENDER_CHECK_REFERENCES = ROOT / "checks" / "pictures"
 INTERFACE_SCRIPTS = ROOT / "assets" / "interface"
 KIND_SCRIPTS = ROOT / "assets" / "kinds"
 
@@ -421,7 +422,7 @@ KIND_SCRIPTS = ROOT / "assets" / "kinds"
 
 @dataclass(frozen=True)
 class Module:
-    """One directory under src/. Its .cpp files are found by globbing."""
+    """One folder of our code. Its .cpp files are found by globbing."""
 
     name: str
     # Name of the executable to link, or None if the module is only linked into others.
@@ -435,6 +436,24 @@ class Module:
     libraries: tuple[str, ...] = ()
     # Whether `build.py package` puts the program in the archive players get.
     shipped: bool = True
+    # Where it is, from the root: src/<name> if not said.
+    folder: str = ""
+
+    @property
+    def dir(self) -> Path:
+        return ROOT / (self.folder or f"src/{self.name}")
+
+
+def check(name: str, **options) -> Module:
+    """A program that checks the game, in checks/<name>: ersatsz-<name>check."""
+    return Module(f"{name}check", program=f"ersatsz-{name}check", shipped=False,
+                  folder=f"checks/{name}", **options)  # fmt: skip
+
+
+def tool(folder: str, program: str, name: str = "", **options) -> Module:
+    """A program that works on the game's files, in tools/<folder>."""
+    return Module(name or folder, program=program, shipped=False, folder=f"tools/{folder}",
+                  **options)  # fmt: skip
 
 
 MODULES = [
@@ -449,11 +468,6 @@ MODULES = [
     Module("physics", libraries=("Jolt",)),
     Module("sim", libraries=("Jolt", "Luau")),
     Module("bot"),
-    Module(
-        "headless",
-        program="ersatsz-headless",
-        uses=("logging", "record", "world", "physics", "sim", "bot"),
-    ),
     # What is kept and sent, as values, as bytes and as text; and the store
     # it is kept in.
     Module("record"),
@@ -467,9 +481,6 @@ MODULES = [
     Module("session"),
     # The transport: how bytes get between machines.
     Module("net", libraries=("monocypher", "zstd")),
-    Module("netcheck", program="ersatsz-netcheck", uses=("net",), shipped=False),
-    Module("loggingcheck", program="ersatsz-loggingcheck", uses=("logging",), shipped=False),
-    Module("workcheck", program="ersatsz-workcheck", uses=("logging", "work"), shipped=False),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator")),
     Module("text", libraries=("stb",)),
     Module("interface", libraries=("Luau",)),
@@ -501,66 +512,50 @@ MODULES = [
         ),
         sdl=True,
     ),
-    Module(
-        "viewcheck",
-        program="ersatsz-viewcheck",
-        uses=("logging", "work", "view", "render", "image", "record", "world"),
-        shipped=False,
-    ),
-    Module(
-        "landcheck",
-        program="ersatsz-landcheck",
-        uses=(
-            "logging", "work",
-            "view", "render", "image", "record", "store", "world", "physics", "sim", "bot",
-            "account", "session", "game", "net",
-        ),  # fmt: skip
-        shipped=False,
-    ),
-    Module("worldcheck", program="ersatsz-worldcheck", uses=("record", "world"), shipped=False),
-    Module(
-        "mapgen", program="ersatsz-mapgen", uses=("record", "world", "image"), shipped=False
-    ),
-    Module("scriptcheck", program="ersatsz-scriptcheck", libraries=("Luau",), shipped=False),
-    Module(
-        "luaucheck",
-        program="ersatsz-luaucheck",
+    # --- The checks: `build.py check` runs all but view and land.
+    check("sim", uses=("logging", "record", "world", "physics", "sim", "bot")),
+    check("script", libraries=("Luau",)),
+    check("world", uses=("record", "world")),
+    check("net", uses=("net",)),
+    check("logging", uses=("logging",)),
+    check("work", uses=("logging", "work")),
+    check("settings", uses=("logging", "settings")),
+    check("store", uses=("logging", "record", "store")),
+    check("text", uses=("logging", "text"), libraries=("stb",)),
+    check(
+        "interface",
         uses=("logging", "interface", "text", "settings", "record"),
-        libraries=("LuauAnalysis",),
-        shipped=False,
+        libraries=("Luau",),
     ),
-    Module("settingscheck", program="ersatsz-settingscheck", uses=("logging", "settings",), shipped=False),
-    Module("storecheck", program="ersatsz-storecheck", uses=("logging", "record", "store"), shipped=False),
-    Module(
-        "hostcheck",
-        program="ersatsz-hostcheck",
+    check(
+        "host",
         uses=(
             "logging", "work",
             "record", "store", "world", "physics", "sim", "bot", "account", "session", "game",
             "net",
         ),  # fmt: skip
-        shipped=False,
     ),
+    # Run by hand: they draw, or take long.
+    check("view", uses=("logging", "work", "view", "render", "image", "record", "world")),
+    check(
+        "land",
+        uses=(
+            "logging", "work",
+            "view", "render", "image", "record", "store", "world", "physics", "sim", "bot",
+            "account", "session", "game", "net",
+        ),  # fmt: skip
+    ),
+    # --- The tools.
+    # Makes the map of the world.
+    tool("mapgen", "ersatsz-mapgen", uses=("record", "world", "image")),
     # Looks into a store and changes it, as text.
-    Module(
-        "storetool",
-        program="ersatsz-store",
-        uses=("logging", "record", "store", "account", "net"),
-        shipped=False,
-    ),
-    Module(
-        "textcheck",
-        program="ersatsz-textcheck",
-        uses=("logging", "text",),
-        libraries=("stb",),
-        shipped=False,
-    ),
-    Module(
-        "interfacecheck",
-        program="ersatsz-interfacecheck",
+    tool("store", "ersatsz-store", name="storetool", uses=("logging", "record", "store", "account", "net")),
+    # Luau's type checker and linter over the interface's scripts: `build.py lint`.
+    tool(
+        "luaucheck",
+        "ersatsz-luaucheck",
         uses=("logging", "interface", "text", "settings", "record"),
-        libraries=("Luau",),
-        shipped=False,
+        libraries=("LuauAnalysis",),
     ),
 ]
 
@@ -1043,15 +1038,15 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
 
     objects: dict[str, list[Path]] = {}
     for module in MODULES:
-        sources = sorted((SRC / module.name).rglob("*.cpp"))
+        sources = sorted(module.dir.rglob("*.cpp"))
         if not sources:
-            fail(f"src/{module.name} has no .cpp files")
+            fail(f"{module.dir.relative_to(ROOT)} has no .cpp files")
         flags = list(compile_flags)
         if module.sdl:
             flags += ["-isystem", str(sdl.include_dir)]
         flags += use_flags(module.libraries)
         objects[module.name] = [
-            compile_line(source, SRC, flags, after_shaders) for source in sources
+            compile_line(source, ROOT, flags, after_shaders) for source in sources
         ]
     lines.append("")
 
@@ -1151,7 +1146,7 @@ def check(plan: Plan, config: str, wrote: Path) -> None:
              "--out", str(wrote / "map")]
         )  # fmt: skip
         checks = [
-            ("simulation", "CHECK_CHECKSUM", CHECK_CHECKSUM, [plan.programs["headless"], str(CHECK_TICKS)]),
+            ("simulation", "CHECK_CHECKSUM", CHECK_CHECKSUM, [plan.programs["simcheck"], str(CHECK_TICKS)]),
             ("script", "SCRIPT_CHECKSUM", SCRIPT_CHECKSUM, [plan.programs["scriptcheck"]]),
         ]  # fmt: skip
         sums = [start(command) for _, _, _, command in checks]
@@ -1307,7 +1302,8 @@ def command_package(args: argparse.Namespace) -> None:
 
 
 def source_files(*suffixes: str) -> list[Path]:
-    return sorted(p for p in SRC.rglob("*") if p.suffix in suffixes)
+    """Our own code: every module's folder."""
+    return sorted(p for m in MODULES for p in m.dir.rglob("*") if p.suffix in suffixes)
 
 
 # The line between the machinery of a session and the game (src/game/seam.h).
@@ -1377,7 +1373,7 @@ def command_lint(args: argparse.Namespace) -> None:
     if failed:
         fail(f"clang-tidy: problems in {failed} of {len(sources)} files")
     print(f"clang-tidy: {len(sources)} files clean")
-    # The scripts, by Luau's own checker and linter: see src/luaucheck.
+    # The scripts, by Luau's own checker and linter: see tools/luaucheck.
     luaucheck = plan.programs["luaucheck"]
     # Ninja names its targets by their paths from the root, where it runs.
     target = luaucheck.relative_to(ROOT).as_posix()
@@ -1439,8 +1435,8 @@ def main() -> None:
     run_parser.add_argument("args", nargs=argparse.REMAINDER)
     commands.add_parser("check", help="build, then verify the recorded checksums")
     commands.add_parser("package", help="build release and archive it into build/dist/")
-    commands.add_parser("lint", help="run clang-tidy over src/ and check the Luau scripts")
-    format_parser = commands.add_parser("format", help="run clang-format over src/")
+    commands.add_parser("lint", help="run clang-tidy over our C++ and check the Luau scripts")
+    format_parser = commands.add_parser("format", help="run clang-format over our C++")
     format_parser.add_argument("--check", action="store_true", help="report, do not rewrite")
     commands.add_parser("clean", help="delete build/")
     args = parser.parse_args()

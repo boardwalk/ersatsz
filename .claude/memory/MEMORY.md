@@ -1,6 +1,6 @@
 # Memory index
 
-- [Project overview](project-overview.md) — ersatsz: custom C++ engine skeleton with CI; Godot prototype in git history only; per-machine memory setting
+- [Project overview](project-overview.md) — ersatsz: custom C++ engine skeleton with CI; Godot prototype in git history only; per-machine memory setting; since 2026-12-21 src/ is the game only, checks/ and tools/ beside it, docs/ for notes
 - [Engine direction](engine-direction.md) — decided 2026-12-11: bottom-up C++ engine, shared-input rollback, partitioned deterministic sim; uv + Ninja, pinned Clang, SDL3 from source; scripting is Luau, physics is Jolt
 - [Simulation architecture](sim-architecture.md) — partitions as deterministic state machines, next-tick messages, inputs as the journal; since 2026-12-18 `sim::Simulation`: a partition per column of sectors, characters by id handed between them, ground gathered round them (see play-modes-architecture)
 - [World coordinates](world-coordinates.md) — agreed and built 2026-12-11: 256 m sectors, 21 bits per axis in a 64-bit id, float offset, home at the midpoint, column partitions; half-metre grid of pieces (boxes, ramps), not blocks
@@ -21,7 +21,7 @@
 - [Frame capture](frame-capture.md) — 2026-12-16: every windowed session recorded; --replay draws any frame; use it, not temporary patches; 2026-12-19 reworked: a recording is what the host told, which has every player's camera per tick; no device events; any session local or remote
 - [Landscape and far view](landscape-and-far-view.md) — 2026-12-12: terrain is full 3D, no heightfield; mild curve plus haze; planet size open; say "pieces", not "tiles"
 - [Pushing](pushing.md) — the user pushes themselves; do not ask or offer after a commit
-- [Terrain generation](terrain-generation.md) — offline map of control data the game makes land from; rock beds, hollows, flying mode; far form in the vertex shader; 2026-12-14 walls cut into the mesh along the beds' own lines, the map's land stood on by its drawn triangles, cave and dungeon mouths must stay possible; notes in two markdown files at the repo root
+- [Terrain generation](terrain-generation.md) — offline map of control data the game makes land from; rock beds, hollows, flying mode; far form in the vertex shader; 2026-12-14 walls cut into the mesh along the beds' own lines, the map's land stood on by its drawn triangles, cave and dungeon mouths must stay possible; notes in two markdown files in docs/
 - [Game first](game-first.md) — 2026-12-14: scenery leading the game; one scene; 2026-12-15 flatten or ignore the land for now, build terrain for gameplay, never fudge gameplay onto terrain
 - [World as a pipeline](world-as-pipeline.md) — places first, land around them, not samey; 2026-12-15 one static shared world, placed online just in time per player; agreed order store → chain → biography → server; first increment built
 - [World storage direction](world-storage-direction.md) — 2026-12-14, for later: map plus rules for the land, a voxel store for caves and dungeons as patches; map compression and paging inevitable; measured sizes
@@ -30,7 +30,7 @@
 - [No unused support](no-unused-support.md) — 2026-12-16: when a variant loses out, remove it everywhere, not just its switch
 - [Content is offered](content-is-offered.md) — 2026-12-16: placed content gives things to do, not an order; journey not strict about sequence; reworking it is for later
 - [bzr camera source](bzr-camera-source.md) — the camera and settings to port live in /home/boardwalk/Code/bzr: files, branches, which defaults count
-- [Camera rework](camera-rework.md) — 2026-12-16: camera rebuilt from bzr's world rig with live Luau settings; decisions and order in camera.md; all 7 steps built
+- [Camera rework](camera-rework.md) — 2026-12-16: camera rebuilt from bzr's world rig with live Luau settings; decisions and order in docs/camera.md; all 7 steps built
 - [No development gates as checks](no-development-gates-as-checks.md) — 2026-12-16: measures used while building stay in the scratchpad; a permanent check must catch a real regression
 - [Draw between ticks](draw-between-ticks.md) — 2026-12-16: fixed tick stays, no 60 fps cap; seen-only things run per frame, simulated ones blended; `src/host` (was `src/game`) holds what ticks
 - [Interface toolkit](interface-toolkit.md) — 2026-12-17: own Luau toolkit like bzr's ui.lua, distance-field text, linear blending; all 5 steps built, reviewed, fixed and merged to main

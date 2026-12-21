@@ -15,7 +15,7 @@ namespace text {
 //
 // Fields are made at this many texels to the em: enough that text drawn at
 // the interface's sizes shrinks its field, and looks no different from the
-// outline drawn exactly (src/textcheck measures how near).
+// outline drawn exactly (checks/text measures how near).
 constexpr float kTexelsPerEm = 48.0F;
 // Text drawn larger than a field made so would round its sharp corners
 // off, so from this many pixels to the em it is drawn from fields made at

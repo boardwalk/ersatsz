@@ -79,7 +79,7 @@
 // gave back, as Luau's require does; require("@host") gives the host, and
 // require("@settings") the client's settings (interface/settings_script.h).
 // These are the paths of Luau's own require, so Luau's type checker and
-// editors find the same scripts (src/luaucheck). Every script runs in a
+// editors find the same scripts (tools/luaucheck). Every script runs in a
 // sandbox: the libraries cannot be changed, and each script's globals are its
 // own. The libraries are Luau's, without the ones that reach outside: there
 // is no reading or writing of files.

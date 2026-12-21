@@ -42,7 +42,7 @@ interface toolkit, for debugging and for polished game interfaces alike.
    - `ui.state(node)` carries across refreshes by key or by place.
    - Windows are anchored or placed, and have levels. No chrome or
      clipping yet.
-   - Tests are in `tests/interface/ui_check.luau`, run by interfacecheck.
+   - Tests are in `checks/interface/ui_check.luau`, run by interfacecheck.
 4. Input: the interface takes events first; hover, click, capture, focus,
    keyboard, gamepad. **Built and committed 2026-12-17.**
    - Recordings hold only what reaches the stage (`client::stage_share`):

@@ -81,8 +81,8 @@ struct OrbitCamera {
 // it rises. In the air the last ground holds, so that a jump does not tilt
 // the view.
 //
-// It comes from the world rig of bzr's camera; camera.md at the top of the
-// repository says what was taken from it.
+// It comes from the world rig of bzr's camera; docs/camera.md says what was
+// taken from it.
 class FollowCamera {
 public:
     // A portal's doorway the character is heading into: the middle of its

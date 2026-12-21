@@ -14,6 +14,8 @@ The user removed the Godot project in commit 307e254 ("Remove Godot project"); i
 
 What exists as of 2026-12-11 is a skeleton: `build.py` (the single build entry point, run with `uv run build.py`), `src/sim` (a placeholder simulation), `src/headless` and `src/client` (two programs that step it), `tools/` (Linux setup and release publishing for CI) and `.forgejo/workflows/ci.yml`. The agreed design for the real simulation is in [[sim-architecture]]; how to build and check things on each machine is in [[verifying-builds]].
 
+**Layout since 2026-12-21 (the user's cleanup, agreed order: moves, a shared helper for the checks, one PNG writer and one FNV, splitting `world`):** `src/` holds only the game's own code, flat, one folder a module, included as `"module/file.h"`; `checks/<area>/` the check programs (`ersatsz-<area>check`; `checks/sim` was `src/headless`, `checks/pictures` the reference pictures); `tools/` the C++ tools (`mapgen`, `store` as `ersatsz-store`, `luaucheck`, the user's choice over a `programs/` folder) beside the Python scripts; `docs/` the design notes. A check's or tool's own headers are included by their bare name. `build.py`'s `check()` and `tool()` declare them. Later, by the user: split long files logically, perhaps with a lint on length.
+
 Auto memory is redirected into the repo at `.claude/memory/` via `autoMemoryDirectory` in `.claude/settings.local.json`. That file is ignored by git and holds an absolute path, so each machine needs its own copy pointing at its own checkout; without it a session starts with no memory loaded.
 
 **Why:** the user wants project memory version-controlled alongside the code.
