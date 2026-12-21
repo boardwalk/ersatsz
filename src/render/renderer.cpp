@@ -3055,7 +3055,10 @@ private:
         mark.back = VK_STENCIL_OP_REPLACE;
         mark.with = kEntersBit;
         mark.changes = kEntersBit;
-        draw_calls(commands, view.through, mark);
+        {
+            TracyVkZone(gpu_zones_, commands, "marking where it enters");
+            draw_calls(commands, view.through, mark);
+        }
         // There, count for every line of sight how many solid things the
         // place where it enters is inside. Following the line on from there
         // to where nothing is left, it comes out of each of those once more
@@ -3070,15 +3073,30 @@ private:
         count.front = VK_STENCIL_OP_DECREMENT_AND_WRAP;
         count.back = VK_STENCIL_OP_INCREMENT_AND_WRAP;
         count.changes = kCountBits;
-        draw_calls(commands, view.solids, count);
-        draw_calls(commands, view.buried, count);
+        {
+            TracyVkZone(gpu_zones_, commands, "counting solids");
+            draw_calls(commands, view.solids, count);
+        }
+        {
+            TracyVkZone(gpu_zones_, commands, "counting buried");
+            draw_calls(commands, view.buried, count);
+        }
         // Where that is none, the line enters into the air: draw the world
         // beyond there as usual.
         How world = with(cut_pipeline_);
         world.where = VK_COMPARE_OP_EQUAL;
         world.with = kEntersBit;
-        for (const std::vector<DrawCall>* calls : {&view.solids, &view.others, &view.ground}) {
-            draw_calls(commands, *calls, world);
+        {
+            TracyVkZone(gpu_zones_, commands, "beyond: solids");
+            draw_calls(commands, view.solids, world);
+        }
+        {
+            TracyVkZone(gpu_zones_, commands, "beyond: others");
+            draw_calls(commands, view.others, world);
+        }
+        {
+            TracyVkZone(gpu_zones_, commands, "beyond: ground");
+            draw_calls(commands, view.ground, world);
         }
         // Where it is not, the cut goes through something solid: draw the
         // face of the place that the line enters by, in the cut's colour.
@@ -3088,8 +3106,12 @@ private:
         faces.colours = Colours::Flat;
         faces.where = VK_COMPARE_OP_LESS;
         faces.with = kEntersBit;
-        draw_calls(commands, view.into, faces);
+        {
+            TracyVkZone(gpu_zones_, commands, "faces of the cut");
+            draw_calls(commands, view.into, faces);
+        }
         // What no cut takes anything away from.
+        TracyVkZone(gpu_zones_, commands, "not cut");
         draw_calls(commands, view.whole, with(pipeline_));
     }
 
