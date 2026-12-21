@@ -53,8 +53,8 @@ namespace game {
 // Makes whole again what was told, as it arrives as bytes: two things do
 // not go as they are, since either end can make them. A level goes as its
 // recipe, and is made here with the map of the world read from where this
-// is given; a site as how it was placed, and they have to come in the
-// number it has.
+// is given; a site as its number, how it was placed and whether it is
+// whole.
 class Arrival {
 public:
     explicit Arrival(std::string map_path);

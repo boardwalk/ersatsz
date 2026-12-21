@@ -86,6 +86,8 @@ struct Heard {
     std::vector<std::uint32_t> sites;
     std::vector<std::uint32_t> gone;
     std::map<std::uint32_t, world::Site> told_sites;
+    // Whether each was told whole, the last time it was told.
+    std::map<std::uint32_t, bool> whole;
     std::size_t worlds = 0;
     int logged_in = 0;
     std::vector<session::Unseated> left;
@@ -138,6 +140,7 @@ Heard heard(session::Server& host) {
             all.placed += 1;
             all.sites.push_back(placed->site.number);
             all.told_sites[placed->site.number] = placed->site.placement.site;
+            all.whole[placed->site.number] = placed->site.whole;
         } else if (const auto* unplaced = std::get_if<game::Unplaced>(&each)) {
             all.gone.push_back(unplaced->number);
         } else if (std::holds_alternative<game::World>(each)) {
@@ -230,12 +233,42 @@ struct Follower {
         return replica != nullptr && replica->simulation().has(character);
     }
 
-    // How many holes its own level's land has: one for each site.
+    // How many holes its own level's land has: one for each site it has.
     [[nodiscard]] std::size_t holes() const {
         if (replica == nullptr || !replica->world().level().land) {
             return 0;
         }
         return replica->world().level().land->holes.size();
+    }
+
+    // Whether, of some sites, it has exactly those that are over the parts
+    // it holds, which is as far round each as ground is gathered round a
+    // body: the hole over the cutting of each, lowest number first.
+    [[nodiscard]] bool has_sites(const std::map<std::uint32_t, world::Site>& sites) const {
+        if (replica == nullptr || !replica->world().level().land) {
+            return false;
+        }
+        constexpr std::int32_t kRound = (sim::kGroundChunks + 2) * world::kChunkCells;
+        const auto column = [](std::int32_t cell) {
+            return world::floor_divide(cell, world::kSectorCells);
+        };
+        std::vector<world::Box> over;
+        for (const auto& [number, site] : sites) {
+            const world::Box extent = world::site_extent(site);
+            bool held = false;
+            for (std::int32_t south = column(extent.low.z - kRound);
+                 south <= column(extent.low.z + extent.size.z + kRound); ++south) {
+                for (std::int32_t east = column(extent.low.x - kRound);
+                     east <= column(extent.low.x + extent.size.x + kRound); ++east) {
+                    held = held || std::ranges::binary_search(replica->holds(),
+                                                              game::Where{east, 0, south});
+                }
+            }
+            if (held) {
+                over.push_back(world::cutting_air(site.envelope, site.cutting));
+            }
+        }
+        return replica->world().level().land->holes == over;
     }
 
     std::shared_ptr<session::Link> link;
@@ -1605,15 +1638,14 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
             host.tick();
         }
         const session::AheadStats ahead = far.ahead.stats();
-        // It has no player, and so holds none of the simulation: the
-        // sites, which every client has, it makes as they are placed.
+        // It has no player, and so holds none of the simulation, and is
+        // told of no site.
         expect(ahead.apart == 0 && ahead.told > 300 && ahead.ahead > ahead.told &&
                    far.lag.crossed().garbled == 0,
-               "a client some way off with no player follows a world, through sites placed as "
-               "it goes");
-        expect(early.in_step(host) && late.in_step(host) && early.ticks == 360 &&
-                   late.ticks == 60 && early.holes() >= 2,
-               "a simulation that follows a world, sites and all, stands as the host's does");
+               "a client some way off with no player follows a world as sites are placed in "
+               "it");
+        expect(early.in_step(host) && late.in_step(host) && early.ticks == 360 && late.ticks == 60,
+               "a simulation that follows a world stands as the host's does");
     }
     // Opened again: what the host kept as it went.
     std::optional<game::Opened> again = game::open_world(*map, setup);
@@ -1834,9 +1866,11 @@ void checks_placed(const std::shared_ptr<const world::MapLand>& map,
         static_cast<void>(heard(host));
         // More sites may be placed as it goes, whenever looking for one is
         // done: the sites there are, are those told of and not told gone.
-        std::set<std::uint32_t> there;
+        std::map<std::uint32_t, world::Site> there;
         const auto told = [&](const Heard& heard_now) {
-            there.insert(heard_now.sites.begin(), heard_now.sites.end());
+            for (const auto& [number, site] : heard_now.told_sites) {
+                there[number] = site;
+            }
             for (const std::uint32_t number : heard_now.gone) {
                 there.erase(number);
             }
@@ -1855,19 +1889,20 @@ void checks_placed(const std::shared_ptr<const world::MapLand>& map,
             return told(heard(host));
         };
         const Heard before = ticks(30);
-        expect(follower.in_step(host) && follower.holes() == there.size() &&
+        expect(follower.in_step(host) && follower.has_sites(there) &&
                    std::ranges::count(before.sites, 1U) == 0 && before.gone.empty(),
-               "which one that follows has, and nothing more is told of them");
+               "of which one that follows has those over the parts it holds, and nothing more "
+               "is told of them");
         const Heard changed = ticks(60);
         expect(std::ranges::count(changed.sites, 1U) == 1 && changed.gone.empty() &&
-                   follower.in_step(host) && follower.holes() == there.size(),
-               "a rule asks for a site to be changed: the clients are told of it again, as it "
-               "now is, and one that follows has it so");
+                   follower.in_step(host) && follower.has_sites(there),
+               "a rule asks for a site to be changed: a client that is shown it is told of it "
+               "again, as it now is");
         const Heard taken = ticks(60);
         expect(taken.gone == std::vector<std::uint32_t>{2} && !there.contains(2) &&
-                   follower.in_step(host) && follower.holes() == there.size(),
-               "and for one to be taken away: the clients are told it is gone, and one that "
-               "follows has it no longer");
+                   follower.in_step(host) && follower.has_sites(there),
+               "and for one to be taken away: a client that is shown it is told it is gone, "
+               "and one that follows has it no longer");
         sites_left = there.size();
     }
     // Opened again: what the host kept.
@@ -1980,6 +2015,100 @@ void checks_way(const std::shared_ptr<const world::MapLand>& map) {
            "and says who has come out of its way out, who then goes on to the next");
 }
 
+// A client is shown a site whole while a character of its players is near
+// enough to go into it, only what is seen of it from outside as far as a
+// site is seen, and nothing of it further off; and its own simulation has
+// the sites over the parts it holds, and no others.
+void checks_range(const std::shared_ptr<const world::MapLand>& map) {
+    const game::WorldSetup setup = {
+        .start = std::nullopt,
+        .keep = std::nullopt,
+        .block = 4,
+        .levels = 11,
+    };
+    std::optional<game::Opened> opened = game::open_world(*map, setup);
+    if (!opened) {
+        expect(false, "a world is begun, for a player to go near sites and far from them in");
+        return;
+    }
+    const world::Position start = opened->level.start;
+    session::Server host(
+        game::host(std::move(opened->level), std::move(opened->state), map, false));
+    Follower follower(host);
+    // The sites the client is shown, and whether each is shown whole; and
+    // how many times it has been told of the first.
+    std::map<std::uint32_t, world::Site> shown;
+    std::map<std::uint32_t, bool> whole;
+    int first_told = 0;
+    const auto told = [&](const Heard& now) {
+        for (const auto& [number, site] : now.told_sites) {
+            shown[number] = site;
+            whole[number] = now.whole.at(number);
+        }
+        for (const std::uint32_t number : now.gone) {
+            shown.erase(number);
+            whole.erase(number);
+        }
+        first_told += static_cast<int>(std::ranges::count(now.sites, 1U));
+        return now;
+    };
+    const Heard joined = told(asked(host, game::Join{.seat = 1, .character = {}, .name = "Ann"}));
+    if (joined.welcomes.size() != 1 || !shown.contains(1) || !shown.contains(2)) {
+        expect(false, "a player joins a world, and is shown the two sites ahead");
+        return;
+    }
+    const sim::CharacterId who = joined.welcomes.front().character;
+    const world::Site first = shown.at(1);
+    // How far the character is from a site, seen from above, in metres.
+    const auto off = [&](const world::Site& site) {
+        const world::Box extent = world::site_extent(site);
+        const world::Cell at = world::cell_of(host.simulation().character(who).feet);
+        const int east = std::max({extent.low.x - at.x, at.x - (extent.low.x + extent.size.x), 0});
+        const int south = std::max({extent.low.z - at.z, at.z - (extent.low.z + extent.size.z), 0});
+        return std::hypot(east, south) / world::kCellsPerMetre;
+    };
+    const auto put = [&](const world::Position& feet) {
+        told(asked(host, game::Place{.seat = 1, .feet = feet}));
+        for (int tick = 0; tick < 3; ++tick) {
+            host.tick();
+        }
+        told(heard(host));
+    };
+    const auto as_near = [&] {
+        return std::ranges::all_of(shown, [&](const auto& each) {
+            return whole.at(each.first) == (off(each.second) <= 256.0);
+        });
+    };
+    put(start);
+    expect(as_near() && follower.in_step(host) && follower.has_sites(shown),
+           "a client is shown the sites its player is near, whole only if near enough to go "
+           "in, and its own simulation has those over the parts it holds");
+    // Three kilometres off.
+    put(world::moved(start, {-3000.0F, 0.0F, 0.0F}));
+    expect(shown.empty() && follower.in_step(host) && follower.holes() == 0,
+           "far from every site, it is shown none and has none");
+    // A kilometre west of the first; then just inside its way in.
+    const world::Position out = world::position_of(first.cutting.out);
+    put(world::moved(out, {-1000.0F, 0.5F, 0.0F}));
+    expect(shown.contains(1) && !whole.at(1) && as_near() && follower.has_sites(shown),
+           "a site come back to from far off is shown again, as it is seen from outside");
+    put(world::moved(world::made_mouth(first.envelope), {2.0F, 0.5F, 0.0F}));
+    expect(shown.contains(1) && whole.at(1) && follower.in_step(host) &&
+               follower.has_sites(shown) && follower.holes() >= 1,
+           "and whole once the player is at it, when its own simulation has it too");
+    // A little way off it is kept whole, and is not told again; further,
+    // it is told as it is seen from outside.
+    const int before = first_told;
+    put(world::moved(out, {-300.0F, 0.5F, 0.0F}));
+    const double little = off(first);
+    const bool kept = shown.contains(1) && whole.at(1) && first_told == before;
+    put(world::moved(out, {-600.0F, 0.5F, 0.0F}));
+    expect(little > 256.0 && little < 384.0 && kept && shown.contains(1) && !whole.at(1) &&
+               first_told == before + 1 && follower.in_step(host) && follower.has_sites(shown),
+           "a site shown whole stays whole a little further off than it came to be, and then "
+           "is shown from outside again");
+}
+
 int run(const char* map_path) {
     const physics::Runtime runtime;
     checks_level();
@@ -2012,6 +2141,7 @@ int run(const char* map_path) {
     checks_placed(map, keep);
     std::filesystem::remove_all(keep, error);
     checks_way(map);
+    checks_range(map);
     checks_accounts(map, keep);
     std::filesystem::remove_all(keep, error);
     std::printf("ersatsz-hostcheck: %d of %d checks passed\n", checks - failures, checks);

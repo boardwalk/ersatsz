@@ -174,9 +174,13 @@ struct Refused {
     static constexpr std::string_view kNameTaken = "taken";
 };
 
-// A site that is in the world: each one there is, after the world, then
-// each as it is placed, and one that is changed again, as it now is. And
-// a site that has been taken out of the world. Every client is told.
+// A site that a client is to show: one it comes near enough to see, one
+// that is placed or changed where it can see, and one it had whose other
+// form it is now to have. It is whole, for a client with a character near
+// enough to go into it; or only what is seen of it from outside, as far as
+// a site is seen at all. And a site it is to show no longer, taken out of
+// the world or gone too far off. A client is told of the sites that its
+// own players' characters are near, and of no others.
 struct Placed {
     static constexpr std::string_view kName = "placed";
     world::PlacedSite site;

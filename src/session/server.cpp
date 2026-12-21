@@ -90,12 +90,6 @@ void Server::tell(ClientId client, Told told) {
     }
 }
 
-void Server::tell_all(const Told& told) {
-    for (const Client& client : clients_) {
-        client.link->told.push_back(told);
-    }
-}
-
 bool Server::trusted(ClientId client) const {
     const auto found = std::ranges::find(clients_, client, &Client::id);
     return found != clients_.end() && found->trusted;
@@ -230,7 +224,7 @@ void Server::begin_following(Client& client) {
     const game::Simulation& simulation = game_->simulation();
     const std::vector<game::Where> occupied = simulation.occupied();
     Began began{
-        .before = game_->before(),
+        .before = game_->holding(client.id, client.holds, true),
         .tick = simulation.tick(),
         .holds = client.holds,
         .parts = {},
@@ -333,6 +327,8 @@ Ticked Server::before_for(const Client& client, const std::vector<game::Where>& 
     for (const game::Where part : whole) {
         ticked.given.push_back(simulation.whole(part));
     }
+    // And what goes with the parts it now holds, which is the game's.
+    std::ranges::move(game_->holding(client.id, holds, false), std::back_inserter(ticked.changes));
     return ticked;
 }
 

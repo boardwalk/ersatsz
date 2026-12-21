@@ -38,11 +38,16 @@ struct Placement {
     bool operator==(const Placement&) const = default;
 };
 
-// A site that has been placed, as made.
+// A site that has been placed, as made: whole, or only what is seen of it
+// from outside.
 struct PlacedSite {
     // From one, in the order the sites were placed.
     std::uint32_t number = 0;
     Placement placement;
+    // Whether all of it is here. If not, its dungeon is only its cutting,
+    // the block its way out leads to and its tower, with no way out and
+    // no locks.
+    bool whole = true;
     // Its dungeon, tower and all, with locks numbered for the world: no two
     // locks of any sites have the same id.
     Dungeon dungeon;
@@ -72,6 +77,11 @@ struct PlacedNear {
 // A site as it is made from its number and how it was placed. Throws if
 // its dungeon cannot be made in it, as a newer rule might have it.
 [[nodiscard]] PlacedSite placed(std::uint32_t number, const Placement& placement);
+
+// The same site with only what is seen of it from outside, which is what
+// the whole site has there. Throws if its cutting is not one a dungeon is
+// come into by.
+[[nodiscard]] PlacedSite placed_outside(std::uint32_t number, const Placement& placement);
 
 class Places {
 public:

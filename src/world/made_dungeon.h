@@ -150,6 +150,13 @@ struct Cutting {
 [[nodiscard]] MadeDungeon made_dungeon(std::uint64_t seed, const Box& envelope,
                                        const Cutting& cutting);
 
+// What of such a dungeon is outside its envelope, by itself: the cutting as
+// a place open to the sky, with its stone, and the block of stone the way
+// out leads to. It is what made_dungeon puts there, piece for piece, and
+// the same for every seed; there are no rooms, no way out and no locks.
+// Refused as made_dungeon refuses a cutting.
+[[nodiscard]] Dungeon made_outside(const Box& envelope, const Cutting& cutting);
+
 // Where the way into the dungeon of an envelope comes through its west
 // face: the middle of its sill. It is the same for every seed.
 [[nodiscard]] Position made_mouth(const Box& envelope);

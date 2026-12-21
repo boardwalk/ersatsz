@@ -88,6 +88,11 @@ constexpr std::int32_t kSitesWithin = 1100;
 // the tower among its pieces.
 [[nodiscard]] MadeDungeon made_site(const Site& site, std::uint64_t seed);
 
+// What of a site is seen from outside it: its cutting, the block its way
+// out leads to and its tower, as made_site has them, and nothing of what
+// is under the ground.
+[[nodiscard]] Dungeon site_outside(const Site& site);
+
 // Puts the spaces of a dungeon among those of a level: those with a roof
 // over them after the level's own that have, and those open to the sky
 // last, the level's and then the dungeon's.

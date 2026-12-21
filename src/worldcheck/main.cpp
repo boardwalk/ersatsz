@@ -2905,6 +2905,29 @@ void check_places() {
            "a placed site has its dungeon and tower, in groups, a hole over its cutting, and ids "
            "no other site has");
 
+    // The same site as it is seen from outside: what the whole site has
+    // outside its envelope, piece for piece, and nothing of the dungeon.
+    const world::PlacedSite outside = world::placed_outside(1, first.placement);
+    const auto among_whole = [&](const world::Piece& piece) {
+        return std::ranges::any_of(first.dungeon.pieces, [&](const world::Piece& each) {
+            return each.shape == piece.shape && each.high == piece.high &&
+                   world::cell_of(each.at) == world::cell_of(piece.at) &&
+                   each.size.x == piece.size.x && each.size.y == piece.size.y &&
+                   each.size.z == piece.size.z;
+        });
+    };
+    const std::size_t walls = 2 * site.cutting.rims.size();
+    expect(!outside.whole && first.whole && outside.number == 1 &&
+               outside.dungeon.pieces.size() >= walls + 3 + site.tower.size() &&
+               outside.dungeon.pieces.size() <= walls + 4 + site.tower.size() &&
+               outside.dungeon.pieces.size() < first.dungeon.pieces.size() &&
+               std::ranges::all_of(outside.dungeon.pieces, among_whole) &&
+               outside.dungeon.portals.empty() && outside.dungeon.locks.empty() &&
+               outside.dungeon.spaces.size() == 1 && outside.dungeon.open_spaces == 1 &&
+               outside.hole == first.hole && outside.extent == first.extent,
+           "a site as it is seen from outside is its cutting, the block its way out leads to and "
+           "its tower, as the whole site has them, with the same hole over its cutting");
+
     // What is near: all of a site over all of it, and nothing far off.
     const world::PlacedNear all =
         places.near(first.extent.low, first.extent.low + first.extent.size);

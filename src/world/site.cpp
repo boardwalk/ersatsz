@@ -753,6 +753,14 @@ MadeDungeon made_site(const Site& site, std::uint64_t seed) {
     return made;
 }
 
+Dungeon site_outside(const Site& site) {
+    Dungeon outside = made_outside(site.envelope, site.cutting);
+    for (const Box& box : site.tower) {
+        outside.pieces.push_back(on_grid(Shape::Box, box));
+    }
+    return outside;
+}
+
 std::uint64_t site_seed(const Site& site) {
     const auto x = static_cast<std::uint32_t>(site.envelope.low.x);
     const auto z = static_cast<std::uint32_t>(site.envelope.low.z);

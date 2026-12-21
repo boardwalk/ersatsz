@@ -735,11 +735,7 @@ public:
     // Without `field`, the top of the block is stone like the rest.
     void rock(const Box& block, const std::optional<Box>& within = std::nullopt,
               bool field = true) {
-        for (const Box& hollow : open_) {
-            dungeon_.spaces.push_back({.boxes = {placed(hollow)}});
-            dungeon_.sky.boxes.push_back(placed(hollow));
-        }
-        dungeon_.open_spaces = open_.size();
+        open_places();
         dungeon_.sky.boxes.push_back(air_above(placed(block)));
         std::vector<Box> solid;
         if (within) {
@@ -762,6 +758,13 @@ public:
         dungeon_.pieces.insert(dungeon_.pieces.end(), things_.begin(), things_.end());
     }
 
+    // No rock at all: only the hollows that are open to the sky, as places,
+    // and what stands in them.
+    void bare() {
+        open_places();
+        dungeon_.pieces.insert(dungeon_.pieces.end(), things_.begin(), things_.end());
+    }
+
     void visit(Cell feet) {
         dungeon_.circuit.push_back(position(feet));
     }
@@ -771,6 +774,16 @@ public:
     }
 
 private:
+    // Each hollow that is open to the sky is a place, and part of the open
+    // air.
+    void open_places() {
+        for (const Box& hollow : open_) {
+            dungeon_.spaces.push_back({.boxes = {placed(hollow)}});
+            dungeon_.sky.boxes.push_back(placed(hollow));
+        }
+        dungeon_.open_spaces = open_.size();
+    }
+
     // What is left of some boxes of rock when some hollows are cut out of
     // them, as boxes.
     [[nodiscard]] static std::vector<Box> without(std::vector<Box> solid,
@@ -837,6 +850,70 @@ constexpr Box bend_box(Spot spot) {
         .low = {middle.x - kWayReach, middle.y, middle.z - kWayReach},
         .size = {2 * kWayReach, kWayHigh, 2 * kWayReach},
     };
+}
+
+// What of a dungeon under the land is outside its envelope: its cutting,
+// open to the sky, with the ramp, the stone under that and the walls, and
+// the block of stone that the way out leads to. See Cutting. The seed has
+// no say in any of it.
+void cut(Carver& carver, const Box& envelope, const Cutting& cutting) {
+    const Cell mouth = mouth_of(lattice_of(envelope));
+    const Cell base = envelope.low;
+    const std::int32_t top = cutting.top - base.y;
+    const std::int32_t rim = *std::ranges::max_element(cutting.rims) - base.y;
+    const std::int32_t west = -cutting.length;
+    const std::int32_t bottom = mouth.y - kFooting;
+    const std::int32_t roof = lattice_of(envelope).floors * kStorey;
+    const auto stone = [&carver](Cell low, Cell high, Shape shape = Shape::Box) {
+        carver.thing({
+            .shape = shape,
+            .box = {.low = low, .size = high - low},
+            .high = Side::West,
+            .surface = Surface::Stone,
+        });
+    };
+    carver.open({
+        .low = {west, mouth.y, mouth.z - kTrenchReach},
+        .size = {cutting.length, rim - mouth.y, 2 * kTrenchReach},
+    });
+    stone({west, mouth.y, mouth.z - kTrenchReach}, {0, top, mouth.z + kTrenchReach}, Shape::Ramp);
+    stone({west, bottom, mouth.z - kTrenchReach}, {0, mouth.y, mouth.z + kTrenchReach});
+    for (std::size_t length = 0; length < cutting.rims.size(); ++length) {
+        const std::int32_t from = west + (static_cast<std::int32_t>(length) * kCuttingStep);
+        const std::int32_t high = cutting.rims.at(length) - base.y;
+        stone({from, bottom, mouth.z - kTrenchReach - kCuttingWall},
+              {from + kCuttingStep, high, mouth.z - kTrenchReach});
+        stone({from, bottom, mouth.z + kTrenchReach},
+              {from + kCuttingStep, high, mouth.z + kTrenchReach + kCuttingWall});
+    }
+    if (cutting.back - base.y > roof) {
+        stone({0, roof, mouth.z - kTrenchReach - kCuttingWall},
+              {kCuttingWall, cutting.back - base.y, mouth.z + kTrenchReach + kCuttingWall});
+    }
+    const Cell out = cutting.out - base;
+    carver.thing({
+        .shape = Shape::Box,
+        .box =
+            {
+                .low = {out.x - kGoldReach, cutting.plinth_bottom - base.y, out.z - kGoldReach},
+                .size = {2 * kGoldReach, cutting.out.y - cutting.plinth_bottom, 2 * kGoldReach},
+            },
+        .high = Side::East,
+        .surface = Surface::Stone,
+    });
+}
+
+// Refuses a cutting that a dungeon in an envelope cannot be come into by.
+void check_cutting(const Box& envelope, const Cutting& cutting) {
+    const Cell mouth = envelope.low + mouth_of(lattice_of(envelope));
+    const std::int32_t fall = cutting.top - mouth.y;
+    const bool walled =
+        !cutting.rims.empty() &&
+        static_cast<std::int32_t>(cutting.rims.size()) * kCuttingStep == cutting.length &&
+        std::ranges::all_of(cutting.rims, [&mouth](std::int32_t rim) { return rim > mouth.y; });
+    if (fall <= 0 || cutting.length < 2 * fall || !walled) {
+        throw std::invalid_argument("a dungeon's cutting is too short or too steep, or unwalled");
+    }
 }
 
 class Maker {
@@ -907,47 +984,9 @@ public:
     // more, and what is outside it is the cutting and the block of stone
     // that the way out leads to.
     void in_cutting(const Cutting& cutting) {
-        const Cell mouth = mouth_of(lattice_);
-        const Cell base = envelope_.low;
-        const std::int32_t top = cutting.top - base.y;
-        const std::int32_t rim = *std::ranges::max_element(cutting.rims) - base.y;
-        const std::int32_t west = -cutting.length;
-        const std::int32_t bottom = mouth.y - kFooting;
-        const std::int32_t roof = lattice_.floors * kStorey;
-        const auto stone = [this](Cell low, Cell high, Shape shape = Shape::Box) {
-            carver_.thing({
-                .shape = shape,
-                .box = {.low = low, .size = high - low},
-                .high = Side::West,
-                .surface = Surface::Stone,
-            });
-        };
-        carver_.open({
-            .low = {west, mouth.y, mouth.z - kTrenchReach},
-            .size = {cutting.length, rim - mouth.y, 2 * kTrenchReach},
-        });
-        stone({west, mouth.y, mouth.z - kTrenchReach}, {0, top, mouth.z + kTrenchReach},
-              Shape::Ramp);
-        stone({west, bottom, mouth.z - kTrenchReach}, {0, mouth.y, mouth.z + kTrenchReach});
-        for (std::size_t length = 0; length < cutting.rims.size(); ++length) {
-            const std::int32_t from = west + (static_cast<std::int32_t>(length) * kCuttingStep);
-            const std::int32_t high = cutting.rims.at(length) - base.y;
-            stone({from, bottom, mouth.z - kTrenchReach - kCuttingWall},
-                  {from + kCuttingStep, high, mouth.z - kTrenchReach});
-            stone({from, bottom, mouth.z + kTrenchReach},
-                  {from + kCuttingStep, high, mouth.z + kTrenchReach + kCuttingWall});
-        }
-        if (cutting.back - base.y > roof) {
-            stone({0, roof, mouth.z - kTrenchReach - kCuttingWall},
-                  {kCuttingWall, cutting.back - base.y, mouth.z + kTrenchReach + kCuttingWall});
-        }
-        const Cell out = cutting.out - base;
-        add_way_out(
-            out,
-            {
-                .low = {out.x - kGoldReach, cutting.plinth_bottom - base.y, out.z - kGoldReach},
-                .size = {2 * kGoldReach, cutting.out.y - cutting.plinth_bottom, 2 * kGoldReach},
-            });
+        cut(carver_, envelope_, cutting);
+        const Cell out = cutting.out - envelope_.low;
+        add_portal_out(out);
         carver_.rock({.low = {}, .size = envelope_.size}, Box{.low = {}, .size = envelope_.size},
                      false);
         carver_.dungeon().start = cutting.approach;
@@ -1189,6 +1228,11 @@ private:
             .high = Side::East,
             .surface = Surface::Stone,
         });
+        add_portal_out(to);
+    }
+
+    // The doorway of the way out alone, which leads to `to`.
+    void add_portal_out(Cell to) {
         const auto [before, last] = to_gold();
         const Cell along = last - before;
         carver_.dungeon().portals.push_back({
@@ -1350,16 +1394,16 @@ MadeDungeon made_dungeon(std::uint64_t seed, const Box& envelope) {
 }
 
 MadeDungeon made_dungeon(std::uint64_t seed, const Box& envelope, const Cutting& cutting) {
-    const Cell mouth = envelope.low + mouth_of(lattice_of(envelope));
-    const std::int32_t fall = cutting.top - mouth.y;
-    const bool walled =
-        !cutting.rims.empty() &&
-        static_cast<std::int32_t>(cutting.rims.size()) * kCuttingStep == cutting.length &&
-        std::ranges::all_of(cutting.rims, [&mouth](std::int32_t rim) { return rim > mouth.y; });
-    if (fall <= 0 || cutting.length < 2 * fall || !walled) {
-        throw std::invalid_argument("a dungeon's cutting is too short or too steep, or unwalled");
-    }
+    check_cutting(envelope, cutting);
     return made_in(seed, envelope, cutting);
+}
+
+Dungeon made_outside(const Box& envelope, const Cutting& cutting) {
+    check_cutting(envelope, cutting);
+    Carver carver(envelope.low);
+    cut(carver, envelope, cutting);
+    carver.bare();
+    return std::move(carver.dungeon());
 }
 
 namespace {

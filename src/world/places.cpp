@@ -47,15 +47,18 @@ Box joined(const Box& a, const Box& b) {
 
 } // namespace
 
-PlacedSite placed(std::uint32_t number, const Placement& placement) {
+namespace {
+
+// A site with its dungeon, which is all of it or its outside: the hole
+// over its cutting, how far it reaches, and its pieces in groups.
+PlacedSite placed_with(std::uint32_t number, const Placement& placement, Dungeon dungeon,
+                       bool whole) {
     const Site& site = placement.site;
-    if (!sound(site)) {
-        throw std::invalid_argument("a site is not one that could have been placed");
-    }
     PlacedSite placed;
     placed.number = number;
     placed.placement = placement;
-    placed.dungeon = made_site(site, placement.seed).dungeon;
+    placed.whole = whole;
+    placed.dungeon = std::move(dungeon);
     for (std::size_t lock = 0; lock < placed.dungeon.locks.size(); ++lock) {
         placed.dungeon.locks.at(lock).id = id_of(number, lock);
     }
@@ -73,6 +76,24 @@ PlacedSite placed(std::uint32_t number, const Placement& placement) {
         });
     }
     return placed;
+}
+
+void check_sound(const Site& site) {
+    if (!sound(site)) {
+        throw std::invalid_argument("a site is not one that could have been placed");
+    }
+}
+
+} // namespace
+
+PlacedSite placed(std::uint32_t number, const Placement& placement) {
+    check_sound(placement.site);
+    return placed_with(number, placement, made_site(placement.site, placement.seed).dungeon, true);
+}
+
+PlacedSite placed_outside(std::uint32_t number, const Placement& placement) {
+    check_sound(placement.site);
+    return placed_with(number, placement, site_outside(placement.site), false);
 }
 
 const PlacedSite& Places::add(const Placement& placement) {

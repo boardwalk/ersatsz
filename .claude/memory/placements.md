@@ -38,6 +38,14 @@ metadata:
 - **Still the host's with no rule asking:** the two sites placed before a new character is in the world (`Host::begin`, which also picks the start by whether they can be placed), and looking for what a way lacks as a character joins.
 - Check: `checks_way` in hostcheck (put inside, placed; put at the way out, through); removing `site.luau` fails three checks.
 
+**Step 2, told by range, built 2026-12-20 after "let's continue" (uncommitted when written).** Two channels, each with its own range, both decided by the host alone:
+- *The simulation's.* A client's own simulation has the sites over the parts it holds (a site is over every column within 64 m of its extent, which is how far ground is gathered round a body). `session::Game::holding(client, parts, anew)` replaces `before()`: the server asks it for each following client before each tick and at `Began`, and the host answers with `Sited`/`Unsited` by comparing a per-client record (`Host::sees_`, number to stamp) with `sites_over_`. Nothing about sites goes through `Server::did` any more, and `Server::tell_all` is gone.
+- *The view's.* `Host::show_sites` tells each client `Placed{site}` whole within 256 m of one of its characters (kept to 384 m), as `world::placed_outside` to 2 km (kept to 2.2 km), and `Unplaced` beyond; looked at again when a character has moved 8 m or any site changed (`last_stamp_`). A client with no player is told none. `PlacedSite::whole` crosses the wire.
+- **My deviation, told to the user:** I had said "whole where a client holds the simulation". The view goes by distance instead (256 m), because a whole site is 86 to 115 MB of mesh against 5 MB for its outside, and held parts reach 500 to 800 m and flap at column edges. The simulation's channel is by held parts, as said.
+- `world::made_outside(envelope, cutting)` / `site_outside(site)`: the cutting's stone, the plinth and the tower, exactly the whole site's pieces there (`cut()` shared with the maker), no rock, portal or locks.
+- `session::kBuild` 13, recordings 13. Checks: `checks_range` in hostcheck (near, 3 km off, back, whole at the mouth, kept whole at 300 m, outside at 600 m; `Follower::has_sites` holds a follower to exactly the sites over what it holds), worldcheck compares the outside piece for piece.
+- Step 4 (kept and found by column in the store) is what is left.
+
 **Facts found:** a site is made from its number and placement alone (`world::made(number, placement)`); `Places::add` and `Following::site` take sites only in the order placed; nothing removes one; the stage and renderer cannot drop a site's meshes; sites are placed up to 1,100 m off (`kSitesWithin`) with a tower 36 m high.
 
 Related: [[telling-clients-what-they-need]], [[world-as-pipeline]], [[world-storage-direction]].

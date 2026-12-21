@@ -259,16 +259,28 @@ worth building, which are in `ideas.md`.
   account's, and its name is taken.
 - **An account that may not fly may not go back to its start either**
   (R, or a gamepad's back button): both are being put somewhere.
-- **Following the simulation needs no account.** Since 2026-12-20 a
-  client with no player is told nothing of what is in the simulation or
-  of how anyone looks at it, but anyone who finds a host is still told
-  every site.
-- **Every client is told every site,** however far off, and makes and
-  draws each one. The simulation is kept to what a client's players
-  reach, and a camera is told only to the clients that hold its
-  player's character, since 2026-12-20. To come: a site whole only
-  where a client holds the simulation, and only what of it stands above
-  ground as far as it is seen, about two kilometres.
+- **Following the simulation needs no account,** but a client with no
+  player is told nothing of what is in the world: not the simulation,
+  not how anyone looks at it, and since 2026-12-20 no site either. It is
+  still told the level, which is the land's recipe.
+- **A site pops into view two kilometres off.** A client is shown a site
+  whole while a character of its players is within 256 m of it (kept to
+  384 m), and only what is seen of it from outside, about a twentieth
+  of the whole in memory, as far as 2 km (kept to 2.2 km); nothing
+  further off, though a tower can be seen from further on high ground.
+  The outside is still 5 MB a site, most of it the tower.
+- **What a client is shown of the sites is looked at for every site in
+  the world** whenever one of its characters has gone eight metres, or
+  any site has changed. It wants the same index by area as the search
+  for a site does (the first entry of this file).
+- **A site through a portal is shown by how far it is, not by what is
+  seen.** A portal that led somewhere far off would show a site at its
+  far side from outside only, or not at all. The only portals there are
+  lead out of a dungeon to its own way out.
+- **A client's own simulation makes each site again whenever it comes to
+  hold a part the site is over,** and forgets it when it holds none:
+  0.2 ms a site, on the main thread. A client's stage makes the same
+  dungeon once more to show it.
 - **A site is the only kind of thing that can be put on the land.** What
   is placed can be changed and taken away since 2026-12-20, each by its
   own number, and only a rule of the simulation asks for it

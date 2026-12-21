@@ -95,7 +95,8 @@ struct Looking {
 };
 
 // How the simulation stands, for a client that asked to follow it: what
-// was done to it before any tick that a follower has to do too, in order;
+// it has to do to its own first, in order, to have what goes with the
+// parts it holds and is not in them, which is the game's to say;
 // the tick it is at; the parts of it the client holds, and each of those
 // that has anything in it, whole; and how the player of each character
 // in those parts looks at the world, as their client last said.
@@ -117,7 +118,8 @@ struct Began {
 //
 //   leaving   the parts it holds no longer, which it drops
 //   changes   what was done since the tick before to parts it held and
-//             still holds, in order
+//             still holds, in order; and then what it has to do to have
+//             what goes with the parts it now holds, and is not in them
 //   given     parts given whole, each to be exactly that: those it comes
 //             to hold that have anything in them, and those it holds that
 //             something was done to that it could not be told, since

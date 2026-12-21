@@ -53,9 +53,15 @@ public:
     // A client has asked something that is the game's own to answer.
     virtual void asked(ClientId client, const Asked& asked) = 0;
 
-    // What one that begins to follow the simulation has to do to its own
-    // before it is made to stand as the host's does, in order.
-    [[nodiscard]] virtual std::vector<game::Change> before() const = 0;
+    // What a client that follows has to do to its own, in order, to have
+    // what goes with the parts it holds in the tick about to be taken and
+    // is not in them: whatever the game keeps beside its simulation that
+    // the simulation stands on. For one that begins to follow, `anew`, it
+    // is everything there is of that; after that, what has changed since
+    // it was last asked for that client, by what was done or by what the
+    // client holds.
+    [[nodiscard]] virtual std::vector<game::Change>
+    holding(ClientId client, const std::vector<game::Where>& parts, bool anew) = 0;
 
     // The parts of the simulation that whoever plays each of some lots of
     // characters holds in the tick about to be taken, lowest first: all
@@ -127,9 +133,8 @@ public:
 
     // ---- For the game ----
 
-    // Tells a client something, or every client.
+    // Tells a client something.
     void tell(ClientId client, Told told);
-    void tell_all(const Told& told);
 
     // Whether a client is whoever runs the host.
     [[nodiscard]] bool trusted(ClientId client) const;

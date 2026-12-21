@@ -114,8 +114,9 @@ public:
     [[nodiscard]] Simulation& simulation() override {
         return *simulation_;
     }
-    // A client that comes is told the level and what has been placed in
-    // it, and whether it has to say who it is.
+    // A client that comes is told the level, and whether it has to say
+    // who it is. What has been placed in it, it is told as its players
+    // come near.
     //
     // A host that keeps a world keeps accounts in it. A player is let in
     // only once their seat has said which account is theirs, with the
@@ -137,7 +138,10 @@ public:
     // chance. In a level on its own every character is new and comes in
     // at the level's start.
     void asked(session::ClientId client, const session::Asked& asked) override;
-    [[nodiscard]] std::vector<Change> before() const override;
+    // A client's own simulation has the sites over the parts it holds,
+    // and no others.
+    [[nodiscard]] std::vector<Change> holding(session::ClientId client,
+                                              const std::vector<Where>& parts, bool anew) override;
     [[nodiscard]] std::vector<std::vector<Where>>
     parts(const std::vector<std::vector<Entity>>& players) const override;
     void asks(Inputs& inputs) override;
@@ -261,7 +265,13 @@ private:
     // The sites that have been placed in the world, oldest first: none
     // outside the world scene.
     [[nodiscard]] const std::map<std::uint32_t, world::PlacedSite>& sites() const;
+    struct Sees;
     void hole_new_sites();
+    void index_sites();
+    // Tells each client what it is to show of the sites, where that has
+    // changed; and one client, by where its characters now are.
+    void show_sites();
+    void show_sites_to(session::ClientId client, Sees& sees);
     // The land has a hole over each site there is; a site is changed, to
     // have another dungeon in the same place; and one is taken away. Its
     // keys and doors that lie go with what it was.
@@ -295,10 +305,37 @@ private:
     session::Server* server_ = nullptr;
     std::map<session::ClientId, Known> known_;
     bool bot_;
-    // How many of the sites placed have a hole in the level's land, and
-    // have been told to the clients.
-    // The sites the clients have been told of, and the simulation has.
-    std::set<std::uint32_t> told_sites_;
+    // A site that stands in the world, with its hole in the land and its
+    // ground in the simulation: a stamp that no site has had before, which
+    // it has until it is changed; and the parts of the simulation it is
+    // over. And the sites over each part.
+    struct Standing {
+        std::uint64_t stamp = 0;
+        std::vector<Where> over;
+    };
+    std::map<std::uint32_t, Standing> standing_;
+    std::map<Where, std::vector<std::uint32_t>> sites_over_;
+    // The last stamp given: it goes up whenever any site is placed,
+    // changed or taken away.
+    std::uint64_t last_stamp_ = 0;
+    // What a client has of the sites. Those its own simulation has, each
+    // by the stamp it had when the client was told to put it. And those
+    // it is shown, each by its stamp and whether it is shown whole; with
+    // where the client's players' characters were, and the last stamp
+    // there was, when what it is shown was last looked at.
+    struct Shown {
+        std::uint64_t stamp = 0;
+        bool whole = false;
+
+        bool operator==(const Shown&) const = default;
+    };
+    struct Sees {
+        std::map<std::uint32_t, std::uint64_t> follows;
+        std::map<std::uint32_t, Shown> shown;
+        std::vector<world::Cell> from;
+        std::uint64_t as_of = 0;
+    };
+    std::map<session::ClientId, Sees> sees_;
     physics::Runtime runtime_;
     // What is simulated: the players' characters, on the level's ground.
     // The columns at rest, which the simulation asks for as they wake.

@@ -136,9 +136,11 @@ struct Heard {
     std::string what;
     sim::Values with;
 };
-// A site put in the world, or one that is there changed: its number, and
-// how it is placed now, from which it is the same site wherever it is
-// made. And a site taken out of the world.
+// A site that one that follows is to have, or to have otherwise than it
+// does: its number, and how it is placed now, from which it is the same
+// site wherever it is made. And a site it is to have no longer. One that
+// follows has the sites over the parts of the simulation it holds, which
+// what is in those parts may stand on, and is told as those change.
 struct Sited {
     static constexpr std::string_view kName = "sited";
     std::uint32_t number = 0;
