@@ -18,10 +18,8 @@ constexpr render::Color kDark{0.022F, 0.02F, 0.024F};
 // the faces between them are left in: nothing that draws this needs them
 // gone. A piece's shape is the one it collides as.
 //
-// Faces are divided along the planes of a lattice in the world, so that the
-// faces of one piece meet corner to corner, with no gap for anything to show
-// through, and so do the faces of pieces built on the grid that lie side by
-// side. The tops of boxes and ramps carry a checkerboard of metre squares
+// Each face is whole: two triangles for a square side. The tops of boxes and
+// ramps are checkered, the shader drawing a checkerboard of metre squares
 // that lies the same way all over the world, whatever is under it, to read
 // distances off.
 [[nodiscard]] render::MeshData pieces_mesh(const std::vector<world::Piece>& pieces,

@@ -357,7 +357,8 @@ struct PackedVertex {
     // in its far form.
     std::array<std::int16_t, 4> normal{};
     std::array<std::int16_t, 4> far_normal{};
-    // Colours, ten bits each of red, green and blue from the low end up.
+    // Colours, ten bits each of red, green and blue from the low end up,
+    // and two more for whether the first is checkered.
     std::uint32_t color = 0;
     std::uint32_t far_color = 0;
 };
@@ -382,7 +383,8 @@ PackedVertex packed(const Vertex& vertex) {
         .far_height = vertex.far_height,
         .normal = packed(vertex.normal, vertex.far_east),
         .far_normal = packed(vertex.far_normal, vertex.far_south),
-        .color = packed(vertex.color),
+        // The two bits left over say whether it is checkered.
+        .color = packed(vertex.color) | (vertex.checkered ? 3U << 30U : 0U),
         .far_color = packed(vertex.far_color),
     };
 }

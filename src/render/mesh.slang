@@ -107,7 +107,8 @@ struct VertexInput
     // The fourth part of each way up is how far east, and how far south,
     // the corner is in its far form, as a share of the instance's shift.
     float4 normal : NORMAL;
-    float3 color : COLOR;
+    // a: 1 where it is checkered, see Vertex in scene.h.
+    float4 color : COLOR;
     float far_height : FARHEIGHT;
     float4 far_normal : FARNORMAL;
     float3 far_color : FARCOLOR;
@@ -119,7 +120,8 @@ struct VertexOutput
 {
     float4 position : SV_Position;
     float3 normal;
-    float3 color;
+    // a: whether it is checkered, the same at every corner of a face.
+    float4 color;
     float3 world;
     nointerpolation float shown;
     // Where it was in clip space the frame before.
@@ -150,7 +152,7 @@ VertexOutput vertex_main(VertexInput input)
     // far off a corner is changes with every step the camera takes.
     float3 own = input.position;
     float3 own_normal = input.normal.xyz;
-    float3 own_color = input.color;
+    float3 own_color = input.color.rgb;
     // Where it is measured from, from where the view is: whole metres,
     // taken from each other before either is a float.
     float3 offset = float3(instance.at.xyz - globals.origin.xyz);
@@ -180,7 +182,7 @@ VertexOutput vertex_main(VertexInput input)
                         drawn_at(mul(instance.before, float4(own, 1.0)) + float4(offset, 0.0)));
     // Good while a shape is scaled the same amount on every axis.
     output.normal = mul(instance.model, float4(own_normal, 0.0)).xyz;
-    output.color = instance.color.rgb * own_color;
+    output.color = float4(instance.color.rgb * own_color, input.color.a);
     output.world = world.xyz;
     output.shown = instance.color.a;
     return output;
@@ -258,6 +260,22 @@ Drawn drawn(float4 color, VertexOutput input)
     return result;
 }
 
+// How much darker the dark squares of a checkerboard are.
+static const float kCheckerDark = 0.84;
+
+// The colour of what a fragment shows, before it is lit: a checkered top
+// is darker on every other square metre of the world, counted from where
+// the view is measured from, which is whole metres.
+float3 surface(VertexOutput input)
+{
+    if (input.color.a < 0.5)
+    {
+        return input.color.rgb;
+    }
+    const int2 metre = int2(floor(input.world.xz)) + globals.origin.xz;
+    return ((metre.x + metre.y) & 1) != 0 ? input.color.rgb * kCheckerDark : input.color.rgb;
+}
+
 [shader("fragment")]
 Drawn fragment_main(VertexOutput input)
 {
@@ -265,7 +283,7 @@ Drawn fragment_main(VertexOutput input)
     {
         discard;
     }
-    return drawn(shade(input.normal, input.color, input.world), input);
+    return drawn(shade(input.normal, surface(input), input.world), input);
 }
 
 
@@ -330,7 +348,7 @@ Drawn fragment_cut(VertexOutput input)
     {
         discard;
     }
-    return drawn(shade(input.normal, input.color, input.world), input);
+    return drawn(shade(input.normal, surface(input), input.world), input);
 }
 
 // A doorway: what is seen through it, at the same pixel, and how that

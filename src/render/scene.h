@@ -40,6 +40,10 @@ struct Vertex {
     // FarForm::shift, no more than one either way.
     float far_east = 0.0F;
     float far_south = 0.0F;
+    // Whether it is part of a top that shows the checkerboard of metre
+    // squares that distances are read off: every other square of the world
+    // is drawn a shade darker.
+    bool checkered = false;
 };
 
 // Triangles, three indices each, counter-clockwise seen from outside.
