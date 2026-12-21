@@ -161,13 +161,13 @@
 #include "game/host.h"
 #include "image/png.h"
 #include "interface/host.h"
+#include "land/land.h"
 #include "logging/logging.h"
 #include "render/renderer.h"
 #include "session/carry.h"
 #include "settings/settings.h"
 #include "sim/sim.h"
 #include "work/work.h"
-#include "world/land.h"
 #include "world/position.h"
 
 #include <SDL3/SDL.h>
@@ -236,8 +236,8 @@ const settings::Number kSharpening(kScreen, "sharpening", 0.8F, 0.0F, 1.0F,
 const settings::Truth kHdr(kScreen, "hdr", true,
                            "send the screen HDR where the desktop has HDR on for it;\n"
                            "false for 8-bit sRGB always");
-const settings::Number kLandLevels(kScreen, "land_levels", static_cast<float>(world::kLandLevels),
-                                   1.0F, static_cast<float>(world::kMostLandLevels),
+const settings::Number kLandLevels(kScreen, "land_levels", static_cast<float>(land::kLandLevels),
+                                   1.0F, static_cast<float>(land::kMostLandLevels),
                                    "how far the land is drawn, in sizes of block: the first\n"
                                    "reaches 384 m and each after it twice as far, so 11\n"
                                    "reaches 393 km and each one fewer half as far",

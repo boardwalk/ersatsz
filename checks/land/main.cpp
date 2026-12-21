@@ -18,8 +18,8 @@
 //
 // Exits 0 if all of it was right.
 
+#include "land/land.h"
 #include "land_check.h"
-#include "world/land.h"
 #include "world/position.h"
 
 #include <algorithm>
@@ -37,8 +37,8 @@ namespace {
 struct Options {
     std::string map = "assets/world.map";
     std::optional<world::Cell> start;
-    int block = world::kLandBlock;
-    int levels = world::kLandLevels;
+    int block = land::kLandBlock;
+    int levels = land::kLandLevels;
 };
 
 // Reads "E,S" in kilometres as the cell that far east and south of the
@@ -87,7 +87,7 @@ std::optional<Options> parse_options(int argc, char** argv) {
             options.block = static_cast<int>(cells);
         } else if (name == "--levels") {
             options.levels = static_cast<int>(
-                std::clamp(std::strtol(value, nullptr, 10), 1L, long{world::kMostLandLevels}));
+                std::clamp(std::strtol(value, nullptr, 10), 1L, long{land::kMostLandLevels}));
         } else {
             std::fprintf(stderr, "ersatsz-landcheck: unknown option %s\n", argv[i]);
             return std::nullopt;

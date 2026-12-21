@@ -1,6 +1,6 @@
 #include "grid.h"
 
-#include "world/map.h"
+#include "land/map.h"
 
 #include <bit>
 #include <cmath>
@@ -14,13 +14,13 @@ Grid::Grid(std::int32_t across, std::uint64_t seed)
 
 float Grid::east(Index square) const {
     const double cells = double{world::kWorldSectors} * world::kSectorCells;
-    const world::MapPlace place = world::water_place(seed_, across_, column(square), row(square));
+    const land::MapPlace place = land::water_place(seed_, across_, column(square), row(square));
     return static_cast<float>((static_cast<double>(place.x) + (cells * 0.5)) * across_ / cells);
 }
 
 float Grid::south(Index square) const {
     const double cells = double{world::kWorldSectors} * world::kSectorCells;
-    const world::MapPlace place = world::water_place(seed_, across_, column(square), row(square));
+    const land::MapPlace place = land::water_place(seed_, across_, column(square), row(square));
     return static_cast<float>((static_cast<double>(place.z) + (cells * 0.5)) * across_ / cells);
 }
 

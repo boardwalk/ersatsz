@@ -3,9 +3,9 @@
 #include "account/account.h"
 #include "game/carried.h"
 #include "game/level.h"
+#include "places/places.h"
 #include "session/said.h"
-#include "world/dungeon.h"
-#include "world/places.h"
+#include "world/level.h"
 #include "world/position.h"
 
 #include <cstdint>
@@ -96,7 +96,7 @@ struct Login {
 struct World {
     static constexpr std::string_view kName = "world";
     Recipe made_from;
-    world::Dungeon level;
+    world::Level level;
 };
 
 // Told after the level: whether the host keeps accounts, and its realm if
@@ -183,7 +183,7 @@ struct Refused {
 // own players' characters are near, and of no others.
 struct Placed {
     static constexpr std::string_view kName = "placed";
-    world::PlacedSite site;
+    places::PlacedSite site;
 };
 struct Unplaced {
     static constexpr std::string_view kName = "unplaced";

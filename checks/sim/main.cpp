@@ -42,17 +42,18 @@
 // of each room piece by itself, out and back.
 
 #include "bot/walker.h"
+#include "dungeon/first.h"
+#include "dungeon/made.h"
+#include "dungeon/room_pieces.h"
 #include "game/locks.h"
+#include "land/land.h"
 #include "physics/runtime.h"
 #include "sim/hash.h"
 #include "sim/ids.h"
 #include "sim/sim.h"
-#include "world/dungeon.h"
-#include "world/land.h"
-#include "world/made_dungeon.h"
+#include "world/level.h"
 #include "world/pieces.h"
 #include "world/position.h"
-#include "world/room_pieces.h"
 
 #include <algorithm>
 #include <array>
@@ -91,7 +92,7 @@ struct Others {
 
 // Somewhere to run: a dungeon, or a level in the land.
 struct Site {
-    world::Dungeon dungeon;
+    world::Level level;
     // What makes the ground where the character goes, if the site's ground
     // is not all among its pieces.
     sim::Ground ground;
@@ -103,7 +104,7 @@ struct Site {
 };
 
 Site site_at(world::Cell base) {
-    return {.dungeon = world::first_dungeon(base), .ground = {}, .nearby = {}};
+    return {.level = dungeon::first_dungeon(base), .ground = {}, .nearby = {}};
 }
 
 // Has a simulation told of locks, as the game's host tells its own.
@@ -141,10 +142,10 @@ constexpr sim::CharacterId kWho = 1;
 // The same simulation, from scratch, each time one is wanted: with the
 // first character at the start, and any others where they start.
 sim::Simulation simulation_of(const Site& site) {
-    sim::Simulation simulation(site.dungeon.pieces, site.ground, site.dungeon.portals, site.nearby,
+    sim::Simulation simulation(site.level.pieces, site.ground, site.level.portals, site.nearby,
                                game::kinds());
-    tell_of_locks(simulation, site.dungeon.locks);
-    simulation.add(kWho, site.dungeon.start);
+    tell_of_locks(simulation, site.level.locks);
+    simulation.add(kWho, site.level.start);
     sim::CharacterId next = kWho;
     for (const world::Position& start : site.others.starts) {
         simulation.add(++next, start);
@@ -163,10 +164,10 @@ sim::Inputs asked_of_all(const Site& site, sim::Input input) {
     return inputs;
 }
 
-// A dungeon as if it had been placed in the world: none of it given at the
+// A level as if it had been placed in the world: none of it given at the
 // start, and all of it there only as the character comes near, its pieces
 // in groups by chunk as the places of the world have them.
-Site placed_site(const world::Dungeon& dungeon) {
+Site placed_site(const world::Level& level) {
     struct Group {
         std::uint64_t id = 0;
         world::Cell low;
@@ -174,7 +175,7 @@ Site placed_site(const world::Dungeon& dungeon) {
         std::vector<world::Piece> pieces;
     };
     std::vector<Group> groups;
-    for (auto& [chunk, pieces] : world::by_chunk(dungeon.pieces)) {
+    for (auto& [chunk, pieces] : world::by_chunk(level.pieces)) {
         Group group{.id = groups.size(), .low = chunk, .high = chunk, .pieces = pieces};
         for (const world::Piece& piece : pieces) {
             const world::Bounds bounds = world::bounds(piece);
@@ -189,15 +190,15 @@ Site placed_site(const world::Dungeon& dungeon) {
     const auto over = [](world::Cell low, world::Cell high, world::Cell a, world::Cell b) {
         return low.x < b.x && a.x < high.x && low.z < b.z && a.z < high.z;
     };
-    world::Dungeon given = dungeon;
+    world::Level given = level;
     given.pieces.clear();
     given.portals.clear();
     return {
-        .dungeon = std::move(given),
+        .level = std::move(given),
         .ground = {},
         .nearby =
-            [groups = std::move(groups), portals = dungeon.portals, over](world::Cell low,
-                                                                          world::Cell high) {
+            [groups = std::move(groups), portals = level.portals, over](world::Cell low,
+                                                                        world::Cell high) {
                 sim::Placed placed;
                 for (const Group& group : groups) {
                     if (over(low, high, group.low, group.high)) {
@@ -217,15 +218,15 @@ Site placed_site(const world::Dungeon& dungeon) {
 
 // The made-up land, whose ground is made where the character is.
 Site land_site() {
-    world::Dungeon level = world::trial_land(world::Cell(6000, 0, 2000), 768, 4, 11);
+    world::Level level = land::trial_land(world::Cell(6000, 0, 2000), 768, 4, 11);
     const world::Land land = level.land.value_or(world::Land{});
     return {
-        .dungeon = std::move(level),
+        .level = std::move(level),
         .ground =
             [land = world::Land(land)](world::Cell chunk) {
                 return sim::ChunkGround{
-                    .pieces = world::land_ground(land, chunk.x, chunk.z, world::kChunkCells,
-                                                 world::kChunkCells),
+                    .pieces = land::land_ground(land, chunk.x, chunk.z, world::kChunkCells,
+                                                world::kChunkCells),
                     .faces = {},
                 };
             },
@@ -264,8 +265,8 @@ constexpr world::Cell kCourseBase(4096 - 60, 40, 3000);
 constexpr std::int32_t kCourseLong = 192;
 constexpr std::int32_t kCourseWide = 12;
 
-world::Dungeon course(world::Cell base) {
-    world::Dungeon made;
+world::Level course(world::Cell base) {
+    world::Level made;
     const auto put = [&](world::Cell low, world::Cell size, world::Shape shape, world::Side high) {
         made.pieces.push_back(
             world::on_grid(shape, {.low = base + low, .size = size}, world::Surface::Stone, high));
@@ -308,7 +309,7 @@ world::Dungeon course(world::Cell base) {
 }
 
 Site course_site(world::Cell base) {
-    return {.dungeon = course(base), .ground = {}, .nearby = {}};
+    return {.level = course(base), .ground = {}, .nearby = {}};
 }
 
 // Along the course, east at full speed, along the middle, through the
@@ -374,7 +375,7 @@ Journal walked_run(const Site& site, std::size_t ticks, sim::Input (*inputs)(std
         count_sector(journal, in, simulation);
     }
     journal.falls = simulation.falls(kWho);
-    journal.walked = world::from_to(site.dungeon.start, simulation.character(kWho).feet);
+    journal.walked = world::from_to(site.level.start, simulation.character(kWho).feet);
     return journal;
 }
 
@@ -557,7 +558,7 @@ struct Walked {
     std::size_t doors = 0;
 };
 
-Walked walk(const world::Dungeon& dungeon, const world::Position& start,
+Walked walk(const world::Level& dungeon, const world::Position& start,
             const std::vector<world::Position>& places, std::size_t ticks) {
     sim::Simulation simulation(dungeon.pieces, {}, dungeon.portals, {}, game::kinds());
     tell_of_locks(simulation, dungeon.locks);
@@ -578,10 +579,10 @@ Walked walk(const world::Dungeon& dungeon, const world::Position& start,
 // come to, the last of them to the way out, which puts the bot back where it
 // began; no drop can be climbed; and no door can be got through without its
 // key. Counts its drops and doors.
-bool plays(const world::MadeDungeon& made, const char* what, std::uint64_t seed, std::size_t& drops,
-           std::size_t& doors) {
+bool plays(const dungeon::MadeDungeon& made, const char* what, std::uint64_t seed,
+           std::size_t& drops, std::size_t& doors) {
     bool good = true;
-    const world::Dungeon& dungeon = made.dungeon;
+    const world::Level& dungeon = made.dungeon;
     const Walked round = walk(dungeon, dungeon.start, dungeon.circuit, kMadeTicks);
     if (!round.round || round.portals != 1 || round.doors != dungeon.locks.size()) {
         std::fprintf(stderr,
@@ -617,11 +618,11 @@ bool plays(const world::MadeDungeon& made, const char* what, std::uint64_t seed,
 // each by itself, the bot follows every path of the piece out and back.
 bool walks_room_pieces() {
     bool good = true;
-    const std::vector<world::Dungeon> trials = world::room_piece_trials(world::kFirstDungeonBase);
+    const std::vector<world::Level> trials = dungeon::room_piece_trials(dungeon::kFirstDungeonBase);
     for (std::size_t piece = 0; piece < trials.size(); ++piece) {
-        const world::Dungeon& trial = trials.at(piece);
+        const world::Level& trial = trials.at(piece);
         if (!walk(trial, trial.start, trial.circuit, kMadeTicks).round) {
-            const std::string name(world::room_pieces().at(piece).name);
+            const std::string name(dungeon::room_pieces().at(piece).name);
             std::fprintf(stderr,
                          "ersatsz-simcheck: the bot did not get round the room piece called %s\n",
                          name.c_str());
@@ -638,25 +639,26 @@ bool plays_made_dungeons() {
     std::size_t drops = 0;
     std::size_t doors = 0;
     for (std::uint64_t seed = 1; seed <= kMadeDungeons; ++seed) {
-        good = plays(world::made_dungeon(seed, world::made_envelope(world::kFirstDungeonBase)),
-                     "dungeon", seed, drops, doors) &&
-               good;
+        good =
+            plays(dungeon::made_dungeon(seed, dungeon::made_envelope(dungeon::kFirstDungeonBase)),
+                  "dungeon", seed, drops, doors) &&
+            good;
     }
     const world::Box shaft = {
-        .low = world::kFirstDungeonBase,
-        .size = {2 * world::kColumnCells, 16 * world::kFloorCells, 2 * world::kColumnCells},
+        .low = dungeon::kFirstDungeonBase,
+        .size = {2 * dungeon::kColumnCells, 16 * dungeon::kFloorCells, 2 * dungeon::kColumnCells},
     };
     const world::Box gallery = {
-        .low = world::kFirstDungeonBase,
-        .size = {8 * world::kColumnCells, 5 * world::kFloorCells, 2 * world::kColumnCells},
+        .low = dungeon::kFirstDungeonBase,
+        .size = {8 * dungeon::kColumnCells, 5 * dungeon::kFloorCells, 2 * dungeon::kColumnCells},
     };
     for (std::uint64_t seed = 1; seed <= kOtherShapes; ++seed) {
-        good = plays(world::made_dungeon(seed, shaft), "shaft", seed, drops, doors) && good;
-        good = plays(world::made_dungeon(seed, gallery), "gallery", seed, drops, doors) && good;
+        good = plays(dungeon::made_dungeon(seed, shaft), "shaft", seed, drops, doors) && good;
+        good = plays(dungeon::made_dungeon(seed, gallery), "gallery", seed, drops, doors) && good;
     }
     std::printf("ersatsz-simcheck: %zu room pieces, %" PRIu64
                 " dungeons made by rule, %zu drops and %zu locked doors in them\n",
-                world::room_pieces().size(), kMadeDungeons + (2 * kOtherShapes), drops, doors);
+                dungeon::room_pieces().size(), kMadeDungeons + (2 * kOtherShapes), drops, doors);
     return good;
 }
 
@@ -667,7 +669,7 @@ bool plays_made_dungeons() {
 // Its bodies are not those of the course given at the start, so its hashes
 // are its own.
 bool plays_placed(const Site& given, std::size_t ticks, std::size_t events) {
-    const Site placed = placed_site(given.dungeon);
+    const Site placed = placed_site(given.level);
     const Journal near = walked_run(placed, ticks, course_walk);
     bool good = report("placed, going back and replaying", rollback_run(placed, near));
     good = report("placed, loading into a new partition", new_simulation_run(placed, near)) && good;
@@ -687,7 +689,7 @@ bool plays_placed(const Site& given, std::size_t ticks, std::size_t events) {
 // the line the key and the doorways are on.
 Site duo_site(world::Cell base) {
     Site site = course_site(base);
-    site.others.starts.push_back(world::moved(site.dungeon.start, {0.0F, 0.0F, 2.0F}));
+    site.others.starts.push_back(world::moved(site.level.start, {0.0F, 0.0F, 2.0F}));
     return site;
 }
 
@@ -717,7 +719,7 @@ bool plays_together(std::size_t ticks, const Journal& alone, const Journal& toge
     }
     const sim::Snapshot& end = together.snapshots.back();
     const sim::Snapshot::Character& second = end.characters.at(1);
-    const world::Lock& lock = here.dungeon.locks.front();
+    const world::Lock& lock = here.level.locks.front();
     sim::Simulation simulation = simulation_of(here);
     if (!simulation.restore(end)) {
         return false;
@@ -1138,7 +1140,7 @@ int run(std::size_t ticks) {
     good = plays_meeting(met) && good;
 
     // About the first dungeon, coming up against what it is made of.
-    const Site first = site_at(world::kFirstDungeonBase);
+    const Site first = site_at(dungeon::kFirstDungeonBase);
     const Journal wander = walked_run(first, kWanderTicks, dungeon_wander);
     good = report("in the first dungeon, going back and replaying", rollback_run(first, wander)) &&
            good;

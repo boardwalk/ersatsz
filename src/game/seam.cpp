@@ -36,9 +36,10 @@ bool Arrival::arrived(session::Told& told) {
         world->level = std::move(made->level);
     } else if (auto* placed = std::get_if<Placed>(&told)) {
         try {
-            const world::PlacedSite& told_of = placed->site;
-            placed->site = told_of.whole ? world::placed(told_of.number, told_of.placement)
-                                         : world::placed_outside(told_of.number, told_of.placement);
+            const places::PlacedSite& told_of = placed->site;
+            placed->site = told_of.whole
+                               ? places::placed(told_of.number, told_of.placement)
+                               : places::placed_outside(told_of.number, told_of.placement);
         } catch (const std::exception&) {
             // Its dungeon cannot be made in it: not a site this build
             // places.

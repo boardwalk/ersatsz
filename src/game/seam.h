@@ -4,9 +4,9 @@
 #include "game/following.h"
 #include "game/locks.h"
 #include "game/said.h"
+#include "land/map_land.h"
+#include "places/places.h"
 #include "session/said.h"
-#include "world/map_land.h"
-#include "world/places.h"
 
 #include <memory>
 #include <string>
@@ -66,7 +66,7 @@ private:
     std::string map_path_;
     // The land of the map the level is made from, if it is made from one,
     // kept for as long as this is.
-    std::shared_ptr<const world::MapLand> map_;
+    std::shared_ptr<const land::MapLand> map_;
 };
 
 } // namespace game

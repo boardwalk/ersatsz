@@ -64,7 +64,7 @@ struct Land {
     // The rock under it: how high the top of the old rock would stand if
     // none had been worn away, which rises as the land does and is what the
     // beds are measured down from; and how far down from that top the rock
-    // is in beds. See world/beds.h.
+    // is in beds. See land/beds.h.
     std::span<const float> top;
     std::span<const float> cover;
     std::uint64_t seed = 1;

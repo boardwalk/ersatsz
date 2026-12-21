@@ -1,15 +1,15 @@
 #include "land_check.h"
 
 #include "game/host.h"
+#include "land/land.h"
+#include "land/map.h"
 #include "physics/runtime.h"
+#include "places/places.h"
+#include "places/site.h"
 #include "render/scene.h"
 #include "sim/sim.h"
-#include "view/dungeon_view.h"
-#include "world/land.h"
-#include "world/map.h"
-#include "world/places.h"
+#include "view/level_view.h"
 #include "world/position.h"
-#include "world/site.h"
 
 #include <algorithm>
 #include <array>
@@ -118,7 +118,7 @@ std::vector<Hole> holes_of(const world::Land& land) {
     return holes;
 }
 
-Square square_of(const world::LandLevel& drawn, world::Cell round) {
+Square square_of(const land::LandLevel& drawn, world::Cell round) {
     return {
         .x = static_cast<double>(drawn.x - round.x) * kCell,
         .z = static_cast<double>(drawn.z - round.z) * kCell,
@@ -220,7 +220,7 @@ std::size_t unlike_stood_on(const world::Land& land, world::Cell corner, std::in
         }
         add(spots, 1);
     }
-    const world::LandFaces faces = world::land_faces(land, corner.x, corner.z, across, across);
+    const land::LandFaces faces = land::land_faces(land, corner.x, corner.z, across, across);
     const double lift = static_cast<double>(faces.from.y) * kCell;
     for (const std::array<world::Vec3, 3>& triangle : faces.triangles) {
         std::array<Spot, 3> spots{};
@@ -257,9 +257,9 @@ struct Found {
 };
 
 Found look_at(const world::Land& land, std::size_t level, const std::vector<world::Cell>& tiles) {
-    const world::LandLevel drawn =
-        world::land_level(land, static_cast<std::int32_t>(level), land.centre);
-    // How far a whole share of a corner's far shift is: see dungeon_view.cpp.
+    const land::LandLevel drawn =
+        land::land_level(land, static_cast<std::int32_t>(level), land.centre);
+    // How far a whole share of a corner's far shift is: see level_view.cpp.
     const double shift = static_cast<double>(2 * drawn.block) * kCell;
     const std::vector<Hole> holes = holes_of(land);
     Found found;
@@ -268,12 +268,12 @@ Found look_at(const world::Land& land, std::size_t level, const std::vector<worl
         const Square tile{
             .x = static_cast<double>(corner.x - land.centre.x) * kCell,
             .z = static_cast<double>(corner.z - land.centre.z) * kCell,
-            .across = static_cast<double>(world::kLandTile * drawn.block) * kCell,
+            .across = static_cast<double>(land::kLandTile * drawn.block) * kCell,
         };
         found.tiles += 1;
         found.triangles += mesh.indices.size() / 3;
         if (level == 0 && land.map != nullptr) {
-            found.unlike += unlike_stood_on(land, corner, world::kLandTile * drawn.block, mesh);
+            found.unlike += unlike_stood_on(land, corner, land::kLandTile * drawn.block, mesh);
         }
         for (std::size_t far = 0; far < 2; ++far) {
             Open open = open_edges(mesh, tile, shift, far == 1, holes);
@@ -390,13 +390,13 @@ bool check_land_surface(const world::Land& land) {
     }
     bool right = true;
     for (std::size_t level = 0; level < found.size(); ++level) {
-        const world::LandLevel drawn =
-            world::land_level(land, static_cast<std::int32_t>(level), land.centre);
+        const land::LandLevel drawn =
+            land::land_level(land, static_cast<std::int32_t>(level), land.centre);
         const Square outside = square_of(drawn, land.centre);
         const std::optional<Square> hole =
             level > 0
                 ? std::optional(square_of(
-                      world::land_level(land, static_cast<std::int32_t>(level) - 1, land.centre),
+                      land::land_level(land, static_cast<std::int32_t>(level) - 1, land.centre),
                       land.centre))
                 : std::nullopt;
         const Found& here = found[level];
@@ -426,11 +426,11 @@ bool check_land_surface(const world::Land& land) {
 
 bool check_world_land(const char* map_path, std::optional<world::Cell> start, int block,
                       int levels) {
-    std::optional<world::Map> read = world::load_map(map_path);
-    if (!read || !world::makes_land(*read)) {
+    std::optional<land::Map> read = land::load_map(map_path);
+    if (!read || !land::makes_land(*read)) {
         return false;
     }
-    const world::MapLand map(std::move(*read));
+    const land::MapLand map(std::move(*read));
     std::optional<game::Opened> opened = game::open_world(map, {
                                                                    .start = start,
                                                                    .keep = std::nullopt,
@@ -443,10 +443,10 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     // A player joins, so that their way is placed ahead of them: the land
     // is checked with the holes of those sites in it, and the character
     // stands where they come in.
-    world::Dungeon level = opened->level;
+    world::Level level = opened->level;
     session::Server host(
         game::host(std::move(opened->level), std::move(opened->state),
-                   std::shared_ptr<const world::MapLand>(std::shared_ptr<void>(), &map), false));
+                   std::shared_ptr<const land::MapLand>(std::shared_ptr<void>(), &map), false));
     host.link()->asked.emplace_back(game::Join{.seat = 1, .character = {}, .name = {}});
     host.hear();
     for (const session::Told& told : host.link()->told) {
@@ -469,7 +469,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     }
     const world::Position feet = simulation.character(kWho).feet;
     const world::Cell cell = world::cell_of(feet);
-    const float top = static_cast<float>(world::land_top(*level.land, feet)) /
+    const float top = static_cast<float>(land::land_top(*level.land, feet)) /
                       static_cast<float>(world::kStepsPerMetre);
     const float height = world::from_to(world::position_of({cell.x, 0, cell.z}), feet).y;
     // On steep ground its feet are over the ground and not on it: it is the

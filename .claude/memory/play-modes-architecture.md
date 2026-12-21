@@ -261,10 +261,10 @@ The client still draws one pane.
 
 **Step 4 (c) built 2026-12-18 (uncommitted when written, with (b)): seats,
 devices and the character select.**
-- `client/dungeon_stage.cpp`: `Shared` (host, link, level, portals, locks,
+- `client/level_stage.cpp`: `Shared` (host, link, level, portals, locks,
   the piece meshes every seat draws, the `view::LandPool`, the seats), a
   `Seat` per player (camera, devices, flying, its own land round its
-  focus, `before_tick`/`after_tick`), and `DungeonStage`, which routes
+  focus, `before_tick`/`after_tick`), and `LevelStage`, which routes
   events by device (`Device`: 0 the keyboard and mouse, a gamepad its SDL
   id plus one), lays the panes out (one; two side by side; quarters) and
   takes what the host tells. `Stage::panes()` replaced `scene()`.
@@ -617,7 +617,7 @@ believe, the encryption step"). My split: (a) sealing; (b) accounts.
     client, the host's own too; a trusted client still logs in but may
     do everything and is not counted wrong tries. A host with no store
     has no accounts: `Join` with no number is a new unnamed character,
-    one with a number is refused. `world::Player::name`;
+    one with a number is refused. `places::Player::name`;
     `account::character_name_of`, `same_name`. World store format 3,
     `remote::kBuild` 3. `host::kept_world` (what a recording holds)
     blanks accounts' `kept`, so played again any proof is taken.
@@ -625,7 +625,7 @@ believe, the encryption step"). My split: (a) sealing; (b) accounts.
     realm (hex), rewritten whole; `client::Who{first, asks, replayed}`
     and `First{login, password, character}`; `Reach::runs_host()` in
     place of `may_fly`/`usual_character`; finding a host no longer logs
-    in. `DungeonStage` begins with no seat on a keeping host and a
+    in. `LevelStage` begins with no seat on a keeping host and a
     `Choosing` (pages accounts, login, characters, name; seat reserved;
     proof made on another thread, `proved()` polls each tick); `over()`
     when the first player backs out, and `run()` goes back to the menu.

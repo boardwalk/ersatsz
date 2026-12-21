@@ -1,9 +1,9 @@
+#include "land/beds.h"
+#include "land/cut.h"
+#include "land/land.h"
+#include "land/map_land.h"
 #include "view/land_mesh.h"
 #include "view/piece_mesh.h"
-#include "world/beds.h"
-#include "world/land.h"
-#include "world/land_cut.h"
-#include "world/map_land.h"
 #include "world/pieces.h"
 
 #include <algorithm>
@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-// What is drawn of the land of a map: see world/land_cut.h. A square that no
+// What is drawn of the land of a map: see land/cut.h. A square that no
 // wall crosses is one slope, and a square that one does cross is drawn in
 // parts, each the ground of the terrace it belongs to, with the wall
 // standing upright between them on the line where the bed of rock ends.
@@ -36,11 +36,11 @@ float metres(std::int64_t steps) {
 // and which way up.
 class Sheet {
 public:
-    Sheet(const world::MapLand& map, std::int32_t x, std::int32_t z, std::int32_t blocks,
+    Sheet(const land::MapLand& map, std::int32_t x, std::int32_t z, std::int32_t blocks,
           std::int32_t block)
         : map_(&map), beds_(map.bedding(block)), blocks_(blocks), block_(block),
-          sheet_(world::land_corners(map, x - block, z - block, (blocks + 2) * block,
-                                     (blocks + 2) * block, block)) {
+          sheet_(land::land_corners(map, x - block, z - block, (blocks + 2) * block,
+                                    (blocks + 2) * block, block)) {
         ways_up_.reserve(static_cast<std::size_t>(blocks + 1) *
                          static_cast<std::size_t>(blocks + 1));
         for (std::int32_t i = 0; i <= blocks; ++i) {
@@ -50,7 +50,7 @@ public:
         }
     }
 
-    [[nodiscard]] const world::MapLand::Ground& ground(std::int32_t i, std::int32_t j) const {
+    [[nodiscard]] const land::MapLand::Ground& ground(std::int32_t i, std::int32_t j) const {
         return sheet_
             .grounds[(static_cast<std::size_t>(i + 1) * static_cast<std::size_t>(blocks_ + 3)) +
                      static_cast<std::size_t>(j + 1)];
@@ -60,7 +60,7 @@ public:
     [[nodiscard]] bool bedded() const {
         return sheet_.grounds.front().beds;
     }
-    [[nodiscard]] const world::Bedding& beds() const {
+    [[nodiscard]] const land::Bedding& beds() const {
         return beds_;
     }
     [[nodiscard]] std::int32_t block() const {
@@ -69,10 +69,10 @@ public:
 
     // How high the ground of a terrace is at a corner, in steps and in
     // metres above the sea.
-    [[nodiscard]] std::int32_t steps(std::int32_t i, std::int32_t j, world::Terrace terrace) const {
-        return world::terrace_top(*map_, beds_, ground(i, j), terrace);
+    [[nodiscard]] std::int32_t steps(std::int32_t i, std::int32_t j, land::Terrace terrace) const {
+        return land::terrace_top(*map_, beds_, ground(i, j), terrace);
     }
-    [[nodiscard]] float height(std::int32_t i, std::int32_t j, world::Terrace terrace) const {
+    [[nodiscard]] float height(std::int32_t i, std::int32_t j, land::Terrace terrace) const {
         return metres(steps(i, j, terrace));
     }
 
@@ -82,8 +82,7 @@ public:
     // the same ground agree about it where they meet; and by one terrace
     // alone, so that light falls on the ground at the top of a wall as it
     // does on the rest of that ground.
-    [[nodiscard]] render::Vec3 way_up(std::int32_t i, std::int32_t j,
-                                      world::Terrace terrace) const {
+    [[nodiscard]] render::Vec3 way_up(std::int32_t i, std::int32_t j, land::Terrace terrace) const {
         if (!bedded() || ground(i, j).terrace == terrace) {
             return ways_up_[(static_cast<std::size_t>(i) * static_cast<std::size_t>(blocks_ + 1)) +
                             static_cast<std::size_t>(j)];
@@ -92,7 +91,7 @@ public:
     }
 
 private:
-    [[nodiscard]] render::Vec3 slope(std::int32_t i, std::int32_t j, world::Terrace terrace) const {
+    [[nodiscard]] render::Vec3 slope(std::int32_t i, std::int32_t j, land::Terrace terrace) const {
         const float run = 2.0F * static_cast<float>(block_) * world::kCellSize;
         return render::normalize({
             (height(i - 1, j, terrace) - height(i + 1, j, terrace)) / run,
@@ -101,11 +100,11 @@ private:
         });
     }
 
-    const world::MapLand* map_;
-    world::Bedding beds_;
+    const land::MapLand* map_;
+    land::Bedding beds_;
     std::int32_t blocks_;
     std::int32_t block_;
-    world::LandSheet sheet_;
+    land::LandSheet sheet_;
     std::vector<render::Vec3> ways_up_;
 };
 
@@ -126,8 +125,8 @@ struct Point {
 // ground of a terrace; and, for a corner on the line of an edge, which edge,
 // and whether the corner is at the top of the wall there or at its foot.
 struct Part {
-    world::Terrace terrace;
-    const world::BedEdge* edge = nullptr;
+    land::Terrace terrace;
+    const land::BedEdge* edge = nullptr;
     bool top = false;
 };
 
@@ -147,9 +146,9 @@ public:
                            static_cast<std::size_t>(patch.blocks + 1));
             for (std::int32_t i = 0; i <= patch.blocks; ++i) {
                 for (std::int32_t j = 0; j <= patch.blocks; ++j) {
-                    rises_.push_back(world::bed_rise(fine_.ground(i - 1, j), fine_.ground(i + 1, j),
-                                                     fine_.ground(i, j - 1),
-                                                     fine_.ground(i, j + 1)));
+                    rises_.push_back(land::bed_rise(fine_.ground(i - 1, j), fine_.ground(i + 1, j),
+                                                    fine_.ground(i, j - 1),
+                                                    fine_.ground(i, j + 1)));
                 }
             }
         }
@@ -197,8 +196,8 @@ private:
     // walls run, and the parts it is cut into, which are what is drawn of
     // it.
     struct Bigger {
-        world::SquareWalls walls;
-        world::CutSquare cut;
+        land::SquareWalls walls;
+        land::CutSquare cut;
     };
 
     // That for one of those blocks: nothing if no wall crosses it.
@@ -212,15 +211,15 @@ private:
             known_.resize(walls_.size());
         }
         if (!known_[at]) {
-            world::LandSquare square{.corners = {}, .rise = {}, .block = coarse.block()};
+            land::LandSquare square{.corners = {}, .rise = {}, .block = coarse.block()};
             for (std::size_t corner = 0; corner < 4; ++corner) {
                 square.corners.at(corner) =
                     &coarse.ground(k + kCorner.at(corner)[0], l + kCorner.at(corner)[1]);
             }
-            if (world::may_be_cut(square, false)) {
+            if (land::may_be_cut(square, false)) {
                 walls_[at].emplace(Bigger{
-                    .walls = world::SquareWalls(map_, square),
-                    .cut = world::cut_square(map_, square, false),
+                    .walls = land::SquareWalls(map_, square),
+                    .cut = land::cut_square(map_, square, false),
                 });
             }
             known_[at] = true;
@@ -235,13 +234,13 @@ private:
     // two corners of a part that it lies between on that side, the lesser
     // first: so the block the other side of it, which has the same corners
     // there, says exactly the same.
-    [[nodiscard]] std::optional<float> drawn_height(const world::CutSquare& cut,
-                                                    const world::CutPlace& place) const {
+    [[nodiscard]] std::optional<float> drawn_height(const land::CutSquare& cut,
+                                                    const land::CutPlace& place) const {
         const auto across = static_cast<std::int32_t>(2 * across_);
         const bool on_x = place.x == 0 || place.x == across;
         const bool on_z = place.z == 0 || place.z == across;
         const auto steps = static_cast<double>(world::kStepsPerMetre);
-        for (const world::CutPart& part : cut.parts) {
+        for (const land::CutPart& part : cut.parts) {
             if (part.terrace != place.terrace) {
                 continue;
             }
@@ -251,7 +250,7 @@ private:
                 }
                 continue;
             }
-            if (const std::optional<world::CutHeights> at = world::heights_at(
+            if (const std::optional<land::CutHeights> at = land::heights_at(
                     part, static_cast<float>(place.x), static_cast<float>(place.z))) {
                 return at->top / static_cast<float>(world::kStepsPerMetre);
             }
@@ -266,7 +265,7 @@ private:
     // that is not say exactly the same of the side between them.
     [[nodiscard]] std::optional<float> slope_side_height(const Sheet& coarse, std::int32_t k,
                                                          std::int32_t l,
-                                                         const world::CutPlace& place) const {
+                                                         const land::CutPlace& place) const {
         const auto across = static_cast<std::int32_t>(2 * across_);
         const bool on_x = place.x == 0 || place.x == across;
         const bool on_z = place.z == 0 || place.z == across;
@@ -291,15 +290,15 @@ private:
     // steps, if the place is between two corners of the part that are next
     // to each other and both on that side. `along_z` is whether the side
     // runs north and south.
-    [[nodiscard]] static std::optional<double> on_side(const world::CutPart& part,
-                                                       const world::CutPlace& place, bool along_z) {
-        const auto fixed = [&](const world::CutNode& node) { return along_z ? node.x : node.z; };
-        const auto along = [&](const world::CutNode& node) { return along_z ? node.z : node.x; };
+    [[nodiscard]] static std::optional<double> on_side(const land::CutPart& part,
+                                                       const land::CutPlace& place, bool along_z) {
+        const auto fixed = [&](const land::CutNode& node) { return along_z ? node.x : node.z; };
+        const auto along = [&](const land::CutNode& node) { return along_z ? node.z : node.x; };
         const std::int32_t line = along_z ? place.x : place.z;
         const std::int32_t at = along_z ? place.z : place.x;
         for (std::size_t i = 0; i < part.nodes.size(); ++i) {
-            const world::CutNode* low = &part.nodes[i];
-            const world::CutNode* high = &part.nodes[(i + 1) % part.nodes.size()];
+            const land::CutNode* low = &part.nodes[i];
+            const land::CutNode* high = &part.nodes[(i + 1) % part.nodes.size()];
             if (fixed(*low) != line || fixed(*high) != line) {
                 continue;
             }
@@ -332,7 +331,7 @@ private:
         // last.
         const auto k = static_cast<std::int32_t>(std::min<std::int64_t>(x / across, squares - 1));
         const auto l = static_cast<std::int32_t>(std::min<std::int64_t>(z / across, squares - 1));
-        world::CutPlace place{
+        land::CutPlace place{
             .x = static_cast<std::int32_t>(x - (k * across)),
             .z = static_cast<std::int32_t>(z - (l * across)),
             .terrace = {},
@@ -379,18 +378,18 @@ private:
     // The colour of the top of a terrace in the block twice the size that a
     // block is in.
     [[nodiscard]] render::Color far_color(const Sheet& coarse, std::int32_t i, std::int32_t j,
-                                          world::Terrace terrace) const {
+                                          land::Terrace terrace) const {
         const std::int32_t k = i / 2;
         const std::int32_t l = j / 2;
-        world::Terrace on;
+        land::Terrace on;
         if (coarse.bedded()) {
-            std::array<world::Terrace, 4> among;
+            std::array<land::Terrace, 4> among;
             for (std::size_t corner = 0; corner < 4; ++corner) {
                 among.at(corner) =
                     coarse.ground(k + kCorner.at(corner)[0], l + kCorner.at(corner)[1]).terrace;
             }
             const auto [low, high] = std::ranges::minmax_element(among);
-            on = std::clamp(coarse.beds().small ? terrace : world::Terrace{.great = terrace.great},
+            on = std::clamp(coarse.beds().small ? terrace : land::Terrace{.great = terrace.great},
                             *low, *high);
         }
         std::array<std::int32_t, 4> tops{};
@@ -403,7 +402,7 @@ private:
             (world::floor_divide(patch_.x, block) + k + world::floor_divide(patch_.z, block) + l) %
                 2 ==
             0;
-        return ground_color(world::ground_surface(tops, block), light);
+        return ground_color(land::ground_surface(tops, block), light);
     }
 
     // A corner: so many steps east and south of the patch's corner, at a
@@ -476,11 +475,11 @@ private:
     }
 
     void add_square(std::int32_t i, std::int32_t j) {
-        if (world::in_hole(patch_.land, patch_.x + (i * patch_.block),
-                           patch_.z + (j * patch_.block), patch_.block)) {
+        if (land::in_hole(patch_.land, patch_.x + (i * patch_.block), patch_.z + (j * patch_.block),
+                          patch_.block)) {
             return;
         }
-        world::LandSquare square{.corners = {}, .rise = {}, .block = patch_.block};
+        land::LandSquare square{.corners = {}, .rise = {}, .block = patch_.block};
         for (std::size_t corner = 0; corner < 4; ++corner) {
             const std::int32_t at_i = i + kCorner.at(corner)[0];
             const std::int32_t at_j = j + kCorner.at(corner)[1];
@@ -491,15 +490,15 @@ private:
                             world::floor_divide(patch_.z, patch_.block) + j) %
                                2 ==
                            0;
-        if (!world::may_be_cut(square, patch_.hollows)) {
+        if (!land::may_be_cut(square, patch_.hollows)) {
             add_slope(i, j, light);
             return;
         }
-        const world::CutSquare cut = world::cut_square(map_, square, patch_.hollows);
-        for (const world::CutPart& part : cut.parts) {
+        const land::CutSquare cut = land::cut_square(map_, square, patch_.hollows);
+        for (const land::CutPart& part : cut.parts) {
             add_part(i, j, cut, part, light);
         }
-        for (const world::CutWall& wall : cut.walls) {
+        for (const land::CutWall& wall : cut.walls) {
             add_wall(i, j, cut, wall);
         }
     }
@@ -510,7 +509,7 @@ private:
     // is what a block of ground is. Four, because in the far form the
     // diagonal may be the other one.
     void add_slope(std::int32_t i, std::int32_t j, bool light) {
-        const world::Terrace terrace = fine_.ground(i, j).terrace;
+        const land::Terrace terrace = fine_.ground(i, j).terrace;
         std::array<std::int32_t, 4> steps{};
         std::array<render::Vec3, 4> ways_up;
         render::Vec3 middle_up;
@@ -521,7 +520,7 @@ private:
             ways_up.at(corner) = fine_.way_up(at_i, at_j, fine_.ground(at_i, at_j).terrace);
             middle_up = middle_up + ways_up.at(corner);
         }
-        const render::Color color = ground_color(world::ground_surface(steps, patch_.block), light);
+        const render::Color color = ground_color(land::ground_surface(steps, patch_.block), light);
         const render::Color far_top = coarse_ ? far_color(*coarse_, i, j, terrace) : color;
         const bool ridge_nw_se = steps[0] + steps[3] >= steps[1] + steps[2];
         const float middle = metres(ridge_nw_se ? steps[0] + steps[3] : steps[1] + steps[2]) * 0.5F;
@@ -543,8 +542,8 @@ private:
 
     // A part of a cut square: its ground, and under it the floor and the
     // roof of a hollow if it has one.
-    void add_part(std::int32_t i, std::int32_t j, const world::CutSquare& cut,
-                  const world::CutPart& part, bool light) {
+    void add_part(std::int32_t i, std::int32_t j, const land::CutSquare& cut,
+                  const land::CutPart& part, bool light) {
         std::array<render::Vec3, 4> ways_up;
         for (std::size_t corner = 0; corner < 4; ++corner) {
             ways_up.at(corner) =
@@ -555,7 +554,7 @@ private:
         const auto first = static_cast<std::uint32_t>(mesh_.vertices.size());
         std::vector<Point> floor;
         std::vector<Point> roof;
-        for (const world::CutNode& node : part.nodes) {
+        for (const land::CutNode& node : part.nodes) {
             const std::int64_t x = (i * across_) + node.x;
             const std::int64_t z = (j * across_) + node.z;
             const float u = static_cast<float>(node.x) / static_cast<float>(across_);
@@ -568,7 +567,7 @@ private:
             Part top{.terrace = part.terrace};
             Part under{.terrace = part.under};
             if (node.edge >= 0) {
-                const world::BedEdge& edge = cut.edges[static_cast<std::size_t>(node.edge)];
+                const land::BedEdge& edge = cut.edges[static_cast<std::size_t>(node.edge)];
                 if (edge.above == part.terrace) {
                     top = {.terrace = part.terrace, .edge = &edge, .top = edge.lip != edge.foot};
                     under = {.terrace = part.under, .edge = &edge, .top = false};
@@ -601,11 +600,11 @@ private:
     // wall: and if they have no such wall, it has no height. A wall may have
     // no height here and some far off, so it is always four corners, and
     // which way it faces goes by the line it stands on.
-    void add_wall(std::int32_t i, std::int32_t j, const world::CutSquare& cut,
-                  const world::CutWall& wall) {
-        const world::BedEdge* edge =
+    void add_wall(std::int32_t i, std::int32_t j, const land::CutSquare& cut,
+                  const land::CutWall& wall) {
+        const land::BedEdge* edge =
             wall.edge >= 0 ? &cut.edges[static_cast<std::size_t>(wall.edge)] : nullptr;
-        const auto at = [&](std::size_t end, std::int32_t height, world::Terrace on, bool top) {
+        const auto at = [&](std::size_t end, std::int32_t height, land::Terrace on, bool top) {
             return point((i * across_) + wall.x.at(end), (j * across_) + wall.z.at(end),
                          metres(height), {}, {.terrace = on, .edge = edge, .top = top});
         };
@@ -670,7 +669,7 @@ private:
 
     LandPatch patch_;
     world::Cell origin_;
-    const world::MapLand& map_;
+    const land::MapLand& map_;
     // How many steps a block is across.
     std::int64_t across_;
     Sheet fine_;

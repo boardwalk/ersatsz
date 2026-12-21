@@ -127,7 +127,7 @@ void add_shape(JPH::StaticCompoundShapeSettings& shapes, const world::Piece& pie
 
 // A surface of triangles as one shape that is bumped into from either side,
 // with where it is measured from at `at`.
-void add_surface(JPH::StaticCompoundShapeSettings& shapes, const world::LandFaces& faces,
+void add_surface(JPH::StaticCompoundShapeSettings& shapes, const land::LandFaces& faces,
                  world::Vec3 at) {
     JPH::TriangleList triangles;
     triangles.reserve(faces.triangles.size());

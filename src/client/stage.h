@@ -2,9 +2,9 @@
 
 #include "interface/facts.h"
 #include "interface/requests.h"
+#include "land/land.h"
 #include "render/renderer.h"
 #include "render/scene.h"
-#include "world/land.h"
 #include "world/position.h"
 
 #include <SDL3/SDL.h>
@@ -174,7 +174,7 @@ struct Who {
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot,
                                           const Reaching& how = {});
 
-// A dungeon made by rule from a seed (world/made_dungeon.h), the same way,
+// A dungeon made by rule from a seed (dungeon/made.h), the same way,
 // in an envelope of so many columns eastwards, floors, and columns
 // southwards. Nothing if that is too small for a dungeon, or too high.
 std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t seed,
@@ -201,7 +201,7 @@ struct WorldSetup {
     // How the host is reached.
     Reaching how;
     // How the land is drawn: see make_land_stage.
-    int levels = world::kLandLevels;
+    int levels = land::kLandLevels;
     // Where a character comes into the world if it is new and that is
     // asked for.
     std::optional<world::Cell> start;

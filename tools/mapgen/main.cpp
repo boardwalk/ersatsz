@@ -10,11 +10,11 @@
 #include "flow.h"
 #include "grid.h"
 #include "ice.h"
+#include "land/map.h"
+#include "land/map_land.h"
 #include "picture.h"
 #include "rain.h"
 #include "sketch.h"
-#include "world/map.h"
-#include "world/map_land.h"
 
 #include <algorithm>
 #include <array>
@@ -244,7 +244,7 @@ void report(int step, std::span<const float> ground, const mapgen::Flow& flow, d
 }
 
 // A line about what shaped the land and how much it rises and falls.
-void report_shapes(const world::Map& map) {
+void report_shapes(const land::Map& map) {
     std::array<std::size_t, 3> shaped{};
     std::vector<int> reliefs;
     for (std::size_t square = 0; square < map.heights.size(); ++square) {
@@ -258,7 +258,7 @@ void report_shapes(const world::Map& map) {
     }
     std::ranges::sort(reliefs);
     const auto land = static_cast<double>(reliefs.size());
-    const auto share = [&](world::Map::Shaped by) {
+    const auto share = [&](land::Map::Shaped by) {
         return 100.0 * static_cast<double>(shaped.at(static_cast<std::size_t>(by))) / land;
     };
     const auto ridges = [&](std::size_t part) {
@@ -266,8 +266,8 @@ void report_shapes(const world::Map& map) {
     };
     std::printf("shaped by water %.0f%%, by ice %.0f%%, laid down %.0f%% of land; ridges stand "
                 "%d m over the water at the middle square, %d m at nine in ten, %d m at most\n",
-                share(world::Map::Shaped::Water), share(world::Map::Shaped::Ice),
-                share(world::Map::Shaped::Laid), ridges(50), ridges(90), ridges(100));
+                share(land::Map::Shaped::Water), share(land::Map::Shaped::Ice),
+                share(land::Map::Shaped::Laid), ridges(50), ridges(90), ridges(100));
 }
 
 bool write_pictures(const Options& options, const mapgen::Grid& grid, const mapgen::Sketch& sketch,
@@ -291,19 +291,19 @@ bool write_pictures(const Options& options, const mapgen::Grid& grid, const mapg
 
 // Writes the map, reads it back, and says what is wrong with it if anything
 // is.
-bool write_map(const Options& options, const world::Map& map) {
+bool write_map(const Options& options, const land::Map& map) {
     const std::string path = options.out + "/world.map";
-    if (!world::save_map(map, path.c_str())) {
+    if (!land::save_map(map, path.c_str())) {
         std::fprintf(stderr, "ersatsz-mapgen: could not write %s\n", path.c_str());
         return false;
     }
-    const std::optional<world::Map> back = world::load_map(path.c_str());
+    const std::optional<land::Map> back = land::load_map(path.c_str());
     if (!back || !(*back == map)) {
         std::fprintf(stderr, "ersatsz-mapgen: %s does not read back as it was written\n",
                      path.c_str());
         return false;
     }
-    const std::vector<std::string> faults = world::map_faults(*back);
+    const std::vector<std::string> faults = land::map_faults(*back);
     for (const std::string& fault : faults) {
         std::fprintf(stderr, "ersatsz-mapgen: the map is wrong: %s\n", fault.c_str());
     }
@@ -314,13 +314,13 @@ bool write_map(const Options& options, const world::Map& map) {
 
 // Draws the ground the game makes from a map that is already made.
 int look(const Options& options) {
-    std::optional<world::Map> map = world::load_map(options.look.c_str());
-    if (!map || !world::makes_land(*map)) {
+    std::optional<land::Map> map = land::load_map(options.look.c_str());
+    if (!map || !land::makes_land(*map)) {
         std::fprintf(stderr, "ersatsz-mapgen: %s is not a map that land is made from\n",
                      options.look.c_str());
         return 1;
     }
-    const world::MapLand land(std::move(*map));
+    const land::MapLand land(std::move(*map));
     bool drawn = true;
     for (std::size_t part = 0; part < options.closer.size(); ++part) {
         mapgen::Frame frame = options.closer[part];
@@ -426,24 +426,24 @@ int run(const Options& options) {
     const mapgen::Flow flow = mapgen::route(grid, ground, rain);
     report(options.erode.steps, ground, flow, seconds_since(start));
 
-    const std::vector<world::Map::Shaped> shaped =
+    const std::vector<land::Map::Shaped> shaped =
         mapgen::shaped_by(grid, ground, flow, ice, rock, options.laid);
     std::vector<float> cover = sketch.cover;
     for (float& depth : cover) {
         depth *= scale;
     }
-    const world::Map map = mapgen::chart(grid, ground, flow,
-                                         {
-                                             .seed = options.sketch.seed,
-                                             .least_area = options.rivers * 1.0e6F,
-                                             .relief = options.relief,
-                                             .shaped = shaped,
-                                             .top = top,
-                                             .rock = rock,
-                                             .cover = cover,
-                                             .rain = rain,
-                                             .bed_scale = scale,
-                                         });
+    const land::Map map = mapgen::chart(grid, ground, flow,
+                                        {
+                                            .seed = options.sketch.seed,
+                                            .least_area = options.rivers * 1.0e6F,
+                                            .relief = options.relief,
+                                            .shaped = shaped,
+                                            .top = top,
+                                            .rock = rock,
+                                            .cover = cover,
+                                            .rain = rain,
+                                            .bed_scale = scale,
+                                        });
     report_shapes(map);
     const bool sound = write_map(options, map);
     const bool drawn = write_pictures(options, grid, sketch, ground, flow, rain) &&

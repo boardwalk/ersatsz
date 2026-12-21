@@ -14,7 +14,7 @@ namespace mapgen {
 
 namespace {
 
-constexpr Index kNone = world::Map::kNone;
+constexpr Index kNone = land::Map::kNone;
 
 std::int16_t whole_metres(float ground, bool sea) {
     const float rounded = std::clamp(std::round(ground), -32000.0F, 32000.0F);
@@ -30,8 +30,8 @@ std::int32_t steps(float metres) {
 }
 
 // Where the water of a square is.
-world::MapPlace place_of(const Grid& grid, std::uint64_t seed, Index square) {
-    return world::water_place(seed, grid.across(), grid.column(square), grid.row(square));
+land::MapPlace place_of(const Grid& grid, std::uint64_t seed, Index square) {
+    return land::water_place(seed, grid.across(), grid.column(square), grid.row(square));
 }
 
 bool under_lake(std::span<const float> ground, const Flow& flow, Index square) {
@@ -40,7 +40,7 @@ bool under_lake(std::span<const float> ground, const Flow& flow, Index square) {
 
 // The lakes, and which lake each hollow is part of, if it holds water.
 std::vector<Index> chart_lakes(const Grid& grid, std::span<const float> ground, const Flow& flow,
-                               world::Map& map) {
+                               land::Map& map) {
     std::vector<Index> lake_of(flow.bottoms.size(), kNone);
     // The deepest square found so far under each lake: that is where the
     // lake is said to be.
@@ -65,7 +65,7 @@ std::vector<Index> chart_lakes(const Grid& grid, std::span<const float> ground, 
         }
     }
     for (std::size_t lake = 0; lake < map.lakes.size(); ++lake) {
-        const world::MapPlace place = place_of(grid, map.seed, deepest[lake]);
+        const land::MapPlace place = place_of(grid, map.seed, deepest[lake]);
         map.lakes[lake].x = place.x;
         map.lakes[lake].z = place.z;
     }
@@ -76,15 +76,15 @@ std::vector<Index> chart_lakes(const Grid& grid, std::span<const float> ground, 
 // goes to.
 std::uint8_t way_of(const Grid& grid, const Flow& flow, Index square) {
     if (flow.sea[square] != 0) {
-        return world::Map::kNoWay;
+        return land::Map::kNoWay;
     }
-    for (std::size_t way = 0; way < world::Map::kWays.size(); ++way) {
-        const world::Map::Way step = world::Map::kWays.at(way);
+    for (std::size_t way = 0; way < land::Map::kWays.size(); ++way) {
+        const land::Map::Way step = land::Map::kWays.at(way);
         if (grid.beside(square, {.east = step.east, .south = step.south}) == flow.to[square]) {
             return static_cast<std::uint8_t>(way);
         }
     }
-    return world::Map::kNoWay;
+    return land::Map::kNoWay;
 }
 
 // How high the ridges of a square stand over its water, in tens of metres:
@@ -92,7 +92,7 @@ std::uint8_t way_of(const Grid& grid, const Flow& flow, Index square) {
 // middle of the eight. A square in a broad level valley has most of them
 // level with it, and has none; one on a slope or among peaks has a good
 // deal.
-std::uint8_t relief_of(const Grid& grid, const world::Map& map, Index square, float steepness) {
+std::uint8_t relief_of(const Grid& grid, const land::Map& map, Index square, float steepness) {
     const auto dry = [&](Index at) { return std::max<int>(map.heights[at], 0); };
     if (map.heights[square] <= 0) {
         return 0;
@@ -108,10 +108,10 @@ std::uint8_t relief_of(const Grid& grid, const world::Map& map, Index square, fl
 
 } // namespace
 
-std::vector<world::Map::Shaped> shaped_by(const Grid& grid, std::span<const float> ground,
-                                          const Flow& flow, const IceSettings& ice,
-                                          std::span<const float> rock, float least_laid) {
-    using world::Map;
+std::vector<land::Map::Shaped> shaped_by(const Grid& grid, std::span<const float> ground,
+                                         const Flow& flow, const IceSettings& ice,
+                                         std::span<const float> rock, float least_laid) {
+    using land::Map;
     std::vector<Map::Shaped> shaped(ground.size(), Map::Shaped::Water);
     for (Index square = 0; square < ground.size(); ++square) {
         if (flow.sea[square] != 0 || under_lake(ground, flow, square) ||
@@ -124,10 +124,10 @@ std::vector<world::Map::Shaped> shaped_by(const Grid& grid, std::span<const floa
     return shaped;
 }
 
-world::Map chart(const Grid& grid, std::span<const float> ground, const Flow& flow,
-                 const Charting& charting) {
+land::Map chart(const Grid& grid, std::span<const float> ground, const Flow& flow,
+                const Charting& charting) {
     const float least_area = charting.least_area;
-    world::Map map;
+    land::Map map;
     map.seed = charting.seed;
     map.across = grid.across();
     map.heights.reserve(ground.size());
@@ -163,7 +163,7 @@ world::Map chart(const Grid& grid, std::span<const float> ground, const Flow& fl
         if (on_river(square)) {
             node_of[square] = static_cast<Index>(map.rivers.size());
             const double flowing = std::min(double{flow.area[square]} / 1.0e6, 4.0e9);
-            const world::MapPlace place = place_of(grid, map.seed, square);
+            const land::MapPlace place = place_of(grid, map.seed, square);
             map.rivers.push_back({
                 .x = place.x,
                 .z = place.z,

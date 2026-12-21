@@ -2,7 +2,7 @@
 
 #include "ease/ease.h"
 #include "render/scene.h"
-#include "world/dungeon.h"
+#include "world/level.h"
 #include "world/position.h"
 
 #include <SDL3/SDL.h>

@@ -14,10 +14,14 @@
 
 #include "account/account.h"
 #include "common/check.h"
+#include "dungeon/made.h"
 #include "game/host.h"
 #include "game/level.h"
+#include "land/map.h"
+#include "land/map_land.h"
 #include "net/datagrams.h"
 #include "physics/runtime.h"
+#include "places/site.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "session/ahead.h"
@@ -29,13 +33,9 @@
 #include "sim/kept.h"
 #include "sim/sim.h"
 #include "store/store.h"
-#include "world/dungeon.h"
-#include "world/made_dungeon.h"
-#include "world/map.h"
-#include "world/map_land.h"
+#include "world/level.h"
 #include "world/pieces.h"
 #include "world/position.h"
-#include "world/site.h"
 
 #include <algorithm>
 #include <array>
@@ -77,7 +77,7 @@ struct Heard {
     // each one told of, as it was told.
     std::vector<std::uint32_t> sites;
     std::vector<std::uint32_t> gone;
-    std::map<std::uint32_t, world::Site> told_sites;
+    std::map<std::uint32_t, places::Site> told_sites;
     // Whether each was told whole, the last time it was told.
     std::map<std::uint32_t, bool> whole;
     std::size_t worlds = 0;
@@ -236,7 +236,7 @@ struct Follower {
     // Whether, of some sites, it has exactly those that are over the parts
     // it holds, which is as far round each as ground is gathered round a
     // body: the hole over the cutting of each, lowest number first.
-    [[nodiscard]] bool has_sites(const std::map<std::uint32_t, world::Site>& sites) const {
+    [[nodiscard]] bool has_sites(const std::map<std::uint32_t, places::Site>& sites) const {
         if (replica == nullptr || !replica->world().level().land) {
             return false;
         }
@@ -246,7 +246,7 @@ struct Follower {
         };
         std::vector<world::Box> over;
         for (const auto& [number, site] : sites) {
-            const world::Box extent = world::site_extent(site);
+            const world::Box extent = places::site_extent(site);
             bool held = false;
             for (std::int32_t south = column(extent.low.z - kRound);
                  south <= column(extent.low.z + extent.size.z + kRound); ++south) {
@@ -257,7 +257,7 @@ struct Follower {
                 }
             }
             if (held) {
-                over.push_back(world::cutting_air(site.envelope, site.cutting));
+                over.push_back(dungeon::cutting_air(site.envelope, site.cutting));
             }
         }
         return replica->world().level().land->holes == over;
@@ -381,8 +381,8 @@ float apart(const world::Position& a, const world::Position& b) {
 }
 
 // A floor twenty metres by ten, to stand on, and a start near its west end.
-world::Dungeon floor_level() {
-    world::Dungeon level;
+world::Level floor_level() {
+    world::Level level;
     const world::Cell base(5000, 20, -3000);
     level.pieces.push_back(world::on_grid(
         world::Shape::Box, {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
@@ -518,7 +518,7 @@ void checks_key_kept() {
     constexpr std::uint64_t kLock = 7;
     int lost = 0;
     for (int leaves = 0; leaves < 30; ++leaves) {
-        world::Dungeon level = floor_level();
+        world::Level level = floor_level();
         level.locks.push_back({
             .door =
                 {
@@ -555,7 +555,7 @@ void checks_key_kept() {
 // go and are put down again.
 void checks_level_shared() {
     // A key a metre and a half west of the start, and its door far east.
-    world::Dungeon level = floor_level();
+    world::Level level = floor_level();
     constexpr std::uint64_t kLock = 7;
     level.locks.push_back({
         .door = {.low = world::cell_of(level.start) + world::Cell(30, 0, -2), .size = {1, 4, 4}},
@@ -1196,7 +1196,7 @@ Answered ask(session::Server& host, session::Link& link, std::vector<session::As
 // A host that keeps a world keeps accounts in it: every seat says who it is
 // before its player is let in, and then has its own account's characters
 // and no others.
-void checks_accounts(const std::shared_ptr<const world::MapLand>& map,
+void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
                      const std::filesystem::path& keep) {
     const game::WorldSetup setup = {.start = std::nullopt, .keep = keep, .block = 4, .levels = 11};
     account::Realm realm{};
@@ -1431,7 +1431,7 @@ void keep_held(store::Store& store, sim::CharacterId holder) {
 // kept by the column they are over and are in the simulation only while
 // someone is near. What a character holds is kept with its player: it is
 // in the world only while the character is.
-void checks_world_again(const std::shared_ptr<const world::MapLand>& map,
+void checks_world_again(const std::shared_ptr<const land::MapLand>& map,
                         const game::WorldSetup& setup, game::Opened again,
                         const std::vector<std::string>& left_things,
                         const world::Position& left_at) {
@@ -1510,9 +1510,9 @@ void checks_recipes() {
            "nor the land of a world with blocks of no size, or somewhere that is nowhere");
 }
 
-void checks_sites_sound(const world::Placement& placed) {
-    const auto refused = [](const world::Placement& placement) {
-        world::Places places;
+void checks_sites_sound(const places::Placement& placed) {
+    const auto refused = [](const places::Placement& placement) {
+        places::Places places;
         try {
             static_cast<void>(places.add(placement));
         } catch (const std::exception&) {
@@ -1520,24 +1520,24 @@ void checks_sites_sound(const world::Placement& placed) {
         }
         return false;
     };
-    world::Placement wide = placed;
+    places::Placement wide = placed;
     wide.site.envelope.size.x = 1'000'000;
-    world::Placement far = placed;
+    places::Placement far = placed;
     far.site.envelope.low.x = 2'000'000'000;
-    world::Placement long_cut = placed;
+    places::Placement long_cut = placed;
     long_cut.site.cutting.length = 1'000'000;
     long_cut.site.cutting.rims.assign(125'000, long_cut.site.cutting.top + 1);
-    world::Placement towers = placed;
+    places::Placement towers = placed;
     // A copy of its first box: the tower is not read while it is filled.
     const world::Box storey = towers.site.tower.front();
     towers.site.tower.assign(1000, storey);
-    expect(world::sound(placed.site) && !refused(placed) && refused(wide) && refused(far) &&
+    expect(places::sound(placed.site) && !refused(placed) && refused(wide) && refused(far) &&
                refused(long_cut) && refused(towers),
            "a site that was placed is made again, and one that could not have been found is "
            "not made at all");
 }
 
-void checks_world(const std::shared_ptr<const world::MapLand>& map,
+void checks_world(const std::shared_ptr<const land::MapLand>& map,
                   const std::filesystem::path& keep, const char* map_path) {
     const game::WorldSetup setup = {.start = std::nullopt, .keep = keep, .block = 4, .levels = 11};
     world::Position left_at;
@@ -1645,9 +1645,9 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
         expect(false, "the world is opened again");
         return;
     }
-    world::Places& kept_places = *again->state.places;
+    places::Places& kept_places = *again->state.places;
     const bool none_read = kept_places.sites().empty();
-    const world::PlacedSite* kept_first = kept_places.find_kept(1);
+    const places::PlacedSite* kept_first = kept_places.find_kept(1);
     expect(none_read && kept_first != nullptr && kept_places.find_kept(2) != nullptr &&
                kept_places.sites().size() == 2,
            "no site is read as the world is opened again, and those placed are there when "
@@ -1666,7 +1666,7 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
 
 // A client holds the parts of the simulation its own players' characters
 // reach, and is told of nothing else.
-void checks_parts(const std::shared_ptr<const world::MapLand>& map) {
+void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
     const game::WorldSetup setup = {
         .start = std::nullopt,
         .keep = std::nullopt,
@@ -1820,7 +1820,7 @@ public:
 // What is put on the land can be changed and taken away, and only a rule
 // of the simulation asks for it: here, things of a kind of the checks' own,
 // which lie by where the player comes in.
-void checks_placed(const std::shared_ptr<const world::MapLand>& map,
+void checks_placed(const std::shared_ptr<const land::MapLand>& map,
                    const std::filesystem::path& keep) {
     const game::WorldSetup setup = {.start = std::nullopt, .keep = keep, .block = 4, .levels = 11};
     constexpr double kSeed = 987654.0;
@@ -1867,7 +1867,7 @@ void checks_placed(const std::shared_ptr<const world::MapLand>& map,
         static_cast<void>(heard(host));
         // More sites may be placed as it goes, whenever looking for one is
         // done: the sites there are, are those told of and not told gone.
-        std::map<std::uint32_t, world::Site> there;
+        std::map<std::uint32_t, places::Site> there;
         const auto told = [&](const Heard& heard_now) {
             for (const auto& [number, site] : heard_now.told_sites) {
                 there[number] = site;
@@ -1914,12 +1914,12 @@ void checks_placed(const std::shared_ptr<const world::MapLand>& map,
     }
     // The sites that are over the land for some kilometres round where the
     // player came in: found by the columns they are over.
-    world::Places& places = *again->state.places;
+    places::Places& places = *again->state.places;
     const world::Cell from = world::cell_of(again->level.start);
     const world::Cell round(4000 * world::kCellsPerMetre, 0, 4000 * world::kCellsPerMetre);
     const bool none_read = places.sites().empty();
     const bool came = places.look(from - round, from + round);
-    const world::PlacedSite* one = places.find(1);
+    const places::PlacedSite* one = places.find(1);
     expect(none_read && came && one != nullptr &&
                one->placement.seed == static_cast<std::uint64_t>(kSeed) &&
                places.find(2) == nullptr && places.find_kept(2) == nullptr &&
@@ -1961,7 +1961,7 @@ void checks_placed(const std::shared_ptr<const world::MapLand>& map,
 // nothing the host sees for itself: the thing that stands for a site asks
 // for one more when a character goes into its dungeon, and says who has
 // come out of its way out.
-void checks_way(const std::shared_ptr<const world::MapLand>& map) {
+void checks_way(const std::shared_ptr<const land::MapLand>& map) {
     const game::WorldSetup setup = {
         .start = std::nullopt,
         .keep = std::nullopt,
@@ -1976,7 +1976,7 @@ void checks_way(const std::shared_ptr<const world::MapLand>& map) {
     session::Server host(
         game::host(std::move(opened->level), std::move(opened->state), map, false));
     Follower follower(host);
-    std::map<std::uint32_t, world::Site> sites;
+    std::map<std::uint32_t, places::Site> sites;
     std::optional<game::Going> going;
     const auto told = [&](const Heard& now) {
         for (const auto& [number, site] : now.told_sites) {
@@ -2003,23 +2003,23 @@ void checks_way(const std::shared_ptr<const world::MapLand>& map) {
         expect(false, "a player joins a world, and is going to the first of two sites ahead");
         return;
     }
-    const world::Site first = sites.at(1);
-    const world::Site second = sites.at(2);
-    const auto way_out = [](const world::Site& site) {
+    const places::Site first = sites.at(1);
+    const places::Site second = sites.at(2);
+    const auto way_out = [](const places::Site& site) {
         return world::moved(world::position_of(site.cutting.out), {0.5F, 0.5F, 0.0F});
     };
     // By the way out of the first, and of the second, without having been
     // in either; and just inside the way into the second.
     put(way_out(first));
     put(way_out(second));
-    put(world::moved(world::made_mouth(second.envelope), {2.0F, 0.5F, 0.0F}));
+    put(world::moved(dungeon::made_mouth(second.envelope), {2.0F, 0.5F, 0.0F}));
     ticks(30);
     expect(sites.size() == 2 && going == at_first,
            "one who comes to a way out from outside has not been through, and going into a "
            "site that is not the next of their way asks for nothing");
     // Just inside the way into the first: the site after the two is asked
     // for, and is looked for aside, which takes as long as it takes.
-    put(world::moved(world::made_mouth(first.envelope), {2.0F, 0.5F, 0.0F}));
+    put(world::moved(dungeon::made_mouth(first.envelope), {2.0F, 0.5F, 0.0F}));
     const auto began = std::chrono::steady_clock::now();
     while (sites.size() < 3 && std::chrono::steady_clock::now() - began < std::chrono::seconds(5)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -2039,7 +2039,7 @@ void checks_way(const std::shared_ptr<const world::MapLand>& map) {
 // enough to go into it, only what is seen of it from outside as far as a
 // site is seen, and nothing of it further off; and its own simulation has
 // the sites over the parts it holds, and no others.
-void checks_range(const std::shared_ptr<const world::MapLand>& map) {
+void checks_range(const std::shared_ptr<const land::MapLand>& map) {
     const game::WorldSetup setup = {
         .start = std::nullopt,
         .keep = std::nullopt,
@@ -2057,7 +2057,7 @@ void checks_range(const std::shared_ptr<const world::MapLand>& map) {
     Follower follower(host);
     // The sites the client is shown, and whether each is shown whole; and
     // how many times it has been told of the first.
-    std::map<std::uint32_t, world::Site> shown;
+    std::map<std::uint32_t, places::Site> shown;
     std::map<std::uint32_t, bool> whole;
     int first_told = 0;
     const auto told = [&](const Heard& now) {
@@ -2078,10 +2078,10 @@ void checks_range(const std::shared_ptr<const world::MapLand>& map) {
         return;
     }
     const sim::CharacterId who = joined.welcomes.front().character;
-    const world::Site first = shown.at(1);
+    const places::Site first = shown.at(1);
     // How far the character is from a site, seen from above, in metres.
-    const auto off = [&](const world::Site& site) {
-        const world::Box extent = world::site_extent(site);
+    const auto off = [&](const places::Site& site) {
+        const world::Box extent = places::site_extent(site);
         const world::Cell at = world::cell_of(host.simulation().character(who).feet);
         const int east = std::max({extent.low.x - at.x, at.x - (extent.low.x + extent.size.x), 0});
         const int south = std::max({extent.low.z - at.z, at.z - (extent.low.z + extent.size.z), 0});
@@ -2112,7 +2112,7 @@ void checks_range(const std::shared_ptr<const world::MapLand>& map) {
     put(world::moved(out, {-1000.0F, 0.5F, 0.0F}));
     expect(shown.contains(1) && !whole.at(1) && as_near() && follower.has_sites(shown),
            "a site come back to from far off is shown again, as it is seen from outside");
-    put(world::moved(world::made_mouth(first.envelope), {2.0F, 0.5F, 0.0F}));
+    put(world::moved(dungeon::made_mouth(first.envelope), {2.0F, 0.5F, 0.0F}));
     expect(shown.contains(1) && whole.at(1) && follower.in_step(host) &&
                follower.has_sites(shown) && follower.holes() >= 1,
            "and whole once the player is at it, when its own simulation has it too");
@@ -2142,14 +2142,13 @@ int run(const char* map_path) {
     checks_ahead_together();
     checks_bytes();
     checks_transport();
-    std::optional<world::Map> read = world::load_map(map_path);
-    if (!read || !world::makes_land(*read)) {
+    std::optional<land::Map> read = land::load_map(map_path);
+    if (!read || !land::makes_land(*read)) {
         std::printf("FAILED: %s is not a map that makes land\n", map_path);
         return 1;
     }
     // Level, as the world scene has it until land is made for the game.
-    const auto map =
-        std::make_shared<const world::MapLand>(world::flattened(std::move(*read), 100));
+    const auto map = std::make_shared<const land::MapLand>(land::flattened(std::move(*read), 100));
     check::Folder keep("hostcheck");
     checks_parts(map);
     checks_world(map, keep.path(), map_path);

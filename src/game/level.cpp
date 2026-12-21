@@ -1,8 +1,9 @@
 #include "game/level.h"
+#include "dungeon/first.h"
 
-#include "world/land.h"
-#include "world/made_dungeon.h"
-#include "world/map.h"
+#include "dungeon/made.h"
+#include "land/land.h"
+#include "land/map.h"
 
 #include <bit>
 #include <utility>
@@ -28,19 +29,19 @@ bool within(std::int64_t given, std::int64_t least, std::int64_t most) {
 }
 
 std::optional<Level> made_dungeon(const std::vector<std::int64_t>& with) {
-    if (with.size() != 4 || !within(with[1], 2, world::kMostEnvelopeColumns) ||
-        !within(with[2], 5, world::kMostEnvelopeFloors) ||
-        !within(with[3], 1, world::kMostEnvelopeColumns)) {
+    if (with.size() != 4 || !within(with[1], 2, dungeon::kMostEnvelopeColumns) ||
+        !within(with[2], 5, dungeon::kMostEnvelopeFloors) ||
+        !within(with[3], 1, dungeon::kMostEnvelopeColumns)) {
         return std::nullopt;
     }
     const auto seed = std::bit_cast<std::uint64_t>(with[0]);
     const world::Cell shape(static_cast<std::int32_t>(with[1]), static_cast<std::int32_t>(with[2]),
                             static_cast<std::int32_t>(with[3]));
     // Where the first dungeon is, for no reason but to be somewhere.
-    const world::Cell size(shape.x * world::kColumnCells, shape.y * world::kFloorCells,
-                           shape.z * world::kColumnCells);
-    const world::Box envelope = {.low = world::kFirstDungeonBase, .size = size};
-    return Level{.level = world::made_dungeon(seed, envelope).dungeon, .map = nullptr};
+    const world::Cell size(shape.x * dungeon::kColumnCells, shape.y * dungeon::kFloorCells,
+                           shape.z * dungeon::kColumnCells);
+    const world::Box envelope = {.low = dungeon::kFirstDungeonBase, .size = size};
+    return Level{.level = dungeon::made_dungeon(seed, envelope).dungeon, .map = nullptr};
 }
 
 std::optional<Level> world_land(const std::vector<std::int64_t>& with,
@@ -52,22 +53,22 @@ std::optional<Level> world_land(const std::vector<std::int64_t>& with,
     constexpr std::int64_t kBiggestBlock = 16;
     if (with.size() != 5 || !within(with[1], -kHalfWorld, kHalfWorld) ||
         !within(with[2], -kHalfWorld, kHalfWorld) || !within(with[3], 1, kBiggestBlock) ||
-        !within(with[4], 1, world::kMostLandLevels)) {
+        !within(with[4], 1, land::kMostLandLevels)) {
         return std::nullopt;
     }
-    std::optional<world::Map> read = world::load_map(map_path.c_str());
-    if (!read || !world::makes_land(*read)) {
+    std::optional<land::Map> read = land::load_map(map_path.c_str());
+    if (!read || !land::makes_land(*read)) {
         return std::nullopt;
     }
     if (with[0] != 0) {
-        read = world::flattened(std::move(*read), kLevelLand);
+        read = land::flattened(std::move(*read), kLevelLand);
     }
-    auto map = std::make_shared<const world::MapLand>(std::move(*read));
+    auto map = std::make_shared<const land::MapLand>(std::move(*read));
     const world::Cell start(static_cast<std::int32_t>(with[1]), 0,
                             static_cast<std::int32_t>(with[2]));
-    world::Dungeon level =
-        world::mapped_land(*map, start, kLandReach, static_cast<std::int32_t>(with[3]),
-                           static_cast<std::int32_t>(with[4]));
+    world::Level level =
+        land::mapped_land(*map, start, kLandReach, static_cast<std::int32_t>(with[3]),
+                          static_cast<std::int32_t>(with[4]));
     if (!level.land) {
         return std::nullopt;
     }
@@ -94,19 +95,19 @@ Recipe world_recipe(bool level, world::Cell start, int block, int levels) {
 
 std::optional<Level> make_level(const Recipe& recipe, const std::string& map_path) {
     if (recipe.kind == kFirst && recipe.with.empty()) {
-        return Level{.level = world::first_dungeon(world::kFirstDungeonBase), .map = nullptr};
+        return Level{.level = dungeon::first_dungeon(dungeon::kFirstDungeonBase), .map = nullptr};
     }
     if (recipe.kind == kMade) {
         return made_dungeon(recipe.with);
     }
     if (recipe.kind == kTrial && recipe.with.size() == 1 &&
-        within(recipe.with[0], 1, world::kMostLandLevels)) {
+        within(recipe.with[0], 1, land::kMostLandLevels)) {
         // Three kilometres east of home and one south, for no reason but to
         // be somewhere.
         const auto levels = static_cast<std::int32_t>(recipe.with[0]);
         return Level{
-            .level = world::trial_land(world::Cell(6000, 0, 2000), levels == 1 ? 192 : kLandReach,
-                                       world::kLandBlock, levels),
+            .level = land::trial_land(world::Cell(6000, 0, 2000), levels == 1 ? 192 : kLandReach,
+                                      land::kLandBlock, levels),
             .map = nullptr,
         };
     }

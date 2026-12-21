@@ -1,7 +1,7 @@
 #pragma once
 
-#include "world/dungeon.h"
-#include "world/map_land.h"
+#include "land/map_land.h"
+#include "world/level.h"
 #include "world/position.h"
 
 #include <cstdint>
@@ -47,8 +47,8 @@ struct Recipe {
 // A level, and the land of a map that its own land is made from, if it is:
 // that has to be kept for as long as the level is.
 struct Level {
-    world::Dungeon level;
-    std::shared_ptr<const world::MapLand> map;
+    world::Level level;
+    std::shared_ptr<const land::MapLand> map;
 };
 
 // Makes the level a recipe is of, with the map of the world read from

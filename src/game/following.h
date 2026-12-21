@@ -2,9 +2,9 @@
 
 #include "game/carried.h"
 #include "game/locks.h"
-#include "world/dungeon.h"
-#include "world/land.h"
-#include "world/places.h"
+#include "land/land.h"
+#include "places/places.h"
+#include "world/level.h"
 
 #include <memory>
 
@@ -18,7 +18,7 @@ sim::Ground land_ground_of(const world::Land& land);
 
 // What has been placed in the world near a square, for a simulation. The
 // places must outlive what is given back.
-sim::Nearby placed_near(const world::Places& places);
+sim::Nearby placed_near(const places::Places& places);
 
 // The game's world as one that follows a host has it: its level, the sites
 // that have been put in it, and a simulation of its own. Whoever keeps it
@@ -30,7 +30,7 @@ sim::Nearby placed_near(const world::Places& places);
 class Following {
 public:
     // With the rules of the kinds of thing there are: as the host has them.
-    Following(world::Dungeon level, sim::Kinds kinds);
+    Following(world::Level level, sim::Kinds kinds);
 
     // One thing done between ticks. False if it cannot be: a site that is
     // not the next, or a mode for a character that is not there.
@@ -55,7 +55,7 @@ public:
     }
     // The level, with a hole in its land over each site that is in the
     // world.
-    [[nodiscard]] const world::Dungeon& level() const {
+    [[nodiscard]] const world::Level& level() const {
         return level_;
     }
 
@@ -63,8 +63,8 @@ private:
     [[nodiscard]] bool site(const Sited& sited);
     void placed();
 
-    world::Dungeon level_;
-    world::Places places_;
+    world::Level level_;
+    places::Places places_;
     std::unique_ptr<Simulation> simulation_;
 };
 

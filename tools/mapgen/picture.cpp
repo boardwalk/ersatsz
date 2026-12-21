@@ -1,8 +1,8 @@
 #include "picture.h"
 
 #include "image/png.h"
+#include "land/beds.h"
 #include "rows.h"
-#include "world/beds.h"
 #include "world/pieces.h"
 
 #include <algorithm>
@@ -321,7 +321,7 @@ Picture sketched(const Grid& grid, const Sketch& sketch, const Frame& frame) {
     return finished(canvas);
 }
 
-Picture ground(const world::MapLand& land, const Frame& frame) {
+Picture ground(const land::MapLand& land, const Frame& frame) {
     Canvas canvas(frame);
     const double pixel = frame.span / canvas.across;
     const auto block = std::max(static_cast<std::int32_t>(pixel / double{world::kCellSize}), 1);
@@ -360,7 +360,7 @@ Picture ground(const world::MapLand& land, const Frame& frame) {
     return finished(canvas);
 }
 
-Picture shaping(const Grid& grid, const world::Map& map, const Frame& frame) {
+Picture shaping(const Grid& grid, const land::Map& map, const Frame& frame) {
     Canvas canvas(frame);
     const View view = {.grid = &grid, .frame = frame, .across = canvas.across};
     fill(canvas, [&](std::int32_t x, std::int32_t y) {
@@ -382,7 +382,7 @@ Picture shaping(const Grid& grid, const world::Map& map, const Frame& frame) {
     return finished(canvas);
 }
 
-Picture rocks(const Grid& grid, const world::Map& map, const Frame& frame) {
+Picture rocks(const Grid& grid, const land::Map& map, const Frame& frame) {
     Canvas canvas(frame);
     const View view = {.grid = &grid, .frame = frame, .across = canvas.across};
     fill(canvas, [&](std::int32_t x, std::int32_t y) {
@@ -398,8 +398,8 @@ Picture rocks(const Grid& grid, const world::Map& map, const Frame& frame) {
         if (bed < std::int64_t{map.cover[square]} * -50) {
             return Colour{.red = 150, .green = 150, .blue = 160};
         }
-        const std::int64_t height = (bed * world::kBedMetre * 65536) / map.bed_scale;
-        return world::hard_at(world::kGreatBeds, map.seed, height)
+        const std::int64_t height = (bed * land::kBedMetre * 65536) / map.bed_scale;
+        return land::hard_at(land::kGreatBeds, map.seed, height)
                    ? Colour{.red = 110, .green = 60, .blue = 40}
                    : Colour{.red = 205, .green = 170, .blue = 125};
     });

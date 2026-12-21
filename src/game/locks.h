@@ -1,10 +1,10 @@
 #pragma once
 
 #include "game/carried.h"
+#include "places/places.h"
 #include "sim/scripts.h"
 #include "sim/thing.h"
-#include "world/dungeon.h"
-#include "world/places.h"
+#include "world/level.h"
 #include "world/position.h"
 
 #include <vector>
@@ -61,7 +61,7 @@ namespace game {
 // whose rule sees who goes into its dungeon and who comes out of it
 // (assets/kinds/site.luau): to the partition over the lowest corner of its
 // envelope, where it lies. And what it says when the site is no more.
-[[nodiscard]] inline Heard site_stands(const world::PlacedSite& site) {
+[[nodiscard]] inline Heard site_stands(const places::PlacedSite& site) {
     const world::Box& envelope = site.placement.site.envelope;
     const world::Position low = world::position_of(envelope.low);
     return {
@@ -77,7 +77,7 @@ namespace game {
     };
 }
 
-[[nodiscard]] inline Heard site_gone(const world::PlacedSite& site) {
+[[nodiscard]] inline Heard site_gone(const places::PlacedSite& site) {
     return {
         .at = world::position_of(site.placement.site.envelope.low),
         .what = "site_gone",

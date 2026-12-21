@@ -3,7 +3,7 @@
 #include "flow.h"
 #include "grid.h"
 #include "ice.h"
-#include "world/map.h"
+#include "land/map.h"
 
 #include <cstdint>
 #include <span>
@@ -17,7 +17,7 @@ namespace mapgen {
 // depth has been laid since, it is as the ice left it; and everywhere else
 // running water cut it. `rock` is how high the surface of the rock is under
 // each square.
-[[nodiscard]] std::vector<world::Map::Shaped>
+[[nodiscard]] std::vector<land::Map::Shaped>
 shaped_by(const Grid& grid, std::span<const float> ground, const Flow& flow, const IceSettings& ice,
           std::span<const float> rock, float least_laid);
 
@@ -33,7 +33,7 @@ struct Charting {
     // steeper the country.
     float relief = 3.0F;
     // What gave each square its shape.
-    std::span<const world::Map::Shaped> shaped;
+    std::span<const land::Map::Shaped> shaped;
     // The rock under each square, in metres: how high the top of the old
     // rock would stand, how high the rock's surface is, and how far down
     // from the old top the rock is in beds.
@@ -48,7 +48,7 @@ struct Charting {
 
 // The map that is kept, from the land as it ended up and where its water
 // goes.
-[[nodiscard]] world::Map chart(const Grid& grid, std::span<const float> ground, const Flow& flow,
-                               const Charting& charting);
+[[nodiscard]] land::Map chart(const Grid& grid, std::span<const float> ground, const Flow& flow,
+                              const Charting& charting);
 
 } // namespace mapgen

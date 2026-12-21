@@ -1,6 +1,6 @@
 #pragma once
 
-#include "world/dungeon.h"
+#include "world/level.h"
 #include "world/position.h"
 
 #include <optional>

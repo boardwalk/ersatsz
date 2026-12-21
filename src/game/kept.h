@@ -3,11 +3,11 @@
 #include "game/carried.h"
 #include "game/level.h"
 #include "game/said.h"
+#include "places/kept.h"
 #include "record/fields.h"
 #include "record/named.h"
 #include "record/value.h"
 #include "sim/kept.h"
-#include "world/kept.h"
 
 // What the game's own things hold, to send them and to keep them: see
 // record/fields.h. One of several kinds goes with its name before it

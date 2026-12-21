@@ -1,7 +1,7 @@
 #include "view/land_mesh.h"
 
+#include "land/land.h"
 #include "view/piece_mesh.h"
-#include "world/land.h"
 #include "world/pieces.h"
 
 #include <algorithm>
@@ -89,16 +89,16 @@ public:
           // The ground of the patch and of one block more all round it,
           // which is what says which way up the ground is at the patch's
           // edge.
-          fine_(world::land_sheet(patch.land, patch.x - patch.block, patch.z - patch.block,
-                                  (patch.blocks + 2) * patch.block,
-                                  (patch.blocks + 2) * patch.block, patch.block, patch.hollows)) {
+          fine_(land::land_sheet(patch.land, patch.x - patch.block, patch.z - patch.block,
+                                 (patch.blocks + 2) * patch.block, (patch.blocks + 2) * patch.block,
+                                 patch.block, patch.hollows)) {
         if (patch.far_form) {
             // The same ground in blocks twice the size, with nothing
             // hollowed out of it: what the patch turns into far off.
             coarse_ =
-                world::land_sheet(patch.land, patch.x - (2 * patch.block),
-                                  patch.z - (2 * patch.block), (patch.blocks + 4) * patch.block,
-                                  (patch.blocks + 4) * patch.block, 2 * patch.block, false);
+                land::land_sheet(patch.land, patch.x - (2 * patch.block),
+                                 patch.z - (2 * patch.block), (patch.blocks + 4) * patch.block,
+                                 (patch.blocks + 4) * patch.block, 2 * patch.block, false);
         }
         // The columns of the patch, and of the ground just beyond its edge
         // if that carries on in the same blocks.
@@ -170,7 +170,7 @@ private:
         return (static_cast<std::size_t>(i + 1) * static_cast<std::size_t>(across + 2)) +
                static_cast<std::size_t>(j + 1);
     }
-    [[nodiscard]] static float top(const world::LandSheet& sheet, std::int32_t i, std::int32_t j,
+    [[nodiscard]] static float top(const land::LandSheet& sheet, std::int32_t i, std::int32_t j,
                                    std::int32_t across) {
         return metres(
             sheet.tops[(static_cast<std::size_t>(i + 1) * static_cast<std::size_t>(across + 3)) +
@@ -185,7 +185,7 @@ private:
     // is at the corners either side, each way. It goes by the ground and
     // not by how the ground is cut into triangles, so that two meshes of the
     // same ground agree about it where they meet.
-    [[nodiscard]] static render::Vec3 way_up(const world::LandSheet& sheet, std::int32_t i,
+    [[nodiscard]] static render::Vec3 way_up(const land::LandSheet& sheet, std::int32_t i,
                                              std::int32_t j, std::int32_t across,
                                              std::int32_t block) {
         const float run = 2.0F * static_cast<float>(block) * world::kCellSize;
@@ -234,7 +234,7 @@ private:
             return {};
         }
         const std::int32_t block = 2 * patch_.block;
-        const world::Column& column = coarse_->columns[Surface::column(i / 2, j / 2, blocks_ / 2)];
+        const land::Column& column = coarse_->columns[Surface::column(i / 2, j / 2, blocks_ / 2)];
         const bool light = (world::floor_divide(patch_.x, block) + (i / 2) +
                             world::floor_divide(patch_.z, block) + (j / 2)) %
                                2 ==
@@ -242,10 +242,10 @@ private:
         return ground_color(column.layers.front().surface, light);
     }
 
-    [[nodiscard]] Stack stack_of(const world::Column& column) const {
+    [[nodiscard]] Stack stack_of(const land::Column& column) const {
         Stack stack{.there = true, .solids = {}};
-        for (const world::Layer& layer : column.layers) {
-            const bool deep = layer.bottom == world::kDeep;
+        for (const land::Layer& layer : column.layers) {
+            const bool deep = layer.bottom == land::kDeep;
             Solid solid{
                 .bottom =
                     deep ? static_cast<float>(patch_.bottom.value_or(-4'000'000)) * world::kCellSize
@@ -494,9 +494,9 @@ private:
     LandPatch patch_;
     world::Cell origin_;
     std::int32_t blocks_;
-    world::LandSheet fine_;
+    land::LandSheet fine_;
     // The same ground in blocks twice the size, if the patch has a far form.
-    std::optional<world::LandSheet> coarse_;
+    std::optional<land::LandSheet> coarse_;
     std::vector<Stack> stacks_;
     render::MeshData mesh_;
 };

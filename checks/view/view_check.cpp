@@ -1,12 +1,13 @@
 #include "view_check.h"
+#include "dungeon/first.h"
 
+#include "dungeon/awkward.h"
+#include "dungeon/made.h"
 #include "image/png.h"
-#include "view/dungeon_view.h"
+#include "land/land.h"
+#include "view/level_view.h"
 #include "view/piece_mesh.h"
-#include "world/awkward.h"
-#include "world/dungeon.h"
-#include "world/land.h"
-#include "world/made_dungeon.h"
+#include "world/level.h"
 #include "world/pieces.h"
 #include "world/position.h"
 #include "world/spaces.h"
@@ -54,7 +55,7 @@ constexpr render::Color kBackground{1.0F, 0.0F, 1.0F};
 // the grid.
 class Grid {
 public:
-    explicit Grid(const world::Dungeon& dungeon) : dungeon_(dungeon) {
+    explicit Grid(const world::Level& dungeon) : dungeon_(dungeon) {
         // The cells that the bounds of every piece reach into.
         const auto cells_of = [](const world::Piece& piece) {
             const world::Bounds bounds = world::bounds(piece);
@@ -224,7 +225,7 @@ private:
         return index(cell[0], cell[1], cell[2]);
     }
 
-    const world::Dungeon& dungeon_;
+    const world::Level& dungeon_;
     world::Cell low_;
     world::Cell size_;
     // For each cell: whether a box fills it, and which list of ramps reaches
@@ -489,7 +490,7 @@ struct Verdict {
 
 class Checker {
 public:
-    Checker(render::Renderer& renderer, const world::Dungeon& dungeon)
+    Checker(render::Renderer& renderer, const world::Level& dungeon)
         : renderer_(renderer), dungeon_(dungeon), meshes_(view::add_meshes(renderer, dungeon)),
           grid_(dungeon) {}
 
@@ -679,19 +680,20 @@ private:
     }
 
     render::Renderer& renderer_;
-    const world::Dungeon& dungeon_;
-    view::DungeonMeshes meshes_;
+    const world::Level& dungeon_;
+    view::LevelMeshes meshes_;
     Grid grid_;
 };
 
 } // namespace
 
 bool check_views(render::Renderer& renderer, std::uint64_t cases) {
-    std::vector<world::Awkward> dungeons = world::awkward_dungeons(world::kFirstDungeonBase);
-    dungeons.insert(dungeons.begin(),
-                    {.name = "first", .dungeon = world::first_dungeon(world::kFirstDungeonBase)});
+    std::vector<dungeon::Awkward> dungeons = dungeon::awkward_dungeons(dungeon::kFirstDungeonBase);
+    dungeons.insert(
+        dungeons.begin(),
+        {.name = "first", .dungeon = dungeon::first_dungeon(dungeon::kFirstDungeonBase)});
     // Ground with a height at each corner, a cave under it and an arch on it.
-    dungeons.push_back({.name = "land", .dungeon = world::trial_land({6000, 0, 2000}, 96, 4, 1)});
+    dungeons.push_back({.name = "land", .dungeon = land::trial_land({6000, 0, 2000}, 96, 4, 1)});
     // Dungeons made by rule, which have tall rooms with a passage coming
     // out high in a wall, and passages with bends and ramps. The last two
     // have one hollow over another.
@@ -699,7 +701,8 @@ bool check_views(render::Renderer& renderer, std::uint64_t cases) {
         dungeons.push_back({
             .name = "made" + std::to_string(seed),
             .dungeon =
-                world::made_dungeon(seed, world::made_envelope(world::kFirstDungeonBase)).dungeon,
+                dungeon::made_dungeon(seed, dungeon::made_envelope(dungeon::kFirstDungeonBase))
+                    .dungeon,
         });
     }
     // Wrong pictures go outside the folder the check is run from, in one that
@@ -708,7 +711,7 @@ bool check_views(render::Renderer& renderer, std::uint64_t cases) {
     const std::filesystem::path folder =
         std::filesystem::temp_directory_path(failed) / "ersatsz-viewcheck";
     bool all_right = true;
-    for (const world::Awkward& level : dungeons) {
+    for (const dungeon::Awkward& level : dungeons) {
         Checker checker(renderer, level.dungeon);
         // The same cameras every time, so that a wrong picture can be found
         // again.

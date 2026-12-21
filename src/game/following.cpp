@@ -9,11 +9,11 @@
 
 namespace game {
 
-sim::Nearby placed_near(const world::Places& places) {
+sim::Nearby placed_near(const places::Places& places) {
     return [&places](world::Cell low, world::Cell high) {
-        const world::PlacedNear near = places.near(low, high);
+        const places::PlacedNear near = places.near(low, high);
         sim::Placed placed;
-        for (const world::PlacedSite::Group* group : near.groups) {
+        for (const places::PlacedSite::Group* group : near.groups) {
             placed.groups.push_back({.id = group->id, .pieces = group->pieces});
         }
         placed.portals = near.portals;
@@ -25,14 +25,14 @@ sim::Ground land_ground_of(const world::Land& land) {
     return [&land](world::Cell chunk) {
         return sim::ChunkGround{
             .pieces =
-                world::land_ground(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
+                land::land_ground(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
             .faces =
-                world::land_faces(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
+                land::land_faces(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
         };
     };
 }
 
-Following::Following(world::Dungeon level, sim::Kinds kinds) : level_(std::move(level)) {
+Following::Following(world::Level level, sim::Kinds kinds) : level_(std::move(level)) {
     // As the host makes its own.
     const sim::Ground ground =
         level_.land && level_.land->levels >= 2 ? land_ground_of(*level_.land) : sim::Ground();
@@ -58,7 +58,7 @@ void Following::placed() {
 
 bool Following::site(const Sited& sited) {
     // One that is there already, placed the same, is not made again.
-    if (const world::PlacedSite* here = places_.find(sited.number);
+    if (const places::PlacedSite* here = places_.find(sited.number);
         here != nullptr && here->placement == sited.placement) {
         return true;
     }
@@ -148,7 +148,7 @@ bool Following::match(const Following& other) {
         static_cast<void>(places_.remove(number));
     }
     for (const auto& [number, each] : other.places_.sites()) {
-        const world::PlacedSite* here = places_.find(number);
+        const places::PlacedSite* here = places_.find(number);
         if (here != nullptr && here->placement == each.placement) {
             continue;
         }

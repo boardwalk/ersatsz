@@ -6,7 +6,7 @@
 
 namespace viewcheck {
 
-// Checks how dungeons are shown against the rule in client/dungeon_view.h.
+// Checks how dungeons are shown against the rule in client/level_view.h.
 //
 // For the first dungeon and for each of the awkward ones, it draws `cases`
 // pictures from cameras put anywhere at all, looking into one place after

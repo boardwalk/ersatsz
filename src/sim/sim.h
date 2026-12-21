@@ -1,9 +1,9 @@
 #pragma once
 
+#include "land/land.h"
 #include "sim/thing.h"
 #include "sim/things.h"
-#include "world/dungeon.h"
-#include "world/land.h"
+#include "world/level.h"
 #include "world/pieces.h"
 #include "world/position.h"
 
@@ -163,7 +163,7 @@ struct Controller {
 // surface is what the land of a map is stood on by: see world::land_faces.
 struct ChunkGround {
     std::vector<world::Piece> pieces;
-    world::LandFaces faces;
+    land::LandFaces faces;
 };
 
 // Ground that is made as it is wanted. `chunk` is the lowest cell of a

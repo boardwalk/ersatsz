@@ -5,19 +5,19 @@
 #include "game/locks.h"
 #include "game/seam.h"
 #include "game/shelf.h"
+#include "land/land.h"
+#include "land/map_land.h"
 #include "physics/runtime.h"
+#include "places/journey.h"
+#include "places/places.h"
+#include "places/site.h"
+#include "places/trail.h"
 #include "session/server.h"
 #include "sim/sim.h"
 #include "store/store.h"
 #include "work/work.h"
-#include "world/dungeon.h"
-#include "world/journey.h"
-#include "world/land.h"
-#include "world/map_land.h"
-#include "world/places.h"
+#include "world/level.h"
 #include "world/position.h"
-#include "world/site.h"
-#include "world/trail.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -49,13 +49,13 @@ namespace game {
 // are in it; and where a new character comes into it, if that was asked
 // for. Each is where it is for as long as the host is.
 struct WorldState {
-    std::unique_ptr<world::Places> places;
+    std::unique_ptr<places::Places> places;
     // The things as they were kept, until the simulation has them.
     std::optional<sim::ThingsKept> things;
     std::unique_ptr<store::Store> store;
     // Where the places read the sites that are kept from, as they are
     // wanted: the store.
-    std::unique_ptr<world::SitesKept> sites_kept;
+    std::unique_ptr<places::SitesKept> sites_kept;
     // The sites that have been placed, changed or taken away since the
     // world was last kept, by number, each with the columns it was kept as
     // being over until then; and since it was opened, which are given
@@ -83,14 +83,14 @@ struct WorldSetup {
 // The world as it is kept, and its level: the land of the map.
 struct Opened {
     WorldState state;
-    world::Dungeon level;
+    world::Level level;
 };
 
 // Reads what has been placed and unlocked in the world from where it is
 // kept, or begins it anew. Nobody is in it yet: a host has players join.
 // Nothing, and says why, if what is kept cannot be read, or there is no
 // land there.
-std::optional<Opened> open_world(const world::MapLand& map, const WorldSetup& setup);
+std::optional<Opened> open_world(const land::MapLand& map, const WorldSetup& setup);
 
 class Host final : public session::Game {
 public:
@@ -104,8 +104,8 @@ public:
     // makes the level itself.
     // `kinds` are the rules of the kinds of thing there are: the game's own
     // unless told otherwise.
-    Host(world::Dungeon level, std::optional<WorldState> world,
-         std::shared_ptr<const world::MapLand> map, bool bot, Recipe made_from = {},
+    Host(world::Level level, std::optional<WorldState> world,
+         std::shared_ptr<const land::MapLand> map, bool bot, Recipe made_from = {},
          sim::Kinds kinds = game::kinds());
     // The world is kept as this goes, where it is kept.
     ~Host() override;
@@ -158,8 +158,8 @@ private:
     // character of the simulation is theirs; what they ask of it in the
     // next tick; and what is followed of it from tick to tick.
     struct Playing {
-        world::Player player;
-        std::unique_ptr<world::Journey> journey;
+        places::Player player;
+        std::unique_ptr<places::Journey> journey;
         // Whose player it is, and their seat there.
         session::ClientId client = 0;
         Seat seat = 0;
@@ -176,7 +176,7 @@ private:
         // Where their way had got to when the client was last told.
         std::optional<Going> going;
         // The next site of their way, while it is being looked for.
-        work::Aside<std::optional<world::SiteAndWay>> searching;
+        work::Aside<std::optional<places::SiteAndWay>> searching;
         // How many ticks it has been followed for.
         std::uint64_t ticks = 0;
     };
@@ -242,7 +242,7 @@ private:
     // there is land. For now this is all that puts one in the world: one
     // for each new character, near where it begins.
     void put_baddie(const world::Position& near);
-    [[nodiscard]] std::unique_ptr<world::Journey> journey_of(world::Player& player);
+    [[nodiscard]] std::unique_ptr<places::Journey> journey_of(places::Player& player);
     // A new character's place in the world, with its way placed ahead of
     // it: beside whoever has been in longest, or where the world begins.
     // The numbers of the sites placed for it.
@@ -269,7 +269,7 @@ private:
     void keep();
     // The sites of the world that are here, by number: those that have
     // been wanted since it was opened. None outside the world scene.
-    [[nodiscard]] const std::map<std::uint32_t, world::PlacedSite>& sites() const;
+    [[nodiscard]] const std::map<std::uint32_t, places::PlacedSite>& sites() const;
     struct Sees;
     // Has the sites that are here stand in the land and the simulation;
     // and one that has just been placed be kept and told to the
@@ -289,7 +289,7 @@ private:
     void hole_land();
     void change_site(std::uint32_t number, std::uint64_t seed);
     void take_site(std::uint32_t number);
-    void forget_site(const world::PlacedSite& site);
+    void forget_site(const places::PlacedSite& site);
     // What the rules of the simulation said to the world in the tick just
     // taken; and of that, one more site asked for along a player's way,
     // and a player's character said to have been through a site.
@@ -305,10 +305,10 @@ private:
     // The land of the map that the level's land is made from, if it is made
     // from one. It comes before everything that uses it, so that it is the
     // last of them to go.
-    std::shared_ptr<const world::MapLand> map_;
+    std::shared_ptr<const land::MapLand> map_;
     // The level as the host has it: with a hole in its land over each site
     // that has been placed.
-    world::Dungeon level_;
+    world::Level level_;
     Recipe made_from_;
     std::optional<WorldState> world_;
     // The server this is run by, once it has said; and what is known
@@ -359,14 +359,12 @@ private:
     // Sites still being looked for, for players who have left: what they
     // find is not placed. They are let go once they are done, since letting
     // go of one that is being done waits for it.
-    std::vector<work::Aside<std::optional<world::SiteAndWay>>> abandoned_;
+    std::vector<work::Aside<std::optional<places::SiteAndWay>>> abandoned_;
 };
 
 // The game's half of a host, for a server to run.
-[[nodiscard]] std::unique_ptr<session::Game> host(world::Dungeon level,
-                                                  std::optional<WorldState> world,
-                                                  std::shared_ptr<const world::MapLand> map,
-                                                  bool bot, Recipe made_from = {},
-                                                  sim::Kinds kinds = game::kinds());
+[[nodiscard]] std::unique_ptr<session::Game>
+host(world::Level level, std::optional<WorldState> world, std::shared_ptr<const land::MapLand> map,
+     bool bot, Recipe made_from = {}, sim::Kinds kinds = game::kinds());
 
 } // namespace game

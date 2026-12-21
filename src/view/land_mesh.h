@@ -1,7 +1,7 @@
 #pragma once
 
 #include "render/scene.h"
-#include "world/dungeon.h"
+#include "world/level.h"
 #include "world/position.h"
 
 #include <cstdint>
@@ -10,7 +10,7 @@
 namespace view {
 
 // A square stretch of a land, in blocks of one size: the made-up land of
-// world/land.h, or the land of a map.
+// land/land.h, or the land of a map.
 struct LandPatch {
     // The land it is part of.
     world::Land land;

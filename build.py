@@ -465,7 +465,14 @@ MODULES = [
     Module("ease"),
     Module("settings", libraries=("Luau",)),
     Module("image", libraries=("stb",)),
+    # Where things are, what the world is built from, and a level of it.
     Module("world"),
+    # The land, made from the map of the world.
+    Module("land"),
+    # Dungeons, made by rule or by hand.
+    Module("dungeon"),
+    # What is placed in the world as players come to it.
+    Module("places"),
     Module("physics", libraries=("Jolt",)),
     Module("sim", libraries=("Jolt", "Luau")),
     Module("bot"),
@@ -497,7 +504,7 @@ MODULES = [
             "settings",
             "render",
             "image",
-            "world",
+            "world", "land", "dungeon", "places",
             "physics",
             "sim",
             "bot",
@@ -516,9 +523,9 @@ MODULES = [
     # --- The checks: `build.py check` runs all but view and land.
     # What they share, included as "common/check.h".
     Module("checks", folder="checks/common"),
-    check("sim", uses=("logging", "record", "world", "physics", "sim", "bot")),
+    check("sim", uses=("logging", "record", "world", "land", "dungeon", "places", "physics", "sim", "bot")),
     check("script", libraries=("Luau",)),
-    check("world", uses=("record", "world")),
+    check("world", uses=("record", "world", "land", "dungeon", "places")),
     check("net", uses=("net",)),
     check("logging", uses=("logging",)),
     check("work", uses=("logging", "work")),
@@ -534,23 +541,23 @@ MODULES = [
         "host",
         uses=(
             "logging", "work",
-            "record", "store", "world", "physics", "sim", "bot", "account", "session", "game",
+            "record", "store", "world", "land", "dungeon", "places", "physics", "sim", "bot", "account", "session", "game",
             "net",
         ),  # fmt: skip
     ),
     # Run by hand: they draw, or take long.
-    check("view", uses=("logging", "work", "view", "render", "image", "record", "world")),
+    check("view", uses=("logging", "work", "view", "render", "image", "record", "world", "land", "dungeon", "places")),
     check(
         "land",
         uses=(
             "logging", "work",
-            "view", "render", "image", "record", "store", "world", "physics", "sim", "bot",
+            "view", "render", "image", "record", "store", "world", "land", "dungeon", "places", "physics", "sim", "bot",
             "account", "session", "game", "net",
         ),  # fmt: skip
     ),
     # --- The tools.
     # Makes the map of the world.
-    tool("mapgen", "ersatsz-mapgen", uses=("record", "world", "image")),
+    tool("mapgen", "ersatsz-mapgen", uses=("record", "world", "land", "dungeon", "places", "image")),
     # Looks into a store and changes it, as text.
     tool("store", "ersatsz-store", name="storetool", uses=("logging", "record", "store", "account", "net")),
     # Luau's type checker and linter over the interface's scripts: `build.py lint`.
@@ -1324,7 +1331,7 @@ SEAM_NAMES = {
     "merged", "Change", "Look", "Following", "begins", "goes_as_bytes", "Arrival", "kept",
     "kept_as",
 }  # fmt: skip
-NOT_THE_MACHINERYS = ("sim", "world", "account", "store", "bot", "physics", "view", "render")
+NOT_THE_MACHINERYS = ("sim", "world", "land", "dungeon", "places", "account", "store", "bot", "physics", "view", "render")
 
 
 def check_seam() -> None:

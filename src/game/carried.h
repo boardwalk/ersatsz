@@ -1,8 +1,8 @@
 #pragma once
 
 #include "physics/runtime.h"
+#include "places/places.h"
 #include "sim/sim.h"
-#include "world/places.h"
 #include "world/position.h"
 
 #include <cstdint>
@@ -144,7 +144,7 @@ struct Heard {
 struct Sited {
     static constexpr std::string_view kName = "sited";
     std::uint32_t number = 0;
-    world::Placement placement;
+    places::Placement placement;
 };
 struct Unsited {
     static constexpr std::string_view kName = "unsited";

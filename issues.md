@@ -542,7 +542,7 @@ clean.
 - **A thing that is held has no turn and hears nothing.** What is said to
   it goes unheard. Nothing held has anything to do yet.
 - **The bot starts its way again when its player comes back.** Its way is
-  the places of each site not yet done, from the first (`world::Journey`),
+  the places of each site not yet done, from the first (`places::Journey`),
   and it goes straight for that one from wherever the character was
   kept: from inside a dungeon, that is into a wall, where it stays. Seen
   2026-12-19 reopening a kept world with `--bot`; in one unbroken session
