@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -203,6 +204,21 @@ LIBRARIES = [
         sources=("src/monocypher.c",),
         include_dirs=("src",),
         public_include_dirs=("src",),
+    ),
+    # libcurl's headers alone: the game loads the system's own libcurl when
+    # it fetches what it does not carry (src/fetch), so that it fetches with
+    # the system's TLS and certificates, and needs nothing but the C library
+    # to start. Its interface has kept its old calls for twenty years.
+    Library(
+        name="curl",
+        version="8.24.0",
+        sha256="879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4",
+        url="https://curl.se/download/curl-{version}.tar.gz",
+        archive_dir="curl-{version}",
+        marker="include/curl/curl.h",
+        sources=(),
+        include_dirs=("include",),
+        public_include_dirs=("include",),
     ),
     # What the transport makes its packets smaller with: Zstandard, which
     # can be given a dictionary of what is likely to be said, so that even a
@@ -415,9 +431,18 @@ RENDER_CHECKS = {
 }
 RENDER_CHECK_REFERENCES = ROOT / "checks" / "pictures"
 # What a package carries of the game's own files, as patterns under assets/,
-# put in the same places beside the program (src/assets). The map is not
-# among them: it is too big to carry in every package.
-SHIPPED_ASSETS = ("interface/*.luau", "kinds/*.luau")
+# put in the same places beside the program (src/assets). The big ones are
+# not carried but fetched by the game: the manifest says which, and from
+# where (build.py publish).
+SHIPPED_ASSETS = ("interface/*.luau", "kinds/*.luau", "fetched.txt")
+# What the game fetches rather than carries, under assets/; where publish
+# puts them, sealed, and where the game fetches them from; and for how long
+# one no longer fetched is kept there, for the releases that still do.
+FETCHED_ASSETS = ("world.map",)
+FETCHED_MANIFEST = ROOT / "assets" / "fetched.txt"
+PUBLISHED_TO = Path.home() / "public_html" / "ersatsz"
+PUBLISHED_AT = "https://ersatsz.com/~boardwalk/ersatsz/"
+PUBLISHED_FOR_DAYS = 30
 
 # --- What gets built ----------------------------------------------------------
 
@@ -473,8 +498,12 @@ MODULES = [
     Module("files"),
     # When the program fails: the log written out, and where it was.
     Module("fault", uses=("logging",)),
-    # Where the game's own files are: beside it, or in the repository.
-    Module("assets"),
+    # Where the game's own files are: carried beside it, or fetched.
+    Module("assets", uses=("files",)),
+    # Files made fit to be fetched by anyone and opened only by the game.
+    Module("seal", libraries=("monocypher", "zstd")),
+    # Fetching what the game does not carry, into the user's cache.
+    Module("fetch", uses=("assets", "seal", "files", "logging"), libraries=("curl",)),
     Module("settings", libraries=("Luau",)),
     Module("image", libraries=("stb",)),
     # Where things are, what the world is built from, and a level of it.
@@ -514,6 +543,8 @@ MODULES = [
             "files",
             "fault",
             "assets",
+            "seal",
+            "fetch",
             "work",
             "ease",
             "settings",
@@ -545,6 +576,7 @@ MODULES = [
     check("logging", uses=("logging",)),
     check("files"),
     check("fault"),
+    check("fetch", uses=("assets", "seal", "fetch")),
     check("work", uses=("logging", "work")),
     check("settings", uses=("logging", "settings")),
     check("store", uses=("logging", "record", "store")),
@@ -577,6 +609,8 @@ MODULES = [
     tool("mapgen", "ersatsz-mapgen", uses=("record", "world", "land", "dungeon", "places", "image")),
     # Looks into a store and changes it, as text.
     tool("store", "ersatsz-store", name="storetool", uses=("logging", "record", "store", "account", "net")),
+    # Seals a file the game fetches: `build.py publish`.
+    tool("seal", "ersatsz-seal", name="sealtool", uses=("seal",)),
     # Luau's type checker and linter over the interface's scripts: `build.py lint`.
     tool(
         "luaucheck",
@@ -1169,6 +1203,7 @@ def check(plan: Plan, config: str, wrote: Path) -> None:
                 "loggingcheck",
                 "filescheck",
                 "faultcheck",
+                "fetchcheck",
                 "workcheck",
             )  # fmt: skip
         }
@@ -1337,6 +1372,62 @@ def command_package(args: argparse.Namespace) -> None:
     print(f"wrote {archive.relative_to(ROOT)}")
 
 
+def manifest_hashes(text: str) -> dict[str, str]:
+    """The files a manifest (assets/fetched.txt) names, and their hashes."""
+    named = {}
+    for line in text.splitlines():
+        words = line.split("#", 1)[0].split()
+        if len(words) == 3:
+            named[words[0]] = words[2]
+    return named
+
+
+def command_publish(args: argparse.Namespace) -> None:
+    """Seal the files the game fetches into the folder it fetches them from,
+    those not there already, and write the manifest the game carries. A file
+    the manifest no longer names is kept for PUBLISHED_FOR_DAYS after, for
+    the releases that still fetch it, and then taken away."""
+    args.config = "release"
+    plan = command_build(args)
+    PUBLISHED_TO.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# What the game fetches rather than carries (src/assets, src/fetch):",
+        "# written by build.py publish.",
+        f"from {PUBLISHED_AT}",
+    ]
+    for name in FETCHED_ASSETS:
+        source = ROOT / "assets" / name
+        if source.read_bytes()[:40].startswith(b"version https://git-lfs"):
+            fail(f"{source.relative_to(ROOT)} is Git LFS's pointer to it: git lfs pull first")
+        print(f"sealing {name} (the first time takes a minute or two)")
+        result = subprocess.run(
+            [plan.programs["sealtool"], source, PUBLISHED_TO],
+            capture_output=True, text=True,
+        )  # fmt: skip
+        if result.returncode != 0:
+            fail(result.stderr.strip() or f"ersatsz-seal failed on {name}")
+        file_hash, size, how = result.stdout.split()
+        print(f"  {name}: {file_hash[:16]}, {how}")
+        lines.append(f"{name} {size} {file_hash}")
+
+    before = manifest_hashes(FETCHED_MANIFEST.read_text()) if FETCHED_MANIFEST.exists() else {}
+    FETCHED_MANIFEST.write_text("\n".join(lines) + "\n")
+    now = manifest_hashes(FETCHED_MANIFEST.read_text())
+    # A file no longer named is dated from now, so that it is kept as long
+    # after it stopped being fetched by the newest release.
+    for file_hash in set(before.values()) - set(now.values()):
+        if (PUBLISHED_TO / file_hash).exists():
+            os.utime(PUBLISHED_TO / file_hash)
+    oldest = time.time() - PUBLISHED_FOR_DAYS * 24 * 60 * 60
+    for path in PUBLISHED_TO.iterdir():
+        sealed = re.fullmatch(r"[0-9a-f]{64}", path.name)
+        if sealed and path.name not in now.values() and path.stat().st_mtime < oldest:
+            path.unlink()
+            print(f"  taken away: {path.name[:16]}, not fetched for {PUBLISHED_FOR_DAYS} days")
+    if before != now:
+        print(f"{FETCHED_MANIFEST.relative_to(ROOT)} changed: commit it, so packages fetch these")
+
+
 def source_files(*suffixes: str) -> list[Path]:
     """Our own code: every module's folder."""
     return sorted(p for m in MODULES for p in m.dir.rglob("*") if p.suffix in suffixes)
@@ -1471,6 +1562,7 @@ def main() -> None:
     run_parser.add_argument("args", nargs=argparse.REMAINDER)
     commands.add_parser("check", help="build, then verify the recorded checksums")
     commands.add_parser("package", help="build release and archive it into build/dist/")
+    commands.add_parser("publish", help="seal what the game fetches where it fetches it from")
     commands.add_parser("lint", help="run clang-tidy over our C++ and check the Luau scripts")
     format_parser = commands.add_parser("format", help="run clang-format over our C++")
     format_parser.add_argument("--check", action="store_true", help="report, do not rewrite")
@@ -1483,6 +1575,7 @@ def main() -> None:
         "run": command_run,
         "check": command_check,
         "package": command_package,
+        "publish": command_publish,
         "lint": command_lint,
         "format": command_format,
         "clean": command_clean,

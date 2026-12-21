@@ -1,7 +1,11 @@
 #include "assets/assets.h"
 
+#include "files/files.h"
+
 #include <array>
 #include <cstdint>
+#include <cstdlib>
+#include <sstream>
 #include <system_error>
 
 #ifdef __APPLE__
@@ -33,21 +37,98 @@ std::filesystem::path program_folder() {
     return std::filesystem::current_path(error);
 }
 
+bool is_hash(std::string_view text) {
+    return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
 } // namespace
 
-std::filesystem::path find(std::string_view name) {
-    const std::filesystem::path beside = program_folder();
+std::optional<std::filesystem::path> carried(std::string_view name) {
     std::error_code error;
-    for (std::filesystem::path folder = beside;; folder = folder.parent_path()) {
+    for (std::filesystem::path folder = program_folder();; folder = folder.parent_path()) {
         std::filesystem::path there = folder / "assets" / name;
         if (std::filesystem::exists(there, error)) {
             return there;
         }
         if (folder == folder.parent_path()) {
-            break;
+            return std::nullopt;
         }
     }
-    return beside / "assets" / name;
+}
+
+std::filesystem::path find(std::string_view name) {
+    if (std::optional<std::filesystem::path> there = carried(name)) {
+        return *there;
+    }
+    if (const std::optional<Manifest> fetched = manifest()) {
+        for (const Fetched& file : fetched->files) {
+            if (file.name == name) {
+                return cache() / file.hash;
+            }
+        }
+    }
+    return program_folder() / "assets" / name;
+}
+
+std::optional<Manifest> manifest_of(std::string_view text) {
+    Manifest manifest;
+    std::istringstream lines{std::string(text)};
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (const std::size_t note = line.find('#'); note != std::string::npos) {
+            line.erase(note);
+        }
+        std::istringstream words(line);
+        std::string first;
+        if (!(words >> first)) {
+            continue;
+        }
+        std::string more;
+        if (first == "from") {
+            if (!(words >> manifest.from) || (words >> more)) {
+                return std::nullopt;
+            }
+            if (!manifest.from.ends_with('/')) {
+                manifest.from += '/';
+            }
+            continue;
+        }
+        Fetched file;
+        file.name = first;
+        if (!(words >> file.size >> file.hash) || (words >> more) || !is_hash(file.hash)) {
+            return std::nullopt;
+        }
+        manifest.files.push_back(std::move(file));
+    }
+    if (manifest.from.empty() && !manifest.files.empty()) {
+        return std::nullopt;
+    }
+    return manifest;
+}
+
+std::optional<Manifest> manifest() {
+    const std::optional<std::filesystem::path> file = carried("fetched.txt");
+    if (!file) {
+        return std::nullopt;
+    }
+    const std::optional<std::string> text = files::read(*file);
+    return text ? manifest_of(*text) : std::nullopt;
+}
+
+std::filesystem::path cache() {
+    std::filesystem::path base;
+#ifdef __APPLE__
+    if (const char* home = std::getenv("HOME"); home != nullptr) {
+        base = std::filesystem::path(home) / "Library" / "Caches";
+    }
+#else
+    if (const char* said = std::getenv("XDG_CACHE_HOME"); said != nullptr && *said != '\0') {
+        base = said;
+    } else if (const char* home = std::getenv("HOME"); home != nullptr) {
+        base = std::filesystem::path(home) / ".cache";
+    }
+#endif
+    return base / "ersatsz" / "assets";
 }
 
 } // namespace assets

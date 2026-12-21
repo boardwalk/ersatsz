@@ -160,6 +160,7 @@
 #include "client/stage.h"
 #include "client/type.h"
 #include "fault/fault.h"
+#include "fetch/fetch.h"
 #include "game/host.h"
 #include "image/png.h"
 #include "interface/host.h"
@@ -1447,6 +1448,10 @@ int run(const Options& options) {
         return 1;
     }
     settings::load(where_set(options));
+    // What the game does not carry, before anything wants it.
+    if (!fetch::bring_up_to_date()) {
+        return 1;
+    }
     if (options.serve) {
         return serve(options, *options.serve);
     }
