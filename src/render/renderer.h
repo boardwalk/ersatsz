@@ -107,6 +107,15 @@ public:
     void replace_mesh(MeshId id, const MeshData& mesh);
     void replace_mesh(MeshId id, PackedMesh mesh);
 
+    // Puts an instance into the world the renderer draws, where it stays
+    // until it is taken out; changes one that is in to be this from now on;
+    // takes one out, after which its ID names nothing. What is put in or
+    // changed is drawn from the next frame drawn. One that is changed to be
+    // what it was already is left alone.
+    InstanceId put(const Instance& instance);
+    void change(InstanceId id, const Instance& instance);
+    void take_out(InstanceId id);
+
     // Puts texels into a page of the distance fields that glyphs are drawn
     // from: `width` by `height` of them, a byte each, a row at a time, at `x`
     // and `y` on the page. A page is all nothing until it is put into, and

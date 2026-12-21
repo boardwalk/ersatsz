@@ -71,24 +71,53 @@ struct FarForm {
     float shift = 0.0F;
 };
 
-// One mesh drawn once. A face seen from behind is not drawn.
+// Which of a view's groups an instance is drawn in: see View.
+enum class Group : std::uint8_t {
+    Solids = 0,
+    Others = 1,
+    Whole = 2,
+    Ground = 3,
+    Buried = 4,
+    Doorways = 5,
+};
+constexpr std::size_t kGroups = 6;
+
+// The most sizes of block a view's ground is drawn in, each with a far form
+// of its own: see View::rings.
+constexpr std::size_t kMostRings = 12;
+
+// One mesh drawn once, kept by the renderer from when it is put in until it
+// is taken out: see Renderer::put. A face seen from behind is not drawn.
 struct Instance {
     MeshId mesh;
+    Group group = Group::Solids;
+    // The views it is drawn in: each whose `seen` is one of these bits.
+    std::uint32_t views = 0;
+    // Where it is measured from, in whole metres, as Scene::origin is; and
+    // where it is from there. Measured from somewhere near, so that the
+    // numbers within are small.
+    std::array<std::int64_t, 3> at{};
     Mat4 transform;
     Color color;
-    // If the mesh has a far form and is to turn into it: how.
-    std::optional<FarForm> far_form;
+    // The size of block it is part of, if it is ground that turns into its
+    // far form with distance: the number of the view's ring it turns as.
+    std::optional<std::uint32_t> ring = std::nullopt;
     // How much of it is drawn, from nothing to all of it: less than all is
     // drawn at a share of the pixels it covers, scattered evenly over them
     // and the same pixels for everything, so that something can come into
     // view a little at a time. A solid thing is drawn front and back at the
     // same pixels, so a cut still finds it closed.
     float shown = 1.0F;
-    // Where it was drawn the frame before, if it has moved since, measured
-    // as this scene is: so that what is gathered from frame to frame
-    // follows it. Its shape is taken to be as it is now. A frame after the
-    // camera jumped needs none.
+    // Where it was drawn the frame before, measured from `at` too, if it has
+    // moved since: so that what is gathered from frame to frame follows it.
+    // Its shape is taken to be as it is now. A frame after the camera jumped
+    // needs none.
     std::optional<Mat4> before = std::nullopt;
+};
+
+// Names an instance that Renderer::put has taken.
+struct InstanceId {
+    std::uint32_t value = 0;
 };
 
 // A box with its sides square to the axes.
@@ -132,28 +161,33 @@ struct Cut {
     std::optional<Plane> beyond;
 };
 
-// One picture of a world.
+// One picture of a world, of the instances the renderer keeps.
+//
+// They are drawn in groups:
+//
+// - Solids: solid things. Each mesh must be closed, with no holes in its
+//   skin, for a cut to tell where it goes through one; they may touch and
+//   overlap one another freely.
+// - Others: anything else, a mesh that is not closed, or that should not show
+//   a cut face. A cut takes away what is in front of it all the same.
+// - Whole: things that no cut into a place's boxes takes anything away from.
+//   A cut beyond a plane takes away what is in front of it, as of the others.
+// - Ground: the surface of the ground, sheets with the ground on one side of
+//   them and air on the other, seen only from the air's side. A cut takes
+//   away what is in front of it, as it does of anything.
+// - Buried: the ground that those are the surface of, as closed shapes.
+//   Never drawn: only there for a cut to tell when it goes through the
+//   ground.
+// - Doorways: wherever one is drawn, what is seen through it shows, which is
+//   the scene's `through`; or the background, if there is none. They are cut
+//   like the world.
 struct View {
-    // Solid things. Each mesh must be closed, with no holes in its skin, for
-    // a cut to tell where it goes through one; they may touch and overlap
-    // one another freely.
-    std::vector<Instance> solids;
-    // Anything else: a mesh that is not closed, or that should not show a cut
-    // face. A cut takes away what is in front of it all the same.
-    std::vector<Instance> others;
-    // Things that no cut takes anything away from.
-    std::vector<Instance> whole;
-    // The surface of the ground: sheets with the ground on one side of them
-    // and air on the other, seen only from the air's side. A cut takes away
-    // what is in front of it, as it does of anything.
-    std::vector<Instance> ground;
-    // The ground that those are the surface of, as closed shapes. Never
-    // drawn: only there for a cut to tell when it goes through the ground.
-    std::vector<Instance> buried;
-    // Doorways: wherever one is drawn, what is seen through it shows, which
-    // is the scene's `through`; or the background, if there is none. They
-    // are cut like the world.
-    std::vector<Instance> doorways;
+    // Which instances it draws: those that have this bit, from 0 to 31,
+    // among their views.
+    std::uint32_t seen = 0;
+    // How each size of block of the ground turns into its far form, by its
+    // ring: see Instance::ring. No more than kMostRings.
+    std::vector<FarForm> rings;
     // With no cut, a view is all of the above as any renderer would draw it.
     std::optional<Cut> cut;
     // Set when the camera is in the ground, and there is no cut: the colour

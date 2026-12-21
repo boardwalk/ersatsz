@@ -187,6 +187,15 @@ Push stick(const Devices& devices, SDL_GamepadAxis x_axis, SDL_GamepadAxis y_axi
 
 class Seat;
 
+// Instances measured from `at`, as render::Instance::at has it.
+std::vector<render::Instance> anchored(std::vector<render::Instance> instances,
+                                       const std::array<std::int64_t, 3>& at) {
+    for (render::Instance& instance : instances) {
+        instance.at = at;
+    }
+    return instances;
+}
+
 // What the seats of a stage share: the host, which is this program's own,
 // and the way to it; the level as it is drawn and looked into, with the
 // sites that have been placed in it; every portal and every lock, the
@@ -213,8 +222,11 @@ struct Shared {
     render::MeshId capsule;
     render::MeshId cube;
     render::MeshId sphere;
-    // The seats there are, for each to draw the others' characters.
+    // The seats there are, for each to draw the others' characters; and the
+    // bits of the views they draw that they have taken, two each: see
+    // render::Instance::views.
     std::vector<const Seat*> seats;
+    std::uint32_t bits = 0;
     // The characters in the simulation that are no seat's: those of players
     // on other machines, and the things that walk. Each as the last tick
     // left it and as the one before did, and the colour it is drawn in.
@@ -243,8 +255,16 @@ public:
           who_(welcome.character), steady_(shared.steady), bot_(shared.bot), start_(welcome.start),
           focus_(world::moved(level_.start, {0.0F, kFocusHeight, 0.0F})), may_fly_(may_fly),
           capsule_(shared.capsule), cube_(shared.cube), sphere_(shared.sphere),
+          screen_bit_(take_bits(shared)), through_bit_(screen_bit_ + 1),
           meshes_(view::share_meshes(shared.renderer, shared.level, shared.pieces, shared.land,
-                                     world::cell_of(welcome.feet))) {
+                                     world::cell_of(welcome.feet), both())),
+          pieces_(renderer_, render::Group::Solids, both()),
+          buried_(renderer_, render::Group::Buried, both()),
+          character_(renderer_, render::Group::Whole, both()),
+          behind_copy_(renderer_, render::Group::Whole, 1U << screen_bit_),
+          others_(renderer_, render::Group::Others, both()),
+          coming_out_(renderer_, render::Group::Others, 1U << through_bit_),
+          doorways_(renderer_, render::Group::Doorways, both()) {
         latest_.feet = welcome.feet;
         snap();
         camera_.behind(latest_.facing);
@@ -254,18 +274,36 @@ public:
         unseen_ = placing_.has_value();
     }
 
-    // The tiles of land the seat drew are given up.
+    // The tiles of land the seat drew are given up, and the bits of its
+    // views.
     ~Seat() {
         try {
-            view::release_land(meshes_);
+            view::release_land(renderer_, meshes_);
         } catch (const std::exception& error) {
             logging::error(kLog, "could not give up the land drawn: {}", error.what());
         }
+        shared_.bits &= ~both();
     }
     Seat(const Seat&) = delete;
     Seat& operator=(const Seat&) = delete;
     Seat(Seat&&) = delete;
     Seat& operator=(Seat&&) = delete;
+
+    // The first of the two bits a new seat takes for its views, which the
+    // seats have not taken: there are enough for many more than kMostPanes.
+    [[nodiscard]] static std::uint32_t take_bits(Shared& shared) {
+        std::uint32_t first = 0;
+        while ((shared.bits & (3U << first)) != 0) {
+            first += 2;
+        }
+        shared.bits |= 3U << first;
+        return first;
+    }
+
+    // Both the seat's views' bits.
+    [[nodiscard]] std::uint32_t both() const {
+        return (1U << screen_bit_) | (1U << through_bit_);
+    }
 
     [[nodiscard]] session::Seat seat() const {
         return seat_;
@@ -448,9 +486,12 @@ public:
         // What the picture is, client/level_view.h says.
         const world::Position eye = world::moved(
             view, {scene.camera.position.x, scene.camera.position.y, scene.camera.position.z});
+        pieces_.keep(view::piece_instances(meshes_));
+        buried_.keep(view::buried_instances(meshes_));
         // The character is what the camera is there to follow, so no cut
-        // takes anything away from it.
-        std::vector<render::Instance> character = character_instances(view);
+        // into a place takes anything away from it.
+        character_.keep(anchored(character_instances(view), scene.origin));
+        std::vector<render::Instance> character;
         if (behind_) {
             // The character on this side of the doorway it has gone through,
             // while it is in the doorway, of which only what has not gone
@@ -466,15 +507,19 @@ public:
                                   std::back_inserter(character));
             }
         }
+        behind_copy_.keep(anchored(std::move(character), scene.origin));
         // The other players' characters are in the world like anything else.
         std::vector<render::Instance> others = lock_instances(view);
         std::ranges::move(other_characters(view), std::back_inserter(others));
-        scene.view = view_into(level_, meshes_, here_, eye, focus_, view, others, character);
-        scene.view.doorways = portal_instances(view);
+        others_.keep(anchored(std::move(others), scene.origin));
+        doorways_.keep(anchored(portal_instances(view), scene.origin));
+        scene.view = view_into(level_, meshes_, here_, eye, focus_, view, screen_bit_);
         const world::Position target = world::moved(
             view, {scene.camera.target.x, scene.camera.target.y, scene.camera.target.z});
         if (const std::optional<world::Portal> portal = looked_through(eye, target)) {
             scene.through = seen_through(*portal, scene.camera, eye, target);
+        } else {
+            coming_out_.keep({});
         }
         scene.wires = wires_;
         return scene;
@@ -547,12 +592,11 @@ public:
                     (kDoorwayThick * 0.5F),
         };
 
-        std::vector<render::Instance> things = lock_instances(view);
-        std::ranges::move(other_characters(view), std::back_inserter(things));
-        std::ranges::move(character_instances(view), std::back_inserter(things));
-        // A character in the doorway, its middle not yet through, is already
+        // Everything else is as on this side, cut like the world. A
+        // character in the doorway, its middle not yet through, is already
         // coming out of the far side: what has gone through of it shows
         // there, the rest cut away with what is on this side.
+        std::vector<render::Instance> things;
         if (!behind_ && in_doorway(portal, world::moved(drawn().feet, kMiddle))) {
             std::ranges::move(followed([&](const sim::CharacterView& real) {
                                   return body_instances(
@@ -561,8 +605,8 @@ public:
                               }),
                               std::back_inserter(things));
         }
-        through.view = view_beyond(meshes_, plane, far_target, view, things);
-        through.view.doorways = portal_instances(view);
+        coming_out_.keep(anchored(std::move(things), through.origin));
+        through.view = view_beyond(meshes_, plane, far_target, view, through_bit_);
         return through;
     }
 
@@ -1047,7 +1091,6 @@ private:
                 .transform =
                     render::transform(to_render(world::from_to(view, middle)), {}, to_render(half)),
                 .color = color,
-                .far_form = {},
             });
         }
         return instances;
@@ -1074,7 +1117,6 @@ private:
                     to_render(world::from_to(view, middle)),
                     render::Quat(0.0F, std::sin(turn * 0.5F), 0.0F, std::cos(turn * 0.5F)), half),
                 .color = {},
-                .far_form = {},
             });
         }
         return instances;
@@ -1101,13 +1143,11 @@ private:
                 .mesh = capsule_,
                 .transform = render::transform(middle, {}, whole),
                 .color = color,
-                .far_form = {},
             },
             {
                 .mesh = cube_,
                 .transform = render::transform(nose, turned, whole * 0.11F),
                 .color = kNose,
-                .far_form = {},
             },
         };
     }
@@ -1155,7 +1195,6 @@ private:
                     render::transform({feet.x, feet.y + kFrom - *drop + 0.03F, feet.z}, {},
                                       {sim::kCharacterRadius, 0.012F, sim::kCharacterRadius}),
                 .color = kShadow,
-                .far_form = {},
             });
         }
         return instances;
@@ -1291,9 +1330,26 @@ private:
     render::MeshId capsule_;
     render::MeshId cube_;
     render::MeshId sphere_;
+    // The bits of the views the seat draws: its screen's, and what is seen
+    // through doorways from there. See render::Instance::views.
+    std::uint32_t screen_bit_;
+    std::uint32_t through_bit_;
     // The level's meshes as this seat draws them: the pieces every seat
     // draws, and the land round where its own camera looks.
     view::LevelMeshes meshes_;
+    // What the seat draws, as the renderer keeps it, from one frame's scene
+    // to the next: the level's pieces and the ground a cut goes through;
+    // the character, and its copy on this side of a doorway it is going
+    // through; the keys, doors and other characters; the character coming
+    // out of the far side of a doorway, as seen through it; and the
+    // doorways. Kept as the scene is made, which is when they are drawn.
+    mutable view::Kept pieces_;
+    mutable view::Kept buried_;
+    mutable view::Kept character_;
+    mutable view::Kept behind_copy_;
+    mutable view::Kept others_;
+    mutable view::Kept coming_out_;
+    mutable view::Kept doorways_;
 };
 
 // Where the panes of so many seats are in the picture: one fills it, two

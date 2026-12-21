@@ -2,7 +2,9 @@
 // lit by one sun and the sky.
 //
 // Nothing is bound for each draw. A frame binds one set holding every
-// instance's data, and a draw says where its instances start.
+// instance the renderer keeps, and the lists of draws cull.slang made of
+// them, each of which says which instance it draws. A draw that is in no
+// list says where its instances start instead.
 //
 // Beside its colour, each pixel has how far what it shows moved across the
 // picture since the frame before, for FSR 3 to follow it by: from the
@@ -13,8 +15,13 @@
 // fragment, how far away the line enters the place being looked into, and
 // keeps the fragment only if it is further away than that.
 
-// The most boxes a cut's place can be made of; the same as the renderer's.
+// The most boxes a cut's place can be made of, and the most sizes of block
+// the ground has, each with its far form; the same as the renderer's.
 static const int kMaxCutBoxes = 16;
+static const int kMostRings = 12;
+// A draw in a list: Vulkan's five words, then the slot of the instance it
+// draws.
+static const uint kCommandWords = 6;
 
 struct Globals
 {
@@ -41,30 +48,41 @@ struct Globals
     // Or, if xyz is not nothing, the place is beyond a plane instead: where
     // the dot product of a point with xyz is at least w.
     float4 beyond;
+    // xyz: where the view is measured from, in whole metres.
+    int4 origin;
+    // How the ground of each size of block turns into its far form, see
+    // FarForm in scene.h, two for each: the first's xy, where round, east and
+    // south; z, from how far; w, by how far, or 0 for none. The second's x,
+    // how far a whole share of a corner's far shift is.
+    float4 rings[kMostRings * 2];
 };
 
+// One the renderer keeps: see Instance in scene.h.
 struct Instance
 {
+    // From where it is measured from.
     float4x4 model;
-    // As it was the frame before: see Instance in scene.h.
+    // As it was the frame before.
     float4x4 before;
+    // xyz: where it is measured from, in whole metres; w: the ring of the
+    // ground it turns as, or -1.
+    int4 at;
+    // rgb: its colour; a: how much of it is drawn.
     float4 color;
-    // How the mesh turns into its far form, see FarForm in scene.h: xy,
-    // where round, east and south; z, from how far; w, by how far, or 0 for
-    // a mesh that does not.
-    float4 far_form;
-    // x: how far a whole share of a corner's far shift is. y: how much of
-    // it is drawn; see Instance in scene.h.
-    float4 far_shift;
+    // x: its mesh; y: its group; z: the views it is drawn in.
+    uint4 what;
 };
 
 struct Draw
 {
-    uint first_instance;
     // 1 to draw in the instance's colour alone, unlit. 2 for the same even
     // in a picture that is coloured by position. 3 for the background's
     // colour. 4 for the dark of a triangle's edge.
     float flat;
+    // With `listed`, where the list drawn starts among the draws; without,
+    // the slot of the first instance drawn.
+    uint first;
+    uint listed;
 };
 
 static const float kPositionWave = 8.0;
@@ -78,6 +96,7 @@ static const float kNoEntry = 1.0e30;
 // far what each of its pixels shows moved.
 [[vk::binding(2, 0)]] Texture2D<float4> through;
 [[vk::binding(3, 0)]] Texture2D<float2> through_moved;
+[[vk::binding(4, 0)]] StructuredBuffer<uint> draws;
 
 struct VertexInput
 {
@@ -90,6 +109,7 @@ struct VertexInput
     float4 far_normal : FARNORMAL;
     float3 far_color : FARCOLOR;
     uint instance : SV_InstanceID;
+    uint draw : SV_DrawIndex;
 };
 
 struct VertexOutput
@@ -119,24 +139,34 @@ float4 drawn_at(float4 world)
 [shader("vertex")]
 VertexOutput vertex_main(VertexInput input)
 {
-    Instance instance = instances[draw.first_instance + input.instance];
+    uint slot = draw.listed != 0 ? draws[((draw.first + input.draw) * kCommandWords) + 5]
+                                 : draw.first + input.instance;
+    Instance instance = instances[slot];
     // A mesh with a far form turns into it with distance: this is the one
     // thing that has to be done for each corner on each frame, because how
     // far off a corner is changes with every step the camera takes.
     float3 own = input.position;
     float3 own_normal = input.normal.xyz;
     float3 own_color = input.color;
-    if (instance.far_form.w > 0.0)
+    // Where it is measured from, from where the view is: whole metres,
+    // taken from each other before either is a float.
+    float3 offset = float3(instance.at.xyz - globals.origin.xyz);
+    float4 far_form = float4(0.0, 0.0, 0.0, 0.0);
+    if (instance.at.w >= 0)
     {
-        float2 off = abs(mul(instance.model, float4(own, 1.0)).xz - instance.far_form.xy);
-        float far = saturate((max(off.x, off.y) - instance.far_form.z) /
-                             (instance.far_form.w - instance.far_form.z));
+        far_form = globals.rings[instance.at.w * 2];
+    }
+    if (far_form.w > 0.0)
+    {
+        float2 off = abs(mul(instance.model, float4(own, 1.0)).xz + offset.xz - far_form.xy);
+        float far = saturate((max(off.x, off.y) - far_form.z) / (far_form.w - far_form.z));
+        float shift = globals.rings[(instance.at.w * 2) + 1].x;
         own.y = lerp(own.y, input.far_height, far);
-        own.xz += float2(input.normal.w, input.far_normal.w) * (instance.far_shift.x * far);
+        own.xz += float2(input.normal.w, input.far_normal.w) * (shift * far);
         own_normal = lerp(own_normal, input.far_normal.xyz, far);
         own_color = lerp(own_color, input.far_color, far);
     }
-    float4 world = mul(instance.model, float4(own, 1.0));
+    float4 world = mul(instance.model, float4(own, 1.0)) + float4(offset, 0.0);
 
     VertexOutput output;
     output.position = mul(globals.view_projection, drawn_at(world));
@@ -144,12 +174,12 @@ VertexOutput vertex_main(VertexInput input)
     // now: from step to step of the camera they change by far less than a
     // pixel.
     output.before = mul(globals.view_projection_before,
-                        drawn_at(mul(instance.before, float4(own, 1.0))));
+                        drawn_at(mul(instance.before, float4(own, 1.0)) + float4(offset, 0.0)));
     // Good while a shape is scaled the same amount on every axis.
     output.normal = mul(instance.model, float4(own_normal, 0.0)).xyz;
     output.color = instance.color.rgb * own_color;
     output.world = world.xyz;
-    output.shown = instance.far_shift.y;
+    output.shown = instance.color.a;
     return output;
 }
 

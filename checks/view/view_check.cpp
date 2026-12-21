@@ -491,8 +491,11 @@ struct Verdict {
 class Checker {
 public:
     Checker(render::Renderer& renderer, const world::Level& dungeon)
-        : renderer_(renderer), dungeon_(dungeon), meshes_(view::add_meshes(renderer, dungeon)),
-          grid_(dungeon) {}
+        : renderer_(renderer), dungeon_(dungeon),
+          meshes_(view::add_meshes(renderer, dungeon, kViews)),
+          pieces_(renderer, render::Group::Solids, kViews), grid_(dungeon) {
+        pieces_.keep(view::piece_instances(meshes_));
+    }
 
     // A camera anywhere, looking at a point in a space or in the open air.
     // Now and then it is up in the open air itself, looking at anything.
@@ -550,7 +553,7 @@ public:
         scene.camera.target = seen(what.target);
         scene.background = kBackground;
         scene.positions = true;
-        scene.view = view_into(dungeon_, meshes_, what.place, what.eye, what.eye, view, {}, {});
+        scene.view = view_into(dungeon_, meshes_, what.place, what.eye, what.eye, view, 0);
         render::Picture picture;
         picture.panes.push_back({.scene = scene});
         if (!renderer_.draw(picture)) {
@@ -678,9 +681,12 @@ private:
         return true;
     }
 
+    // The one view drawn, with its bit, and what it draws of the dungeon.
+    static constexpr std::uint32_t kViews = 1;
     render::Renderer& renderer_;
     const world::Level& dungeon_;
     view::LevelMeshes meshes_;
+    view::Kept pieces_;
     Grid grid_;
 };
 

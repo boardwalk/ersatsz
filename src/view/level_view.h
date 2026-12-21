@@ -7,7 +7,9 @@
 #include "world/level.h"
 #include "world/position.h"
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -69,9 +71,13 @@ using Place = std::optional<std::size_t>;
 // north-west corner. And the meshes that tiles no longer drawn have given
 // up, for the next tiles to take.
 struct LandPool {
+    // A tile, the instance that draws it, how many views draw it and with
+    // which of their bits.
     struct Tile {
         render::MeshId mesh;
+        render::InstanceId instance;
         std::size_t views = 0;
+        std::uint32_t seen_by = 0;
     };
     std::map<std::pair<std::size_t, world::Cell>, Tile> tiles;
     std::vector<render::MeshId> spare;
@@ -100,6 +106,7 @@ struct LevelMeshes {
     struct Tile {
         world::Cell corner;
         render::MeshId mesh;
+        render::InstanceId instance;
     };
     struct Ground {
         land::LandLevel drawn;
@@ -131,9 +138,51 @@ struct LevelMeshes {
     // The tiles it shares with other views of the same land, if it is one
     // of several: every tile it draws is then one of the pool's.
     std::shared_ptr<LandPool> pool;
+    // The views its tiles are drawn in, as render::Instance::views has them.
+    std::uint32_t views = 0;
 };
 
-LevelMeshes add_meshes(render::Renderer& renderer, const world::Level& level);
+// Where what is at `position` is measured from when it is drawn: the lowest
+// corner of its sector, in whole metres as render::Instance::at has it, and
+// as a position to measure from.
+struct Anchor {
+    std::array<std::int64_t, 3> at{};
+    world::Position from;
+};
+[[nodiscard]] Anchor anchor_of(const world::Position& position);
+
+// Instances given whole every frame, which the renderer keeps, in a group
+// and views of their own: each frame as many are kept as are given, each
+// changed to be what it is given, by its place among them. Taken out when
+// they are no longer kept.
+class Kept {
+public:
+    Kept(render::Renderer& renderer, render::Group group, std::uint32_t views)
+        : renderer_(&renderer), group_(group), views_(views) {}
+    ~Kept();
+    Kept(const Kept&) = delete;
+    Kept& operator=(const Kept&) = delete;
+    Kept(Kept&& other) noexcept;
+    Kept& operator=(Kept&& other) noexcept;
+
+    void keep(std::vector<render::Instance> instances);
+
+private:
+    void clear() noexcept;
+
+    render::Renderer* renderer_;
+    render::Group group_;
+    std::uint32_t views_;
+    std::vector<render::InstanceId> ids_;
+};
+
+// The level's pieces, and the ground a cut can go through, as instances.
+[[nodiscard]] std::vector<render::Instance> piece_instances(const LevelMeshes& meshes);
+[[nodiscard]] std::vector<render::Instance> buried_instances(const LevelMeshes& meshes);
+
+// The tiles of the land's surface are drawn in `views`: see
+// render::Instance::views.
+LevelMeshes add_meshes(render::Renderer& renderer, const world::Level& level, std::uint32_t views);
 
 // A level's meshes without any of its land's surface: for views of it to
 // share, each with its own surface.
@@ -141,14 +190,15 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
 
 // The meshes of one of several views of a level: the pieces that `pieces`
 // has, which are the same meshes for all of them, and its land's surface
-// drawn round `round`, of tiles from `pool`, which the views share.
+// drawn round `round`, in `views`, of tiles from `pool`, which the views
+// share.
 LevelMeshes share_meshes(render::Renderer& renderer, const world::Level& level,
                          const LevelMeshes& pieces, std::shared_ptr<LandPool> pool,
-                         world::Cell round);
+                         world::Cell round, std::uint32_t views);
 
 // Has a view that shares its land's tiles give them all up: it is done
 // with.
-void release_land(LevelMeshes& meshes);
+void release_land(render::Renderer& renderer, LevelMeshes& meshes);
 
 // The meshes of a site that has been placed in a level: of its pieces, and,
 // in a level that is part of a land, of the ground round its spaces; and
@@ -181,9 +231,10 @@ void follow_land(render::Renderer& renderer, const world::Level& level, LevelMes
                  world::Cell focus, bool at_once);
 
 // The picture of a level for a camera at `eye` that looks at `looked_at`
-// and into `place`. The scene is measured from `measured_from`. `others` is
-// whatever else is in the world: it is cut like the world. `whole` is what
-// must not be cut, which is whatever the camera is there to follow.
+// and into `place`, of the instances that have the bit `seen`. The scene is
+// measured from `measured_from`. What is to be cut like the world is in
+// render::Group::Others, and what must not be cut, which is whatever the
+// camera is there to follow, in render::Group::Whole.
 //
 // Land that is drawn in blocks of several sizes changes from each size to
 // the next with distance from what the camera looks at, a little at a time,
@@ -192,16 +243,13 @@ void follow_land(render::Renderer& renderer, const world::Level& level, LevelMes
 [[nodiscard]] render::View view_into(const world::Level& level, const LevelMeshes& meshes,
                                      Place place, const world::Position& eye,
                                      const world::Position& looked_at,
-                                     const world::Position& measured_from,
-                                     const std::vector<render::Instance>& others,
-                                     const std::vector<render::Instance>& whole);
+                                     const world::Position& measured_from, std::uint32_t seen);
 
 // The picture of a level beyond a plane, as if every line of sight began
 // there, from whatever camera: what is seen through a doorway. As view_into,
 // with everything cut like the world.
 [[nodiscard]] render::View view_beyond(const LevelMeshes& meshes, const render::Cut::Plane& plane,
                                        const world::Position& looked_at,
-                                       const world::Position& measured_from,
-                                       const std::vector<render::Instance>& others);
+                                       const world::Position& measured_from, std::uint32_t seen);
 
 } // namespace view

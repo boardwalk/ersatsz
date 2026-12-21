@@ -20,9 +20,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <queue>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -99,6 +102,20 @@ constexpr std::size_t kThrough = 1;
 constexpr std::size_t kAllViews = kViews * kMostPanes;
 
 constexpr std::uint32_t kMaxInstances = 65536;
+// The renderer's own slots, at the start: for each view, the boxes of a
+// place it is cut into, once in the cut's colour and once in the
+// background's. They are written every frame, and are in no list.
+constexpr std::uint32_t kOwnSlots = kAllViews * 2 * kMaxCutBoxes;
+// The lists of draws cull.slang makes, for each view and each group, and how
+// many draws they have room for between them.
+constexpr std::size_t kLists = kAllViews * kGroups;
+constexpr std::uint32_t kMaxDraws = 262144;
+// A draw in a list: Vulkan's five words, then the slot it draws.
+constexpr std::uint32_t kCommandWords = 6;
+// How many slots each workgroup of cull.slang looks at.
+constexpr std::uint32_t kCullWide = 64;
+// An instance ID that names nothing.
+constexpr std::uint32_t kNoSlot = 0xffffffffU;
 // The most quads drawn over a frame; any more are left out.
 constexpr std::uint32_t kMaxQuads = 65536;
 // The pages of fields glyphs are drawn from: one byte a texel.
@@ -120,23 +137,36 @@ struct Globals {
     // The boxes of the place a view is cut into.
     std::array<std::array<float, 4>, kMaxCutBoxes> cut_low{};
     std::array<std::array<float, 4>, kMaxCutBoxes> cut_high{};
-    std::array<float, 4> beyond{}; // a cut's plane, if it has one: see Cut::beyond
+    std::array<float, 4> beyond{};        // a cut's plane, if it has one: see Cut::beyond
+    std::array<std::int32_t, 4> origin{}; // where the view is measured from, in whole metres
+    // How each ring of the ground turns into its far form, two for each.
+    std::array<std::array<float, 4>, kMostRings * 2> rings{};
 };
 
 struct InstanceData {
     Mat4 model;
     Mat4 before;
+    // Where it is measured from, in whole metres; and its ring, or -1.
+    std::array<std::int32_t, 4> at{};
+    // Its colour, and how much of it is drawn.
     std::array<float, 4> color{};
-    // How the mesh turns into its far form: where round, east and south;
-    // from how far; by how far, or nothing for a mesh that does not.
-    std::array<float, 4> far_form{};
-    // And how far a whole share of a corner's far shift is.
-    std::array<float, 4> far_shift{};
+    // Its mesh, its group and its views.
+    std::array<std::uint32_t, 4> what{};
 };
 
 struct DrawData {
-    std::uint32_t first_instance = 0;
     float flat = 0.0F;
+    // With `listed`, where the list drawn starts; without, the first slot.
+    std::uint32_t first = 0;
+    std::uint32_t listed = 0;
+};
+
+// What cull.slang's Params look like in memory.
+struct CullParams {
+    std::array<std::uint32_t, 4> sizes{}; // slots, and workgroups
+    std::array<std::array<std::uint32_t, 4>, kAllViews / 4> seen{};
+    std::array<std::array<std::uint32_t, 4>, kLists / 4> first{};
+    std::array<std::array<std::uint32_t, 4>, kLists / 4> room{};
 };
 
 // What overlay.slang's Quad looks like in memory.
@@ -260,10 +290,18 @@ struct Frame {
     VkFence drawn = VK_NULL_HANDLE;        // signalled when the GPU has finished the frame
     VkSemaphore acquired = VK_NULL_HANDLE; // signalled when the screen's image is ours
     // For each view, what holds for all of it, and the set that binds that
-    // with the instances, which the views share.
+    // with the instances and the lists of draws, which the views share.
     std::array<Buffer, kAllViews> globals;
+    // The frame's copy of the instances the renderer keeps, brought up to
+    // date with what changed since it was last drawn from.
     Buffer instances;
     std::array<VkDescriptorSet, kAllViews> sets{};
+    // The lists of draws cull.slang makes for the frame, how many each has,
+    // and what it makes them by; and the set that binds those.
+    Buffer draws;
+    Buffer work;
+    Buffer cull_params;
+    VkDescriptorSet cull_set = VK_NULL_HANDLE;
     // What is drawn over the picture, and the set that binds it with the
     // pages of fields; and the texels on their way to those pages, with how
     // many bytes there is room for.
@@ -371,31 +409,47 @@ struct MeshRange {
     std::uint32_t vertex_room = 0;
 };
 
-// Instances of one mesh, drawn by one call.
-struct DrawCall {
-    MeshRange mesh;
-    std::uint32_t first_instance = 0;
-    std::uint32_t instance_count = 0;
+// Where a mesh is, as cull.slang reads it: where its indices start, how many
+// there are, and where its vertices start.
+struct MeshRecord {
+    std::uint32_t first_index = 0;
+    std::uint32_t index_count = 0;
+    std::int32_t first_vertex = 0;
+    std::uint32_t unused = 0;
+};
+
+// A list of draws cull.slang makes: where it starts among the frame's, and
+// how many it has room for, of which as many as it holds are drawn.
+struct List {
+    std::uint32_t index = 0;
+    std::uint32_t first = 0;
+    std::uint32_t room = 0;
+};
+
+// Some of the renderer's own slots, drawn as one mesh: the first, and how
+// many.
+struct Slots {
+    std::uint32_t first = 0;
+    std::uint32_t count = 0;
 };
 
 // A view, ready to draw.
 struct ViewCalls {
-    std::vector<DrawCall> solids;
-    std::vector<DrawCall> others;
-    std::vector<DrawCall> whole;
-    std::vector<DrawCall> ground;
-    std::vector<DrawCall> buried;
+    // Its list of each group.
+    std::array<List, kGroups> lists;
     // Whether the camera is in the ground, with no cut.
     bool inside = false;
     // The place cut into, if the view is cut into.
-    std::vector<DrawCall> into;
+    Slots into;
     // The same boxes in the background's colour.
-    std::vector<DrawCall> through;
+    Slots through;
     bool cut = false;
     // Whether the cut is beyond a plane, and the camera inside the box that
     // `into` and `through` draw.
     bool round_camera = false;
-    std::vector<DrawCall> doorways;
+    // The frame's draws, and how many each list holds.
+    VkBuffer draws = VK_NULL_HANDLE;
+    VkBuffer counts = VK_NULL_HANDLE;
 };
 
 VKAPI_ATTR VkBool32 VKAPI_CALL on_validation_message(
@@ -473,11 +527,15 @@ public:
             vkb::destroy_swapchain(swapchain_);
             destroy_buffer(vertices_);
             destroy_buffer(indices_);
+            destroy_buffer(mesh_table_);
             for (Frame& frame : frames_) {
                 for (Buffer& globals : frame.globals) {
                     destroy_buffer(globals);
                 }
                 destroy_buffer(frame.instances);
+                destroy_buffer(frame.draws);
+                destroy_buffer(frame.work);
+                destroy_buffer(frame.cull_params);
                 destroy_buffer(frame.quads);
                 destroy_buffer(frame.staging);
                 vkDestroySemaphore(device_.device, frame.acquired, nullptr);
@@ -495,6 +553,11 @@ public:
             vkDestroyPipeline(device_.device, window_pipeline_, nullptr);
             vkDestroyPipelineLayout(device_.device, pipeline_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_.device, set_layout_, nullptr);
+            for (VkPipeline pass : cull_pipelines_) {
+                vkDestroyPipeline(device_.device, pass, nullptr);
+            }
+            vkDestroyPipelineLayout(device_.device, cull_layout_, nullptr);
+            vkDestroyDescriptorSetLayout(device_.device, cull_set_layout_, nullptr);
             vkDestroyPipeline(device_.device, overlay_pipeline_, nullptr);
             vkDestroyPipelineLayout(device_.device, overlay_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_.device, overlay_set_layout_, nullptr);
@@ -526,8 +589,8 @@ public:
 
     bool start() {
         if (!create_instance() || !create_device() || !create_pipeline() ||
-            !create_overlay_pipeline() || !create_frames() || !start_gpu_zones() ||
-            !create_present() ||
+            !create_overlay_pipeline() || !create_cull_pipelines() || !create_frames() ||
+            !start_gpu_zones() || !create_present() ||
             !resize(options_.window ? options_.window->size_in_pixels() : options_.size) ||
             // A picture is of one pane, to begin with: so that whatever
             // stops FSR 3 from running here is found now.
@@ -572,6 +635,115 @@ public:
         // It is kept until the next frame is drawn, and put into the
         // buffers then.
         meshes_waiting_.push_back({.id = id.value, .mesh = std::move(mesh)});
+    }
+
+    InstanceId put(const Instance& instance) {
+        std::uint32_t slot = kNoSlot;
+        if (!free_slots_.empty()) {
+            slot = free_slots_.top();
+            free_slots_.pop();
+        } else if (slots_.size() < kMaxInstances) {
+            slot = static_cast<std::uint32_t>(slots_.size());
+            slots_.emplace_back();
+            changed_for_.push_back(0);
+        } else {
+            // Never without saying so: what is left out is missing from the
+            // picture.
+            if (!said_too_many_) {
+                logging::warn(kLog, "more to draw than there is room for: some of it is left out");
+                said_too_many_ = true;
+            }
+            return {kNoSlot};
+        }
+        slots_[slot] = packed(instance);
+        hold(slots_[slot], 1);
+        changed(slot);
+        return {slot};
+    }
+
+    void change(InstanceId id, const Instance& instance) {
+        if (id.value < kOwnSlots || id.value >= slots_.size()) {
+            return;
+        }
+        const InstanceData now = packed(instance);
+        InstanceData& was = slots_[id.value];
+        // The same bytes are what the graphics card would be given again.
+        // NOLINTNEXTLINE(bugprone-suspicious-memory-comparison)
+        if (std::memcmp(&now, &was, sizeof(now)) == 0) {
+            return;
+        }
+        hold(was, -1);
+        was = now;
+        hold(was, 1);
+        changed(id.value);
+    }
+
+    void take_out(InstanceId id) {
+        if (id.value < kOwnSlots || id.value >= slots_.size()) {
+            return;
+        }
+        hold(slots_[id.value], -1);
+        slots_[id.value] = {};
+        changed(id.value);
+        free_slots_.push(id.value);
+    }
+
+    // An instance as the graphics card keeps it.
+    [[nodiscard]] InstanceData packed(const Instance& instance) const {
+        const auto metres = [](std::int64_t value) {
+            return static_cast<std::int32_t>(
+                std::clamp<std::int64_t>(value, std::numeric_limits<std::int32_t>::min(),
+                                         std::numeric_limits<std::int32_t>::max()));
+        };
+        const bool drawn = instance.mesh.value < meshes_.size() &&
+                           static_cast<std::size_t>(instance.group) < kGroups;
+        return {
+            .model = instance.transform,
+            .before = instance.before.value_or(instance.transform),
+            .at =
+                {
+                    metres(instance.at[0]),
+                    metres(instance.at[1]),
+                    metres(instance.at[2]),
+                    instance.ring && *instance.ring < kMostRings
+                        ? static_cast<std::int32_t>(*instance.ring)
+                        : -1,
+                },
+            .color = {instance.color.r, instance.color.g, instance.color.b, instance.shown},
+            .what =
+                {
+                    instance.mesh.value,
+                    static_cast<std::uint32_t>(instance.group),
+                    drawn ? instance.views : 0U,
+                    0U,
+                },
+        };
+    }
+
+    // Counts, or stops counting, an instance among those each of its views'
+    // bits has of its group.
+    void hold(const InstanceData& instance, int by) {
+        const std::uint32_t group = instance.what[1];
+        if (group >= kGroups) {
+            return;
+        }
+        for (std::size_t bit = 0; bit < held_.size(); ++bit) {
+            if ((instance.what[2] & (1U << bit)) != 0) {
+                held_.at(bit).at(group) += static_cast<std::uint32_t>(by);
+            }
+        }
+    }
+
+    // The slot is to be copied to each frame's copy before that is next
+    // drawn from.
+    void changed(std::uint32_t slot) {
+        for (std::size_t frame = 0; frame < kFramesInFlight; ++frame) {
+            const auto bit = static_cast<std::uint8_t>(1U << frame);
+            if ((changed_for_[slot] & bit) == 0) {
+                changed_for_[slot] |= bit;
+                changed_.at(frame).push_back(slot);
+            }
+        }
     }
 
     void put_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y, std::uint32_t width,
@@ -653,11 +825,15 @@ public:
             return false;
         }
 
-        // The panes one after another, each into its own images. They share
-        // the instance buffer, one view after the other.
-        std::uint32_t slot = 0;
+        // What each view draws, listed by the graphics card from the
+        // instances kept.
+        bring_up_to_date(frame);
+        lay_out_lists(frame, picture);
+        record_cull(frame);
+
+        // The panes one after another, each into its own images.
         for (std::size_t pane = 0; pane < picture.panes.size(); ++pane) {
-            record_pane(frame, pane, picture.panes.at(pane).scene, slot);
+            record_pane(frame, pane, picture.panes.at(pane).scene);
         }
         vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
         {
@@ -691,7 +867,7 @@ public:
 
     // Records the drawing of one pane's scene into the pane's own images,
     // and bringing it up to the pane's size.
-    void record_pane(Frame& frame, std::size_t number, const Scene& scene, std::uint32_t& slot) {
+    void record_pane(Frame& frame, std::size_t number, const Scene& scene) {
         PaneState& pane = panes_.at(number);
         const std::size_t screen = (number * kViews) + kScreen;
         const std::size_t through_view = (number * kViews) + kThrough;
@@ -705,8 +881,8 @@ public:
             const Before before =
                 follow(followed_.at(through_view), view_projection(pane, through.camera),
                        through.camera.position, through.origin, scene.jumped);
-            const ViewCalls through_calls = write_frame_data(frame, scene, through.camera, before,
-                                                             through.view, through_view, slot);
+            const ViewCalls through_calls = write_frame_data(
+                frame, scene, through.camera, before, through.view, through.origin, through_view);
             TracyVkZone(gpu_zones_, frame.commands, "seen through doorways");
             record_scene(frame, scene, through.view, through_calls, through_view, false);
         } else {
@@ -719,7 +895,7 @@ public:
         const Before before =
             follow(followed_.at(screen), sees, camera.position, scene.origin, scene.jumped);
         const ViewCalls calls =
-            write_frame_data(frame, scene, camera, before, scene.view, screen, slot);
+            write_frame_data(frame, scene, camera, before, scene.view, scene.origin, screen);
         {
             TracyVkZone(gpu_zones_, frame.commands, "world");
             record_scene(frame, scene, scene.view, calls, screen, seen);
@@ -907,6 +1083,10 @@ private:
         features.depthClamp = VK_TRUE;
         // Triangles drawn as their edges alone, to show how things are made.
         features.fillModeNonSolid = VK_TRUE;
+        // The world drawn from lists that the graphics card makes of what it
+        // keeps, each list by one call, however many it holds.
+        features.multiDrawIndirect = VK_TRUE;
+        features12.drawIndirectCount = VK_TRUE;
         // FSR 3 writes images of one and two channels from its shaders.
         features.shaderStorageImageExtendedFormats = VK_TRUE;
         // The world's light and its motion are written apart, by draws that
@@ -1026,6 +1206,14 @@ private:
                 .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
                 .descriptorCount = 1,
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+                .pImmutableSamplers = nullptr,
+            },
+            // And the lists of draws, which say which instance each draws.
+            VkDescriptorSetLayoutBinding{
+                .binding = 4,
+                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                .descriptorCount = 1,
+                .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
                 .pImmutableSamplers = nullptr,
             },
         };
@@ -1782,6 +1970,184 @@ private:
         return true;
     }
 
+    // cull.slang's three passes, and what they are given: the frame's
+    // copy of the instances, the meshes' table, the frame's lists of draws
+    // and its counts, and what they are made by.
+    bool create_cull_pipelines() {
+        const auto binding = [](std::uint32_t number, VkDescriptorType type) {
+            return VkDescriptorSetLayoutBinding{
+                .binding = number,
+                .descriptorType = type,
+                .descriptorCount = 1,
+                .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+                .pImmutableSamplers = nullptr,
+            };
+        };
+        const std::array bindings = {
+            binding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER),
+            binding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+            binding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+            binding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+            binding(4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+        };
+        VkDescriptorSetLayoutCreateInfo set_info{};
+        set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        set_info.bindingCount = static_cast<std::uint32_t>(bindings.size());
+        set_info.pBindings = bindings.data();
+        if (const VkResult result =
+                vkCreateDescriptorSetLayout(device_.device, &set_info, nullptr, &cull_set_layout_);
+            result != VK_SUCCESS) {
+            return fail("vkCreateDescriptorSetLayout", result);
+        }
+        VkPipelineLayoutCreateInfo layout_info{};
+        layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        layout_info.setLayoutCount = 1;
+        layout_info.pSetLayouts = &cull_set_layout_;
+        if (const VkResult result =
+                vkCreatePipelineLayout(device_.device, &layout_info, nullptr, &cull_layout_);
+            result != VK_SUCCESS) {
+            return fail("vkCreatePipelineLayout", result);
+        }
+        VkShaderModuleCreateInfo module_info{};
+        module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        module_info.codeSize = shaders::kCull.size() * sizeof(std::uint32_t);
+        module_info.pCode = shaders::kCull.data();
+        VkShaderModule shader = VK_NULL_HANDLE;
+        if (const VkResult result =
+                vkCreateShaderModule(device_.device, &module_info, nullptr, &shader);
+            result != VK_SUCCESS) {
+            return fail("vkCreateShaderModule", result);
+        }
+        constexpr std::array kPasses = {"count", "scan", "write"};
+        for (std::size_t pass = 0; pass < kPasses.size(); ++pass) {
+            const VkComputePipelineCreateInfo pipeline_info{
+                .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .stage =
+                    {
+                        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                        .pNext = nullptr,
+                        .flags = 0,
+                        .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                        .module = shader,
+                        .pName = kPasses.at(pass),
+                        .pSpecializationInfo = nullptr,
+                    },
+                .layout = cull_layout_,
+                .basePipelineHandle = VK_NULL_HANDLE,
+                .basePipelineIndex = 0,
+            };
+            if (const VkResult result =
+                    vkCreateComputePipelines(device_.device, VK_NULL_HANDLE, 1, &pipeline_info,
+                                             nullptr, &cull_pipelines_.at(pass));
+                result != VK_SUCCESS) {
+                vkDestroyShaderModule(device_.device, shader, nullptr);
+                return fail("vkCreateComputePipelines", result);
+            }
+        }
+        vkDestroyShaderModule(device_.device, shader, nullptr);
+        return true;
+    }
+
+    bool create_cull_set(Frame& frame) {
+        VkDescriptorSetAllocateInfo set_info{};
+        set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        set_info.descriptorPool = descriptor_pool_;
+        set_info.descriptorSetCount = 1;
+        set_info.pSetLayouts = &cull_set_layout_;
+        if (const VkResult result =
+                vkAllocateDescriptorSets(device_.device, &set_info, &frame.cull_set);
+            result != VK_SUCCESS) {
+            return fail("vkAllocateDescriptorSets", result);
+        }
+        const std::array infos = {
+            VkDescriptorBufferInfo{
+                .buffer = frame.cull_params.buffer,
+                .offset = 0,
+                .range = VK_WHOLE_SIZE,
+            },
+            VkDescriptorBufferInfo{
+                .buffer = frame.instances.buffer,
+                .offset = 0,
+                .range = VK_WHOLE_SIZE,
+            },
+            VkDescriptorBufferInfo{
+                .buffer = mesh_table_.buffer,
+                .offset = 0,
+                .range = VK_WHOLE_SIZE,
+            },
+            VkDescriptorBufferInfo{
+                .buffer = frame.draws.buffer,
+                .offset = 0,
+                .range = VK_WHOLE_SIZE,
+            },
+            VkDescriptorBufferInfo{
+                .buffer = frame.work.buffer,
+                .offset = 0,
+                .range = VK_WHOLE_SIZE,
+            },
+        };
+        std::array<VkWriteDescriptorSet, infos.size()> writes{};
+        for (std::size_t i = 0; i < infos.size(); ++i) {
+            writes.at(i).sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes.at(i).dstSet = frame.cull_set;
+            writes.at(i).dstBinding = static_cast<std::uint32_t>(i);
+            writes.at(i).descriptorCount = 1;
+            writes.at(i).descriptorType =
+                i == 0 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes.at(i).pBufferInfo = &infos.at(i);
+        }
+        vkUpdateDescriptorSets(device_.device, static_cast<std::uint32_t>(writes.size()),
+                               writes.data(), 0, nullptr);
+        return true;
+    }
+
+    // Makes the meshes' table hold at least `meshes`, with what it held kept,
+    // and has every frame's cull read it. Nothing may be drawing.
+    bool make_mesh_table(std::size_t meshes) {
+        if (mesh_table_.buffer != VK_NULL_HANDLE && meshes <= mesh_table_room_) {
+            return true;
+        }
+        const std::size_t room = std::max<std::size_t>(meshes + (meshes / 2), 1024);
+        Buffer made = create_buffer(room * sizeof(MeshRecord), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                    VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+        if (made.buffer == VK_NULL_HANDLE) {
+            return false;
+        }
+        if (made.mapped == nullptr) {
+            destroy_buffer(made);
+            return fail("the meshes' table could not be mapped");
+        }
+        std::memset(made.mapped, 0, room * sizeof(MeshRecord));
+        if (mesh_table_.buffer != VK_NULL_HANDLE) {
+            std::memcpy(made.mapped, mesh_table_.mapped, mesh_table_room_ * sizeof(MeshRecord));
+        }
+        vmaFlushAllocation(allocator_, made.allocation, 0, VK_WHOLE_SIZE);
+        destroy_buffer(mesh_table_);
+        mesh_table_ = made;
+        mesh_table_room_ = room;
+        for (const Frame& frame : frames_) {
+            if (frame.cull_set == VK_NULL_HANDLE) {
+                continue;
+            }
+            const VkDescriptorBufferInfo info{
+                .buffer = mesh_table_.buffer,
+                .offset = 0,
+                .range = VK_WHOLE_SIZE,
+            };
+            VkWriteDescriptorSet write{};
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = frame.cull_set;
+            write.dstBinding = 2;
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            write.pBufferInfo = &info;
+            vkUpdateDescriptorSets(device_.device, 1, &write, 0, nullptr);
+        }
+        return true;
+    }
+
     bool create_frames() {
         VkCommandPoolCreateInfo pool_info{};
         pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -1799,14 +2165,16 @@ private:
         constexpr auto kOverlaySets = static_cast<std::uint32_t>(kFramesInFlight);
         constexpr auto kPresentSets = static_cast<std::uint32_t>(2 * kMostPanes);
         constexpr std::uint32_t kPresentImages = kPresentSets * 2;
+        // And a set for cull.slang.
+        constexpr auto kCullSets = static_cast<std::uint32_t>(kFramesInFlight);
         const std::array pool_sizes = {
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                .descriptorCount = kSets,
+                .descriptorCount = kSets + kCullSets,
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = kSets + kOverlaySets,
+                .descriptorCount = (kSets * 2) + kOverlaySets + (kCullSets * 4),
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -1819,7 +2187,7 @@ private:
         };
         VkDescriptorPoolCreateInfo descriptor_pool_info{};
         descriptor_pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        descriptor_pool_info.maxSets = kSets + kOverlaySets + kPresentSets;
+        descriptor_pool_info.maxSets = kSets + kOverlaySets + kPresentSets + kCullSets;
         descriptor_pool_info.poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size());
         descriptor_pool_info.pPoolSizes = pool_sizes.data();
         if (const VkResult result = vkCreateDescriptorPool(device_.device, &descriptor_pool_info,
@@ -1828,6 +2196,11 @@ private:
             return fail("vkCreateDescriptorPool", result);
         }
 
+        // The meshes' table, which cull.slang reads, with room to begin
+        // with; put_meshes makes it bigger when it has to be.
+        if (!make_mesh_table(1024)) {
+            return false;
+        }
         for (Frame& frame : frames_) {
             if (!create_frame(frame, pool_info)) {
                 return false;
@@ -1860,6 +2233,27 @@ private:
         if (frame.instances.buffer == VK_NULL_HANDLE) {
             return false;
         }
+        if (frame.instances.mapped == nullptr) {
+            return fail("the instances could not be mapped");
+        }
+        // Every slot is in no view until something is put in it.
+        std::memset(frame.instances.mapped, 0, sizeof(InstanceData) * kMaxInstances);
+        vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
+        frame.draws = create_buffer(
+            VkDeviceSize{kMaxDraws} * kCommandWords * sizeof(std::uint32_t),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, 0);
+        frame.work = create_buffer(
+            sizeof(std::uint32_t) * kLists * (1 + (kMaxInstances / kCullWide)),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, 0);
+        frame.cull_params = create_buffer(sizeof(CullParams), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                                          VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+        if (frame.draws.buffer == VK_NULL_HANDLE || frame.work.buffer == VK_NULL_HANDLE ||
+            frame.cull_params.buffer == VK_NULL_HANDLE) {
+            return false;
+        }
+        if (!create_cull_set(frame)) {
+            return false;
+        }
         for (std::size_t view = 0; view < kAllViews; ++view) {
             frame.globals.at(view) =
                 create_buffer(sizeof(Globals), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
@@ -1887,7 +2281,12 @@ private:
                 .offset = 0,
                 .range = VK_WHOLE_SIZE,
             };
-            std::array<VkWriteDescriptorSet, 2> writes{};
+            const VkDescriptorBufferInfo draws_info{
+                .buffer = frame.draws.buffer,
+                .offset = 0,
+                .range = VK_WHOLE_SIZE,
+            };
+            std::array<VkWriteDescriptorSet, 3> writes{};
             writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[0].dstSet = frame.sets.at(view);
             writes[0].dstBinding = 0;
@@ -1900,6 +2299,12 @@ private:
             writes[1].descriptorCount = 1;
             writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             writes[1].pBufferInfo = &instances_info;
+            writes[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[2].dstSet = frame.sets.at(view);
+            writes[2].dstBinding = 4;
+            writes[2].descriptorCount = 1;
+            writes[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[2].pBufferInfo = &draws_info;
             vkUpdateDescriptorSets(device_.device, static_cast<std::uint32_t>(writes.size()),
                                    writes.data(), 0, nullptr);
         }
@@ -2129,7 +2534,9 @@ private:
         buffer_info.size = size;
         buffer_info.usage = usage;
         VmaAllocationCreateInfo allocation_info{};
-        allocation_info.flags = access | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        // Mapped if the CPU is to reach it at all; otherwise only the
+        // graphics card does.
+        allocation_info.flags = access != 0 ? access | VMA_ALLOCATION_CREATE_MAPPED_BIT : 0;
         allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
         Buffer buffer;
         VmaAllocationInfo allocated{};
@@ -2649,8 +3056,18 @@ private:
                        indices_used_ * sizeof(std::uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT)) {
             return false;
         }
+        if (!make_mesh_table(meshes_.size())) {
+            return false;
+        }
+        auto* table = static_cast<MeshRecord*>(mesh_table_.mapped);
         for (const Waiting& waiting : meshes_waiting_) {
             const MeshRange& range = meshes_[waiting.id];
+            table[waiting.id] = {
+                .first_index = range.first_index,
+                .index_count = range.index_count,
+                .first_vertex = range.first_vertex,
+                .unused = 0,
+            };
             // A mesh that was replaced again since has another place by now;
             // and a mesh with nothing in it has nothing to put anywhere.
             const PackedMesh& mesh = waiting.mesh;
@@ -2670,6 +3087,7 @@ private:
         }
         vmaFlushAllocation(allocator_, vertices_.allocation, 0, VK_WHOLE_SIZE);
         vmaFlushAllocation(allocator_, indices_.allocation, 0, VK_WHOLE_SIZE);
+        vmaFlushAllocation(allocator_, mesh_table_.allocation, 0, VK_WHOLE_SIZE);
         vertex_bytes_held_ = vertices_used_ * sizeof(PackedVertex);
         index_bytes_held_ = indices_used_ * sizeof(std::uint32_t);
         meshes_waiting_.clear();
@@ -2677,48 +3095,105 @@ private:
         return true;
     }
 
-    // Copies instances into this frame's buffer from `slot` on, the same
-    // meshes side by side, and returns one draw call for each mesh in use.
-    std::vector<DrawCall> write_instances(Frame& frame, const std::vector<Instance>& instances,
-                                          std::uint32_t& slot) {
-        std::vector<const Instance*> order;
-        for (const Instance& instance : instances) {
-            if (instance.mesh.value < meshes_.size()) {
-                order.push_back(&instance);
+    // Brings the frame's copy of the instances up to date with what has
+    // changed since it was last drawn from, which it no longer is.
+    void bring_up_to_date(Frame& frame) {
+        const std::size_t number = frame_index_;
+        const auto bit = static_cast<std::uint8_t>(1U << number);
+        auto* copy = static_cast<InstanceData*>(frame.instances.mapped);
+        for (const std::uint32_t slot : changed_.at(number)) {
+            copy[slot] = slots_[slot];
+            changed_for_[slot] &= static_cast<std::uint8_t>(~bit);
+        }
+        changed_.at(number).clear();
+    }
+
+    // Where each list of the frame's views starts, and how many it has room
+    // for: as many as there are instances of its group among those its view
+    // draws.
+    void lay_out_lists(Frame& frame, const Picture& picture) {
+        CullParams params;
+        params.sizes = {
+            static_cast<std::uint32_t>(slots_.size()),
+            static_cast<std::uint32_t>((slots_.size() + kCullWide - 1) / kCullWide),
+            0,
+            0,
+        };
+        std::array<std::optional<std::uint32_t>, kAllViews> bits{};
+        for (std::size_t pane = 0; pane < picture.panes.size(); ++pane) {
+            const Scene& scene = picture.panes.at(pane).scene;
+            bits.at((pane * kViews) + kScreen) = scene.view.seen;
+            if (scene.through) {
+                bits.at((pane * kViews) + kThrough) = scene.through->view.seen;
             }
         }
-        std::ranges::stable_sort(order, {},
-                                 [](const Instance* instance) { return instance->mesh.value; });
-        std::vector<DrawCall> calls;
-        auto* out = static_cast<InstanceData*>(frame.instances.mapped);
-        for (const Instance* instance : order) {
-            if (slot == kMaxInstances) {
-                // Never without saying so: what is left out is missing
-                // from the picture.
-                if (!said_too_many_) {
-                    logging::warn(kLog,
-                                  "more to draw than there is room for: some of it is left out");
-                    said_too_many_ = true;
+        std::uint32_t first = 0;
+        for (std::size_t view = 0; view < kAllViews; ++view) {
+            const std::uint32_t bit = bits.at(view).value_or(kNoSlot);
+            const bool drawn = bit < held_.size();
+            params.seen.at(view / 4).at(view % 4) = drawn ? 1U << (bit % 32U) : 0U;
+            for (std::size_t group = 0; group < kGroups; ++group) {
+                const std::size_t index = (view * kGroups) + group;
+                std::uint32_t room = drawn ? held_.at(bit).at(group) : 0;
+                if (first + room > kMaxDraws) {
+                    if (!said_too_many_draws_) {
+                        logging::warn(kLog, "more draws than there is room for: some are left out");
+                        said_too_many_draws_ = true;
+                    }
+                    room = kMaxDraws - first;
                 }
-                break;
+                lists_.at(index) = {
+                    .index = static_cast<std::uint32_t>(index),
+                    .first = first,
+                    .room = room,
+                };
+                params.first.at(index / 4).at(index % 4) = first;
+                params.room.at(index / 4).at(index % 4) = room;
+                first += room;
             }
-            const FarForm far = instance->far_form.value_or(FarForm{});
-            const InstanceData data{
-                .model = instance->transform,
-                .before = instance->before.value_or(instance->transform),
-                .color = {instance->color.r, instance->color.g, instance->color.b, 1.0F},
-                .far_form = {far.round.x, far.round.z, far.from, far.to},
-                .far_shift = {far.shift, instance->shown, 0.0F, 0.0F},
-            };
-            std::memcpy(&out[slot], &data, sizeof(data));
-            const MeshRange& mesh = meshes_[instance->mesh.value];
-            if (calls.empty() || calls.back().mesh.first_index != mesh.first_index) {
-                calls.push_back({.mesh = mesh, .first_instance = slot, .instance_count = 0});
-            }
-            calls.back().instance_count += 1;
-            slot += 1;
         }
-        return calls;
+        std::memcpy(frame.cull_params.mapped, &params, sizeof(params));
+        vmaFlushAllocation(allocator_, frame.cull_params.allocation, 0, VK_WHOLE_SIZE);
+    }
+
+    // cull.slang's passes, one after another, and the lists they make
+    // ready to be drawn from.
+    void record_cull(const Frame& frame) {
+        TracyVkZone(gpu_zones_, frame.commands, "listing");
+        const auto workgroups =
+            static_cast<std::uint32_t>((slots_.size() + kCullWide - 1) / kCullWide);
+        VkMemoryBarrier2 between{};
+        between.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        between.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        between.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        between.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        between.dstAccessMask =
+            VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        VkDependencyInfo dependency{};
+        dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dependency.memoryBarrierCount = 1;
+        dependency.pMemoryBarriers = &between;
+        vkCmdBindDescriptorSets(frame.commands, VK_PIPELINE_BIND_POINT_COMPUTE, cull_layout_, 0, 1,
+                                &frame.cull_set, 0, nullptr);
+        const std::array<std::uint32_t, 3> sizes = {workgroups, 1, workgroups};
+        for (std::size_t pass = 0; pass < cull_pipelines_.size(); ++pass) {
+            if (pass > 0) {
+                vkCmdPipelineBarrier2(frame.commands, &dependency);
+            }
+            vkCmdBindPipeline(frame.commands, VK_PIPELINE_BIND_POINT_COMPUTE,
+                              cull_pipelines_.at(pass));
+            vkCmdDispatch(frame.commands, sizes.at(pass), 1, 1);
+        }
+        VkMemoryBarrier2 drawn{};
+        drawn.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        drawn.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        drawn.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        drawn.dstStageMask =
+            VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+        drawn.dstAccessMask =
+            VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+        dependency.pMemoryBarriers = &drawn;
+        vkCmdPipelineBarrier2(frame.commands, &dependency);
     }
 
     // The scene to clip space, as `camera` sees it, without the jitter.
@@ -2729,12 +3204,12 @@ private:
                look_at(camera.position, camera.target, Vec3(0.0F, 1.0F, 0.0F));
     }
 
-    // Copies a view of the scene, from `camera`, which saw it as `before`
-    // had it the frame before, into this frame's buffers, as the view
-    // `which`, with its instances from `slot` on, and returns what to draw.
+    // Copies a view of the scene, measured from `origin`, from `camera`,
+    // which saw it as `before` had it the frame before, into this frame's
+    // buffers, as the view `which`, and returns what to draw.
     ViewCalls write_frame_data(Frame& frame, const Scene& scene, const Camera& camera,
-                               const Before& before, const View& view, std::size_t which,
-                               std::uint32_t& slot) {
+                               const Before& before, const View& view,
+                               const std::array<std::int64_t, 3>& origin, std::size_t which) {
         const PaneState& pane = panes_.at(which / kViews);
         const Vec3 light = scene.light_direction;
         Globals globals;
@@ -2750,11 +3225,26 @@ private:
         globals.light_direction = {light.x, light.y, light.z, scene.positions ? 1.0F : 0.0F};
         globals.distance = {scene.curve_radius, scene.curve_from, scene.haze, 0.0F};
         globals.background = {scene.background.r, scene.background.g, scene.background.b, 1.0F};
+        const auto metres = [](std::int64_t value) {
+            return static_cast<std::int32_t>(
+                std::clamp<std::int64_t>(value, std::numeric_limits<std::int32_t>::min(),
+                                         std::numeric_limits<std::int32_t>::max()));
+        };
+        globals.origin = {metres(origin[0]), metres(origin[1]), metres(origin[2]), 0};
+        for (std::size_t ring = 0; ring < std::min(view.rings.size(), kMostRings); ++ring) {
+            const FarForm& far = view.rings[ring];
+            globals.rings.at(ring * 2) = {far.round.x, far.round.z, far.from, far.to};
+            globals.rings.at((ring * 2) + 1) = {far.shift, 0.0F, 0.0F, 0.0F};
+        }
         // The boxes of the place cut into, for the shader, and as cubes to
         // draw: once in the cut's colour, for the cut faces, and once in the
         // background's, for what shows through the place.
-        std::vector<Instance> into;
-        std::vector<Instance> through;
+        struct Cube {
+            Mat4 transform;
+            Color color;
+        };
+        std::vector<Cube> into;
+        std::vector<Cube> through;
         if (view.cut && view.cut->beyond) {
             // Beyond a plane: what a line enters the place by is one box
             // round the camera, which every line of sight comes out of, and
@@ -2763,13 +3253,10 @@ private:
             globals.beyond = {plane.toward.x, plane.toward.y, plane.toward.z, plane.from};
             const float half = camera.far * 0.5F;
             into.push_back({
-                .mesh = cube_,
                 .transform = transform(camera.position, {}, Vec3(half, half, half)),
                 .color = view.cut->face,
-                .far_form = {},
             });
-            through.push_back(into.back());
-            through.back().color = scene.background;
+            through.push_back({.transform = into.back().transform, .color = scene.background});
         } else if (view.cut) {
             for (const Box& box : view.cut->into) {
                 if (into.size() == kMaxCutBoxes) {
@@ -2789,13 +3276,10 @@ private:
                 };
                 const Vec3 half = (box.high - box.low) * 0.5F;
                 into.push_back({
-                    .mesh = cube_,
                     .transform = transform(box.low + half, {}, half),
                     .color = view.cut->face,
-                    .far_form = {},
                 });
-                through.push_back(into.back());
-                through.back().color = scene.background;
+                through.push_back({.transform = into.back().transform, .color = scene.background});
             }
         }
         globals.eye = {
@@ -2809,17 +3293,31 @@ private:
         vmaFlushAllocation(allocator_, buffer.allocation, 0, VK_WHOLE_SIZE);
 
         ViewCalls calls;
-        calls.solids = write_instances(frame, view.solids, slot);
-        calls.others = write_instances(frame, view.others, slot);
-        calls.whole = write_instances(frame, view.whole, slot);
-        calls.ground = write_instances(frame, view.ground, slot);
-        calls.buried = write_instances(frame, view.buried, slot);
+        for (std::size_t group = 0; group < kGroups; ++group) {
+            calls.lists.at(group) = lists_.at((which * kGroups) + group);
+        }
+        calls.draws = frame.draws.buffer;
+        calls.counts = frame.work.buffer;
         calls.inside = view.inside.has_value() && !view.cut;
         calls.cut = view.cut.has_value();
         calls.round_camera = view.cut && view.cut->beyond;
-        calls.into = write_instances(frame, into, slot);
-        calls.through = write_instances(frame, through, slot);
-        calls.doorways = write_instances(frame, view.doorways, slot);
+        // The boxes in the view's own slots, measured from where it is.
+        auto* copy = static_cast<InstanceData*>(frame.instances.mapped);
+        const auto own = [&](const std::vector<Cube>& boxes, std::uint32_t first) {
+            for (std::size_t i = 0; i < boxes.size(); ++i) {
+                copy[first + i] = {
+                    .model = boxes[i].transform,
+                    .before = boxes[i].transform,
+                    .at = {globals.origin[0], globals.origin[1], globals.origin[2], -1},
+                    .color = {boxes[i].color.r, boxes[i].color.g, boxes[i].color.b, 1.0F},
+                    .what = {cube_.value, 0, 0, 0},
+                };
+            }
+            return Slots{.first = first, .count = static_cast<std::uint32_t>(boxes.size())};
+        };
+        const auto first = static_cast<std::uint32_t>(which * 2 * kMaxCutBoxes);
+        calls.into = own(into, first);
+        calls.through = own(through, first + kMaxCutBoxes);
         return calls;
     }
 
@@ -2910,19 +3408,19 @@ private:
             // Each its own zone, so that what costs is seen apart.
             {
                 TracyVkZone(gpu_zones_, commands, "solids");
-                draw_calls(commands, view.solids, with(pipeline_));
+                draw(commands, view, Group::Solids, with(pipeline_));
             }
             {
                 TracyVkZone(gpu_zones_, commands, "others");
-                draw_calls(commands, view.others, with(pipeline_));
+                draw(commands, view, Group::Others, with(pipeline_));
             }
             {
                 TracyVkZone(gpu_zones_, commands, "ground");
-                draw_calls(commands, view.ground, with(pipeline_));
+                draw(commands, view, Group::Ground, with(pipeline_));
             }
             {
                 TracyVkZone(gpu_zones_, commands, "whole");
-                draw_calls(commands, view.whole, with(pipeline_));
+                draw(commands, view, Group::Whole, with(pipeline_));
             }
         }
         if (scene.wires && !view.cut) {
@@ -2932,8 +3430,8 @@ private:
             How wires = with(wire_pipeline_);
             wires.colours = Colours::Edge;
             wires.writes_depth = false;
-            for (const std::vector<DrawCall>* calls : {&view.solids, &view.ground}) {
-                draw_calls(commands, *calls, wires);
+            for (const Group group : {Group::Solids, Group::Ground}) {
+                draw(commands, view, group, wires);
             }
         }
         // Doorways, showing what is seen through them, or the background;
@@ -2950,7 +3448,7 @@ private:
         }
         {
             TracyVkZone(gpu_zones_, commands, "doorways");
-            draw_calls(commands, view.doorways, doorways);
+            draw(commands, view, Group::Doorways, doorways);
         }
         vkCmdEndRendering(commands);
 
@@ -3013,8 +3511,44 @@ private:
         return how;
     }
 
-    void draw_calls(VkCommandBuffer commands, const std::vector<DrawCall>& calls,
-                    const How& how) const {
+    // Draws a group of a view, from its list.
+    void draw(VkCommandBuffer commands, const ViewCalls& view, Group group, const How& how) const {
+        const List& list = view.lists.at(static_cast<std::size_t>(group));
+        if (list.room == 0) {
+            return;
+        }
+        set(commands, how);
+        const DrawData data{
+            .flat = static_cast<float>(how.colours),
+            .first = list.first,
+            .listed = 1,
+        };
+        vkCmdPushConstants(commands, pipeline_layout_, kDrawStages, 0, sizeof(data), &data);
+        constexpr std::uint32_t kStride = kCommandWords * sizeof(std::uint32_t);
+        vkCmdDrawIndexedIndirectCount(commands, view.draws, VkDeviceSize{list.first} * kStride,
+                                      view.counts, VkDeviceSize{list.index} * sizeof(std::uint32_t),
+                                      list.room, kStride);
+    }
+
+    // Draws some of the renderer's own slots, which are boxes.
+    void draw(VkCommandBuffer commands, Slots slots, const How& how) const {
+        if (slots.count == 0) {
+            return;
+        }
+        set(commands, how);
+        const DrawData data{
+            .flat = static_cast<float>(how.colours),
+            .first = slots.first,
+            .listed = 0,
+        };
+        vkCmdPushConstants(commands, pipeline_layout_, kDrawStages, 0, sizeof(data), &data);
+        const MeshRange& cube = meshes_.at(cube_.value);
+        vkCmdDrawIndexed(commands, cube.index_count, slots.count, cube.first_index,
+                         cube.first_vertex, 0);
+    }
+
+    // Makes the draws that follow be made `how`.
+    static void set(VkCommandBuffer commands, const How& how) {
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, how.pipeline);
         vkCmdSetCullMode(commands, left_out(how.faces));
         vkCmdSetDepthCompareOp(commands, how.depth ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_ALWAYS);
@@ -3028,14 +3562,6 @@ private:
         vkCmdSetStencilReference(commands, VK_STENCIL_FACE_FRONT_AND_BACK, how.with);
         vkCmdSetStencilCompareMask(commands, VK_STENCIL_FACE_FRONT_AND_BACK, how.of);
         vkCmdSetStencilWriteMask(commands, VK_STENCIL_FACE_FRONT_AND_BACK, how.changes);
-        DrawData data;
-        data.flat = static_cast<float>(how.colours);
-        for (const DrawCall& call : calls) {
-            data.first_instance = call.first_instance;
-            vkCmdPushConstants(commands, pipeline_layout_, kDrawStages, 0, sizeof(data), &data);
-            vkCmdDrawIndexed(commands, call.mesh.index_count, call.instance_count,
-                             call.mesh.first_index, call.mesh.first_vertex, 0);
-        }
     }
 
     // A view that is cut into: see Cut in scene.h.
@@ -3057,7 +3583,7 @@ private:
         mark.changes = kEntersBit;
         {
             TracyVkZone(gpu_zones_, commands, "marking where it enters");
-            draw_calls(commands, view.through, mark);
+            draw(commands, view.through, mark);
         }
         // There, count for every line of sight how many solid things the
         // place where it enters is inside. Following the line on from there
@@ -3075,11 +3601,11 @@ private:
         count.changes = kCountBits;
         {
             TracyVkZone(gpu_zones_, commands, "counting solids");
-            draw_calls(commands, view.solids, count);
+            draw(commands, view, Group::Solids, count);
         }
         {
             TracyVkZone(gpu_zones_, commands, "counting buried");
-            draw_calls(commands, view.buried, count);
+            draw(commands, view, Group::Buried, count);
         }
         // Where that is none, the line enters into the air: draw the world
         // beyond there as usual.
@@ -3088,15 +3614,20 @@ private:
         world.with = kEntersBit;
         {
             TracyVkZone(gpu_zones_, commands, "beyond: solids");
-            draw_calls(commands, view.solids, world);
+            draw(commands, view, Group::Solids, world);
         }
         {
             TracyVkZone(gpu_zones_, commands, "beyond: others");
-            draw_calls(commands, view.others, world);
+            draw(commands, view, Group::Others, world);
+            // Beyond a plane, a cut takes away what is in front of it of
+            // anything.
+            if (view.round_camera) {
+                draw(commands, view, Group::Whole, world);
+            }
         }
         {
             TracyVkZone(gpu_zones_, commands, "beyond: ground");
-            draw_calls(commands, view.ground, world);
+            draw(commands, view, Group::Ground, world);
         }
         // Where it is not, the cut goes through something solid: draw the
         // face of the place that the line enters by, in the cut's colour.
@@ -3108,11 +3639,13 @@ private:
         faces.with = kEntersBit;
         {
             TracyVkZone(gpu_zones_, commands, "faces of the cut");
-            draw_calls(commands, view.into, faces);
+            draw(commands, view.into, faces);
         }
-        // What no cut takes anything away from.
-        TracyVkZone(gpu_zones_, commands, "not cut");
-        draw_calls(commands, view.whole, with(pipeline_));
+        // What no cut into a place's boxes takes anything away from.
+        if (!view.round_camera) {
+            TracyVkZone(gpu_zones_, commands, "not cut");
+            draw(commands, view, Group::Whole, with(pipeline_));
+        }
     }
 
     // A view from inside the ground: see View::inside in scene.h.
@@ -3127,16 +3660,16 @@ private:
         mark.back = VK_STENCIL_OP_REPLACE;
         mark.with = kEntersBit;
         mark.changes = kEntersBit;
-        draw_calls(commands, view.ground, mark);
+        draw(commands, view, Group::Ground, mark);
         // There, the world as usual: whatever is seen is seen through one of
         // those.
         How world = with(pipeline_);
         world.where = VK_COMPARE_OP_EQUAL;
         world.with = kEntersBit;
-        for (const std::vector<DrawCall>* calls : {&view.solids, &view.others, &view.ground}) {
-            draw_calls(commands, *calls, world);
+        for (const Group group : {Group::Solids, Group::Others, Group::Ground}) {
+            draw(commands, view, group, world);
         }
-        draw_calls(commands, view.whole, with(pipeline_));
+        draw(commands, view, Group::Whole, with(pipeline_));
     }
 
     bool submit(const Frame& frame, std::uint32_t screen_image) {
@@ -3240,6 +3773,7 @@ private:
     std::vector<Texels> texels_waiting_;
     // Whether it has been said that there were more quads than room for.
     bool said_too_many_quads_ = false;
+    bool said_too_many_draws_ = false;
     // A cube from -1 to 1 on every axis, for the boxes of a cut.
     MeshId cube_;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
@@ -3262,6 +3796,25 @@ private:
     VkDeviceSize vertex_bytes_held_ = 0;
     VkDeviceSize index_bytes_held_ = 0;
     std::vector<MeshRange> meshes_;
+    // Where each is, for cull.slang, and how many there is room for.
+    Buffer mesh_table_;
+    std::size_t mesh_table_room_ = 0;
+    // The instances kept, from the renderer's own slots on, as they are
+    // copied to the graphics card; the slots given up, lowest first; and how
+    // many instances of each group each bit of the views has. And for each
+    // frame, the slots changed since its copy was last brought up to date,
+    // with which frames each slot is listed for.
+    std::vector<InstanceData> slots_ = std::vector<InstanceData>(kOwnSlots);
+    std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> free_slots_;
+    std::array<std::array<std::uint32_t, kGroups>, 32> held_{};
+    std::array<std::vector<std::uint32_t>, kFramesInFlight> changed_;
+    std::vector<std::uint8_t> changed_for_ = std::vector<std::uint8_t>(kOwnSlots);
+    // cull.slang's passes, and what they are given.
+    VkDescriptorSetLayout cull_set_layout_ = VK_NULL_HANDLE;
+    VkPipelineLayout cull_layout_ = VK_NULL_HANDLE;
+    std::array<VkPipeline, 3> cull_pipelines_{};
+    // The lists of the frame being drawn.
+    std::array<List, kLists> lists_{};
     // A mesh that has been given to the renderer and is not in the buffers
     // yet: which mesh, and its corners and triangles as the buffers have
     // them.
@@ -3351,6 +3904,18 @@ void Renderer::replace_mesh(MeshId id, const MeshData& mesh) {
 
 void Renderer::replace_mesh(MeshId id, PackedMesh mesh) {
     vulkan_->replace_mesh(id, std::move(mesh));
+}
+
+InstanceId Renderer::put(const Instance& instance) {
+    return vulkan_->put(instance);
+}
+
+void Renderer::change(InstanceId id, const Instance& instance) {
+    vulkan_->change(id, instance);
+}
+
+void Renderer::take_out(InstanceId id) {
+    vulkan_->take_out(id);
 }
 
 void Renderer::put_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y,

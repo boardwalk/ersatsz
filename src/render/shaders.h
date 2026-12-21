@@ -39,6 +39,9 @@ inline constexpr unsigned char kPresent[] = {
 inline constexpr unsigned char kFsr3[] = {
 #embed "render/fsr3.spv"
 };
+inline constexpr unsigned char kCull[] = {
+#embed "render/cull.spv"
+};
 // NOLINTEND(modernize-avoid-c-arrays)
 #pragma clang diagnostic pop
 
@@ -48,6 +51,7 @@ inline constexpr auto kMesh = detail::words(detail::kMesh);
 inline constexpr auto kOverlay = detail::words(detail::kOverlay);
 inline constexpr auto kPresent = detail::words(detail::kPresent);
 inline constexpr auto kFsr3 = detail::words(detail::kFsr3);
+inline constexpr auto kCull = detail::words(detail::kCull);
 
 static_assert(kMesh[0] == 0x07230203 && kOverlay[0] == 0x07230203 && kPresent[0] == 0x07230203 &&
                   kFsr3[0] == 0x07230203,

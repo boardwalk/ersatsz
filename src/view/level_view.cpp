@@ -190,18 +190,46 @@ std::vector<Wanted> missing(const world::Land& land, world::Cell round,
     return wanted;
 }
 
-// A view gives up a tile it drew: its mesh is spare, once no other view
-// draws it either.
-void give_up(LevelMeshes& meshes, std::size_t level, const LevelMeshes::Tile& tile) {
+// The instance that draws a tile in `views`.
+render::Instance tile_instance(std::size_t level, world::Cell corner, render::MeshId mesh,
+                               std::uint32_t views) {
+    const world::Position at = world::position_of(corner);
+    const Anchor anchor = anchor_of(at);
+    return {
+        .mesh = mesh,
+        .group = render::Group::Ground,
+        .views = views,
+        .at = anchor.at,
+        .transform =
+            render::transform(to_render(world::from_to(anchor.from, at)), {}, {1.0F, 1.0F, 1.0F}),
+        .color = {},
+        .ring = static_cast<std::uint32_t>(level),
+    };
+}
+
+// A view gives up a tile it drew: its mesh is spare, and it is no longer
+// drawn, once no other view draws it either.
+void give_up(render::Renderer& renderer, LevelMeshes& meshes, std::size_t level,
+             const LevelMeshes::Tile& tile) {
     if (!meshes.pool) {
+        renderer.take_out(tile.instance);
         meshes.ground.at(level).spare.push_back(tile.mesh);
         return;
     }
     const auto shared = meshes.pool->tiles.find({level, tile.corner});
-    if (shared != meshes.pool->tiles.end() && --shared->second.views == 0) {
-        meshes.pool->spare.push_back(shared->second.mesh);
-        meshes.pool->tiles.erase(shared);
+    if (shared == meshes.pool->tiles.end()) {
+        return;
     }
+    LandPool::Tile& pooled = shared->second;
+    pooled.seen_by &= ~meshes.views;
+    if (--pooled.views == 0) {
+        renderer.take_out(pooled.instance);
+        meshes.pool->spare.push_back(pooled.mesh);
+        meshes.pool->tiles.erase(shared);
+        return;
+    }
+    renderer.change(pooled.instance,
+                    tile_instance(level, tile.corner, pooled.mesh, pooled.seen_by));
 }
 
 // A view takes a tile to draw: the mesh another view has made of it, if
@@ -214,8 +242,13 @@ void take(render::Renderer& renderer, LevelMeshes& meshes, std::size_t level, wo
     if (pool != nullptr) {
         const auto shared = pool->tiles.find({level, corner});
         if (shared != pool->tiles.end()) {
-            shared->second.views += 1;
-            ground.tiles.push_back({.corner = corner, .mesh = shared->second.mesh});
+            LandPool::Tile& pooled = shared->second;
+            pooled.views += 1;
+            pooled.seen_by |= meshes.views;
+            renderer.change(pooled.instance,
+                            tile_instance(level, corner, pooled.mesh, pooled.seen_by));
+            ground.tiles.push_back(
+                {.corner = corner, .mesh = pooled.mesh, .instance = pooled.instance});
             return;
         }
     }
@@ -228,15 +261,23 @@ void take(render::Renderer& renderer, LevelMeshes& meshes, std::size_t level, wo
         spare.pop_back();
         renderer.replace_mesh(mesh, std::move(made));
     }
+    const render::InstanceId instance =
+        renderer.put(tile_instance(level, corner, mesh, meshes.views));
     if (pool != nullptr) {
-        pool->tiles[{level, corner}] = {.mesh = mesh, .views = 1};
+        pool->tiles[{level, corner}] = {
+            .mesh = mesh,
+            .instance = instance,
+            .views = 1,
+            .seen_by = meshes.views,
+        };
     }
-    ground.tiles.push_back({.corner = corner, .mesh = mesh});
+    ground.tiles.push_back({.corner = corner, .mesh = mesh, .instance = instance});
 }
 
 // The first part of having the land be drawn round `round`: the tiles that
 // are no longer part of it give up their meshes.
-void give_up_others(const world::Land& land, LevelMeshes& meshes, world::Cell round) {
+void give_up_others(render::Renderer& renderer, const world::Land& land, LevelMeshes& meshes,
+                    world::Cell round) {
     const std::vector<std::vector<world::Cell>> tiles = land_tiles(land, round);
     meshes.ground.resize(tiles.size());
     for (std::size_t level = 0; level < tiles.size(); ++level) {
@@ -248,7 +289,7 @@ void give_up_others(const world::Land& land, LevelMeshes& meshes, world::Cell ro
             if (wanted.contains(tile.corner)) {
                 kept.push_back(tile);
             } else {
-                give_up(meshes, level, tile);
+                give_up(renderer, meshes, level, tile);
             }
         }
         meshes.ground[level].tiles = std::move(kept);
@@ -284,7 +325,7 @@ void take_shared(render::Renderer& renderer, const world::Land& land, LevelMeshe
 // it give up their meshes, and the tiles that were made take them over.
 void put_in_place(render::Renderer& renderer, const world::Land& land, LevelMeshes& meshes,
                   world::Cell round, std::vector<LevelMeshes::Made> made) {
-    give_up_others(land, meshes, round);
+    give_up_others(renderer, land, meshes, round);
     for (LevelMeshes::Made& tile : made) {
         take(renderer, meshes, tile.level, tile.corner, std::move(tile.mesh));
     }
@@ -298,7 +339,7 @@ void bring_land(render::Renderer& renderer, const world::Land& land, LevelMeshes
                 world::Cell round) {
     const std::vector<Wanted> all = missing(land, round, meshes.ground, meshes.pool.get());
     constexpr std::size_t kAtATime = 512;
-    give_up_others(land, meshes, round);
+    give_up_others(renderer, land, meshes, round);
     for (std::size_t first = 0; first < all.size(); first += kAtATime) {
         const std::size_t end = std::min(all.size(), first + kAtATime);
         for (LevelMeshes::Made& tile :
@@ -368,8 +409,9 @@ void remake_tiles(render::Renderer& renderer, const world::Land& land, LevelMesh
 
 } // namespace
 
-LevelMeshes add_meshes(render::Renderer& renderer, const world::Level& level) {
+LevelMeshes add_meshes(render::Renderer& renderer, const world::Level& level, std::uint32_t views) {
     LevelMeshes meshes = add_piece_meshes(renderer, level);
+    meshes.views = views;
     if (level.land) {
         bring_land(renderer, *level.land, meshes, level.land->centre);
     }
@@ -378,7 +420,7 @@ LevelMeshes add_meshes(render::Renderer& renderer, const world::Level& level) {
 
 LevelMeshes share_meshes(render::Renderer& renderer, const world::Level& level,
                          const LevelMeshes& pieces, std::shared_ptr<LandPool> pool,
-                         world::Cell round) {
+                         world::Cell round, std::uint32_t views) {
     LevelMeshes meshes{
         .pieces = pieces.pieces,
         .buried = pieces.buried,
@@ -386,6 +428,7 @@ LevelMeshes share_meshes(render::Renderer& renderer, const world::Level& level,
         .round = round,
         .making = {},
         .pool = std::move(pool),
+        .views = views,
     };
     if (level.land) {
         bring_land(renderer, *level.land, meshes, round);
@@ -393,12 +436,12 @@ LevelMeshes share_meshes(render::Renderer& renderer, const world::Level& level,
     return meshes;
 }
 
-void release_land(LevelMeshes& meshes) {
+void release_land(render::Renderer& renderer, LevelMeshes& meshes) {
     // What was being made is not wanted.
     meshes.making.reset();
     for (std::size_t level = 0; level < meshes.ground.size(); ++level) {
         for (const LevelMeshes::Tile& tile : meshes.ground[level].tiles) {
-            give_up(meshes, level, tile);
+            give_up(renderer, meshes, level, tile);
         }
         meshes.ground[level].tiles.clear();
     }
@@ -418,6 +461,7 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
             .round = {},
             .making = {},
             .pool = {},
+            .views = 0,
         };
     }
     // The blocks of ground are stood on and counted, and what is drawn of
@@ -445,6 +489,7 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
         .round = land.centre,
         .making = {},
         .pool = {},
+        .views = 0,
     };
 }
 
@@ -539,29 +584,15 @@ void follow_land(render::Renderer& renderer, const world::Level& level, LevelMes
 
 namespace {
 
-// What a view of a level draws, before anything is cut from it: see
-// view_into.
-render::View everything(const LevelMeshes& meshes, const world::Position& looked_at,
-                        const world::Position& measured_from,
-                        const std::vector<render::Instance>& others,
-                        const std::vector<render::Instance>& whole) {
+// How each size of block of the land's surface turns into its far form,
+// for a view that looks at `looked_at` and is measured from
+// `measured_from`: see render::View::rings.
+std::vector<render::FarForm> rings(const LevelMeshes& meshes, const world::Position& looked_at,
+                                   const world::Position& measured_from) {
     const auto seen = [&measured_from](const world::Position& position) {
         return to_render(world::from_to(measured_from, position));
     };
-    const auto placed = [&seen](const LevelMeshes::Placed& what) {
-        return render::Instance{
-            .mesh = what.mesh,
-            .transform =
-                render::transform(seen(world::position_of(what.origin)), {}, {1.0F, 1.0F, 1.0F}),
-            .color = {},
-            .far_form = {},
-            .shown = what.shown,
-        };
-    };
-    render::View view;
-    for (const LevelMeshes::Placed& pieces : meshes.pieces) {
-        view.solids.push_back(placed(pieces));
-    }
+    std::vector<render::FarForm> rings;
     for (std::size_t level = 0; level < meshes.ground.size(); ++level) {
         const LevelMeshes::Ground& ground = meshes.ground[level];
         std::optional<render::FarForm> far_form;
@@ -587,40 +618,22 @@ render::View everything(const LevelMeshes& meshes, const world::Position& looked
                 .shift = cells(2 * ground.drawn.block),
             };
         }
-        for (const LevelMeshes::Tile& tile : ground.tiles) {
-            view.ground.push_back(
-                placed({.mesh = tile.mesh, .origin = tile.corner, .shown = 1.0F}));
-            view.ground.back().far_form = far_form;
-        }
+        rings.push_back(far_form.value_or(render::FarForm{}));
     }
-    view.others = others;
-    view.whole = whole;
-    return view;
-}
-
-// The ground that what is drawn of it is the surface of, as a cut needs it.
-void bury(const LevelMeshes& meshes, const world::Position& measured_from, render::View& view) {
-    for (const LevelMeshes::Placed& ground : meshes.buried) {
-        view.buried.push_back({
-            .mesh = ground.mesh,
-            .transform = render::transform(
-                to_render(world::from_to(measured_from, world::position_of(ground.origin))), {},
-                {1.0F, 1.0F, 1.0F}),
-            .color = {},
-            .far_form = {},
-            .shown = ground.shown,
-        });
-    }
+    return rings;
 }
 
 } // namespace
 
 render::View view_into(const world::Level& level, const LevelMeshes& meshes, Place place,
                        const world::Position& eye, const world::Position& looked_at,
-                       const world::Position& measured_from,
-                       const std::vector<render::Instance>& others,
-                       const std::vector<render::Instance>& whole) {
-    render::View view = everything(meshes, looked_at, measured_from, others, whole);
+                       const world::Position& measured_from, std::uint32_t seen) {
+    render::View view{
+        .seen = seen,
+        .rings = rings(meshes, looked_at, measured_from),
+        .cut = std::nullopt,
+        .inside = std::nullopt,
+    };
     // A camera inside the place it looks into needs nothing taken away, and
     // nor does one in the open air that looks into a place inside it.
     const world::Space& into = place ? level.spaces[*place] : level.sky;
@@ -640,7 +653,6 @@ render::View view_into(const world::Level& level, const LevelMeshes& meshes, Pla
         }
         return view;
     }
-    bury(meshes, measured_from, view);
     render::Cut cut{.into = {}, .face = kDark, .beyond = std::nullopt};
     for (const world::Box& box : into.boxes) {
         const render::Vec3 low =
@@ -653,11 +665,105 @@ render::View view_into(const world::Level& level, const LevelMeshes& meshes, Pla
 
 render::View view_beyond(const LevelMeshes& meshes, const render::Cut::Plane& plane,
                          const world::Position& looked_at, const world::Position& measured_from,
-                         const std::vector<render::Instance>& others) {
-    render::View view = everything(meshes, looked_at, measured_from, others, {});
-    bury(meshes, measured_from, view);
-    view.cut = render::Cut{.into = {}, .face = kDark, .beyond = plane};
-    return view;
+                         std::uint32_t seen) {
+    return {
+        .seen = seen,
+        .rings = rings(meshes, looked_at, measured_from),
+        .cut = render::Cut{.into = {}, .face = kDark, .beyond = plane},
+        .inside = std::nullopt,
+    };
+}
+
+Anchor anchor_of(const world::Position& position) {
+    return {
+        .at =
+            {
+                std::int64_t{position.sector.x} * world::kSectorSize,
+                std::int64_t{position.sector.y} * world::kSectorSize,
+                std::int64_t{position.sector.z} * world::kSectorSize,
+            },
+        .from = world::position_of(world::first_cell(position.sector)),
+    };
+}
+
+Kept::~Kept() {
+    clear();
+}
+
+Kept::Kept(Kept&& other) noexcept
+    : renderer_(other.renderer_), group_(other.group_), views_(other.views_),
+      ids_(std::move(other.ids_)) {
+    other.ids_.clear();
+}
+
+Kept& Kept::operator=(Kept&& other) noexcept {
+    if (this != &other) {
+        clear();
+        renderer_ = other.renderer_;
+        group_ = other.group_;
+        views_ = other.views_;
+        ids_ = std::move(other.ids_);
+        other.ids_.clear();
+    }
+    return *this;
+}
+
+void Kept::keep(std::vector<render::Instance> instances) {
+    for (std::size_t i = 0; i < instances.size(); ++i) {
+        render::Instance& instance = instances[i];
+        instance.group = group_;
+        instance.views = views_;
+        if (i < ids_.size()) {
+            renderer_->change(ids_[i], instance);
+        } else {
+            ids_.push_back(renderer_->put(instance));
+        }
+    }
+    while (ids_.size() > instances.size()) {
+        renderer_->take_out(ids_.back());
+        ids_.pop_back();
+    }
+}
+
+void Kept::clear() noexcept {
+    for (const render::InstanceId id : ids_) {
+        renderer_->take_out(id);
+    }
+    ids_.clear();
+}
+
+namespace {
+
+// Each of `placed` as an instance.
+std::vector<render::Instance> instances_of(const std::vector<LevelMeshes::Placed>& placed) {
+    std::vector<render::Instance> instances;
+    instances.reserve(placed.size());
+    for (const LevelMeshes::Placed& what : placed) {
+        const world::Position at = world::position_of(what.origin);
+        const Anchor anchor = anchor_of(at);
+        instances.push_back({
+            .mesh = what.mesh,
+            .group = render::Group::Solids,
+            .views = 0,
+            .at = anchor.at,
+            .transform = render::transform(to_render(world::from_to(anchor.from, at)), {},
+                                           {1.0F, 1.0F, 1.0F}),
+            .color = {},
+            .ring = std::nullopt,
+            .shown = what.shown,
+        });
+    }
+    return instances;
+}
+
+} // namespace
+
+std::vector<render::Instance> piece_instances(const LevelMeshes& meshes) {
+    return instances_of(meshes.pieces);
+}
+
+std::vector<render::Instance> buried_instances(const LevelMeshes& meshes) {
+    return instances_of(meshes.buried);
 }
 
 } // namespace view

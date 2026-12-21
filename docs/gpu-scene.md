@@ -58,12 +58,13 @@ afresh on the CPU each frame. A slot holds:
 
 - its mesh, by number, in a table of meshes on the GPU: where its indices and
   vertices are in the shared buffers, as now, and its box (below);
-- where it is: a whole number of metres from where the scene is anchored,
-  and a transform within that. The frame gives how far the camera is from
-  the anchor, in whole metres, and the shader subtracts whole numbers before
-  it turns anything to floating point, so precision does not depend on where
-  in the world it is. The anchor moves only when the camera has gone more
-  than a thousand kilometres from it, and every slot is rewritten then;
+- where it is: whole metres, as the scene's origin is measured, from
+  somewhere near it (the corner of its sector, or the scene's origin for
+  what is made each frame), and a transform from there. Each view gives
+  its own origin, and the shader subtracts the whole numbers before it
+  turns anything to floating point, so precision does not depend on where
+  in the world it is. Thirty-two bits of metres hold the whole world, so
+  nothing is ever moved to keep them small;
 - its colour, how much of it is shown, and where it was the frame before;
 - which group it is drawn in (solids, others, ground, whole, doorways, and
   the cut's own) and which views it belongs to, as bits: each pane and each
@@ -105,9 +106,13 @@ writes an indexed indirect draw command to its group's list for that view,
 and adds its triangles to a count.
 
 **Drawing** a group of a view is binding its pipeline and one
-`vkCmdDrawIndexedIndirectCount` of its list. The shader finds its slot by
-`SV_VulkanInstanceID` (Vulkan's instance index, which counts from the
-command's first instance), so nothing is pushed for each draw. The cut
+`vkCmdDrawIndexedIndirectCount` of its list. A draw in a list is Vulkan's
+five words and then the slot it draws, which the shader reads by the
+draw's index (`SV_DrawIndex`), as bzr does, so that nothing is pushed for
+each draw and no device needs to start instances other than at the first.
+The lists are written in the order of the slots, from counts each
+workgroup makes and a pass that adds them up, so that the same things are
+drawn in the same order every frame, and a tie in depth never flickers. The cut
 view's passes draw the same lists with their own pipelines, as they do now,
 and need nothing of their own.
 
@@ -139,12 +144,29 @@ in Tracy in the profile build; Tracy's GPU zones gain the cull.
 
 ## Order
 
-1. **Instances kept on the GPU, drawn indirectly.** The interface for
+1. **Instances kept on the GPU, drawn indirectly.** Done 2026-12-21. The interface for
    putting instances in and taking them out; the level view, sites and the
    stage keep their instances' ids and change only what changed; the table of
    meshes; the compute pass writing each view's lists by its bits alone, with
    no culling yet; indirect draws in place of `draw_calls`. Pictures and
    checksums as before, to the pixel.
+
+   As built: each seat takes two bits, its screen's and what is seen
+   through its doorways, and keeps what it draws in `view::Kept` lists
+   (pieces, buried ground, the character, its copy on this side of a
+   doorway, things and other characters, the copy coming out of the far
+   side, doorways), given whole as each frame's scene is made. A tile of
+   ground is put in once, with the bits of every seat that draws it. The
+   cut's boxes are the renderer's own slots, written each frame and in no
+   list. Beyond a plane, a cut now takes away what is in front of it of
+   the whole group too, which is what the view through a doorway always
+   did with the character. The reference pictures differ from the old
+   build in no pixel; the view check finds none wrong. Split screen was not
+   tried: nothing starts it without devices.
+
+   Measured at the two marks (profile build, 2560x1440): the GPU as before,
+   and 0.06 ms for listing; the main thread's own part of drawing down from
+   0.5 to 0.1 ms at the first mark and from 1.0 to 0.3 ms at the second.
 2. **Culling by each view's frustum.** Boxes of meshes, with the far form
    and the curve; the planes; the counts plotted. Pictures as before. The
    two marks measured again.
