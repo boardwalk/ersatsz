@@ -11,7 +11,7 @@
 - [Work on main](work-on-main.md) — commit on main; no feature branches unless told; the interface branch (2026-12-17) was a one-off, now merged
 - [Geometry constraints](geometry-constraints.md) — thousands of varied pieces, nothing pairwise, rendering must not depend on grid size or on exact joined-up surfaces; 2026-12-13 the placement rule was dropped: a piece is a shape, a position and a whole-number turn
 - [Easing library](easing-library.md) — src/ease: curves and followers for gradual change; unused since the dissolve went, kept by the user's decision; use and extend it, don't write one-off smoothing
-- [CPU decides, GPU draws](cpu-decides-gpu-draws.md) — keep logic out of shaders unless truly per-pixel; GPU budget is reserved for distant world rendering
+- [CPU decides, GPU draws](cpu-decides-gpu-draws.md) — refined 2026-12-21: no early shader logic while drawing grey boxes; GPU work when it returns more than it costs, balanced against CPU budget on a shared-power APU
 - [Checks at the end](checks-at-the-end.md) — no lint, format or full checks between iterations; run them once when the work is completely done
 - [Check budget](check-budget.md) — 2026-12-15: no check over 10 s; unit tests and single-frame pictures, lock graphs on plans, no bot walks; time each group
 - [Sanitizers on request](sanitizers-on-request.md) — 2026-12-17: asan/tsan only when asked; CI checks debug and release only
@@ -53,3 +53,5 @@
 - [Python dependencies](python-dependencies.md) — tools/ scripts' libraries go in pyproject.toml once, not per script; prefer a library to hand-written formats
 - [Assets and downloads](assets-and-downloads.md) — 2026-12-21: assets::find from the program's folder up, else the cache by the manifest; big files sealed (zstd + XChaCha20, shipped key) by `build.py publish` into ~/public_html/ersatsz, fetched by the game with the system's libcurl into ~/.cache/ersatsz, cache kept exactly to the manifest; the user's decisions; cheap/expensive split waits
 - [Profiling](profiling.md) — 2026-12-21: Tracy 0.15.0 in a separate profile configuration, viewer from the AUR at the same version; what is zoned on CPU and GPU; first use is the frame rate dropping at some viewpoints
+- [GPU scene](gpu-scene.md) — 2026-12-21: what is drawn kept on the GPU, culled per view in compute and drawn indirectly, bzr's method; plan and order in docs/gpu-scene.md; optimise for more and larger portals, not the cut view
+- [Mac build](mac-build.md) — 2026-12-21: wanted, possibly soon, no Mac debt; KosmicKrisp has what bzr's GPU scene needs; the user can lend a Mac environment

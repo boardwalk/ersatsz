@@ -1,0 +1,136 @@
+# The scene on the GPU
+
+What is drawn is kept on the GPU from frame to frame, and culled and drawn
+there, a camera at a time. Agreed 2026-12-21, after the first use of the
+profiler. It is the method bzr came to (`/home/boardwalk/Code/bzr`,
+`GPU_SCENE.md`, `runtime/portable/renderer/vk/resident.{h,cpp}`), on the
+same machine, and much smaller: what we draw is grey boxes and ground.
+
+## Why
+
+Measured with the profile build on the user's recording
+`2026-12-21-143939.rec`, headless at 2560x1440, GPU time a frame:
+
+| | first mark (11089) | second mark (12916) |
+|---|---|---|
+| seen through doorways | | 4.3 ms |
+| world | 3.0 ms | 3.4 ms |
+| FSR 3 | 2.3 ms | 2.3 ms |
+| all | about 5.4 ms | about 10.1 ms |
+
+The main thread waited on the GPU for nearly all of its drawing time. The
+world and the view through a portal cost the same at a quarter of the
+pixels: they are bound by how much geometry is drawn, not by pixels.
+
+Nothing is culled anywhere. Every tile of the ground's 11 rings, about 4,900
+tiles and some 2.5 million triangles, is drawn for every view, behind the
+camera too, and each tile is a draw call of its own: about 5,000 a view, and
+twice that with a portal in sight. The CPU's share is small now (about 1 ms
+of recording at the second mark), but it is all rebuilt every frame, and it
+grows with the view distance we want.
+
+bzr, on the same Strix Halo, found that the CPU rebuilding a scene that has
+not changed takes power from the GPU, which shares its budget. Keeping what
+stands still on the GPU took its far land from 2.5 ms of CPU to 0.08 ms, for
+about 0.1 ms of GPU culling.
+
+## The user's steers
+
+- Do not optimise for the cut view, which may not be kept. Optimise for more
+  portals and larger ones.
+- Nothing stacked on top that will have to be undone: what we draw is simple
+  now, and lighting, sky, grass and detail come later.
+- Work goes on the GPU when it returns more than it costs, balanced against
+  the CPU having budget to run the simulation and feed the GPU, on an APU.
+- A Mac build is wanted, possibly soon. bzr's way works there: its Mac runs
+  on KosmicKrisp, which has what this needs.
+
+## The design
+
+**One place for every instance.** The renderer keeps instances in a buffer
+on the GPU, a slot each, from when something is put in the scene until it is
+taken out. The renderer's interface gains putting an instance in, changing
+it and taking it out, by an id; a frame no longer lists every instance.
+What stands still is written once. What moves (the character, things, doors)
+has its slot written in the frames it moves, with where it was the frame
+before for motion. One path for everything: nothing is drawn by a list made
+afresh on the CPU each frame. A slot holds:
+
+- its mesh, by number, in a table of meshes on the GPU: where its indices and
+  vertices are in the shared buffers, as now, and its box (below);
+- where it is: a whole number of metres from where the scene is anchored,
+  and a transform within that. The frame gives how far the camera is from
+  the anchor, in whole metres, and the shader subtracts whole numbers before
+  it turns anything to floating point, so precision does not depend on where
+  in the world it is. The anchor moves only when the camera has gone more
+  than a thousand kilometres from it, and every slot is rewritten then;
+- its colour, how much of it is shown, and where it was the frame before;
+- which group it is drawn in (solids, others, ground, whole, doorways, and
+  the cut's own) and which views it belongs to, as bits: each pane and each
+  portal's view, since split screen draws each player's rings of ground,
+  and a tile two of them share is one slot;
+- for a tile of ground, its ring, by number. The far form a ring turns into
+  is given once a frame for each ring of each view, and not in every slot,
+  since it moves with what the camera looks at.
+
+**A box for every mesh**, worked out when the mesh is uploaded: it holds the
+mesh's near form and its far form both, and the far form's shift sideways,
+so whatever the vertex shader does to the mesh stays inside it. The world's
+curve lowers what is far: the cull lowers a box by as much as the curve
+drops at its far side.
+
+**A cull for each view**, in one compute pass at the start of the frame,
+outside every render pass. Each view is a camera's planes: its frustum, from
+the view and projection without FSR 3's jitter and with a little margin.
+For a portal, its rectangle on the screen and the far doorway's plane are
+added. For each slot that belongs to the view, its box is moved by its
+transform, lowered by the curve and tested against the planes; one kept
+writes an indexed indirect draw command to its group's list for that view,
+and adds its triangles to a count.
+
+**Drawing** a group of a view is binding its pipeline and one
+`vkCmdDrawIndexedIndirectCount` of its list. The shader finds its slot by
+`SV_VulkanInstanceID` (Vulkan's instance index, which counts from the
+command's first instance), so nothing is pushed for each draw. The cut
+view's passes draw the same lists with their own pipelines, as they do now,
+and need nothing of their own.
+
+**Portals.** The doorway's four corners are taken to the screen by the
+camera that sees the doorway. If any is behind that camera, the portal's
+view is culled by its full frustum, which is right and only slower.
+Otherwise the rectangle they cover, clipped to the pane, narrows the portal's
+view to it, the far doorway's plane is its near side, and the portal's
+picture is drawn with a scissor to the same rectangle. A portal then costs
+in proportion to how much of the screen it covers, and each further portal
+is a further view. That holds whatever replaces the cut.
+
+**Required of the device:** multi-draw indirect and indirect draw counts,
+as bzr requires since 2026-11-25. RADV, the Windows drivers and KosmicKrisp
+have both.
+
+**Measured:** the cull's counts, draws and triangles for each group of each
+view, are copied back and read once the frame's fence has passed, and plotted
+in Tracy in the profile build; Tracy's GPU zones gain the cull.
+
+## Not now
+
+- Occlusion culling: a depth pyramid and a second, late cull, as bzr has.
+  It would matter for dungeons under the ground. The cull takes it as one
+  more test.
+- Making the rings coarser, or fewer. Tuning, once the culled numbers are
+  known.
+- Shadows. Each map would be one more view through the same cull.
+
+## Order
+
+1. **Instances kept on the GPU, drawn indirectly.** The interface for
+   putting instances in and taking them out; the level view, sites and the
+   stage keep their instances' ids and change only what changed; the table of
+   meshes; the compute pass writing each view's lists by its bits alone, with
+   no culling yet; indirect draws in place of `draw_calls`. Pictures and
+   checksums as before, to the pixel.
+2. **Culling by each view's frustum.** Boxes of meshes, with the far form
+   and the curve; the planes; the counts plotted. Pictures as before. The
+   two marks measured again.
+3. **Portals narrowed to their doorways.** The rectangle, the doorway's
+   plane, the scissor. The second mark measured again.
