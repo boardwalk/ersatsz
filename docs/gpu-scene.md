@@ -73,6 +73,22 @@ afresh on the CPU each frame. A slot holds:
   is given once a frame for each ring of each view, and not in every slot,
   since it moves with what the camera looks at.
 
+Why bzr kept a CPU path for what moves, looked into 2026-12-21: mostly
+because of the old client it was built on. Its moving things came through
+the game's own walk each frame (server ids, picking, animation and scripts,
+particles and children), and the CPU chose things for each draw every frame
+(up to eight lights a part indoors, scrolling textures, a part turned to face
+the eye). None of that is about moving, and none of it is ours. The one real
+reason was blending: what is blended is drawn back to front, sorted each
+frame, and bzr's GPU lists drew only what is solid or cut out. That is so
+whether a thing moves or not: bzr split a still object's blended parts out to
+the CPU too. So here, too, the lists the cull writes are for what is drawn
+in any order. When something is blended, its slots stay in the same buffer,
+and only its list is made differently: by the CPU each frame, sorted back to
+front, and drawn after the rest; or later sorted on the GPU, or blended in
+any order. A slot that stops moving is written once more, the frame after, so
+that where it was before is where it is.
+
 **A box for every mesh**, worked out when the mesh is uploaded: it holds the
 mesh's near form and its far form both, and the far form's shift sideways,
 so whatever the vertex shader does to the mesh stays inside it. The world's

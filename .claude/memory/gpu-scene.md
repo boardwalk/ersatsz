@@ -11,6 +11,8 @@ Chosen by the user on 2026-12-21 after profiling their recording: "yes, you shou
 
 **What I found:** nothing was culled anywhere; each of about 4,900 ground tiles is its own draw call, every view; GPU time was geometry-bound (no change at a quarter of the pixels). I first proposed CPU culling, then changed to the GPU scene because CPU culling would be undone later.
 
+**Moving things use the same slots** (user, 2026-12-21: fine "if using the same slots that are only rewritten when an object moves doesn't limit us in terms of things like blended objects that need to be drawn in a certain order"). bzr's separate CPU path for moving things was an artifact of the old client; its one real reason, blending, applies to still things as well and is about the draw list, not the slot: a blended list is made sorted (CPU each frame, or GPU later) from slots in the same buffer. The user also accepted positions in whole metres from an anchor and a bit per view.
+
 **Order:** (1) instances kept on the GPU and drawn indirectly, no culling, pictures identical; (2) frustum culling with boxes covering the far form and the curve, counts plotted in Tracy; (3) portals narrowed to their doorway's rectangle and plane, with a scissor. Not yet started when written.
 
 See [[cpu-decides-gpu-draws]], [[profiling]], [[mac-build]], [[portals]].
