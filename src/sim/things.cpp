@@ -1,5 +1,7 @@
 #include "sim/things.h"
 
+#include "sim/hash.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -14,28 +16,12 @@ namespace sim {
 
 namespace {
 
-constexpr std::uint64_t kFnvPrime = 0x100000001b3ULL;
-
-std::uint64_t hash_bytes(std::uint64_t hash, std::uint64_t value, unsigned byte_count) {
-    for (unsigned i = 0; i < byte_count; ++i) {
-        hash ^= (value >> (8U * i)) & 0xffU;
-        hash *= kFnvPrime;
-    }
-    return hash;
-}
-
 std::uint64_t hash_text(std::uint64_t hash, std::string_view text) {
     hash = hash_bytes(hash, text.size(), 4);
     for (const char c : text) {
         hash = hash_bytes(hash, static_cast<unsigned char>(c), 1);
     }
     return hash;
-}
-
-std::uint64_t hash_metres(std::uint64_t hash, world::Vec3 value) {
-    hash = hash_bytes(hash, std::bit_cast<std::uint32_t>(value.x), 4);
-    hash = hash_bytes(hash, std::bit_cast<std::uint32_t>(value.y), 4);
-    return hash_bytes(hash, std::bit_cast<std::uint32_t>(value.z), 4);
 }
 
 // A sector is counted from another, as everything that says where is.

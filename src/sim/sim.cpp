@@ -4,6 +4,7 @@
 
 #include "sim/body.h"
 #include "sim/character.h"
+#include "sim/hash.h"
 
 #include "physics/layers.h"
 
@@ -49,23 +50,6 @@ namespace {
 
 // Memory the physics engine may use for scratch work within one step.
 constexpr std::size_t kTempAllocatorBytes = std::size_t{4} << 20U;
-
-constexpr std::uint64_t kFnvOffset = 0xcbf29ce484222325ULL;
-constexpr std::uint64_t kFnvPrime = 0x100000001b3ULL;
-
-std::uint64_t hash_bytes(std::uint64_t hash, std::uint64_t value, unsigned byte_count) {
-    for (unsigned i = 0; i < byte_count; ++i) {
-        hash ^= (value >> (8U * i)) & 0xffU;
-        hash *= kFnvPrime;
-    }
-    return hash;
-}
-
-std::uint64_t hash_vec3(std::uint64_t hash, world::Vec3 value) {
-    hash = hash_bytes(hash, std::bit_cast<std::uint32_t>(value.x), 4);
-    hash = hash_bytes(hash, std::bit_cast<std::uint32_t>(value.y), 4);
-    return hash_bytes(hash, std::bit_cast<std::uint32_t>(value.z), 4);
-}
 
 JPH::Vec3 to_jolt(world::Vec3 value) {
     return {value.x, value.y, value.z};
@@ -1308,7 +1292,7 @@ public:
     }
 
     [[nodiscard]] std::uint64_t hash(world::Sector column) const {
-        std::uint64_t hash = things_.hash_over(kFnvOffset, column, players_over(column));
+        std::uint64_t hash = things_.hash_over(kHashBegun, column, players_over(column));
         for (const Snapshot::Character& character : kept_over(column)) {
             const Controller& controller = character.controller;
             hash = hash_bytes(hash, character.id, 8);
@@ -1320,8 +1304,8 @@ public:
             hash = hash_bytes(hash, controller.grounded, 2);
             hash = hash_bytes(hash, controller.falls, 4);
             hash = hash_bytes(hash, controller.portals, 4);
-            hash = hash_vec3(hash, controller.facing);
-            hash = hash_vec3(hash, controller.safe);
+            hash = hash_metres(hash, controller.facing);
+            hash = hash_metres(hash, controller.safe);
             for (const char c : character.body) {
                 hash = hash_bytes(hash, static_cast<unsigned char>(c), 1);
             }
@@ -1332,7 +1316,7 @@ public:
     // Where each column is is counted from the first of them, so that the
     // same thing somewhere else in the world comes to the same.
     [[nodiscard]] std::uint64_t hash(const std::vector<world::Sector>& columns) const {
-        std::uint64_t hash = hash_bytes(kFnvOffset, tick_, 8);
+        std::uint64_t hash = hash_bytes(kHashBegun, tick_, 8);
         for (const world::Sector column : columns) {
             hash = hash_bytes(hash, static_cast<std::uint32_t>(column.x - columns.front().x), 4);
             hash = hash_bytes(hash, static_cast<std::uint32_t>(column.z - columns.front().z), 4);

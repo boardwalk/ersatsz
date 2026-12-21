@@ -44,6 +44,7 @@
 #include "bot/walker.h"
 #include "game/locks.h"
 #include "physics/runtime.h"
+#include "sim/hash.h"
 #include "sim/ids.h"
 #include "sim/sim.h"
 #include "world/dungeon.h"
@@ -79,16 +80,7 @@ constexpr std::size_t kNewSimulationTicks = 120;
 // no higher or lower: a partition measures heights from the sea.
 constexpr world::Sector kFarAway(60'000, 0, -40'000);
 
-constexpr std::uint64_t kFnvOffset = 0xcbf29ce484222325ULL;
-constexpr std::uint64_t kFnvPrime = 0x100000001b3ULL;
-
-std::uint64_t hash_bytes(std::uint64_t hash, std::uint64_t value, unsigned byte_count) {
-    for (unsigned i = 0; i < byte_count; ++i) {
-        hash ^= (value >> (8U * i)) & 0xffU;
-        hash *= kFnvPrime;
-    }
-    return hash;
-}
+using sim::hash_bytes;
 
 // The characters of a run beside the first: where each starts, and whether
 // they stand there, asked for nothing, or are asked for what the first is.
@@ -1164,7 +1156,7 @@ int run(std::size_t ticks) {
         report("across the land, loading into a new partition", new_simulation_run(land, walk)) &&
         good;
 
-    std::uint64_t sum = kFnvOffset;
+    std::uint64_t sum = sim::kHashBegun;
     for (const Journal* run : {&journal, &together, &met, &wander, &walk}) {
         for (const std::uint64_t value : run->hashes) {
             sum = hash_bytes(sum, value, 8);

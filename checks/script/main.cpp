@@ -19,6 +19,7 @@
 #include "lua.h"
 #include "luacode.h"
 #include "lualib.h"
+#include "sim/hash.h"
 
 #include <bit>
 #include <cinttypes>
@@ -148,19 +149,16 @@ for _ = 1, 20000 do
 end
 )luau";
 
-constexpr std::uint64_t kFnvOffset = 0xcbf29ce484222325ULL;
-constexpr std::uint64_t kFnvPrime = 0x100000001b3ULL;
 constexpr std::uint64_t kCanonicalNan = 0x7ff8000000000000ULL;
 
 struct Report {
-    std::uint64_t hash = kFnvOffset;
+    std::uint64_t hash = sim::kHashBegun;
     std::uint64_t count = 0;
     bool dump = false;
 };
 
 void add_byte(Report& report, unsigned char byte) {
-    report.hash ^= byte;
-    report.hash *= kFnvPrime;
+    report.hash = sim::hash_bytes(report.hash, byte, 1);
 }
 
 // emit(value): adds a number or a string to the report.
