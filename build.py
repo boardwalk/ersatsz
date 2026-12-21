@@ -1256,7 +1256,7 @@ def check_rendering(
                 f"no Vulkan device or validation layers, set ERSATSZ_SKIP_RENDER_CHECK=1."
             )
         reference = RENDER_CHECK_REFERENCES / f"{name}.png"
-        run([sys.executable, "tools/compare_images.py", str(frame), str(reference)])
+        compare_images(frame, reference)
         if name == REPLAYED_CHECK:
             check_replay(plan, RENDER_CHECKS[name], RENDER_CHECK_REFERENCES / "replay.png", wrote)
     print(f"rendering matches ({config})")
@@ -1280,6 +1280,11 @@ def check_replay(plan: Plan, arguments: list[str], reference: Path, wrote: Path)
         ],
         env=environment,
     )  # fmt: skip
+    compare_images(frame, reference)
+
+
+def compare_images(frame: Path, reference: Path) -> None:
+    """Stop the check if a frame does not match its picture."""
     run([sys.executable, "tools/compare_images.py", str(frame), str(reference)])
 
 

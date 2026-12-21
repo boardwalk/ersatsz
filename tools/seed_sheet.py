@@ -1,7 +1,3 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["numpy", "scipy", "pillow"]
-# ///
 """Makes a sheet of worlds to choose from: one small picture and a few numbers
 for each of a run of seeds, on one page.
 

@@ -1,13 +1,17 @@
 [project]
 name = "ersatsz"
 version = "0.0.0"
-description = "Build tooling for ersatsz. The game itself is C++; see build.py."
+description = "Build tooling and tools for ersatsz. The game itself is C++; see build.py."
 requires-python = ">=3.12"
 dependencies = [
     "cmake>=4.5.1",
     "ninja>=1.13.2",
+    "numpy>=2.5.5",
+    "pillow>=13.0.0",
+    "scipy>=1.18.1",
 ]
 
 [tool.uv]
-# Not a Python package: uv only provides the interpreter and the pinned build tools.
+# Not a Python package: uv only provides the interpreter, the pinned build tools
+# and the libraries every script under tools/ may use, declared here once.
 package = false

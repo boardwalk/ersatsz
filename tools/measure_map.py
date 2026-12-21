@@ -1,7 +1,3 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["numpy", "scipy"]
-# ///
 """Measures a map the generator made, and sets the numbers beside Earth's.
 
     uv run tools/measure_map.py build/map/world.map
