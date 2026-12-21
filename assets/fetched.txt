@@ -1,0 +1,4 @@
+# What the game fetches rather than carries (src/assets, src/fetch):
+# written by build.py publish.
+from https://ersatsz.com/~boardwalk/ersatsz/
+world.map 172222104 5c2f6e45694cdb0cb026eb64754413770f30dc7eaaf55f406cee2f0282037b55
