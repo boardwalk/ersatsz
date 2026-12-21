@@ -1,5 +1,6 @@
 #include "land/map_land.h"
 
+#include "chance/chance.h"
 #include "land/beds.h"
 #include "world/pieces.h"
 #include "world/position.h"
@@ -235,7 +236,7 @@ MapPlace smaller_place(std::uint64_t seed, std::int32_t cells, std::int32_t colu
     const auto mask = static_cast<std::uint32_t>(cells - 1);
     const std::uint64_t east = static_cast<std::uint32_t>(column) & mask;
     const std::uint64_t south = static_cast<std::uint32_t>(row) & mask;
-    const std::uint64_t mixed = scrambled(seed ^ scrambled((south << 32U) | east));
+    const std::uint64_t mixed = chance::scrambled(seed ^ chance::scrambled((south << 32U) | east));
     const std::int64_t apart = kWorldCells / cells;
     const auto within = [apart](std::uint64_t chance) {
         return (apart / 10) + ((((apart * 8) / 10) * static_cast<std::int64_t>(chance)) / 65536);
@@ -606,9 +607,10 @@ struct Squares {
     // crosses: from 0.2 to 0.8 of the way.
     [[nodiscard]] std::int64_t crossing(std::int64_t column, std::int64_t row,
                                         std::uint64_t south) const {
-        const std::uint64_t mixed = scrambled(
-            (map->seed + 77 + south) ^ scrambled((static_cast<std::uint64_t>(wrapped(row)) << 32U) |
-                                                 static_cast<std::uint64_t>(wrapped(column))));
+        const std::uint64_t mixed =
+            chance::scrambled((map->seed + 77 + south) ^
+                              chance::scrambled((static_cast<std::uint64_t>(wrapped(row)) << 32U) |
+                                                static_cast<std::uint64_t>(wrapped(column))));
         return (spacing / 5) +
                ((((spacing * 3) / 5) * static_cast<std::int64_t>(mixed & 0xffffU)) / 65536);
     }
@@ -1180,7 +1182,7 @@ std::shared_ptr<const MapLand::Tile> MapLand::make_tile(std::int32_t size, std::
     const auto cells = static_cast<std::int32_t>(two_to(kWorldBits - bits));
     const std::int32_t core = std::min(kCore, cells);
     // Each size has places of its own.
-    const std::uint64_t seed = scrambled(map_.seed + static_cast<std::uint64_t>(size));
+    const std::uint64_t seed = chance::scrambled(map_.seed + static_cast<std::uint64_t>(size));
 
     // The place of every cell the tile has a line for, and of two more rings
     // of cells round those.
@@ -1217,8 +1219,8 @@ std::shared_ptr<const MapLand::Tile> MapLand::make_tile(std::int32_t size, std::
                 round.at(way) = &place(i + Map::kWays.at(way).east, k + Map::kWays.at(way).south);
             }
             choose_way(place(i, k), round, lattice,
-                       scrambled(seed ^ scrambled((wrapped(first_row + k) << 32U) |
-                                                  wrapped(first_column + i))));
+                       chance::scrambled(seed ^ chance::scrambled((wrapped(first_row + k) << 32U) |
+                                                                  wrapped(first_column + i))));
         }
     }
 

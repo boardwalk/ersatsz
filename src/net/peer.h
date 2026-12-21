@@ -1,5 +1,6 @@
 #pragma once
 
+#include "chance/chance.h"
 #include "net/connection.h"
 #include "net/datagrams.h"
 
@@ -7,7 +8,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -123,7 +123,7 @@ private:
     std::uint64_t build_;
     KeyPair own_;
     std::size_t most_clients_;
-    std::mt19937_64 chance_;
+    chance::Stream chance_;
     std::uint64_t now_ = 0;
     std::map<std::uint64_t, std::unique_ptr<Client>> clients_;
     std::vector<std::uint64_t> came_;

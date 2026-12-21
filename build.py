@@ -463,6 +463,8 @@ MODULES = [
     # Work kept from holding a frame up: done aside, or a little a frame.
     Module("work"),
     Module("ease"),
+    # Numbers that look random, the same from a seed everywhere.
+    Module("chance"),
     Module("settings", libraries=("Luau",)),
     Module("image", libraries=("stb",)),
     # Where things are, what the world is built from, and a level of it.
@@ -1048,9 +1050,10 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
 
     objects: dict[str, list[Path]] = {}
     for module in MODULES:
+        if not module.dir.is_dir():
+            fail(f"{module.dir.relative_to(ROOT)} is not there")
+        # A module of headers alone has nothing to compile.
         sources = sorted(module.dir.rglob("*.cpp"))
-        if not sources:
-            fail(f"{module.dir.relative_to(ROOT)} has no .cpp files")
         flags = list(compile_flags)
         if module.folder.startswith("checks/"):
             flags.append("-Ichecks")

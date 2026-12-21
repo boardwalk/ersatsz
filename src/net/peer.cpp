@@ -141,9 +141,9 @@ void Server::hello(const Address& from, std::string_view datagram) {
             clients_.erase(oldest);
         }
     }
-    std::uint64_t id = chance_();
+    std::uint64_t id = chance_.next();
     while (id == 0 || clients_.contains(id)) {
-        id = chance_();
+        id = chance_.next();
     }
     auto client = std::make_unique<Client>(Client{
         .address = from,
@@ -285,7 +285,7 @@ Client::Client(std::unique_ptr<Datagrams> datagrams, const Address& server, std:
                std::string_view dictionary)
     : datagrams_(std::move(datagrams)),
       packer_(dictionary.empty() ? nullptr : std::make_shared<Packer>(dictionary)), server_(server),
-      build_(build), greeting_(std::mt19937_64(seed)()),
+      build_(build), greeting_(chance::Stream(seed).next()),
       agreeing_(true, own, random_key(), before(build)), expected_(expected) {
     hello_ = hello_of(build_, greeting_, agreeing_.write());
 }

@@ -266,14 +266,14 @@ std::size_t add_room(Plan& plan) {
 }
 
 // One of some things, by chance. There has to be one.
-std::size_t one_of(const std::vector<std::size_t>& things, Chance& chance) {
+std::size_t one_of(const std::vector<std::size_t>& things, chance::Stream& chance) {
     return things.at(chance.below(static_cast<std::uint32_t>(things.size())));
 }
 
 // A way made longer: a room is put in the middle of it. A drop stays a
 // drop, at one end of the way or the other, and a door stays where it was,
 // at the way's first room.
-bool lengthen(Plan& plan, Chance& chance) {
+bool lengthen(Plan& plan, chance::Stream& chance) {
     const std::size_t index = chance.below(static_cast<std::uint32_t>(plan.ways.size()));
     const PlanWay way = plan.ways.at(index);
     const std::size_t room = add_room(plan);
@@ -295,7 +295,7 @@ bool lengthen(Plan& plan, Chance& chance) {
 }
 
 // A room off to one side, that leads nowhere else.
-bool branch(Plan& plan, Chance& chance) {
+bool branch(Plan& plan, chance::Stream& chance) {
     std::vector<std::size_t> rooms;
     for (std::size_t room = 0; room < plan.rooms.size(); ++room) {
         if (takes_a_way(plan, room)) {
@@ -313,7 +313,7 @@ bool branch(Plan& plan, Chance& chance) {
 
 // Two ways round: an open way with no door becomes two, each through a room
 // of its own.
-bool go_round(Plan& plan, Chance& chance, std::size_t most_rooms) {
+bool go_round(Plan& plan, chance::Stream& chance, std::size_t most_rooms) {
     std::vector<std::size_t> ways;
     for (std::size_t index = 0; index < plan.ways.size(); ++index) {
         const PlanWay& way = plan.ways.at(index);
@@ -338,7 +338,7 @@ bool go_round(Plan& plan, Chance& chance, std::size_t most_rooms) {
 
 // A drop from a room further in to one nearer the start: a quick way back,
 // and never a quick way on.
-bool overlook(Plan& plan, Chance& chance) {
+bool overlook(Plan& plan, chance::Stream& chance) {
     const std::vector<std::size_t> away = rooms_away(plan);
     std::vector<std::pair<std::size_t, std::size_t>> pairs;
     for (std::size_t from = 0; from < plan.rooms.size(); ++from) {
@@ -375,7 +375,7 @@ std::vector<std::size_t> rooms_reached(const Plan& plan) {
 // its own off one of those rooms, one time in two, and otherwise at a dead
 // end if there is one, so that getting it is a little out of the way; and
 // not in sight of its own door, if that can be helped.
-bool lock(Plan& plan, Chance& chance, std::size_t most_rooms) {
+bool lock(Plan& plan, chance::Stream& chance, std::size_t most_rooms) {
     if (plan.keys.size() >= std::min(kMostLocks, most_rooms / 4)) {
         return false;
     }
@@ -437,7 +437,7 @@ bool lock(Plan& plan, Chance& chance, std::size_t most_rooms) {
 // One rule, chosen by chance: of ten chances, three make a way longer, two
 // put a room to one side, one makes two ways round, two a drop back and two
 // a locked door. Whether it could be applied.
-bool apply_a_rule(Plan& plan, Chance& chance, std::size_t most_rooms) {
+bool apply_a_rule(Plan& plan, chance::Stream& chance, std::size_t most_rooms) {
     const std::uint32_t which = chance.below(10);
     if (which < 3) {
         return lengthen(plan, chance);
@@ -478,7 +478,7 @@ Plan first_plan() {
 
 Plan made_plan(std::uint64_t seed, std::size_t most_rooms) {
     Plan plan = first_plan();
-    Chance chance(seed);
+    chance::Stream chance(seed);
     // A third to two thirds as many rules as there may be rooms: four to
     // eight for twelve. A rule that cannot be applied does not count, nor
     // one that leaves a plan that is not sound, or that has no walk that

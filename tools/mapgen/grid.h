@@ -1,5 +1,6 @@
 #pragma once
 
+#include "chance/chance.h"
 #include "world/position.h"
 
 #include <array>
@@ -31,29 +32,6 @@ constexpr std::array<Step, 8> kRound = {
     Step{.east = 1, .south = 0},  Step{.east = 1, .south = 1},  Step{.east = 0, .south = 1},
     Step{.east = -1, .south = 1}, Step{.east = -1, .south = 0}, Step{.east = -1, .south = -1},
     Step{.east = 0, .south = -1}, Step{.east = 1, .south = -1},
-};
-
-// A number that looks random, from one that does not.
-[[nodiscard]] constexpr std::uint64_t scrambled(std::uint64_t value) {
-    value += 0x9e3779b97f4a7c15ULL;
-    value = (value ^ (value >> 30U)) * 0xbf58476d1ce4e5b9ULL;
-    value = (value ^ (value >> 27U)) * 0x94d049bb133111ebULL;
-    return value ^ (value >> 31U);
-}
-
-// Numbers that look random, one after another, the same every time for the
-// same seed.
-struct Random {
-    std::uint64_t state = 0;
-
-    std::uint64_t next() {
-        state += 0x9e3779b97f4a7c15ULL;
-        return scrambled(state);
-    }
-    // At least nothing and less than one.
-    float unit() {
-        return static_cast<float>(next() >> 40U) * (1.0F / 16777216.0F);
-    }
 };
 
 class Grid {
@@ -90,7 +68,8 @@ public:
     // A number for each square that looks random and is always the same: at
     // least nothing and less than one. `which` picks one of several.
     [[nodiscard]] float chance(Index square, std::uint64_t which) const {
-        const std::uint64_t mixed = scrambled(seed_ ^ scrambled((which << 32U) | square));
+        const std::uint64_t mixed =
+            chance::scrambled(seed_ ^ chance::scrambled((which << 32U) | square));
         return static_cast<float>(mixed >> 40U) * (1.0F / 16777216.0F);
     }
 

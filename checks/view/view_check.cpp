@@ -1,4 +1,5 @@
 #include "view_check.h"
+#include "chance/chance.h"
 #include "dungeon/first.h"
 
 #include "dungeon/awkward.h"
@@ -19,7 +20,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <optional>
-#include <random>
 #include <string>
 #include <vector>
 
@@ -496,9 +496,9 @@ public:
 
     // A camera anywhere, looking at a point in a space or in the open air.
     // Now and then it is up in the open air itself, looking at anything.
-    [[nodiscard]] Case some_case(std::mt19937& random) const {
+    [[nodiscard]] Case some_case(chance::Stream& random) const {
         const auto between = [&random](float low, float high) {
-            return std::uniform_real_distribution<float>(low, high)(random);
+            return low + ((high - low) * random.unit());
         };
         const Vec3 size = grid_.size();
         const auto anywhere = [&] {
@@ -515,12 +515,11 @@ public:
         }
         // One of the spaces, or one past the last of them for the open air.
         const std::size_t chosen =
-            std::uniform_int_distribution<std::size_t>(0, dungeon_.spaces.size())(random);
+            random.below(static_cast<std::uint32_t>(dungeon_.spaces.size() + 1));
         const view::Place place =
             chosen < dungeon_.spaces.size() ? view::Place(chosen) : view::Place();
         const std::vector<render::Box>& boxes = grid_.boxes(place);
-        const render::Box& box =
-            boxes[std::uniform_int_distribution<std::size_t>(0, boxes.size() - 1)(random)];
+        const render::Box& box = boxes[random.below(static_cast<std::uint32_t>(boxes.size()))];
         // The air over everything goes on a long way: the part of it looked
         // at is the part over the dungeon, and not far up.
         const Vec3 low(std::max(box.low.x, 0.0F), std::max(box.low.y, 0.0F),
@@ -715,8 +714,7 @@ bool check_views(render::Renderer& renderer, std::uint64_t cases) {
         Checker checker(renderer, level.dungeon);
         // The same cameras every time, so that a wrong picture can be found
         // again.
-        // NOLINTNEXTLINE(bugprone-random-generator-seed)
-        std::mt19937 random(20261212);
+        chance::Stream random(20261212);
         std::uint64_t wrong_pictures = 0;
         std::uint64_t checked = 0;
         std::uint64_t wrong = 0;

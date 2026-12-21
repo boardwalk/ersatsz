@@ -1,5 +1,7 @@
 #pragma once
 
+#include "chance/chance.h"
+
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -35,29 +37,6 @@
 // of any dungeon can be gone through on one visit, by a player or by a
 // test.
 namespace dungeon {
-
-// Numbers that look random, the same every time for the same seed and on
-// every machine.
-class Chance {
-public:
-    explicit constexpr Chance(std::uint64_t seed) : state_(seed) {}
-
-    constexpr std::uint64_t next() {
-        state_ += 0x9e3779b97f4a7c15ULL;
-        std::uint64_t value = state_;
-        value = (value ^ (value >> 30U)) * 0xbf58476d1ce4e5b9ULL;
-        value = (value ^ (value >> 27U)) * 0x94d049bb133111ebULL;
-        return value ^ (value >> 31U);
-    }
-
-    // A whole number from nothing up to one less than `count`.
-    constexpr std::uint32_t below(std::uint32_t count) {
-        return static_cast<std::uint32_t>(((next() >> 32U) * count) >> 32U);
-    }
-
-private:
-    std::uint64_t state_;
-};
 
 enum class RoomKind : std::uint8_t {
     Start, // where the way in from outside comes to

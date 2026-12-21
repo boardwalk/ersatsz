@@ -182,7 +182,7 @@ using Sides = std::array<world::Side, 4>;
 // else comes to a column has to keep to other floors.
 class Fitter {
 public:
-    Fitter(const Plan& plan, Lattice lattice, Chance& chance)
+    Fitter(const Plan& plan, Lattice lattice, chance::Stream& chance)
         : plan_(plan), lattice_(lattice), chance_(chance),
           taken_(static_cast<std::size_t>(lattice.east * lattice.south * lattice.floors), kNobody) {
         layout_.rooms.resize(plan.rooms.size());
@@ -687,7 +687,7 @@ private:
 
     const Plan& plan_;
     Lattice lattice_;
-    Chance& chance_;
+    chance::Stream& chance_;
     Layout layout_;
     // For each column, whose each of its floors is.
     std::vector<std::size_t> taken_;
@@ -1344,7 +1344,7 @@ MadeDungeon made_in(std::uint64_t seed, const world::Box& envelope,
 
 // A seed of its own for each thing that is tried.
 constexpr std::uint64_t seed_for(std::uint64_t seed, std::uint64_t count) {
-    return Chance(Chance(seed).next() + count).next();
+    return chance::Stream(chance::Stream(seed).next() + count).next();
 }
 
 // How many rooms a plan may have that is to be fitted into a lattice: one
@@ -1446,7 +1446,7 @@ MadeDungeon made_in(std::uint64_t seed, const world::Box& envelope,
         const Plan plan = plans < kPlans ? made_plan(seed_for(seed, plans), rooms) : first_plan();
         for (std::uint32_t fit = 0; fit < kFitsPerPlan; ++fit) {
             tries += 1;
-            Chance chance(seed_for(seed, (1ULL << 32U) + tries));
+            chance::Stream chance(seed_for(seed, (1ULL << 32U) + tries));
             const std::optional<Layout> layout = Fitter(plan, lattice, chance).fit();
             if (layout) {
                 Maker maker(plan, *layout, envelope, cutting);

@@ -1,12 +1,12 @@
 #pragma once
 
+#include "chance/chance.h"
 #include "session/link.h"
 #include "session/wire.h"
 
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <random>
 #include <vector>
 
 namespace session {
@@ -80,7 +80,7 @@ private:
     LagSetup setup_;
     std::unique_ptr<Reading> reading_;
     Crossed crossed_;
-    std::mt19937_64 chance_;
+    chance::Stream chance_;
     std::uint64_t now_ = 0;
     // What is on its way each way, in the order it set out; and when the
     // last thing that must stay in order arrives, each way.

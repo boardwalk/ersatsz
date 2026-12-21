@@ -13,6 +13,7 @@
 // MAP is a map as ersatsz-mapgen writes one: a small one is enough.
 
 #include "account/account.h"
+#include "chance/chance.h"
 #include "common/check.h"
 #include "dungeon/made.h"
 #include "game/host.h"
@@ -52,7 +53,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <random>
 #include <set>
 #include <string>
 #include <string_view>
@@ -795,8 +795,7 @@ struct Wires {
     std::uint64_t jitter = 0;
     std::uint64_t now = 0;
     // The same chances every time it is run.
-    // NOLINTNEXTLINE(bugprone-random-generator-seed)
-    std::mt19937_64 chance{21};
+    chance::Stream chance{21};
     std::map<net::Address, std::deque<Crossing>> crossing;
 };
 
@@ -805,10 +804,11 @@ public:
     End(Wires& wires, const net::Address& at) : wires_(wires), at_(at) {}
 
     void send(const net::Address& to, std::string_view bytes) override {
-        if (wires_.chance() % 1000 < wires_.loss) {
+        if (wires_.chance.next() % 1000 < wires_.loss) {
             return;
         }
-        const std::uint64_t more = wires_.jitter > 0 ? wires_.chance() % (wires_.jitter + 1) : 0;
+        const std::uint64_t more =
+            wires_.jitter > 0 ? wires_.chance.next() % (wires_.jitter + 1) : 0;
         wires_.crossing[to].push_back(
             {.due = wires_.now + 1 + more, .from = at_, .bytes = std::string(bytes)});
     }

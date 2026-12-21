@@ -1,5 +1,6 @@
 #include "places/site.h"
 
+#include "chance/chance.h"
 #include "land/cut.h"
 #include "land/land.h"
 #include "land/map.h"
@@ -497,8 +498,8 @@ std::optional<SiteAndWay> site_from(const world::Land& land, world::Cell from,
     // land, as chance has it, by where they are, so that one way is not
     // always taken.
     const auto chance = [](const Try& at) {
-        return land::scrambled((std::uint64_t{static_cast<std::uint32_t>(at.mouth.x)} << 32U) |
-                               static_cast<std::uint32_t>(at.mouth.z));
+        return chance::scrambled((std::uint64_t{static_cast<std::uint32_t>(at.mouth.x)} << 32U) |
+                                 static_cast<std::uint32_t>(at.mouth.z));
     };
     std::ranges::sort(tries, [&chance](const Try& a, const Try& b) {
         return a.cost != b.cost ? a.cost < b.cost : chance(a) < chance(b);
@@ -561,7 +562,7 @@ world::Level site_outside(const Site& site) {
 std::uint64_t site_seed(const Site& site) {
     const auto x = static_cast<std::uint32_t>(site.envelope.low.x);
     const auto z = static_cast<std::uint32_t>(site.envelope.low.z);
-    return land::scrambled((std::uint64_t{x} << 32U) | z);
+    return chance::scrambled((std::uint64_t{x} << 32U) | z);
 }
 
 void add_spaces(world::Level& level, const world::Level& dungeon) {

@@ -1,5 +1,6 @@
 #include "land/land.h"
 
+#include "chance/chance.h"
 #include "land/cut.h"
 #include "world/pieces.h"
 #include "world/spaces.h"
@@ -41,13 +42,7 @@ constexpr std::int64_t kMoundHeight = std::int64_t{10} * world::kStepsPerMetre;
 // A number that looks random for each crossing of a lattice, and is the same
 // every time: at least 0 and less than 65,536.
 std::int64_t scrambled(std::uint32_t x, std::uint32_t z, std::uint32_t which) {
-    std::uint32_t bits = (x * 0x9E3779B1U) ^ (z * 0x85EBCA77U) ^ (which * 0xC2B2AE3DU);
-    bits ^= bits >> 15U;
-    bits *= 0x2C1B3C6DU;
-    bits ^= bits >> 12U;
-    bits *= 0x297A2D39U;
-    bits ^= bits >> 15U;
-    return bits & 0xFFFFU;
+    return chance::scrambled32(x, z, which) & 0xFFFFU;
 }
 
 // How far a change has got when it is `at` of `whole` of the way through,

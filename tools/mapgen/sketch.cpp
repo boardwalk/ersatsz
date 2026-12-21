@@ -1,5 +1,6 @@
 #include "sketch.h"
 
+#include "chance/chance.h"
 #include "noise.h"
 #include "rows.h"
 
@@ -43,7 +44,9 @@ float between(const Plate& a, const Plate& b) {
 // Plates are dropped at random, but each is the one of a few tries that is
 // furthest from those already down, so that none is a sliver.
 std::vector<Plate> drop_plates(const SketchSettings& settings) {
-    Random random{.state = scrambled(settings.seed)};
+    // One step on from the seed scrambled, as it has always begun, so that a
+    // seed still makes the world it made.
+    chance::Stream random(chance::scrambled(settings.seed) + chance::kStep);
     std::vector<Plate> plates;
     for (std::int32_t plate = 0; plate < settings.plates; ++plate) {
         Plate best;

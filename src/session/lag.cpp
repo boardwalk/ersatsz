@@ -40,7 +40,7 @@ std::optional<Told> Lag::as_sent(Told told) {
 
 std::uint64_t Lag::due() {
     const auto more = setup_.jitter > 0
-                          ? chance_() % (static_cast<std::uint64_t>(setup_.jitter) + 1)
+                          ? chance_.next() % (static_cast<std::uint64_t>(setup_.jitter) + 1)
                           : std::uint64_t{0};
     return now_ + static_cast<std::uint64_t>(std::max(setup_.delay, 0)) + more;
 }
@@ -51,7 +51,7 @@ bool Lag::lost() {
     constexpr std::uint64_t kParts = 1U << 20U;
     const auto share =
         static_cast<std::uint64_t>(static_cast<double>(setup_.loss) * static_cast<double>(kParts));
-    return setup_.loss > 0.0F && chance_() % kParts < share;
+    return setup_.loss > 0.0F && chance_.next() % kParts < share;
 }
 
 void Lag::advance() {

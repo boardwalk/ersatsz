@@ -1,5 +1,6 @@
 #include "land/map.h"
 
+#include "chance/chance.h"
 #include "world/position.h"
 
 #include <algorithm>
@@ -557,7 +558,7 @@ MapPlace water_place(std::uint64_t seed, std::int32_t across, std::int32_t colum
     const auto mask = static_cast<std::uint32_t>(across - 1);
     const std::uint64_t east = static_cast<std::uint32_t>(column) & mask;
     const std::uint64_t south = static_cast<std::uint32_t>(row) & mask;
-    const std::uint64_t mixed = scrambled(seed ^ scrambled((south << 32U) | east));
+    const std::uint64_t mixed = chance::scrambled(seed ^ chance::scrambled((south << 32U) | east));
     const std::int64_t square = kWorldCells / across;
     // From 0.3 to 0.7 of the way across the square, by a chance out of
     // 65,536.

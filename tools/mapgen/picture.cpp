@@ -1,5 +1,6 @@
 #include "picture.h"
 
+#include "chance/chance.h"
 #include "image/png.h"
 #include "land/beds.h"
 #include "rows.h"
@@ -303,7 +304,7 @@ Picture sketched(const Grid& grid, const Sketch& sketch, const Frame& frame) {
         const Index square =
             square_at(grid, view.squares(x, frame.east), view.squares(y, frame.south));
         // Each plate has a tint of its own; land is lighter than sea.
-        const std::uint64_t tint = scrambled(sketch.plate[square]);
+        const std::uint64_t tint = chance::scrambled(sketch.plate[square]);
         const float shade = sketch.ground[square] > 0 ? 150.0F : 60.0F;
         const Colour plate = {
             .red = shade + static_cast<float>(tint & 31U),

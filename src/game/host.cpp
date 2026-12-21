@@ -1,5 +1,6 @@
 #include "game/host.h"
 
+#include "chance/chance.h"
 #include "game/locks.h"
 #include "land/map.h"
 #include "logging/logging.h"
@@ -19,7 +20,6 @@
 #include <format>
 #include <iterator>
 #include <map>
-#include <random>
 #include <set>
 #include <string_view>
 #include <system_error>
@@ -273,14 +273,14 @@ world::Cell new_start(const land::MapLand& map, std::uint64_t number, int attemp
     if (number == 1 && attempt == 0) {
         return kWorldStart;
     }
-    std::mt19937_64 chance(land::scrambled((number << 8U) + static_cast<std::uint64_t>(attempt)));
+    chance::Stream chance(chance::scrambled((number << 8U) + static_cast<std::uint64_t>(attempt)));
     constexpr std::int32_t kHalfWorld = (world::kWorldSectors / 2) * world::kSectorCells;
-    std::uniform_int_distribution<std::int32_t> anywhere(-kHalfWorld, kHalfWorld - 1);
+    const auto anywhere = [&chance] { return chance.between(-kHalfWorld, kHalfWorld - 1); };
     // Land that stands this far out of the sea, in steps: ten metres.
     constexpr std::int32_t kDry = 10 * world::kStepsPerMetre;
-    world::Cell cell(anywhere(chance), 0, anywhere(chance));
+    world::Cell cell(anywhere(), 0, anywhere());
     for (int tries = 0; tries < 200 && map.height(cell.x, cell.z, 1024) < kDry; ++tries) {
-        cell = world::Cell(anywhere(chance), 0, anywhere(chance));
+        cell = world::Cell(anywhere(), 0, anywhere());
     }
     return cell;
 }
