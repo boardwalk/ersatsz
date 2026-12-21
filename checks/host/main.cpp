@@ -13,6 +13,7 @@
 // MAP is a map as ersatsz-mapgen writes one: a small one is enough.
 
 #include "account/account.h"
+#include "common/check.h"
 #include "game/host.h"
 #include "game/level.h"
 #include "net/datagrams.h"
@@ -63,16 +64,7 @@
 
 namespace {
 
-int checks = 0;
-int failures = 0;
-
-void expect(bool ok, const char* what) {
-    checks += 1;
-    if (!ok) {
-        failures += 1;
-        std::printf("FAILED: %s\n", what);
-    }
-}
+using check::expect;
 
 // What the host has told since it was last asked, taken off the link.
 struct Heard {
@@ -2158,35 +2150,24 @@ int run(const char* map_path) {
     // Level, as the world scene has it until land is made for the game.
     const auto map =
         std::make_shared<const world::MapLand>(world::flattened(std::move(*read), 100));
-    const std::filesystem::path keep =
-        std::filesystem::temp_directory_path() /
-        ("ersatsz-hostcheck-" +
-         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    check::Folder keep("hostcheck");
     checks_parts(map);
-    checks_world(map, keep, map_path);
-    std::error_code error;
-    std::filesystem::remove_all(keep, error);
-    checks_placed(map, keep);
-    std::filesystem::remove_all(keep, error);
+    checks_world(map, keep.path(), map_path);
+    keep.empty();
+    checks_placed(map, keep.path());
+    keep.empty();
     checks_way(map);
     checks_range(map);
-    checks_accounts(map, keep);
-    std::filesystem::remove_all(keep, error);
-    std::printf("ersatsz-hostcheck: %d of %d checks passed\n", checks - failures, checks);
-    return failures == 0 ? 0 : 1;
+    checks_accounts(map, keep.path());
+    return check::summary("ersatsz-hostcheck");
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    try {
-        if (argc != 2) {
-            std::fprintf(stderr, "usage: ersatsz-hostcheck MAP\n");
-            return 2;
-        }
-        return run(argv[1]);
-    } catch (const std::exception& error) {
-        std::printf("FAILED: %s\n", error.what());
-        return 1;
+    if (argc != 2) {
+        std::fprintf(stderr, "usage: ersatsz-hostcheck MAP\n");
+        return 2;
     }
+    return check::guarded([&] { return run(argv[1]); });
 }

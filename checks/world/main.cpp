@@ -2,6 +2,7 @@
 // and the spaces between them: the parts with exact answers that everything
 // else leans on.
 
+#include "common/check.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "record/text.h"
@@ -74,18 +75,7 @@ static_assert(world::wrapped((world::kWorldSectors / 2) - 1) == (world::kWorldSe
 static_assert(world::wrapped(world::kWorldSectors + 7) == 7);
 static_assert(world::wrapped(-world::kWorldSectors - 7) == -7);
 
-int failures = 0;
-int checks = 0;
-
-void expect(bool good, const char* what,
-            std::source_location where = std::source_location::current()) {
-    checks += 1;
-    if (!good) {
-        failures += 1;
-        std::fprintf(stderr, "%s:%u: wrong: %s\n", where.file_name(),
-                     static_cast<unsigned>(where.line()), what);
-    }
-}
+using check::expect;
 
 bool same(Vec3 a, Vec3 b) {
     return a.x == b.x && a.y == b.y && a.z == b.z;
@@ -1497,8 +1487,8 @@ void check_map() {
     expect(finds(map, "does not go the way"),
            "a river that does not go the way its square's water goes is found");
 
-    const std::string path =
-        (std::filesystem::temp_directory_path() / "ersatsz-worldcheck.map").string();
+    const check::Folder folder("worldcheck");
+    const std::string path = (folder / "world.map").string();
     map = good;
     map.lakes.push_back({.x = -3, .z = 4, .level = 50, .squares = 2});
     expect(world::save_map(map, path.c_str()), "a map can be written");
@@ -3017,7 +3007,7 @@ void check_kept(const world::Places& places, world::Player player) {
 } // namespace
 
 int main() {
-    try {
+    return check::guarded([] {
         check_sector_ids();
         check_normalizing();
         check_cells_and_distances();
@@ -3048,10 +3038,6 @@ int main() {
         check_trails();
         check_ways_on_foot();
         check_places();
-    } catch (const std::exception& error) {
-        std::fprintf(stderr, "ersatsz-worldcheck: %s\n", error.what());
-        return 1;
-    }
-    std::printf("ersatsz-worldcheck: %d of %d checks passed\n", checks - failures, checks);
-    return failures == 0 ? 0 : 1;
+        return check::summary("ersatsz-worldcheck");
+    });
 }

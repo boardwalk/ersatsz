@@ -7,6 +7,7 @@
 //
 //     ersatsz-loggingcheck
 
+#include "common/check.h"
 #include "logging/logging.h"
 
 #include <cstdio>
@@ -17,23 +18,13 @@
 #include <iterator>
 #include <string>
 #include <system_error>
-#include <unistd.h>
 
 namespace {
 
 using logging::Level;
 using logging::level_of;
 
-int checks = 0;
-int failures = 0;
-
-void expect(bool ok, const char* what) {
-    checks += 1;
-    if (!ok) {
-        failures += 1;
-        std::printf("FAILED: %s\n", what);
-    }
-}
+using check::expect;
 
 void checks_filter() {
     expect(level_of("", "net") == Level::Info, "with nothing said, a tag is at info");
@@ -92,23 +83,13 @@ int run() {
         return 1;
     }
     checks_filter();
-    std::error_code failed;
-    const std::filesystem::path file =
-        std::filesystem::temp_directory_path(failed) /
-        ("ersatsz-loggingcheck-" + std::to_string(getpid()) + ".log");
-    checks_written(file);
-    std::filesystem::remove(file, failed);
-    std::printf("ersatsz-loggingcheck: %d of %d checks passed\n", checks - failures, checks);
-    return failures == 0 ? 0 : 1;
+    const check::Folder folder("loggingcheck");
+    checks_written(folder / "check.log");
+    return check::summary("ersatsz-loggingcheck");
 }
 
 } // namespace
 
 int main() {
-    try {
-        return run();
-    } catch (const std::exception& failure) {
-        std::printf("FAILED: %s\n", failure.what());
-        return 1;
-    }
+    return check::guarded(run);
 }

@@ -5,6 +5,7 @@
 // noticed. Over a network made up here, and once over real sockets on this
 // machine.
 
+#include "common/check.h"
 #include "net/connection.h"
 #include "net/datagrams.h"
 #include "net/noise.h"
@@ -30,16 +31,7 @@
 
 namespace {
 
-int checks = 0;
-int failures = 0;
-
-void expect(bool ok, const char* what) {
-    checks += 1;
-    if (!ok) {
-        failures += 1;
-        std::printf("FAILED: %s\n", what);
-    }
-}
+using check::expect;
 
 // A network made up of nothing: what one end sends another gets some ticks
 // later, or twice, or never, as chance has it.
@@ -774,7 +766,7 @@ void checks_sockets() {
 } // namespace
 
 int main() {
-    try {
+    return check::guarded([] {
         checks_sending();
         checks_refusing();
         checks_stream_kept();
@@ -785,10 +777,6 @@ int main() {
         checks_slow_and_elsewhere();
         checks_keys();
         checks_sockets();
-    } catch (const std::exception& error) {
-        std::printf("FAILED: %s\n", error.what());
-        return 1;
-    }
-    std::printf("ersatsz-netcheck: %d of %d checks passed\n", checks - failures, checks);
-    return failures == 0 ? 0 : 1;
+        return check::summary("ersatsz-netcheck");
+    });
 }

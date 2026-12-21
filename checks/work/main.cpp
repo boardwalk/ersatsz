@@ -11,6 +11,7 @@
 //
 //     ersatsz-workcheck
 
+#include "common/check.h"
 #include "logging/logging.h"
 #include "work/work.h"
 
@@ -29,21 +30,11 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
-#include <unistd.h>
 #include <vector>
 
 namespace {
 
-int checks = 0;
-int failures = 0;
-
-void expect(bool ok, const char* what) {
-    checks += 1;
-    if (!ok) {
-        failures += 1;
-        std::printf("FAILED: %s\n", what);
-    }
-}
+using check::expect;
 
 // Something jobs wait at until they are let through.
 struct Gate {
@@ -285,22 +276,13 @@ int run() {
     checks_aside();
     checks_allowance();
     checks_turns();
-    std::error_code failed;
-    const std::filesystem::path file = std::filesystem::temp_directory_path(failed) /
-                                       ("ersatsz-workcheck-" + std::to_string(getpid()) + ".log");
-    checks_told(file);
-    std::filesystem::remove(file, failed);
-    std::printf("ersatsz-workcheck: %d of %d checks passed\n", checks - failures, checks);
-    return failures == 0 ? 0 : 1;
+    const check::Folder folder("workcheck");
+    checks_told(folder / "check.log");
+    return check::summary("ersatsz-workcheck");
 }
 
 } // namespace
 
 int main() {
-    try {
-        return run();
-    } catch (const std::exception& failure) {
-        std::printf("FAILED: %s\n", failure.what());
-        return 1;
-    }
+    return check::guarded(run);
 }

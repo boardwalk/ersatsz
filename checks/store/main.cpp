@@ -10,6 +10,7 @@
 //
 //     ersatsz-storecheck
 
+#include "common/check.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "record/text.h"
@@ -44,16 +45,7 @@
 
 namespace {
 
-int checks = 0;
-int failures = 0;
-
-void expect(bool ok, const char* what) {
-    checks += 1;
-    if (!ok) {
-        failures += 1;
-        std::printf("FAILED: %s\n", what);
-    }
-}
+using check::expect;
 
 // Bytes from hexadecimal, as the RFC's examples are given.
 std::string from_hex(std::string_view hex) {
@@ -231,7 +223,7 @@ void checks_text() {
                    "  \"number\": 18446744073709551615\n"
                    "}",
            "a value is shown as text, one too long for a line over several");
-    if (failures > 0) {
+    if (check::failures() > 0) {
         std::printf("%s\n", text.c_str());
     }
     expect(record::value_of_text(text) == value, "and reads back from it the same, bit for bit");
@@ -543,22 +535,13 @@ void checks_stopping(const std::filesystem::path& folder) {
 } // namespace
 
 int main() {
-    try {
-        const std::filesystem::path folder =
-            std::filesystem::temp_directory_path() /
-            ("ersatsz-storecheck-" +
-             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    return check::guarded([] {
+        const check::Folder folder("storecheck");
         checks_records();
         checks_store(folder / "store");
 #ifndef _WIN32
         checks_stopping(folder / "stopped");
 #endif
-        std::error_code error;
-        std::filesystem::remove_all(folder, error);
-    } catch (const std::exception& error) {
-        std::printf("FAILED: %s\n", error.what());
-        failures += 1;
-    }
-    std::printf("ersatsz-storecheck: %d of %d checks passed\n", checks - failures, checks);
-    return failures == 0 ? 0 : 1;
+        return check::summary("ersatsz-storecheck");
+    });
 }

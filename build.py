@@ -444,10 +444,11 @@ class Module:
         return ROOT / (self.folder or f"src/{self.name}")
 
 
-def check(name: str, **options) -> Module:
-    """A program that checks the game, in checks/<name>: ersatsz-<name>check."""
+def check(name: str, uses: tuple[str, ...] = (), **options) -> Module:
+    """A program that checks the game, in checks/<name>: ersatsz-<name>check.
+    Every one has what the checks share, in checks/common."""
     return Module(f"{name}check", program=f"ersatsz-{name}check", shipped=False,
-                  folder=f"checks/{name}", **options)  # fmt: skip
+                  folder=f"checks/{name}", uses=("checks", *uses), **options)  # fmt: skip
 
 
 def tool(folder: str, program: str, name: str = "", **options) -> Module:
@@ -513,6 +514,8 @@ MODULES = [
         sdl=True,
     ),
     # --- The checks: `build.py check` runs all but view and land.
+    # What they share, included as "common/check.h".
+    Module("checks", folder="checks/common"),
     check("sim", uses=("logging", "record", "world", "physics", "sim", "bot")),
     check("script", libraries=("Luau",)),
     check("world", uses=("record", "world")),
@@ -1042,6 +1045,8 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         if not sources:
             fail(f"{module.dir.relative_to(ROOT)} has no .cpp files")
         flags = list(compile_flags)
+        if module.folder.startswith("checks/"):
+            flags.append("-Ichecks")
         if module.sdl:
             flags += ["-isystem", str(sdl.include_dir)]
         flags += use_flags(module.libraries)

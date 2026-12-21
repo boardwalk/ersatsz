@@ -6,6 +6,7 @@
 //
 //     ersatsz-settingscheck
 
+#include "common/check.h"
 #include "settings/settings.h"
 
 #include <cstdio>
@@ -15,7 +16,6 @@
 #include <iterator>
 #include <string>
 #include <system_error>
-#include <unistd.h>
 
 namespace {
 
@@ -33,16 +33,7 @@ const settings::Number kCount(kShapes, "count", 3.0F, 1.0F, 9.0F, "how many",
 const settings::Section kMore("more", "Another section,\nwith two lines of help.");
 const settings::Number kSpeed(kMore, "speed", 0.15F, 0.0F, 1.0F, "how quick");
 
-int checks = 0;
-int failures = 0;
-
-void expect(bool ok, const char* what) {
-    checks += 1;
-    if (!ok) {
-        failures += 1;
-        std::printf("FAILED: %s\n", what);
-    }
-}
+using check::expect;
 
 std::string text_of(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -62,7 +53,7 @@ bool at_defaults() {
            kCount.get() == 3.0F && kSpeed.get() == 0.15F;
 }
 
-void check(const std::filesystem::path& folder) {
+void checks_file(const std::filesystem::path& folder) {
     const std::filesystem::path file = folder / "settings.luau";
 
     settings::load(std::nullopt);
@@ -171,28 +162,13 @@ int run() {
     if (std::freopen("/dev/null", "w", stderr) == nullptr) {
         std::printf("ersatsz-settingscheck: what the settings report is shown\n");
     }
-    std::error_code failed;
-    const std::filesystem::path folder = std::filesystem::temp_directory_path(failed) /
-                                         ("ersatsz-settingscheck-" + std::to_string(getpid()));
-    std::filesystem::remove_all(folder, failed);
-    std::filesystem::create_directories(folder, failed);
-    if (failed) {
-        std::printf("FAILED: could not make %s\n", folder.string().c_str());
-        return 1;
-    }
-    check(folder);
-    std::filesystem::remove_all(folder, failed);
-    std::printf("ersatsz-settingscheck: %d of %d checks passed\n", checks - failures, checks);
-    return failures == 0 ? 0 : 1;
+    const check::Folder folder("settingscheck");
+    checks_file(folder.path());
+    return check::summary("ersatsz-settingscheck");
 }
 
 } // namespace
 
 int main() {
-    try {
-        return run();
-    } catch (const std::exception& failure) {
-        std::printf("FAILED: %s\n", failure.what());
-        return 1;
-    }
+    return check::guarded(run);
 }

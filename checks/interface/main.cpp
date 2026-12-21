@@ -10,6 +10,7 @@
 //
 //     ersatsz-interfacecheck
 
+#include "common/check.h"
 #include "interface/host.h"
 #include "settings/settings.h"
 #include "text/fonts.h"
@@ -25,7 +26,6 @@
 #include <optional>
 #include <string>
 #include <system_error>
-#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -43,16 +43,7 @@ const settings::Choice<Shape> kShape(kShapes, "shape", Shape::Round,
 const settings::Section kInterface("interface", "The interface drawn over the game.");
 const settings::Truth kReadout(kInterface, "readout", true, "show how things stand");
 
-int checks = 0;
-int failures = 0;
-
-void expect(bool ok, const char* what) {
-    checks += 1;
-    if (!ok) {
-        failures += 1;
-        std::printf("FAILED: %s\n", what);
-    }
-}
+using check::expect;
 
 void write(const std::filesystem::path& path, const std::string& text) {
     std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
@@ -624,35 +615,18 @@ int run() {
         std::printf("FAILED: Noto Sans could not be read\n");
         return 1;
     }
-    std::error_code failed;
-    const std::filesystem::path folder = std::filesystem::temp_directory_path(failed) /
-                                         ("ersatsz-interfacecheck-" + std::to_string(getpid()));
-    std::filesystem::remove_all(folder, failed);
-    std::filesystem::create_directories(folder, failed);
-    if (failed) {
-        std::printf("FAILED: could not make %s\n", folder.string().c_str());
-        return 1;
-    }
-    check_drawing(folder, fonts, *face);
-    std::filesystem::remove_all(folder, failed);
-    std::filesystem::create_directories(folder, failed);
-    check_toolkit(folder, fonts, *face);
-    std::filesystem::remove_all(folder, failed);
-    std::filesystem::create_directories(folder, failed);
-    check_settings(folder, fonts, *face);
-    std::filesystem::remove_all(folder, failed);
+    check::Folder folder("interfacecheck");
+    check_drawing(folder.path(), fonts, *face);
+    folder.empty();
+    check_toolkit(folder.path(), fonts, *face);
+    folder.empty();
+    check_settings(folder.path(), fonts, *face);
     check_own(fonts, *face);
-    std::printf("ersatsz-interfacecheck: %d of %d checks passed\n", checks - failures, checks);
-    return failures == 0 ? 0 : 1;
+    return check::summary("ersatsz-interfacecheck");
 }
 
 } // namespace
 
 int main() {
-    try {
-        return run();
-    } catch (const std::exception& failure) {
-        std::printf("FAILED: %s\n", failure.what());
-        return 1;
-    }
+    return check::guarded(run);
 }
