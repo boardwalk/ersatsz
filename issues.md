@@ -10,13 +10,6 @@ worth building, which are in `ideas.md`.
 
 ## The world as players come to it
 
-- **Placing a site gets slower as the world fills.** Every search checks
-  the new site against every site in the world, not only those near it, and
-  what the simulation is given near the character (`Places::near`) goes
-  through every site too. Measured 2026-12-16, one player on level land:
-  16 ms a site with 200 sites in the world, 33 ms with 400. That would be
-  about 0.8 s a site at 10,000 sites and 8 s at 100,000, counting every
-  player's. Fix: index sites by area.
 - **A journey that finds nothing stays stuck.** If no site can be found,
   that player gets no more for the rest of the session, and nothing tells
   them. Not seen on level land.
@@ -25,10 +18,16 @@ worth building, which are in `ideas.md`.
   each game has the whole world in memory: two games at once on one store
   would each place a site under the same number, and the later would write
   over the earlier. The server is meant to replace this.
-- **Every site in the world is read and made when the world is opened,**
-  dungeon and all, though each is kept by itself now (`site/N` in the
-  store). Reading only those near a player needs the sites found by where
-  they are, which is the same index the first entry here wants.
+- **The sites of a column are read on the main thread,** the first time
+  a character comes within two columns of it, a client is to be shown
+  that far (2.2 km), or a site is looked for near it: the tick waits
+  for the disk, as it does for a column's things, and each site read is
+  made then, 0.2 ms apiece. The same reading ahead would serve both.
+- **A site that has been read stays in memory** until the host stops, as
+  a column at rest does.
+- **A kept site whose dungeon can no longer be made is passed over
+  without a word,** as a newer rule might have it. Before 2026-12-20
+  the world would not open.
 - **On level land, sites get more and more noticed.** With nothing to hide
   behind, a tower is in sight from everywhere near. In a ten-minute bot run
   sites 3 to 5 were placed where they would be noticed for 79, 156 and
@@ -269,10 +268,6 @@ worth building, which are in `ideas.md`.
   of the whole in memory, as far as 2 km (kept to 2.2 km); nothing
   further off, though a tower can be seen from further on high ground.
   The outside is still 5 MB a site, most of it the tower.
-- **What a client is shown of the sites is looked at for every site in
-  the world** whenever one of its characters has gone eight metres, or
-  any site has changed. It wants the same index by area as the search
-  for a site does (the first entry of this file).
 - **A site through a portal is shown by how far it is, not by what is
   seen.** A portal that led somewhere far off would show a site at its
   far side from outside only, or not at all. The only portals there are

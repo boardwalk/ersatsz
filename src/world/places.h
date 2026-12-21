@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +29,11 @@
 // number from how it is now placed, and taken away. So the world depends
 // on what has been done to it, and not only on the map: whatever is
 // played again has to be given the same.
+//
+// Where a world is kept, the sites that are here are those that have been
+// wanted since it was opened: a site is found by the columns of sectors it
+// is over, or by its number, read from where it is kept and made then.
+// Opening a world reads none.
 namespace world {
 
 // What is kept of a site that has been placed.
@@ -83,8 +89,34 @@ struct PlacedNear {
 // come into by.
 [[nodiscard]] PlacedSite placed_outside(std::uint32_t number, const Placement& placement);
 
+// The columns of sectors that all a site takes up is over, seen from
+// above, lowest first.
+[[nodiscard]] std::vector<Sector> columns_over(const Site& site);
+
+// What keeps the sites that are not here, where a world is kept.
+class SitesKept {
+public:
+    SitesKept() = default;
+    virtual ~SitesKept() = default;
+    SitesKept(const SitesKept&) = delete;
+    SitesKept& operator=(const SitesKept&) = delete;
+    SitesKept(SitesKept&&) = delete;
+    SitesKept& operator=(SitesKept&&) = delete;
+
+    // The numbers of the sites that are kept as being over a column of
+    // sectors; and a site as it is kept, if one of that number is.
+    [[nodiscard]] virtual std::vector<std::uint32_t> over(Sector column) = 0;
+    [[nodiscard]] virtual std::optional<Placement> kept(std::uint32_t number) = 0;
+};
+
 class Places {
 public:
+    // Has the sites that are not here be read from where they are kept,
+    // which must outlive this.
+    void kept_by(SitesKept& keeper) {
+        keeper_ = &keeper;
+    }
+
     // Places a site newly found, under the next number, and makes it. What
     // is given back stays where it is until that site is changed or taken
     // away. Throws if its dungeon cannot be made in it.
@@ -96,14 +128,11 @@ public:
     // Takes a site away. False if there was none of that number.
     bool remove(std::uint32_t number);
 
-    // Every site there is, by its number; one of them, which throws if
-    // there is none, or is nothing; and the number the next new one gets,
-    // which whoever keeps the places keeps with them.
+    // The sites that are here, by number; one of them, if it is here; and
+    // the number the next new one gets, which whoever keeps the places
+    // keeps with them.
     [[nodiscard]] const std::map<std::uint32_t, PlacedSite>& sites() const {
         return sites_;
-    }
-    [[nodiscard]] const PlacedSite& site(std::uint32_t number) const {
-        return sites_.at(number);
     }
     [[nodiscard]] const PlacedSite* find(std::uint32_t number) const {
         const auto found = sites_.find(number);
@@ -116,15 +145,34 @@ public:
         next_ = std::max(next_, next);
     }
 
+    // A site, read from where the sites are kept if it is not here:
+    // nothing if there is none of that number, or it cannot be made.
+    [[nodiscard]] const PlacedSite* find_kept(std::uint32_t number);
+
+    // Has every site that is over a square of the grid be here, from `low`
+    // to `high`, `high` not in it: those of each column of sectors there
+    // are read once. Whether any came.
+    bool look(Cell low, Cell high);
+
+    // The sites here that are over a square, lowest number first; and of
+    // those, what is over it.
+    [[nodiscard]] std::vector<const PlacedSite*> over(Cell low, Cell high) const;
     [[nodiscard]] PlacedNear near(Cell low, Cell high) const;
 
-    // All that every site takes up, and what of each stands over the
-    // ground: see site_extent and site_marks.
-    [[nodiscard]] std::vector<Box> extents() const;
-    [[nodiscard]] std::vector<Box> marks() const;
+    // All that each site over a square takes up, and what of each stands
+    // over the ground: see site_extent and site_marks. Those that are kept
+    // are read first.
+    [[nodiscard]] std::vector<Box> extents(Cell low, Cell high);
+    [[nodiscard]] std::vector<Box> marks(Cell low, Cell high);
 
 private:
     std::map<std::uint32_t, PlacedSite> sites_;
+    // The sites here over each column of sectors; the columns whose sites
+    // have all been read; and the sites kept that could not be made.
+    std::map<Sector, std::vector<std::uint32_t>> over_;
+    std::set<Sector> looked_;
+    std::set<std::uint32_t> unmade_;
+    SitesKept* keeper_ = nullptr;
     std::uint32_t next_ = 1;
 };
 

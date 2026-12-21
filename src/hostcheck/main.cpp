@@ -1649,12 +1649,21 @@ void checks_world(const std::shared_ptr<const world::MapLand>& map,
     }
     // Opened again: what the host kept as it went.
     std::optional<game::Opened> again = game::open_world(*map, setup);
-    expect(again && again->state.places->sites().size() >= 2,
-           "the sites placed are there when the world is opened again");
     if (!again) {
+        expect(false, "the world is opened again");
         return;
     }
-    checks_sites_sound(again->state.places->sites().begin()->second.placement);
+    world::Places& kept_places = *again->state.places;
+    const bool none_read = kept_places.sites().empty();
+    const world::PlacedSite* kept_first = kept_places.find_kept(1);
+    expect(none_read && kept_first != nullptr && kept_places.find_kept(2) != nullptr &&
+               kept_places.sites().size() == 2,
+           "no site is read as the world is opened again, and those placed are there when "
+           "they are wanted");
+    if (kept_first == nullptr) {
+        return;
+    }
+    checks_sites_sound(kept_first->placement);
     // What it kept of its things, by the column each is over.
     const std::vector<std::string> left_things = kept_things(*again->state.store);
     expect(count_of(left_things, "baddie") == 3 && count_of(left_things, "door") >= 2 &&
@@ -1911,12 +1920,31 @@ void checks_placed(const std::shared_ptr<const world::MapLand>& map,
         expect(false, "the world is opened again after what was placed was changed");
         return;
     }
-    const world::Places& places = *again->state.places;
+    // The sites that are over the land for some kilometres round where the
+    // player came in: found by the columns they are over.
+    world::Places& places = *again->state.places;
+    const world::Cell from = world::cell_of(again->level.start);
+    const world::Cell round(4000 * world::kCellsPerMetre, 0, 4000 * world::kCellsPerMetre);
+    const bool none_read = places.sites().empty();
+    const bool came = places.look(from - round, from + round);
     const world::PlacedSite* one = places.find(1);
-    expect(one != nullptr && one->placement.seed == static_cast<std::uint64_t>(kSeed) &&
-               places.find(2) == nullptr && places.sites().size() == sites_left,
-           "the site that was changed is kept as it was changed, and the one taken away is "
-           "not kept");
+    expect(none_read && came && one != nullptr &&
+               one->placement.seed == static_cast<std::uint64_t>(kSeed) &&
+               places.find(2) == nullptr && places.find_kept(2) == nullptr &&
+               places.sites().size() == sites_left && !places.look(from - round, from + round),
+           "the site that was changed is found where it is, kept as it was changed, and the one "
+           "taken away is not kept");
+    // Nothing says the one that was taken away is over anything.
+    std::size_t over_taken = 0;
+    std::size_t over_any = 0;
+    again->state.store->scan("site_over/", [&](std::string_view key, std::string_view) {
+        over_any += 1;
+        over_taken += key.ends_with("/0000000002") ? 1 : 0;
+        return true;
+    });
+    expect(over_any >= sites_left && over_taken == 0,
+           "each site that is kept is kept as over the columns it is over, and one taken away "
+           "as over none");
     expect(places.next() >= 3, "and no site to come is given the number of the one that went");
     // The keys and doors there are, are those of the site there is, as it
     // now is.

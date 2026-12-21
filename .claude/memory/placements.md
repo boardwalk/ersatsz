@@ -46,6 +46,13 @@ metadata:
 - `session::kBuild` 13, recordings 13. Checks: `checks_range` in hostcheck (near, 3 km off, back, whole at the mouth, kept whole at 300 m, outside at 600 m; `Follower::has_sites` holds a follower to exactly the sites over what it holds), worldcheck compares the outside piece for piece.
 - Step 4 (kept and found by column in the store) is what is left.
 
+**Step 4, kept and found by column, built 2026-12-20 after "yes commit and continue" (uncommitted when written).**
+- The store keeps a site once, by number (`site/N`, as before), and an index of the columns its extent is over (`site_over/E/S/N`, empty values): written together in `Host::keep`, with the columns a changed or removed site was over taken out first (`WorldState::unkept_sites` is now number to those columns). World format 9. Opening a world reads no site.
+- `world::Places` has only the sites wanted since the world was opened. `kept_by(SitesKept&)` (the host's `StoredSites` over the store); `look(low, high)` reads each column of a square once; `find_kept(number)` reads one by number; `find` is those here only; `over(low, high)` is the sites here over a square by an in-memory column index, which `near`, `extents(low, high)` and `marks(low, high)` use. No more scans of every site: the journey's search takes sites within 1,100 m of where it looks from.
+- The host looks two columns round each character after every tick and before a character is added (`look_round`, `look_near`), and 2.2 km round a client's characters when what it is shown is looked at. `stand_sites` gives every site here its stamp, hole and ground, cheap when nothing is new; it is called wherever what stands is gone by, because a journey reads its own sites (`find_kept`) behind the host's back. `site_placed(number)` is the one place a new or changed site is marked to be kept and told to the simulation (site thing, keys, doors); sites merely read are not told again.
+- With no store there is no keeper and everything is in memory, as with things.
+- Not measured after this: placing a site in a world of hundreds (was 16 ms at 200 sites, 33 ms at 400, from scanning every site). The scans are gone; nobody has filled a world to see.
+
 **Facts found:** a site is made from its number and placement alone (`world::made(number, placement)`); `Places::add` and `Following::site` take sites only in the order placed; nothing removes one; the stage and renderer cannot drop a site's meshes; sites are placed up to 1,100 m off (`kSitesWithin`) with a tower 36 m high.
 
 Related: [[telling-clients-what-they-need]], [[world-as-pipeline]], [[world-storage-direction]].

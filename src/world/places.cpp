@@ -6,7 +6,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <map>
+#include <optional>
+#include <set>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -96,6 +100,21 @@ PlacedSite placed_outside(std::uint32_t number, const Placement& placement) {
     return placed_with(number, placement, site_outside(placement.site), false);
 }
 
+std::vector<Sector> columns_over(const Site& site) {
+    const Box extent = site_extent(site);
+    const Cell high = extent.low + extent.size;
+    std::vector<Sector> columns;
+    for (std::int32_t south = floor_divide(extent.low.z, kSectorCells);
+         south <= floor_divide(high.z - 1, kSectorCells); ++south) {
+        for (std::int32_t east = floor_divide(extent.low.x, kSectorCells);
+             east <= floor_divide(high.x - 1, kSectorCells); ++east) {
+            columns.emplace_back(east, 0, south);
+        }
+    }
+    std::ranges::sort(columns);
+    return columns;
+}
+
 const PlacedSite& Places::add(const Placement& placement) {
     return put(next_, placement);
 }
@@ -103,25 +122,100 @@ const PlacedSite& Places::add(const Placement& placement) {
 const PlacedSite& Places::put(std::uint32_t number, const Placement& placement) {
     PlacedSite made = placed(number, placement);
     next_ = std::max(next_, number + 1);
+    static_cast<void>(remove(number));
+    for (const Sector column : columns_over(placement.site)) {
+        over_[column].push_back(number);
+    }
     return sites_.insert_or_assign(number, std::move(made)).first->second;
 }
 
 bool Places::remove(std::uint32_t number) {
-    return sites_.erase(number) > 0;
+    const auto found = sites_.find(number);
+    if (found == sites_.end()) {
+        return false;
+    }
+    for (const Sector column : columns_over(found->second.placement.site)) {
+        std::erase(over_[column], number);
+    }
+    sites_.erase(found);
+    return true;
+}
+
+const PlacedSite* Places::find_kept(std::uint32_t number) {
+    if (const PlacedSite* here = find(number)) {
+        return here;
+    }
+    if (keeper_ == nullptr || unmade_.contains(number)) {
+        return nullptr;
+    }
+    const std::optional<Placement> kept = keeper_->kept(number);
+    if (!kept) {
+        return nullptr;
+    }
+    try {
+        return &put(number, *kept);
+    } catch (const std::exception&) {
+        // A site its dungeon cannot be made in, as a newer rule has it: it
+        // is as if it were not there.
+        unmade_.insert(number);
+        return nullptr;
+    }
+}
+
+bool Places::look(Cell low, Cell high) {
+    if (keeper_ == nullptr) {
+        return false;
+    }
+    bool any = false;
+    for (std::int32_t south = floor_divide(low.z, kSectorCells);
+         south <= floor_divide(high.z - 1, kSectorCells); ++south) {
+        for (std::int32_t east = floor_divide(low.x, kSectorCells);
+             east <= floor_divide(high.x - 1, kSectorCells); ++east) {
+            const Sector column(east, 0, south);
+            if (!looked_.insert(column).second) {
+                continue;
+            }
+            for (const std::uint32_t number : keeper_->over(column)) {
+                any = (find(number) == nullptr && find_kept(number) != nullptr) || any;
+            }
+        }
+    }
+    return any;
+}
+
+std::vector<const PlacedSite*> Places::over(Cell low, Cell high) const {
+    std::vector<std::uint32_t> numbers;
+    for (std::int32_t south = floor_divide(low.z, kSectorCells);
+         south <= floor_divide(high.z - 1, kSectorCells); ++south) {
+        for (std::int32_t east = floor_divide(low.x, kSectorCells);
+             east <= floor_divide(high.x - 1, kSectorCells); ++east) {
+            if (const auto found = over_.find({east, 0, south}); found != over_.end()) {
+                numbers.insert(numbers.end(), found->second.begin(), found->second.end());
+            }
+        }
+    }
+    std::ranges::sort(numbers);
+    const auto twice = std::ranges::unique(numbers);
+    numbers.erase(twice.begin(), twice.end());
+    std::vector<const PlacedSite*> found;
+    for (const std::uint32_t number : numbers) {
+        const PlacedSite& site = sites_.at(number);
+        if (overlap(site.extent, low, high)) {
+            found.push_back(&site);
+        }
+    }
+    return found;
 }
 
 PlacedNear Places::near(Cell low, Cell high) const {
     PlacedNear nearby;
-    for (const auto& [number, site] : sites_) {
-        if (!overlap(site.extent, low, high)) {
-            continue;
-        }
-        for (const PlacedSite::Group& group : site.groups) {
+    for (const PlacedSite* site : over(low, high)) {
+        for (const PlacedSite::Group& group : site->groups) {
             if (overlap(group.over, low, high)) {
                 nearby.groups.push_back(&group);
             }
         }
-        for (const Portal& portal : site.dungeon.portals) {
+        for (const Portal& portal : site->dungeon.portals) {
             if (overlap(portal_reach(portal), low, high)) {
                 nearby.portals.push_back(portal);
             }
@@ -130,19 +224,20 @@ PlacedNear Places::near(Cell low, Cell high) const {
     return nearby;
 }
 
-std::vector<Box> Places::extents() const {
+std::vector<Box> Places::extents(Cell low, Cell high) {
+    static_cast<void>(look(low, high));
     std::vector<Box> extents;
-    extents.reserve(sites_.size());
-    for (const auto& [number, site] : sites_) {
-        extents.push_back(site.extent);
+    for (const PlacedSite* site : over(low, high)) {
+        extents.push_back(site->extent);
     }
     return extents;
 }
 
-std::vector<Box> Places::marks() const {
+std::vector<Box> Places::marks(Cell low, Cell high) {
+    static_cast<void>(look(low, high));
     std::vector<Box> marks;
-    for (const auto& [number, site] : sites_) {
-        for (const Box& mark : site_marks(site.placement.site)) {
+    for (const PlacedSite* site : over(low, high)) {
+        for (const Box& mark : site_marks(site->placement.site)) {
             marks.push_back(mark);
         }
     }

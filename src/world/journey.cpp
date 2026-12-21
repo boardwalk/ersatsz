@@ -17,6 +17,10 @@ namespace {
 // Who has been this far from where a site is looked for, in cells, could
 // see it.
 constexpr std::int32_t kSeenWithin = kSitesWithin + kStandsOutWithin;
+// A site that is this far from where one is looked for, in cells, has
+// nothing to do with it: as far as a site is put, and as far again for all
+// that either takes up and the way walked between.
+constexpr std::int32_t kSitesNear = 2 * kSitesWithin;
 
 } // namespace
 
@@ -25,7 +29,7 @@ Journey::Journey(Land land, Places& places, Player& player, std::vector<Trail> o
     // A site of their way that has been taken away since is passed over.
     pass_over();
     for (std::size_t at = player_.done; at < player_.sites.size(); ++at) {
-        if (const PlacedSite* site = places_.find(player_.sites.at(at))) {
+        if (const PlacedSite* site = places_.find_kept(player_.sites.at(at))) {
             circuit_.insert(circuit_.end(), site->dungeon.circuit.begin(),
                             site->dungeon.circuit.end());
         }
@@ -35,7 +39,7 @@ Journey::Journey(Land land, Places& places, Player& player, std::vector<Trail> o
 Cell Journey::placed_from() const {
     // From the way out of the last site of their way that is still there.
     for (const std::uint32_t number : std::views::reverse(player_.sites)) {
-        if (const PlacedSite* site = places_.find(number)) {
+        if (const PlacedSite* site = places_.find_kept(number)) {
             return site->placement.site.cutting.out;
         }
     }
@@ -69,11 +73,14 @@ std::optional<Journey::Search> Journey::wanted(const std::optional<Position>& no
     for (const Position& other : others) {
         remember_now(seen, other);
     }
+    // The sites there are as far round as one could be found, and a way
+    // to it walked.
+    const Cell round(kSitesNear, 0, kSitesNear);
     return Search{
         .land = land_,
         .from = from,
-        .taken = places_.extents(),
-        .marks = places_.marks(),
+        .taken = places_.extents(from - round, from + round),
+        .marks = places_.marks(from - round, from + round),
         .remembered = std::move(seen),
     };
 }
@@ -121,7 +128,7 @@ bool Journey::came_out(std::uint32_t site) {
 
 void Journey::pass_over() {
     const auto gone = [&](std::size_t at) {
-        return at < player_.sites.size() && places_.find(player_.sites.at(at)) == nullptr;
+        return at < player_.sites.size() && places_.find_kept(player_.sites.at(at)) == nullptr;
     };
     while (gone(player_.done)) {
         player_.done += 1;

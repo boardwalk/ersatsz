@@ -53,11 +53,15 @@ struct WorldState {
     // The things as they were kept, until the simulation has them.
     std::optional<sim::ThingsKept> things;
     std::unique_ptr<store::Store> store;
+    // Where the places read the sites that are kept from, as they are
+    // wanted: the store.
+    std::unique_ptr<world::SitesKept> sites_kept;
     // The sites that have been placed, changed or taken away since the
-    // world was last kept, by number; and since it was opened, which are
-    // given again if something could not be written.
-    std::set<std::uint32_t> unkept_sites;
-    std::set<std::uint32_t> changed_sites;
+    // world was last kept, by number, each with the columns it was kept as
+    // being over until then; and since it was opened, which are given
+    // again if something could not be written.
+    std::map<std::uint32_t, std::vector<world::Sector>> unkept_sites;
+    std::map<std::uint32_t, std::vector<world::Sector>> changed_sites;
     std::optional<world::Cell> start;
     // The world's own number, which the passwords of its accounts are
     // worked with (account/account.h): made when the world is.
@@ -241,7 +245,8 @@ private:
     [[nodiscard]] std::unique_ptr<world::Journey> journey_of(world::Player& player);
     // A new character's place in the world, with its way placed ahead of
     // it: beside whoever has been in longest, or where the world begins.
-    void begin(Playing& playing);
+    // The numbers of the sites placed for it.
+    [[nodiscard]] std::vector<std::uint32_t> begin(Playing& playing);
     void leave(session::ClientId client, Seat seat);
     // Takes a player's character out of the simulation, if it is in it.
     void lift(Playing& playing);
@@ -262,12 +267,18 @@ private:
     // player who is in, if they are kept: gives them to the store, which
     // writes them behind.
     void keep();
-    // The sites that have been placed in the world, oldest first: none
-    // outside the world scene.
+    // The sites of the world that are here, by number: those that have
+    // been wanted since it was opened. None outside the world scene.
     [[nodiscard]] const std::map<std::uint32_t, world::PlacedSite>& sites() const;
     struct Sees;
-    void hole_new_sites();
-    void index_sites();
+    // Has the sites that are here stand in the land and the simulation;
+    // and one that has just been placed be kept and told to the
+    // simulation. Has the sites that are kept near a place, or near every
+    // character, be here.
+    void stand_sites();
+    void site_placed(std::uint32_t number);
+    void look_near(const world::Position& at);
+    void look_round();
     // Tells each client what it is to show of the sites, where that has
     // changed; and one client, by where its characters now are.
     void show_sites();
@@ -305,24 +316,20 @@ private:
     session::Server* server_ = nullptr;
     std::map<session::ClientId, Known> known_;
     bool bot_;
-    // A site that stands in the world, with its hole in the land and its
-    // ground in the simulation: a stamp that no site has had before, which
-    // it has until it is changed; and the parts of the simulation it is
-    // over. And the sites over each part.
-    struct Standing {
-        std::uint64_t stamp = 0;
-        std::vector<Where> over;
-    };
-    std::map<std::uint32_t, Standing> standing_;
-    std::map<Where, std::vector<std::uint32_t>> sites_over_;
-    // The last stamp given: it goes up whenever any site is placed,
-    // changed or taken away.
+    // The sites that stand in the world, with a hole in the land and
+    // ground in the simulation, each with a stamp that no site has had
+    // before, which it has until it is changed.
+    std::map<std::uint32_t, std::uint64_t> standing_;
+    // The last stamp given: it goes up whenever any site comes to stand,
+    // is changed or is taken away.
     std::uint64_t last_stamp_ = 0;
     // What a client has of the sites. Those its own simulation has, each
-    // by the stamp it had when the client was told to put it. And those
-    // it is shown, each by its stamp and whether it is shown whole; with
-    // where the client's players' characters were, and the last stamp
-    // there was, when what it is shown was last looked at.
+    // by the stamp it had when the client was told to put it; with the
+    // parts it held, and the last stamp there was, when those were last
+    // looked at. And those it is shown, each by its stamp and whether it
+    // is shown whole; with where the client's players' characters were,
+    // and the last stamp there was, when what it is shown was last looked
+    // at.
     struct Shown {
         std::uint64_t stamp = 0;
         bool whole = false;
@@ -331,6 +338,8 @@ private:
     };
     struct Sees {
         std::map<std::uint32_t, std::uint64_t> follows;
+        std::vector<Where> parts;
+        std::uint64_t followed_as_of = 0;
         std::map<std::uint32_t, Shown> shown;
         std::vector<world::Cell> from;
         std::uint64_t as_of = 0;

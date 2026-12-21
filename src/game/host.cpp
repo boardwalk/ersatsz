@@ -46,7 +46,10 @@ const logging::Tag kLog("game");
 //   column/E/S       what is over the column of sectors E east and S
 //                    south, if anything is: sim::Rested, read when the
 //                    column wakes (game/shelf.h)
-//   site/N           site N as it was placed: world::Placement
+//   site/N           site N as it is placed: world::Placement, read when
+//                    the site is first wanted
+//   site_over/E/S/N  with nothing: site N is over the column of sectors E
+//                    east and S south, where it is found from
 //   player/N         player N: world::Player
 //   holding/N        what player N's character holds, all the way down:
 //                    a list of sim::Thing, read when that player comes in
@@ -55,11 +58,12 @@ const logging::Tag kLog("game");
 // be read as it is, and then a world kept the old way is left where it is
 // and a new one begun; adding a field to what is kept does not need that
 // (see record/fields.h).
-constexpr std::uint64_t kFormat = 8;
+constexpr std::uint64_t kFormat = 9;
 constexpr const char* kWorldFolder = "world";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kThingsKey = "world/things";
 constexpr std::string_view kSites = "site/";
+constexpr std::string_view kSitesOver = "site_over/";
 constexpr std::string_view kNextSiteKey = "world/next_site";
 constexpr std::string_view kPlayers = "player/";
 constexpr std::string_view kHolding = "holding/";
@@ -134,27 +138,57 @@ std::unique_ptr<store::Store> open_store(const std::filesystem::path& keep) {
     return store;
 }
 
-// Reads what has been placed in the world, and its things, from where it is
-// kept, if anything has been. False, and says why, if it cannot be read.
+// The key that says a site is over a column of sectors; and all those of a
+// column begin with the first of these.
+std::string over_key(world::Sector column) {
+    return std::format("{}{}/{}/", kSitesOver, column.x, column.z);
+}
+
+std::string over_key(world::Sector column, std::uint32_t number) {
+    return std::format("{}{:010}", over_key(column), number);
+}
+
+// The sites of a world as its store keeps them: each by its number, and
+// found by the columns it is over.
+class StoredSites final : public world::SitesKept {
+public:
+    explicit StoredSites(store::Store& store) : store_(store) {}
+
+    [[nodiscard]] std::vector<std::uint32_t> over(world::Sector column) override {
+        const std::string prefix = over_key(column);
+        std::vector<std::uint32_t> numbers;
+        store_.scan(prefix, [&](std::string_view key, std::string_view) {
+            const std::string_view digits = key.substr(prefix.size());
+            std::uint32_t number = 0;
+            const auto read = std::from_chars(digits.data(), digits.data() + digits.size(), number);
+            if (read.ec == std::errc() && number != 0) {
+                numbers.push_back(number);
+            }
+            return true;
+        });
+        return numbers;
+    }
+
+    [[nodiscard]] std::optional<world::Placement> kept(std::uint32_t number) override {
+        const std::optional<std::string> bytes = store_.get(numbered(kSites, number));
+        world::Placement placement;
+        if (!bytes || !read_record(*bytes, placement)) {
+            return std::nullopt;
+        }
+        return placement;
+    }
+
+private:
+    store::Store& store_;
+};
+
+// Reads the world's things, and what its sites are found by, from where it
+// is kept, if anything has been: no site is read until it is wanted.
+// False, and says why, if it cannot be read.
 bool read_world(WorldState& state) {
     bool good = true;
-    state.store->scan(kSites, [&](std::string_view key, std::string_view bytes) {
-        world::Placement placement;
-        // Each under its own number, which its key says.
-        std::uint32_t number = 0;
-        const std::string_view digits = key.substr(kSites.size());
-        const auto read = std::from_chars(digits.data(), digits.data() + digits.size(), number);
-        good = read.ec == std::errc() && number != 0 && read_record(bytes, placement);
-        try {
-            if (good) {
-                state.places->put(number, placement);
-            }
-        } catch (const std::exception&) {
-            // A site its dungeon cannot be made in, as a newer rule has it.
-            good = false;
-        }
-        return good;
-    });
+    state.sites_kept = std::make_unique<StoredSites>(*state.store);
+    state.places->kept_by(*state.sites_kept);
     if (const std::optional<std::string> bytes = state.store->get(kThingsKey)) {
         good = good && read_record(*bytes, state.things.emplace());
     }
@@ -251,25 +285,32 @@ world::Cell new_start(const world::MapLand& map, std::uint64_t number, int attem
     return cell;
 }
 
-// The parts of the simulation a site is over: every column of sectors that
-// anything in it could stand on the site from, which is a little further
-// than the site reaches, since ground is gathered that far round a body
-// (sim::kGroundChunks).
-std::vector<Where> over_site(const world::PlacedSite& site) {
-    constexpr std::int32_t kRound = (sim::kGroundChunks + 2) * world::kChunkCells;
-    const world::Box& extent = site.extent;
-    const auto column = [](std::int32_t cell) {
-        return world::floor_divide(cell, world::kSectorCells);
+// A site is over a part of the simulation if anything in that part could
+// stand on it: a little further than the site reaches, since ground is
+// gathered that far round a body (sim::kGroundChunks). In cells.
+constexpr std::int32_t kRound = (sim::kGroundChunks + 2) * world::kChunkCells;
+
+// How far off a site is shown to a client with a character there, in cells,
+// seen from above: whole, and only what is seen of it from outside. It
+// stays as it was shown for a little further than it would come to be
+// shown so, so that one at the edge is not made over and over.
+constexpr std::int32_t kWholeWithin = 256 * world::kCellsPerMetre;
+constexpr std::int32_t kWholeKept = 384 * world::kCellsPerMetre;
+constexpr std::int32_t kSeenWithin = 2000 * world::kCellsPerMetre;
+constexpr std::int32_t kSeenKept = 2200 * world::kCellsPerMetre;
+
+// The square of the grid that a column of sectors is, with so many columns
+// more each way: from the first cell to the one past the last.
+struct Square {
+    world::Cell low;
+    world::Cell high;
+};
+Square square_of(Where column, std::int32_t more = 0) {
+    const std::int32_t across = world::kSectorCells;
+    return {
+        .low = world::Cell((column.x - more) * across, 0, (column.z - more) * across),
+        .high = world::Cell((column.x + more + 1) * across, 0, (column.z + more + 1) * across),
     };
-    std::vector<Where> over;
-    for (std::int32_t south = column(extent.low.z - kRound);
-         south <= column(extent.low.z + extent.size.z + kRound); ++south) {
-        for (std::int32_t east = column(extent.low.x - kRound);
-             east <= column(extent.low.x + extent.size.x + kRound); ++east) {
-            over.emplace_back(east, 0, south);
-        }
-    }
-    return over;
 }
 
 // How far the nearest of some cells is from all that a site takes up, seen
@@ -318,7 +359,7 @@ Host::Host(world::Dungeon level, std::optional<WorldState> world,
            std::shared_ptr<const world::MapLand> map, bool bot, Recipe made_from, sim::Kinds kinds)
     : map_(std::move(map)), level_(std::move(level)), made_from_(std::move(made_from)),
       world_(std::move(world)), bot_(bot) {
-    hole_new_sites();
+    stand_sites();
     // The ground of a land is made where a character is, chunk by chunk.
     const sim::Ground ground = level_.land && level_.land->levels >= 2
                                    ? game::land_ground_of(*level_.land)
@@ -391,20 +432,28 @@ void Host::went(session::ClientId client) {
 // otherwise, and to take away the ones it has no part under any longer.
 std::vector<Change> Host::holding(session::ClientId client, const std::vector<Where>& parts,
                                   bool anew) {
-    std::map<std::uint32_t, std::uint64_t>& has = sees_[client].follows;
+    stand_sites();
+    Sees& sees = sees_[client];
     if (anew) {
-        has.clear();
+        sees.follows.clear();
+    } else if (sees.followed_as_of == last_stamp_ && sees.parts == parts) {
+        // Nothing it holds has changed, and no site has.
+        return {};
     }
+    sees.followed_as_of = last_stamp_;
+    sees.parts = parts;
     std::map<std::uint32_t, std::uint64_t> wanted;
-    for (const Where part : parts) {
-        const auto over = sites_over_.find(part);
-        if (over == sites_over_.end()) {
-            continue;
-        }
-        for (const std::uint32_t number : over->second) {
-            wanted.emplace(number, standing_.at(number).stamp);
+    if (world_) {
+        const world::Places& places = *world_->places;
+        const world::Cell round(kRound, 0, kRound);
+        for (const Where part : parts) {
+            const Square near = square_of(part);
+            for (const world::PlacedSite* site : places.over(near.low - round, near.high + round)) {
+                wanted.emplace(site->number, standing_.at(site->number));
+            }
         }
     }
+    std::map<std::uint32_t, std::uint64_t>& has = sees.follows;
     std::vector<Change> changes;
     for (const auto& [number, stamp] : has) {
         if (!wanted.contains(number)) {
@@ -451,6 +500,8 @@ void Host::ticked() {
         place_what_was_found(*playing);
         tell_going(*playing);
     }
+    stand_sites();
+    look_round();
     show_sites();
     std::erase_if(abandoned_, [](const auto& search) { return search.ready(); });
 }
@@ -527,8 +578,11 @@ void Host::through(Where column, const std::map<Where, std::size_t>& group_of,
         }
     };
     std::ranges::for_each(level_.portals, leads);
-    for (const auto& [number, site] : sites()) {
-        std::ranges::for_each(site.dungeon.portals, leads);
+    if (world_) {
+        const Square near = square_of(column, 1);
+        for (const world::PlacedSite* site : world_->places->over(near.low, near.high)) {
+            std::ranges::for_each(site->dungeon.portals, leads);
+        }
     }
 }
 
@@ -716,9 +770,33 @@ std::optional<std::string> Host::why_not(session::ClientId client, const Join& a
 
 void Host::add_character(sim::CharacterId id, const world::Position& spawn,
                          std::vector<sim::Thing> holding) {
+    // What it will stand on is here before it is.
+    look_near(spawn);
     did(Added{.character = id, .spawn = spawn, .holding = holding},
         std::vector{column_over(spawn)});
     simulation_->add(id, spawn, std::move(holding));
+}
+
+// Has the sites that are kept and are near a place be here: those over
+// the parts of the simulation that a character there wakes, and those
+// beside them, which is further than anything there can stand on. And the
+// same round every character there is.
+void Host::look_near(const world::Position& at) {
+    if (!world_) {
+        return;
+    }
+    const Square near = square_of(column_over(at), 2);
+    if (world_->places->look(near.low, near.high)) {
+        stand_sites();
+    }
+}
+
+void Host::look_round() {
+    for (const std::unique_ptr<Playing>& playing : playing_) {
+        if (!playing->lifted) {
+            look_near(feet(*playing));
+        }
+    }
 }
 
 std::vector<sim::Thing> Host::remove_character(sim::CharacterId id) {
@@ -908,6 +986,8 @@ void Host::join(session::ClientId client, const Join& asked) {
         joined.player = std::move(*kept);
     }
     world::Player& player = joined.player;
+    // The sites placed for a new character, as its way begins.
+    std::vector<std::uint32_t> placed;
     if (!world_) {
         // At the start, or as little east of it as is clear of the others.
         constexpr float kApart = 1.2F;
@@ -921,7 +1001,7 @@ void Host::join(session::ClientId client, const Join& asked) {
     } else if (kept) {
         joined.journey = journey_of(player);
     } else {
-        begin(joined);
+        placed = begin(joined);
         put_baddie(player.start);
     }
     const world::Position at = player.feet.value_or(player.start);
@@ -946,7 +1026,10 @@ void Host::join(session::ClientId client, const Join& asked) {
         account->characters.push_back(number);
         keep_account(*account);
     }
-    hole_new_sites();
+    for (const std::uint32_t site : placed) {
+        site_placed(site);
+    }
+    stand_sites();
     show_sites();
     tell_going(joined);
     look_for_next(joined);
@@ -964,9 +1047,9 @@ std::unique_ptr<world::Journey> Host::journey_of(world::Player& player) {
         world_->store ? others_trails(*world_->store, player.number) : std::vector<world::Trail>());
 }
 
-void Host::begin(Playing& playing) {
+std::vector<std::uint32_t> Host::begin(Playing& playing) {
     if (!world_ || !level_.land) {
-        return;
+        return {};
     }
     const std::optional<world::Cell> asked = world_->start;
     world::Player& player = playing.player;
@@ -1001,8 +1084,9 @@ void Host::begin(Playing& playing) {
         }
         player.start = beside;
         playing.journey = journey_of(player);
-        return;
+        return {};
     }
+    std::vector<std::uint32_t> placed;
     for (int attempt = 0; attempt < kStartTries; ++attempt) {
         const world::Cell from = asked.value_or(new_start(*map_, number, attempt));
         const std::int32_t ground =
@@ -1014,7 +1098,7 @@ void Host::begin(Playing& playing) {
         player.start = world::position_of(
             {from.x, world::floor_divide(ground, world::kStepsPerCell) + 1, from.z});
         playing.journey = journey_of(player);
-        static_cast<void>(playing.journey->place_ahead());
+        placed = playing.journey->place_ahead();
         if (asked || !player.sites.empty()) {
             break;
         }
@@ -1024,6 +1108,7 @@ void Host::begin(Playing& playing) {
                       number, from.x / (1000.0 * world::kCellsPerMetre),
                       from.z / (1000.0 * world::kCellsPerMetre));
     }
+    return placed;
 }
 
 void Host::leave(session::ClientId client, Seat seat) {
@@ -1121,13 +1206,23 @@ void Host::keep() {
     // one touched since the world was opened is given again.
     const bool lost = world_->store->lost();
     if (lost) {
-        world_->unkept_sites.insert(world_->changed_sites.begin(), world_->changed_sites.end());
+        for (const auto& [number, was_over] : world_->changed_sites) {
+            world_->unkept_sites.try_emplace(number, was_over);
+        }
     }
     store::Batch batch;
     batch.put(std::string(kFormatKey), record_of(kFormat));
-    for (const std::uint32_t number : std::exchange(world_->unkept_sites, {})) {
+    // Each site with the columns it is over, which it is found from: those
+    // it was kept as over first taken out.
+    for (const auto& [number, was_over] : std::exchange(world_->unkept_sites, {})) {
+        for (const world::Sector column : was_over) {
+            batch.erase(over_key(column, number));
+        }
         if (const world::PlacedSite* site = world_->places->find(number)) {
             batch.put(numbered(kSites, number), record_of(site->placement));
+            for (const world::Sector column : world::columns_over(site->placement.site)) {
+                batch.put(over_key(column, number), std::string());
+            }
         } else {
             batch.erase(numbered(kSites, number));
         }
@@ -1188,55 +1283,50 @@ void Host::hole_land() {
     }
 }
 
-// The sites that have been placed and are not standing yet: the land has
-// its hole over each, and the simulation its ground. Each has a stamp no
-// site has had, by which a client that has it as it was is known to; and
-// the parts of the simulation it is over.
-void Host::hole_new_sites() {
-    if (!world_) {
+// The sites that are here and are not standing yet, placed just now or
+// read from where they were kept: the land has its hole over each, and the
+// simulation its ground. Each has a stamp no site has had, by which a
+// client that has it as it was is known to. A player's way reads the sites
+// of it for itself, so this is done wherever what stands is gone by.
+void Host::stand_sites() {
+    // Every site that stands is here: with as many standing as are here,
+    // there is none to do.
+    if (!world_ || world_->places->sites().size() == standing_.size()) {
         return;
     }
-    WorldState& world = *world_;
-    bool any = false;
-    for (const auto& [number, site] : world.places->sites()) {
-        if (standing_.contains(number)) {
-            continue;
-        }
-        any = true;
-        last_stamp_ += 1;
-        standing_.emplace(number, Standing{.stamp = last_stamp_, .over = over_site(site)});
-        world.unkept_sites.insert(number);
-        world.changed_sites.insert(number);
-        // It and its locks are told of once, as it is placed: those of a
-        // site that was kept are among the things that were.
-        if (simulation_) {
-            hear(site_stands(site));
-            for (const world::Lock& lock : site.dungeon.locks) {
-                hear(key_lies(lock));
-                hear(door_shut(lock));
-            }
+    for (const auto& [number, site] : world_->places->sites()) {
+        if (standing_.try_emplace(number, last_stamp_ + 1).second) {
+            last_stamp_ += 1;
         }
     }
-    if (!any) {
-        return;
-    }
-    index_sites();
     hole_land();
     // What is gathered round the characters has changed. There is no
-    // simulation yet as the host is made, with what was kept.
+    // simulation yet as the host is made.
     if (simulation_) {
         simulation_->placed();
     }
 }
 
-// The sites over each part of the simulation, as they now stand.
-void Host::index_sites() {
-    sites_over_.clear();
-    for (const auto& [number, standing] : standing_) {
-        for (const Where part : standing.over) {
-            sites_over_[part].push_back(number);
-        }
+// A site has been placed, or one that was there made again: it is to be
+// kept; and it and its locks are told of to the simulation, once. Those of
+// a site that was kept are among the things that were.
+void Host::site_placed(std::uint32_t number) {
+    if (!world_) {
+        return;
     }
+    WorldState& world = *world_;
+    const world::PlacedSite* site = world.places->find(number);
+    if (site == nullptr) {
+        return;
+    }
+    world.unkept_sites.try_emplace(number);
+    world.changed_sites.try_emplace(number);
+    hear(site_stands(*site));
+    for (const world::Lock& lock : site->dungeon.locks) {
+        hear(key_lies(lock));
+        hear(door_shut(lock));
+    }
+    stand_sites();
 }
 
 // What each client is shown of the sites, by how far its players'
@@ -1251,6 +1341,7 @@ void Host::show_sites() {
     // A character that has gone less far than this since a client's sites
     // were last looked at has not changed which they are, in cells.
     constexpr std::int32_t kMoved = 8 * world::kCellsPerMetre;
+    world::Places& places = *world_->places;
     const auto still = [](world::Cell was, world::Cell now) {
         return std::abs(was.x - now.x) < kMoved && std::abs(was.z - now.z) < kMoved;
     };
@@ -1261,37 +1352,55 @@ void Host::show_sites() {
                 from.push_back(world::cell_of(feet(*playing)));
             }
         }
-        if (sees.as_of != last_stamp_ || !std::ranges::equal(sees.from, from, still)) {
-            sees.as_of = last_stamp_;
-            sees.from = std::move(from);
-            show_sites_to(client, sees);
+        if (sees.as_of == last_stamp_ && std::ranges::equal(sees.from, from, still)) {
+            continue;
         }
+        // The sites that are kept and are as near as one is shown are here
+        // first.
+        const world::Cell reach(kSeenKept, 0, kSeenKept);
+        bool came = false;
+        for (const world::Cell at : from) {
+            came = places.look(at - reach, at + reach + world::Cell(1, 0, 1)) || came;
+        }
+        if (came) {
+            stand_sites();
+        }
+        sees.as_of = last_stamp_;
+        sees.from = std::move(from);
+        show_sites_to(client, sees);
     }
 }
 
-// A site stays as it was shown for a little further than it would come to
-// be shown so, so that one at the edge is not made over and over.
 void Host::show_sites_to(session::ClientId client, Sees& sees) {
-    // In cells, seen from above.
-    constexpr double kWholeWithin = 256 * world::kCellsPerMetre;
-    constexpr double kWholeKept = 384 * world::kCellsPerMetre;
-    constexpr double kSeenWithin = 2000 * world::kCellsPerMetre;
-    constexpr double kSeenKept = 2200 * world::kCellsPerMetre;
+    if (!world_) {
+        return;
+    }
+    const world::Places& places = *world_->places;
     // Those it is shown that are no longer to be.
     std::erase_if(sees.shown, [&](const auto& shown) {
-        const world::PlacedSite* site = world_->places->find(shown.first);
+        const world::PlacedSite* site = places.find(shown.first);
         if (site != nullptr && off(site->extent, sees.from) <= kSeenKept) {
             return false;
         }
         server_->tell(client, Unplaced{.number = shown.first});
         return true;
     });
-    for (const auto& [number, site] : sites()) {
+    // Those that are as near as one is shown, each once.
+    std::map<std::uint32_t, const world::PlacedSite*> near;
+    const world::Cell reach(kSeenKept, 0, kSeenKept);
+    for (const world::Cell at : sees.from) {
+        for (const world::PlacedSite* site :
+             places.over(at - reach, at + reach + world::Cell(1, 0, 1))) {
+            near.emplace(site->number, site);
+        }
+    }
+    for (const auto& [number, found] : near) {
+        const world::PlacedSite& site = *found;
         const double far = off(site.extent, sees.from);
         const auto was = sees.shown.find(number);
         const bool had = was != sees.shown.end();
         const Shown now{
-            .stamp = standing_.at(number).stamp,
+            .stamp = standing_.at(number),
             .whole = far <= kWholeWithin || (had && was->second.whole && far <= kWholeKept),
         };
         if (had ? was->second == now : far > kSeenWithin) {
@@ -1312,8 +1421,9 @@ void Host::forget_site(const world::PlacedSite& site) {
         return;
     }
     WorldState& world = *world_;
-    world.unkept_sites.insert(site.number);
-    world.changed_sites.insert(site.number);
+    const std::vector<world::Sector> over = world::columns_over(site.placement.site);
+    world.unkept_sites.insert_or_assign(site.number, over);
+    world.changed_sites.insert_or_assign(site.number, over);
     hear(site_gone(site));
     for (const world::Lock& lock : site.dungeon.locks) {
         for (Heard& gone : lock_gone(lock)) {
@@ -1329,7 +1439,7 @@ void Host::change_site(std::uint32_t number, std::uint64_t seed) {
         return;
     }
     world::Places& places = *world_->places;
-    const world::PlacedSite* site = places.find(number);
+    const world::PlacedSite* site = places.find_kept(number);
     if (site == nullptr || site->placement.seed == seed) {
         return;
     }
@@ -1345,7 +1455,7 @@ void Host::change_site(std::uint32_t number, std::uint64_t seed) {
     forget_site(was);
     // Told of again, as it now is.
     standing_.erase(number);
-    hole_new_sites();
+    site_placed(number);
     keep();
 }
 
@@ -1354,7 +1464,7 @@ void Host::take_site(std::uint32_t number) {
         return;
     }
     world::Places& places = *world_->places;
-    const world::PlacedSite* site = places.find(number);
+    const world::PlacedSite* site = places.find_kept(number);
     if (site == nullptr) {
         return;
     }
@@ -1362,7 +1472,6 @@ void Host::take_site(std::uint32_t number) {
     static_cast<void>(places.remove(number));
     standing_.erase(number);
     last_stamp_ += 1;
-    index_sites();
     // A way it was on goes on past it.
     for (const std::unique_ptr<Playing>& playing : playing_) {
         if (playing->journey) {
@@ -1500,7 +1609,7 @@ void Host::place_what_was_found(Playing& playing) {
             playing.journey->place(playing.searching.take())) {
         logging::info(kLog, "site {} placed, where it would be noticed for {:.0f} s", *placed,
                       playing.journey->noticed());
-        hole_new_sites();
+        site_placed(*placed);
     } else {
         logging::info(kLog, "no site could be placed next");
     }

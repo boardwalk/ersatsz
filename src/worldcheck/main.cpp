@@ -2868,8 +2868,8 @@ void check_places() {
     expect(other_not && first_is && player.entered == 1 && journey.wanted(std::nullopt) &&
                journey.place_ahead() == std::vector<std::uint32_t>{3} && !journey.went_in(1),
            "going into the dungeon of the site gone to wants the next, and it is placed");
-    const world::PlacedSite& first = places.site(1);
-    const world::PlacedSite& second = places.site(2);
+    const world::PlacedSite& first = *places.find(1);
+    const world::PlacedSite& second = *places.find(2);
     const world::Box a = first.extent;
     const world::Box b = second.extent;
     expect(a.low.x + a.size.x <= b.low.x || b.low.x + b.size.x <= a.low.x ||
