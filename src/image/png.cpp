@@ -1,112 +1,35 @@
 #include "image/png.h"
 
-#include <array>
 #include <cstddef>
-#include <cstdint>
-#include <cstdio>
-#include <span>
+#include <limits>
 #include <vector>
+
+// stb_image_write's own code, compiled once, here.
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
 
 namespace image {
 
-namespace {
-
-void append_u32(std::vector<std::uint8_t>& out, std::uint32_t value) {
-    for (int shift = 24; shift >= 0; shift -= 8) {
-        out.push_back(static_cast<std::uint8_t>(value >> static_cast<unsigned>(shift)));
-    }
-}
-
-// The checksum PNG puts after every chunk.
-std::uint32_t crc32(std::span<const std::uint8_t> bytes) {
-    std::uint32_t crc = 0xffffffffU;
-    for (const std::uint8_t byte : bytes) {
-        crc ^= byte;
-        for (int bit = 0; bit < 8; ++bit) {
-            crc = (crc >> 1U) ^ ((crc & 1U) != 0 ? 0xedb88320U : 0U);
-        }
-    }
-    return ~crc;
-}
-
-// A chunk is its length, a four-letter type, its data, and a checksum of the
-// type and data.
-void append_chunk(std::vector<std::uint8_t>& out, const char* type,
-                  std::span<const std::uint8_t> data) {
-    append_u32(out, static_cast<std::uint32_t>(data.size()));
-    const std::size_t start = out.size();
-    out.insert(out.end(), type, type + 4);
-    out.insert(out.end(), data.begin(), data.end());
-    append_u32(out, crc32(std::span(out).subspan(start)));
-}
-
-// Wraps bytes in the zlib format without compressing them: blocks of at most
-// 65535 bytes, each with its length, then a checksum of everything.
-std::vector<std::uint8_t> zlib_stored(std::span<const std::uint8_t> bytes) {
-    constexpr std::size_t kBlock = 65535;
-    std::vector<std::uint8_t> out = {0x78, 0x01};
-    std::uint32_t low = 1;
-    std::uint32_t high = 0;
-    std::size_t offset = 0;
-    do {
-        const std::size_t size = std::min(kBlock, bytes.size() - offset);
-        const bool last = offset + size == bytes.size();
-        const auto length = static_cast<std::uint16_t>(size);
-        const auto inverse = static_cast<std::uint16_t>(~length);
-        out.insert(out.end(), {
-                                  static_cast<std::uint8_t>(last ? 1 : 0),
-                                  static_cast<std::uint8_t>(length & 0xffU),
-                                  static_cast<std::uint8_t>(length >> 8U),
-                                  static_cast<std::uint8_t>(inverse & 0xffU),
-                                  static_cast<std::uint8_t>(inverse >> 8U),
-                              });
-        for (const std::uint8_t byte : bytes.subspan(offset, size)) {
-            out.push_back(byte);
-            low = (low + byte) % 65521U;
-            high = (high + low) % 65521U;
-        }
-        offset += size;
-    } while (offset < bytes.size());
-    append_u32(out, (high << 16U) | low);
-    return out;
-}
-
-} // namespace
-
-bool save_png(std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> rgb,
-              const char* path) {
-    const std::size_t across = width;
-    const std::size_t down = height;
-    if (across == 0 || down == 0 || rgb.size() != across * down * 3) {
+bool save_png(std::uint32_t width, std::uint32_t height, std::span<const std::uint8_t> pixels,
+              Layout layout, const char* path) {
+    const auto each = static_cast<std::size_t>(layout);
+    const std::size_t count = static_cast<std::size_t>(width) * height;
+    if (width == 0 || height == 0 || pixels.size() != count * each ||
+        width > std::numeric_limits<int>::max() / 3 || height > std::numeric_limits<int>::max()) {
         return false;
     }
-
-    // Every row starts with a zero that says the row is stored as it is.
-    std::vector<std::uint8_t> rows;
-    rows.reserve(down * ((across * 3) + 1));
-    for (std::size_t y = 0; y < down; ++y) {
-        rows.push_back(0);
-        const auto row = rgb.subspan(y * across * 3, across * 3);
-        rows.insert(rows.end(), row.begin(), row.end());
+    std::vector<std::uint8_t> rgb;
+    if (layout == Layout::Rgba) {
+        rgb.reserve(count * 3);
+        for (std::size_t pixel = 0; pixel < count; ++pixel) {
+            const std::span<const std::uint8_t> colour = pixels.subspan(pixel * 4, 3);
+            rgb.insert(rgb.end(), colour.begin(), colour.end());
+        }
+        pixels = rgb;
     }
-
-    std::vector<std::uint8_t> file = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
-    std::vector<std::uint8_t> header;
-    append_u32(header, width);
-    append_u32(header, height);
-    // Eight bits a channel, colour type 2 (red, green, blue), and the only
-    // compression, filter and interlace methods PNG defines.
-    header.insert(header.end(), {8, 2, 0, 0, 0});
-    append_chunk(file, "IHDR", header);
-    append_chunk(file, "IDAT", zlib_stored(rows));
-    append_chunk(file, "IEND", {});
-
-    std::FILE* out = std::fopen(path, "wb");
-    if (out == nullptr) {
-        return false;
-    }
-    const bool written = std::fwrite(file.data(), 1, file.size(), out) == file.size();
-    return std::fclose(out) == 0 && written;
+    const int across = static_cast<int>(width);
+    const int stride = across * 3;
+    return stbi_write_png(path, across, static_cast<int>(height), 3, pixels.data(), stride) != 0;
 }
 
 } // namespace image

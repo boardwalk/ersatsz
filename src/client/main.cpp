@@ -159,13 +159,13 @@
 #include "client/stage.h"
 #include "client/type.h"
 #include "game/host.h"
+#include "image/png.h"
 #include "interface/host.h"
 #include "logging/logging.h"
 #include "render/renderer.h"
 #include "session/carry.h"
 #include "settings/settings.h"
 #include "sim/sim.h"
-#include "view/png.h"
 #include "work/work.h"
 #include "world/land.h"
 #include "world/position.h"
@@ -554,6 +554,13 @@ std::optional<std::filesystem::path> own_folder() {
     return path;
 }
 
+// Saves the frame just drawn as a PNG.
+bool save_frame(render::Renderer& renderer, const char* path) {
+    const render::Image frame = renderer.read_pixels();
+    return image::save_png(frame.size.width, frame.size.height, frame.rgba, image::Layout::Rgba,
+                           path);
+}
+
 // Saves the frame just drawn as the next unused numbered file in the folder
 // screenshots in the game's own folder for the user, and says where.
 void save_screenshot(render::Renderer& renderer) {
@@ -573,7 +580,7 @@ void save_screenshot(render::Renderer& renderer) {
             continue;
         }
         const std::string path = std::filesystem::absolute(file, failed).string();
-        if (view::save_png(renderer.read_pixels(), path.c_str())) {
+        if (save_frame(renderer, path.c_str())) {
             logging::info(kLog, "saved {}", path);
         } else {
             logging::error(kLog, "could not save {}", path);
@@ -1499,8 +1506,7 @@ int run(const Options& options) {
         return 1;
     }
 
-    if (options.screenshot_path != nullptr &&
-        !view::save_png(renderer->read_pixels(), options.screenshot_path)) {
+    if (options.screenshot_path != nullptr && !save_frame(*renderer, options.screenshot_path)) {
         logging::error(kLog, "could not save {}", options.screenshot_path);
         return 1;
     }

@@ -408,7 +408,7 @@ Picture rocks(const Grid& grid, const world::Map& map, const Frame& frame) {
 
 bool save(const Picture& picture, const char* path) {
     const auto across = static_cast<std::uint32_t>(picture.across);
-    return image::save_png(across, across, picture.rgb, path);
+    return image::save_png(across, across, picture.rgb, image::Layout::Rgb, path);
 }
 
 } // namespace mapgen

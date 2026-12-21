@@ -464,7 +464,7 @@ MODULES = [
     Module("work"),
     Module("ease"),
     Module("settings", libraries=("Luau",)),
-    Module("image"),
+    Module("image", libraries=("stb",)),
     Module("world"),
     Module("physics", libraries=("Jolt",)),
     Module("sim", libraries=("Jolt", "Luau")),

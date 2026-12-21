@@ -1,8 +1,8 @@
 #include "view_check.h"
 
+#include "image/png.h"
 #include "view/dungeon_view.h"
 #include "view/piece_mesh.h"
-#include "view/png.h"
 #include "world/awkward.h"
 #include "world/dungeon.h"
 #include "world/land.h"
@@ -611,7 +611,8 @@ public:
         if (wrong(verdict)) {
             std::error_code failed;
             std::filesystem::create_directories(std::filesystem::path(path).parent_path(), failed);
-            view::save_png(marked, path.c_str());
+            image::save_png(marked.size.width, marked.size.height, marked.rgba, image::Layout::Rgba,
+                            path.c_str());
             std::fputs(notes.c_str(), stdout);
         }
         return verdict;
