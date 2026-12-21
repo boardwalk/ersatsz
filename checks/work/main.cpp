@@ -12,6 +12,7 @@
 //     ersatsz-workcheck
 
 #include "common/check.h"
+#include "files/files.h"
 #include "logging/logging.h"
 #include "work/work.h"
 
@@ -24,7 +25,6 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <mutex>
 #include <stdexcept>
@@ -220,8 +220,7 @@ void checks_turns() {
 }
 
 std::string text_of(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    return files::read(file).value_or("");
 }
 
 void checks_told(const std::filesystem::path& file) {

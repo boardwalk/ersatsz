@@ -1,5 +1,6 @@
 #include "client/hosts.h"
 
+#include "files/files.h"
 #include "logging/logging.h"
 #include "net/udp.h"
 #include "session/carry.h"
@@ -10,9 +11,9 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
-#include <fstream>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -69,7 +70,8 @@ std::unique_ptr<session::Server> world_host(const WorldSetup& setup) {
 net::KeyPair kept_keys(const std::optional<std::filesystem::path>& file) {
     if (file) {
         std::string kept;
-        if (std::ifstream in(*file); in && std::getline(in, kept)) {
+        std::istringstream in(files::read(*file).value_or(""));
+        if (std::getline(in, kept)) {
             if (const std::optional<net::Key> secret = net::key_of(kept)) {
                 return net::keys_of(*secret);
             }
@@ -78,15 +80,8 @@ net::KeyPair kept_keys(const std::optional<std::filesystem::path>& file) {
     }
     const net::KeyPair made = net::keys_of(net::random_key());
     if (file) {
-        std::error_code error;
-        std::filesystem::create_directories(file->parent_path(), error);
-        std::ofstream out(*file, std::ios::trunc);
-        out << net::written(made.secret) << '\n';
-        out.close();
         // Nobody else on the machine is to read it.
-        std::filesystem::permissions(
-            *file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, error);
-        if (!out) {
+        if (!files::write(*file, net::written(made.secret) + '\n', files::Readers::Owner)) {
             logging::error(kLog, "the keys could not be kept in {}", file->string());
         }
     }

@@ -8,13 +8,13 @@
 //     ersatsz-loggingcheck
 
 #include "common/check.h"
+#include "files/files.h"
 #include "logging/logging.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <string>
 #include <system_error>
@@ -47,8 +47,7 @@ void checks_filter() {
 }
 
 std::string text_of(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    return files::read(path).value_or("");
 }
 
 bool has(const std::string& text, const char* part) {

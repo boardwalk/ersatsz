@@ -11,6 +11,7 @@
 //     ersatsz-interfacecheck
 
 #include "common/check.h"
+#include "files/files.h"
 #include "interface/host.h"
 #include "settings/settings.h"
 #include "text/fonts.h"
@@ -21,7 +22,6 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -46,7 +46,7 @@ const settings::Truth kReadout(kInterface, "readout", true, "show how things sta
 using check::expect;
 
 void write(const std::filesystem::path& path, const std::string& text) {
-    std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
+    expect(files::write(path, text), "a file is written");
 }
 
 bool has(const std::string& text, const char* part) {
@@ -576,8 +576,7 @@ return { frame = function() end }
     if (!host.error().empty()) {
         std::printf("FAILED: %s\n", host.error().c_str());
     }
-    std::ifstream in(file, std::ios::binary);
-    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const std::string text = files::read(file).value_or("");
     expect(host.error().empty() && kSize.get() == 4.0F && kShape.get() == Shape::Square &&
                has(text, R"(shape = "square", -- default "round")") && has(text, "-- size = 2.5,"),
            "the scripts see the settings and set them, and what they keep is written to the file");

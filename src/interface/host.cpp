@@ -1,5 +1,6 @@
 #include "interface/host.h"
 
+#include "files/files.h"
 #include "interface/settings_script.h"
 #include "logging/logging.h"
 #include "record/fields.h"
@@ -18,7 +19,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
 #include <iterator>
 #include <optional>
 #include <string_view>
@@ -91,18 +91,6 @@ Stamp stamp_of(const std::filesystem::path& folder) {
     }
     std::ranges::sort(stamp);
     return stamp;
-}
-
-std::optional<std::string> contents(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return std::nullopt;
-    }
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) {
-        return std::nullopt;
-    }
-    return text;
 }
 
 // Whether a script's name is one require takes: a lower-case word or words
@@ -686,7 +674,7 @@ struct Host::Running {
 
         const Running& running = of(L);
         const std::string file = name + ".luau";
-        const std::optional<std::string> source = contents(running.folder / file);
+        const std::optional<std::string> source = files::read(running.folder / file);
         if (!source) {
             luaL_error(L, "require: there is no %s in %s", file.c_str(),
                        running.folder.string().c_str());

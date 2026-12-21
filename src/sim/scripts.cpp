@@ -1,5 +1,6 @@
 #include "sim/scripts.h"
 
+#include "files/files.h"
 #include "logging/logging.h"
 #include "lua.h"
 #include "luacode.h"
@@ -10,7 +11,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
 #include <iterator>
 #include <set>
 #include <string>
@@ -411,8 +411,7 @@ void open(Vm& vm) {
 // Runs a script, and gives back the step function of the table it gives:
 // nothing, having said why, if it does not.
 std::optional<int> step_of(Vm& vm, const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    const std::string source{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    const std::string source = files::read(file).value_or("");
     const std::string name = "=" + file.filename().string();
     lua_State* L = vm.state;
     std::size_t size = 0;

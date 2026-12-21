@@ -41,6 +41,7 @@
 // it then, the game does not see, and may write over.
 
 #include "account/account.h"
+#include "files/files.h"
 #include "net/noise.h"
 #include "record/cbor.h"
 #include "record/fields.h"
@@ -55,12 +56,12 @@
 #include <exception>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <iostream>
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -113,12 +114,12 @@ int dump(const std::filesystem::path& folder, std::string_view prefix) {
 int load(const std::filesystem::path& folder, std::optional<std::string_view> from) {
     std::string text;
     if (from) {
-        std::ifstream file(std::filesystem::path(*from), std::ios::binary);
-        if (!file) {
+        std::optional<std::string> read = files::read(std::filesystem::path(*from));
+        if (!read) {
             std::fprintf(stderr, "ersatsz-store: %s cannot be read\n", std::string(*from).c_str());
             return 1;
         }
-        text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        text = std::move(*read);
     } else {
         text.assign(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
     }
@@ -233,10 +234,10 @@ std::optional<std::string> new_password() {
 // The key that the host that keeps a world shows: of the keys kept beside
 // the world's folder.
 std::optional<account::HostKey> host_key(const std::filesystem::path& folder) {
-    std::ifstream in(folder / ".." / "identity.key");
+    std::istringstream in(files::read(folder / ".." / "identity.key").value_or(""));
     std::string kept;
     const std::optional<net::Key> secret =
-        in && std::getline(in, kept) ? net::key_of(kept) : std::nullopt;
+        std::getline(in, kept) ? net::key_of(kept) : std::nullopt;
     return secret ? std::optional(net::keys_of(*secret).shown) : std::nullopt;
 }
 

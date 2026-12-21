@@ -1,10 +1,11 @@
 #include "client/logins.h"
 
+#include "files/files.h"
+#include "logging/logging.h"
 #include "net/noise.h"
 
 #include <algorithm>
 #include <array>
-#include <fstream>
 #include <map>
 #include <sstream>
 #include <string>
@@ -14,6 +15,8 @@
 namespace client {
 
 namespace {
+
+const logging::Tag kLog("client.logins");
 
 std::filesystem::path logins_file(const std::filesystem::path& own) {
     return own / "logins.txt";
@@ -37,7 +40,7 @@ using Kept = std::map<std::pair<std::string, std::string>, account::Proof>;
 
 Kept read(const std::filesystem::path& own) {
     Kept kept;
-    std::ifstream in(logins_file(own));
+    std::istringstream in(files::read(logins_file(own)).value_or(""));
     std::string line;
     while (std::getline(in, line)) {
         std::istringstream words(line);
@@ -63,18 +66,12 @@ Kept read(const std::filesystem::path& own) {
 // Writes them all again, so that what was forgotten is gone from the file
 // too, and has nobody else on the machine read it.
 void write(const std::filesystem::path& own, const Kept& kept) {
-    std::error_code error;
-    std::filesystem::create_directories(own, error);
-    const std::filesystem::path file = logins_file(own);
-    {
-        // Made empty and closed to others before anything is in it.
-        const std::ofstream made(file, std::ios::trunc);
-    }
-    std::filesystem::permissions(
-        file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, error);
-    std::ofstream out(file, std::ios::app);
+    std::string text;
     for (const auto& [whose, proof] : kept) {
-        out << whose.first << ' ' << whose.second << ' ' << net::written(proof) << '\n';
+        text += whose.first + ' ' + whose.second + ' ' + net::written(proof) + '\n';
+    }
+    if (!files::write(logins_file(own), text, files::Readers::Owner)) {
+        logging::warn(kLog, "the logins kept could not be written");
     }
 }
 

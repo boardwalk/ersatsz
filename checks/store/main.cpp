@@ -11,6 +11,7 @@
 //     ersatsz-storecheck
 
 #include "common/check.h"
+#include "files/files.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "record/text.h"
@@ -26,7 +27,6 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -467,7 +467,7 @@ void checks_store(const std::filesystem::path& folder) {
                !store::load(*copy, "\"a\": raw 1"),
            "text that is not a store's is not taken, in part or at all, and where is said");
     const std::filesystem::path file = folder / "not-a-folder";
-    std::ofstream(file, std::ios::binary) << "in the way";
+    expect(files::write(file, "in the way"), "a file is written");
     std::string why;
     expect(!store::Store::open(file, &why) && !why.empty(),
            "a store that cannot be opened is not, and why is said");

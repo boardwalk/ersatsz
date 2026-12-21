@@ -2,6 +2,7 @@
 
 #include "client/hosts.h"
 #include "client/tape.h"
+#include "files/files.h"
 #include "logging/logging.h"
 
 #include "net/udp.h"
@@ -16,10 +17,10 @@
 #include <deque>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -69,7 +70,7 @@ std::optional<net::Key> met_before(const std::optional<std::filesystem::path>& o
     if (!own) {
         return std::nullopt;
     }
-    std::ifstream in(hosts_file(*own));
+    std::istringstream in(files::read(hosts_file(*own)).value_or(""));
     std::string at;
     std::string key;
     while (in >> at >> key) {
@@ -85,10 +86,9 @@ void remember(const std::optional<std::filesystem::path>& own, const std::string
     if (!own) {
         return;
     }
-    std::error_code error;
-    std::filesystem::create_directories(*own, error);
-    std::ofstream out(hosts_file(*own), std::ios::app);
-    out << where << ' ' << net::written(key) << '\n';
+    if (!files::append(hosts_file(*own), where + ' ' + net::written(key) + '\n')) {
+        logging::warn(kLog, "what {} is could not be kept", where);
+    }
 }
 
 // Whether something told is only about how the simulation goes, for a

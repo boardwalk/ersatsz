@@ -1,4 +1,5 @@
 #include "client/recording.h"
+#include "files/files.h"
 
 #include <algorithm>
 #include <array>
@@ -118,11 +119,11 @@ void Recorder::frame(const RecordedFrame& frame) {
 }
 
 std::optional<Recording> read_recording(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
+    const std::optional<std::string> read = files::read(path);
+    if (!read) {
         return std::nullopt;
     }
-    const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    const std::string& bytes = *read;
     if (!bytes.starts_with(kMagic)) {
         return std::nullopt;
     }

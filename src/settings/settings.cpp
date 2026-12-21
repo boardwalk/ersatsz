@@ -1,5 +1,6 @@
 #include "settings/settings.h"
 
+#include "files/files.h"
 #include "logging/logging.h"
 #include "lua.h"
 #include "luacode.h"
@@ -13,7 +14,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -301,18 +301,6 @@ std::map<const Setting*, std::string>& refused() {
     return list;
 }
 
-std::optional<std::string> contents(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return std::nullopt;
-    }
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) {
-        return std::nullopt;
-    }
-    return text;
-}
-
 // The file's document, or nothing if there is none to use; `missing` says
 // whether it is not there at all.
 std::optional<Document> read(const std::filesystem::path& path, bool& missing) {
@@ -321,7 +309,7 @@ std::optional<Document> read(const std::filesystem::path& path, bool& missing) {
     if (missing) {
         return std::nullopt;
     }
-    const std::optional<std::string> source = contents(path);
+    const std::optional<std::string> source = files::read(path);
     if (!source) {
         report(path.string(), "it could not be read");
         return std::nullopt;
@@ -468,26 +456,10 @@ void rewrite(const std::filesystem::path& path, const Document* document, bool m
         return;
     }
     const std::string text = file_text(document);
-    if (!missing && contents(path) == text) {
+    if (!missing && files::read(path) == text) {
         return;
     }
-    std::filesystem::path beside = path;
-    beside += ".new";
-    std::error_code failed;
-    {
-        std::ofstream out(beside, std::ios::binary | std::ios::trunc);
-        out << text;
-        if (!out.flush()) {
-            failed = std::make_error_code(std::errc::io_error);
-        }
-    }
-    if (!failed) {
-        std::filesystem::create_directories(path.parent_path().empty() ? "." : path.parent_path(),
-                                            failed);
-        std::filesystem::rename(beside, path, failed);
-    }
-    if (failed) {
-        std::filesystem::remove(beside, failed);
+    if (!files::write(path, text)) {
         logging::error(kLog, "could not be written to {}", path.string());
         return;
     }

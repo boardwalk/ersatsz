@@ -448,11 +448,12 @@ def check(name: str, uses: tuple[str, ...] = (), **options) -> Module:
     """A program that checks the game, in checks/<name>: ersatsz-<name>check.
     Every one has what the checks share, in checks/common."""
     return Module(f"{name}check", program=f"ersatsz-{name}check", shipped=False,
-                  folder=f"checks/{name}", uses=("checks", *uses), **options)  # fmt: skip
+                  folder=f"checks/{name}", uses=("checks", "files", *uses), **options)  # fmt: skip
 
 
 def tool(folder: str, program: str, name: str = "", **options) -> Module:
     """A program that works on the game's files, in tools/<folder>."""
+    options["uses"] = ("files", *options.get("uses", ()))
     return Module(name or folder, program=program, shipped=False, folder=f"tools/{folder}",
                   **options)  # fmt: skip
 
@@ -465,6 +466,8 @@ MODULES = [
     Module("ease"),
     # Numbers that look random, the same from a seed everywhere.
     Module("chance"),
+    # Reading a file whole, and writing one whole or not at all.
+    Module("files"),
     Module("settings", libraries=("Luau",)),
     Module("image", libraries=("stb",)),
     # Where things are, what the world is built from, and a level of it.
@@ -501,6 +504,7 @@ MODULES = [
         program="ersatsz",
         uses=(
             "logging",
+            "files",
             "work",
             "ease",
             "settings",
@@ -530,6 +534,7 @@ MODULES = [
     check("world", uses=("record", "world", "land", "dungeon", "places")),
     check("net", uses=("net",)),
     check("logging", uses=("logging",)),
+    check("files"),
     check("work", uses=("logging", "work")),
     check("settings", uses=("logging", "settings")),
     check("store", uses=("logging", "record", "store")),
@@ -1152,6 +1157,7 @@ def check(plan: Plan, config: str, wrote: Path) -> None:
                 "interfacecheck",
                 "luaucheck",
                 "loggingcheck",
+                "filescheck",
                 "workcheck",
             )  # fmt: skip
         }

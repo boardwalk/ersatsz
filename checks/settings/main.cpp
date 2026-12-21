@@ -7,12 +7,12 @@
 //     ersatsz-settingscheck
 
 #include "common/check.h"
+#include "files/files.h"
 #include "settings/settings.h"
 
 #include <cstdio>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <string>
 #include <system_error>
@@ -36,12 +36,11 @@ const settings::Number kSpeed(kMore, "speed", 0.15F, 0.0F, 1.0F, "how quick");
 using check::expect;
 
 std::string text_of(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    return files::read(path).value_or("");
 }
 
 void write(const std::filesystem::path& path, const std::string& text) {
-    std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
+    expect(files::write(path, text), "a file is written");
 }
 
 bool has(const std::string& text, const char* part) {

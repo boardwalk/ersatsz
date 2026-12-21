@@ -1,6 +1,7 @@
 #include "land/map.h"
 
 #include "chance/chance.h"
+#include "files/files.h"
 #include "world/position.h"
 
 #include <algorithm>
@@ -11,7 +12,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <ios>
 #include <span>
 #include <string_view>
@@ -230,23 +230,16 @@ bool read_section(std::string_view name, std::span<const std::uint8_t> bytes, Ma
     return true;
 }
 
-std::optional<std::vector<std::uint8_t>> read_file(const char* path) {
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) {
-        return std::nullopt;
-    }
-    const std::streamoff size = in.tellg();
-    if (size < 0) {
-        return std::nullopt;
-    }
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-    in.seekg(0);
+// A file's bytes, read whole, as bytes.
+std::span<const std::uint8_t> bytes_of(const std::string& file) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): bytes are read as bytes.
-    in.read(reinterpret_cast<char*>(bytes.data()), size);
-    if (!in) {
-        return std::nullopt;
-    }
-    return bytes;
+    return {reinterpret_cast<const std::uint8_t*>(file.data()), file.size()};
+}
+
+// Bytes to be written, as a file is given them.
+std::string_view written(const std::vector<std::uint8_t>& bytes) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): bytes are written as bytes.
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
 // --- What is wrong with a map ---------------------------------------------
@@ -610,25 +603,23 @@ bool save_map(const Map& map, const char* path) {
         start += section.bytes.size();
     }
 
-    std::FILE* out = std::fopen(path, "wb");
-    if (out == nullptr) {
-        return false;
-    }
-    bool written = std::fwrite(head.data(), 1, head.size(), out) == head.size();
+    std::vector<std::string_view> parts = {written(head)};
     for (const Section& section : sections) {
-        written = written && std::fwrite(section.bytes.data(), 1, section.bytes.size(), out) ==
-                                 section.bytes.size();
+        parts.push_back(written(section.bytes));
     }
-    return std::fclose(out) == 0 && written;
+    return files::write(path, parts);
 }
 
 std::optional<Map> load_map(const char* path) {
-    const std::optional<std::vector<std::uint8_t>> file = read_file(path);
-    if (!file || file->size() < kMagic.size() ||
-        !std::equal(kMagic.begin(), kMagic.end(), file->begin())) {
+    const std::optional<std::string> read = files::read(path);
+    if (!read) {
         return std::nullopt;
     }
-    Reader head{.bytes = *file, .at = kMagic.size()};
+    const std::span<const std::uint8_t> file = bytes_of(*read);
+    if (file.size() < kMagic.size() || !std::equal(kMagic.begin(), kMagic.end(), file.begin())) {
+        return std::nullopt;
+    }
+    Reader head{.bytes = file, .at = kMagic.size()};
     if (head.u32() != kVersion) {
         return std::nullopt;
     }
@@ -643,10 +634,10 @@ std::optional<Map> load_map(const char* path) {
         }
         const std::uint64_t start = head.take(8);
         const std::uint64_t size = head.take(8);
-        if (head.short_of_bytes || start > file->size() || size > file->size() - start) {
+        if (head.short_of_bytes || start > file.size() || size > file.size() - start) {
             return std::nullopt;
         }
-        const auto bytes = std::span(*file).subspan(start, size);
+        const auto bytes = file.subspan(start, size);
         if (!read_section(name.data(), bytes, map)) {
             return std::nullopt;
         }

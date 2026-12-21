@@ -2,14 +2,15 @@
 
 #include "client/reach.h"
 #include "client/stage.h"
+#include "files/files.h"
 #include "session/carry.h"
 
 #include <charconv>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -56,7 +57,7 @@ public:
     Menu(render::Renderer& renderer, JoinSetup join) : renderer_(renderer), join_(std::move(join)) {
         // Where a host was last joined.
         if (join_.own) {
-            std::ifstream last(last_file());
+            std::istringstream last(files::read(last_file()).value_or(""));
             std::getline(last, address_);
         }
     }
@@ -81,11 +82,9 @@ public:
             told_ = "The server did not let you in.";
             return;
         }
-        if (join_.own) {
-            std::error_code error;
-            std::filesystem::create_directories(*join_.own, error);
-            std::ofstream last(last_file(), std::ios::trunc);
-            last << address_ << '\n';
+        // Only a convenience: if it cannot be kept, the address is asked for again.
+        if (join_.own && !files::write(last_file(), address_ + '\n')) {
+            address_.clear();
         }
         chose_ = Chose::Join;
     }

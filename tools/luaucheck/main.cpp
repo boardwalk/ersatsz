@@ -16,6 +16,7 @@
 //     ersatsz-luaucheck           check
 //     ersatsz-luaucheck --write   write the files under types first
 
+#include "files/files.h"
 #include "interface/host.h"
 #include "interface/settings_script.h"
 
@@ -36,7 +37,6 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <optional>
 #include <set>
@@ -49,14 +49,6 @@ namespace {
 
 constexpr const char* kFolder = "assets/interface";
 constexpr const char* kTests = "tools/luaucheck/checks";
-
-std::optional<std::string> contents(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return std::nullopt;
-    }
-    return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-}
 
 // What the scripts are given for each alias the .luaurc has, written from
 // the C++ that gives it.
@@ -74,7 +66,7 @@ public:
     explicit Resolver(const Luau::Config& config) : config_(config) {}
 
     std::optional<Luau::SourceCode> readSource(const Luau::ModuleName& name) override {
-        std::optional<std::string> source = contents(name);
+        std::optional<std::string> source = files::read(name);
         if (!source) {
             return std::nullopt;
         }
@@ -329,7 +321,7 @@ std::pair<std::size_t, int> check_tests(Luau::Frontend& frontend) {
         ++tests;
         const Luau::CheckResult result = frontend.check(test);
         const bool reported = report(frontend, test, result);
-        if (!check_marks(frontend, test, contents(test).value_or("")) || !reported) {
+        if (!check_marks(frontend, test, files::read(test).value_or("")) || !reported) {
             ++failures;
         }
     }
@@ -347,12 +339,12 @@ int run(bool write) {
 
     int failures = 0;
     for (const auto& [path, text] : declarations()) {
-        if (write && contents(path) != text) {
-            std::filesystem::create_directories(path.parent_path());
-            std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
-            std::printf("ersatsz-luaucheck: wrote %s\n", path.generic_string().c_str());
+        if (write && files::read(path) != text) {
+            if (files::write(path, text)) {
+                std::printf("ersatsz-luaucheck: wrote %s\n", path.generic_string().c_str());
+            }
         }
-        if (contents(path) != text) {
+        if (files::read(path) != text) {
             ++failures;
             std::printf("%s: not what the C++ gives the scripts; run ersatsz-luaucheck --write\n",
                         path.generic_string().c_str());
@@ -360,7 +352,7 @@ int run(bool write) {
     }
 
     const std::filesystem::path rc = std::filesystem::path(kFolder) / Luau::kConfigName;
-    const std::optional<std::string> rc_text = contents(rc);
+    const std::optional<std::string> rc_text = files::read(rc);
     if (!rc_text) {
         std::printf("FAILED: there is no %s\n", rc.generic_string().c_str());
         return 1;
