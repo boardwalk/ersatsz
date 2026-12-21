@@ -1,5 +1,6 @@
 #pragma once
 
+#include "assets/assets.h"
 #include "game/carried.h"
 #include "places/places.h"
 #include "sim/scripts.h"
@@ -17,7 +18,7 @@ namespace game {
 // The rules of the kinds of thing there are: the scripts in assets/kinds
 // (sim/scripts.h). The host and whoever follows it have the same.
 [[nodiscard]] inline sim::Kinds kinds() {
-    return sim::scripted_kinds("assets/kinds");
+    return sim::scripted_kinds(assets::find("kinds"));
 }
 
 // What the world says to have a lock's key lie where it lies, and its door

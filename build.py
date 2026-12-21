@@ -414,8 +414,10 @@ RENDER_CHECKS = {
     ],  # fmt: skip
 }
 RENDER_CHECK_REFERENCES = ROOT / "checks" / "pictures"
-INTERFACE_SCRIPTS = ROOT / "assets" / "interface"
-KIND_SCRIPTS = ROOT / "assets" / "kinds"
+# What a package carries of the game's own files, as patterns under assets/,
+# put in the same places beside the program (src/assets). The map is not
+# among them: it is too big to carry in every package.
+SHIPPED_ASSETS = ("interface/*.luau", "kinds/*.luau")
 
 # --- What gets built ----------------------------------------------------------
 
@@ -471,6 +473,8 @@ MODULES = [
     Module("files"),
     # When the program fails: the log written out, and where it was.
     Module("fault", uses=("logging",)),
+    # Where the game's own files are: beside it, or in the repository.
+    Module("assets"),
     Module("settings", libraries=("Luau",)),
     Module("image", libraries=("stb",)),
     # Where things are, what the world is built from, and a level of it.
@@ -509,6 +513,7 @@ MODULES = [
             "logging",
             "files",
             "fault",
+            "assets",
             "work",
             "ease",
             "settings",
@@ -533,7 +538,7 @@ MODULES = [
     # --- The checks: `build.py check` runs all but view and land.
     # What they share, included as "common/check.h".
     Module("checks", folder="checks/common"),
-    check("sim", uses=("logging", "record", "world", "land", "dungeon", "places", "physics", "sim", "bot")),
+    check("sim", uses=("logging", "assets", "record", "world", "land", "dungeon", "places", "physics", "sim", "bot")),
     check("script", libraries=("Luau",)),
     check("world", uses=("record", "world", "land", "dungeon", "places")),
     check("net", uses=("net",)),
@@ -546,13 +551,13 @@ MODULES = [
     check("text", uses=("logging", "text"), libraries=("stb",)),
     check(
         "interface",
-        uses=("logging", "interface", "text", "settings", "record"),
+        uses=("logging", "assets", "interface", "text", "settings", "record"),
         libraries=("Luau",),
     ),
     check(
         "host",
         uses=(
-            "logging", "work",
+            "logging", "work", "assets",
             "record", "store", "world", "land", "dungeon", "places", "physics", "sim", "bot", "account", "session", "game",
             "net",
         ),  # fmt: skip
@@ -562,7 +567,7 @@ MODULES = [
     check(
         "land",
         uses=(
-            "logging", "work",
+            "logging", "work", "assets",
             "view", "render", "image", "record", "store", "world", "land", "dungeon", "places", "physics", "sim", "bot",
             "account", "session", "game", "net",
         ),  # fmt: skip
@@ -1324,12 +1329,11 @@ def command_package(args: argparse.Namespace) -> None:
         entry = tarfile.TarInfo(f"{name}/licences/FidelityFX-MIT.txt")
         entry.size = len(licence)
         tar.addfile(entry, io.BytesIO(licence))
-        # The interface's scripts are read where the game is run from, as
-        # the map is, and so can be changed while it runs.
-        # So are the rules of the kinds of thing: a host and its clients
-        # need the same.
-        for script in sorted([*INTERFACE_SCRIPTS.glob("*.luau"), *KIND_SCRIPTS.glob("*.luau")]):
-            tar.add(script, arcname=f"{name}/{script.relative_to(ROOT)}")
+        # The game's own files, read from beside it, and so can be changed
+        # while it runs.
+        for pattern in SHIPPED_ASSETS:
+            for asset in sorted((ROOT / "assets").glob(pattern)):
+                tar.add(asset, arcname=f"{name}/{asset.relative_to(ROOT)}")
     print(f"wrote {archive.relative_to(ROOT)}")
 
 

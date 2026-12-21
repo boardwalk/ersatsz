@@ -10,6 +10,7 @@
 //
 //     ersatsz-interfacecheck
 
+#include "assets/assets.h"
 #include "common/check.h"
 #include "files/files.h"
 #include "interface/host.h"
@@ -368,7 +369,7 @@ return { frame = function() host.unclip() end }
 // The game's own scripts, as they are in the repository, start and draw with
 // what the client tells them.
 void check_own(text::Fonts& fonts, text::FaceId face) {
-    const std::filesystem::path own = "assets/interface";
+    const std::filesystem::path own = assets::find("interface");
     interface::Host main(own, "main", fonts, face);
     interface::Facts untimed;
     untimed.frame = 12;
@@ -586,7 +587,8 @@ return { frame = function() end }
 // The toolkit's own checks, run beside the game's scripts in `folder`.
 void check_toolkit(const std::filesystem::path& folder, text::Fonts& fonts, text::FaceId face) {
     std::error_code failed;
-    for (const std::filesystem::path from : {"assets/interface", "checks/interface"}) {
+    for (const std::filesystem::path& from :
+         {assets::find("interface"), std::filesystem::path("checks/interface")}) {
         for (const auto& entry : std::filesystem::directory_iterator(from, failed)) {
             std::filesystem::copy_file(entry.path(), folder / entry.path().filename(),
                                        std::filesystem::copy_options::overwrite_existing, failed);

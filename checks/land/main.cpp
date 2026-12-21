@@ -18,6 +18,7 @@
 //
 // Exits 0 if all of it was right.
 
+#include "assets/assets.h"
 #include "land/land.h"
 #include "land_check.h"
 #include "world/position.h"
@@ -35,7 +36,7 @@
 namespace {
 
 struct Options {
-    std::string map = "assets/world.map";
+    std::string map = assets::find("world.map").string();
     std::optional<world::Cell> start;
     int block = land::kLandBlock;
     int levels = land::kLandLevels;

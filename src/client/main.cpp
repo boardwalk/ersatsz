@@ -6,7 +6,7 @@
 //
 //   --scene NAME    what to run: world (the default), the game, its land
 //                   made from the map of the world in assets/world.map,
-//                   looked for from where the game is run; or, left over
+//                   looked for beside the game (assets/assets.h); or, left over
 //                   from building it, dungeon, one dungeon; made, a dungeon
 //                   made by rule, from seed 1 unless given as made:SEED;
 //                   or land, a made-up stretch of ground to try its shapes on
@@ -151,6 +151,7 @@
 // lines are written, as in ERSATSZ_LOG=warn,net=debug. A run that ends on
 // an error says on the terminal where its log is.
 
+#include "assets/assets.h"
 #include "client/dated.h"
 #include "client/hosts.h"
 #include "client/interface_events.h"
@@ -205,11 +206,6 @@ const logging::Tag kLog("client");
 
 constexpr Uint64 kNanosecondsPerSecond = 1'000'000'000;
 
-// Where the interface's scripts are, from the folder the game is run in, as
-// the map is.
-constexpr const char* kInterfaceFolder = "assets/interface";
-// Where the map of the world is, for the scene that is made from it.
-constexpr const char* kMap = "assets/world.map";
 constexpr Uint64 kTickNanoseconds = kNanosecondsPerSecond / 60;
 // With no window, only the last frames are drawn: this many, over which FSR 3
 // gathers the picture as it does as a window shows them. At full size its
@@ -555,6 +551,11 @@ std::optional<std::filesystem::path> own_folder() {
     return path;
 }
 
+// Where the map of the world is, for the scene that is made from it.
+std::string map_file() {
+    return assets::find("world.map").string();
+}
+
 // Saves the frame just drawn as a PNG.
 bool save_frame(render::Renderer& renderer, const char* path) {
     const render::Image frame = renderer.read_pixels();
@@ -694,7 +695,7 @@ std::optional<client::Away> away(const Options& options) {
         .delay = ticks(options.away[0]),
         .jitter = ticks(options.away[1]),
         .loss = static_cast<float>(std::clamp(options.away[2], 0.0, 100.0) / 100.0),
-        .map = kMap,
+        .map = map_file(),
     };
 }
 
@@ -785,7 +786,7 @@ client::WorldSetup world_setup(const Options& options,
                                const std::optional<std::filesystem::path>& keep) {
     return {
         .who = who_plays(options),
-        .map = kMap,
+        .map = map_file(),
         .keep = keep,
         .how = reaching(options),
         .levels = static_cast<int>(std::lround(kLandLevels.get())),
@@ -820,7 +821,7 @@ client::JoinSetup join_setup(const Options& options) {
     client::JoinSetup setup{
         .host = {},
         .port = session::kPort,
-        .map = kMap,
+        .map = map_file(),
         .who = who_plays(options),
         .steady = options.headless,
         .pace = options.headless,
@@ -864,7 +865,7 @@ std::unique_ptr<client::Stage> placed_stage(const Options& options, render::Rend
     if (stage == nullptr && options.join) {
         // Why not has been said.
     } else if (stage == nullptr && options.scene == "world") {
-        logging::error(kLog, "the world could not be begun, with its map at {}", kMap);
+        logging::error(kLog, "the world could not be begun, with its map at {}", map_file());
     } else if (stage == nullptr) {
         logging::error(kLog, "there is no scene called {}", options.scene);
     } else if (options.placed) {
@@ -1183,7 +1184,7 @@ bool start_interface(const Options& options, Interface& interface) {
         return false;
     }
     if (!options.headless || options.interface) {
-        interface.host.emplace(kInterfaceFolder, options.interface.value_or("main"),
+        interface.host.emplace(assets::find("interface"), options.interface.value_or("main"),
                                interface.type.fonts, interface.type.sans);
     }
     return true;
@@ -1490,8 +1491,9 @@ int run(const Options& options) {
         good = play_from_menu(playing, keep, recorder, session);
     } else {
         const std::unique_ptr<client::Stage> stage =
-            replay ? client::make_replay_stage(*renderer, replay->before, kMap, options.headless)
-                   : placed_stage(options, *renderer, keep);
+            replay
+                ? client::make_replay_stage(*renderer, replay->before, map_file(), options.headless)
+                : placed_stage(options, *renderer, keep);
         if (stage == nullptr) {
             return 2;
         }
