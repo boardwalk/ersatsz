@@ -161,7 +161,10 @@ in Tracy in the profile build; Tracy's GPU zones gain the cull.
    list. Beyond a plane, a cut now takes away what is in front of it of
    the whole group too, which is what the view through a doorway always
    did with the character. The reference pictures differ from the old
-   build in no pixel; the view check finds none wrong. Split screen was not
+   build in no pixel. (The view check was reported as finding none wrong,
+   but only its last three dungeons were read: the rest failed, the check
+   not saying where its scene was measured from. Put right with step 2.)
+   Split screen was not
    tried: nothing starts it without devices.
 
    Measured at the two marks (profile build, 2560x1440): the GPU as before,
@@ -169,6 +172,33 @@ in Tracy in the profile build; Tracy's GPU zones gain the cull.
    0.5 to 0.1 ms at the first mark and from 1.0 to 0.3 ms at the second.
 2. **Culling by each view's frustum.** Boxes of meshes, with the far form
    and the curve; the planes; the counts plotted. Pictures as before. The
-   two marks measured again.
+   two marks measured again. Done 2026-12-21.
+
+   As built: a mesh's box covers both its forms, from its corners as they
+   are put in; an instance's is widened by its ring's whole far shift and
+   lowered by as far as the curve takes its furthest corner. A view is
+   culled by the four sides of what its camera sees, two pixels wider each
+   way than the picture for FSR 3's jitter: not by its near or far planes,
+   since a cut's counting and marking clamp depth and count what is
+   nearer than the near plane too. A profiled build copies each frame's
+   counts back and plots draws and triangles, on the screen and through
+   doorways. Pictures as before, to the pixel; the view check finds no
+   picture wrong, and the few pixels it finds are the same with culling
+   off.
+
+   Measured at the two marks (GPU, ms, before and after):
+
+   | | first mark | second mark |
+   |---|---|---|
+   | world | 3.04 → 1.70 | 3.47 → 1.44 |
+   | of which ground | 1.83 → 0.53 | 1.80 → 0.35 |
+   | of which solids | 1.18 → 1.15 | 1.64 → 1.06 |
+   | seen through doorways | — | 4.35 → 2.03 |
+   | listing | 0.04 | 0.05 |
+   | draws, screen / through | 1,230 / — | 865 / 942 |
+   | triangles, screen / through | 3.4M / — | 2.1M / 2.2M |
+
+   The solids, the dungeon's pieces, now cost the most of what is
+   drawn, with FSR 3 at 2.3 ms.
 3. **Portals narrowed to their doorways.** The rectangle, the doorway's
    plane, the scissor. The second mark measured again.

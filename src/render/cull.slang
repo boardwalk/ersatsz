@@ -1,8 +1,16 @@
 // Makes each view's lists of what to draw, from the instances the renderer
 // keeps: for each view, and each group of instances, an indexed indirect
-// draw for each instance of that group that the view draws, in the order of
-// their slots, so that the same instances are drawn in the same order from
-// frame to frame.
+// draw for each instance of that group that the view draws and that may be
+// in sight of its camera, in the order of their slots, so that the same
+// instances are drawn in the same order from frame to frame.
+//
+// May be in sight: its mesh's box, moved as the instance is, wider by as
+// far as the ground's far form moves a corner sideways and lower by as far
+// as the world's curve takes its furthest side down, is not wholly outside
+// any side of what the camera sees. Those four sides meet at the camera, so
+// nothing behind it is drawn; but nothing is left out for being nearer than
+// the nearest it sees, or further than the furthest, since a cut counts the
+// sides of things wherever they are along the line of sight.
 //
 // In three passes over the slots, each a workgroup of kWide at a time:
 // `count` counts how many of each list each workgroup has, `scan` works out
@@ -17,6 +25,25 @@ static const uint kLists = kGroups * kViews;
 static const uint kWide = 64;
 // A draw: Vulkan's five words, then the slot of the instance it draws.
 static const uint kCommandWords = 6;
+static const uint kMostRings = 12;
+
+// What each view is culled by.
+struct View
+{
+    // The sides of what the camera sees: a point is on the inside of one
+    // where the dot product of it with xyz, plus w, is not less than
+    // nothing. xyz is of length one, so that is in metres.
+    float4 planes[4];
+    // xyz: where the view is measured from, in whole metres.
+    int4 origin;
+    // xyz: where the camera is; w: the radius of the planet the world curves
+    // like, or 0 for flat.
+    float4 eye;
+    // x: how far from the camera the curve starts.
+    float4 curve;
+    // How far a whole share of a corner's far shift is, for each ring.
+    float4 shifts[kMostRings / 4];
+};
 
 struct Params
 {
@@ -29,6 +56,7 @@ struct Params
     // draws, and how many there is room for.
     uint4 first[kLists / 4];
     uint4 room[kLists / 4];
+    View views[kViews];
 };
 
 // As in mesh.slang.
@@ -44,17 +72,75 @@ struct Instance
 
 [[vk::binding(0, 0)]] ConstantBuffer<Params> params;
 [[vk::binding(1, 0)]] StructuredBuffer<Instance> instances;
-// Each mesh: where its indices start, how many there are, and where its
-// vertices start.
-[[vk::binding(2, 0)]] StructuredBuffer<uint4> meshes;
+// A mesh: where its indices start, how many there are, and where its
+// vertices start; and the box it is all in, both its forms, from its own
+// corner.
+struct Mesh
+{
+    uint4 where;
+    float4 low;
+    float4 high;
+};
+
+[[vk::binding(2, 0)]] StructuredBuffer<Mesh> meshes;
 [[vk::binding(3, 0)]] RWStructuredBuffer<uint> draws;
-// How many draws each list has; then, for each workgroup, how many of each
-// list it has, and later where its part of each starts.
+// How many draws each list has, and how many triangles; then, for each
+// workgroup, how many of each list it has, and later where its part of each
+// starts.
 [[vk::binding(4, 0)]] RWStructuredBuffer<uint> work;
+static const uint kTallies = 2 * kLists;
+
+// Whatever is within this many metres of being in sight is taken to be.
+static const float kMargin = 0.1;
 
 uint at(uint4 words[kLists / 4], uint i)
 {
     return words[i / 4][i % 4];
+}
+
+// Whether the camera of `view` may see `instance` of `mesh`.
+bool in_sight(uint view, Instance instance, Mesh mesh)
+{
+    View seen = params.views[view];
+    float3 low = mesh.low.xyz;
+    float3 high = mesh.high.xyz;
+    if (instance.at.w >= 0)
+    {
+        uint ring = uint(instance.at.w);
+        float shift = seen.shifts[ring / 4][ring % 4];
+        low.xz -= shift;
+        high.xz += shift;
+    }
+    // The box's corners where the view has them, and a box square to the
+    // view round those.
+    float3 offset = float3(instance.at.xyz - seen.origin.xyz);
+    float3 least = float3(1.0e30, 1.0e30, 1.0e30);
+    float3 most = float3(-1.0e30, -1.0e30, -1.0e30);
+    for (uint corner = 0; corner < 8; ++corner)
+    {
+        float3 own = float3((corner & 1) != 0 ? high.x : low.x, (corner & 2) != 0 ? high.y : low.y,
+                            (corner & 4) != 0 ? high.z : low.z);
+        float3 there = mul(instance.model, float4(own, 1.0)).xyz + offset;
+        least = min(least, there);
+        most = max(most, there);
+    }
+    if (seen.eye.w > 0.0)
+    {
+        float2 away = max(abs(least.xz - seen.eye.xz), abs(most.xz - seen.eye.xz));
+        float out = max(length(away) - seen.curve.x, 0.0);
+        least.y -= (out * out) / (2.0 * seen.eye.w);
+    }
+    for (uint side = 0; side < 4; ++side)
+    {
+        float4 plane = seen.planes[side];
+        float3 furthest = float3(plane.x >= 0.0 ? most.x : least.x, plane.y >= 0.0 ? most.y : least.y,
+                                 plane.z >= 0.0 ? most.z : least.z);
+        if (dot(plane.xyz, furthest) + plane.w < -kMargin)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 // The views, as bits, whose lists the instance in `slot` is in, and its
@@ -68,14 +154,20 @@ uint lists_of(uint slot, out uint group)
     }
     Instance instance = instances[slot];
     group = instance.what.y;
-    if (instance.what.z == 0 || group >= kGroups || meshes[instance.what.x].y == 0)
+    if (instance.what.z == 0 || group >= kGroups)
+    {
+        return 0;
+    }
+    Mesh mesh = meshes[instance.what.x];
+    if (mesh.where.y == 0)
     {
         return 0;
     }
     uint lists = 0;
     for (uint view = 0; view < kViews; ++view)
     {
-        if ((instance.what.z & params.seen[view / 4][view % 4]) != 0)
+        if ((instance.what.z & params.seen[view / 4][view % 4]) != 0 &&
+            in_sight(view, instance, mesh))
         {
             lists |= 1u << view;
         }
@@ -107,7 +199,7 @@ void count(uint3 slot : SV_DispatchThreadID, uint3 own : SV_GroupThreadID,
     GroupMemoryBarrierWithGroupSync();
     if (own.x < kLists)
     {
-        work[kLists + (workgroup.x * kLists) + own.x] = tally[own.x];
+        work[kTallies + (workgroup.x * kLists) + own.x] = tally[own.x];
     }
 }
 
@@ -124,12 +216,13 @@ void scan(uint3 own : SV_GroupThreadID)
     uint so_far = 0;
     for (uint workgroup = 0; workgroup < params.sizes.y; ++workgroup)
     {
-        uint here = kLists + (workgroup * kLists) + list;
+        uint here = kTallies + (workgroup * kLists) + list;
         uint counted = work[here];
         work[here] = so_far;
         so_far += counted;
     }
     work[list] = min(so_far, at(params.room, list));
+    work[kLists + list] = 0;
 }
 
 groupshared uint member[kWide];
@@ -149,7 +242,7 @@ void write(uint3 slot : SV_DispatchThreadID, uint3 own : SV_GroupThreadID,
     {
         return;
     }
-    uint4 mesh = meshes[instances[slot.x].what.x];
+    uint4 mesh = meshes[instances[slot.x].what.x].where;
     for (uint view = 0; view < kViews; ++view)
     {
         if ((lists & (1u << view)) == 0)
@@ -166,7 +259,7 @@ void write(uint3 slot : SV_DispatchThreadID, uint3 own : SV_GroupThreadID,
             }
         }
         uint list = (view * kGroups) + group;
-        uint index = work[kLists + (workgroup.x * kLists) + list] + before;
+        uint index = work[kTallies + (workgroup.x * kLists) + list] + before;
         if (index >= at(params.room, list))
         {
             continue;
@@ -178,5 +271,6 @@ void write(uint3 slot : SV_DispatchThreadID, uint3 own : SV_GroupThreadID,
         draws[draw + 3] = mesh.z;
         draws[draw + 4] = 0;
         draws[draw + 5] = slot.x;
+        InterlockedAdd(work[kLists + list], mesh.y / 3);
     }
 }

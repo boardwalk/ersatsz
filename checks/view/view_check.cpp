@@ -549,6 +549,11 @@ public:
             return Vec3(at.x, at.y, at.z);
         };
         render::Scene scene;
+        scene.origin = {
+            std::int64_t{view.sector.x} * world::kSectorSize,
+            std::int64_t{view.sector.y} * world::kSectorSize,
+            std::int64_t{view.sector.z} * world::kSectorSize,
+        };
         scene.camera.position = seen(what.eye);
         scene.camera.target = seen(what.target);
         scene.background = kBackground;

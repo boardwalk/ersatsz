@@ -114,6 +114,13 @@ constexpr std::uint32_t kMaxDraws = 262144;
 constexpr std::uint32_t kCommandWords = 6;
 // How many slots each workgroup of cull.slang looks at.
 constexpr std::uint32_t kCullWide = 64;
+
+// Whether the build is profiled, which plots what the views draw.
+#ifdef TRACY_ENABLE
+constexpr bool kProfiled = true;
+#else
+constexpr bool kProfiled = false;
+#endif
 // An instance ID that names nothing.
 constexpr std::uint32_t kNoSlot = 0xffffffffU;
 // The most quads drawn over a frame; any more are left out.
@@ -161,12 +168,22 @@ struct DrawData {
     std::uint32_t listed = 0;
 };
 
+// What cull.slang's View looks like in memory.
+struct CullView {
+    std::array<std::array<float, 4>, 4> planes{};
+    std::array<std::int32_t, 4> origin{};
+    std::array<float, 4> eye{};   // and the curve's radius
+    std::array<float, 4> curve{}; // where the curve starts
+    std::array<std::array<float, 4>, kMostRings / 4> shifts{};
+};
+
 // What cull.slang's Params look like in memory.
 struct CullParams {
     std::array<std::uint32_t, 4> sizes{}; // slots, and workgroups
     std::array<std::array<std::uint32_t, 4>, kAllViews / 4> seen{};
     std::array<std::array<std::uint32_t, 4>, kLists / 4> first{};
     std::array<std::array<std::uint32_t, 4>, kLists / 4> room{};
+    std::array<CullView, kAllViews> views{};
 };
 
 // What overlay.slang's Quad looks like in memory.
@@ -301,6 +318,11 @@ struct Frame {
     Buffer draws;
     Buffer work;
     Buffer cull_params;
+    // In a profiled build, how many draws and triangles each list had,
+    // copied for the CPU to read when the frame is done; and whether it has
+    // been, since then.
+    Buffer tallies;
+    bool tallied = false;
     VkDescriptorSet cull_set = VK_NULL_HANDLE;
     // What is drawn over the picture, and the set that binds it with the
     // pages of fields; and the texels on their way to those pages, with how
@@ -407,6 +429,10 @@ struct MeshRange {
     // How many indices and vertices there is room for where it is.
     std::uint32_t index_room = 0;
     std::uint32_t vertex_room = 0;
+    // The box it is all in, both its near and far forms, the far form
+    // before it moves any corner sideways.
+    Vec3 low;
+    Vec3 high;
 };
 
 // Where a mesh is, as cull.slang reads it: where its indices start, how many
@@ -416,6 +442,9 @@ struct MeshRecord {
     std::uint32_t index_count = 0;
     std::int32_t first_vertex = 0;
     std::uint32_t unused = 0;
+    // The box it is all in, both its forms.
+    std::array<float, 4> low{};
+    std::array<float, 4> high{};
 };
 
 // A list of draws cull.slang makes: where it starts among the frame's, and
@@ -536,6 +565,7 @@ public:
                 destroy_buffer(frame.draws);
                 destroy_buffer(frame.work);
                 destroy_buffer(frame.cull_params);
+                destroy_buffer(frame.tallies);
                 destroy_buffer(frame.quads);
                 destroy_buffer(frame.staging);
                 vkDestroySemaphore(device_.device, frame.acquired, nullptr);
@@ -632,6 +662,24 @@ public:
             range.first_index = take_room(spare_indices_, indices_used_, range.index_room);
         }
         range.index_count = static_cast<std::uint32_t>(mesh.indices.size());
+        range.low = Vec3(0.0F, 0.0F, 0.0F);
+        range.high = Vec3(0.0F, 0.0F, 0.0F);
+        for (std::size_t corner = 0; corner < corners; ++corner) {
+            PackedVertex vertex;
+            std::memcpy(&vertex, mesh.corners.data() + (corner * sizeof(PackedVertex)),
+                        sizeof(vertex));
+            const auto [x, y, z] = vertex.position;
+            const float low_y = std::min(y, vertex.far_height);
+            const float high_y = std::max(y, vertex.far_height);
+            if (corner == 0) {
+                range.low = Vec3(x, low_y, z);
+                range.high = Vec3(x, high_y, z);
+            }
+            range.low = Vec3(std::min(range.low.x, x), std::min(range.low.y, low_y),
+                             std::min(range.low.z, z));
+            range.high = Vec3(std::max(range.high.x, x), std::max(range.high.y, high_y),
+                              std::max(range.high.z, z));
+        }
         // It is kept until the next frame is drawn, and put into the
         // buffers then.
         meshes_waiting_.push_back({.id = id.value, .mesh = std::move(mesh)});
@@ -796,6 +844,7 @@ public:
             vkWaitForFences(device_.device, 1, &frame.drawn, VK_TRUE, UINT64_MAX);
         }
         waited_.gpu += since(before_fence);
+        plot_tallies(frame);
 
         std::uint32_t screen_image = 0;
         if (options_.window) {
@@ -2242,14 +2291,26 @@ private:
         frame.draws = create_buffer(
             VkDeviceSize{kMaxDraws} * kCommandWords * sizeof(std::uint32_t),
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, 0);
+        VkBufferUsageFlags work_usage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+        if constexpr (kProfiled) {
+            work_usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        }
         frame.work = create_buffer(
-            sizeof(std::uint32_t) * kLists * (1 + (kMaxInstances / kCullWide)),
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, 0);
+            sizeof(std::uint32_t) * kLists * (2 + (kMaxInstances / kCullWide)), work_usage, 0);
         frame.cull_params = create_buffer(sizeof(CullParams), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                           VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
         if (frame.draws.buffer == VK_NULL_HANDLE || frame.work.buffer == VK_NULL_HANDLE ||
             frame.cull_params.buffer == VK_NULL_HANDLE) {
             return false;
+        }
+        if constexpr (kProfiled) {
+            frame.tallies =
+                create_buffer(sizeof(std::uint32_t) * 2 * kLists, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                              VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT);
+            if (frame.tallies.buffer == VK_NULL_HANDLE) {
+                return false;
+            }
         }
         if (!create_cull_set(frame)) {
             return false;
@@ -3067,6 +3128,8 @@ private:
                 .index_count = range.index_count,
                 .first_vertex = range.first_vertex,
                 .unused = 0,
+                .low = {range.low.x, range.low.y, range.low.z, 0.0F},
+                .high = {range.high.x, range.high.y, range.high.z, 0.0F},
             };
             // A mesh that was replaced again since has another place by now;
             // and a mesh with nothing in it has nothing to put anywhere.
@@ -3122,9 +3185,16 @@ private:
         std::array<std::optional<std::uint32_t>, kAllViews> bits{};
         for (std::size_t pane = 0; pane < picture.panes.size(); ++pane) {
             const Scene& scene = picture.panes.at(pane).scene;
-            bits.at((pane * kViews) + kScreen) = scene.view.seen;
+            const std::size_t screen = (pane * kViews) + kScreen;
+            bits.at(screen) = scene.view.seen;
+            params.views.at(screen) =
+                culled_by(panes_.at(pane), scene, scene.camera, scene.view, scene.origin);
             if (scene.through) {
-                bits.at((pane * kViews) + kThrough) = scene.through->view.seen;
+                const Through& through = *scene.through;
+                const std::size_t beyond = (pane * kViews) + kThrough;
+                bits.at(beyond) = through.view.seen;
+                params.views.at(beyond) =
+                    culled_by(panes_.at(pane), scene, through.camera, through.view, through.origin);
             }
         }
         std::uint32_t first = 0;
@@ -3156,9 +3226,66 @@ private:
         vmaFlushAllocation(allocator_, frame.cull_params.allocation, 0, VK_WHOLE_SIZE);
     }
 
+    // What a view, of `scene`, from `camera`, measured from `origin`, is
+    // culled by.
+    [[nodiscard]] static CullView culled_by(const PaneState& pane, const Scene& scene,
+                                            const Camera& camera, const View& view,
+                                            const std::array<std::int64_t, 3>& origin) {
+        CullView culled;
+        const Mat4 sees = view_projection(pane, camera);
+        const auto row = [&sees](int number) {
+            return std::array{
+                sees.at(0, number),
+                sees.at(1, number),
+                sees.at(2, number),
+                sees.at(3, number),
+            };
+        };
+        // Wider each way by two pixels, which is more than FSR 3's jitter
+        // ever moves anything.
+        const float wider_x = 4.0F / static_cast<float>(std::max(pane.world.width, 1U));
+        const float wider_y = 4.0F / static_cast<float>(std::max(pane.world.height, 1U));
+        // Inside each side, x or y is no further from the middle than w,
+        // a little more.
+        const std::array<float, 4> w = row(3);
+        const std::array<std::pair<std::array<float, 4>, float>, 4> sides = {
+            std::pair{row(0), 1.0F + wider_x},
+            std::pair{row(0), -1.0F - wider_x},
+            std::pair{row(1), 1.0F + wider_y},
+            std::pair{row(1), -1.0F - wider_y},
+        };
+        for (std::size_t side = 0; side < sides.size(); ++side) {
+            const auto& [of, by] = sides.at(side);
+            const float sign = by < 0.0F ? -1.0F : 1.0F;
+            std::array<float, 4> plane{};
+            for (std::size_t i = 0; i < 4; ++i) {
+                plane.at(i) = (w.at(i) * std::abs(by)) + (sign * of.at(i));
+            }
+            const float length = std::hypot(plane[0], plane[1], plane[2]);
+            if (length > 0.0F) {
+                for (float& part : plane) {
+                    part /= length;
+                }
+            }
+            culled.planes.at(side) = plane;
+        }
+        const auto metres = [](std::int64_t value) {
+            return static_cast<std::int32_t>(
+                std::clamp<std::int64_t>(value, std::numeric_limits<std::int32_t>::min(),
+                                         std::numeric_limits<std::int32_t>::max()));
+        };
+        culled.origin = {metres(origin[0]), metres(origin[1]), metres(origin[2]), 0};
+        culled.eye = {camera.position.x, camera.position.y, camera.position.z, scene.curve_radius};
+        culled.curve = {scene.curve_from, 0.0F, 0.0F, 0.0F};
+        for (std::size_t ring = 0; ring < std::min(view.rings.size(), kMostRings); ++ring) {
+            culled.shifts.at(ring / 4).at(ring % 4) = view.rings[ring].shift;
+        }
+        return culled;
+    }
+
     // cull.slang's passes, one after another, and the lists they make
     // ready to be drawn from.
-    void record_cull(const Frame& frame) {
+    void record_cull(Frame& frame) {
         TracyVkZone(gpu_zones_, frame.commands, "listing");
         const auto workgroups =
             static_cast<std::uint32_t>((slots_.size() + kCullWide - 1) / kCullWide);
@@ -3188,12 +3315,57 @@ private:
         drawn.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
         drawn.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
         drawn.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-        drawn.dstStageMask =
-            VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
-        drawn.dstAccessMask =
-            VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+        drawn.dstStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT |
+                             VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT;
+        drawn.dstAccessMask = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT |
+                              VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT;
         dependency.pMemoryBarriers = &drawn;
         vkCmdPipelineBarrier2(frame.commands, &dependency);
+        if constexpr (kProfiled) {
+            const VkBufferCopy tallies{
+                .srcOffset = 0,
+                .dstOffset = 0,
+                .size = sizeof(std::uint32_t) * 2 * kLists,
+            };
+            vkCmdCopyBuffer(frame.commands, frame.work.buffer, frame.tallies.buffer, 1, &tallies);
+            VkMemoryBarrier2 read{};
+            read.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+            read.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+            read.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            read.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+            read.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+            dependency.pMemoryBarriers = &read;
+            vkCmdPipelineBarrier2(frame.commands, &dependency);
+            frame.tallied = true;
+        }
+    }
+
+    // In a profiled build, how many draws and triangles the views of the
+    // frame last drawn in `frame` had: on the screen, and seen through
+    // doorways, all panes together.
+    void plot_tallies(Frame& frame) {
+        if constexpr (kProfiled) {
+            if (!frame.tallied) {
+                return;
+            }
+            frame.tallied = false;
+            vmaInvalidateAllocation(allocator_, frame.tallies.allocation, 0, VK_WHOLE_SIZE);
+            std::array<std::uint32_t, 2 * kLists> counted{};
+            std::memcpy(counted.data(), frame.tallies.mapped, sizeof(counted));
+            std::array<std::int64_t, kViews> draws{};
+            std::array<std::int64_t, kViews> triangles{};
+            for (std::size_t list = 0; list < kLists; ++list) {
+                const std::size_t view = (list / kGroups) % kViews;
+                draws.at(view) += counted.at(list);
+                triangles.at(view) += counted.at(kLists + list);
+            }
+            TracyPlot("draws on the screen", draws.at(kScreen));
+            TracyPlot("triangles on the screen", triangles.at(kScreen));
+            TracyPlot("draws through doorways", draws.at(kThrough));
+            TracyPlot("triangles through doorways", triangles.at(kThrough));
+        } else {
+            static_cast<void>(frame);
+        }
     }
 
     // The scene to clip space, as `camera` sees it, without the jitter.
