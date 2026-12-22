@@ -50,7 +50,8 @@ struct Manifest {
 
 // The folder fetched files are kept in, each named by its hash: in the
 // user's cache, $XDG_CACHE_HOME/ersatsz/assets or ~/.cache/ersatsz/assets
-// (~/Library/Caches/ersatsz/assets on macOS).
+// (~/Library/Caches/ersatsz/assets on macOS, %LOCALAPPDATA%\ersatsz\assets
+// on Windows).
 [[nodiscard]] std::filesystem::path cache();
 
 } // namespace assets

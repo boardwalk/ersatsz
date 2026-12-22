@@ -10,6 +10,10 @@
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
+#elif defined(_WIN32)
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #endif
 
 namespace assets {
@@ -27,6 +31,12 @@ std::filesystem::path program_folder() {
         if (!error) {
             return program.parent_path();
         }
+    }
+#elif defined(_WIN32)
+    std::array<wchar_t, 32768> path{};
+    const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (length > 0 && length < path.size()) {
+        return std::filesystem::path(path.data()).parent_path();
     }
 #else
     const std::filesystem::path program = std::filesystem::read_symlink("/proc/self/exe", error);
@@ -120,6 +130,12 @@ std::filesystem::path cache() {
 #ifdef __APPLE__
     if (const char* home = std::getenv("HOME"); home != nullptr) {
         base = std::filesystem::path(home) / "Library" / "Caches";
+    }
+#elif defined(_WIN32)
+    // The user's own folder on this machine, kept apart from what follows
+    // them from one machine to another.
+    if (const char* local = std::getenv("LOCALAPPDATA"); local != nullptr) {
+        base = local;
     }
 #else
     if (const char* said = std::getenv("XDG_CACHE_HOME"); said != nullptr && *said != '\0') {

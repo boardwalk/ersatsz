@@ -2,6 +2,7 @@
 
 #include "logging/logging.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <csignal>
@@ -10,6 +11,13 @@
 #include <exception>
 #include <string>
 
+#ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <io.h>
+#else
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <unistd.h>
@@ -19,6 +27,7 @@
 #include <sys/ucontext.h>
 #else
 #include <ucontext.h>
+#endif
 #endif
 
 namespace fault {
@@ -31,22 +40,10 @@ const logging::Tag& tag() {
     return made;
 }
 
-// The signals a program gets when it crashes, and what each means.
-struct Fatal {
-    int number;
-    std::string_view name;
-    std::string_view meaning;
-};
-constexpr std::array kFatal = {
-    Fatal{.number = SIGSEGV, .name = "SIGSEGV", .meaning = "memory it may not touch"},
-    Fatal{.number = SIGBUS, .name = "SIGBUS", .meaning = "memory that is not there"},
-    Fatal{.number = SIGILL, .name = "SIGILL", .meaning = "an instruction it cannot run"},
-    Fatal{.number = SIGFPE, .name = "SIGFPE", .meaning = "arithmetic that cannot be done"},
-    Fatal{.number = SIGABRT, .name = "SIGABRT", .meaning = "it was stopped by abort"},
-};
-
 // The most frames of a trace written.
 constexpr int kMostFrames = 64;
+
+constexpr int kStandardError = 2;
 
 // A line put together where nothing may be allocated: in the handler of a
 // signal, which may have come in the middle of an allocation.
@@ -88,8 +85,8 @@ public:
     void to(int log) {
         *this << "\n";
         write_all(log);
-        if (log != STDERR_FILENO) {
-            write_all(STDERR_FILENO);
+        if (log != kStandardError) {
+            write_all(kStandardError);
         }
         length_ = 0;
     }
@@ -98,7 +95,12 @@ private:
     void write_all(int descriptor) const {
         std::size_t done = 0;
         while (done < length_) {
+#ifdef _WIN32
+            const int wrote =
+                _write(descriptor, &text_.at(done), static_cast<unsigned>(length_ - done));
+#else
             const ssize_t wrote = ::write(descriptor, &text_.at(done), length_ - done);
+#endif
             if (wrote <= 0) {
                 return;
             }
@@ -108,6 +110,22 @@ private:
 
     std::array<char, 1024> text_{};
     std::size_t length_ = 0;
+};
+
+#ifndef _WIN32
+
+// The signals a program gets when it crashes, and what each means.
+struct Fatal {
+    int number;
+    std::string_view name;
+    std::string_view meaning;
+};
+constexpr std::array kFatal = {
+    Fatal{.number = SIGSEGV, .name = "SIGSEGV", .meaning = "memory it may not touch"},
+    Fatal{.number = SIGBUS, .name = "SIGBUS", .meaning = "memory that is not there"},
+    Fatal{.number = SIGILL, .name = "SIGILL", .meaning = "an instruction it cannot run"},
+    Fatal{.number = SIGFPE, .name = "SIGFPE", .meaning = "arithmetic that cannot be done"},
+    Fatal{.number = SIGABRT, .name = "SIGABRT", .meaning = "it was stopped by abort"},
 };
 
 // The instruction the thread was stopped at by the signal.
@@ -191,6 +209,127 @@ void on_signal(int number, siginfo_t* info, void* context) {
     static_cast<void>(std::raise(number));
 }
 
+#else
+
+// The exceptions Windows raises when a program crashes, and what each means.
+struct Fatal {
+    DWORD code;
+    std::string_view name;
+    std::string_view meaning;
+};
+constexpr std::array kFatal = {
+    Fatal{.code = EXCEPTION_ACCESS_VIOLATION,
+          .name = "EXCEPTION_ACCESS_VIOLATION",
+          .meaning = "memory it may not touch"},
+    Fatal{.code = EXCEPTION_IN_PAGE_ERROR,
+          .name = "EXCEPTION_IN_PAGE_ERROR",
+          .meaning = "memory that is not there"},
+    Fatal{.code = EXCEPTION_ILLEGAL_INSTRUCTION,
+          .name = "EXCEPTION_ILLEGAL_INSTRUCTION",
+          .meaning = "an instruction it cannot run"},
+    Fatal{.code = EXCEPTION_PRIV_INSTRUCTION,
+          .name = "EXCEPTION_PRIV_INSTRUCTION",
+          .meaning = "an instruction it may not run"},
+    Fatal{.code = EXCEPTION_INT_DIVIDE_BY_ZERO,
+          .name = "EXCEPTION_INT_DIVIDE_BY_ZERO",
+          .meaning = "arithmetic that cannot be done"},
+    Fatal{.code = EXCEPTION_STACK_OVERFLOW,
+          .name = "EXCEPTION_STACK_OVERFLOW",
+          .meaning = "its stack ran out"},
+};
+
+// Where the program was, innermost first, from `context`: the instruction
+// it stopped at, and each frame unwound from the one inside it by the
+// tables a 64-bit Windows program carries, so each after the first is where
+// a call returns to. For each, the file of the program or library it is in
+// and how far into it, as elsewhere.
+void write_trace(int log, CONTEXT context) {
+    Line line;
+    line << "crash: where it was, innermost first:";
+    line.to(log);
+    for (unsigned frame = 0; frame < kMostFrames && context.Rip != 0; ++frame) {
+        const std::uintptr_t address = context.Rip;
+        line << "crash:   #";
+        line.decimal(frame);
+        HMODULE module = nullptr;
+        std::array<char, MAX_PATH> name{};
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                   GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCSTR>(address), &module) != 0 &&
+            GetModuleFileNameA(module, name.data(), static_cast<DWORD>(name.size())) != 0) {
+            line << " \"" << name.data() << "\" ";
+            line.hex(address - reinterpret_cast<std::uintptr_t>(module));
+        } else {
+            line << " ";
+            line.hex(address);
+        }
+        line.to(log);
+        DWORD64 image = 0;
+        PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &image, nullptr);
+        if (function == nullptr) {
+            // A function that calls none keeps nothing on the stack but
+            // where it returns to.
+            context.Rip = *reinterpret_cast<const DWORD64*>(context.Rsp);
+            context.Rsp += sizeof(DWORD64);
+        } else {
+            void* handler_data = nullptr;
+            DWORD64 established = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, context.Rip, function, &context,
+                             &handler_data, &established, nullptr);
+        }
+    }
+}
+
+// The log to tell of a failure in, flushed; a second failure, in another
+// thread, while the first is being told, waits for the program to be
+// stopped.
+int begin_telling() {
+    static std::atomic<bool> telling{false};
+    if (telling.exchange(true)) {
+        while (true) {
+            Sleep(INFINITE);
+        }
+    }
+    return logging::flush();
+}
+
+LONG WINAPI on_exception(EXCEPTION_POINTERS* failure) {
+    const int log = begin_telling();
+    const EXCEPTION_RECORD& record = *failure->ExceptionRecord;
+    Line line;
+    line << "crash: the program crashed: ";
+    const auto* fatal = std::ranges::find(kFatal, record.ExceptionCode, &Fatal::code);
+    if (fatal != kFatal.end()) {
+        line << fatal->meaning << " (" << fatal->name << ")";
+    } else {
+        line << "Windows' exception ";
+        line.hex(record.ExceptionCode);
+    }
+    if (record.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record.NumberParameters >= 2) {
+        line << ", at ";
+        line.hex(record.ExceptionInformation[1]);
+    }
+    line.to(log);
+    write_trace(log, *failure->ContextRecord);
+    // Stopped as it would have been, now that what it was doing is said.
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void on_abort(int /*number*/) {
+    const int log = begin_telling();
+    Line line;
+    line << "crash: the program crashed: it was stopped by abort (SIGABRT)";
+    line.to(log);
+    // From here, so the trace begins with this handler and abort.
+    CONTEXT context{};
+    RtlCaptureContext(&context);
+    write_trace(log, context);
+    static_cast<void>(std::signal(SIGABRT, SIG_DFL));
+    static_cast<void>(std::raise(SIGABRT));
+}
+
+#endif
+
 void on_terminate() noexcept {
     if (const std::exception_ptr thrown = std::current_exception()) {
         try {
@@ -209,6 +348,13 @@ void on_terminate() noexcept {
 } // namespace
 
 void watch() {
+#ifdef _WIN32
+    // Room kept on the main thread's stack for telling of it running out.
+    ULONG kept = 64 * 1024;
+    static_cast<void>(SetThreadStackGuarantee(&kept));
+    static_cast<void>(SetUnhandledExceptionFilter(on_exception));
+    static_cast<void>(std::signal(SIGABRT, on_abort));
+#else
     // The first trace loads what backtrace needs, which allocates: done now,
     // not in a handler.
     std::array<void*, 1> first{};
@@ -226,6 +372,7 @@ void watch() {
     for (const Fatal& fatal : kFatal) {
         static_cast<void>(sigaction(fatal.number, &action, nullptr));
     }
+#endif
     std::set_terminate(on_terminate);
 }
 

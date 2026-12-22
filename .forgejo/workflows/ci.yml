@@ -1,5 +1,6 @@
-# Checks every push and pull request on x86-64 Linux and on an arm64 Mac, and
-# publishes each good build of main for Linux as the release tagged "latest".
+# Checks every push and pull request on x86-64 Linux and on an arm64 Mac,
+# builds for Windows on Linux, and publishes each good build of main for
+# Linux and Windows as the release tagged "latest".
 #
 # The Linux job runs in the Steam Runtime 4 SDK image, so the programs run
 # wherever that runtime does, the Steam Deck included. The image has no
@@ -60,11 +61,16 @@ jobs:
       - name: Package
         run: uv run build.py package
 
+      # Built with llvm-mingw, which the build downloads. Nothing here can
+      # run it, so it is not checked.
+      - name: Package for Windows
+        run: uv run build.py --target windows-x86_64 package
+
       - name: Publish as the latest release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           RELEASE_TOKEN: ${{ github.token }}
-        run: uv run tools/publish_release.py latest build/dist/*.tar.gz
+        run: uv run tools/publish_release.py latest build/dist/*.tar.gz build/dist/*.zip
 
   macos:
     # A Mac whose runner runs jobs on it directly, with no container, and

@@ -16,7 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 # A frame as the program writes it: crash:   #3 "/path/to/ersatsz" 0x1a2b3c
 FRAME = re.compile(r'^crash:\s+#(\d+) "(.*)" (0x[0-9a-f]+)$')
@@ -33,6 +33,27 @@ def symbolizer() -> str:
     return found
 
 
+def linked_at(module: str) -> int:
+    """Where a Windows program or library was linked to be loaded, which
+    llvm-symbolizer counts its addresses from; 0 for any other file, or one
+    that is not here."""
+    try:
+        with open(module, "rb") as file:
+            start = file.read(4096)
+    except OSError:
+        return 0
+    if start[:2] != b"MZ":
+        return 0
+    # The DOS header says where the PE header is; the image base is 24 bytes
+    # into its optional header, which follows the 4-byte signature and the
+    # 20-byte file header, in a 64-bit program.
+    pe = int.from_bytes(start[0x3C:0x40], "little")
+    optional = pe + 4 + 20
+    if start[pe : pe + 4] != b"PE\0\0" or start[optional : optional + 2] != b"\x0b\x02":
+        return 0
+    return int.from_bytes(start[optional + 24 : optional + 32], "little")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("log", type=Path)
@@ -43,7 +64,8 @@ def main() -> int:
     for line in options.log.read_text(errors="replace").splitlines():
         if match := FRAME.match(line):
             number, module, offset = match.groups()
-            if options.program and Path(module).name == options.program.name:
+            # A Windows log names files as Windows does, with backslashes.
+            if options.program and PureWindowsPath(module).name == options.program.name:
                 module = str(options.program)
             frames.append((number, module, offset))
     if not frames:
@@ -54,7 +76,8 @@ def main() -> int:
     # is where a call returns to, just after the call, and the byte before it
     # is in the line that called.
     asked = "".join(
-        f'"{module}" {hex(int(offset, 16) - (number != "0"))}\n' for number, module, offset in frames
+        f'"{module}" {hex(linked_at(module) + int(offset, 16) - (number != "0"))}\n'
+        for number, module, offset in frames
     )
     answer = subprocess.run(
         [symbolizer(), "--output-style=JSON", "--demangle"],

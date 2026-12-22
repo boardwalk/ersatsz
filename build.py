@@ -8,6 +8,10 @@
                                          scripts' types, verify the recorded checksums
                                          and compare rendered frames with their references
     uv run build.py package              build release and archive it into build/dist/
+    uv run build.py --target windows-x86_64 package
+                                         the same for Windows, built on Linux with
+                                         llvm-mingw: build and package only, as nothing
+                                         here can run it
     uv run build.py lint                 clang-tidy over our C++, then Luau's type checker
                                          and linter over assets/interface
     uv run build.py format               clang-format our C++ in place (--check only reports)
@@ -40,6 +44,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -52,6 +57,13 @@ BUILD = ROOT / "build"
 # Every machine builds with this major version of Clang, so that warnings,
 # code generation and anything else that could make two builds disagree match.
 LLVM_MAJOR = 23
+
+# Windows programs are built on Linux with llvm-mingw: Clang at LLVM_MAJOR for
+# x86_64-w64-mingw32, with mingw-w64's headers and import libraries, the
+# UCRT and libc++, in one release. Downloaded into build/tools.
+LLVM_MINGW_VERSION = "20261215"
+LLVM_MINGW_BUILD = "ucrt-ubuntu-22.04-x86_64"
+LLVM_MINGW_SHA256 = "7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be"
 
 # Fetched into vendor/SDL when that directory is missing. Once it exists it is
 # used as it is, so it can be patched in place. To move to another release,
@@ -101,6 +113,9 @@ class Library:
     # The archive's top-level directory, and a file that shows vendor/<name> is populated.
     archive_dir: str
     marker: str
+    # Its licence, relative to vendor/<name>, which goes with the programs it
+    # is compiled into.
+    licence: str
     # Which files to compile (none, if the library is only headers) and where
     # the library finds its own headers, relative to vendor/<name>.
     sources: tuple[str, ...]
@@ -142,6 +157,7 @@ LIBRARIES = [
         url="https://github.com/luau-lang/luau/archive/refs/tags/{version}.tar.gz",
         archive_dir="luau-{version}",
         marker="Sources.cmake",
+        licence="LICENSE.txt",
         sources=tuple(f"{part}/src/*.cpp" for part in LUAU_PARTS),
         include_dirs=tuple(f"{part}/include" for part in LUAU_PARTS),
         public_include_dirs=("VM/include", "Compiler/include"),
@@ -156,6 +172,7 @@ LIBRARIES = [
         url="https://github.com/luau-lang/luau/archive/refs/tags/{version}.tar.gz",
         archive_dir="luau-{version}",
         marker="Sources.cmake",
+        licence="LICENSE.txt",
         sources=("Analysis/src/*.cpp", "Config/src/*.cpp"),
         include_dirs=tuple(f"{part}/include" for part in ("Analysis", "Config", *LUAU_PARTS)),
         public_include_dirs=("Analysis/include", "Config/include", "Ast/include", "Common/include"),
@@ -173,6 +190,7 @@ LIBRARIES = [
         url="https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v{version}.tar.gz",
         archive_dir="JoltPhysics-{version}",
         marker="Jolt/Jolt.h",
+        licence="LICENSE",
         sources=("Jolt/**/*.cpp",),
         include_dirs=(".",),
         public_include_dirs=(".",),
@@ -192,6 +210,7 @@ LIBRARIES = [
         url="https://github.com/LMDB/lmdb/archive/refs/tags/LMDB_{version}.tar.gz",
         archive_dir="lmdb-LMDB_{version}",
         marker="libraries/liblmdb/lmdb.h",
+        licence="libraries/liblmdb/LICENSE",
         sources=("libraries/liblmdb/mdb.c", "libraries/liblmdb/midl.c"),
         include_dirs=("libraries/liblmdb",),
         public_include_dirs=("libraries/liblmdb",),
@@ -206,6 +225,7 @@ LIBRARIES = [
         url="https://monocypher.org/download/monocypher-{version}.tar.gz",
         archive_dir="monocypher-{version}",
         marker="src/monocypher.h",
+        licence="LICENCE.md",
         sources=("src/monocypher.c",),
         include_dirs=("src",),
         public_include_dirs=("src",),
@@ -222,6 +242,7 @@ LIBRARIES = [
         url="https://github.com/facebook/zstd/releases/download/v{version}/zstd-{version}.tar.gz",
         archive_dir="zstd-{version}",
         marker="lib/zstd.h",
+        licence="LICENSE",
         sources=("lib/common/*.c", "lib/compress/*.c", "lib/decompress/*.c"),
         include_dirs=("lib", "lib/common"),
         public_include_dirs=("lib",),
@@ -238,6 +259,7 @@ LIBRARIES = [
         url="https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-{version}.tar.gz",
         archive_dir="Vulkan-Headers-vulkan-sdk-{version}",
         marker="include/vulkan/vulkan_core.h",
+        licence="LICENSE.md",
         sources=(),
         include_dirs=(),
         public_include_dirs=("include",),
@@ -250,6 +272,7 @@ LIBRARIES = [
         url="https://github.com/zeux/volk/archive/refs/tags/vulkan-sdk-{version}.tar.gz",
         archive_dir="volk-vulkan-sdk-{version}",
         marker="volk.h",
+        licence="LICENSE.md",
         sources=("volk.c",),
         include_dirs=(".",),
         public_include_dirs=(".",),
@@ -263,6 +286,7 @@ LIBRARIES = [
         url="https://github.com/charles-lunarg/vk-bootstrap/archive/refs/tags/v{version}.tar.gz",
         archive_dir="vk-bootstrap-{version}",
         marker="src/VkBootstrap.h",
+        licence="LICENSE.txt",
         sources=("src/VkBootstrap.cpp",),
         include_dirs=("src",),
         public_include_dirs=("src",),
@@ -279,6 +303,7 @@ LIBRARIES = [
         url="https://github.com/nothings/stb/archive/{version}.tar.gz",
         archive_dir="stb-{version}",
         marker="stb_truetype.h",
+        licence="LICENSE",
         sources=(),
         include_dirs=(),
         public_include_dirs=(".",),
@@ -291,6 +316,7 @@ LIBRARIES = [
         url="https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/refs/tags/v{version}.tar.gz",
         archive_dir="VulkanMemoryAllocator-{version}",
         marker="include/vk_mem_alloc.h",
+        licence="LICENSE.txt",
         sources=(),
         include_dirs=(),
         public_include_dirs=("include",),
@@ -309,6 +335,7 @@ LIBRARIES = [
         url="https://github.com/wolfpld/tracy/archive/refs/tags/v{version}.tar.gz",
         archive_dir="tracy-{version}",
         marker="public/TracyClient.cpp",
+        licence="LICENSE",
         sources=("public/TracyClient.cpp",),
         include_dirs=("public",),
         public_include_dirs=("public",),
@@ -679,8 +706,8 @@ SANITIZER_PREFIX = "-fsanitize="
 @dataclass(frozen=True)
 class Target:
     """The machine the output runs on. Everything below takes one of these
-    instead of asking what it is running on, so that cross-compiling can be
-    added later. Today the only target offered is the host."""
+    instead of asking what it is running on: the host, or Windows built on
+    Linux (chosen_target)."""
 
     os: str  # "macos", "linux" or "windows"
     arch: str  # "arm64" or "x86_64"
@@ -703,12 +730,28 @@ def host_target() -> Target:
         fail(f"unsupported host: {platform.system()} {platform.machine()}")
 
 
+def chosen_target(name: str | None) -> Target:
+    """The target named on the command line: the host, or Windows from Linux."""
+    host = host_target()
+    if name is None or name == host.name:
+        return host
+    if name == "windows-x86_64" and host.name == "linux-x86_64":
+        return Target("windows", "x86_64")
+    fail(f"cannot build for {name} on {host.name}")
+
+
 @dataclass(frozen=True)
 class Toolchain:
     root: Path  # the LLVM installation; tools are in root/bin
+    # The target's prefix on the compiler's name when cross-compiling, as in
+    # x86_64-w64-mingw32-clang++.
+    triple: str = ""
 
     def tool(self, name: str) -> Path:
         return self.root / "bin" / (name + (".exe" if os.name == "nt" else ""))
+
+    def compiler(self, name: str) -> Path:
+        return self.tool(f"{self.triple}-{name}" if self.triple else name)
 
 
 def clang_major(clangxx: Path) -> int | None:
@@ -750,10 +793,26 @@ def find_toolchain() -> Toolchain:
     )
 
 
+def cross_toolchain(target: Target) -> Toolchain:
+    """llvm-mingw, for Windows programs built on Linux."""
+    name = f"llvm-mingw-{LLVM_MINGW_VERSION}-{LLVM_MINGW_BUILD}"
+    url = f"https://github.com/mstorsjo/llvm-mingw/releases/download/{LLVM_MINGW_VERSION}/{name}.tar.xz"
+    dest = BUILD / "tools" / name
+    triple = f"{target.arch}-w64-mingw32"
+    fetch(name, url, LLVM_MINGW_SHA256, dest, f"bin/{triple}-clang++")
+    toolchain = Toolchain(dest, triple)
+    major = clang_major(toolchain.compiler("clang++"))
+    if major != LLVM_MAJOR:
+        fail(f"{name} has Clang {major}, not {LLVM_MAJOR}; see LLVM_MINGW_VERSION in build.py")
+    return toolchain
+
+
 def standard_library_link_args(toolchain: Toolchain, target: Target) -> list[str]:
     """How programs get the C++ standard library."""
     if target.os == "windows":
-        return ["-fuse-ld=lld"]
+        # libc++, its unwinder and the threads library all linked in, so that
+        # a program needs only what Windows has.
+        return ["-static"]
     # Link LLVM's own libc++ statically. Left alone, Clang on macOS pairs LLVM's
     # headers with the system's older libc++, and on Linux it produces programs
     # that need a libc++ players do not have. This way a program depends only
@@ -777,6 +836,7 @@ class Built:
 
     include_dir: Path
     library: Path
+    licence: Path
     # What a file that includes its headers is compiled with, besides them.
     flags: list[str]
     # What a program it is linked into is linked with: it and what it needs.
@@ -793,14 +853,14 @@ def fetch(name: str, url: str, sha256: str, dest: Path, marker: str, bare: bool 
         return
     downloads = BUILD / "downloads"
     downloads.mkdir(parents=True, exist_ok=True)
-    archive = downloads / f"{name}.tar.gz"
+    archive = downloads / (name + (".tar.xz" if url.endswith(".tar.xz") else ".tar.gz"))
     if not archive.exists():
         print(f"Fetching {url}")
         urllib.request.urlretrieve(url, archive)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     if digest != sha256:
         archive.unlink()
-        fail(f"{name}.tar.gz has SHA-256 {digest}, expected {sha256}")
+        fail(f"{archive.name} has SHA-256 {digest}, expected {sha256}")
     unpacked = downloads / "unpacked"
     shutil.rmtree(unpacked, ignore_errors=True)
     with tarfile.open(archive) as tar:
@@ -876,12 +936,19 @@ def fetch_slang(host: Target) -> Path:
 
 
 def build_with_cmake(
-    name: str, source: Path, options: list[str], toolchain: Toolchain, target: Target, pc: str
+    name: str,
+    source: Path,
+    options: list[str],
+    toolchain: Toolchain,
+    target: Target,
+    pc: str,
+    licence: str,
 ) -> Built:
     """Build a library as a static library with its own CMake, and install it
     under build/deps. Its own Ninja build decides what is out of date, so an
     edit anywhere in its source is picked up by the next build. pc is the
-    name of the pkg-config file it installs, which says how to use it."""
+    name of the pkg-config file it installs, which says how to use it, and
+    licence its licence's file in source."""
     work = BUILD / "deps" / target.name / name
     build_dir = work / "build"
     prefix = work / "install"
@@ -891,8 +958,8 @@ def build_with_cmake(
     configure = [
         cmake, "-S", str(source), "-B", str(build_dir), "-G", "Ninja",
         f"-DCMAKE_MAKE_PROGRAM={ninja}",
-        f"-DCMAKE_C_COMPILER={toolchain.tool('clang')}",
-        f"-DCMAKE_CXX_COMPILER={toolchain.tool('clang++')}",
+        f"-DCMAKE_C_COMPILER={toolchain.compiler('clang')}",
+        f"-DCMAKE_CXX_COMPILER={toolchain.compiler('clang++')}",
         "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
         f"-DCMAKE_INSTALL_PREFIX={prefix}",
         "-DCMAKE_INSTALL_LIBDIR=lib",
@@ -901,6 +968,12 @@ def build_with_cmake(
     ]  # fmt: skip
     if target.os == "macos":
         configure.append(f"-DCMAKE_OBJC_COMPILER={toolchain.tool('clang')}")
+    if target != host_target():
+        configure += [
+            "-DCMAKE_SYSTEM_NAME=Windows",
+            f"-DCMAKE_SYSTEM_PROCESSOR={target.arch}",
+            f"-DCMAKE_RC_COMPILER={toolchain.compiler('windres')}",
+        ]
     configured_with = work / "configure-args.txt"
     wanted = "\n".join(configure)
     if (
@@ -946,6 +1019,7 @@ def build_with_cmake(
     return Built(
         include_dir=prefix / "include",
         library=library,
+        licence=source / licence,
         flags=[flag for flag in cflags if not flag.startswith("-I")],
         link_args=[str(library), *(arg for arg in listed if arg != own and not arg.startswith("-L"))],
     )
@@ -955,7 +1029,7 @@ def build_sdl(toolchain: Toolchain, target: Target) -> Built:
     fetch_sdl()
     options = ["-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_TEST_LIBRARY=OFF", "-DSDL_TESTS=OFF",
                "-DSDL_EXAMPLES=OFF"]  # fmt: skip
-    return build_with_cmake("SDL", SDL_DIR, options, toolchain, target, "sdl3.pc")
+    return build_with_cmake("SDL", SDL_DIR, options, toolchain, target, "sdl3.pc", "LICENSE.txt")
 
 
 def build_curl(toolchain: Toolchain, target: Target) -> Built:
@@ -978,7 +1052,7 @@ def build_curl(toolchain: Toolchain, target: Target) -> Built:
     ]  # fmt: skip
     options = [f"-D{option}=OFF" for option in off]
     options += [f"-DCURL_DISABLE_{part}=ON" for part in disabled]
-    return build_with_cmake("curl", CURL_DIR, options, toolchain, target, "libcurl.pc")
+    return build_with_cmake("curl", CURL_DIR, options, toolchain, target, "libcurl.pc", "COPYING")
 
 
 def read_pkgconfig(path: Path) -> dict[str, str]:
@@ -1018,6 +1092,9 @@ class Plan:
     out_dir: Path
     ninja_file: Path
     programs: dict[str, Path]  # module name -> executable
+    # The licences of what is compiled into the programs players get, by
+    # the library's name.
+    licences: dict[str, Path]
 
 
 def write_ninja(
@@ -1039,6 +1116,10 @@ def write_ninja(
     link_flags += standard_library_link_args(toolchain, target)
     if target.os != "windows":
         link_flags.append("-pthread")
+    else:
+        # Windows' own libraries that our code and the libraries we compile
+        # call: its sockets (src/net), and the user's name (Tracy's client).
+        link_flags += ["-lws2_32", "-lsecur32"]
 
     # Libraries are optimised even in debug builds, where their assertions stay
     # on, because an unoptimised interpreter or physics step is too slow to play with.
@@ -1057,7 +1138,7 @@ def write_ninja(
         "# Generated by build.py. Do not edit; run `uv run build.py` instead.",
         "ninja_required_version = 1.11",
         f"builddir = {ninja_path(out_dir)}",
-        f"cxx = {shell_join([str(toolchain.tool('clang++'))])}",
+        f"cxx = {shell_join([str(toolchain.compiler('clang++'))])}",
         "",
         "rule cxx",
         "  command = $cxx $flags -MD -MF $out.d -c $in -o $out",
@@ -1066,7 +1147,7 @@ def write_ninja(
         "  description = CXX $in",
         "",
         "rule cc",
-        f"  command = {shell_join([str(toolchain.tool('clang'))])} $flags -MD -MF $out.d -c $in -o $out",
+        f"  command = {shell_join([str(toolchain.compiler('clang'))])} $flags -MD -MF $out.d -c $in -o $out",
         "  depfile = $out.d",
         "  deps = gcc",
         "  description = CC $in",
@@ -1177,8 +1258,13 @@ def write_ninja(
     lines.append("")
 
     programs: dict[str, Path] = {}
+    licences: dict[str, Path] = {}
     for module in MODULES:
         if module.program is None:
+            continue
+        # Built for another machine, nothing here can run the checks and
+        # tools, so only what players get is built.
+        if target != host_target() and not module.shipped:
             continue
         exe = out_dir / "bin" / (module.program + target.exe_suffix)
         programs[module.name] = exe
@@ -1197,6 +1283,11 @@ def write_ninja(
         for name in linked:
             libs = built[name].link_args + libs
         lines += [line, f"  libs = {shell_join(libs)}"]
+        if module.shipped:
+            for library in with_dependencies(wanted):
+                licences[library.vendor or library.name] = library.dir / library.licence
+            for name in linked:
+                licences[name] = built[name].licence
     lines += ["", "default " + " ".join(ninja_path(exe) for exe in programs.values()), ""]
 
     ninja_file = out_dir / "build.ninja"
@@ -1208,33 +1299,42 @@ def write_ninja(
         cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     write_if_changed(out_dir / "compile_commands.json", database)
-    write_if_changed(ROOT / "compile_commands.json", database)
-    return Plan(out_dir, ninja_file, programs)
+    # The one at the root, which editors read, is the machine's own.
+    if target == host_target():
+        write_if_changed(ROOT / "compile_commands.json", database)
+    return Plan(out_dir, ninja_file, programs, licences)
 
 
 # --- Commands -----------------------------------------------------------------
 
 
-def prepare(config: str) -> tuple[Toolchain, Plan]:
-    target = host_target()
-    toolchain = find_toolchain()
+def prepare(config: str, target: Target) -> tuple[Toolchain, Plan]:
+    toolchain = find_toolchain() if target == host_target() else cross_toolchain(target)
     built = {"SDL": build_sdl(toolchain, target), "curl": build_curl(toolchain, target)}
     return toolchain, write_ninja(toolchain, target, config, built)
 
 
 def command_build(args: argparse.Namespace) -> Plan:
-    _, plan = prepare(args.config)
+    _, plan = prepare(args.config, chosen_target(args.target))
     run([require_tool("ninja"), "-f", str(plan.ninja_file)])
     return plan
 
 
+def require_host(args: argparse.Namespace) -> None:
+    """Stop if the command would run programs built for another machine."""
+    if chosen_target(args.target) != host_target():
+        fail(f"{args.command} runs what it builds, so only for {host_target().name}")
+
+
 def command_run(args: argparse.Namespace) -> None:
+    require_host(args)
     plan = command_build(args)
     program_args = args.args[1:] if args.args[:1] == ["--"] else args.args
     sys.exit(subprocess.run([plan.programs[args.program], *program_args]).returncode)
 
 
 def command_check(args: argparse.Namespace) -> None:
+    require_host(args)
     plan = command_build(args)
     # What the check writes goes in a folder of the system's for temporary
     # files, never in the repository. It goes away when the check passes, and
@@ -1414,31 +1514,50 @@ def compare_images(frame: Path, reference: Path) -> None:
 
 
 def command_package(args: argparse.Namespace) -> None:
-    """Archive the release programs as build/dist/ersatsz-<target>.tar.gz."""
+    """Archive the release programs as build/dist/ersatsz-<target>.tar.gz, or
+    .zip for Windows, where that is what people open."""
     args.config = "release"
     plan = command_build(args)
-    name = f"ersatsz-{host_target().name}"
-    archive = BUILD / "dist" / f"{name}.tar.gz"
+    target = chosen_target(args.target)
+    name = f"ersatsz-{target.name}"
+    # What goes in, by where it goes: a file's path, or its bytes.
+    files: dict[str, Path | bytes] = {}
+    for module in MODULES:
+        if module.program and module.shipped:
+            program = plan.programs[module.name]
+            files[program.name] = program
+    # The client carries these fonts inside it, and their licences ask to
+    # travel with them; and so do those of the libraries compiled into it.
+    for font in FONTS:
+        files[f"licences/{font.licence_file}"] = font.licence
+    for library, licence in sorted(plan.licences.items()):
+        files[f"licences/{library}-{licence.name}"] = licence
+    # And the shaders AMD's FidelityFX code is compiled into.
+    files["licences/FidelityFX-MIT.txt"] = fidelityfx_licence()
+    # The game's own files, read from beside it, and so can be changed while
+    # it runs.
+    for pattern in SHIPPED_ASSETS:
+        for asset in sorted((ROOT / "assets").glob(pattern)):
+            files[asset.relative_to(ROOT).as_posix()] = asset
+
+    archive = BUILD / "dist" / (name + (".zip" if target.os == "windows" else ".tar.gz"))
     archive.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(archive, "w:gz") as tar:
-        for module in MODULES:
-            if module.program and module.shipped:
-                program = plan.programs[module.name]
-                tar.add(program, arcname=f"{name}/{program.name}")
-        # The client carries these fonts inside it, and their licences ask
-        # to travel with them.
-        for font in FONTS:
-            tar.add(font.licence, arcname=f"{name}/licences/{font.licence_file}")
-        # And the shaders AMD's FidelityFX code is compiled into.
-        licence = fidelityfx_licence()
-        entry = tarfile.TarInfo(f"{name}/licences/FidelityFX-MIT.txt")
-        entry.size = len(licence)
-        tar.addfile(entry, io.BytesIO(licence))
-        # The game's own files, read from beside it, and so can be changed
-        # while it runs.
-        for pattern in SHIPPED_ASSETS:
-            for asset in sorted((ROOT / "assets").glob(pattern)):
-                tar.add(asset, arcname=f"{name}/{asset.relative_to(ROOT)}")
+    if target.os == "windows":
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipped:
+            for inside, what in files.items():
+                if isinstance(what, Path):
+                    zipped.write(what, f"{name}/{inside}")
+                else:
+                    zipped.writestr(f"{name}/{inside}", what)
+    else:
+        with tarfile.open(archive, "w:gz") as tar:
+            for inside, what in files.items():
+                if isinstance(what, Path):
+                    tar.add(what, arcname=f"{name}/{inside}")
+                else:
+                    entry = tarfile.TarInfo(f"{name}/{inside}")
+                    entry.size = len(what)
+                    tar.addfile(entry, io.BytesIO(what))
     print(f"wrote {archive.relative_to(ROOT)}")
 
 
@@ -1457,6 +1576,7 @@ def command_publish(args: argparse.Namespace) -> None:
     those not there already, and write the manifest the game carries. A file
     the manifest no longer names is kept for PUBLISHED_FOR_DAYS after, for
     the releases that still fetch it, and then taken away."""
+    require_host(args)
     args.config = "release"
     plan = command_build(args)
     PUBLISHED_TO.mkdir(parents=True, exist_ok=True)
@@ -1551,8 +1671,9 @@ def check_seam() -> None:
 
 
 def command_lint(args: argparse.Namespace) -> None:
+    require_host(args)
     check_seam()
-    toolchain, plan = prepare(args.config)
+    toolchain, plan = prepare(args.config, host_target())
     tidy = str(toolchain.tool("clang-tidy"))
 
     def check(source: Path) -> subprocess.CompletedProcess[str]:
@@ -1625,6 +1746,9 @@ def main() -> None:
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description="Build ersatsz.")
     parser.add_argument("--config", choices=list(CONFIGS), default="debug")
+    parser.add_argument(
+        "--target", help=f"what to build for: by default this machine, {host_target().name}"
+    )
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("build", help="build everything (the default)")
     run_parser = commands.add_parser("run", help="build, then run a program")
