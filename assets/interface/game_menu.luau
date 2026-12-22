@@ -1,16 +1,16 @@
 -- The menu of a game being played, which F1 or whatever is bound to
 -- show_menu opens and closes: back to the game, another player when there is
--- room for one, the controls, the settings, and to quit. The game goes on
--- behind it.
+-- room for one, the controls, the settings, the menu the game begins with if
+-- it began there, and to quit. The game goes on behind it.
 --
 --   local menu = require("./game_menu")
 --   menu.toggle()                      opens it, or closes it
 --   menu.open(key)                     opens it with a choice in focus: the
 --                                      first, or the one with that key
---   menu.frame(may_add_player, away)   once a frame: brings it up to date
---                                      when whether another player may join
---                                      changes, and closes it once something
---                                      chosen from it is shown (`away`)
+--   menu.frame(facts, away)            once a frame: brings it up to date
+--                                      when what may be chosen changes, and
+--                                      closes it once something chosen from
+--                                      it is shown (`away`)
 
 local host = require("@host")
 local ui = require("./ui")
@@ -22,6 +22,7 @@ local menu = {}
 local WIDTH = 220
 
 local may_add = false
+local may_leave = false
 
 local window: ui.Window
 
@@ -51,6 +52,14 @@ local function view(): ui.Node
     table.insert(column, choice("Settings", "settings", function()
         settings_panel.open()
     end))
+    if may_leave then
+        table.insert(
+            column,
+            choice("Main menu", "main_menu", function()
+                host.request({ what = "main_menu" })
+            end)
+        )
+    end
     table.insert(
         column,
         choice("Quit", "quit", function()
@@ -86,9 +95,9 @@ function menu.toggle()
     end
 end
 
-function menu.frame(may_add_player: boolean, away: boolean)
-    local changed = may_add_player ~= may_add
-    may_add = may_add_player
+function menu.frame(facts: host.Facts, away: boolean)
+    local changed = facts.may_add_player ~= may_add or facts.may_leave ~= may_leave
+    may_add, may_leave = facts.may_add_player, facts.may_leave
     if not window:is_open() then
         return
     end

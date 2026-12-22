@@ -81,6 +81,7 @@ export type Facts = {
     menu: Menu?,
     joining: Joining?,
     may_add_player: boolean,
+    may_leave: boolean,
     controls: Controls?,
     timing: Timing?,
 }
@@ -90,6 +91,7 @@ export type Facts = {
 export type Request =
     | { what: "play" }
     | { what: "quit" }
+    | { what: "main_menu" }
     | { what: "host", address: string }
     | { what: "connect", address: string }
     | { what: "cancel" }

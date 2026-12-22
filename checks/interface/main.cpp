@@ -651,6 +651,18 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     static_cast<void>(frame(main, untimed));
     show_menu();
     expect(frame(main, untimed).size() == closed, "what opens it closes what it opened");
+    interface::Facts begun_there = untimed;
+    begun_there.may_leave = true;
+    static_cast<void>(frame(main, begun_there));
+    show_menu();
+    key("down");
+    key("down");
+    key("down");
+    static_cast<void>(press("south"));
+    const std::vector<interface::Request> leaving = main.take_requests();
+    expect(only<interface::MainMenu>(leaving) != nullptr,
+           "it can be left for the menu the game began at, if it did");
+    show_menu();
     interface::Facts at_menu = untimed;
     at_menu.menu = interface::Menu{.told = "", .busy = false, .address = ""};
     const std::size_t choices = frame(main, at_menu).size();

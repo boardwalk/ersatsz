@@ -51,6 +51,12 @@ struct Cancel {
 
 // ---- Asked while the game is played ----
 
+// To leave this game, or the server it is on, for the menu the game begins
+// with (Facts::may_leave).
+struct MainMenu {
+    static constexpr std::string_view kWhat = "main_menu";
+};
+
 // For another player to join on this screen, who then says with which
 // device, and who they are (interface::Joining).
 struct AddPlayer {
@@ -158,6 +164,7 @@ struct StayOut {
 
 template <typename Fields> void describe(Fields& /*fields*/, Play& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, Quit& /*asked*/) {}
+template <typename Fields> void describe(Fields& /*fields*/, MainMenu& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, HostServer& asked) {
     fields("address", asked.address);
 }
@@ -210,9 +217,9 @@ template <typename Fields> void describe(Fields& /*fields*/, ResetControls& /*as
 template <typename Fields> void describe(Fields& /*fields*/, SwapSticks& /*asked*/) {}
 
 using Request =
-    std::variant<Play, Quit, HostServer, Connect, Cancel, AddPlayer, LoginPage, LoginSaved, Login,
-                 Join, NamePage, JoinNew, Back, StayOut, ShowControls, CloseControls,
-                 ControlsDevice, EditControl, DoneControl, Bind, StopBinding, SetWay, Unbind,
-                 ResetControl, ResetControls, SwapSticks>;
+    std::variant<Play, Quit, MainMenu, HostServer, Connect, Cancel, AddPlayer, LoginPage,
+                 LoginSaved, Login, Join, NamePage, JoinNew, Back, StayOut, ShowControls,
+                 CloseControls, ControlsDevice, EditControl, DoneControl, Bind, StopBinding, SetWay,
+                 Unbind, ResetControl, ResetControls, SwapSticks>;
 
 } // namespace interface

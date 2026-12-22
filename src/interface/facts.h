@@ -198,8 +198,9 @@ template <typename Fields> void describe(Fields& fields, Timing& timing) {
 // All the client says: the frame's number, which --frames takes to play a
 // recording up to it; a few lines from the scene, where the character is
 // and how the game is going; the menu, while the game is at it; a player
-// who is joining, while one is; and how fast the game is going, once that
-// has been measured.
+// who is joining, while one is; whether another may join; whether there is a
+// menu to leave the game for; and how fast the game is going, once that has
+// been measured.
 struct Facts {
     static constexpr std::string_view kType = "Facts";
     std::uint64_t frame = 0;
@@ -207,6 +208,7 @@ struct Facts {
     std::optional<Menu> menu;
     std::optional<Joining> joining;
     bool may_add_player = false;
+    bool may_leave = false;
     std::optional<Controls> controls;
     std::optional<Timing> timing;
 };
@@ -216,6 +218,7 @@ template <typename Fields> void describe(Fields& fields, Facts& facts) {
     fields("menu", facts.menu);
     fields("joining", facts.joining);
     fields("may_add_player", facts.may_add_player);
+    fields("may_leave", facts.may_leave);
     fields("controls", facts.controls);
     fields("timing", facts.timing);
 }

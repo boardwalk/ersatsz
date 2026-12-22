@@ -21,7 +21,7 @@ local settings_panel = require("./settings_panel")
 local SIZE = 13
 
 -- What the client last told the interface.
-local facts: host.Facts = { frame = 0, status = {}, may_add_player = false }
+local facts: host.Facts = { frame = 0, status = {}, may_add_player = false, may_leave = false }
 
 local function lines_of(): { string }
     local lines: { string } = {}
@@ -124,7 +124,7 @@ local entry: host.Entry = {
         settings_panel.frame()
         controls_panel.frame(given.controls)
         local away = settings_panel.is_open() or controls_panel.is_open()
-        game_menu.frame(given.may_add_player, away)
+        game_menu.frame(given, away)
         join_panel.frame(given.joining)
         main_menu.frame(given.menu, away)
         ui.frame(width, height)

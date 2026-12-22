@@ -57,7 +57,8 @@ interface toolkit, for debugging and for polished game interfaces alike.
      `gallery.luau` and the `widgets` picture check.
    - F1 or start opens a menu (`game_menu.luau`, 2026-12-22, the user: a
      traditional vertical list, not things hung off the settings panel):
-     Resume, Add a player, Controls, Settings, Quit. The menu the game
+     Resume, Add a player, Controls, Settings, Main menu (leaves the game,
+     only where it began at the menu: `Facts::may_leave`), Quit. The menu the game
      begins with has Controls and Settings too. New windows go in the menu.
    - The settings panel (`settings_panel.luau`) is fed by
      `require("settings")` (`src/interface/settings_script.*`), which sets

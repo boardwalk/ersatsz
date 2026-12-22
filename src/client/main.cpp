@@ -500,6 +500,8 @@ struct Interface {
 
 struct Asked {
     bool quit = false;
+    // To leave the game for the menu.
+    bool leave = false;
     bool screenshot = false;
     // The window is on another screen, or its screen shows frames at
     // another rate.
@@ -1033,6 +1035,8 @@ struct Session {
     client::Recorder* recorder = nullptr;
     std::filesystem::path recorded_to;
     const client::Recording* replay = nullptr;
+    // Whether it began at the menu, which it can be left for.
+    bool from_menu = false;
 };
 
 // The next frame to play, and what comes to the stage for it: the next of
@@ -1274,27 +1278,37 @@ void record(const Session& session, const Asked& asked, const Frame& played, cli
     }
 }
 
-// What the interface has asked of the stage, and not of the editor of the
-// bindings, which does it here, in handling the frame's events
+// Takes what has been asked of the program itself out of what the interface
+// has asked: to quit, as the window may be asked to as well, and to leave for
+// the menu.
+void hear_leaving(std::vector<interface::Request>& requests, Asked& asked) {
+    std::erase_if(requests, [&](const interface::Request& each) {
+        const bool quit = std::holds_alternative<interface::Quit>(each);
+        const bool leave = std::holds_alternative<interface::MainMenu>(each);
+        asked.quit = asked.quit || quit;
+        asked.leave = asked.leave || leave;
+        return quit || leave;
+    });
+}
+
+// What the interface has asked of the stage, and not of the program or the
+// editor of the bindings, which do it here, in handling the frame's events
 // or in drawing the frame before: nothing while a recording is played,
 // which nobody plays.
 std::vector<interface::Request> requests_of(Interface& interface, bindings::Editor& editor,
-                                            const Session& session) {
-    if (!interface.host || session.replay != nullptr) {
+                                            const Session& session, Asked& leaving) {
+    if (!interface.host) {
         return {};
     }
     std::vector<interface::Request> requests = interface.host->take_requests();
+    hear_leaving(requests, leaving);
     std::erase_if(requests, [&](const interface::Request& asked) {
         return editor.request(asked, SDL_GetTicksNS());
     });
+    if (session.replay != nullptr) {
+        requests.clear();
+    }
     return requests;
-}
-
-// Leaving the program, asked of the interface, is as asked of the window.
-void hear_quit(const std::vector<interface::Request>& requests, Asked& asked) {
-    asked.quit = asked.quit || std::ranges::any_of(requests, [](const interface::Request& each) {
-                     return std::holds_alternative<interface::Quit>(each);
-                 });
 }
 
 // Starts the interface: its type, and with a window, or when one is asked
@@ -1315,12 +1329,13 @@ bool start_interface(const Options& options, Interface& interface) {
 // again first if it is time to, with a window.
 void tell_interface(const Options& options, const client::Stage& stage, const TickTimer& timer,
                     Uint64 frame, FrameTimer& frames, std::optional<Readout>& readout,
-                    const bindings::Editor& editor, Interface& interface) {
+                    const bindings::Editor& editor, const Session& session, Interface& interface) {
     ZoneScopedN("telling the interface");
     if (!options.headless) {
         read_out(frames, readout);
     }
     interface.facts = interface_facts(stage, timer, readout, frame);
+    interface.facts.may_leave = session.from_menu;
     interface.facts.controls = editor.tell(SDL_GetTicksNS());
 }
 
@@ -1359,9 +1374,10 @@ void follow_wires(client::Stage& stage, bool& wires) {
 // or the recording played is over, counting them in `frame`. A recording
 // played in a window stays on its last frame until the window is closed;
 // with no window, its last frame is the last drawn. False, and says why, if
-// a frame could not be drawn.
+// a frame could not be drawn. `asked` is what was asked in the last frame.
 bool play(const Options& options, render::Renderer& renderer, client::Stage& stage,
-          SDL_Window* window, TickTimer& timer, Uint64& frame, const Session& session, bool& quit) {
+          SDL_Window* window, TickTimer& timer, Uint64& frame, const Session& session,
+          Asked& asked) {
     Interface interface;
     if (!start_interface(options, interface)) {
         return false;
@@ -1385,7 +1401,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         settings::poll();
         settings::poll(bindings::kBindings);
         follow_wires(stage, wires);
-        Asked asked;
+        asked = {};
         std::vector<SDL_Event> events;
         follow_window(window, stage, interface);
         Uint64 held = 0;
@@ -1394,12 +1410,11 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
             asked = handle_events(interface.host ? &*interface.host : nullptr, stage, controls,
                                   editor, shared, session.replay == nullptr ? &events : nullptr);
         }
-        std::vector<interface::Request> requests = requests_of(interface, editor, session);
-        hear_quit(requests, asked);
+        std::vector<interface::Request> requests = requests_of(interface, editor, session, asked);
         const Uint64 ticked = timer.nanoseconds;
         const std::optional<Frame> now = advance(options, session, stage, timer, clock, frame, over,
                                                  std::move(events), std::move(requests));
-        tell_interface(options, stage, timer, frame, frames, readout, editor, interface);
+        tell_interface(options, stage, timer, frame, frames, readout, editor, session, interface);
         if (over && options.headless) {
             return draw(renderer, stage, interface);
         }
@@ -1416,8 +1431,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
             record(session, asked, *now, stage, frame);
         }
         measure_frame(measure, renderer, asked, frame, held, timer.nanoseconds - ticked);
-        quit = asked.quit;
-        running = !asked.quit && !stage.over() &&
+        running = !asked.quit && !asked.leave && !stage.over() &&
                   (options.frame_limit == 0 || frame < options.frame_limit);
         FrameMark;
     }
@@ -1510,10 +1524,10 @@ std::unique_ptr<client::Stage> stage_from_menu(const Playing& playing,
     std::unique_ptr<client::Stage> stage;
     while (!stage) {
         // The menu has no host, and nothing of it is recorded.
-        bool quit = false;
+        Asked asked;
         good = play(playing.options, playing.renderer, *menu, playing.window, playing.timer,
-                    playing.frame, session, quit);
-        if (!good || quit || menu->chose() == client::MenuStage::Chose::Nothing) {
+                    playing.frame, session, asked);
+        if (!good || asked.quit || menu->chose() == client::MenuStage::Chose::Nothing) {
             return nullptr;
         }
         bool taken = false;
@@ -1527,10 +1541,11 @@ std::unique_ptr<client::Stage> stage_from_menu(const Playing& playing,
 }
 
 // The menu, and then what is chosen there; and the menu again once that is
-// over, as it is when nobody joins it after all. False if a frame could
+// left for it, or over, as it is when nobody joins it after all. False if a frame could
 // not be drawn.
 bool play_from_menu(const Playing& playing, const std::optional<std::filesystem::path>& keep,
                     client::Recorder& recorder, Session& session) {
+    session.from_menu = true;
     bool good = true;
     bool again = true;
     while (good && again) {
@@ -1540,10 +1555,10 @@ bool play_from_menu(const Playing& playing, const std::optional<std::filesystem:
             break;
         }
         start_recording(playing.options, *stage, recorder, session);
-        bool quit = false;
+        Asked asked;
         good = play(playing.options, playing.renderer, *stage, playing.window, playing.timer,
-                    playing.frame, session, quit);
-        again = !quit && stage->over();
+                    playing.frame, session, asked);
+        again = !asked.quit && (asked.leave || stage->over());
     }
     return good;
 }
@@ -1627,7 +1642,6 @@ int run(const Options& options) {
         .frame = frame,
     };
     bool good = true;
-    bool quit = false;
     if (begins_with_menu(options)) {
         good = play_from_menu(playing, keep, recorder, session);
     } else {
@@ -1639,7 +1653,8 @@ int run(const Options& options) {
             return 2;
         }
         start_recording(options, *stage, recorder, session);
-        good = play(options, *renderer, *stage, window, timer, frame, session, quit);
+        Asked asked;
+        good = play(options, *renderer, *stage, window, timer, frame, session, asked);
         if (good && stage->astray()) {
             logging::error(kLog, "the recording did not play as it went: it is of another build, "
                                  "or is not whole");
