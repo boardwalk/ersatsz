@@ -1108,41 +1108,25 @@ private:
         return in_room(room, room.piece().doorways.at(layout_.ways.at(way).to_door).sill);
     }
 
-    // The air of a way, as one place to be in; or, if its passage is so long
-    // that it would be more boxes than a place may have, as two or more,
-    // each beginning at a bend and much the same size.
+    // The air of a way, as one place to be in: from each sill to the next,
+    // and the bend that comes to. A bend's sills are where its square meets
+    // the passages to either side.
     void add_way(std::size_t way) {
         const std::vector<Spot>& bends = layout_.ways.at(way).bends;
         const bool drop = plan_.ways.at(way).kind == WayKind::Drop;
-        // From each sill to the next, and the bend that comes to. A bend's
-        // sills are where its square meets the passages to either side.
-        std::vector<std::vector<world::Box>> stretches;
-        std::size_t boxes = 0;
+        std::vector<world::Box> air;
         world::Cell from = sill_out(way);
         for (std::size_t at = 0; at <= bends.size(); ++at) {
-            stretches.emplace_back();
             if (at == bends.size()) {
-                join(from, sill_in(way), drop, stretches.back());
+                join(from, sill_in(way), drop, air);
             } else {
                 const world::Cell middle = middle_of(bends.at(at));
                 const world::Cell next =
                     at + 1 < bends.size() ? middle_of(bends.at(at + 1)) : sill_in(way);
-                join(from, towards(middle, from), false, stretches.back());
-                stretches.back().push_back(bend_box(bends.at(at)));
+                join(from, towards(middle, from), false, air);
+                air.push_back(bend_box(bends.at(at)));
                 from = towards(middle, next);
             }
-            boxes += stretches.back().size();
-        }
-        const std::size_t places =
-            std::max<std::size_t>((boxes + world::kMostSpaceBoxes - 1) / world::kMostSpaceBoxes, 1);
-        const std::size_t each = (boxes + places - 1) / places;
-        std::vector<world::Box> air;
-        for (const std::vector<world::Box>& stretch : stretches) {
-            if (!air.empty() && air.size() + stretch.size() > each) {
-                carver_.roofed(air);
-                air.clear();
-            }
-            air.insert(air.end(), stretch.begin(), stretch.end());
         }
         carver_.roofed(air);
     }

@@ -867,17 +867,15 @@ void check_made(const dungeon::MadeDungeon& made, MadeChecks& found) {
         }
     }
 
-    // A space for every room and at least one for every way, and two more
-    // for the way in: the passage from the west face to the start, and the
-    // trench down to it, which is the only one open to the sky. None is more
-    // boxes than a view can be cut into, and no two share any air.
+    // A space for every room and every way, and two more for the way in:
+    // the passage from the west face to the start, and the trench down to
+    // it, which is the only one open to the sky. No two share any air.
     found.spaces = found.spaces &&
-                   dungeon.spaces.size() >= made.plan.rooms.size() + made.plan.ways.size() + 2 &&
+                   dungeon.spaces.size() == made.plan.rooms.size() + made.plan.ways.size() + 2 &&
                    dungeon.open_spaces == 1;
     std::vector<world::Box> boxes;
     for (const world::Space& space : dungeon.spaces) {
-        found.spaces =
-            found.spaces && !space.boxes.empty() && space.boxes.size() <= world::kMostSpaceBoxes;
+        found.spaces = found.spaces && !space.boxes.empty();
         boxes.insert(boxes.end(), space.boxes.begin(), space.boxes.end());
     }
     for (std::size_t i = 0; i < boxes.size(); ++i) {
@@ -1033,7 +1031,6 @@ bool piece_is_sound(const dungeon::RoomPiece& piece) {
     const Cell block = {piece.size.x * dungeon::kColumnCells, piece.size.y * dungeon::kFloorCells,
                         piece.size.z * dungeon::kColumnCells};
     bool good = piece.size.x > 0 && piece.size.y > 0 && piece.size.z > 0 && !piece.air.empty() &&
-                piece.air.size() <= world::kMostSpaceBoxes &&
                 piece.paths.size() == piece.doorways.size() && !piece.doorways.empty() &&
                 stood_at(piece, piece.hub) && (piece.keys.size() >= 3 || !piece.gold.empty());
     // Its air is in its block, with rock left at the edges, and no two

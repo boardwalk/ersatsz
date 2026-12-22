@@ -10,13 +10,9 @@
 // Pieces say where the world is solid. A space says where it is hollow under a
 // roof, and which of that hollow belongs together as one place to be in.
 // Nothing collides with a space; it is there to answer "where am I?", which
-// is what decides how much of the world a player is shown. Whatever is in no
-// space is under the open sky.
+// frames the camera as outdoors or not. Whatever is in no space is under the
+// open sky.
 namespace world {
-
-// A space that a view may be cut into is made of no more boxes than this:
-// it is as many as the drawing of a place takes.
-constexpr std::size_t kMostSpaceBoxes = 16;
 
 struct Space {
     // The air of the space: whatever is in any of these.
