@@ -567,6 +567,8 @@ MODULES = [
     # Fetching what the game does not carry, into the user's cache.
     Module("fetch", uses=("assets", "seal", "files", "logging"), built=("curl",)),
     Module("settings", libraries=("Luau",)),
+    # Which button, stick or key does what, and what a player does with them.
+    Module("bindings", built=("SDL",)),
     Module("image", libraries=("stb",)),
     # Where things are, what the world is built from, and a level of it.
     Module("world"),
@@ -610,6 +612,7 @@ MODULES = [
             "work",
             "ease",
             "settings",
+            "bindings",
             "render",
             "image",
             "world", "land", "dungeon", "places",
@@ -642,6 +645,7 @@ MODULES = [
     check("fetch", uses=("assets", "seal", "fetch")),
     check("work", uses=("logging", "work")),
     check("settings", uses=("logging", "settings")),
+    check("bindings", uses=("logging", "settings", "bindings"), built=("SDL",)),
     check("store", uses=("logging", "record", "store")),
     check("text", uses=("logging", "text"), libraries=("stb",)),
     check(
@@ -1543,7 +1547,7 @@ def check(plan: Plan, config: str, wrote: Path) -> None:
         selves = {
             name: start([plan.programs[name]])
             for name in (
-                "worldcheck", "settingscheck", "storecheck", "netcheck", "textcheck",
+                "worldcheck", "settingscheck", "bindingscheck", "storecheck", "netcheck", "textcheck",
                 "interfacecheck",
                 "luaucheck",
                 "loggingcheck",
@@ -1681,7 +1685,7 @@ def check_replay(plan: Plan, arguments: list[str], reference: Path, wrote: Path)
     frames = arguments[arguments.index("--frames") + 1]
     run(
         [
-            plan.programs["client"], "--headless", "--validate", "--settings", "-",
+            plan.programs["client"], "--headless", "--validate", "--settings", "-", "--bindings", "-",
             "--replay", str(replayed_recording(wrote)), "--frames", frames,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
         ],

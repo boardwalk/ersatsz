@@ -1,7 +1,7 @@
 -- The interface in the game's window: how things stand, in a panel at the
 -- top left, shown while the setting interface.readout says so; the
--- settings panel (settings_panel.luau), which F1 or the gamepad's start
--- button opens and closes; and the window a player who is joining chooses
+-- settings panel (settings_panel.luau), which F1 or whatever is bound to
+-- show_settings opens and closes; and the window a player who is joining chooses
 -- a character in (join_panel.luau).
 --
 -- What the client gives each frame is host.Facts (types/host.luau, written
@@ -106,7 +106,7 @@ local entry: host.Entry = {
                 settings_panel.toggle()
                 return true
             end
-        elseif e.kind == "pad_down" and e.name == "start" then
+        elseif e.kind == "action" and e.name == "show_settings" then
             settings_panel.toggle()
             return true
         end

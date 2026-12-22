@@ -397,7 +397,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     // A player joining a world that is kept says who they are and chooses
     // a character, a page at a time; each page opens with the first thing
     // to choose in focus, and what is chosen is asked of the game.
-    static_cast<void>(main.event({.kind = "key_down", .name = "f1", .text = ""}));
+    static_cast<void>(main.event({.kind = "action", .name = "show_settings", .text = ""}));
     const auto key = [&](const char* name) {
         static_cast<void>(main.event({.kind = "key_down", .name = name, .text = ""}));
     };

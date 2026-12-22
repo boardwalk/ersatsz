@@ -169,6 +169,7 @@ constexpr std::array kEventKinds{
     EventKind{.kind = "pad_down", .type = "PadDown", .fields = kName},
     EventKind{.kind = "pad_up", .type = "PadUp", .fields = kName},
     EventKind{.kind = "pad_axis", .type = "PadAxis", .fields = kName | kValue},
+    EventKind{.kind = "action", .type = "Action", .fields = kName},
     EventKind{.kind = "text", .type = "Text", .fields = kText},
 };
 

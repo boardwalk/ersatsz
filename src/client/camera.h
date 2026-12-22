@@ -11,9 +11,6 @@
 
 namespace client {
 
-// A gamepad's stick this close to its middle counts as not pushed.
-constexpr float kStickDeadZone = 0.2F;
-
 // How a camera is turned, the same for every camera: radians a pixel of the
 // mouse dragged with its right button, and radians a second of a stick pushed
 // `right` and `up` (each from -1 to 1, nothing inside the dead zone) for
@@ -50,9 +47,11 @@ public:
     // Turns it as a stick pushed this far right and up turns a camera over
     // so many seconds.
     void push(float right, float up, float seconds);
-    // Dragging with the right mouse button turns it; the wheel takes it in
-    // and out.
+    // Dragging with the right mouse button turns it.
     void handle(const SDL_Event& event);
+    // Takes it in by so many notches of a wheel, or out by as many below
+    // nought.
+    void zoom(float notches);
 
 private:
     void turn(Turn by);
@@ -186,10 +185,15 @@ public:
         return turned_;
     }
 
-    // The player turning it, by the mouse dragged with its right button, and
-    // moving it nearer and farther by the wheel. A click of the right button,
-    // or the right stick clicked in, swings it back behind the character.
+    // The player turning it, by the mouse dragged with its right button. A
+    // click of the right button swings it back behind the character.
     void handle(const SDL_Event& event);
+    // The player moving it nearer by so many notches of a wheel, or farther
+    // by as many below nought.
+    void zoom(float notches);
+    // Swings it back behind the character. It may be a stick clicked in that
+    // asked: a push of it does nothing for a moment.
+    void swing_behind();
 
     // The player turning it by a stick pushed this far right and up, from -1
     // to 1, for `seconds`.

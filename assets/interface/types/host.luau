@@ -79,6 +79,7 @@ export type KeyUp = { kind: "key_up", name: string, repeated: boolean, shift: bo
 export type PadDown = { kind: "pad_down", name: string }
 export type PadUp = { kind: "pad_up", name: string }
 export type PadAxis = { kind: "pad_axis", name: string, value: number }
+export type Action = { kind: "action", name: string }
 export type Text = { kind: "text", text: string }
 export type Event =
     MouseMove
@@ -90,6 +91,7 @@ export type Event =
     | PadDown
     | PadUp
     | PadAxis
+    | Action
     | Text
 
 -- What an entry gives back.

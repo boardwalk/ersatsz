@@ -1,5 +1,7 @@
 #include "client/camera.h"
 
+#include "bindings/bindings.h"
+
 #include "settings/settings.h"
 
 #include <algorithm>
@@ -314,11 +316,11 @@ Turn dragged(const SDL_MouseMotionEvent& motion) {
 
 Turn pushed(float right, float up, float seconds) {
     const float length = std::hypot(right, up);
-    if (length <= kStickDeadZone) {
+    if (length <= bindings::kStickDeadZone) {
         return {};
     }
-    const float amount = std::pow(
-        std::min(1.0F, (length - kStickDeadZone) / (0.95F - kStickDeadZone)), kStickCurve.get());
+    const float past = (length - bindings::kStickDeadZone) / (0.95F - bindings::kStickDeadZone);
+    const float amount = std::pow(std::min(1.0F, past), kStickCurve.get());
     const float rate = kStickTurn.get() * kDegree * amount / length;
     const float invert = kStickInvert.get() ? -1.0F : 1.0F;
     return {.round = -right * rate * seconds, .up = -up * rate * 0.6F * invert * seconds};
@@ -356,11 +358,13 @@ void MapCamera::push(float right, float up, float seconds) {
 void MapCamera::handle(const SDL_Event& event) {
     if (event.type == SDL_EVENT_MOUSE_MOTION && (event.motion.state & SDL_BUTTON_RMASK) != 0) {
         turn(dragged(event.motion));
-    } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-        distance_ = std::clamp(distance_.value_or(kMapDistance.get()) *
-                                   std::pow(1.0F - kWheelStep.get(), event.wheel.y),
-                               kMapNearest.get(), kMapFarthest.get());
     }
+}
+
+void MapCamera::zoom(float notches) {
+    distance_ = std::clamp(distance_.value_or(kMapDistance.get()) *
+                               std::pow(1.0F - kWheelStep.get(), notches),
+                           kMapNearest.get(), kMapFarthest.get());
 }
 
 void MapCamera::turn(Turn by) {
@@ -531,8 +535,6 @@ void FollowCamera::handle(const SDL_Event& event) {
     if (event.type == SDL_EVENT_MOUSE_MOTION && (event.motion.state & SDL_BUTTON_RMASK) != 0) {
         turn(dragged(event.motion));
         click_moved_ += std::abs(event.motion.xrel) + std::abs(event.motion.yrel);
-    } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-        zoom_ = clamp_zoom(zoom_ * std::pow(1.0F - kWheelStep.get(), event.wheel.y));
     } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
                event.button.button == SDL_BUTTON_RIGHT) {
         clicked_at_ = event.button.timestamp;
@@ -542,11 +544,16 @@ void FollowCamera::handle(const SDL_Event& event) {
         if (held < kClickLongest && click_moved_ < kClickFarthest) {
             swing_asked_ = true;
         }
-    } else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-               event.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK) {
-        swing_asked_ = true;
-        stick_rests_ = kClickRest;
     }
+}
+
+void FollowCamera::zoom(float notches) {
+    zoom_ = clamp_zoom(zoom_ * std::pow(1.0F - kWheelStep.get(), notches));
+}
+
+void FollowCamera::swing_behind() {
+    swing_asked_ = true;
+    stick_rests_ = kClickRest;
 }
 
 void FollowCamera::push(float right, float up, float seconds) {

@@ -1,6 +1,7 @@
 #include "client/camera.h"
 
-#include "client/devices.h"
+#include "bindings/bindings.h"
+#include "client/controls.h"
 #include "client/stage.h"
 #include "logging/logging.h"
 
@@ -180,19 +181,6 @@ render::Vec3 to_render(world::Vec3 value) {
     return {value.x, value.y, value.z};
 }
 
-// Where the player is pushing: x to the right of the view and y away from it,
-// each from -1 to 1.
-struct Push {
-    float x = 0.0F;
-    float y = 0.0F;
-};
-
-// A stick's push, with nothing inside the dead zone.
-Push stick(const Devices& devices, SDL_GamepadAxis x_axis, SDL_GamepadAxis y_axis) {
-    const Push push{.x = devices.axis(x_axis), .y = -devices.axis(y_axis)};
-    return std::hypot(push.x, push.y) < kStickDeadZone ? Push{} : push;
-}
-
 class Seat;
 
 // Instances measured from `at`, as render::Instance::at has it.
@@ -273,6 +261,7 @@ public:
           coming_out_(renderer_, render::Group::Others, 1U << through_bit_),
           doorways_(renderer_, render::Group::Doorways, both()),
           places_(renderer_, render::Group::Scenery, 1U << map_bit_) {
+        controls_.play({&kWorldLayer});
         latest_.feet = welcome.feet;
         snap();
         camera_.behind(latest_.facing);
@@ -355,25 +344,13 @@ public:
 
     // An event from the player's own device.
     void handle(const SDL_Event& event) {
-        devices_.handle(event);
         if (mapped_) {
             map_.handle(event);
         } else {
             camera_.handle(event);
         }
-        const bool map_key =
-            event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_M && !event.key.repeat;
-        const bool map_button = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-                                event.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP;
-        if ((map_key || map_button) && !bot_ && !shown_latest_) {
-            toggle_map();
-        }
-        const bool key =
-            event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && !event.key.repeat;
-        const bool button = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-                            event.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH;
-        if ((key || button) && !bot_ && may_fly_) {
-            toggle_flying();
+        for (const bindings::Press& press : controls_.handle(event)) {
+            pressed(press);
         }
         // A gamepad's back button takes the character back when it is let
         // go: held, it has the player leave, and they have left by then.
@@ -431,18 +408,18 @@ public:
                 shown_jumped_ = shown_jumped_ || jumped;
             }
         }
-        devices_.ticked();
+        controls_.ticked();
     }
 
     void frame(float seconds, float between) {
         // Held long enough, the leave button has the player leave.
-        const bool leave =
-            devices_.held(SDL_SCANCODE_BACKSPACE) || devices_.held(SDL_GAMEPAD_BUTTON_BACK);
+        const bool leave = controls_.held(bindings::key(SDL_SCANCODE_BACKSPACE)) ||
+                           controls_.held(bindings::pad(SDL_GAMEPAD_BUTTON_BACK));
         leave_held_ = leave ? leave_held_ + seconds : 0.0F;
         drawn_before_ = drawn_now_;
         between_ = between;
         fade_in(seconds);
-        const Push look = stick(devices_, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY);
+        const bindings::Push look = controls_.pushed(mapped_ ? kMapLook : kLook);
         if (shown_latest_) {
             // A recording played: the player looks as they looked then.
             focus_ = seen().aim;
@@ -933,7 +910,10 @@ private:
     void toggle_map() {
         mapped_ = !mapped_;
         if (mapped_) {
+            controls_.play({&kWorldLayer, &kMapLayer});
             map_.open(FollowCamera::pivot_of(subject()), camera_.yaw());
+        } else {
+            controls_.play({&kWorldLayer});
         }
         jump_ = true;
     }
@@ -1363,48 +1343,54 @@ private:
         return instances;
     }
 
-    // Which way the keyboard and the gamepad's left stick push, and no
-    // harder than all the way.
-    [[nodiscard]] Push pushed() const {
-        const auto down = [this](SDL_Scancode a, SDL_Scancode b) {
-            return devices_.held(a) || devices_.held(b) ? 1.0F : 0.0F;
-        };
-        Push push = stick(devices_, SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY);
-        push.x +=
-            down(SDL_SCANCODE_D, SDL_SCANCODE_RIGHT) - down(SDL_SCANCODE_A, SDL_SCANCODE_LEFT);
-        push.y += down(SDL_SCANCODE_W, SDL_SCANCODE_UP) - down(SDL_SCANCODE_S, SDL_SCANCODE_DOWN);
-        const float length = std::hypot(push.x, push.y);
-        if (length > 1.0F) {
-            push.x /= length;
-            push.y /= length;
+    // Does what the player pressed. What is the camera's is not done while
+    // they look at the map, which has a camera of its own.
+    void pressed(const bindings::Press& press) {
+        const bindings::Action* action = press.action;
+        if (action == &kZoomIn || action == &kZoomOut) {
+            if (!mapped_) {
+                camera_.zoom(action == &kZoomIn ? press.far : -press.far);
+            }
+        } else if (action == &kMapZoomIn || action == &kMapZoomOut) {
+            map_.zoom(action == &kMapZoomIn ? press.far : -press.far);
+        } else if (press.times == 0) {
+            // A wheel turned, but not by a whole notch yet.
+        } else if (action == &kLookBehind) {
+            if (!mapped_) {
+                camera_.swing_behind();
+            }
+        } else if (action == (mapped_ ? &kCloseMap : &kOpenMap)) {
+            if (!bot_ && !shown_latest_) {
+                toggle_map();
+            }
+        } else if (action == &kFly && !bot_ && may_fly_) {
+            toggle_flying();
         }
-        return push;
     }
 
     // A push turned to the way the camera faces: away from the camera,
     // along the ground, and to its right. It keeps its way across the
     // ground while the camera turns by itself.
-    [[nodiscard]] world::Vec3 heading(Push push) {
+    [[nodiscard]] world::Vec3 heading(bindings::Push push) {
         const world::Vec3 way = steering_.heading(push.x, push.y, camera_.yaw(), camera_.turned());
         // The camera left behind at a portal looks the way it did on this
         // side; the character goes that way turned as the portal turns.
         return behind_ ? world::quarter_turned(way, behind_->turn) : way;
     }
 
-    // What the keyboard and the gamepad ask of the character: nothing while
+    // What the player's devices ask of the character: nothing while
     // the player looks at the map.
     [[nodiscard]] sim::Input player_input() {
         if (mapped_) {
             return {};
         }
-        const world::Vec3 move = heading(pushed());
+        const world::Vec3 move = heading(controls_.pushed(kMove));
 
         sim::Input input;
         input.move_x = static_cast<std::int8_t>(std::lround(move.x * 127.0F));
         input.move_z = static_cast<std::int8_t>(std::lround(move.z * 127.0F));
-        const bool jump =
-            devices_.held(SDL_SCANCODE_SPACE) || devices_.held(SDL_GAMEPAD_BUTTON_SOUTH);
-        const bool down = devices_.held(SDL_SCANCODE_C) || devices_.held(SDL_GAMEPAD_BUTTON_EAST);
+        const bool jump = controls_.held(kJump);
+        const bool down = controls_.held(kDown);
         input.buttons =
             static_cast<std::uint8_t>((jump ? sim::kJump : 0U) | (down ? sim::kDown : 0U));
         return input;
@@ -1490,9 +1476,9 @@ private:
     // ahead.
     std::optional<world::Position> pivot_was_;
     world::Vec3 behind_way_;
-    // What the keyboard and the gamepad hold, and for how long the leave
+    // What the player does with their devices, and for how long the leave
     // button has been held.
-    Devices devices_;
+    bindings::Player controls_;
     float leave_held_ = 0.0F;
     // Whether the player may fly, and be put somewhere.
     bool may_fly_;

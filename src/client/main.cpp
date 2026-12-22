@@ -72,6 +72,10 @@
 //                   game's own folder for the user unless told otherwise, and
 //                   none with --headless. --settings - leaves every setting
 //                   at its default
+//   --bindings FILE which button does what, read from FILE while the game
+//                   runs (src/bindings/bindings.h): bindings.luau, found or
+//                   not as the settings are. --bindings - leaves everything
+//                   as it is bound by default
 //   --replay FILE   play a recording again (see below): nothing else says
 //                   what is played. With --headless, as fast as it can, and
 //                   with the settings a window would have
@@ -159,6 +163,8 @@
 // an error says on the terminal where its log is.
 
 #include "assets/assets.h"
+#include "bindings/bindings.h"
+#include "client/controls.h"
 #include "client/dated.h"
 #include "client/hosts.h"
 #include "client/interface_events.h"
@@ -279,6 +285,7 @@ struct Options {
     // Where the world is kept, if asked.
     std::optional<std::string> keep;
     std::optional<std::string> settings;
+    std::optional<std::string> bindings;
     // The recording to play again, if one is asked for; and where the
     // session is recorded, if that is said.
     std::optional<std::string> replay;
@@ -391,6 +398,8 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
         options.keep = value;
     } else if (name == "--settings") {
         options.settings = value;
+    } else if (name == "--bindings") {
+        options.bindings = value;
     } else if (name == "--replay") {
         options.replay = value;
     } else if (name == "--record") {
@@ -491,6 +500,36 @@ struct Asked {
     bool screen_changed = false;
 };
 
+// Whether an event is a key that types something, while the interface wants
+// something typed: it is that then, whatever else it is bound to.
+bool types(const interface::Host* host, const SDL_Event& event) {
+    return host != nullptr && host->wants_text() && event.type == SDL_EVENT_KEY_DOWN &&
+           event.key.key >= SDLK_SPACE && (event.key.key & SDLK_SCANCODE_MASK) == 0 &&
+           event.key.key != SDLK_DELETE;
+}
+
+// Does what is bound for the window itself, if an event is that: whether it
+// was. The settings are the interface's to show, if the stage lets it have
+// the event.
+bool window_takes(interface::Host* host, const client::Stage& stage, bindings::Player& controls,
+                  const SDL_Event& event, Asked& asked) {
+    bool taken = false;
+    for (const bindings::Press& press : controls.handle(event)) {
+        if (press.times == 0 || types(host, event)) {
+            continue;
+        }
+        if (press.action == &client::kTakeScreenshot) {
+            asked.screenshot = true;
+            taken = true;
+        } else if (press.action == &client::kShowSettings && host != nullptr &&
+                   stage.interface_may_take(event)) {
+            taken =
+                host->event({.kind = "action", .name = press.action->key(), .text = ""}) || taken;
+        }
+    }
+    return taken;
+}
+
 // Whether the interface, if there is one, takes an event: one the stage
 // lets it have.
 bool interface_takes(interface::Host* host, const client::Stage& stage, const SDL_Event& event) {
@@ -502,25 +541,18 @@ bool interface_takes(interface::Host* host, const client::Stage& stage, const SD
     return given && host->event(*given);
 }
 
-// The key the client itself answers, whatever the interface does: F12.
-void answer_keys(const SDL_Event& event, Asked& asked) {
-    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && event.key.key == SDLK_F12) {
-        asked.screenshot = true;
-    }
-}
-
-// The interface, if there is one, has each event before the stage, and the
-// stage is given what it leaves (client::StageShare). The events for the
-// stage go in `for_stage`, if there is one: none do while a recording is
-// played.
-Asked handle_events(interface::Host* host, const client::Stage& stage, client::StageShare& shared,
-                    std::vector<SDL_Event>* for_stage) {
+// What is bound for the window itself has each event first, then the
+// interface, if there is one, and the stage is given what they leave
+// (client::StageShare). The events for the stage go in `for_stage`, if there
+// is one: none do while a recording is played.
+Asked handle_events(interface::Host* host, const client::Stage& stage, bindings::Player& controls,
+                    client::StageShare& shared, std::vector<SDL_Event>* for_stage) {
     ZoneScopedN("events");
     Asked asked;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
-        const bool taken = interface_takes(host, stage, event);
-        answer_keys(event, asked);
+        const bool taken = window_takes(host, stage, controls, event, asked) ||
+                           interface_takes(host, stage, event);
         if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
             event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
             asked.screen_changed = true;
@@ -744,15 +776,16 @@ std::optional<std::filesystem::path> where_kept(const Options& options) {
     return own && options.serve ? *own / "server" : own;
 }
 
-// Where the settings are read from, if they are: where asked, or in the
-// game's own folder for the user, or with --headless nowhere unless a
-// recording is played.
-std::optional<std::filesystem::path> where_set(const Options& options) {
-    if (options.settings) {
-        if (*options.settings == "-") {
+// Where the settings or the bindings are read from, if they are: where
+// `asked`, or the file `usual` in the game's own folder for the user, or with
+// --headless nowhere unless a recording is played.
+std::optional<std::filesystem::path>
+where_set(const Options& options, const std::optional<std::string>& asked, const char* usual) {
+    if (asked) {
+        if (*asked == "-") {
             return std::nullopt;
         }
-        return std::filesystem::path(*options.settings);
+        return std::filesystem::path(*asked);
     }
     if (options.headless && !options.replay) {
         return std::nullopt;
@@ -761,7 +794,7 @@ std::optional<std::filesystem::path> where_set(const Options& options) {
     if (!own) {
         return std::nullopt;
     }
-    return *own / "settings.luau";
+    return *own / usual;
 }
 
 // How the stage's own host is reached.
@@ -1281,11 +1314,14 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     bool over = false;
     bool running = true;
     client::StageShare shared;
+    bindings::Player controls;
+    controls.play({&client::kWindowLayer});
     // In a window the frames are paced, and each is measured: work that is
     // done a little a frame has what they leave spare.
     Measure measure = begin_measure(options.headless ? nullptr : window);
     while (running) {
         settings::poll();
+        settings::poll(bindings::kBindings);
         follow_wires(stage, wires);
         Asked asked;
         std::vector<SDL_Event> events;
@@ -1293,8 +1329,8 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         Uint64 held = 0;
         if (!options.headless) {
             held = hold_to_rate(began);
-            asked = handle_events(interface.host ? &*interface.host : nullptr, stage, shared,
-                                  session.replay == nullptr ? &events : nullptr);
+            asked = handle_events(interface.host ? &*interface.host : nullptr, stage, controls,
+                                  shared, session.replay == nullptr ? &events : nullptr);
         }
         const Uint64 ticked = timer.nanoseconds;
         const std::optional<Frame> now =
@@ -1480,7 +1516,8 @@ int run(const Options& options) {
     if (!read_replay(options, replay)) {
         return 1;
     }
-    settings::load(where_set(options));
+    settings::load(where_set(options, options.settings, "settings.luau"));
+    settings::load(where_set(options, options.bindings, "bindings.luau"), bindings::kBindings);
     // What the game does not carry, before anything wants it.
     if (!fetch::bring_up_to_date()) {
         return 1;
