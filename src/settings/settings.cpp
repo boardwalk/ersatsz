@@ -21,42 +21,37 @@
 
 namespace settings {
 
+constinit const File kSettings(
+    "The client's own tuning. Read when the client starts, and again whenever this file\n"
+    "changes; a setting marked (at start) keeps the value the client started with. A\n"
+    "setting commented out is at its default, which it shows: take the -- away to set it.\n"
+    "The client writes this file afresh each time it starts, with every setting it has\n"
+    "and what each does, keeping the values set here; other comments are not kept.");
+
+// What the functions below see of a file's declarations.
+struct Reader {
+    static std::vector<const Section*> sections(const File& file) {
+        std::vector<const Section*> list;
+        for (const Section* section = file.first_section_; section != nullptr;
+             section = section->next()) {
+            list.push_back(section);
+        }
+        return list;
+    }
+
+    static std::vector<const Setting*> settings(const File& file) {
+        std::vector<const Setting*> list;
+        for (const Setting* setting = file.first_setting_; setting != nullptr;
+             setting = setting->next()) {
+            list.push_back(setting);
+        }
+        return list;
+    }
+};
+
 namespace {
 
 const logging::Tag kLog("settings");
-
-// The first section and setting declared, and the last: each links to the
-// next. Constants, so they are set before any declaration runs, in whatever
-// order the files are started in.
-struct Declared {
-    const Section* first_section = nullptr;
-    const Section* last_section = nullptr;
-    const Setting* first_setting = nullptr;
-    const Setting* last_setting = nullptr;
-};
-
-Declared& declared() {
-    static constinit Declared list;
-    return list;
-}
-
-std::vector<const Section*> sections() {
-    std::vector<const Section*> list;
-    for (const Section* section = declared().first_section; section != nullptr;
-         section = section->next()) {
-        list.push_back(section);
-    }
-    return list;
-}
-
-std::vector<const Setting*> all_settings() {
-    std::vector<const Setting*> list;
-    for (const Setting* setting = declared().first_setting; setting != nullptr;
-         setting = setting->next()) {
-        list.push_back(setting);
-    }
-    return list;
-}
 
 // Whether a name can be written in the file as it is: a lower-case word or
 // words joined by '_'.
@@ -81,8 +76,8 @@ void require_plain(const char* what, const char* name) noexcept {
 
 // Sections in the order of their names, so that the file and what is
 // reported come out the same whatever order the program was linked in.
-std::vector<const Section*> sorted_sections() {
-    std::vector<const Section*> list = sections();
+std::vector<const Section*> sorted_sections(const File& file) {
+    std::vector<const Section*> list = Reader::sections(file);
     std::ranges::sort(list, [](const Section* a, const Section* b) {
         return std::strcmp(a->name(), b->name()) < 0;
     });
@@ -92,7 +87,7 @@ std::vector<const Section*> sorted_sections() {
 // A section's settings in the order they were declared.
 std::vector<const Setting*> settings_of(const Section& section) {
     std::vector<const Setting*> list;
-    for (const Setting* setting : all_settings()) {
+    for (const Setting* setting : Reader::settings(section.file())) {
         if (&setting->section() == &section) {
             list.push_back(setting);
         }
@@ -100,8 +95,8 @@ std::vector<const Setting*> settings_of(const Section& section) {
     return list;
 }
 
-const Section* find_section(const std::string& name) {
-    for (const Section* section : sections()) {
+const Section* find_section(const File& file, const std::string& name) {
+    for (const Section* section : Reader::sections(file)) {
         if (name == section->name()) {
             return section;
         }
@@ -110,12 +105,28 @@ const Section* find_section(const std::string& name) {
 }
 
 const Setting* find_setting(const Section& section, const std::string& key) {
-    for (const Setting* setting : all_settings()) {
+    for (const Setting* setting : Reader::settings(section.file())) {
         if (&setting->section() == &section && key == setting->key()) {
             return setting;
         }
     }
     return nullptr;
+}
+
+// A piece of text as Luau would write it.
+std::string quoted(const std::string& text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+        }
+        if (c == '\n') {
+            out += "\\n";
+        } else {
+            out += c;
+        }
+    }
+    return out + "\"";
 }
 
 // A value as Luau would write it, or nothing if it cannot be written.
@@ -136,18 +147,15 @@ std::optional<std::string> written(const Given& given) {
         return *truth ? "true" : "false";
     }
     if (const std::string* text = std::get_if<std::string>(&given.value)) {
-        std::string out = "\"";
-        for (const char c : *text) {
-            if (c == '"' || c == '\\') {
-                out += '\\';
-            }
-            if (c == '\n') {
-                out += "\\n";
-            } else {
-                out += c;
-            }
+        return quoted(*text);
+    }
+    if (const Given::Texts* texts = std::get_if<Given::Texts>(&given.value)) {
+        std::string out;
+        for (const std::string& text : *texts) {
+            out += out.empty() ? "{ " : ", ";
+            out += quoted(text);
         }
-        return out + "\"";
+        return out.empty() ? "{}" : out + " }";
     }
     return std::nullopt;
 }
@@ -187,6 +195,30 @@ void interrupt(lua_State* state, int /*gc*/) {
     }
 }
 
+// A table in a section, as a value the file gives: a list of pieces of text,
+// if that is all it is.
+Given table_at(lua_State* state, int index) {
+    const int count = lua_objlen(state, index);
+    Given::Texts texts;
+    for (int i = 1; i <= count; ++i) {
+        lua_rawgeti(state, index, i);
+        if (lua_type(state, -1) == LUA_TSTRING) {
+            texts.emplace_back(lua_tostring(state, -1));
+        }
+        lua_pop(state, 1);
+    }
+    std::size_t entries = 0;
+    lua_pushnil(state);
+    while (lua_next(state, index) != 0) {
+        entries += 1;
+        lua_pop(state, 1);
+    }
+    if (texts.size() != entries) {
+        return {Given::Other{"table that is not a list of texts"}};
+    }
+    return {std::move(texts)};
+}
+
 // What a table's entry is, as a value the file gives.
 Given given_at(lua_State* state, int index) {
     switch (lua_type(state, index)) {
@@ -199,6 +231,8 @@ Given given_at(lua_State* state, int index) {
         const char* text = lua_tolstring(state, index, &length);
         return {std::string(text, length)};
     }
+    case LUA_TTABLE:
+        return table_at(state, lua_absindex(state, index));
     default:
         return {Given::Other{luaL_typename(state, index)}};
     }
@@ -278,8 +312,10 @@ Stamp stamp_of(const std::filesystem::path& path) {
     return stamp;
 }
 
-struct File {
-    std::filesystem::path path;
+// How a file of settings was last read.
+struct Reading {
+    // Where it is, if there is one to read.
+    std::optional<std::filesystem::path> path;
     Stamp stamp;
     Clock::time_point next_look;
     // What it last gave, when it could be run; and whether it could be the
@@ -287,18 +323,17 @@ struct File {
     // the client runs: what is in it would be lost.
     Document document;
     bool readable = false;
+    // Why each setting whose value the file gave was refused, for the file to
+    // say beside it.
+    std::map<const Setting*, std::string> refused;
+    // What each setting that waits for the next start was last said to be
+    // waiting to become, so that saving again says nothing more.
+    std::map<const Setting*, std::string> waiting;
 };
 
-std::optional<File>& the_file() {
-    static std::optional<File> file;
-    return file;
-}
-
-// Why each setting whose value the file gave was refused, for the file to say
-// beside it.
-std::map<const Setting*, std::string>& refused() {
-    static std::map<const Setting*, std::string> list;
-    return list;
+Reading& reading_of(const File& file) {
+    static std::map<const File*, Reading> readings;
+    return readings[&file];
 }
 
 // The file's document, or nothing if there is none to use; `missing` says
@@ -325,16 +360,17 @@ std::optional<Document> read(const std::filesystem::path& path, bool& missing) {
 
 // Every setting's next value: the document's, the default for one it does not
 // give, and the value in force for one it gives wrongly.
-void stage(const Document* document) {
-    refused().clear();
-    for (const Setting* setting : all_settings()) {
+void stage(const File& file, const Document* document) {
+    std::map<const Setting*, std::string>& refused = reading_of(file).refused;
+    refused.clear();
+    for (const Setting* setting : Reader::settings(file)) {
         setting->stage_default();
     }
     if (document == nullptr) {
         return;
     }
     for (const auto& [name, body] : *document) {
-        const Section* section = find_section(name);
+        const Section* section = find_section(file, name);
         if (section == nullptr) {
             report(name, "not a section");
             continue;
@@ -353,7 +389,7 @@ void stage(const Document* document) {
                 why += " is not ";
                 why += setting->expected();
                 report(where, why);
-                refused()[setting] = setting->expected();
+                refused[setting] = setting->expected();
                 setting->stage_current();
             }
         }
@@ -366,7 +402,7 @@ void comment(std::string& out, const char* indent, const std::string& text) {
     for (;;) {
         const std::size_t end = text.find('\n', start);
         out += indent;
-        out += "-- ";
+        out += end == start ? "--" : "-- ";
         out += text.substr(start, end == std::string::npos ? std::string::npos : end - start);
         out += '\n';
         if (end == std::string::npos) {
@@ -387,8 +423,9 @@ void write_setting(std::string& out, const Setting& setting,
     }
     comment(out, "        ", help);
     const std::string fallback = written(setting.fallback()).value_or("?");
-    const auto why = refused().find(&setting);
-    const bool at_default = why == refused().end() && setting.staged() == setting.fallback();
+    const auto& refused = reading_of(setting.section().file()).refused;
+    const auto why = refused.find(&setting);
+    const bool at_default = why == refused.end() && setting.staged() == setting.fallback();
     std::optional<std::string> given;
     if (body != nullptr) {
         if (const auto found = body->find(setting.key()); found != body->end()) {
@@ -409,7 +446,7 @@ void write_setting(std::string& out, const Setting& setting,
     out += *given;
     out += ", -- default ";
     out += fallback;
-    if (why != refused().end()) {
+    if (why != refused.end()) {
         out += "; not used, not ";
         out += why->second;
     }
@@ -418,16 +455,11 @@ void write_setting(std::string& out, const Setting& setting,
 
 // The file as it is written at start, from the declarations and what the
 // document gave (none: a new file), as the top of settings.h says.
-std::string file_text(const Document* document) {
+std::string file_text(const File& file, const Document* document) {
     std::string out;
-    comment(out, "",
-            "The client's own tuning. Read when the client starts, and again whenever this file\n"
-            "changes; a setting marked (at start) keeps the value the client started with. A\n"
-            "setting commented out is at its default, which it shows: take the -- away to set it.\n"
-            "The client writes this file afresh each time it starts, with every setting it has\n"
-            "and what each does, keeping the values set here; other comments are not kept.");
+    comment(out, "", file.about());
     out += "return {\n";
-    for (const Section* section : sorted_sections()) {
+    for (const Section* section : sorted_sections(file)) {
         const std::map<std::string, Given>* body = nullptr;
         if (document != nullptr) {
             if (const auto found = document->find(section->name()); found != document->end()) {
@@ -451,11 +483,12 @@ std::string file_text(const Document* document) {
 // At start: the file written afresh, if that changes it. Not a file that is
 // there and could not be used, whose text would be lost. Written beside it
 // and moved over it, so that nothing ever reads half of it.
-void rewrite(const std::filesystem::path& path, const Document* document, bool missing) {
+void rewrite(const File& file, const std::filesystem::path& path, const Document* document,
+             bool missing) {
     if (document == nullptr && !missing) {
         return;
     }
-    const std::string text = file_text(document);
+    const std::string text = file_text(file, document);
     if (!missing && files::read(path) == text) {
         return;
     }
@@ -467,8 +500,8 @@ void rewrite(const std::filesystem::path& path, const Document* document, bool m
 }
 
 // Every setting that is not at its default, a section to a line.
-void report_values() {
-    for (const Section* section : sorted_sections()) {
+void report_values(const File& file) {
+    for (const Section* section : sorted_sections(file)) {
         std::string line;
         for (const Setting* setting : settings_of(*section)) {
             if (!(setting->current() == setting->fallback())) {
@@ -484,24 +517,18 @@ void report_values() {
 
 // The file has changed: what it now says put in force, setting by setting,
 // and what moved reported.
-void reload(const std::filesystem::path& path) {
+void reload(const File& file, const std::filesystem::path& path) {
     bool missing = false;
-    const std::optional<Document> document = read(path, missing);
-    std::optional<File>& file = the_file();
-    if (file.has_value()) {
-        file->readable = document.has_value() || missing;
-    }
+    std::optional<Document> document = read(path, missing);
+    Reading& reading = reading_of(file);
+    reading.readable = document.has_value() || missing;
     if (!document) {
         return;
     }
-    if (file.has_value()) {
-        file->document = *document;
-    }
-    stage(&*document);
-    // What each setting that waits for the next start was last said to be
-    // waiting to become, so that saving again says nothing more.
-    static std::map<const Setting*, std::string> waiting;
-    for (const Setting* setting : all_settings()) {
+    reading.document = *std::move(document);
+    stage(file, &reading.document);
+    std::map<const Setting*, std::string>& waiting = reading.waiting;
+    for (const Setting* setting : Reader::settings(file)) {
         if (!setting->staged_differs()) {
             waiting.erase(setting);
             continue;
@@ -524,27 +551,27 @@ void reload(const std::filesystem::path& path) {
 
 } // namespace
 
-Section::Section(const char* name, const char* help) noexcept : name_(name), help_(help) {
+Section::Section(const File& file, const char* name, const char* help) noexcept
+    : file_(file), name_(name), help_(help) {
     require_plain("section", name);
-    Declared& list = declared();
-    if (list.last_section == nullptr) {
-        list.first_section = this;
+    if (file.last_section_ == nullptr) {
+        file.first_section_ = this;
     } else {
-        list.last_section->next_ = this;
+        file.last_section_->next_ = this;
     }
-    list.last_section = this;
+    file.last_section_ = this;
 }
 
 Setting::Setting(const Section& section, const char* key, const char* help, Reload reload) noexcept
     : section_(section), key_(key), help_(help), reload_(reload) {
     require_plain("setting", key);
-    Declared& list = declared();
-    if (list.last_setting == nullptr) {
-        list.first_setting = this;
+    const File& file = section.file();
+    if (file.last_setting_ == nullptr) {
+        file.first_setting_ = this;
     } else {
-        list.last_setting->next_ = this;
+        file.last_setting_->next_ = this;
     }
-    list.last_setting = this;
+    file.last_setting_ = this;
 }
 
 void too_many_names(const char* key) noexcept {
@@ -601,71 +628,68 @@ bool Truth::stage(const Given& given) const {
     return true;
 }
 
-void load(const std::optional<std::filesystem::path>& file) {
+void load(const std::optional<std::filesystem::path>& path, const File& file) {
     // Starting over: what is in force is the defaults, which a wrong value in
     // the file keeps.
-    for (const Setting* setting : all_settings()) {
-        setting->stage_default();
-        if (setting->staged_differs()) {
-            setting->commit();
-            setting->section().changed();
+    const auto commit = [&] {
+        for (const Setting* setting : Reader::settings(file)) {
+            if (setting->staged_differs()) {
+                setting->commit();
+                setting->section().changed();
+            }
         }
-    }
+    };
+    stage(file, nullptr);
+    commit();
     std::optional<Document> document;
     bool missing = false;
-    if (file) {
-        document = read(*file, missing);
+    if (path) {
+        document = read(*path, missing);
     }
-    stage(document ? &*document : nullptr);
-    for (const Setting* setting : all_settings()) {
-        if (setting->staged_differs()) {
-            setting->commit();
-            setting->section().changed();
-        }
+    stage(file, document ? &*document : nullptr);
+    commit();
+    Reading& reading = reading_of(file);
+    reading.path = path;
+    reading.waiting.clear();
+    if (path) {
+        rewrite(file, *path, document ? &*document : nullptr, missing);
+        reading.stamp = stamp_of(*path);
+        reading.next_look = {};
+        reading.readable = document.has_value() || missing;
+        reading.document = std::move(document).value_or(Document());
     }
-    the_file().reset();
-    if (file) {
-        rewrite(*file, document ? &*document : nullptr, missing);
-        the_file() = File{
-            .path = *file,
-            .stamp = stamp_of(*file),
-            .next_look = {},
-            .document = document.value_or(Document()),
-            .readable = document.has_value() || missing,
-        };
-    }
-    report_values();
+    report_values(file);
 }
 
-void poll() {
-    std::optional<File>& file = the_file();
-    if (!file || Clock::now() < file->next_look) {
+void poll(const File& file) {
+    Reading& reading = reading_of(file);
+    if (!reading.path || Clock::now() < reading.next_look) {
         return;
     }
-    file->next_look = Clock::now() + std::chrono::milliseconds(500);
-    reread();
+    reading.next_look = Clock::now() + std::chrono::milliseconds(500);
+    reread(file);
 }
 
-void reread() {
-    std::optional<File>& file = the_file();
-    if (!file) {
+void reread(const File& file) {
+    Reading& reading = reading_of(file);
+    if (!reading.path) {
         return;
     }
-    const Stamp stamp = stamp_of(file->path);
-    if (stamp == file->stamp) {
+    const Stamp stamp = stamp_of(*reading.path);
+    if (stamp == reading.stamp) {
         return;
     }
-    file->stamp = stamp;
+    reading.stamp = stamp;
     // Taken away: the settings in force stay, and the file is written only at
     // start.
     if (stamp.present) {
-        reload(file->path);
+        reload(file, *reading.path);
     }
 }
 
-std::vector<std::pair<const Section*, std::vector<const Setting*>>> listing() {
+std::vector<std::pair<const Section*, std::vector<const Setting*>>> listing(const File& file) {
     std::vector<std::pair<const Section*, std::vector<const Setting*>>> list;
-    for (const Section* section : sorted_sections()) {
+    for (const Section* section : sorted_sections(file)) {
         list.emplace_back(section, settings_of(*section));
     }
     return list;
@@ -679,29 +703,30 @@ std::optional<std::string> set(const Setting& setting, const Given& given, bool 
         setting.commit();
         setting.section().changed();
     }
-    std::optional<File>& file = the_file();
-    if (!keep || !file) {
+    const File& file = setting.section().file();
+    Reading& reading = reading_of(file);
+    if (!keep || !reading.path) {
         return std::nullopt;
     }
-    if (!file->readable) {
+    if (!reading.readable) {
         return "in force, but not kept: the settings file could not be run when it was last "
                "read, so it is left as it is";
     }
-    if (stamp_of(file->path) != file->stamp) {
+    if (stamp_of(*reading.path) != reading.stamp) {
         return "in force, but not kept: the settings file has changed since it was last read";
     }
-    file->document[setting.section().name()][setting.key()] = given;
+    reading.document[setting.section().name()][setting.key()] = given;
     // Written as at start, from the file's values made ready; and seen, so
     // that it is not read again as a change.
-    stage(&file->document);
-    rewrite(file->path, &file->document, false);
-    file->stamp = stamp_of(file->path);
+    stage(file, &reading.document);
+    rewrite(file, *reading.path, &reading.document, false);
+    reading.stamp = stamp_of(*reading.path);
     return std::nullopt;
 }
 
-std::uint32_t changes() {
+std::uint32_t changes(const File& file) {
     std::uint32_t total = 0;
-    for (const Section* section : sections()) {
+    for (const Section* section : Reader::sections(file)) {
         total += section->changes();
     }
     return total;

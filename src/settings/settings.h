@@ -13,7 +13,7 @@
 
 // Settings: the client's own tuning, changed while the game runs.
 //
-// One file, settings.luau: a Luau script that gives back a table with a
+// A file of them, settings.luau, is a Luau script that gives back a table with a
 // table in it for each section, and the settings in those:
 //
 //     return {
@@ -51,6 +51,9 @@
 //     a value worked out from a section's settings works it out again when
 //     the section's count of changes moves.
 //
+// There can be other files, each a File with sections of its own, handled the
+// same way: what the player's devices do is in one (src/bindings/bindings.h).
+//
 // Nothing that changes how the simulation goes may be a setting: every
 // machine has to step the world the same.
 namespace settings {
@@ -64,18 +67,58 @@ enum class Reload : std::uint8_t { Live, AtStart };
 // only the reader changes it. They are listed by a link from each to the
 // next, so that declaring one takes no memory and cannot fail.
 
-// A section of the file. `help` may run to several lines, split at '\n'; it
+class Section;
+class Setting;
+
+// A file of settings, declared as its sections are. `about` is written at its
+// top, over as many lines as it has.
+class File {
+public:
+    explicit constexpr File(const char* about) noexcept : about_(about) {}
+    File(const File&) = delete;
+    File& operator=(const File&) = delete;
+    File(File&&) = delete;
+    File& operator=(File&&) = delete;
+    ~File() = default;
+
+    [[nodiscard]] const char* about() const {
+        return about_;
+    }
+
+private:
+    friend class Section;
+    friend class Setting;
+    friend struct Reader;
+
+    const char* about_;
+    // The first section and setting declared, and the last: each links to the
+    // next. A file is made before any declaration runs, in whatever order the
+    // program's files are started in, if it is declared constinit.
+    mutable const Section* first_section_ = nullptr;
+    mutable const Section* last_section_ = nullptr;
+    mutable const Setting* first_setting_ = nullptr;
+    mutable const Setting* last_setting_ = nullptr;
+};
+
+// settings.luau, the one meant wherever no other is said.
+extern const File kSettings;
+
+// A section of a file. `help` may run to several lines, split at '\n'; it
 // is written as a comment above the section. A section's name, like a
 // setting's, is a lower-case word or words joined by '_'.
 class Section {
 public:
-    Section(const char* name, const char* help) noexcept;
+    Section(const char* name, const char* help) noexcept : Section(kSettings, name, help) {}
+    Section(const File& file, const char* name, const char* help) noexcept;
     Section(const Section&) = delete;
     Section& operator=(const Section&) = delete;
     Section(Section&&) = delete;
     Section& operator=(Section&&) = delete;
     ~Section() = default;
 
+    [[nodiscard]] const File& file() const {
+        return file_;
+    }
     [[nodiscard]] const char* name() const {
         return name_;
     }
@@ -100,31 +143,32 @@ public:
 private:
     friend class Setting;
 
+    const File& file_;
     const char* name_;
     const char* help_;
     mutable std::uint32_t changes_ = 0;
     mutable const Section* next_ = nullptr;
 };
 
-// A value as the file gives it: a number, true or false, a piece of text, or
-// something else, named by its kind.
+// A value as the file gives it: a number, true or false, a piece of text, a
+// list of pieces of text, or something else, named by its kind.
 struct Given {
     struct Other {
         std::string kind;
 
         bool operator==(const Other&) const = default;
     };
-    std::variant<double, bool, std::string, Other> value;
+    using Texts = std::vector<std::string>;
+    std::variant<double, bool, std::string, Texts, Other> value;
 
     bool operator==(const Given&) const = default;
 };
 
-class Setting;
-
 // What can be shown of a setting, to change it: its kind, and the range of
-// a number or the names of a choice.
+// a number or the names of a choice. A list of texts is what an action is
+// done by, which no setting of settings.luau is.
 struct Description {
-    enum class Kind : std::uint8_t { Number, Truth, Choice };
+    enum class Kind : std::uint8_t { Number, Truth, Choice, Texts };
     Kind kind = Kind::Number;
     float least = 0.0F;
     float most = 0.0F;
@@ -386,23 +430,24 @@ private:
     mutable E staged_;
 };
 
-// Reads `file`, if there is one, puts its settings in force, and writes it
+// Reads a file of settings from `path`, if there is one, puts its settings in force, and writes it
 // afresh as the top of this file says. With no file, every setting is at its
 // default and nothing is read or written. Again, and it starts over with
 // another file.
-void load(const std::optional<std::filesystem::path>& file);
+void load(const std::optional<std::filesystem::path>& path, const File& file = kSettings);
 
 // Reads the file again if it has changed since it was last read. Cheap enough
 // to call every frame: it looks at most twice a second.
-void poll();
+void poll(const File& file = kSettings);
 
 // The same, looking now.
-void reread();
+void reread(const File& file = kSettings);
 
-// Every section, in the order the file has them, with its settings in the
+// Every section of a file, in the order the file has them, with its settings in the
 // order they were declared: to show them, for them to be changed while the
 // client runs.
-std::vector<std::pair<const Section*, std::vector<const Setting*>>> listing();
+std::vector<std::pair<const Section*, std::vector<const Setting*>>>
+listing(const File& file = kSettings);
 
 // Sets a setting as if the file had changed to give it `given`: in force at
 // once, or for a setting read only at start, at the next start. With
@@ -413,7 +458,8 @@ std::vector<std::pair<const Section*, std::vector<const Setting*>>> listing();
 // was last read, or has changed since: what is in it is not lost.
 std::optional<std::string> set(const Setting& setting, const Given& given, bool keep);
 
-// Goes up whenever a setting's value in force changes, by the file or set.
-std::uint32_t changes();
+// Goes up whenever the value in force of one of a file's settings changes, by
+// the file or set.
+std::uint32_t changes(const File& file = kSettings);
 
 } // namespace settings

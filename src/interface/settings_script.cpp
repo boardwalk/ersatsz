@@ -35,6 +35,8 @@ const char* kind_name(settings::Description::Kind kind) {
         return "truth";
     case settings::Description::Kind::Choice:
         return "choice";
+    case settings::Description::Kind::Texts:
+        break;
     }
     return "number";
 }
