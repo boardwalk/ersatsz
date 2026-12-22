@@ -120,11 +120,11 @@
 // follows the character does. Out in the open it shows the world; in a
 // roofed place, the places of the dungeon, without their roofs.
 //
-// Several can play on the one screen, each in a part of it. The first
-// player plays with whichever of the keyboard and the gamepads is used
-// first. Anyone else joins by pressing Return on the keyboard, or the bottom
-// face button of a gamepad, that nobody is playing with, and then chooses a
-// character, one there is or a new one; and leaves by holding Backspace, or
+// Several can play on the one screen, each in a part of it. Someone playing
+// alone plays with the keyboard and every gamepad, whichever they like. For
+// another to join, the settings have Add a player: they press something on
+// the device they will play with, and then choose a character, one there is
+// or a new one; from then on each has a device of their own. One leaves by holding Backspace, or
 // the gamepad's back button, for a second, or by unplugging the gamepad.
 //
 // F, or a gamepad's top face button, has the character fly, and the same
@@ -138,7 +138,7 @@
 // started. The readout at the top left says where it is, in the terms
 // --start takes.
 //
-// All of these but joining are what the devices do unless bindings.luau, in
+// All of these are what the devices do unless bindings.luau, in
 // the game's own folder, says otherwise (src/client/controls.h).
 //
 // F12 saves what is on screen as the next unused screenshots/ersatsz-NNNN.png

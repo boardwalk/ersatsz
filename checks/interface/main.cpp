@@ -407,6 +407,27 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     const auto type = [&](const char* text) {
         static_cast<void>(main.event({.kind = "text", .name = "", .text = text}));
     };
+    // The settings have another player added, who says what they will play
+    // with.
+    interface::Facts roomy = untimed;
+    roomy.may_add_player = true;
+    static_cast<void>(frame(main, untimed));
+    static_cast<void>(main.event({.kind = "action", .name = "show_settings", .text = ""}));
+    static_cast<void>(frame(main, roomy));
+    key("tab");
+    static_cast<void>(press("south"));
+    std::vector<interface::Request> added = main.take_requests();
+    expect(main.error().empty() && only<interface::AddPlayer>(added) != nullptr,
+           "the settings ask for another player, when there is room for one");
+    roomy.may_add_player = false;
+    roomy.joining.emplace();
+    roomy.joining->page = "device";
+    expect(main.error().empty() && frame(main, roomy).size() > readout + 5,
+           "who is asked what they will play with");
+    static_cast<void>(press("east"));
+    added = main.take_requests();
+    expect(only<interface::Back>(added) != nullptr, "and may go back");
+    static_cast<void>(frame(main, untimed));
     interface::Facts joining = untimed;
     joining.joining.emplace();
     joining.joining->device = "a gamepad";

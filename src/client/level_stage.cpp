@@ -287,12 +287,20 @@ public:
     [[nodiscard]] std::string called() const {
         return name_.empty() ? "player " + std::to_string(number_) : name_;
     }
-    // The device the player plays with, once they have one.
+    // The device the player plays with, once they have one. Playing alone,
+    // every device is theirs, and this is the last they pressed anything on.
     [[nodiscard]] const std::optional<Device>& device() const {
         return device_;
     }
     void play_with(std::optional<Device> device) {
         device_ = device;
+    }
+    // Another player has taken a device that was this one's too.
+    void give_up(Device device) {
+        controls_.let_go_all();
+        if (device_ == device) {
+            device_.reset();
+        }
     }
     // The seat's meshes, for the tiles over a site's cutting to be made
     // again.
@@ -1408,7 +1416,7 @@ private:
     std::string name_;
     const world::Level& level_;
     const std::deque<world::Portal>& portals_;
-    // The device the player plays with, once they have one.
+    // The device the player plays with: see device().
     std::optional<Device> device_;
     std::optional<game::Going> going_;
     session::Seat seat_;
@@ -1597,12 +1605,12 @@ public:
     }
 
     // An event from one of the players' devices goes to the seat of the
-    // player who plays with it. A seat with no device yet takes the first
-    // on which anything is pressed. On a device nobody plays with, its join
-    // button has someone begin to join, one at a time: on a host that keeps
-    // accounts what they do then is the interface's to hear, which asks for
-    // what they choose (see request). A gamepad that is taken away takes
-    // its player with it, unless they are the only one.
+    // player who plays with it: anyone playing alone plays with them all.
+    // While a player who is joining is to say which is theirs, it is the
+    // first that nobody else has on which anything is pressed; and what they
+    // do on it then is the interface's to hear, which asks for what they
+    // choose (see request). A gamepad that is taken away takes its player
+    // with it, unless they are the only one.
     void handle(const SDL_Event& event) override {
         const std::optional<Device> device = device_of(event);
         if (!device) {
@@ -1614,20 +1622,13 @@ public:
             }
             return;
         }
-        Seat* seat = seat_with(*device);
-        if (seat == nullptr && pressed(event) && !for_window(event)) {
-            const auto free = std::ranges::find_if(
-                seats_, [](const auto& each) { return !each->device().has_value(); });
-            if (free != seats_.end()) {
-                seat = free->get();
-                seat->play_with(device);
-            }
+        if (choosing_ && choosing_->page == Page::Device && claims(event) &&
+            (seats_.size() == 1 || seat_with(*device) == nullptr)) {
+            join_with(*choosing_, *device);
+            return;
         }
+        Seat* seat = player_of(*device, pressed(event));
         if (seat == nullptr) {
-            if (joins(event) && !shared_.bot && !choosing_ &&
-                seats_.size() + joining_.size() < render::kMostPanes) {
-                drop_in(*device);
-            }
             return;
         }
         if (event.type == SDL_EVENT_GAMEPAD_REMOVED && seats_.size() > 1) {
@@ -1635,7 +1636,7 @@ public:
             return;
         }
         seat->handle(event);
-        if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
+        if (event.type == SDL_EVENT_GAMEPAD_REMOVED && seat->device() == device) {
             seat->play_with(std::nullopt);
         }
     }
@@ -1654,6 +1655,7 @@ public:
             }
         }
         std::ranges::copy(shared_.reach->status(), std::back_inserter(facts.status));
+        facts.may_add_player = may_add_player();
         if (!choosing_) {
             return;
         }
@@ -1684,7 +1686,13 @@ public:
     }
 
     [[nodiscard]] bool interface_may_take(const SDL_Event& event) const override {
-        if (!choosing_ || !choosing_->device) {
+        if (!choosing_) {
+            return true;
+        }
+        if (choosing_->page == Page::Device) {
+            return !claims(event);
+        }
+        if (!choosing_->device) {
             return true;
         }
         // Whoever is choosing types on the keyboard, whatever they play with.
@@ -1693,8 +1701,15 @@ public:
         return from == choosing_->device || (typing && from == kKeyboard);
     }
 
-    // What whoever is choosing asks.
+    // What is asked with the interface: for another player to join, and what
+    // whoever is choosing asks.
     void request(const interface::Request& asked) override {
+        if (std::holds_alternative<interface::AddPlayer>(asked)) {
+            if (may_add_player()) {
+                choose(std::nullopt).page = Page::Device;
+            }
+            return;
+        }
         if (!choosing_) {
             return;
         }
@@ -1802,29 +1817,48 @@ public:
     }
 
 private:
-    // Whether an event is something pressed, which gives a seat with no
-    // device the one it is pressed on.
+    // Whether an event is something pressed, which says that its device is
+    // being played with: a stick may drift, and a mouse be nudged.
     [[nodiscard]] static bool pressed(const SDL_Event& event) {
         return (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) ||
                event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
                event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     }
 
-    // Whether an event is something pressed for the window itself, which is
-    // not playing.
-    [[nodiscard]] static bool for_window(const SDL_Event& event) {
-        bindings::Player window;
-        window.play({&kWindowLayer});
-        return !window.handle(event).empty();
+    // Whether an event is something pressed on what a player who is joining
+    // will play with: any key or button but those that go back, which are the
+    // interface's to hear, as the mouse is.
+    [[nodiscard]] static bool claims(const SDL_Event& event) {
+        return (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+                event.key.key != SDLK_ESCAPE) ||
+               (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                event.gbutton.button != SDL_GAMEPAD_BUTTON_EAST);
     }
 
-    // Whether an event is a device's join button pressed: Return on the
-    // keyboard, the bottom face button on a gamepad.
-    [[nodiscard]] static bool joins(const SDL_Event& event) {
-        return (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_RETURN &&
-                !event.key.repeat) ||
-               (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-                event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH);
+    // Whether there is room for another player, and nobody is joining.
+    [[nodiscard]] bool may_add_player() const {
+        return !replayed_ && !shared_.bot && !choosing_ && !seats_.empty() &&
+               seats_.size() + joining_.size() < render::kMostPanes;
+    }
+
+    // Whose an event from a device is, if anyone's: with `pressed`, one whose
+    // player had none takes it, and of someone playing alone it is the one
+    // they are playing with. Not one that a player who is joining will have.
+    [[nodiscard]] Seat* player_of(Device device, bool pressed) const {
+        if (std::ranges::any_of(joining_,
+                                [&](const auto& each) { return each.second == device; })) {
+            return nullptr;
+        }
+        Seat* seat = seats_.size() == 1 ? seats_.front().get() : seat_with(device);
+        if (seat == nullptr && pressed) {
+            const auto free = std::ranges::find_if(
+                seats_, [](const auto& each) { return !each->device().has_value(); });
+            seat = free == seats_.end() ? nullptr : free->get();
+        }
+        if (seat != nullptr && pressed) {
+            seat->play_with(device);
+        }
+        return seat;
     }
 
     // Takes the characters of players on other machines as the tick left
@@ -1858,9 +1892,11 @@ private:
 
     // The pages of the window a player says who they are and chooses a
     // character in: see interface::Joining.
-    enum class Page : std::uint8_t { Accounts, Login, Characters, Name };
+    enum class Page : std::uint8_t { Device, Accounts, Login, Characters, Name };
     [[nodiscard]] static const char* page_name(Page page) {
         switch (page) {
+        case Page::Device:
+            return "device";
         case Page::Accounts:
             return "accounts";
         case Page::Login:
@@ -2080,14 +2116,27 @@ private:
         }
     }
 
-    // Someone begins to join, to play with `device`: at once, on a host
-    // that keeps no accounts.
-    void drop_in(Device device) {
-        if (accounts_.kept) {
-            static_cast<void>(choose(device));
-        } else {
-            join(device, free_seat(), std::nullopt, {});
+    // A player who is joining will play with `device`, which is not the one
+    // who was playing alone's any more: they are in at once on a host that
+    // keeps no accounts, and else say who they are.
+    void join_with(Choosing& choosing, Device device) {
+        if (seats_.size() == 1) {
+            seats_.front()->give_up(device);
         }
+        if (accounts_.kept) {
+            choosing.device = device;
+            turn(choosing, first_page(choosing));
+            return;
+        }
+        const session::Seat seat = choosing.seat;
+        choosing_.reset();
+        join(device, seat, std::nullopt, {});
+    }
+
+    // Where someone says who they are: from the accounts remembered here, if
+    // there are any.
+    [[nodiscard]] static Page first_page(const Choosing& choosing) {
+        return choosing.saved.empty() ? Page::Login : Page::Accounts;
     }
 
     // Someone begins to say who they are, to play with `device` if they
@@ -2097,7 +2146,7 @@ private:
         choosing.device = device;
         choosing.seat = free_seat();
         choosing.saved = saved_logins(own_, accounts_.realm);
-        choosing.page = choosing.saved.empty() ? Page::Login : Page::Accounts;
+        choosing.page = first_page(choosing);
         return choosing;
     }
 
@@ -2115,6 +2164,11 @@ private:
     // itself. If nobody is in, there is nothing to go on with.
     void stay_out() {
         if (!choosing_) {
+            return;
+        }
+        if (choosing_->page == Page::Device) {
+            // The host has heard nothing of them.
+            choosing_.reset();
             return;
         }
         if (choosing_->working.valid()) {
@@ -2158,6 +2212,9 @@ private:
         choosing.told.clear();
         choosing.page = choosing.behind.back();
         choosing.behind.pop_back();
+        if (choosing.page == Page::Device) {
+            choosing.device.reset();
+        }
         if (choosing.page != Page::Characters && !choosing.account.empty()) {
             choosing.account.clear();
             shared_.reach->ask(game::Leave{.seat = choosing.seat});
@@ -2265,7 +2322,7 @@ private:
         }
         if (choosing.saved.empty()) {
             // There is no page of those remembered to go back to.
-            choosing.behind.clear();
+            std::erase(choosing.behind, Page::Accounts);
             choosing.page = Page::Login;
         } else if (choosing.page != Page::Login) {
             turn(choosing, Page::Login);

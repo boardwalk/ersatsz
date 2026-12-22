@@ -13,12 +13,13 @@ Agreed 2026-12-21: C++ matches bindings, the bindings are plain data in a Luau f
 
 **Step 2, built 2026-12-22:** `"pad:l1+south"`, `(tap)` under 0.3 s, `(hold)` 0.35 s, `(hold 1)` for a time of its own; the most held along wins within the highest layer that has a match. A button acts at once unless it is also bound to being held or is held along with something in a layer in force; then its own action waits for release, and is dropped if it was used. Directions never wait. Sticks can have buttons held along too. The mouse looks as `"mouse:right+motion"` (kind `Look`), refused with nothing held, since a pointer held for good needs to know when the interface wants it. Leaving, going back, the right-drag and the right click are actions now; `Stage::holds_mouse` says when the window holds the pointer. A `Player` in each seat, and one a device in main.cpp for the window layer, both given every layer so that each knows what is held for what.
 
-Only Return / south to join is still by button, until joining changes.
+**Devices, built 2026-12-22:** alone, every device is the player's (one `bindings::Player` hears them all). "Add a player" in the settings window (F1 / Options) asks for a press on the device to use, which the stage hears itself (`Page::Device`, `claims`); Escape or a pad's east goes back. If the one taken was the first player's last used, they have the next free one pressed. With two or more each has their own; when one is left, all are theirs again. Joining by Return / south is gone.
+
+**Order changed 2026-12-22,** the user agreeing: step 3 (script actions) waits for the first panel that needs it, such as an inventory; the editor is next.
 
 **Decided for later:**
 - One set of bindings for everyone, for now. Keys bound by position, shown by the letter on the player's keyboard.
 - Keyboard and gamepad always both active, no mode; hints show the last device used, per player; drift or a nudged mouse is not use.
-- Alone, every device is the player's. With two or more, each keeps the device they joined with. Joining becomes "Add a player" in the menu, then a press on the device to use; when the others leave, all devices go back to the one left.
 - The editor: actions in groups, only the device in hand with its own button names, warns of conflicts, resets one or all, sticks get swap and invert. F1 and basic menu navigation stay fixed so nobody is locked out.
 
 **Why:** the user rejected keeping it in the settings file or wholly in scripts; bzr's keymap refused a whole file for one unknown name, and saved keymaps never got new defaults.

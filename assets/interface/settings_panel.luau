@@ -6,9 +6,13 @@
 --
 --   local panel = require("./settings_panel")
 --   panel.toggle()                 opens it, or closes it
---   panel.frame()                  once a frame: brings it up to date when
---                                  the settings change by their file
+--   panel.frame(may_add_player)    once a frame: brings it up to date when
+--                                  the settings change by their file, or
+--                                  whether another player may join does
+--
+-- Another player is added from here too, when there is room for one.
 
+local host = require("@host")
 local ui = require("./ui")
 local settings = require("@settings")
 
@@ -23,6 +27,7 @@ local HELP_SIZE = 12
 -- window was last brought up to date.
 local shown: string? = nil
 local seen = -1
+local may_add = false
 
 -- The window, once it is made: what changes a setting shows it again.
 local win: ui.Window? = nil
@@ -130,8 +135,25 @@ local function view(): ui.Node
     for _, setting in section.settings do
         table.insert(rows, row(section.name, setting))
     end
-    local top: ui.GroupProps = {
-        gap = 10,
+    local top: ui.GroupProps = { gap = 10 }
+    if may_add then
+        table.insert(
+            top,
+            ui.button({
+                "Add a player",
+                key = "add_player",
+                width = 240,
+                on_click = function()
+                    if win then
+                        win:close()
+                    end
+                    host.request({ what = "add_player" })
+                end,
+            })
+        )
+    end
+    table.insert(
+        top,
         ui.menu({
             choices = names,
             selected = index,
@@ -141,8 +163,8 @@ local function view(): ui.Node
                 shown = name
                 refresh()
             end,
-        }),
-    }
+        })
+    )
     local about: ui.GroupProps = { gap = 2 }
     for line in string.gmatch(section.help, "[^\n]+") do
         table.insert(about, ui.text({ line, color = ui.theme.dim }))
@@ -177,8 +199,10 @@ function panel.toggle()
     end
 end
 
-function panel.frame()
-    if window:is_open() and settings.changes() ~= seen then
+function panel.frame(may_add_player: boolean)
+    local changed = settings.changes() ~= seen or may_add_player ~= may_add
+    may_add = may_add_player
+    if window:is_open() and changed then
         seen = settings.changes()
         window:refresh()
     end

@@ -48,6 +48,7 @@ export type Facts = {
     status: { string },
     menu: Menu?,
     joining: Joining?,
+    may_add_player: boolean,
     timing: Timing?,
 }
 
@@ -59,6 +60,7 @@ export type Request =
     | { what: "host", address: string }
     | { what: "connect", address: string }
     | { what: "cancel" }
+    | { what: "add_player" }
     | { what: "login_page" }
     | { what: "login_saved", name: string }
     | { what: "login", name: string, password: string, remember: boolean }

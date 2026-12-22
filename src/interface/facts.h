@@ -46,9 +46,10 @@ template <typename Fields> void describe(Fields& fields, Character& character) {
 // last asked for by; the accounts remembered on this machine, by name; and
 // their account's characters.
 //
-// The pages: "accounts", to choose one that is remembered; "login", to say
-// a name and a password; "characters", to choose one of the account's; and
-// "name", to say what a new one is called.
+// The pages: "device", to press something on what they will play with, which
+// is the game's to hear and not the interface's; "accounts", to choose one that is remembered;
+// "login", to say a name and a password; "characters", to choose one of the account's; and "name",
+// to say what a new one is called.
 struct Joining {
     static constexpr std::string_view kType = "Joining";
     std::string device;
@@ -117,6 +118,7 @@ struct Facts {
     std::vector<std::string> status;
     std::optional<Menu> menu;
     std::optional<Joining> joining;
+    bool may_add_player = false;
     std::optional<Timing> timing;
 };
 template <typename Fields> void describe(Fields& fields, Facts& facts) {
@@ -124,6 +126,7 @@ template <typename Fields> void describe(Fields& fields, Facts& facts) {
     fields("status", facts.status);
     fields("menu", facts.menu);
     fields("joining", facts.joining);
+    fields("may_add_player", facts.may_add_player);
     fields("timing", facts.timing);
 }
 

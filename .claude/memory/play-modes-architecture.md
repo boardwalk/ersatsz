@@ -269,7 +269,7 @@ devices and the character select.**
   id plus one), lays the panes out (one; two side by side; quarters) and
   takes what the host tells. `Stage::panes()` replaced `scene()`.
 - The first seat has whichever device is first pressed. On a device nobody
-  plays with, Return or a gamepad's bottom button begins choosing (one
+  plays with, (until 2026-12-22, when "Add a player" took its place: see [[key-bindings]]) Return or a gamepad's bottom button begins choosing (one
   chooser at a time): `Stage::joining()` gives the interface the facts
   `joining` and `characters`; `Stage::interface_may_take` lets only the
   chooser's device reach the interface meanwhile; the interface asks back

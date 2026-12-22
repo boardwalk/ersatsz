@@ -241,6 +241,12 @@ public:
     // What has been done by holding a button until `now`, in nanoseconds as
     // SDL tells the time of events: to be asked every frame.
     std::vector<Press> waited(Uint64 now);
+    // Forgets everything held and pushed: what of it is let go may not be
+    // heard.
+    void let_go_all() {
+        downs_.clear();
+        axes_ = {};
+    }
     // A tick has seen what is held: what was pressed and let go since the
     // last tick is held no longer.
     void ticked();

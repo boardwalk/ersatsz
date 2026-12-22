@@ -1,4 +1,5 @@
--- A window for a player who is joining a world that is kept: they say who
+-- A window for a player who is joining: one who is added presses something on
+-- the device they will play with; and in a world that is kept they say who
 -- they are, by choosing an account that is remembered on this machine or
 -- by its name and password, and then choose which of that account's
 -- characters to play, or name a new one. It is open while the client says
@@ -69,6 +70,14 @@ end
 
 local function create()
     host.request({ what = "join_new", name = called })
+end
+
+-- What the player will play with, which the game hears for itself.
+local function device_page(): { ui.Node }
+    return {
+        ui.text({ "Press a button on the device to use." }),
+        ui.button({ "Cancel", key = "cancel", on_click = stay_out }),
+    }
 end
 
 -- The accounts remembered on this machine, to choose one of.
@@ -218,6 +227,8 @@ local function title(): string
         return "New character"
     elseif now.page == "accounts" then
         return "Choose an account"
+    elseif now.page == "device" then
+        return "Add a player"
     end
     return "Log in"
 end
@@ -233,6 +244,7 @@ local function view(): ui.Node
         then accounts_page()
         elseif now.page == "characters" then characters_page()
         elseif now.page == "name" then name_page()
+        elseif now.page == "device" then device_page()
         else login_page()
     for _, row in rows do
         table.insert(column, row)

@@ -17,7 +17,7 @@ local main_menu = require("./main_menu")
 local SIZE = 13
 
 -- What the client last told the interface.
-local facts: host.Facts = { frame = 0, status = {} }
+local facts: host.Facts = { frame = 0, status = {}, may_add_player = false }
 
 local function lines_of(): { string }
     local lines: { string } = {}
@@ -95,7 +95,7 @@ local entry: host.Entry = {
         facts = given
         follow_readout()
         readout:refresh()
-        settings_panel.frame()
+        settings_panel.frame(given.may_add_player)
         join_panel.frame(given.joining)
         main_menu.frame(given.menu)
         ui.frame(width, height)

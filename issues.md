@@ -49,10 +49,6 @@ worth building, which are in `ideas.md`.
 - **A player who leaves is in until the host says they have,** which a
   host some way off takes the way there and back to do: their pane stays
   that long.
-- **Someone playing alone cannot go from the keyboard to a gamepad and
-  back:** every device is a player of its own, so the other device asks
-  to join as a second player. The first player has whichever device is
-  used first.
 - **Players far apart each cost what one does.** Seats share the land's
   tiles where their cameras draw the same ones, and all share the meshes
   of what is placed; two players side by side cost little more than one,

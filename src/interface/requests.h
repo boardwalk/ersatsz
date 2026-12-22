@@ -48,6 +48,14 @@ struct Cancel {
     static constexpr std::string_view kWhat = "cancel";
 };
 
+// ---- Asked while the game is played ----
+
+// For another player to join on this screen, who then says with which
+// device, and who they are (interface::Joining).
+struct AddPlayer {
+    static constexpr std::string_view kWhat = "add_player";
+};
+
 // ---- Asked by a player who is saying who they are and choosing a
 // character (interface::Joining) ----
 
@@ -99,6 +107,7 @@ template <typename Fields> void describe(Fields& fields, Connect& asked) {
     fields("address", asked.address);
 }
 template <typename Fields> void describe(Fields& /*fields*/, Cancel& /*asked*/) {}
+template <typename Fields> void describe(Fields& /*fields*/, AddPlayer& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, LoginPage& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, LoginSaved& asked) {
     fields("name", asked.name);
@@ -118,7 +127,7 @@ template <typename Fields> void describe(Fields& fields, JoinNew& asked) {
 template <typename Fields> void describe(Fields& /*fields*/, Back& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, StayOut& /*asked*/) {}
 
-using Request = std::variant<Play, Quit, HostServer, Connect, Cancel, LoginPage, LoginSaved, Login,
-                             Join, NamePage, JoinNew, Back, StayOut>;
+using Request = std::variant<Play, Quit, HostServer, Connect, Cancel, AddPlayer, LoginPage,
+                             LoginSaved, Login, Join, NamePage, JoinNew, Back, StayOut>;
 
 } // namespace interface
