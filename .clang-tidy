@@ -1,6 +1,7 @@
 Checks: >
   -*,
   bugprone-*,
+  cppcoreguidelines-avoid-non-const-global-variables,
   misc-*,
   modernize-*,
   performance-*,

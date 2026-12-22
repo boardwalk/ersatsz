@@ -122,14 +122,18 @@ const work::Kind kLight("check.light");
 const work::Kind kHeavy("check.heavy");
 
 constexpr double kPeriod = 16.0;
-std::uint64_t frames = 0;
+
+// The number of the next frame.
+std::uint64_t next_frame() {
+    static std::uint64_t frames = 0;
+    return ++frames;
+}
 
 // A frame of the usual length in which the main thread's own work was
 // `own` and work done a little a frame took `spread`.
 void frame(double own, double spread = 0.0, double length = kPeriod) {
-    frames += 1;
     work::frame_over({
-        .number = frames,
+        .number = next_frame(),
         .length = length,
         .waited = length - own - spread,
         .ticks = own / 2.0,
@@ -234,8 +238,7 @@ void checks_told(const std::filesystem::path& file) {
     }
     static_cast<void>(work::may_begin(kLight));
     work::took(kLight, 2.5);
-    frames += 1;
-    const std::uint64_t slow = frames;
+    const std::uint64_t slow = next_frame();
     work::frame_over({
         .number = slow,
         .length = 160.0,

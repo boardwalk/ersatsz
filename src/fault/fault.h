@@ -19,6 +19,10 @@ void watch();
 [[noreturn]] void failed(std::string_view condition, std::source_location where,
                          std::string_view why) noexcept;
 
+// Whether this is the thread the program began on. What only that thread may
+// use, since nothing guards it, holds to this wherever it is used.
+[[nodiscard]] bool on_main_thread() noexcept;
+
 } // namespace fault
 
 // Holds `condition` to be true, in a debug build: if it is not, says so

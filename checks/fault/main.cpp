@@ -10,6 +10,7 @@
 #include "fault/fault.h"
 #include "files/files.h"
 #include "logging/logging.h"
+#include "settings/settings.h"
 
 #include <csignal>
 #include <cstdio>
@@ -18,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include <sys/wait.h>
 #include <unistd.h>
@@ -81,6 +83,9 @@ void expect_told(const std::filesystem::path& log, int status, int signal, std::
            "and where it was");
 }
 
+const settings::Section kSection("fault", "Settings to check with.");
+const settings::Truth kShown(kSection, "shown", true, "whether it is shown");
+
 int run() {
     const check::Folder folder("faultcheck");
 
@@ -93,6 +98,10 @@ int run() {
     expect_told(thrown, child_ends(thrown, [] { throw std::runtime_error("nobody wants this"); }),
                 SIGABRT, "fault: an exception was not caught: nobody wants this",
                 "a program that throws what nothing catches is stopped by abort");
+
+    bool elsewhere = true;
+    std::thread([&] { elsewhere = fault::on_main_thread(); }).join();
+    expect(fault::on_main_thread() && !elsewhere, "the main thread is told from another");
 
 #ifdef NDEBUG
     bool looked = false;
@@ -110,6 +119,13 @@ int run() {
                 "a program where what is held to does not hold is stopped by abort");
     expect(has(files::read(held).value_or(""), "checks/fault/main.cpp:"),
            "and it says where it was held to");
+
+    const std::filesystem::path read = folder / "read.log";
+    expect(kShown.get(), "a setting is read on the main thread");
+    expect_told(
+        read, child_ends(read, [] { std::thread([] { static_cast<void>(kShown.get()); }).join(); }),
+        SIGABRT, "the settings are the main thread's alone",
+        "a program that reads a setting on another thread is stopped by abort");
 #endif
     return check::summary("ersatsz-faultcheck");
 }

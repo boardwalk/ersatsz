@@ -136,6 +136,7 @@ public:
         return kind_;
     }
     [[nodiscard]] const std::vector<Binding>& bound() const {
+        settings::main_thread_only();
         return value_.to;
     }
 

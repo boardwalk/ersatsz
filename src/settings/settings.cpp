@@ -629,6 +629,7 @@ bool Truth::stage(const Given& given) const {
 }
 
 void load(const std::optional<std::filesystem::path>& path, const File& file) {
+    main_thread_only();
     // Starting over: what is in force is the defaults, which a wrong value in
     // the file keeps.
     const auto commit = [&] {
@@ -662,6 +663,7 @@ void load(const std::optional<std::filesystem::path>& path, const File& file) {
 }
 
 void poll(const File& file) {
+    main_thread_only();
     Reading& reading = reading_of(file);
     if (!reading.path || Clock::now() < reading.next_look) {
         return;
@@ -671,6 +673,7 @@ void poll(const File& file) {
 }
 
 void reread(const File& file) {
+    main_thread_only();
     Reading& reading = reading_of(file);
     if (!reading.path) {
         return;
@@ -688,6 +691,7 @@ void reread(const File& file) {
 }
 
 std::vector<std::pair<const Section*, std::vector<const Setting*>>> listing(const File& file) {
+    main_thread_only();
     std::vector<std::pair<const Section*, std::vector<const Setting*>>> list;
     for (const Section* section : sorted_sections(file)) {
         list.emplace_back(section, settings_of(*section));
@@ -696,6 +700,7 @@ std::vector<std::pair<const Section*, std::vector<const Setting*>>> listing(cons
 }
 
 std::optional<std::string> set(const Setting& setting, const Given& given, bool keep) {
+    main_thread_only();
     if (!setting.stage(given)) {
         return shown(given) + " is not " + setting.expected();
     }
@@ -725,6 +730,7 @@ std::optional<std::string> set(const Setting& setting, const Given& given, bool 
 }
 
 std::uint32_t changes(const File& file) {
+    main_thread_only();
     std::uint32_t total = 0;
     for (const Section* section : Reader::sections(file)) {
         total += section->changes();

@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <exception>
 #include <string>
+#include <thread>
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -39,6 +40,14 @@ const logging::Tag& tag() {
     static const logging::Tag made("fault");
     return made;
 }
+
+// The thread the program began on: the one that first asks, which is as the
+// program starts, here or in whatever is made before this is.
+std::thread::id main_thread() noexcept {
+    static const std::thread::id began = std::this_thread::get_id();
+    return began;
+}
+[[maybe_unused]] const std::thread::id kAsked = main_thread();
 
 // The most frames of a trace written.
 constexpr int kMostFrames = 64;
@@ -179,6 +188,7 @@ void write_trace(int log, std::uintptr_t stopped) {
 
 // A second stack for the handler, so that it can run when the thread ran
 // out of its own. Only the main thread's.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the system's to write.
 std::array<char, std::size_t{64} * 1024> spare_stack;
 
 void on_signal(int number, siginfo_t* info, void* context) {
@@ -380,6 +390,10 @@ void failed(std::string_view condition, std::source_location where, std::string_
     logging::error(tag(), "{}:{}: {} does not hold: {}", where.file_name(), where.line(), condition,
                    why);
     std::abort();
+}
+
+bool on_main_thread() noexcept {
+    return std::this_thread::get_id() == main_thread();
 }
 
 } // namespace fault

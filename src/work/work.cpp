@@ -1,5 +1,6 @@
 #include "work/work.h"
 
+#include "fault/fault.h"
 #include "logging/logging.h"
 #include "tracy/Tracy.hpp"
 #include "tracy/TracyC.h"
@@ -168,6 +169,8 @@ struct State {
 };
 
 State& state() {
+    ERSATSZ_ASSERT(fault::on_main_thread(),
+                   "the allowance and the kinds are the main thread's alone");
     static State all;
     return all;
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fault/fault.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -66,6 +68,14 @@ enum class Reload : std::uint8_t { Live, AtStart };
 // the reader changes what is in force in them: that state is mutable, and
 // only the reader changes it. They are listed by a link from each to the
 // next, so that declaring one takes no memory and cannot fail.
+//
+// Nothing guards them, so they are the main thread's alone, to read as well:
+// what is worked out on another is given the values it needs. A debug build
+// holds to that.
+
+inline void main_thread_only() {
+    ERSATSZ_ASSERT(fault::on_main_thread(), "the settings are the main thread's alone");
+}
 
 class Section;
 class Setting;
@@ -240,6 +250,7 @@ public:
            const char* help, Reload reload = Reload::Live) noexcept;
 
     [[nodiscard]] float get() const {
+        main_thread_only();
         return value_;
     }
 
@@ -289,6 +300,7 @@ public:
           Reload reload = Reload::Live) noexcept;
 
     [[nodiscard]] bool get() const {
+        main_thread_only();
         return value_;
     }
 
@@ -351,6 +363,7 @@ public:
     }
 
     [[nodiscard]] E get() const {
+        main_thread_only();
         return value_;
     }
 

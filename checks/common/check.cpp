@@ -9,28 +9,36 @@ namespace check {
 
 namespace {
 
-int checked = 0;
-int failed = 0;
+// How the checks have gone so far.
+struct Tally {
+    int checked = 0;
+    int failed = 0;
+};
+
+Tally& tally() {
+    static Tally all;
+    return all;
+}
 
 } // namespace
 
 void expect(bool ok, std::string_view what, std::source_location where) {
-    checked += 1;
+    tally().checked += 1;
     if (!ok) {
-        failed += 1;
+        tally().failed += 1;
         std::printf("%s:%u: FAILED: %.*s\n", where.file_name(), static_cast<unsigned>(where.line()),
                     static_cast<int>(what.size()), what.data());
     }
 }
 
 int failures() {
-    return failed;
+    return tally().failed;
 }
 
 int summary(std::string_view program) {
     std::printf("%.*s: %d of %d checks passed\n", static_cast<int>(program.size()), program.data(),
-                checked - failed, checked);
-    return failed == 0 ? 0 : 1;
+                tally().checked - tally().failed, tally().checked);
+    return tally().failed == 0 ? 0 : 1;
 }
 
 Folder::Folder(std::string_view name) {

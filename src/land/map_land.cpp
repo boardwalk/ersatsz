@@ -399,6 +399,8 @@ std::int64_t alcove_by(std::int32_t size, std::int64_t far) {
     return (kAlcoveDeep.at(which) * (kOne - eased(0, kAlcoveWide.at(which) * 256, far))) / kOne;
 }
 
+// Numbers each land as it is made.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): any thread may add to it.
 std::atomic<std::uint64_t> lands_made{0};
 
 } // namespace

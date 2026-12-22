@@ -641,7 +641,7 @@ MODULES = [
     check("net", uses=("net",)),
     check("logging", uses=("logging",)),
     check("files"),
-    check("fault"),
+    check("fault", uses=("settings",)),
     check("fetch", uses=("assets", "seal", "fetch")),
     check("work", uses=("logging", "work")),
     check("settings", uses=("logging", "settings")),
@@ -681,7 +681,7 @@ MODULES = [
     tool(
         "luaucheck",
         "ersatsz-luaucheck",
-        uses=("logging", "interface", "text", "settings", "record"),
+        uses=("logging", "fault", "interface", "text", "settings", "record"),
         libraries=("LuauAnalysis",),
     ),
 ]

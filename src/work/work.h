@@ -73,7 +73,8 @@
 // session, to play it again by.
 //
 // The allowance and the kinds are the main thread's: only aside, and what
-// is asked of an Aside, may be used from another.
+// is asked of an Aside, may be used from another. A debug build holds to
+// that.
 namespace work {
 
 // Starts `job` on one of the program's threads for work aside.
