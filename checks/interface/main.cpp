@@ -428,6 +428,47 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     added = main.take_requests();
     expect(only<interface::Back>(added) != nullptr, "and may go back");
     static_cast<void>(frame(main, untimed));
+    // The controls: all of them, and one, whose first button is what it is
+    // bound to.
+    interface::Facts controls = untimed;
+    controls.controls.emplace();
+    controls.controls->device = "gamepad";
+    interface::ControlGroup& world = controls.controls->groups.emplace_back();
+    world.name = "World";
+    world.controls.push_back({
+        .layer = "world",
+        .name = "jump",
+        .title = "Jump",
+        .bound = "Cross",
+        .changed = false,
+        .shared = true,
+    });
+    expect(frame(main, controls).size() > readout + 20 && main.error().empty(),
+           "main.luau shows the controls");
+    key("tab");
+    static_cast<void>(press("south"));
+    std::vector<interface::Request> changing = main.take_requests();
+    const auto* chosen = only<interface::EditControl>(changing);
+    expect(chosen != nullptr && chosen->layer == "world" && chosen->name == "jump",
+           "one of which can be chosen");
+    controls.controls->editing.emplace();
+    controls.controls->editing->title = "Jump";
+    controls.controls->editing->bound = {
+        {.label = "Cross", .way = "press", .shared = "Fly", .needed = false},
+    };
+    static_cast<void>(frame(main, controls));
+    static_cast<void>(press("south"));
+    changing = main.take_requests();
+    expect(only<interface::Bind>(changing) != nullptr &&
+               only<interface::Bind>(changing)->which == 1,
+           "to be bound to something else");
+    controls.controls->editing->asked = "Press a button.";
+    static_cast<void>(frame(main, controls));
+    key("escape");
+    changing = main.take_requests();
+    expect(main.error().empty() && only<interface::StopBinding>(changing) != nullptr,
+           "or not, after all");
+    static_cast<void>(frame(main, untimed));
     interface::Facts joining = untimed;
     joining.joining.emplace();
     joining.joining->device = "a gamepad";

@@ -91,8 +91,18 @@ struct Binding {
 // push; or looking round, which the mouse can do besides.
 enum class Kind : std::uint8_t { Button, Direction, Look };
 
-// A binding as the file writes it, if that is one: see kBindings' text.
+// How many seconds a button is held for, unless the binding says.
+constexpr float kHold = 0.35F;
+// A trigger is pressed past the first of these, of 1, and let go short of the
+// second.
+constexpr float kTriggerDown = 0.5F;
+constexpr float kTriggerUp = 0.4F;
+
+// A binding as the file writes it, if that is one: see kBindings' text. And
+// how the file writes one, and a button.
 std::optional<Binding> binding_of(std::string_view text);
+std::string text_of(const Binding& binding);
+std::string name_of(Button button);
 
 class Action;
 

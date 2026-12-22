@@ -7,6 +7,7 @@
 //     ersatsz-bindingscheck
 
 #include "bindings/bindings.h"
+#include "checks.h"
 #include "common/check.h"
 #include "files/files.h"
 
@@ -365,6 +366,7 @@ int run() {
     checks_combined();
     const check::Folder folder("bindingscheck");
     checks_file(folder / "bindings.luau");
+    checks_editor(folder / "edited.luau");
     return check::summary("ersatsz-bindingscheck");
 }
 

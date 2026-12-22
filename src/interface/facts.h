@@ -87,6 +87,94 @@ template <typename Fields> void describe(Fields& fields, Menu& menu) {
     fields("address", menu.address);
 }
 
+// Something a player can do: the layer it is in and its name, by which it is
+// asked for, and what it is called; what does it on the device shown, in
+// words; whether that is not what it is by default; and whether something it
+// is bound to does something else as well.
+struct Control {
+    static constexpr std::string_view kType = "Control";
+    std::string layer;
+    std::string name;
+    std::string title;
+    std::string bound;
+    bool changed = false;
+    bool shared = false;
+};
+template <typename Fields> void describe(Fields& fields, Control& control) {
+    fields("layer", control.layer);
+    fields("name", control.name);
+    fields("title", control.title);
+    fields("bound", control.bound);
+    fields("changed", control.changed);
+    fields("shared", control.shared);
+}
+
+struct ControlGroup {
+    static constexpr std::string_view kType = "ControlGroup";
+    std::string name;
+    std::vector<Control> controls;
+};
+template <typename Fields> void describe(Fields& fields, ControlGroup& group) {
+    fields("name", group.name);
+    fields("controls", group.controls);
+}
+
+// One of the things a control is bound to: in words; whether it is a "press",
+// a "tap" or a "hold", or nothing if it can only be the one; what else it
+// does, in words; and whether it has to stay bound to something.
+struct Bound {
+    static constexpr std::string_view kType = "Bound";
+    std::string label;
+    std::string way;
+    std::string shared;
+    bool needed = false;
+};
+template <typename Fields> void describe(Fields& fields, Bound& bound) {
+    fields("label", bound.label);
+    fields("way", bound.way);
+    fields("shared", bound.shared);
+    fields("needed", bound.needed);
+}
+
+// The control being changed: what it is called and does; what it is bound to
+// on the device shown; whether that is not what it is by default; and while
+// something is to be pressed to be bound, what to press, and how many more
+// seconds that is waited for.
+struct EditedControl {
+    static constexpr std::string_view kType = "EditedControl";
+    std::string title;
+    std::string help;
+    std::vector<Bound> bound;
+    bool changed = false;
+    std::string asked;
+    std::uint64_t left = 0;
+};
+template <typename Fields> void describe(Fields& fields, EditedControl& edited) {
+    fields("title", edited.title);
+    fields("help", edited.help);
+    fields("bound", edited.bound);
+    fields("changed", edited.changed);
+    fields("asked", edited.asked);
+    fields("left", edited.left);
+}
+
+// Which button does what, while the player is looking at that: on the
+// "keyboard", with the mouse, or on a "gamepad"; what they are told of what
+// they last did, if anything; and the control being changed, if one is.
+struct Controls {
+    static constexpr std::string_view kType = "Controls";
+    std::string device;
+    std::string told;
+    std::vector<ControlGroup> groups;
+    std::optional<EditedControl> editing;
+};
+template <typename Fields> void describe(Fields& fields, Controls& controls) {
+    fields("device", controls.device);
+    fields("told", controls.told);
+    fields("groups", controls.groups);
+    fields("editing", controls.editing);
+}
+
 // How fast the game is going, over the last half second: frames a second;
 // how long drawing a frame took, in milliseconds, and of that how long was
 // spent waiting on the graphics card and on the screen; and how long a
@@ -119,6 +207,7 @@ struct Facts {
     std::optional<Menu> menu;
     std::optional<Joining> joining;
     bool may_add_player = false;
+    std::optional<Controls> controls;
     std::optional<Timing> timing;
 };
 template <typename Fields> void describe(Fields& fields, Facts& facts) {
@@ -127,6 +216,7 @@ template <typename Fields> void describe(Fields& fields, Facts& facts) {
     fields("menu", facts.menu);
     fields("joining", facts.joining);
     fields("may_add_player", facts.may_add_player);
+    fields("controls", facts.controls);
     fields("timing", facts.timing);
 }
 

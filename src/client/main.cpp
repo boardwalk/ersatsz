@@ -138,8 +138,9 @@
 // started. The readout at the top left says where it is, in the terms
 // --start takes.
 //
-// All of these are what the devices do unless bindings.luau, in
-// the game's own folder, says otherwise (src/client/controls.h).
+// All of these are what the devices do unless the player has changed them:
+// with Controls in the settings, or in the file that keeps it, bindings.luau
+// in the game's own folder (src/client/controls.h).
 //
 // F12 saves what is on screen as the next unused screenshots/ersatsz-NNNN.png
 // in the game's own folder for the user. Closing the window quits.
@@ -167,6 +168,7 @@
 
 #include "assets/assets.h"
 #include "bindings/bindings.h"
+#include "bindings/editor.h"
 #include "client/controls.h"
 #include "client/dated.h"
 #include "client/hosts.h"
@@ -588,19 +590,22 @@ bool interface_takes(interface::Host* host, const client::Stage& stage, const SD
     return given && host->event(*given);
 }
 
-// What is bound for the window itself has each event first, then the
+// While something is to be pressed to be bound, the editor of the bindings
+// has it, and nothing else does (bindings::Editor). Otherwise
+// what is bound for the window itself has each event first, then the
 // interface, if there is one, and the stage is given what the interface
 // leaves (client::StageShare): what the window has done too, since it may
 // have been done with something the stage knows to be held. The events for the stage go in
 // `for_stage`, if there is one: none do while a recording is played.
 Asked handle_events(interface::Host* host, const client::Stage& stage, WindowControls& controls,
-                    client::StageShare& shared, std::vector<SDL_Event>* for_stage) {
+                    bindings::Editor& editor, client::StageShare& shared,
+                    std::vector<SDL_Event>* for_stage) {
     ZoneScopedN("events");
     Asked asked;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
-        const bool taken =
-            !controls.takes(host, stage, event, asked) && interface_takes(host, stage, event);
+        const bool taken = editor.takes(event) || (!controls.takes(host, stage, event, asked) &&
+                                                   interface_takes(host, stage, event));
         if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
             event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
             asked.screen_changed = true;
@@ -619,6 +624,7 @@ Asked handle_events(interface::Host* host, const client::Stage& stage, WindowCon
             for_stage->push_back(*share);
         }
     }
+    editor.waited(SDL_GetTicksNS());
     controls.waited(host, stage, asked);
     return asked;
 }
@@ -1270,14 +1276,20 @@ void record(const Session& session, const Asked& asked, const Frame& played, cli
     }
 }
 
-// What the interface has asked of the stage, in handling the frame's events
+// What the interface has asked of the stage, and not of the editor of the
+// bindings, which does it here, in handling the frame's events
 // or in drawing the frame before: nothing while a recording is played,
 // which nobody plays.
-std::vector<interface::Request> requests_of(Interface& interface, const Session& session) {
+std::vector<interface::Request> requests_of(Interface& interface, bindings::Editor& editor,
+                                            const Session& session) {
     if (!interface.host || session.replay != nullptr) {
         return {};
     }
-    return interface.host->take_requests();
+    std::vector<interface::Request> requests = interface.host->take_requests();
+    std::erase_if(requests, [&](const interface::Request& asked) {
+        return editor.request(asked, SDL_GetTicksNS());
+    });
+    return requests;
 }
 
 // Starts the interface: its type, and with a window, or when one is asked
@@ -1298,12 +1310,13 @@ bool start_interface(const Options& options, Interface& interface) {
 // again first if it is time to, with a window.
 void tell_interface(const Options& options, const client::Stage& stage, const TickTimer& timer,
                     Uint64 frame, FrameTimer& frames, std::optional<Readout>& readout,
-                    Interface& interface) {
+                    const bindings::Editor& editor, Interface& interface) {
     ZoneScopedN("telling the interface");
     if (!options.headless) {
         read_out(frames, readout);
     }
     interface.facts = interface_facts(stage, timer, readout, frame);
+    interface.facts.controls = editor.tell(SDL_GetTicksNS());
 }
 
 // Keeps the interface's density that of the screen the window is on, the
@@ -1358,6 +1371,8 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     bool running = true;
     client::StageShare shared;
     WindowControls controls;
+    bindings::Editor editor({&client::kWorldLayer, &client::kMapLayer, &client::kWindowLayer},
+                            client::kWindowLayer, client::kShowSettings);
     // In a window the frames are paced, and each is measured: work that is
     // done a little a frame has what they leave spare.
     Measure measure = begin_measure(options.headless ? nullptr : window);
@@ -1372,13 +1387,13 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         if (!options.headless) {
             held = hold_to_rate(began);
             asked = handle_events(interface.host ? &*interface.host : nullptr, stage, controls,
-                                  shared, session.replay == nullptr ? &events : nullptr);
+                                  editor, shared, session.replay == nullptr ? &events : nullptr);
         }
         const Uint64 ticked = timer.nanoseconds;
         const std::optional<Frame> now =
             advance(options, session, stage, timer, clock, frame, over, std::move(events),
-                    requests_of(interface, session));
-        tell_interface(options, stage, timer, frame, frames, readout, interface);
+                    requests_of(interface, editor, session));
+        tell_interface(options, stage, timer, frame, frames, readout, editor, interface);
         if (over && options.headless) {
             return draw(renderer, stage, interface);
         }

@@ -10,10 +10,12 @@
 --                                  the settings change by their file, or
 --                                  whether another player may join does
 --
--- Another player is added from here too, when there is room for one.
+-- Another player is added from here too, when there is room for one, and the
+-- controls are changed.
 
 local host = require("@host")
 local ui = require("./ui")
+local controls_panel = require("./controls_panel")
 local settings = require("@settings")
 
 local panel = {}
@@ -136,9 +138,10 @@ local function view(): ui.Node
         table.insert(rows, row(section.name, setting))
     end
     local top: ui.GroupProps = { gap = 10 }
+    local first: ui.GroupProps = { gap = 8, key = "first" }
     if may_add then
         table.insert(
-            top,
+            first,
             ui.button({
                 "Add a player",
                 key = "add_player",
@@ -152,6 +155,21 @@ local function view(): ui.Node
             })
         )
     end
+    table.insert(
+        first,
+        ui.button({
+            "Controls",
+            key = "controls",
+            width = 240,
+            on_click = function()
+                if win then
+                    win:close()
+                end
+                controls_panel.open()
+            end,
+        })
+    )
+    table.insert(top, ui.row(first))
     table.insert(
         top,
         ui.menu({
@@ -190,7 +208,14 @@ local window = ui.window({
 })
 win = window
 
+controls_panel.on_back = function()
+    panel.toggle()
+end
+
 function panel.toggle()
+    if controls_panel.close() then
+        return
+    end
     if window:is_open() then
         window:close()
     else

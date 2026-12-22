@@ -36,6 +36,38 @@ export type Joining = {
     accounts: { string },
     characters: { Character },
 }
+export type Control = {
+    layer: string,
+    name: string,
+    title: string,
+    bound: string,
+    changed: boolean,
+    shared: boolean,
+}
+export type ControlGroup = {
+    name: string,
+    controls: { Control },
+}
+export type Bound = {
+    label: string,
+    way: string,
+    shared: string,
+    needed: boolean,
+}
+export type EditedControl = {
+    title: string,
+    help: string,
+    bound: { Bound },
+    changed: boolean,
+    asked: string,
+    left: number,
+}
+export type Controls = {
+    device: string,
+    told: string,
+    groups: { ControlGroup },
+    editing: EditedControl?,
+}
 export type Timing = {
     fps: number,
     drawing_ms: number,
@@ -49,6 +81,7 @@ export type Facts = {
     menu: Menu?,
     joining: Joining?,
     may_add_player: boolean,
+    controls: Controls?,
     timing: Timing?,
 }
 
@@ -69,6 +102,18 @@ export type Request =
     | { what: "join_new", name: string }
     | { what: "back" }
     | { what: "stay_out" }
+    | { what: "show_controls" }
+    | { what: "close_controls" }
+    | { what: "controls_device", device: string }
+    | { what: "edit_control", layer: string, name: string }
+    | { what: "done_control" }
+    | { what: "bind", which: number }
+    | { what: "stop_binding" }
+    | { what: "set_way", which: number, way: string }
+    | { what: "unbind", which: number }
+    | { what: "reset_control" }
+    | { what: "reset_controls" }
+    | { what: "swap_sticks" }
 
 -- An event from the player's devices, a type for each kind, with only the
 -- fields of that kind: see interface::Event.

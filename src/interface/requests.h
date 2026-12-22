@@ -56,6 +56,63 @@ struct AddPlayer {
     static constexpr std::string_view kWhat = "add_player";
 };
 
+// ---- Asked to change what the buttons do (interface::Controls) ----
+
+// To see and change which button does what; and to have done with it.
+struct ShowControls {
+    static constexpr std::string_view kWhat = "show_controls";
+};
+struct CloseControls {
+    static constexpr std::string_view kWhat = "close_controls";
+};
+// To see what is bound on "keyboard", which has the mouse with it, or on
+// "gamepad".
+struct ControlsDevice {
+    static constexpr std::string_view kWhat = "controls_device";
+    std::string device;
+};
+// To change one of them; and to have done with that one.
+struct EditControl {
+    static constexpr std::string_view kWhat = "edit_control";
+    std::string layer;
+    std::string name;
+};
+struct DoneControl {
+    static constexpr std::string_view kWhat = "done_control";
+};
+// For what is pressed next to be bound to it, in place of the one of that
+// number, from 1, or as one more with 0; and not to, after all.
+struct Bind {
+    static constexpr std::string_view kWhat = "bind";
+    std::uint64_t which = 0;
+};
+struct StopBinding {
+    static constexpr std::string_view kWhat = "stop_binding";
+};
+// For the one of that number to be done by a "press", a "tap" or a "hold";
+// and for it to go.
+struct SetWay {
+    static constexpr std::string_view kWhat = "set_way";
+    std::uint64_t which = 0;
+    std::string way;
+};
+struct Unbind {
+    static constexpr std::string_view kWhat = "unbind";
+    std::uint64_t which = 0;
+};
+// For the one being changed, or everything, to be as it is by default on
+// the device shown.
+struct ResetControl {
+    static constexpr std::string_view kWhat = "reset_control";
+};
+struct ResetControls {
+    static constexpr std::string_view kWhat = "reset_controls";
+};
+// For each of a gamepad's sticks to do what the other does.
+struct SwapSticks {
+    static constexpr std::string_view kWhat = "swap_sticks";
+};
+
 // ---- Asked by a player who is saying who they are and choosing a
 // character (interface::Joining) ----
 
@@ -126,8 +183,35 @@ template <typename Fields> void describe(Fields& fields, JoinNew& asked) {
 }
 template <typename Fields> void describe(Fields& /*fields*/, Back& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, StayOut& /*asked*/) {}
+template <typename Fields> void describe(Fields& /*fields*/, ShowControls& /*asked*/) {}
+template <typename Fields> void describe(Fields& /*fields*/, CloseControls& /*asked*/) {}
+template <typename Fields> void describe(Fields& fields, ControlsDevice& asked) {
+    fields("device", asked.device);
+}
+template <typename Fields> void describe(Fields& fields, EditControl& asked) {
+    fields("layer", asked.layer);
+    fields("name", asked.name);
+}
+template <typename Fields> void describe(Fields& /*fields*/, DoneControl& /*asked*/) {}
+template <typename Fields> void describe(Fields& fields, Bind& asked) {
+    fields("which", asked.which);
+}
+template <typename Fields> void describe(Fields& /*fields*/, StopBinding& /*asked*/) {}
+template <typename Fields> void describe(Fields& fields, SetWay& asked) {
+    fields("which", asked.which);
+    fields("way", asked.way);
+}
+template <typename Fields> void describe(Fields& fields, Unbind& asked) {
+    fields("which", asked.which);
+}
+template <typename Fields> void describe(Fields& /*fields*/, ResetControl& /*asked*/) {}
+template <typename Fields> void describe(Fields& /*fields*/, ResetControls& /*asked*/) {}
+template <typename Fields> void describe(Fields& /*fields*/, SwapSticks& /*asked*/) {}
 
-using Request = std::variant<Play, Quit, HostServer, Connect, Cancel, AddPlayer, LoginPage,
-                             LoginSaved, Login, Join, NamePage, JoinNew, Back, StayOut>;
+using Request =
+    std::variant<Play, Quit, HostServer, Connect, Cancel, AddPlayer, LoginPage, LoginSaved, Login,
+                 Join, NamePage, JoinNew, Back, StayOut, ShowControls, CloseControls,
+                 ControlsDevice, EditControl, DoneControl, Bind, StopBinding, SetWay, Unbind,
+                 ResetControl, ResetControls, SwapSticks>;
 
 } // namespace interface

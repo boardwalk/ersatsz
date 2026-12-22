@@ -6,6 +6,7 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <iterator>
 #include <ranges>
@@ -55,15 +56,9 @@ namespace {
 
 const logging::Tag kLog("bindings");
 
-// A trigger is pressed past the first of these, of 1, and let go short of the
-// second.
-constexpr float kTriggerDown = 0.5F;
-constexpr float kTriggerUp = 0.4F;
-
 // A tap is shorter than this, in seconds; and holding is this long unless the
 // binding says, from the least to the most it can.
 constexpr float kTapLongest = 0.3F;
-constexpr float kHold = 0.35F;
 constexpr float kHoldLeast = 0.1F;
 constexpr float kHoldMost = 5.0F;
 // A button held while the mouse moves this many pixels, if it is the mouse's
@@ -298,6 +293,67 @@ std::optional<Binding> binding_of(std::string_view text) {
         return std::nullopt;
     }
     return binding;
+}
+
+std::string name_of(Button button) {
+    if (button < kFirstPad) {
+        return "key:" + key_name(static_cast<SDL_Scancode>(button));
+    }
+    if (button < kFirstMouse) {
+        return "pad:" + std::string(kPadNames.at(static_cast<std::size_t>(button) - kFirstPad));
+    }
+    return "mouse:" + std::string(kMouseNames.at(static_cast<std::size_t>(button) - kFirstMouse -
+                                                 SDL_BUTTON_LEFT));
+}
+
+namespace {
+
+// What an input is called, with its device's name and a colon before it.
+std::string input_name(const Input& input) {
+    if (const Button* button = std::get_if<Button>(&input)) {
+        return name_of(*button);
+    }
+    if (const Stick* stick = std::get_if<Stick>(&input)) {
+        return *stick == Stick::Left ? "pad:left_stick" : "pad:right_stick";
+    }
+    const Four* four = std::get_if<Four>(&input);
+    if (four == nullptr) {
+        return "mouse:motion";
+    }
+    if (four->front() >= kFirstPad) {
+        return "pad:dpad";
+    }
+    std::string name = "keys:";
+    for (const Button button : *four) {
+        name += (name.back() == ':' ? "" : ",") + key_name(static_cast<SDL_Scancode>(button));
+    }
+    return name;
+}
+
+} // namespace
+
+std::string text_of(const Binding& binding) {
+    std::string text;
+    // A part is of the device named before it, if it names none.
+    std::string device;
+    const auto add = [&](const std::string& name) {
+        const std::size_t past = name.find(':') + 1;
+        text += text.empty() ? "" : "+";
+        text += name.substr(0, past) == device ? name.substr(past) : name;
+        device = name.substr(0, past);
+    };
+    for (const Button button : binding.with) {
+        add(name_of(button));
+    }
+    add(input_name(binding.input));
+    if (binding.way == Way::Tap) {
+        text += " (tap)";
+    } else if (binding.way == Way::Hold) {
+        std::array<char, 32> hold{};
+        std::snprintf(hold.data(), hold.size(), " (hold %g)", static_cast<double>(binding.hold));
+        text += binding.hold == kHold ? " (hold)" : hold.data();
+    }
+    return text;
 }
 
 std::optional<Device> device_of(const SDL_Event& event) {

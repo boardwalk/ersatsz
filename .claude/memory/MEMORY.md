@@ -59,4 +59,4 @@
 - [Map view](map-view.md) — 2026-12-21: dungeon map as a diorama of uncovered places, toggled with a snap; plan in docs/map-view.md; landscape overhead later, built on the same mode
 - [Commit functional pieces](commit-functional-pieces.md) — 2026-12-21: commit only small functional pieces; notes and memory go in with real work, never alone
 - [Builds on request](builds-on-request.md) — 2026-12-21: CI builds Linux on every push, Windows and the Mac only by hand, joined in one release by commit; the Linux build to be made faster next
-- [Key bindings](key-bindings.md) — 2026-12-22: actions bound in bindings.luau, matched in C++ (src/bindings), declared in src/client/controls.h; four agreed steps, 1 and 2 built (tap, hold, held along); Add a player and who has which device built; script actions wait for a panel that needs them, the editor is next
+- [Key bindings](key-bindings.md) — 2026-12-22: actions bound in bindings.luau, matched in C++ (src/bindings), declared in src/client/controls.h; tap, hold, held along, Add a player and the editor built; script actions wait for a panel that needs them

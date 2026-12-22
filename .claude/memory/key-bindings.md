@@ -1,6 +1,6 @@
 ---
 name: key-bindings
-description: "2026-12-22: actions bound in bindings.luau, matched in C++ (src/bindings), layers per player; the agreed design and the four steps, of which 1 and 2 are built"
+description: "2026-12-22: actions bound in bindings.luau, matched in C++ (src/bindings), layers per player; the agreed design; all built but actions defined by scripts, which wait for a panel that needs them"
 metadata:
   type: project
 ---
@@ -15,12 +15,13 @@ Agreed 2026-12-21: C++ matches bindings, the bindings are plain data in a Luau f
 
 **Devices, built 2026-12-22:** alone, every device is the player's (one `bindings::Player` hears them all). "Add a player" in the settings window (F1 / Options) asks for a press on the device to use, which the stage hears itself (`Page::Device`, `claims`); Escape or a pad's east goes back. If the one taken was the first player's last used, they have the next free one pressed. With two or more each has their own; when one is left, all are theirs again. Joining by Return / south is gone.
 
-**Order changed 2026-12-22,** the user agreeing: step 3 (script actions) waits for the first panel that needs it, such as an inventory; the editor is next.
+**The editor, built 2026-12-22:** "Controls" in the settings window. `bindings::Editor` (`src/bindings/editor.*`) has all the logic and is checked in `ersatsz-bindingscheck`; it hears what is pressed itself, tells `interface::Controls` and answers requests; `controls_panel.luau` only draws. One kind of device at a time, and every change and reset is only for that one. Waits 5 s for a press; Escape cancels, and Escape and F1 cannot be bound. What replaces a hold is still a hold. The last gamepad button for show_settings cannot be removed. Sharing a button is warned of, not refused; world and map sharing one is not a conflict. Names on buttons: `src/bindings/labels.*`, by gamepad type and keyboard layout. "Invert look" is the setting `camera.stick_invert`.
+
+**Order changed 2026-12-22,** the user agreeing: step 3 (script actions) waits for the first panel that needs it, such as an inventory; the editor must then list them too.
 
 **Decided for later:**
 - One set of bindings for everyone, for now. Keys bound by position, shown by the letter on the player's keyboard.
 - Keyboard and gamepad always both active, no mode; hints show the last device used, per player; drift or a nudged mouse is not use.
-- The editor: actions in groups, only the device in hand with its own button names, warns of conflicts, resets one or all, sticks get swap and invert. F1 and basic menu navigation stay fixed so nobody is locked out.
 
 **Why:** the user rejected keeping it in the settings file or wholly in scripts; bzr's keymap refused a whole file for one unknown name, and saved keymaps never got new defaults.
 
