@@ -1,6 +1,6 @@
 # Checks every push and pull request on x86-64 Linux and on an arm64 Mac,
-# builds for Windows on Linux, and publishes each good build of main for
-# Linux and Windows as the release tagged "latest".
+# builds for Windows on Linux, and publishes each good build of main as the
+# release tagged "latest": Linux and Windows first, and the Mac's added after.
 #
 # The Linux job runs in the Steam Runtime 4 SDK image, so the programs run
 # wherever that runtime does, the Steam Deck included. The image has no
@@ -100,3 +100,32 @@ jobs:
 
       - name: Checksums and rendering (release)
         run: uv run build.py --config release check
+
+  # Apart from the Mac's checks, so that Linux and Windows are published
+  # whether or not the Mac is there, and the Mac's only once everything passed.
+  # Builds the app's Vulkan from source, for which Homebrew's mesa has brought
+  # spirv-llvm-translator and spirv-tools: about four minutes in all.
+  macos-package:
+    needs: [linux, macos]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos
+    env:
+      UV_LOCKED: "1"
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet .
+          git config http.extraheader "Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git fetch --quiet --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+          git config --unset http.extraheader
+
+      - name: Package
+        run: uv run build.py package
+
+      - name: Add to the latest release
+        env:
+          RELEASE_TOKEN: ${{ github.token }}
+        run: uv run tools/publish_release.py --add latest build/dist/*.zip

@@ -16,6 +16,12 @@ Said by the user on 2026-12-21: "definitely want a Mac build, even if we're not 
 What it took, in case it comes back:
 - `<ucontext.h>` is refused without `_XOPEN_SOURCE`; `<sys/ucontext.h>` instead.
 - **Mixed libc++:** the program's statically linked libc++ was exported partly as weak symbols, and dyld joined them with the system's libc++ (`malloc: pointer being freed was not allocated` in `~ios_base`). Fix: `-Wl,-no_exported_symbols`.
-- The loader is not where macOS looks: `render::vulkan_library()` gives Homebrew's by path to volk and to SDL (`SDL_HINT_VULKAN_LIBRARY`), and sets `VK_DRIVER_FILES` to KosmicKrisp unless already set, since the loader may take MoltenVK otherwise. The package will need its own loader and KosmicKrisp in the bundle (bzr's `tools/build-vulkan-macos.py`); not built yet.
+- The loader is not where macOS looks: `render::vulkan_library()` gives Homebrew's by path to volk and to SDL (`SDL_HINT_VULKAN_LIBRARY`), and sets `VK_DRIVER_FILES` to KosmicKrisp unless already set, since the loader may take MoltenVK otherwise. The packaged app carries its own instead (below).
 - Homebrew's validation layer names its dylib without a folder, so `build.py`'s `drawing_environment()` sets `DYLD_FALLBACK_LIBRARY_PATH` to include `/opt/homebrew/lib`.
 - KosmicKrisp has no `fillModeNonSolid`, so the wires view is off where the device cannot draw edges. Nothing else the renderer needs was missing.
+
+**2026-12-21, packaged:** on a Mac `uv run build.py package` makes `build/dist/ersatsz.app` and its zip (6.5 MB). `build_mac_vulkan` builds the loader and Mesa's KosmicKrisp from source, bzr's method; 3 min 39 s for everything from nothing on the M1 Max. CI's `macos-package` job runs after `linux` and `macos` both pass on a push to main and adds the zip to `latest` (`publish_release.py --add`, which does nothing if `latest` has moved on), so an offline Mac holds up nobody else.
+- Needs macOS 26 (Metal 4, `MACOS_OLDEST`), arm64 only. Only ever run on macOS 27; the program was linked by hand against the 26 SDK to see that Homebrew's libc++ needs nothing newer, which is why the linker's warnings are off.
+- Signed ad hoc, not notarized (that needs a paid Apple account): a downloaded copy has to be allowed once in System Settings. No icon yet; the version is 0.0.0.
+- Tried off screen, with its own Vulkan and with the map downloaded; not in a window.
+- To try the app away from the repository's files, move `assets/` aside: a program inside the tree finds the tree's, and never downloads.

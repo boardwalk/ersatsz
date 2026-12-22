@@ -90,8 +90,9 @@ struct PackedMesh {
 [[nodiscard]] PackedMesh pack(const MeshData& mesh);
 
 // The Vulkan loader to open, by its path, or null to leave it to the system.
-// A Mac has no Vulkan of its own: there it is Homebrew's loader, and the
-// driver is Mesa's KosmicKrisp unless the environment names one. The window
+// A Mac has no Vulkan of its own: there it is the loader the app carries, or
+// Homebrew's in a build, and the driver is the KosmicKrisp from the same
+// place unless the environment names one. The window
 // must be made with the same loader as the renderer.
 [[nodiscard]] const char* vulkan_library();
 

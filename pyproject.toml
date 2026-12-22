@@ -5,9 +5,15 @@ description = "Build tooling and tools for ersatsz. The game itself is C++; see 
 requires-python = ">=3.12"
 dependencies = [
     "cmake>=4.5.1",
+    # meson, and what Mesa's build scripts import, for the Mac package's Vulkan.
+    "mako>=1.4.3; sys_platform == 'darwin'",
+    "meson>=1.12.1; sys_platform == 'darwin'",
     "ninja>=1.13.2",
     "numpy>=2.5.5",
+    "packaging>=26.3; sys_platform == 'darwin'",
     "pillow>=13.0.0",
+    "pkgconf>=3.0.7; sys_platform == 'darwin'",
+    "pyyaml>=6.0.3; sys_platform == 'darwin'",
     "scipy>=1.18.1",
 ]
 

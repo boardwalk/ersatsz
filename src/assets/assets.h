@@ -14,12 +14,16 @@
 
 namespace assets {
 
+// The folder the program is in, or the Resources of the app it is in on a
+// Mac; the one it is run from if that cannot be told.
+[[nodiscard]] std::filesystem::path program_folder();
+
 // Where `name` is, a file or a folder under assets/ ("world.map", "kinds"),
 // if it is carried: in the first folder called assets that has it, beside
 // the program or beside a folder it is in. A package has them beside the
-// program. A build's program is in build/<config>/bin: what the build
-// makes is in build/<config>/assets, nearer, and what is written is in the
-// repository's assets. None of it hangs on where the program is run from.
+// program, or on a Mac in the app's Resources. A build's program is in build/<config>/bin: what the
+// build makes is in build/<config>/assets, nearer, and what is written is in the repository's
+// assets. None of it hangs on where the program is run from.
 [[nodiscard]] std::optional<std::filesystem::path> carried(std::string_view name);
 
 // Where `name` is: carried, or else fetched into the cache, if the

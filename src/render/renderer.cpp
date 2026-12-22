@@ -31,6 +31,8 @@
 #include <vector>
 
 #ifdef __APPLE__
+#include "assets/assets.h"
+
 #include <cstdlib>
 #include <filesystem>
 
@@ -3916,18 +3918,23 @@ Waited Renderer::waited() const {
 
 const char* vulkan_library() {
 #ifdef __APPLE__
-    static const char* const chosen = []() -> const char* {
+    static const std::string chosen = []() -> std::string {
+        // The app's own, or in a build Homebrew's.
+        const std::filesystem::path app = assets::program_folder();
+        std::filesystem::path loader = app.parent_path() / "Frameworks/libvulkan.1.dylib";
+        std::filesystem::path driver = app / "vulkan/icd.d/kosmickrisp.json";
+        if (!std::filesystem::exists(loader)) {
+            loader = "/opt/homebrew/lib/libvulkan.1.dylib";
+            driver = "/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json";
+        }
         // Left to choose, the loader may take MoltenVK, which Homebrew also has.
-        const char* const driver =
-            "/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json";
         if (std::getenv("VK_DRIVER_FILES") == nullptr &&
             std::getenv("VK_ICD_FILENAMES") == nullptr && std::filesystem::exists(driver)) {
-            setenv("VK_DRIVER_FILES", driver, 0);
+            setenv("VK_DRIVER_FILES", driver.c_str(), 0);
         }
-        const char* const loader = "/opt/homebrew/lib/libvulkan.1.dylib";
-        return std::filesystem::exists(loader) ? loader : nullptr;
+        return std::filesystem::exists(loader) ? loader.string() : std::string();
     }();
-    return chosen;
+    return chosen.empty() ? nullptr : chosen.c_str();
 #else
     return nullptr;
 #endif

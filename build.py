@@ -12,6 +12,8 @@
                                          the same for Windows, built on Linux with
                                          llvm-mingw: build and package only, as nothing
                                          here can run it
+    uv run build.py package              on a Mac, an app bundle with its own Vulkan,
+                                         built from source the first time: some minutes
     uv run build.py lint                 clang-tidy over our C++, then Luau's type checker
                                          and linter over assets/interface
     uv run build.py format               clang-format our C++ in place (--check only reports)
@@ -33,8 +35,10 @@ import argparse
 import concurrent.futures
 import hashlib
 import io
+import json
 import os
 import platform
+import plistlib
 import re
 import shlex
 import shutil
@@ -76,6 +80,18 @@ SDL_DIR = ROOT / "vendor" / "SDL"
 CURL_VERSION = "8.24.0"
 CURL_SHA256 = "879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4"
 CURL_DIR = ROOT / "vendor" / "curl"
+
+# The oldest macOS the game runs on: KosmicKrisp, the Vulkan it carries there,
+# needs Metal 4.
+MACOS_OLDEST = "26.0"
+
+# The Vulkan the Mac package carries (build_mac_vulkan): the loader, of the
+# same release as the Vulkan-Headers in LIBRARIES, and Mesa for KosmicKrisp.
+# Move Mesa along with Homebrew's, which is what the checks draw with.
+VULKAN_LOADER_VERSION = "1.4.363.0"
+VULKAN_LOADER_SHA256 = "941eff558fc74f248745fb7df367640cf89a8457f216dae498a74ae14b6ba6f7"
+MESA_VERSION = "26.3.2"
+MESA_SHA256 = "a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d"
 
 # The shader compiler. The Slang project's own builds are downloaded into
 # build/tools; one entry for each machine we can build on.
@@ -968,6 +984,7 @@ def build_with_cmake(
     ]  # fmt: skip
     if target.os == "macos":
         configure.append(f"-DCMAKE_OBJC_COMPILER={toolchain.tool('clang')}")
+        configure.append(f"-DCMAKE_OSX_DEPLOYMENT_TARGET={MACOS_OLDEST}")
     if target != host_target():
         configure += [
             "-DCMAKE_SYSTEM_NAME=Windows",
@@ -1055,6 +1072,110 @@ def build_curl(toolchain: Toolchain, target: Target) -> Built:
     return build_with_cmake("curl", CURL_DIR, options, toolchain, target, "libcurl.pc", "COPYING")
 
 
+@dataclass(frozen=True)
+class MacVulkan:
+    """The Vulkan the Mac package carries."""
+
+    loader: Path
+    driver: Path
+    manifest: Path  # tells the loader of the driver
+    licences: dict[str, Path]
+
+
+def build_mac_vulkan(toolchain: Toolchain, target: Target) -> MacVulkan:
+    """The Vulkan loader and Mesa's KosmicKrisp, which draws with Metal.
+
+    A Mac has neither. Homebrew's do for building and checking, but its
+    KosmicKrisp needs other libraries of Homebrew's; built here with nothing
+    optional, both need only the system's.
+
+    Mesa is built twice. The driver has shaders of its own in OpenCL C, which
+    three of Mesa's programs compile while it is built, and those need LLVM
+    and the SPIR-V libraries. The first build makes the three programs, and
+    the second the driver, with them and without what they need."""
+    source = BUILD / "deps" / target.name / "vulkan-source"
+    done = BUILD / "deps" / target.name / f"vulkan-{VULKAN_LOADER_VERSION}-mesa-{MESA_VERSION}"
+    made = MacVulkan(
+        loader=done / "libvulkan.1.dylib",
+        driver=done / "libvulkan_kosmickrisp.dylib",
+        manifest=done / "kosmickrisp.json",
+        licences={"Vulkan-Loader": done / "LICENSE.txt", "Mesa": done / "license.rst"},
+    )
+    if done.exists():
+        return made
+
+    # Built in one folder, and what is wanted put in another that is given
+    # its name last, so that one half made is never taken for finished.
+    work = BUILD / "deps" / target.name / "vulkan-build"
+    shutil.rmtree(work, ignore_errors=True)
+    keep = work / "keep"
+    keep.mkdir(parents=True)
+    cmake, ninja, meson = require_tool("cmake"), require_tool("ninja"), require_tool("meson")
+
+    name = f"Vulkan-Loader-vulkan-sdk-{VULKAN_LOADER_VERSION}"
+    loader = source / name
+    fetch(name, "https://github.com/KhronosGroup/Vulkan-Loader/archive/refs/tags/"
+          f"vulkan-sdk-{VULKAN_LOADER_VERSION}.tar.gz", VULKAN_LOADER_SHA256, loader, "CMakeLists.txt")  # fmt: skip
+    print("Building the Vulkan loader")
+    headers = ROOT / "vendor" / "Vulkan-Headers"
+    run([cmake, "-S", str(headers), "-B", str(work / "headers"), "-G", "Ninja",
+         f"-DCMAKE_INSTALL_PREFIX={work / 'installed'}"], quiet=True)  # fmt: skip
+    run([cmake, "--install", str(work / "headers")], quiet=True)
+    run([cmake, "-S", str(loader), "-B", str(work / "loader"), "-G", "Ninja",
+         "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_OSX_DEPLOYMENT_TARGET={MACOS_OLDEST}",
+         f"-DCMAKE_PREFIX_PATH={work / 'installed'}", "-DBUILD_TESTS=OFF"], quiet=True)  # fmt: skip
+    run([ninja, "-C", str(work / "loader")], quiet=True)
+    shutil.copy(work / "loader" / "loader" / made.loader.name, keep)
+    shutil.copy(loader / "LICENSE.txt", keep)
+
+    name = f"mesa-{MESA_VERSION}"
+    mesa = source / name
+    fetch(name, f"https://archive.mesa3d.org/{name}.tar.xz", MESA_SHA256, mesa, "meson.build")
+    options = [
+        "-Dbuildtype=release", "-Db_ndebug=true", "-Dvulkan-drivers=kosmickrisp",
+        "-Dgallium-drivers=", "-Dplatforms=macos", "-Dopengl=false", "-Dgles1=disabled",
+        "-Dgles2=disabled", "-Degl=disabled", "-Dglx=disabled", "-Dgbm=disabled",
+        "-Dzstd=disabled", "-Dexpat=disabled", "-Dxmlconfig=disabled",
+    ]  # fmt: skip
+    environment = dict(os.environ, MACOSX_DEPLOYMENT_TARGET=MACOS_OLDEST)
+
+    def with_path(first: Path) -> dict[str, str]:
+        return dict(environment, PATH=f"{first}{os.pathsep}{environment['PATH']}")
+
+    print("Building the programs that compile KosmicKrisp's shaders")
+    compilers = [
+        "src/compiler/clc/mesa_clc",
+        "src/compiler/spirv/vtn_bindgen2",
+        "src/kosmickrisp/clc/kk_clc",
+    ]
+    first = work / "mesa-compilers"
+    with_llvm = with_path(toolchain.root / "bin")
+    with_llvm["PKG_CONFIG_PATH"] = "/opt/homebrew/lib/pkgconfig"
+    run([meson, "setup", str(first), str(mesa), *options, "-Dllvm=enabled",
+         "-Dmesa-clc=enabled", "-Dprecomp-compiler=enabled"], quiet=True, env=with_llvm)  # fmt: skip
+    run([ninja, "-C", str(first), *compilers], quiet=True, env=with_llvm)
+    programs = work / "programs"
+    programs.mkdir()
+    for program in compilers:
+        shutil.copy(first / program, programs)
+
+    print("Building KosmicKrisp")
+    second = work / "mesa-driver"
+    with_programs = with_path(programs)
+    run([meson, "setup", str(second), str(mesa), *options, "-Dllvm=disabled",
+         "-Dspirv-tools=disabled", "-Dmesa-clc=system", "-Dprecomp-compiler=system"],
+        quiet=True, env=with_programs)  # fmt: skip
+    run([ninja, "-C", str(second)], quiet=True, env=with_programs)
+    driver = second / "src" / "kosmickrisp" / "vulkan"
+    shutil.copy(driver / made.driver.name, keep)
+    shutil.copy(driver / "kosmickrisp_mesa_icd.aarch64.json", keep / made.manifest.name)
+    shutil.copy(mesa / "docs" / "license.rst", keep)
+
+    keep.rename(done)
+    shutil.rmtree(work)
+    return made
+
+
 def read_pkgconfig(path: Path) -> dict[str, str]:
     """The fields of a pkg-config file, with its ${variables} expanded."""
     variables = {"pcfiledir": str(path.parent)}
@@ -1106,13 +1227,21 @@ def write_ninja(
     compile_flags += WARNINGS + DETERMINISM + config_flags
     if target.os == "linux":
         compile_flags.append("-stdlib=libc++")
-    link_flags = [flag for flag in config_flags if flag.startswith(SANITIZER_PREFIX)]
+    # What everything is compiled and linked with for the target's system.
+    system_flags = [f"-mmacosx-version-min={MACOS_OLDEST}"] if target.os == "macos" else []
+    compile_flags += system_flags
+    link_flags = system_flags + [flag for flag in config_flags if flag.startswith(SANITIZER_PREFIX)]
     if target.os == "macos":
         # A program exports nothing. Otherwise the libc++ linked into it is
         # exported too, partly as weak symbols, which the system's loader joins
         # with the system's own libc++: then half of a stream is one library's
         # and half the other's, and freeing it crashes.
         link_flags += ["-Wl,-dead_strip", "-Wl,-no_exported_symbols"]
+        # No warnings, of which there is one for each file of Homebrew's
+        # libc++, built for the macOS of the machine rather than MACOS_OLDEST.
+        # It uses nothing the older one lacks: a program links against the
+        # SDK of macOS 26 too.
+        link_flags.append("-Wl,-w")
     link_flags += standard_library_link_args(toolchain, target)
     if target.os != "windows":
         link_flags.append("-pthread")
@@ -1212,7 +1341,7 @@ def write_ninja(
         flags = ["-fdiagnostics-color=always", "-w", *library.flags]
         flags += [f"-I{(library.dir / d).relative_to(ROOT)}" for d in library.include_dirs]
         flags += library_defines(library) + use_flags(library.uses)
-        flags += DETERMINISM + library_config_flags
+        flags += DETERMINISM + library_config_flags + system_flags
         cxx_flags = [f"-std={library.std}", *flags]
         if target.os == "linux":
             cxx_flags.append("-stdlib=libc++")
@@ -1515,7 +1644,7 @@ def compare_images(frame: Path, reference: Path) -> None:
 
 def command_package(args: argparse.Namespace) -> None:
     """Archive the release programs as build/dist/ersatsz-<target>.tar.gz, or
-    .zip for Windows, where that is what people open."""
+    .zip for Windows and the Mac, where that is what people open."""
     args.config = "release"
     plan = command_build(args)
     target = chosen_target(args.target)
@@ -1540,9 +1669,11 @@ def command_package(args: argparse.Namespace) -> None:
         for asset in sorted((ROOT / "assets").glob(pattern)):
             files[asset.relative_to(ROOT).as_posix()] = asset
 
-    archive = BUILD / "dist" / (name + (".zip" if target.os == "windows" else ".tar.gz"))
+    archive = BUILD / "dist" / (name + (".tar.gz" if target.os == "linux" else ".zip"))
     archive.parent.mkdir(parents=True, exist_ok=True)
-    if target.os == "windows":
+    if target.os == "macos":
+        bundle(files, archive)
+    elif target.os == "windows":
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipped:
             for inside, what in files.items():
                 if isinstance(what, Path):
@@ -1559,6 +1690,75 @@ def command_package(args: argparse.Namespace) -> None:
                     entry.size = len(what)
                     tar.addfile(entry, io.BytesIO(what))
     print(f"wrote {archive.relative_to(ROOT)}")
+
+
+def bundle(files: dict[str, Path | bytes], archive: Path) -> None:
+    """Make the Mac's app of what a package holds and the Vulkan it needs,
+    beside the archive, and archive it.
+
+    ersatsz.app/Contents/
+      MacOS/       the program
+      Frameworks/  the Vulkan loader and KosmicKrisp
+      Resources/   assets/, licences/, and vulkan/icd.d/, which tells the
+                   loader of KosmicKrisp"""
+    vulkan = build_mac_vulkan(find_toolchain(), host_target())
+    app = archive.parent / "ersatsz.app"
+    shutil.rmtree(app, ignore_errors=True)
+    contents = app / "Contents"
+    manifest = json.loads(vulkan.manifest.read_text())
+    # Relative to the manifest.
+    manifest["ICD"]["library_path"] = f"../../../Frameworks/{vulkan.driver.name}"
+    info = {
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleExecutable": "ersatsz",
+        "CFBundleIdentifier": "com.ersatsz.ersatsz",
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleName": "ersatsz",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": "0.0.0",
+        "CFBundleVersion": "0.0.0",
+        "LSApplicationCategoryType": "public.app-category.adventure-games",
+        "LSMinimumSystemVersion": MACOS_OLDEST,
+        "NSHighResolutionCapable": True,
+        # Shown when macOS asks the player whether the game may reach the
+        # local network, as it does the first time it would.
+        "NSLocalNetworkUsageDescription": "For playing with others on your network.",
+    }
+    held: dict[str, Path | bytes] = {
+        "Info.plist": plistlib.dumps(info),
+        f"Frameworks/{vulkan.loader.name}": vulkan.loader,
+        f"Frameworks/{vulkan.driver.name}": vulkan.driver,
+        "Resources/vulkan/icd.d/kosmickrisp.json": json.dumps(manifest, indent=4).encode(),
+    }
+    for library, licence in vulkan.licences.items():
+        held[f"Resources/licences/{library}-{licence.name}"] = licence
+    for inside, what in files.items():
+        held[f"{'Resources' if '/' in inside else 'MacOS'}/{inside}"] = what
+    for inside, what in held.items():
+        path = contents / inside
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(what, Path):
+            shutil.copy(what, path)
+        else:
+            path.write_bytes(what)
+
+    # A library found on the machine that builds it would be missing on the
+    # player's.
+    code = [*sorted((contents / "Frameworks").iterdir()), contents / "MacOS" / "ersatsz"]
+    for binary in code:
+        listed = subprocess.run(["otool", "-L", binary], capture_output=True, text=True, check=True)
+        for line in listed.stdout.splitlines()[1:]:
+            needs = line.split()[0]
+            if not needs.startswith(("/usr/lib/", "/System/", "@rpath/" + binary.name)):
+                fail(f"{binary.name} needs {needs}, which a player's Mac does not have")
+
+    # Signed by nobody in particular, which an arm64 Mac needs to run it at
+    # all; the libraries first, since the app's signature covers theirs.
+    for signed in [*code[:-1], app]:
+        run(["codesign", "--force", "--sign", "-", str(signed)], quiet=True)
+    run(["codesign", "--verify", "--strict", "--deep", str(app)])
+    archive.unlink(missing_ok=True)
+    run(["ditto", "-c", "-k", "--keepParent", str(app), str(archive)])
 
 
 def manifest_hashes(text: str) -> dict[str, str]:

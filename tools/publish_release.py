@@ -1,9 +1,12 @@
 """Publish files as a rolling release on the Forgejo instance running this job.
 
     uv run tools/publish_release.py TAG FILE...
+    uv run tools/publish_release.py --add TAG FILE...
 
 Any existing release and tag called TAG are replaced by new ones at the commit
-being built, so TAG always points at the newest build. The server, repository
+being built, so TAG always points at the newest build. With --add, the files
+are put in the release that is there, for a job on another machine; nothing is
+done if TAG has moved on to another commit since. The server, repository
 and commit come from the variables Forgejo Actions sets for every job, and the
 access token from RELEASE_TOKEN.
 """
@@ -57,14 +60,37 @@ def upload(release_id: int, file: Path) -> None:
          content_type=f"multipart/form-data; boundary={boundary}")
 
 
+def add(tag: str, files: list[Path]) -> None:
+    """Put files in the release called tag, if it is of the commit being built."""
+    at = call("GET", f"/tags/{tag}", missing_ok=True).get("commit", {}).get("sha")
+    if at != COMMIT:
+        print(f"{tag} is of {at or 'no commit'}, not {COMMIT}: nothing added")
+        return
+    release = call("GET", f"/releases/tags/{tag}")
+    for file in files:
+        # There already, if the job is run again.
+        for asset in release["assets"]:
+            if asset["name"] == file.name:
+                call("DELETE", f"/releases/{release['id']}/assets/{asset['id']}")
+        upload(release["id"], file)
+        print(f"added {file.name} ({file.stat().st_size} bytes)")
+
+
 def main() -> None:
-    if len(sys.argv) < 3:
+    arguments = sys.argv[1:]
+    adding = arguments[:1] == ["--add"]
+    if adding:
+        arguments = arguments[1:]
+    if len(arguments) < 2:
         sys.exit(__doc__)
-    tag = sys.argv[1]
-    files = [Path(name) for name in sys.argv[2:]]
+    tag = arguments[0]
+    files = [Path(name) for name in arguments[1:]]
     for file in files:
         if not file.is_file():
             sys.exit(f"publish_release: {file} is not a file")
+    if adding:
+        add(tag, files)
+        return
 
     # Remove the previous build. The release goes first: a tag with a release cannot be deleted.
     call("DELETE", f"/releases/tags/{tag}", missing_ok=True)

@@ -19,8 +19,12 @@
 namespace assets {
 namespace {
 
-// The folder the program is in, or the one it is run from if that cannot
-// be told.
+bool is_hash(std::string_view text) {
+    return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+} // namespace
+
 std::filesystem::path program_folder() {
     std::error_code error;
 #ifdef __APPLE__
@@ -29,7 +33,11 @@ std::filesystem::path program_folder() {
     if (_NSGetExecutablePath(path.data(), &size) == 0) {
         const std::filesystem::path program = std::filesystem::canonical(path.data(), error);
         if (!error) {
-            return program.parent_path();
+            const std::filesystem::path folder = program.parent_path();
+            const std::filesystem::path resources = folder.parent_path() / "Resources";
+            const bool in_app =
+                folder.filename() == "MacOS" && std::filesystem::is_directory(resources, error);
+            return in_app ? resources : folder;
         }
     }
 #elif defined(_WIN32)
@@ -46,12 +54,6 @@ std::filesystem::path program_folder() {
 #endif
     return std::filesystem::current_path(error);
 }
-
-bool is_hash(std::string_view text) {
-    return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
-}
-
-} // namespace
 
 std::optional<std::filesystem::path> carried(std::string_view name) {
     std::error_code error;
