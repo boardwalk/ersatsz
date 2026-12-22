@@ -225,11 +225,10 @@ Framing framing(float running, float outdoors) {
 // The point on the character that the camera follows is this far above its
 // feet, in metres: as bzr's is 1.5 m up a character of about 1.8 m.
 constexpr float kPivot = 1.3F;
-// The nearest a wall brings the camera to what it looks at, in metres. Any
-// nearer and which way it looks is lost, as it is altogether with nothing
-// between the two: with the room kept from walls (wall_room) more than this
-// and the near plane's corners, it stays out of the wall.
-constexpr float kHeldNearest = 0.1F;
+// Brought in by a wall, the camera looks at a point at least this far in
+// front of it, in metres: so that which way it looks is kept, as a look
+// recorded to within a few millimetres.
+constexpr float kHeldAhead = 0.5F;
 // Half-life, in seconds, of the camera going nearer or farther on the wheel.
 constexpr float kZoomHalfLife = 0.08F;
 // Seconds the right stick is left alone after it is clicked in.
@@ -425,18 +424,21 @@ void FollowCamera::step(const Subject& subject, float seconds) {
 
 FollowCamera::Shot FollowCamera::shot() const {
     Shot shot = wanted();
-    if (held_from_) {
-        const world::Position wanted_eye = shot.eye;
-        shot.eye = world::moved(*held_from_, world::from_to(*held_from_, shot.eye) * held_share_);
-        // No nearer what it looks at than kHeldNearest, along the line it
-        // looks along, so that it never turns for it either.
-        const world::Vec3 back = world::from_to(shot.aim, shot.eye);
-        const world::Vec3 out = world::from_to(shot.aim, wanted_eye);
-        const float out_far = std::sqrt((out.x * out.x) + (out.y * out.y) + (out.z * out.z));
-        if (std::sqrt((back.x * back.x) + (back.y * back.y) + (back.z * back.z)) < kHeldNearest &&
-            out_far > kHeldNearest) {
-            shot.eye = world::moved(shot.aim, out * (kHeldNearest / out_far));
-        }
+    if (!held_from_) {
+        return shot;
+    }
+    // Brought in along the line from the character, still looking the way
+    // it would: never turned by a wall, nor looking at a point that is
+    // behind it or in the wall. What it looks at is the point along that way
+    // nearest where it would aim.
+    const world::Vec3 way = world::from_to(shot.eye, shot.aim);
+    const float far = std::sqrt((way.x * way.x) + (way.y * way.y) + (way.z * way.z));
+    shot.eye = world::moved(*held_from_, world::from_to(*held_from_, shot.eye) * held_share_);
+    if (far > 1.0e-3F) {
+        const world::Vec3 along = way * (1.0F / far);
+        const world::Vec3 to_aim = world::from_to(shot.eye, shot.aim);
+        const float ahead = (to_aim.x * along.x) + (to_aim.y * along.y) + (to_aim.z * along.z);
+        shot.aim = world::moved(shot.eye, along * std::max(ahead, kHeldAhead));
     }
     return shot;
 }

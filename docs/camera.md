@@ -207,19 +207,24 @@ the view, the camera has to stay out of walls. As bzr does it,
 and as built here (`FollowCamera::hold`, `ease::Shortfall`,
 `sim::Simulation::clear_along`, the stage's `keep_camera_out`), with the
 settings `wall_room`, `wall_ease`, `wall_release` and `wall_ahead` in the
-camera section. The sweep starts at the point on the character the camera
-follows, 1.3 m up, goes to the point the camera aims at, and from there
-along the camera's line out: as bzr goes out to its shoulder first, so that
-the camera is only ever brought nearer what it looks at and never turned.
-(Swept from the character alone, as first built, a camera brought in close
-turned to keep aiming at a point that trails the character by a metre or
-more, and the view swung about when jumping between pillars.) Brought in
-all the way, the camera would be on the point it aims at, with no way to
-look; so it comes no nearer that point than 0.1 m, along the same line,
-which is well inside the room it keeps from walls. (Without that, walking
-away from a wall with the camera turned back past the character to it
-showed the wall from point-blank, or nothing, for half a second.) It is not
-made while the camera is left behind at a portal. There is no shoulder
+camera section. The sweep goes straight from the point on the character
+the camera follows, 1.3 m up, to where the camera would be, and the camera
+is brought in along that line still looking the way it would, as a spring
+arm does: a wall never turns it, and it never looks at a point behind it.
+What it looks at, which says which place it is looking into, is the point
+along that way nearest where it would aim, and at least 0.5 m ahead.
+
+Two ways that went wrong first, both of them by looking at the point the
+camera aims at, which trails the character by a metre or more on a
+spring. Swept from the character and turned to keep aiming at that point,
+a camera brought in close swung about when jumping between pillars. Swept
+by way of that point, as bzr goes by way of its shoulder (which is fixed
+to the character, not trailing), the short line to it clipped corners the
+character had just come past, when the camera's own line was clear: the
+camera was brought in onto the character, or faced back away from it into
+the wall, for a quarter of a second; running the camera again over the
+recordings, it swung round by more than 130 degrees in a frame in all
+three. It is not made while the camera is left behind at a portal. There is no shoulder
 here.
 
 - **The sweep.** A sphere of 0.3 m is swept from the pivot out to where the

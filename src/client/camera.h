@@ -140,7 +140,7 @@ public:
     void step(const Subject& subject, float seconds);
 
     // Where it is: where it would be, brought in along its line out from the
-    // character as far as walls hold it (hold).
+    // character as far as walls hold it (hold), looking the same way.
     [[nodiscard]] Shot shot() const;
     // Where it would be with nothing in the way.
     [[nodiscard]] Shot wanted() const;
