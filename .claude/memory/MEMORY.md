@@ -56,3 +56,4 @@
 - [GPU scene](gpu-scene.md) — 2026-12-21: what is drawn kept on the GPU, culled per view in compute and drawn indirectly, bzr's method; plan and order in docs/gpu-scene.md; optimise for more and larger portals, not the cut view
 - [Mac build](mac-build.md) — 2026-12-21: wanted, possibly soon, no Mac debt; KosmicKrisp has what bzr's GPU scene needs; the user can lend a Mac environment
 - [Map view](map-view.md) — 2026-12-21: dungeon map as a diorama of uncovered places, toggled with a snap; plan in docs/map-view.md; landscape overhead later, built on the same mode
+- [Commit functional pieces](commit-functional-pieces.md) — 2026-12-21: commit only small functional pieces; notes and memory go in with real work, never alone

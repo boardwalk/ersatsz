@@ -97,3 +97,7 @@ machine, was the alternative.)
    begins with it up, and the check picture `map` is the dungeon's from
    its first room.
 3. **Uncovering.** By the rule above, held by the client while it runs.
+   Put off by the user on 2026-12-21, with the map left as step 2 made
+   it for now: every place shown. Portals are not on the map, as nothing
+   is marked on it; were they to be, a doorway there would need a look of
+   its own, since the map draws nothing seen through one.
