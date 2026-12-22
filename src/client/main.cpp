@@ -900,6 +900,9 @@ SDL_Window* open_window() {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         return nullptr;
     }
+    if (const char* library = render::vulkan_library()) {
+        SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, library);
+    }
     return SDL_CreateWindow("ersatsz", 1280, 720,
                             SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN |
                                 SDL_WINDOW_HIGH_PIXEL_DENSITY);

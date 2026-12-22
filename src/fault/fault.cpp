@@ -12,8 +12,14 @@
 
 #include <dlfcn.h>
 #include <execinfo.h>
-#include <ucontext.h>
 #include <unistd.h>
+// macOS refuses <ucontext.h> without _XOPEN_SOURCE, for its old routines;
+// the type a signal's context is comes on its own from here.
+#ifdef __APPLE__
+#include <sys/ucontext.h>
+#else
+#include <ucontext.h>
+#endif
 
 namespace fault {
 namespace {

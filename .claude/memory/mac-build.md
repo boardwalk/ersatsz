@@ -10,3 +10,12 @@ Said by the user on 2026-12-21: "definitely want a Mac build, even if we're not 
 **Why:** leaving portability to the end piles up debt.
 
 **How to apply:** when choosing Vulkan features, libraries or system calls, check they exist on the Mac. bzr's Mac build runs on KosmicKrisp (Mesa's Vulkan over Metal), which has multi-draw indirect and indirect draw counts (bzr commit 404bedaf2 requires both). Where something cannot be checked from here, say so and ask for the Mac environment rather than guess. The code already has macOS branches for the program's own path, the cache folder and libcurl's name ([[assets-and-downloads]]).
+
+**2026-12-21, built and checked on a Mac:** the user lent `zeropoint.ersatsz.com` (M1 Max, macOS 27, arm64), with a forgejo-runner in host mode labelled `macos` (`/opt/homebrew/etc/forgejo-runner/config.yaml`; ask before changing anything there). Homebrew provides llvm@23 (with a static libc++), cmake, ninja, uv, vulkan-loader, vulkan-validationlayers and mesa (KosmicKrisp, lavapipe), plus MoltenVK. SSH's plain shell lacks Homebrew's path: `eval "$(/opt/homebrew/bin/brew shellenv)"`. The CI job `macos` builds and runs the debug and release checks (5–6 s each once built). Every picture matched on the GPU via KosmicKrisp, and the simulation checksums were the same as Linux's. I tried things there by rsyncing the working tree into `~/ersatsz-scratch` with `HOME` pointed into it; the user agreed to that folder, and it is mine to delete.
+
+What it took, in case it comes back:
+- `<ucontext.h>` is refused without `_XOPEN_SOURCE`; `<sys/ucontext.h>` instead.
+- **Mixed libc++:** the program's statically linked libc++ was exported partly as weak symbols, and dyld joined them with the system's libc++ (`malloc: pointer being freed was not allocated` in `~ios_base`). Fix: `-Wl,-no_exported_symbols`.
+- The loader is not where macOS looks: `render::vulkan_library()` gives Homebrew's by path to volk and to SDL (`SDL_HINT_VULKAN_LIBRARY`), and sets `VK_DRIVER_FILES` to KosmicKrisp unless already set, since the loader may take MoltenVK otherwise. The package will need its own loader and KosmicKrisp in the bundle (bzr's `tools/build-vulkan-macos.py`); not built yet.
+- Homebrew's validation layer names its dylib without a folder, so `build.py`'s `drawing_environment()` sets `DYLD_FALLBACK_LIBRARY_PATH` to include `/opt/homebrew/lib`.
+- KosmicKrisp has no `fillModeNonSolid`, so the wires view is off where the device cannot draw edges. Nothing else the renderer needs was missing.

@@ -998,7 +998,11 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         compile_flags.append("-stdlib=libc++")
     link_flags = [flag for flag in config_flags if flag.startswith(SANITIZER_PREFIX)]
     if target.os == "macos":
-        link_flags.append("-Wl,-dead_strip")
+        # A program exports nothing. Otherwise the libc++ linked into it is
+        # exported too, partly as weak symbols, which the system's loader joins
+        # with the system's own libc++: then half of a stream is one library's
+        # and half the other's, and freeing it crashes.
+        link_flags += ["-Wl,-dead_strip", "-Wl,-no_exported_symbols"]
     link_flags += standard_library_link_args(toolchain, target)
     if target.os != "windows":
         link_flags.append("-pthread")
@@ -1292,14 +1296,7 @@ def start_rendering(
     Nothing if rendering is not to be checked: see check_rendering."""
     if os.environ.get("ERSATSZ_SKIP_RENDER_CHECK"):
         return None
-    # Graphics drivers and the Vulkan loader keep memory they allocate once
-    # until the process ends, and unload themselves before the sanitizer looks,
-    # so it reports leaks it cannot attribute. Leak checking is off for this
-    # one program; every other sanitizer check stays on.
-    environment = dict(os.environ)
-    environment["ASAN_OPTIONS"] = ":".join(
-        filter(None, [environment.get("ASAN_OPTIONS"), "detect_leaks=0"])
-    )
+    environment = drawing_environment()
     frames = {}
     for name, arguments in RENDER_CHECKS.items():
         frame = wrote / f"render-check-{name}.png"
@@ -1311,6 +1308,23 @@ def start_rendering(
         ]  # fmt: skip
         frames[name] = (frame, start(command, env=environment))
     return frames
+
+
+def drawing_environment() -> dict[str, str]:
+    """The environment the client draws a check's frames in."""
+    environment = dict(os.environ)
+    # Graphics drivers and the Vulkan loader keep memory they allocate once
+    # until the process ends, and unload themselves before the sanitizer looks,
+    # so it reports leaks it cannot attribute. Leak checking is off for this
+    # one program; every other sanitizer check stays on.
+    environment["ASAN_OPTIONS"] = ":".join(
+        filter(None, [environment.get("ASAN_OPTIONS"), "detect_leaks=0"])
+    )
+    if host_target().os == "macos" and "DYLD_FALLBACK_LIBRARY_PATH" not in environment:
+        # Homebrew's validation layer names its library without a folder,
+        # and macOS does not look in Homebrew's.
+        environment["DYLD_FALLBACK_LIBRARY_PATH"] = "/opt/homebrew/lib:/usr/local/lib:/usr/lib"
+    return environment
 
 
 def check_rendering(
@@ -1348,17 +1362,13 @@ def check_replay(plan: Plan, arguments: list[str], reference: Path, wrote: Path)
     compare what that shows with its picture."""
     frame = wrote / "render-check-replay.png"
     frames = arguments[arguments.index("--frames") + 1]
-    environment = dict(os.environ)
-    environment["ASAN_OPTIONS"] = ":".join(
-        filter(None, [environment.get("ASAN_OPTIONS"), "detect_leaks=0"])
-    )
     run(
         [
             plan.programs["client"], "--headless", "--validate", "--settings", "-",
             "--replay", str(replayed_recording(wrote)), "--frames", frames,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
         ],
-        env=environment,
+        env=drawing_environment(),
     )  # fmt: skip
     compare_images(frame, reference)
 

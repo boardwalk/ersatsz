@@ -1,9 +1,10 @@
-# Checks every push and pull request on x86-64 Linux, and publishes each good
-# build of main as the release tagged "latest".
+# Checks every push and pull request on x86-64 Linux and on an arm64 Mac, and
+# publishes each good build of main for Linux as the release tagged "latest".
 #
-# Jobs run in the Steam Runtime 4 SDK image, so the programs run wherever that
-# runtime does, the Steam Deck included. The image has no Node.js, which most
-# ready-made actions need, so every step here is a plain command.
+# The Linux job runs in the Steam Runtime 4 SDK image, so the programs run
+# wherever that runtime does, the Steam Deck included. The image has no
+# Node.js, which most ready-made actions need, so every step here is a plain
+# command.
 
 name: CI
 
@@ -33,7 +34,7 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init --quiet .
-          git config http.extraheader "Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 --wrap=0)"
+          git config http.extraheader "Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
           git fetch --quiet --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout --quiet FETCH_HEAD
           git config --unset http.extraheader
@@ -64,3 +65,32 @@ jobs:
         env:
           RELEASE_TOKEN: ${{ github.token }}
         run: uv run tools/publish_release.py latest build/dist/*.tar.gz
+
+  macos:
+    # A Mac whose runner runs jobs on it directly, with no container, and
+    # Homebrew's llvm@23, cmake, ninja, uv, vulkan-loader,
+    # vulkan-validationlayers and mesa installed. Mesa's KosmicKrisp draws the
+    # checks' frames on the Mac's own graphics card. Formatting and lint are
+    # left to the Linux job, where they come out the same.
+    runs-on: macos
+    env:
+      UV_LOCKED: "1"
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet .
+          git config http.extraheader "Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git fetch --quiet --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+          git config --unset http.extraheader
+
+      - name: Build (debug), including the libraries it fetches
+        run: uv run build.py
+
+      - name: Checksums and rendering (debug)
+        run: uv run build.py check
+
+      - name: Checksums and rendering (release)
+        run: uv run build.py --config release check

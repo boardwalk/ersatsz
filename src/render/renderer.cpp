@@ -30,6 +30,13 @@
 #include <utility>
 #include <vector>
 
+#ifdef __APPLE__
+#include <cstdlib>
+#include <filesystem>
+
+#include <dlfcn.h>
+#endif
+
 namespace render {
 
 namespace {
@@ -1024,8 +1031,23 @@ private:
         return fail(std::string(call) + " failed with VkResult " + std::to_string(result));
     }
 
+    static VkResult load_vulkan() {
+#ifdef __APPLE__
+        if (const char* path = vulkan_library()) {
+            void* library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+            if (library == nullptr) {
+                return VK_ERROR_INITIALIZATION_FAILED;
+            }
+            volkInitializeCustom(reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+                dlsym(library, "vkGetInstanceProcAddr")));
+            return VK_SUCCESS;
+        }
+#endif
+        return volkInitialize();
+    }
+
     bool create_instance() {
-        if (const VkResult loaded = volkInitialize(); loaded != VK_SUCCESS) {
+        if (const VkResult loaded = load_vulkan(); loaded != VK_SUCCESS) {
             return fail("no Vulkan library was found on this machine");
         }
         vkb::InstanceBuilder builder(vkGetInstanceProcAddr);
@@ -1093,8 +1115,6 @@ private:
         // What is seen through a doorway is clipped to the far side of it.
         VkPhysicalDeviceFeatures features{};
         features.shaderClipDistance = VK_TRUE;
-        // Triangles drawn as their edges alone, to show how things are made.
-        features.fillModeNonSolid = VK_TRUE;
         // The world drawn from lists that the graphics card makes of what it
         // keeps, each list by one call, however many it holds.
         features.multiDrawIndirect = VK_TRUE;
@@ -1128,6 +1148,15 @@ private:
         // without it.
         hdr_metadata_ = surface_ != VK_NULL_HANDLE &&
                         chosen->enable_extension_if_present(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+
+        // Triangles drawn as their edges alone, to show how things are made;
+        // not where the device cannot, as KosmicKrisp on a Mac cannot.
+        VkPhysicalDeviceFeatures edges{};
+        edges.fillModeNonSolid = VK_TRUE;
+        draws_edges_ = chosen->enable_features_if_present(edges);
+        if (!draws_edges_) {
+            logging::info(kLog, "{} cannot draw edges alone, so wires are not shown", device_name_);
+        }
 
 #ifdef TRACY_ENABLE
         // So that the GPU's times are put on the CPU's clock exactly.
@@ -1430,7 +1459,7 @@ private:
                 break;
             }
         }
-        if (result == VK_SUCCESS) {
+        if (result == VK_SUCCESS && draws_edges_) {
             // The same as the first, drawing each triangle as its edges, a
             // little nearer than it is, so that an edge shows over the
             // triangle it is the edge of.
@@ -3540,7 +3569,7 @@ private:
             TracyVkZone(gpu_zones_, commands, "others");
             draw(commands, view, Group::Others, with(pipeline_));
         }
-        if (scene.wires) {
+        if (scene.wires && draws_edges_) {
             TracyVkZone(gpu_zones_, commands, "wires");
             // The edges of the scenery's triangles, over what has been drawn
             // of them and hidden by whatever is nearer.
@@ -3676,6 +3705,7 @@ private:
     // For the world, and its edges.
     VkPipeline pipeline_ = VK_NULL_HANDLE;
     VkPipeline wire_pipeline_ = VK_NULL_HANDLE;
+    bool draws_edges_ = false;
     // For doorways, which show what is seen through them.
     VkPipeline window_pipeline_ = VK_NULL_HANDLE;
     // For what is drawn over the picture: see overlay.slang.
@@ -3882,6 +3912,25 @@ std::uint64_t Renderer::validation_messages() const {
 
 Waited Renderer::waited() const {
     return vulkan_->waited();
+}
+
+const char* vulkan_library() {
+#ifdef __APPLE__
+    static const char* const chosen = []() -> const char* {
+        // Left to choose, the loader may take MoltenVK, which Homebrew also has.
+        const char* const driver =
+            "/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json";
+        if (std::getenv("VK_DRIVER_FILES") == nullptr &&
+            std::getenv("VK_ICD_FILENAMES") == nullptr && std::filesystem::exists(driver)) {
+            setenv("VK_DRIVER_FILES", driver, 0);
+        }
+        const char* const loader = "/opt/homebrew/lib/libvulkan.1.dylib";
+        return std::filesystem::exists(loader) ? loader : nullptr;
+    }();
+    return chosen;
+#else
+    return nullptr;
+#endif
 }
 
 } // namespace render
