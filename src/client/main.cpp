@@ -1554,9 +1554,6 @@ int run(const Options& options) {
     logging::info(kLog, "{} frames on {}; a tick took {:.3f} ms on average; {} validation messages",
                   frame, renderer->device_name(), mean_milliseconds(timer),
                   renderer->validation_messages());
-    if (window != nullptr) {
-        SDL_DestroyWindow(window);
-    }
     return options.validate && renderer->validation_messages() != 0 ? 1 : 0;
 }
 
@@ -1581,6 +1578,7 @@ int main(int argc, char** argv) {
         static_cast<void>(
             std::fprintf(stderr, "ersatsz: stopped on an error: see %s\n", log.c_str()));
     }
+    // Closes the window too, which has to outlive the renderer drawing in it.
     SDL_Quit();
     return result;
 }
