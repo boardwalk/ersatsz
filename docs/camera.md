@@ -208,8 +208,14 @@ and as built here (`FollowCamera::hold`, `ease::Shortfall`,
 `sim::Simulation::clear_along`, the stage's `keep_camera_out`), with the
 settings `wall_room`, `wall_ease`, `wall_release` and `wall_ahead` in the
 camera section. The sweep starts at the point on the character the camera
-follows, 1.3 m up, and is not made while the camera is left behind at a
-portal. There is no shoulder here.
+follows, 1.3 m up, goes to the point the camera aims at, and from there
+along the camera's line out: as bzr goes out to its shoulder first, so that
+the camera is only ever brought nearer what it looks at and never turned.
+(Swept from the character alone, as first built, a camera brought in close
+turned to keep aiming at a point that trails the character by a metre or
+more, and the view swung about when jumping between pillars.) It is not
+made while the camera is left behind at a portal. There is no shoulder
+here.
 
 - **The sweep.** A sphere of 0.3 m is swept from the pivot out to where the
   camera is wanted; where it stops is as far out as the walls let the camera

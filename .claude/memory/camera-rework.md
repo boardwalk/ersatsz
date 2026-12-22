@@ -34,3 +34,6 @@ Step 5 committed as 2fd45ea. Step 6 built 2026-12-16 (uncommitted when written):
 Step 6 committed as df38964 (the user chose to keep the field of view as built: one fixed top-to-bottom angle, Hor+, outdoor widening added in degrees to it). Step 7 (portal step 3) built 2026-12-16 (uncommitted when written); see [[portals]].
 
 **Walls built 2026-12-21** (commit 610deb5): bzr's sweep and look-ahead, as `docs/camera.md` Walls says; settings `wall_room`, `wall_ease`, `wall_release`, `wall_ahead` in the camera section; `sim::Simulation::clear_along` sweeps a ball against still bodies; `ease::Shortfall` is bzr's Reach. Done so that the cut view could go.
+
+**Fixed 2026-12-21, after the user felt the camera yank when jumping between pillars:** the sweep had gone from the pivot (feet + 1.3 m) to the eye, but the camera aims at a point that trails the character on springs and sits above the pivot, so a camera pulled in close turned by up to 85 degrees. Now it sweeps pivot to aim, then along the aim-to-eye line, like bzr's shoulder: it never turns for a wall. Measured on `--scene made` with a throwaway patch: 291 of 5,500 frames over 10 degrees before, none after.
+

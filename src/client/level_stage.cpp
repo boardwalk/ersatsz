@@ -1053,12 +1053,14 @@ private:
     }
 
     // Keeps the camera out of walls and the ground, `seconds` on, following
-    // `followed`: a ball swept out from the character as drawn to where the
-    // camera would be, and again from where the character will be a moment
-    // from now, going on as it is, with the camera keeping its place beside
-    // it. Not while the camera is left behind at a portal, following the
-    // character through it: the character is not where it is drawn from
-    // there.
+    // `followed`: a ball swept out from the character as drawn to the point
+    // the camera aims at, and on from there along the camera's line out to
+    // where it would be, which the camera is brought in along, so that it
+    // never turns for a wall, only comes nearer what it looks at; and the
+    // same from where the character will be a moment from now, going on as
+    // it is, with the camera keeping its place beside it. Not while the
+    // camera is left behind at a portal, following the character through
+    // it: the character is not where it is drawn from there.
     void keep_camera_out(const FollowCamera::Subject& followed, float seconds) {
         if (behind_ || !reach_->simulation().has(who_)) {
             camera_.let_go();
@@ -1066,9 +1068,20 @@ private:
             return;
         }
         const sim::Simulation& simulation = reach_->simulation();
-        const world::Position from = FollowCamera::pivot_of(followed);
-        const world::Vec3 out = world::from_to(from, camera_.wanted().eye);
         const float room = FollowCamera::wall_room();
+        const world::Position pivot = FollowCamera::pivot_of(followed);
+        const FollowCamera::Shot wanted = camera_.wanted();
+        // The aim trails the character, and may be in a wall it has just
+        // come past: the line out starts as far towards it as is clear.
+        const world::Vec3 to_aim = world::from_to(pivot, wanted.aim);
+        const float aim_far =
+            std::sqrt((to_aim.x * to_aim.x) + (to_aim.y * to_aim.y) + (to_aim.z * to_aim.z));
+        const world::Position from =
+            aim_far > 1.0e-3F
+                ? world::moved(
+                      pivot, to_aim * (simulation.clear_along(who_, pivot, to_aim, room) / aim_far))
+                : pivot;
+        const world::Vec3 out = world::from_to(from, wanted.eye);
         const float free = simulation.clear_along(who_, from, out, room);
         // Ahead: not with nothing moving, nor for a jump of more than 8 m,
         // which is no motion; nor for a character heading into a wall, which
@@ -1076,7 +1089,7 @@ private:
         float ahead = free;
         if (pivot_was_ && seconds > 0.0F) {
             const world::Vec3 moved =
-                world::from_to(*pivot_was_, from) * (FollowCamera::wall_ahead() / seconds);
+                world::from_to(*pivot_was_, pivot) * (FollowCamera::wall_ahead() / seconds);
             const float far =
                 std::sqrt((moved.x * moved.x) + (moved.y * moved.y) + (moved.z * moved.z));
             if (far >= 0.05F && far <= 8.0F &&
@@ -1085,7 +1098,7 @@ private:
             }
         }
         if (seconds > 0.0F) {
-            pivot_was_ = from;
+            pivot_was_ = pivot;
         }
         camera_.hold(from, free, ahead, seconds);
     }
