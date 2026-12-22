@@ -5,8 +5,8 @@
 
 Any existing release and tag called TAG are replaced by new ones at the commit
 being built, so TAG always points at the newest build. With --add, the files
-are put in the release that is there, for a job on another machine; nothing is
-done if TAG has moved on to another commit since. The server, repository
+are put in the release that is there, for a build made apart from the one that
+published it; it fails if TAG is not at the commit being built. The server, repository
 and commit come from the variables Forgejo Actions sets for every job, and the
 access token from RELEASE_TOKEN.
 """
@@ -64,8 +64,8 @@ def add(tag: str, files: list[Path]) -> None:
     """Put files in the release called tag, if it is of the commit being built."""
     at = call("GET", f"/tags/{tag}", missing_ok=True).get("commit", {}).get("sha")
     if at != COMMIT:
-        print(f"{tag} is of {at or 'no commit'}, not {COMMIT}: nothing added")
-        return
+        sys.exit(f"publish_release: {tag} is of {at or 'no commit'}, not {COMMIT}, so nothing was "
+                 "added: run this again once the Linux build of this commit is published")
     release = call("GET", f"/releases/tags/{tag}")
     for file in files:
         # There already, if the job is run again.
