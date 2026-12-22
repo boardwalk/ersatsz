@@ -68,7 +68,7 @@ jobs:
 
   macos:
     # A Mac whose runner runs jobs on it directly, with no container, and
-    # Homebrew's llvm@23, cmake, ninja, uv, vulkan-loader,
+    # Homebrew's git-lfs, llvm@23, cmake, ninja, uv, vulkan-loader,
     # vulkan-validationlayers and mesa installed. Mesa's KosmicKrisp draws the
     # checks' frames on the Mac's own graphics card. Formatting and lint are
     # left to the Linux job, where they come out the same.

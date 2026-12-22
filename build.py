@@ -13,8 +13,8 @@
     uv run build.py format               clang-format our C++ in place (--check only reports)
     uv run build.py clean                delete build/
 
-Each build finds the pinned LLVM, builds SDL from vendor/SDL through SDL's own
-CMake build, writes a Ninja file covering our code (src/ for the game,
+Each build finds the pinned LLVM, builds SDL and curl from vendor/SDL and
+vendor/curl through their own CMake builds, writes a Ninja file covering our code (src/ for the game,
 checks/ and tools/ for the programs that check it and work on it) and the
 libraries we compile ourselves (under vendor/; see LIBRARIES), and runs Ninja.
 Shaders under src/ are compiled by a pinned Slang compiler that the build
@@ -59,6 +59,11 @@ LLVM_MAJOR = 23
 SDL_VERSION = "3.4.22"
 SDL_SHA256 = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
 SDL_DIR = ROOT / "vendor" / "SDL"
+
+# Fetched into vendor/curl under the same rules as SDL.
+CURL_VERSION = "8.24.0"
+CURL_SHA256 = "879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4"
+CURL_DIR = ROOT / "vendor" / "curl"
 
 # The shader compiler. The Slang project's own builds are downloaded into
 # build/tools; one entry for each machine we can build on.
@@ -204,21 +209,6 @@ LIBRARIES = [
         sources=("src/monocypher.c",),
         include_dirs=("src",),
         public_include_dirs=("src",),
-    ),
-    # libcurl's headers alone: the game loads the system's own libcurl when
-    # it fetches what it does not carry (src/fetch), so that it fetches with
-    # the system's TLS and certificates, and needs nothing but the C library
-    # to start. Its interface has kept its old calls for twenty years.
-    Library(
-        name="curl",
-        version="8.24.0",
-        sha256="879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4",
-        url="https://curl.se/download/curl-{version}.tar.gz",
-        archive_dir="curl-{version}",
-        marker="include/curl/curl.h",
-        sources=(),
-        include_dirs=("include",),
-        public_include_dirs=("include",),
     ),
     # What the transport makes its packets smaller with: Zstandard, which
     # can be given a dictionary of what is likely to be said, so that even a
@@ -462,7 +452,7 @@ SHIPPED_ASSETS = ("interface/*.luau", "kinds/*.luau", "fetched.txt")
 FETCHED_ASSETS = ("world.map",)
 FETCHED_MANIFEST = ROOT / "assets" / "fetched.txt"
 PUBLISHED_TO = Path.home() / "public_html" / "ersatsz"
-PUBLISHED_AT = "https://ersatsz.com/~boardwalk/ersatsz/"
+PUBLISHED_AT = "http://ersatsz.com/~boardwalk/ersatsz/"
 PUBLISHED_FOR_DAYS = 30
 
 # --- What gets built ----------------------------------------------------------
@@ -477,8 +467,10 @@ class Module:
     program: str | None = None
     # Modules whose object files are linked into this program.
     uses: tuple[str, ...] = ()
-    # Only modules that ask for SDL can see its headers. The simulation must never ask.
-    sdl: bool = False
+    # Libraries built by their own CMake whose headers the module can see:
+    # "SDL" and "curl". Only modules that ask for SDL can see its headers;
+    # the simulation must never ask.
+    built: tuple[str, ...] = ()
     # Names of the LIBRARIES whose headers the module can see. A program is
     # linked with the libraries that it and the modules it uses ask for.
     libraries: tuple[str, ...] = ()
@@ -524,7 +516,7 @@ MODULES = [
     # Files made fit to be fetched by anyone and opened only by the game.
     Module("seal", libraries=("monocypher", "zstd")),
     # Fetching what the game does not carry, into the user's cache.
-    Module("fetch", uses=("assets", "seal", "files", "logging"), libraries=("curl",)),
+    Module("fetch", uses=("assets", "seal", "files", "logging"), built=("curl",)),
     Module("settings", libraries=("Luau",)),
     Module("image", libraries=("stb",)),
     # Where things are, what the world is built from, and a level of it.
@@ -586,7 +578,7 @@ MODULES = [
             "view",
         ),
         libraries=("tracy",),
-        sdl=True,
+        built=("SDL",),
     ),
     # --- The checks: `build.py check` runs all but land.
     # What they share, included as "common/check.h".
@@ -776,13 +768,18 @@ def standard_library_link_args(toolchain: Toolchain, target: Target) -> list[str
     fail(f"libc++.a not found under {toolchain.root / 'lib'}")
 
 
-# --- SDL ----------------------------------------------------------------------
+# --- Libraries built by their own CMake ---------------------------------------
 
 
 @dataclass(frozen=True)
-class Sdl:
+class Built:
+    """A static library built by its own CMake (build_with_cmake)."""
+
     include_dir: Path
     library: Path
+    # What a file that includes its headers is compiled with, besides them.
+    flags: list[str]
+    # What a program it is linked into is linked with: it and what it needs.
     link_args: list[str]
 
 
@@ -878,27 +875,29 @@ def fetch_slang(host: Target) -> Path:
     return slangc
 
 
-def build_sdl(toolchain: Toolchain, target: Target) -> Sdl:
-    """Build SDL as a static library and install it under build/deps.
-
-    SDL's own Ninja build decides what is out of date, so an edit anywhere in
-    vendor/SDL is picked up by the next build."""
-    fetch_sdl()
-    work = BUILD / "deps" / target.name / "sdl"
+def build_with_cmake(
+    name: str, source: Path, options: list[str], toolchain: Toolchain, target: Target, pc: str
+) -> Built:
+    """Build a library as a static library with its own CMake, and install it
+    under build/deps. Its own Ninja build decides what is out of date, so an
+    edit anywhere in its source is picked up by the next build. pc is the
+    name of the pkg-config file it installs, which says how to use it."""
+    work = BUILD / "deps" / target.name / name
     build_dir = work / "build"
     prefix = work / "install"
     ninja = require_tool("ninja")
     cmake = require_tool("cmake")
 
     configure = [
-        cmake, "-S", str(SDL_DIR), "-B", str(build_dir), "-G", "Ninja",
+        cmake, "-S", str(source), "-B", str(build_dir), "-G", "Ninja",
         f"-DCMAKE_MAKE_PROGRAM={ninja}",
         f"-DCMAKE_C_COMPILER={toolchain.tool('clang')}",
         f"-DCMAKE_CXX_COMPILER={toolchain.tool('clang++')}",
         "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
         f"-DCMAKE_INSTALL_PREFIX={prefix}",
-        "-DSDL_SHARED=OFF", "-DSDL_STATIC=ON",
-        "-DSDL_TEST_LIBRARY=OFF", "-DSDL_TESTS=OFF", "-DSDL_EXAMPLES=OFF",
+        "-DCMAKE_INSTALL_LIBDIR=lib",
+        "-DBUILD_SHARED_LIBS=OFF",
+        *options,
     ]  # fmt: skip
     if target.os == "macos":
         configure.append(f"-DCMAKE_OBJC_COMPILER={toolchain.tool('clang')}")
@@ -909,45 +908,77 @@ def build_sdl(toolchain: Toolchain, target: Target) -> Sdl:
         or not configured_with.exists()
         or configured_with.read_text() != wanted
     ):
-        print("Configuring SDL")
+        print(f"Configuring {name}")
         run(configure, quiet=True)
         configured_with.write_text(wanted)
 
-    def built_libraries() -> list[Path]:
-        return [p for p in build_dir.iterdir() if p.suffix in (".a", ".lib") and "SDL3" in p.name]
-
-    if not built_libraries():
-        print("Building SDL (the first build takes about a minute)")
+    installed = work / "installed.stamp"
+    built_something = not installed.exists()
+    if built_something:
+        print(f"Building {name}")
         run([ninja, "-C", str(build_dir)])
     else:
-        # Usually there is nothing to do, so stay quiet unless SDL really compiled something.
+        # Usually there is nothing to do, so stay quiet unless it really compiled something.
         result = subprocess.run([ninja, "-C", str(build_dir)], capture_output=True, text=True)
         steps = [line for line in result.stdout.splitlines()
                  if line.startswith("[") and "Re-checking globbed directories" not in line]
         if result.returncode != 0 or steps:
-            print("Building SDL\n" + result.stdout + result.stderr, end="")
+            print(f"Building {name}\n" + result.stdout + result.stderr, end="")
         if result.returncode != 0:
             sys.exit(result.returncode)
-
-    installed = work / "installed.stamp"
-    built = built_libraries()
-    if not built:
-        fail(f"SDL built no static library in {build_dir}")
-    if not installed.exists() or installed.stat().st_mtime < built[0].stat().st_mtime:
+        built_something = bool(steps)
+    if built_something:
         run([cmake, "--install", str(build_dir)], quiet=True)
         installed.touch()
 
-    # SDL is static, so the system libraries and frameworks it needs are ours to
-    # link. Its pkg-config file lists them; SDL itself is linked by path instead.
-    pc = read_pkgconfig(prefix / "lib" / "pkgconfig" / "sdl3.pc")
-    library = prefix / "lib" / built[0].name
-    listed = shlex.split(pc.get("Libs", "") + " " + pc.get("Libs.private", ""))
-    system_libs = [arg for arg in listed if arg != "-lSDL3" and not arg.startswith("-L")]
-    return Sdl(
+    # The library is static, so the system libraries and frameworks it needs
+    # are ours to link. Its pkg-config file lists them, and what its headers
+    # must be compiled with; the library itself is linked by path instead.
+    fields = read_pkgconfig(prefix / "lib" / "pkgconfig" / pc)
+    listed = shlex.split(fields.get("Libs", "") + " " + fields.get("Libs.private", ""))
+    own = next((arg for arg in listed if arg.startswith("-l")), None)
+    if own is None:
+        fail(f"{pc} does not name {name}'s library")
+    library = prefix / "lib" / f"lib{own[2:]}.a"
+    if not library.exists():
+        fail(f"{name} installed no static library at {library}")
+    cflags = shlex.split(fields.get("Cflags", "") + " " + fields.get("Cflags.private", ""))
+    return Built(
         include_dir=prefix / "include",
         library=library,
-        link_args=[str(library), *system_libs],
+        flags=[flag for flag in cflags if not flag.startswith("-I")],
+        link_args=[str(library), *(arg for arg in listed if arg != own and not arg.startswith("-L"))],
     )
+
+
+def build_sdl(toolchain: Toolchain, target: Target) -> Built:
+    fetch_sdl()
+    options = ["-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_TEST_LIBRARY=OFF", "-DSDL_TESTS=OFF",
+               "-DSDL_EXAMPLES=OFF"]  # fmt: skip
+    return build_with_cmake("SDL", SDL_DIR, options, toolchain, target, "sdl3.pc")
+
+
+def build_curl(toolchain: Toolchain, target: Target) -> Built:
+    """libcurl, for downloading over HTTP and reading file:// addresses in the
+    checks: no TLS, no other protocol and nothing it would need another
+    library for, so it is small and the same on every system."""
+    fetch(f"curl-{CURL_VERSION}", f"https://curl.se/download/curl-{CURL_VERSION}.tar.gz",
+          CURL_SHA256, CURL_DIR, "CMakeLists.txt")  # fmt: skip
+    off = [
+        "CURL_ENABLE_SSL", "CURL_USE_LIBPSL", "CURL_USE_LIBSSH2", "CURL_USE_GSSAPI",
+        "CURL_USE_PKGCONFIG", "CURL_ZLIB", "CURL_BROTLI", "CURL_ZSTD", "USE_NGHTTP2",
+        "USE_LIBIDN2", "USE_WIN32_IDN", "USE_APPLE_IDN", "USE_WIN32_LDAP", "CURL_WINDOWS_SSPI",
+        "ENABLE_ARES", "ENABLE_UNIX_SOCKETS", "BUILD_CURL_EXE", "BUILD_TESTING",
+        "BUILD_EXAMPLES", "BUILD_LIBCURL_DOCS", "BUILD_MISC_DOCS", "ENABLE_CURL_MANUAL",
+    ]  # fmt: skip
+    disabled = [
+        "ALTSVC", "AWS", "COOKIES", "DICT", "DOH", "FTP", "GOPHER", "HSTS", "IMAP", "IPFS",
+        "KERBEROS_AUTH", "LDAP", "LDAPS", "MIME", "FORM_API", "MQTT", "NEGOTIATE_AUTH", "NETRC",
+        "POP3", "RTSP", "SMTP", "TELNET", "TFTP", "WEBSOCKETS",
+    ]  # fmt: skip
+    options = [f"-D{option}=OFF" for option in off]
+    options += [f"-DCURL_DISABLE_{part}=ON" for part in disabled]
+    return build_with_cmake("curl", CURL_DIR, options, toolchain, target, "libcurl.pc")
 
 
 def read_pkgconfig(path: Path) -> dict[str, str]:
@@ -989,7 +1020,9 @@ class Plan:
     programs: dict[str, Path]  # module name -> executable
 
 
-def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> Plan:
+def write_ninja(
+    toolchain: Toolchain, target: Target, config: str, built: dict[str, Built]
+) -> Plan:
     out_dir = BUILD / f"{target.name}-{config}"
     config_flags = CONFIGS[config]
     compile_flags = ["-std=c++20", "-fdiagnostics-color=always", f"-I{SRC.relative_to(ROOT)}"]
@@ -1135,8 +1168,8 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
         flags = list(compile_flags)
         if module.folder.startswith("checks/"):
             flags.append("-Ichecks")
-        if module.sdl:
-            flags += ["-isystem", str(sdl.include_dir)]
+        for name in module.built:
+            flags += ["-isystem", str(built[name].include_dir), *built[name].flags]
         flags += use_flags(module.libraries)
         objects[module.name] = [
             compile_line(source, ROOT, flags, after_shaders) for source in sources
@@ -1158,9 +1191,11 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
             inputs += library_objects[library.name]
         libs = list(link_flags)
         line = f"build {ninja_path(exe)}: link {' '.join(map(ninja_path, inputs))}"
-        if module.sdl:
-            line += f" | {ninja_path(sdl.library)}"
-            libs = sdl.link_args + libs
+        linked = dict.fromkeys(name for m in (module.name, *module.uses) for name in by_name[m].built)
+        if linked:
+            line += " | " + " ".join(ninja_path(built[name].library) for name in linked)
+        for name in linked:
+            libs = built[name].link_args + libs
         lines += [line, f"  libs = {shell_join(libs)}"]
     lines += ["", "default " + " ".join(ninja_path(exe) for exe in programs.values()), ""]
 
@@ -1183,8 +1218,8 @@ def write_ninja(toolchain: Toolchain, target: Target, config: str, sdl: Sdl) -> 
 def prepare(config: str) -> tuple[Toolchain, Plan]:
     target = host_target()
     toolchain = find_toolchain()
-    sdl = build_sdl(toolchain, target)
-    return toolchain, write_ninja(toolchain, target, config, sdl)
+    built = {"SDL": build_sdl(toolchain, target), "curl": build_curl(toolchain, target)}
+    return toolchain, write_ninja(toolchain, target, config, built)
 
 
 def command_build(args: argparse.Namespace) -> Plan:
