@@ -20,3 +20,5 @@ Why the map is built from places (`world::Space` air boxes), not by hiding world
 Decided 2026-12-21: what is uncovered is kept by the client for its run only ("we're still very early in the design process"; may change); uncovered = the place you're in plus the places that open onto it, whole.
 
 Related: [[gpu-scene]], [[seeing-into-spaces]], [[camera-rework]].
+
+Built 2026-12-21: step 1 (21e12ec, `client::MapCamera`, M / d-pad up, settings camera_map) and step 2 (b4ec6ce, `view::place_meshes` per roofed place, a third view bit per seat, `Look::mapped` so replays show it, `--open-map`, check picture `map`). Next is step 3, uncovering: the place the character is in plus the places that open onto it, kept by the client while it runs. Place meshes are in the order of the level's roofed spaces (base level first, then each site as `relevel` adds them), so a space index maps to its place mesh.
