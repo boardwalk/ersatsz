@@ -17,6 +17,6 @@ The user's steers:
 
 Why the map is built from places (`world::Space` air boxes), not by hiding world pieces: the dungeon rock is the envelope minus every hollow, cut into boxes spanning many rooms (`Carver::rock` in `src/dungeon/made.cpp`).
 
-Open when written: where uncovered state is kept (I recommend server-side with the character), and whether uncovering goes by distance along the way or by adjacency.
+Decided 2026-12-21: what is uncovered is kept by the client for its run only ("we're still very early in the design process"; may change); uncovered = the place you're in plus the places that open onto it, whole.
 
 Related: [[gpu-scene]], [[seeing-into-spaces]], [[camera-rework]].

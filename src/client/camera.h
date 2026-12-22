@@ -25,28 +25,44 @@ struct Turn {
 Turn dragged(const SDL_MouseMotionEvent& motion);
 Turn pushed(float right, float up, float seconds);
 
-// A camera that circles a point, looking at it: for flying, and for looking
-// at the tumbling shapes.
-struct OrbitCamera {
-    render::Vec3 target{0.0F, 1.0F, 0.0F};
-    float yaw = 0.6F;   // radians around the vertical axis
-    float pitch = 0.7F; // radians above the horizon
-    float distance = 34.0F;
-    // The furthest out the wheel takes it.
-    float farthest = 120.0F;
+// The map's camera: it circles the character from far off and high up,
+// looking down at it, a diorama's view (docs/map-view.md). The player turns
+// it round and up and down, by the mouse and the right stick, and takes it
+// in and out by the wheel, as the camera that follows the character. How
+// steep it is and how far out are kept from one time the map is looked at to
+// the next. Its settings are the camera_map section.
+class MapCamera {
+public:
+    // Where it is and what it looks at.
+    struct Shot {
+        world::Position eye;
+        world::Position aim;
+    };
 
-    [[nodiscard]] render::Camera camera() const;
+    // Puts it looking down at `at`, facing round the way `yaw` does, as a
+    // FollowCamera's yaw: the way the player was looking.
+    void open(const world::Position& at, float yaw);
+    // Keeps it looking at `at`.
+    void follow(const world::Position& at);
 
-    // Turns by this much, staying above the horizon and short of straight down.
-    void turn(float yaw_by, float pitch_by);
+    [[nodiscard]] Shot shot() const;
 
-    // Turns as a stick pushed this far right and up turns it over so many
-    // seconds.
+    // Turns it as a stick pushed this far right and up turns a camera over
+    // so many seconds.
     void push(float right, float up, float seconds);
-
-    // Dragging with the right mouse button turns the camera; the wheel moves
-    // it in and out.
+    // Dragging with the right mouse button turns it; the wheel takes it in
+    // and out.
     void handle(const SDL_Event& event);
+
+private:
+    void turn(Turn by);
+
+    world::Position aim_;
+    float yaw_ = 0.0F;
+    // Radians above what it looks at, and metres out from it; until it is
+    // first looked through, what it starts at.
+    std::optional<float> pitch_;
+    std::optional<float> distance_;
 };
 
 // The camera that follows the character about, from close behind it and a

@@ -69,6 +69,21 @@ const settings::Number
                 "before it is taken from the camera afresh; within that, it keeps\n"
                 "its way across the ground as the camera turns by itself");
 
+const settings::Section kMapSection("camera_map",
+                                    "How the map's camera looks down on the character.");
+const settings::Number kMapPitch(kMapSection, "start_pitch", 55.0F, 0.0F, 89.0F,
+                                 "degrees above the character that the map's camera starts at");
+const settings::Number kMapLowest(kMapSection, "lowest", 15.0F, 0.0F, 89.0F,
+                                  "degrees above the character that it can go down to");
+const settings::Number kMapHighest(kMapSection, "highest", 89.0F, 0.0F, 89.0F,
+                                   "degrees above the character that it can go up to");
+const settings::Number kMapDistance(kMapSection, "start_distance", 40.0F, 1.0F, 5000.0F,
+                                    "metres out from the character that it starts at");
+const settings::Number kMapNearest(kMapSection, "nearest", 10.0F, 1.0F, 5000.0F,
+                                   "the nearest the wheel brings it, in metres");
+const settings::Number kMapFarthest(kMapSection, "farthest", 400.0F, 1.0F, 5000.0F,
+                                    "the farthest the wheel takes it, in metres");
+
 const settings::Section
     kFollowSection("camera_follow",
                    "How the camera frames the character and follows it about: one way\n"
@@ -294,30 +309,49 @@ Turn pushed(float right, float up, float seconds) {
     return {.round = -right * rate * seconds, .up = -up * rate * 0.6F * invert * seconds};
 }
 
-render::Camera OrbitCamera::camera() const {
-    const render::Vec3 offset(std::cos(pitch) * std::sin(yaw), std::sin(pitch),
-                              std::cos(pitch) * std::cos(yaw));
-    return {.position = target + (offset * distance), .target = target};
-}
-
-void OrbitCamera::turn(float yaw_by, float pitch_by) {
-    yaw += yaw_by;
-    pitch = std::clamp(pitch + pitch_by, 0.05F, 1.5F);
-}
-
-void OrbitCamera::push(float right, float up, float seconds) {
-    const Turn by = pushed(right, up, seconds);
-    turn(by.round, by.up);
-}
-
-void OrbitCamera::handle(const SDL_Event& event) {
-    if (event.type == SDL_EVENT_MOUSE_MOTION && (event.motion.state & SDL_BUTTON_RMASK) != 0) {
-        const Turn by = dragged(event.motion);
-        turn(by.round, by.up);
-    } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-        distance =
-            std::clamp(distance * std::pow(1.0F - kWheelStep.get(), event.wheel.y), 3.0F, farthest);
+void MapCamera::open(const world::Position& at, float yaw) {
+    aim_ = at;
+    yaw_ = yaw;
+    if (!pitch_) {
+        pitch_ = kMapPitch.get() * kDegree;
     }
+    if (!distance_) {
+        distance_ = kMapDistance.get();
+    }
+}
+
+void MapCamera::follow(const world::Position& at) {
+    aim_ = at;
+}
+
+MapCamera::Shot MapCamera::shot() const {
+    const float pitch = std::clamp(pitch_.value_or(kMapPitch.get() * kDegree),
+                                   kMapLowest.get() * kDegree, kMapHighest.get() * kDegree);
+    const float distance =
+        std::clamp(distance_.value_or(kMapDistance.get()), kMapNearest.get(), kMapFarthest.get());
+    const world::Vec3 out(std::cos(pitch) * std::sin(yaw_), std::sin(pitch),
+                          std::cos(pitch) * std::cos(yaw_));
+    return {.eye = world::moved(aim_, out * distance), .aim = aim_};
+}
+
+void MapCamera::push(float right, float up, float seconds) {
+    turn(pushed(right, up, seconds));
+}
+
+void MapCamera::handle(const SDL_Event& event) {
+    if (event.type == SDL_EVENT_MOUSE_MOTION && (event.motion.state & SDL_BUTTON_RMASK) != 0) {
+        turn(dragged(event.motion));
+    } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+        distance_ = std::clamp(distance_.value_or(kMapDistance.get()) *
+                                   std::pow(1.0F - kWheelStep.get(), event.wheel.y),
+                               kMapNearest.get(), kMapFarthest.get());
+    }
+}
+
+void MapCamera::turn(Turn by) {
+    yaw_ += by.round;
+    pitch_ = std::clamp(pitch_.value_or(kMapPitch.get() * kDegree) + by.up,
+                        kMapLowest.get() * kDegree, kMapHighest.get() * kDegree);
 }
 
 void FollowCamera::cut(const Subject& subject) {

@@ -61,31 +61,30 @@ anything else, in views of their own: a bit of its own for each seat.
 While a seat is in the map, its pane's view draws that bit, from the map's
 camera. The renderer needs nothing new.
 
-**What is uncovered.** As bzr's Guide (`data/scripts/guide.lua`, `see`):
-the place the character is in, and whatever can be reached from where it
-stands through openings within 30 m along the way. A room is uncovered
-whole; a passage, which is one place however long, box by box, as the
-Guide uncovers a corridor a cell at a time, so that the mouth of a passage
-does not give away where it ends.
+**What is uncovered**, decided by the user: the place the character is
+in, and the places that open onto it, each whole. (bzr's Guide went by
+distance along the way, 30 m through openings, and a corridor a cell at a
+time; the simpler rule was chosen here.)
 
-## Open
-
-- Where what a character has uncovered is kept: on the server with the
-  character, worked out there from where the character goes and sent to
-  its client, so that it follows the character to another machine (my
-  recommendation); or in a file on the client; or for the session only.
-- Uncovering by distance along the way, as above, or simply the place the
-  character is in and the places that open onto it.
+**Kept** by the client, for as long as it runs, and nowhere else: the user
+does not want it complicated this early, and it may change. (Kept on the
+server with the character, so that it follows the character to another
+machine, was the alternative.)
 
 ## Order
 
 1. **The mode.** The key and the button, the snap there and back, the
    map's camera turning and zooming round the character, the character
    standing still. It draws the world as it is: out on the land it is the
-   overhead view already, and in a dungeon it shows the rock.
+   overhead view already, and in a dungeon it shows the rock. Done
+   2026-12-21: `client::MapCamera` (what was the unused `OrbitCamera`),
+   settings in the camera_map section (starts 55 degrees up and 40 m out,
+   15 to 89 degrees, 10 to 400 m; how steep and how far are kept from one
+   look to the next, and it opens facing the way the player looked); the
+   look sent to the host is the map's while it is up, so a recording
+   shows it.
 2. **The dungeon's diorama.** The hollows' meshes, made from the places,
    with their openings, and what stands in them, in the map's views; the
    map in a roofed place draws them in place of the world. Everything is
    uncovered at this step, to see it whole.
-3. **Uncovering.** By the rule above, held by the client for the session.
-4. **Keeping it**, as the open question above settles.
+3. **Uncovering.** By the rule above, held by the client while it runs.

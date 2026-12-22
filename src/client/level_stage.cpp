@@ -354,7 +354,18 @@ public:
     // An event from the player's own device.
     void handle(const SDL_Event& event) {
         devices_.handle(event);
-        camera_.handle(event);
+        if (mapped_) {
+            map_.handle(event);
+        } else {
+            camera_.handle(event);
+        }
+        const bool map_key =
+            event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_M && !event.key.repeat;
+        const bool map_button = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                                event.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP;
+        if ((map_key || map_button) && !bot_ && !shown_latest_) {
+            toggle_map();
+        }
         const bool key =
             event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F && !event.key.repeat;
         const bool button = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
@@ -437,6 +448,12 @@ public:
             if (!shown_latest_->behind) {
                 behind_.reset();
             }
+        } else if (mapped_) {
+            // The camera that follows the character goes on following it,
+            // to be as it would be when the map is left.
+            map_.push(look.x, look.y, seconds);
+            follow_character(seconds);
+            map_.follow(FollowCamera::pivot_of(subject()));
         } else {
             camera_.push(look.x, look.y, seconds);
             follow_character(seconds);
@@ -622,11 +639,15 @@ public:
         float wider = 0.0F;
     };
 
-    // How the player sees the world now: as their camera has it; or in a
-    // recording played, as they looked then, between how they looked as
-    // the last two ticks were asked for, as the character is drawn between
-    // where those left it.
+    // How the player sees the world now: as their camera has it, or the
+    // map's while they look at it; or in a recording played, as they looked
+    // then, between how they looked as the last two ticks were asked for, as
+    // the character is drawn between where those left it.
     [[nodiscard]] Seen seen() const {
+        if (mapped_) {
+            const MapCamera::Shot shot = map_.shot();
+            return {.eye = shot.eye, .aim = shot.aim, .wider = 0.0F};
+        }
         if (!shown_latest_) {
             const FollowCamera::Shot shot = camera_.shot();
             return {.eye = shot.eye, .aim = shot.aim, .wider = shot.wider};
@@ -653,7 +674,7 @@ public:
     // asked.
     [[nodiscard]] game::Look looked() {
         constexpr float kWider = 10000.0F;
-        const FollowCamera::Shot shot = camera_.shot();
+        const Seen shot = seen();
         return {
             .eye = game::spot_of(shot.eye),
             .aim = game::spot_of(shot.aim),
@@ -862,6 +883,16 @@ private:
     // new start for the world.
     void go_back() {
         start_again(start_);
+    }
+
+    // Snaps to the map and back (docs/map-view.md). The map opens facing
+    // round the way the player was looking.
+    void toggle_map() {
+        mapped_ = !mapped_;
+        if (mapped_) {
+            map_.open(FollowCamera::pivot_of(subject()), camera_.yaw());
+        }
+        jump_ = true;
     }
 
     // Asks the host to have the character fly, or to stop: said once, as a
@@ -1287,8 +1318,12 @@ private:
         return behind_ ? world::quarter_turned(way, behind_->turn) : way;
     }
 
-    // What the keyboard and the gamepad ask of the character.
+    // What the keyboard and the gamepad ask of the character: nothing while
+    // the player looks at the map.
     [[nodiscard]] sim::Input player_input() {
+        if (mapped_) {
+            return {};
+        }
         const world::Vec3 move = heading(pushed());
 
         sim::Input input;
@@ -1371,6 +1406,9 @@ private:
     // aims.
     world::Position focus_;
     FollowCamera camera_;
+    // Whether the player is looking at the map, and its camera.
+    bool mapped_ = false;
+    MapCamera map_;
     Steering steering_;
     // The portal the character has gone through and the camera not yet, and
     // the way it went through.
