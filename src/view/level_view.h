@@ -60,6 +60,9 @@ struct LevelMeshes {
     // measured from.
     struct Placed {
         std::vector<render::MeshId> meshes;
+        // And what the map shows of their roofed places, one for each, in
+        // the order of the level's spaces (view/place_mesh.h).
+        std::vector<render::MeshId> places;
         world::Cell origin;
         // How much of it is drawn: see render::Instance.
         float shown = 1.0F;
@@ -145,8 +148,10 @@ private:
     std::vector<render::InstanceId> ids_;
 };
 
-// The level's pieces, as instances: one for each piece.
+// The level's pieces, as instances: one for each piece; and what the map
+// shows of its roofed places, one for each.
 [[nodiscard]] std::vector<render::Instance> piece_instances(const LevelMeshes& meshes);
+[[nodiscard]] std::vector<render::Instance> place_instances(const LevelMeshes& meshes);
 
 // The tiles of the land's surface are drawn in `views`: see
 // render::Instance::views.
@@ -168,12 +173,13 @@ LevelMeshes share_meshes(render::Renderer& renderer, const world::Level& level,
 // with.
 void release_land(render::Renderer& renderer, LevelMeshes& meshes);
 
-// The meshes of a site's pieces, and the cell they are measured from.
-// Making them takes a while and reads nothing but what it is given, so it
-// can be done aside.
+// The meshes of a site's pieces and of what the map shows of its places,
+// and the cell they are measured from. Making them takes a while and reads
+// nothing but what it is given, so it can be done aside.
 struct SiteMade {
     world::Cell origin;
     std::vector<render::PackedMesh> pieces;
+    std::vector<render::PackedMesh> places;
 };
 [[nodiscard]] SiteMade make_site(const world::Level& site);
 

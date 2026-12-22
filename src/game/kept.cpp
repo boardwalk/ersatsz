@@ -64,7 +64,7 @@ record::Value kept(const Look& look) {
         put(spot->z);
     }
     put(look.wider);
-    put((look.behind ? 1 : 0) + (look.jumped ? 2 : 0));
+    put((look.behind ? 1 : 0) + (look.jumped ? 2 : 0) + (look.mapped ? 4 : 0));
     return record::Value(std::move(list));
 }
 
@@ -90,6 +90,7 @@ bool kept_as(const record::Value& value, Look& look) {
     take(flags);
     look.behind = (flags & 1U) != 0;
     look.jumped = (flags & 2U) != 0;
+    look.mapped = (flags & 4U) != 0;
     return good;
 }
 

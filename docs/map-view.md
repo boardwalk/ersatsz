@@ -86,5 +86,14 @@ machine, was the alternative.)
 2. **The dungeon's diorama.** The hollows' meshes, made from the places,
    with their openings, and what stands in them, in the map's views; the
    map in a roofed place draws them in place of the world. Everything is
-   uncovered at this step, to see it whole.
+   uncovered at this step, to see it whole. Done 2026-12-21:
+   `view::place_meshes` (view/place_mesh.h), a mesh for each roofed place,
+   made with a site's other meshes (aside) and kept beside its pieces'
+   (`LevelMeshes::Placed::places`); a seat takes a third view bit for its
+   map, which draws them and the character; the map is "in a roofed place"
+   when the character's middle is. Where a place meets the open air or an
+   open hollow, as the way in does the trench, it is open too. A look
+   says whether the map was up, so a recording replays it; `--open-map`
+   begins with it up, and the check picture `map` is the dungeon's from
+   its first room.
 3. **Uncovering.** By the rule above, held by the client while it runs.

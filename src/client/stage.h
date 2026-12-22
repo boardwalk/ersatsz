@@ -101,6 +101,10 @@ public:
     // it looks at. A stage whose camera does not go round something takes no
     // notice.
     virtual void look(float /*yaw*/, float /*pitch*/, float /*distance*/) {}
+
+    // Has every player look at the map (docs/map-view.md), for a picture
+    // of it. A stage with no map takes no notice.
+    virtual void open_map() {}
 };
 
 // How far off the host is made out to be, when it is: see session::Lag.

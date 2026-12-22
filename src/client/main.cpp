@@ -96,6 +96,7 @@
 //                   horizon and D metres from what it looks at with the
 //                   character standing still, for a picture; it stays
 //                   turned so, not settling in behind, until it is turned
+//   --open-map      begin looking at the map, for a picture of it
 //   --start E,S     in the world scene, a new player comes in E km east and
 //                   S km south of the middle of the world; one who is kept
 //                   comes back where they were
@@ -112,7 +113,8 @@
 // M, or up on a gamepad's d-pad, looks at the map, from far off and high up
 // over the character, and the same again looks back: the character stands
 // still meanwhile, and the camera turns and goes in and out as the one that
-// follows the character does.
+// follows the character does. Out in the open it shows the world; in a
+// roofed place, the places of the dungeon, without their roofs.
 //
 // Several can play on the one screen, each in a part of it. The first
 // player plays with whichever of the keyboard and the gamepads is used
@@ -269,6 +271,8 @@ struct Options {
     bool bot = false;
     // Whether the world scene's land is as the map makes it, not level.
     bool map_land = false;
+    // Whether to begin looking at the map.
+    bool open_map = false;
     std::string scene = "world";
     // Which dungeon the made scene makes.
     std::uint64_t seed = 1;
@@ -416,6 +420,8 @@ Options parse_options(int argc, char** argv) {
             options.bot = true;
         } else if (name == "--map-land") {
             options.map_land = true;
+        } else if (name == "--open-map") {
+            options.open_map = true;
         } else if (value != nullptr && parse_valued(name, value, options)) {
             ++i;
         } else {
@@ -877,9 +883,15 @@ std::unique_ptr<client::Stage> placed_stage(const Options& options, render::Rend
         logging::error(kLog, "the world could not be begun, with its map at {}", map_file());
     } else if (stage == nullptr) {
         logging::error(kLog, "there is no scene called {}", options.scene);
-    } else if (options.placed) {
-        stage->look(static_cast<float>(options.camera[0]), static_cast<float>(options.camera[1]),
-                    static_cast<float>(options.camera[2]));
+    } else {
+        if (options.placed) {
+            stage->look(static_cast<float>(options.camera[0]),
+                        static_cast<float>(options.camera[1]),
+                        static_cast<float>(options.camera[2]));
+        }
+        if (options.open_map) {
+            stage->open_map();
+        }
     }
     return stage;
 }

@@ -72,8 +72,9 @@ struct Spot {
 // How a player looks at the world, which only their client knows: where
 // their camera is and the point it looks at; how much wider than usual it
 // sees, in ten-thousandths of a radian; whether it is still on the near
-// side of a portal their character has gone through; and whether it has
-// jumped from where it was, and not moved there.
+// side of a portal their character has gone through; whether it has
+// jumped from where it was, and not moved there; and whether they are
+// looking at the map (docs/map-view.md).
 //
 // It is not part of the simulation, and nothing in the world goes by it.
 // A client says it each tick, beside what its player asks, and the host
@@ -88,6 +89,7 @@ struct Look {
     std::int16_t wider = 0;
     bool behind = false;
     bool jumped = false;
+    bool mapped = false;
 
     bool operator==(const Look&) const = default;
 };

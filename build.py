@@ -433,6 +433,8 @@ REPLAYED_CHECK = "dungeon"
 
 RENDER_CHECKS = {
     "dungeon": ["--scene", "dungeon", "--frames", "520"],
+    # The map of the dungeon's places, looked at from the first room.
+    "map": ["--scene", "dungeon", "--frames", "300", "--open-map"],
     "land": ["--scene", "land", "--frames", "30"],
     # Text over the world, light on dark and dark on light, at the sizes
     # the interface draws it, drawn by an interface script.

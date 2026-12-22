@@ -231,7 +231,7 @@ struct Shared {
     render::MeshId cube;
     render::MeshId sphere;
     // The seats there are, for each to draw the others' characters; and the
-    // bits of the views they draw that they have taken, two each: see
+    // bits of the views they draw that they have taken, three each: see
     // render::Instance::views.
     std::vector<const Seat*> seats;
     std::uint32_t bits = 0;
@@ -263,15 +263,16 @@ public:
           who_(welcome.character), steady_(shared.steady), bot_(shared.bot), start_(welcome.start),
           focus_(world::moved(level_.start, {0.0F, kFocusHeight, 0.0F})), may_fly_(may_fly),
           capsule_(shared.capsule), cube_(shared.cube), sphere_(shared.sphere),
-          screen_bit_(take_bits(shared)), through_bit_(screen_bit_ + 1),
+          screen_bit_(take_bits(shared)), through_bit_(screen_bit_ + 1), map_bit_(screen_bit_ + 2),
           meshes_(view::share_meshes(shared.renderer, shared.level, shared.pieces, shared.land,
                                      world::cell_of(welcome.feet), both())),
           pieces_(renderer_, render::Group::Scenery, both()),
-          character_(renderer_, render::Group::Others, both()),
+          character_(renderer_, render::Group::Others, both() | (1U << map_bit_)),
           behind_copy_(renderer_, render::Group::Others, 1U << screen_bit_),
           others_(renderer_, render::Group::Others, both()),
           coming_out_(renderer_, render::Group::Others, 1U << through_bit_),
-          doorways_(renderer_, render::Group::Doorways, both()) {
+          doorways_(renderer_, render::Group::Doorways, both()),
+          places_(renderer_, render::Group::Scenery, 1U << map_bit_) {
         latest_.feet = welcome.feet;
         snap();
         camera_.behind(latest_.facing);
@@ -289,21 +290,22 @@ public:
         } catch (const std::exception& error) {
             logging::error(kLog, "could not give up the land drawn: {}", error.what());
         }
-        shared_.bits &= ~both();
+        shared_.bits &= ~(both() | (1U << map_bit_));
     }
     Seat(const Seat&) = delete;
     Seat& operator=(const Seat&) = delete;
     Seat(Seat&&) = delete;
     Seat& operator=(Seat&&) = delete;
 
-    // The first of the two bits a new seat takes for its views, which the
-    // seats have not taken: there are enough for many more than kMostPanes.
+    // The first of the three bits a new seat takes for its views, which
+    // the seats have not taken: there are enough for many more than
+    // kMostPanes.
     [[nodiscard]] static std::uint32_t take_bits(Shared& shared) {
         std::uint32_t first = 0;
-        while ((shared.bits & (3U << first)) != 0) {
-            first += 2;
+        while ((shared.bits & (7U << first)) != 0) {
+            first += 3;
         }
-        shared.bits |= 3U << first;
+        shared.bits |= 7U << first;
         return first;
     }
 
@@ -540,6 +542,17 @@ public:
         std::ranges::move(other_characters(view), std::back_inserter(others));
         others_.keep(anchored(std::move(others), scene.origin));
         doorways_.keep(anchored(portal_instances(view), scene.origin));
+        // In a roofed place the map draws what it shows of the places in
+        // place of the world, which would hide them; out in the open, the
+        // world as it is (docs/map-view.md).
+        if (showing_map() && roofed(drawn().feet)) {
+            places_.keep(view::place_instances(meshes_));
+            scene.view = view::view_of(meshes_, focus_, view, map_bit_);
+            coming_out_.keep({});
+            scene.wires = wires_;
+            return scene;
+        }
+        places_.keep({});
         scene.view = view::view_of(meshes_, focus_, view, screen_bit_);
         const world::Position target = world::moved(
             view, {scene.camera.target.x, scene.camera.target.y, scene.camera.target.z});
@@ -550,6 +563,19 @@ public:
         }
         scene.wires = wires_;
         return scene;
+    }
+
+    // Whether the player is looking at the map: or in a recording played,
+    // was then.
+    [[nodiscard]] bool showing_map() const {
+        return shown_latest_ ? shown_latest_->mapped : mapped_;
+    }
+
+    // Whether the character with its feet at `feet` is in a roofed place:
+    // where its middle is.
+    [[nodiscard]] bool roofed(const world::Position& feet) const {
+        const view::Place place = place_of(world::moved(feet, kMiddle));
+        return place && !world::open_to_sky(level_, *place);
     }
 
     // The doorway that what is seen through it is drawn for: the nearest
@@ -691,6 +717,7 @@ public:
                 std::clamp(std::lround(shot.wider * kWider), -32000L, 32000L)),
             .behind = behind_.has_value(),
             .jumped = std::exchange(jumped_since_, false),
+            .mapped = mapped_,
         };
     }
 
@@ -741,6 +768,13 @@ public:
     void look(float yaw, float pitch, float distance) {
         camera_.look(yaw, pitch, distance);
         cut_camera();
+    }
+
+    // Has the player look at the map, if they are not.
+    void open_map() {
+        if (!mapped_) {
+            toggle_map();
+        }
     }
 
     // Where the player's way through the world has got to.
@@ -1469,10 +1503,12 @@ private:
     render::MeshId capsule_;
     render::MeshId cube_;
     render::MeshId sphere_;
-    // The bits of the views the seat draws: its screen's, and what is seen
-    // through doorways from there. See render::Instance::views.
+    // The bits of the views the seat draws: its screen's, what is seen
+    // through doorways from there, and its map's. See
+    // render::Instance::views.
     std::uint32_t screen_bit_;
     std::uint32_t through_bit_;
+    std::uint32_t map_bit_;
     // The level's meshes as this seat draws them: the pieces every seat
     // draws, and the land round where its own camera looks.
     view::LevelMeshes meshes_;
@@ -1487,6 +1523,8 @@ private:
     mutable view::Kept others_;
     mutable view::Kept coming_out_;
     mutable view::Kept doorways_;
+    // What the map shows of the roofed places.
+    mutable view::Kept places_;
 };
 
 // Where the panes of so many seats are in the picture: one fills it, two
@@ -1772,6 +1810,12 @@ public:
     void look(float yaw, float pitch, float distance) override {
         for (const std::unique_ptr<Seat>& seat : seats_) {
             seat->look(yaw, pitch, distance);
+        }
+    }
+
+    void open_map() override {
+        for (const std::unique_ptr<Seat>& seat : seats_) {
+            seat->open_map();
         }
     }
 
@@ -2423,9 +2467,13 @@ private:
             .site = placed.site,
             .origin = made.origin,
             .pieces = {},
+            .places = {},
         };
         for (render::PackedMesh& mesh : made.pieces) {
             shown.pieces.push_back(site_mesh(std::move(mesh)));
+        }
+        for (render::PackedMesh& mesh : made.places) {
+            shown.places.push_back(site_mesh(std::move(mesh)));
         }
         sites_.insert_or_assign(placed.site.number, std::move(shown));
         relevel();
@@ -2445,6 +2493,7 @@ private:
             spare_meshes_.push_back(mesh);
         };
         std::ranges::for_each(found->second.pieces, spare);
+        std::ranges::for_each(found->second.places, spare);
         holes.push_back(found->second.site.hole);
         sites_.erase(found);
         relevel();
@@ -2463,7 +2512,8 @@ private:
             }
             places::add_spaces(level, shown.site.dungeon);
             std::ranges::copy(shown.site.dungeon.portals, std::back_inserter(shared_.portals));
-            shared_.pieces.pieces.push_back({.meshes = shown.pieces, .origin = shown.origin});
+            shared_.pieces.pieces.push_back(
+                {.meshes = shown.pieces, .places = shown.places, .origin = shown.origin});
         }
         shared_.level = std::move(level);
     }
@@ -2576,6 +2626,7 @@ private:
         places::PlacedSite site;
         world::Cell origin;
         std::vector<render::MeshId> pieces;
+        std::vector<render::MeshId> places;
     };
     world::Level base_;
     std::size_t base_pieces_ = 0;

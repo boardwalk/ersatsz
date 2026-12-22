@@ -3,6 +3,7 @@
 #include "land/land.h"
 #include "view/land_mesh.h"
 #include "view/piece_mesh.h"
+#include "view/place_mesh.h"
 #include "work/work.h"
 
 #include <algorithm>
@@ -432,6 +433,7 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
     if (!level.land) {
         const LevelMeshes::Placed pieces{
             .meshes = add_all(renderer, piece_meshes(level.pieces, origin)),
+            .places = add_all(renderer, place_meshes(level, origin)),
             .origin = origin,
         };
         return {
@@ -449,6 +451,7 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
     const auto split = level.pieces.begin() + static_cast<std::ptrdiff_t>(land.ground_pieces);
     const LevelMeshes::Placed pieces{
         .meshes = add_all(renderer, piece_meshes({split, level.pieces.end()}, origin)),
+        .places = add_all(renderer, place_meshes(level, origin)),
         .origin = origin,
     };
     return {
@@ -463,9 +466,12 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
 
 SiteMade make_site(const world::Level& site) {
     const world::Cell origin = origin_of(site.pieces);
-    SiteMade made{.origin = origin, .pieces = {}};
+    SiteMade made{.origin = origin, .pieces = {}, .places = {}};
     for (const render::MeshData& mesh : piece_meshes(site.pieces, origin)) {
         made.pieces.push_back(render::pack(mesh));
+    }
+    for (const render::MeshData& mesh : place_meshes(site, origin)) {
+        made.places.push_back(render::pack(mesh));
     }
     return made;
 }
@@ -659,15 +665,17 @@ void Kept::clear() noexcept {
 
 namespace {
 
-// Each mesh of `placed` as an instance.
-std::vector<render::Instance> instances_of(const std::vector<LevelMeshes::Placed>& placed) {
+// Each mesh of `placed` as an instance: its pieces' meshes, or with
+// `places` its places'.
+std::vector<render::Instance> instances_of(const std::vector<LevelMeshes::Placed>& placed,
+                                           bool places) {
     std::vector<render::Instance> instances;
     for (const LevelMeshes::Placed& what : placed) {
         const world::Position at = world::position_of(what.origin);
         const Anchor anchor = anchor_of(at);
         const render::Mat4 transform =
             render::transform(to_render(world::from_to(anchor.from, at)), {}, {1.0F, 1.0F, 1.0F});
-        for (const render::MeshId mesh : what.meshes) {
+        for (const render::MeshId mesh : places ? what.places : what.meshes) {
             instances.push_back({
                 .mesh = mesh,
                 .group = render::Group::Scenery,
@@ -686,7 +694,11 @@ std::vector<render::Instance> instances_of(const std::vector<LevelMeshes::Placed
 } // namespace
 
 std::vector<render::Instance> piece_instances(const LevelMeshes& meshes) {
-    return instances_of(meshes.pieces);
+    return instances_of(meshes.pieces, false);
+}
+
+std::vector<render::Instance> place_instances(const LevelMeshes& meshes) {
+    return instances_of(meshes.pieces, true);
 }
 
 } // namespace view
