@@ -213,7 +213,12 @@ along the camera's line out: as bzr goes out to its shoulder first, so that
 the camera is only ever brought nearer what it looks at and never turned.
 (Swept from the character alone, as first built, a camera brought in close
 turned to keep aiming at a point that trails the character by a metre or
-more, and the view swung about when jumping between pillars.) It is not
+more, and the view swung about when jumping between pillars.) Brought in
+all the way, the camera would be on the point it aims at, with no way to
+look; so it comes no nearer that point than 0.1 m, along the same line,
+which is well inside the room it keeps from walls. (Without that, walking
+away from a wall with the camera turned back past the character to it
+showed the wall from point-blank, or nothing, for half a second.) It is not
 made while the camera is left behind at a portal. There is no shoulder
 here.
 
