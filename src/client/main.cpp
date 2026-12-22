@@ -122,7 +122,7 @@
 //
 // Several can play on the one screen, each in a part of it. Someone playing
 // alone plays with the keyboard and every gamepad, whichever they like. For
-// another to join, the settings have Add a player: they press something on
+// another to join, the menu has Add a player: they press something on
 // the device they will play with, and then choose a character, one there is
 // or a new one; from then on each has a device of their own. One leaves by holding Backspace, or
 // the gamepad's back button, for a second, or by unplugging the gamepad.
@@ -139,7 +139,7 @@
 // --start takes.
 //
 // All of these are what the devices do unless the player has changed them:
-// with Controls in the settings, or in the file that keeps it, bindings.luau
+// with Controls in the menu, or in the file that keeps it, bindings.luau
 // in the game's own folder (src/client/controls.h).
 //
 // F12 saves what is on screen as the next unused screenshots/ersatsz-NNNN.png
@@ -521,7 +521,7 @@ bool types(const interface::Host* host, const SDL_Event& event) {
 class WindowControls {
 public:
     // What an event does, and whether it was something for the window. The
-    // settings are the interface's to show, if the stage lets it have the
+    // menu is the interface's to show, if the stage lets it have the
     // event.
     bool takes(interface::Host* host, const client::Stage& stage, const SDL_Event& event,
                Asked& asked) {
@@ -567,7 +567,7 @@ private:
             if (press.action == &client::kTakeScreenshot) {
                 asked.screenshot = true;
                 taken = true;
-            } else if (press.action == &client::kShowSettings && host != nullptr &&
+            } else if (press.action == &client::kShowMenu && host != nullptr &&
                        stage.interface_may_take(device.last)) {
                 taken = host->event({.kind = "action", .name = press.action->key(), .text = ""}) ||
                         taken;
@@ -1290,6 +1290,13 @@ std::vector<interface::Request> requests_of(Interface& interface, bindings::Edit
     return requests;
 }
 
+// Leaving the program, asked of the interface, is as asked of the window.
+void hear_quit(const std::vector<interface::Request>& requests, Asked& asked) {
+    asked.quit = asked.quit || std::ranges::any_of(requests, [](const interface::Request& each) {
+                     return std::holds_alternative<interface::Quit>(each);
+                 });
+}
+
 // Starts the interface: its type, and with a window, or when one is asked
 // for, its scripts. False, having said why, if the type cannot be read.
 bool start_interface(const Options& options, Interface& interface) {
@@ -1370,7 +1377,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     client::StageShare shared;
     WindowControls controls;
     bindings::Editor editor({&client::kWorldLayer, &client::kMapLayer, &client::kWindowLayer},
-                            client::kWindowLayer, client::kShowSettings);
+                            client::kWindowLayer, client::kShowMenu);
     // In a window the frames are paced, and each is measured: work that is
     // done a little a frame has what they leave spare.
     Measure measure = begin_measure(options.headless ? nullptr : window);
@@ -1387,10 +1394,11 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
             asked = handle_events(interface.host ? &*interface.host : nullptr, stage, controls,
                                   editor, shared, session.replay == nullptr ? &events : nullptr);
         }
+        std::vector<interface::Request> requests = requests_of(interface, editor, session);
+        hear_quit(requests, asked);
         const Uint64 ticked = timer.nanoseconds;
-        const std::optional<Frame> now =
-            advance(options, session, stage, timer, clock, frame, over, std::move(events),
-                    requests_of(interface, editor, session));
+        const std::optional<Frame> now = advance(options, session, stage, timer, clock, frame, over,
+                                                 std::move(events), std::move(requests));
         tell_interface(options, stage, timer, frame, frames, readout, editor, interface);
         if (over && options.headless) {
             return draw(renderer, stage, interface);
@@ -1505,8 +1513,7 @@ std::unique_ptr<client::Stage> stage_from_menu(const Playing& playing,
         bool quit = false;
         good = play(playing.options, playing.renderer, *menu, playing.window, playing.timer,
                     playing.frame, session, quit);
-        if (!good || quit || menu->chose() == client::MenuStage::Chose::Quit ||
-            menu->chose() == client::MenuStage::Chose::Nothing) {
+        if (!good || quit || menu->chose() == client::MenuStage::Chose::Nothing) {
             return nullptr;
         }
         bool taken = false;

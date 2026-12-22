@@ -115,7 +115,7 @@ namespace interface {
 //                            "left_trigger" or "right_trigger"; value: -1 to
 //                            1, down and right positive, a trigger 0 to 1
 //   action                   name: what the player asked for with whatever they
-//                            have bound to it: "show_settings"
+//                            have bound to it: "show_menu"
 //   text                     text: what was typed, as UTF-8, only while the
 //                            scripts want text (host.text_input)
 // The scripts are given only the fields of the event's kind, each a type of

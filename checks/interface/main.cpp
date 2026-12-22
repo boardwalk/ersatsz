@@ -390,14 +390,17 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
            "main.luau draws the readout before the frames have been timed");
     const std::size_t readout = drawn.size();
     expect(main.event({.kind = "key_down", .name = "f1", .text = ""}),
-           "main.luau takes F1, to open the settings panel");
+           "main.luau takes F1, to open the menu");
     drawn = frame(main, facts);
     expect(main.error().empty() && drawn.size() > readout + 20,
-           "and draws the settings panel over the readout");
+           "and draws the menu over the readout");
     // A player joining a world that is kept says who they are and chooses
     // a character, a page at a time; each page opens with the first thing
     // to choose in focus, and what is chosen is asked of the game.
-    static_cast<void>(main.event({.kind = "action", .name = "show_settings", .text = ""}));
+    const auto show_menu = [&] {
+        static_cast<void>(main.event({.kind = "action", .name = "show_menu", .text = ""}));
+    };
+    show_menu();
     const auto key = [&](const char* name) {
         static_cast<void>(main.event({.kind = "key_down", .name = name, .text = ""}));
     };
@@ -407,18 +410,18 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     const auto type = [&](const char* text) {
         static_cast<void>(main.event({.kind = "text", .name = "", .text = text}));
     };
-    // The settings have another player added, who says what they will play
+    // The menu has another player added, who says what they will play
     // with.
     interface::Facts roomy = untimed;
     roomy.may_add_player = true;
     static_cast<void>(frame(main, untimed));
-    static_cast<void>(main.event({.kind = "action", .name = "show_settings", .text = ""}));
+    show_menu();
     static_cast<void>(frame(main, roomy));
-    key("tab");
+    key("down");
     static_cast<void>(press("south"));
     std::vector<interface::Request> added = main.take_requests();
     expect(main.error().empty() && only<interface::AddPlayer>(added) != nullptr,
-           "the settings ask for another player, when there is room for one");
+           "it asks for another player, when there is room for one");
     roomy.may_add_player = false;
     roomy.joining.emplace();
     roomy.joining->page = "device";
@@ -610,6 +613,62 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
            "gallery.luau draws");
 }
 
+// The menu of a game being played and the one the game begins with: what they
+// open, and going back from it.
+void check_menus(text::Fonts& fonts, text::FaceId face) {
+    interface::Host main(assets::find("interface"), "main", fonts, face);
+    interface::Facts untimed;
+    untimed.frame = 12;
+    const auto show_menu = [&] {
+        static_cast<void>(main.event({.kind = "action", .name = "show_menu", .text = ""}));
+    };
+    const auto key = [&](const char* name) {
+        static_cast<void>(main.event({.kind = "key_down", .name = name, .text = ""}));
+    };
+    const auto press = [&](const char* button) {
+        return main.event({.kind = "pad_down", .name = button, .text = ""});
+    };
+    // The menu: the settings, back from them to the menu with them in
+    // focus, and from there to quit; and closed with all it opened.
+    const std::size_t closed = frame(main, untimed).size();
+    show_menu();
+    const std::size_t menu = frame(main, untimed).size();
+    key("down");
+    key("down");
+    static_cast<void>(press("south"));
+    static_cast<void>(frame(main, untimed));
+    const std::size_t panel = frame(main, untimed).size();
+    static_cast<void>(press("east"));
+    expect(main.error().empty() && menu > closed && panel > menu &&
+               frame(main, untimed).size() == menu,
+           "the menu opens the settings, and is gone back to from them");
+    key("down");
+    static_cast<void>(press("south"));
+    const std::vector<interface::Request> quitting = main.take_requests();
+    expect(only<interface::Quit>(quitting) != nullptr, "and asks to quit");
+    key("up");
+    static_cast<void>(press("south"));
+    static_cast<void>(frame(main, untimed));
+    show_menu();
+    expect(frame(main, untimed).size() == closed, "what opens it closes what it opened");
+    interface::Facts at_menu = untimed;
+    at_menu.menu = interface::Menu{.told = "", .busy = false, .address = ""};
+    const std::size_t choices = frame(main, at_menu).size();
+    show_menu();
+    expect(frame(main, at_menu).size() == choices, "over which the menu of a game does not open");
+    key("down");
+    key("down");
+    key("down");
+    key("down");
+    static_cast<void>(press("south"));
+    static_cast<void>(frame(main, at_menu));
+    const std::size_t set = frame(main, at_menu).size();
+    static_cast<void>(press("east"));
+    static_cast<void>(frame(main, at_menu));
+    expect(main.error().empty() && set != choices && frame(main, at_menu).size() == choices,
+           "it opens the settings too, and is back after them");
+}
+
 // require("@settings"): the settings listed, and set, with the file written.
 void check_settings(const std::filesystem::path& folder, text::Fonts& fonts, text::FaceId face) {
     // Kept apart from the scripts, whose folder is watched for changes.
@@ -691,6 +750,7 @@ int run() {
     folder.empty();
     check_settings(folder.path(), fonts, *face);
     check_own(fonts, *face);
+    check_menus(fonts, *face);
     return check::summary("ersatsz-interfacecheck");
 }
 

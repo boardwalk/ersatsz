@@ -1,16 +1,21 @@
 -- The menu the game begins with: play alone, host a server that others
--- connect to, or connect to someone else's, which asks where it is. Who
+-- connect to, or connect to someone else's, which asks where it is; the
+-- controls and the settings, as the menu of a game has them; or quit. Who
 -- plays is asked after it, by the game that is gone on to.
 -- It is open while the client says the game is at its menu (the fact
 -- menu), and what is chosen is asked of the game, which goes on to it or
 -- says why it cannot.
 --
 --   local menu = require("./main_menu")
---   menu.frame(facts.menu)         once a frame: opens it, brings it up to
---                                  date, and closes it, as the fact says
+--   menu.frame(facts.menu, away)   once a frame: opens it, brings it up to
+--                                  date, and closes it, as the fact says;
+--                                  and hides it while something chosen from
+--                                  it is shown (`away`)
 
 local host = require("@host")
 local ui = require("./ui")
+local controls_panel = require("./controls_panel")
+local settings_panel = require("./settings_panel")
 
 local menu = {}
 
@@ -26,6 +31,8 @@ local address = ""
 local shown: host.Menu? = nil
 -- Whether the game has said where a host was last joined.
 local offered = false
+-- The choice that hid the menu, to be in focus when it is back.
+local chosen: string? = nil
 
 local window: ui.Window
 
@@ -85,6 +92,24 @@ local function choices(): { ui.Node }
             width = 220,
             on_click = function()
                 go("connect")
+            end,
+        }),
+        ui.button({
+            "Controls",
+            key = "controls",
+            width = 220,
+            on_click = function()
+                chosen = "controls"
+                controls_panel.open()
+            end,
+        }),
+        ui.button({
+            "Settings",
+            key = "settings",
+            width = 220,
+            on_click = function()
+                chosen = "settings"
+                settings_panel.open()
             end,
         }),
         ui.button({
@@ -179,7 +204,7 @@ window = ui.window({
     end,
 })
 
-function menu.frame(given: host.Menu?)
+function menu.frame(given: host.Menu?, away: boolean)
     if given == nil then
         if window:is_open() then
             window:close()
@@ -206,9 +231,12 @@ function menu.frame(given: host.Menu?)
             window:refresh()
         end
     end
-    if not window:is_open() then
+    if away then
+        window:close()
+    elseif not window:is_open() then
         window:open()
-        window:focus_first()
+        window:focus_first(chosen)
+        chosen = nil
     end
 end
 

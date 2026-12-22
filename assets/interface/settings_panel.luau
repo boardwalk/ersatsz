@@ -5,20 +5,19 @@
 -- written to the settings file; a slider's is written once it is let go.
 --
 --   local panel = require("./settings_panel")
---   panel.toggle()                 opens it, or closes it
---   panel.frame(may_add_player)    once a frame: brings it up to date when
---                                  the settings change by their file, or
---                                  whether another player may join does
---
--- Another player is added from here too, when there is room for one, and the
--- controls are changed.
+--   panel.open()                   opens it
+--   panel.close()                  closes it, and gives whether it was open
+--   panel.is_open()
+--   panel.frame()                  once a frame: brings it up to date when
+--                                  the settings change by their file
 
-local host = require("@host")
 local ui = require("./ui")
-local controls_panel = require("./controls_panel")
 local settings = require("@settings")
 
 local panel = {}
+
+-- Called when the player goes back from the window.
+panel.on_back = function() end
 
 local LABEL_WIDTH = 190
 local CONTROL_WIDTH = 200
@@ -29,7 +28,6 @@ local HELP_SIZE = 12
 -- window was last brought up to date.
 local shown: string? = nil
 local seen = -1
-local may_add = false
 
 -- The window, once it is made: what changes a setting shows it again.
 local win: ui.Window? = nil
@@ -138,38 +136,6 @@ local function view(): ui.Node
         table.insert(rows, row(section.name, setting))
     end
     local top: ui.GroupProps = { gap = 10 }
-    local first: ui.GroupProps = { gap = 8, key = "first" }
-    if may_add then
-        table.insert(
-            first,
-            ui.button({
-                "Add a player",
-                key = "add_player",
-                width = 240,
-                on_click = function()
-                    if win then
-                        win:close()
-                    end
-                    host.request({ what = "add_player" })
-                end,
-            })
-        )
-    end
-    table.insert(
-        first,
-        ui.button({
-            "Controls",
-            key = "controls",
-            width = 240,
-            on_click = function()
-                if win then
-                    win:close()
-                end
-                controls_panel.open()
-            end,
-        })
-    )
-    table.insert(top, ui.row(first))
     table.insert(
         top,
         ui.menu({
@@ -204,30 +170,31 @@ local window = ui.window({
     end,
     on_back = function(w: ui.Window)
         w:close()
+        panel.on_back()
     end,
 })
 win = window
 
-controls_panel.on_back = function()
-    panel.toggle()
+function panel.open()
+    seen = settings.changes()
+    window:open()
+    window:focus_first()
 end
 
-function panel.toggle()
-    if controls_panel.close() then
-        return
+function panel.close(): boolean
+    if not window:is_open() then
+        return false
     end
-    if window:is_open() then
-        window:close()
-    else
-        seen = settings.changes()
-        window:open()
-    end
+    window:close()
+    return true
 end
 
-function panel.frame(may_add_player: boolean)
-    local changed = settings.changes() ~= seen or may_add_player ~= may_add
-    may_add = may_add_player
-    if window:is_open() and changed then
+function panel.is_open(): boolean
+    return window:is_open()
+end
+
+function panel.frame()
+    if window:is_open() and settings.changes() ~= seen then
         seen = settings.changes()
         window:refresh()
     end

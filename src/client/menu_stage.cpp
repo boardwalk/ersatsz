@@ -113,8 +113,6 @@ public:
             // One thing at a time.
         } else if (std::holds_alternative<interface::Play>(asked)) {
             chose_ = Chose::Play;
-        } else if (std::holds_alternative<interface::Quit>(asked)) {
-            chose_ = Chose::Quit;
         } else if (const auto* host = std::get_if<interface::HostServer>(&asked)) {
             if (const std::optional<Listening> where = listening_of(host->address)) {
                 where_ = *where;

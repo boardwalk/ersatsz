@@ -274,14 +274,13 @@ void join_at(std::string_view written, std::uint16_t usual, JoinSetup& setup);
 // The menu the game begins with: nothing is played on it. It is a stage so
 // that the client runs it and the interface shows it like any other; what
 // its player asks for comes as the interface's requests
-// (interface/requests.h): to play, to host, to connect, to cancel and to
-// quit.
+// (interface/requests.h): to play, to host, to connect and to cancel.
 //
 // It is over once something has been chosen that can be gone on to. Who
 // plays is asked after it, by the stage gone on to.
 class MenuStage : public Stage {
 public:
-    enum class Chose : std::uint8_t { Nothing, Play, Host, Join, Quit };
+    enum class Chose : std::uint8_t { Nothing, Play, Host, Join };
     [[nodiscard]] virtual Chose chose() const = 0;
     // Where others are to find the game, if hosting was chosen.
     [[nodiscard]] virtual Listening where() const = 0;

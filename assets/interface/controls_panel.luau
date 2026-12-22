@@ -8,6 +8,7 @@
 --   controls.frame(facts.controls)   once a frame: opens it, brings it up to
 --                                    date, and closes it, as the fact says
 --   controls.open()                  asks for it
+--   controls.is_open()
 --   controls.close()                 has done with it, and gives whether it
 --                                    was open
 
@@ -270,6 +271,10 @@ window = ui.window({
 
 function panel.open()
     host.request({ what = "show_controls" })
+end
+
+function panel.is_open(): boolean
+    return window:is_open()
 end
 
 function panel.close(): boolean

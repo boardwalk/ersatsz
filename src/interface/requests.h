@@ -25,7 +25,8 @@ namespace interface {
 
 // ---- Asked of the menu the game begins with ----
 
-// To play alone; to leave the game.
+// To play alone; and to leave the program, asked of a game being played
+// too.
 struct Play {
     static constexpr std::string_view kWhat = "play";
 };

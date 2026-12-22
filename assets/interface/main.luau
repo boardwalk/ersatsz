@@ -1,8 +1,10 @@
 -- The interface in the game's window: how things stand, in a panel at the
 -- top left, shown while the setting interface.readout says so; the
--- settings panel (settings_panel.luau), which F1 or whatever is bound to
--- show_settings opens and closes; and the window a player who is joining chooses
--- a character in (join_panel.luau).
+-- menu the game begins with (main_menu.luau), and that of a game being
+-- played (game_menu.luau), which F1 or whatever is bound to show_menu opens
+-- and closes; what both open, the controls (controls_panel.luau) and the
+-- settings (settings_panel.luau); and the window a player who is joining
+-- chooses a character in (join_panel.luau).
 --
 -- What the client gives each frame is host.Facts (types/host.luau, written
 -- from src/interface/facts.h).
@@ -10,10 +12,11 @@
 local host = require("@host")
 local settings = require("@settings")
 local ui = require("./ui")
-local settings_panel = require("./settings_panel")
 local controls_panel = require("./controls_panel")
+local game_menu = require("./game_menu")
 local join_panel = require("./join_panel")
 local main_menu = require("./main_menu")
+local settings_panel = require("./settings_panel")
 
 local SIZE = 13
 
@@ -91,25 +94,49 @@ local function follow_readout()
     end
 end
 
+-- Going back from what a menu opened is to that menu. The one the game begins
+-- with comes back by itself.
+local function back_to(key: string): () -> ()
+    return function()
+        if facts.menu == nil then
+            game_menu.open(key)
+        end
+    end
+end
+controls_panel.on_back = back_to("controls")
+settings_panel.on_back = back_to("settings")
+
+-- Opens the menu of the game, or closes it or whatever it opened.
+local function toggle_menu()
+    if controls_panel.close() or settings_panel.close() then
+        return
+    end
+    if facts.menu == nil then
+        game_menu.toggle()
+    end
+end
+
 local entry: host.Entry = {
     frame = function(given: host.Facts, width: number, height: number)
         facts = given
         follow_readout()
         readout:refresh()
-        settings_panel.frame(given.may_add_player)
+        settings_panel.frame()
         controls_panel.frame(given.controls)
+        local away = settings_panel.is_open() or controls_panel.is_open()
+        game_menu.frame(given.may_add_player, away)
         join_panel.frame(given.joining)
-        main_menu.frame(given.menu)
+        main_menu.frame(given.menu, away)
         ui.frame(width, height)
     end,
     event = function(e: host.Event): boolean
         if e.kind == "key_down" and not e.repeated then
             if e.name == "f1" then
-                settings_panel.toggle()
+                toggle_menu()
                 return true
             end
-        elseif e.kind == "action" and e.name == "show_settings" then
-            settings_panel.toggle()
+        elseif e.kind == "action" and e.name == "show_menu" then
+            toggle_menu()
             return true
         end
         return ui.event(e)

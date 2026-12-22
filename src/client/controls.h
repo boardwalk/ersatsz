@@ -9,9 +9,8 @@ namespace client {
 // The window's own, whatever is going on in the game: over every other layer.
 inline const bindings::Layer kWindowLayer("window", "Whatever is going on in the game.");
 // F1 does this too, whatever is bound, so that it can always be done.
-inline const bindings::Action kShowSettings(kWindowLayer, "show_settings", bindings::Kind::Button,
-                                            {"pad:start"},
-                                            "show or hide the settings, as F1 always does");
+inline const bindings::Action kShowMenu(kWindowLayer, "show_menu", bindings::Kind::Button,
+                                        {"pad:start"}, "open or close the menu, as F1 always does");
 inline const bindings::Action kTakeScreenshot(kWindowLayer, "take_screenshot",
                                               bindings::Kind::Button, {"key:f12"},
                                               "keep a picture of the game");
