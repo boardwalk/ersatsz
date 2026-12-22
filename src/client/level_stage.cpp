@@ -975,6 +975,7 @@ private:
         const world::Position eye = camera_.shot().eye;
         const FollowCamera::Subject followed = subject();
         camera_.step(followed, seconds);
+        keep_camera_out(followed, seconds);
         if (behind_) {
             const world::Position now = camera_.shot().eye;
             // The character is drawn a little after the game moves it, so it
@@ -1045,7 +1046,46 @@ private:
         focus_ = camera_.shot().aim;
         here_ = place_of(focus_);
         camera_.cut(subject());
+        keep_camera_out(subject(), 0.0F);
         focus_ = camera_.shot().aim;
+    }
+
+    // Keeps the camera out of walls and the ground, `seconds` on, following
+    // `followed`: a ball swept out from the character as drawn to where the
+    // camera would be, and again from where the character will be a moment
+    // from now, going on as it is, with the camera keeping its place beside
+    // it. Not while the camera is left behind at a portal, following the
+    // character through it: the character is not where it is drawn from
+    // there.
+    void keep_camera_out(const FollowCamera::Subject& followed, float seconds) {
+        if (behind_ || !reach_->simulation().has(who_)) {
+            camera_.let_go();
+            pivot_was_.reset();
+            return;
+        }
+        const sim::Simulation& simulation = reach_->simulation();
+        const world::Position from = FollowCamera::pivot_of(followed);
+        const world::Vec3 out = world::from_to(from, camera_.wanted().eye);
+        const float room = FollowCamera::wall_room();
+        const float free = simulation.clear_along(who_, from, out, room);
+        // Ahead: not with nothing moving, nor for a jump of more than 8 m,
+        // which is no motion; nor for a character heading into a wall, which
+        // will turn.
+        float ahead = free;
+        if (pivot_was_ && seconds > 0.0F) {
+            const world::Vec3 moved =
+                world::from_to(*pivot_was_, from) * (FollowCamera::wall_ahead() / seconds);
+            const float far =
+                std::sqrt((moved.x * moved.x) + (moved.y * moved.y) + (moved.z * moved.z));
+            if (far >= 0.05F && far <= 8.0F &&
+                simulation.clear_along(who_, from, moved, room) >= far - 0.1F) {
+                ahead = simulation.clear_along(who_, world::moved(from, moved), out, room);
+            }
+        }
+        if (seconds > 0.0F) {
+            pivot_was_ = from;
+        }
+        camera_.hold(from, free, ahead, seconds);
     }
 
     // Brings what is coming into view `seconds` further into it.
@@ -1321,6 +1361,9 @@ private:
     // The portal the character has gone through and the camera not yet, and
     // the way it went through.
     std::optional<world::Portal> behind_;
+    // Where the camera's line out started a frame ago, to look for walls
+    // ahead.
+    std::optional<world::Position> pivot_was_;
     world::Vec3 behind_way_;
     // What the keyboard and the gamepad hold, and for how long the leave
     // button has been held.

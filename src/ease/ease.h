@@ -104,6 +104,35 @@ struct Spring {
     void step(float from, float to, float half_life, float seconds);
 };
 
+// How far something goes out along a line, from a start that may move, when
+// walls may stop it short of where it is asked to be: as a camera behind a
+// character. A wall it is heading for takes it in by one spring, so that it
+// is coming in already when the wall cuts in; a wall that cuts in all the
+// same takes it in at once, so that it is never through one; what they took
+// is given back by another spring as they let go, only as far as the wall
+// ahead allows. The walls one step saw hold over the next. Kept as how far
+// short it is held, not how far out it is, so that with nothing in the way
+// it is exactly where it was asked to be however its start moves. From bzr's
+// camera_rig::Reach.
+class Shortfall {
+public:
+    // Nothing held back.
+    void reset();
+
+    // How far out it goes now, `seconds` on: asked to go `wanted`, the walls
+    // letting it go `free` now and `ahead` a moment from now. Taken in by a
+    // spring of half life `coming_in`, let out by one of `going_out`.
+    float step(float wanted, float free, float ahead, float seconds, float coming_in,
+               float going_out);
+
+private:
+    Spring pull_;
+    // How far short of where it was asked a wall held it at the last step,
+    // and how far short the wall ahead would.
+    float short_ = 0.0F;
+    float soon_ = 0.0F;
+};
+
 static_assert(even(0.5F) == 0.5F && even(-1.0F) == 0.0F && even(2.0F) == 1.0F);
 static_assert(slow_start(0.0F) == 0.0F && slow_start(0.5F) == 0.25F && slow_start(1.0F) == 1.0F);
 static_assert(slower_start(0.5F) == 0.125F && slow_end(0.5F) == 0.75F);

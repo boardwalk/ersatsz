@@ -376,6 +376,13 @@ public:
     [[nodiscard]] std::optional<float> ground_below(CharacterId id, const world::Position& from,
                                                     float reach) const;
 
+    // How far a ball of `radius` can go from a point near a character
+    // along `out`, in the ground gathered round it, before it touches
+    // anything that never moves: as far as `out` is long if nothing is in
+    // the way, and nothing if it touches something where it starts.
+    [[nodiscard]] float clear_along(CharacterId id, const world::Position& from, world::Vec3 out,
+                                    float radius) const;
+
     [[nodiscard]] Snapshot save() const;
 
     // Makes this simulation equal to the snapshot, whatever is in it now.

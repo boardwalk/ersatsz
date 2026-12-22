@@ -123,7 +123,27 @@ public:
     // where it is in a straight line over them.
     void step(const Subject& subject, float seconds);
 
+    // Where it is: where it would be, brought in along its line out from the
+    // character as far as walls hold it (hold).
     [[nodiscard]] Shot shot() const;
+    // Where it would be with nothing in the way.
+    [[nodiscard]] Shot wanted() const;
+
+    // Where its line out to where it would be starts, for walls to be looked
+    // for along: the point on the character that it follows, as drawn.
+    [[nodiscard]] static world::Position pivot_of(const Subject& subject);
+    // How far it keeps clear of walls, and how many seconds ahead it looks
+    // for them: its settings.
+    [[nodiscard]] static float wall_room();
+    [[nodiscard]] static float wall_ahead();
+
+    // Keeps it out of walls, `seconds` on: along the line from `from` to
+    // where it would be, the walls let it go `free` now, and `ahead` a
+    // moment from now. A wall it is heading for brings it in gently; one
+    // that cuts in, at once; and it goes back out gently as they let go.
+    void hold(const world::Position& from, float free, float ahead, float seconds);
+    // Lets it be where it would be, and forgets the walls.
+    void let_go();
 
     // Which way round it is, in radians, as an OrbitCamera's yaw: the camera
     // is that way round from what it looks at.
@@ -180,6 +200,11 @@ private:
     // Where the springs are measured from, near the character, so that the
     // numbers stay small however far it goes.
     world::Position origin_;
+    // How far short of where it would be walls hold it: from where, and as
+    // a share of how far out it would be.
+    ease::Shortfall walls_;
+    std::optional<world::Position> held_from_;
+    float held_share_ = 1.0F;
     // Where the point on the character that is followed was at the last
     // step, from the origin, and how fast the character was going.
     world::Vec3 was_;

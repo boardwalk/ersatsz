@@ -15,6 +15,7 @@
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -22,6 +23,7 @@
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -531,6 +533,37 @@ public:
     [[nodiscard]] std::optional<float> ground_below(const world::Position& from,
                                                     float reach) const {
         return ground_below(world::from_to(origin_, from), reach);
+    }
+
+    [[nodiscard]] float clear_along(const world::Position& from, world::Vec3 out,
+                                    float radius) const {
+        const float length = std::sqrt((out.x * out.x) + (out.y * out.y) + (out.z * out.z));
+        if (length <= 0.0F) {
+            return 0.0F;
+        }
+        // Only what never moves: the characters' bodies are not in the way.
+        class Still final : public JPH::BroadPhaseLayerFilter {
+        public:
+            [[nodiscard]] bool ShouldCollide(JPH::BroadPhaseLayer layer) const override {
+                return layer == physics::kBroadPhaseStill;
+            }
+        };
+        class StillObjects final : public JPH::ObjectLayerFilter {
+        public:
+            [[nodiscard]] bool ShouldCollide(JPH::ObjectLayer layer) const override {
+                return layer == physics::kLayerStill;
+            }
+        };
+        const JPH::SphereShape ball(radius);
+        ball.SetEmbedded();
+        const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
+            &ball, JPH::Vec3::sReplicate(1.0F),
+            JPH::RMat44::sTranslation(to_jolt(world::from_to(origin_, from))), to_jolt(out));
+        const JPH::ShapeCastSettings settings;
+        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
+        physics_.GetNarrowPhaseQuery().CastShape(cast, settings, JPH::RVec3::sZero(), hit, Still(),
+                                                 StillObjects());
+        return hit.HadHit() ? hit.mHit.mFraction * length : length;
     }
 
     // The characters here as they stand, for the others to come up against:
@@ -1528,6 +1561,11 @@ const Value* Simulation::carried(ThingId id, std::string_view name) const {
 std::optional<float> Simulation::ground_below(CharacterId id, const world::Position& from,
                                               float reach) const {
     return state_->partition_with(id).ground_below(from, reach);
+}
+
+float Simulation::clear_along(CharacterId id, const world::Position& from, world::Vec3 out,
+                              float radius) const {
+    return state_->partition_with(id).clear_along(from, out, radius);
 }
 
 Snapshot Simulation::save() const {

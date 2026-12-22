@@ -48,6 +48,21 @@ const settings::Number kFarthest(kSection, "farthest", 15.0F, 0.1F, 500.0F,
                                  "the farthest the wheel takes the camera, in metres out with the\n"
                                  "character standing still");
 
+const settings::Number kWallRoom(kSection, "wall_room", 0.3F, 0.0F, 2.0F,
+                                 "metres the camera keeps clear of walls and the ground, which\n"
+                                 "bring it in along its line out from the character");
+const settings::Number kWallEase(kSection, "wall_ease", 0.1F, 0.0F, 2.0F,
+                                 "half-life in seconds of the camera coming in ahead of a wall\n"
+                                 "it is heading for; one that cuts in all the same brings it in\n"
+                                 "at once");
+const settings::Number kWallRelease(kSection, "wall_release", 0.4F, 0.0F, 5.0F,
+                                    "half-life in seconds of the camera going back out as a wall\n"
+                                    "lets it");
+const settings::Number
+    kWallAhead(kSection, "wall_ahead", 0.25F, 0.0F, 2.0F,
+               "seconds ahead the camera looks for walls, the character carried\n"
+               "on as it is going; 0 not at all");
+
 const settings::Number
     kSteerAgain(kSection, "steer_again", 25.0F, 1.0F, 180.0F,
                 "degrees the way the keys or the left stick push must swing\n"
@@ -306,6 +321,7 @@ void OrbitCamera::handle(const SDL_Event& event) {
 }
 
 void FollowCamera::cut(const Subject& subject) {
+    let_go();
     origin_ = world::moved(subject.feet, {0.0F, kPivot, 0.0F});
     was_ = {};
     east_.reset(0.0F);
@@ -369,6 +385,41 @@ void FollowCamera::step(const Subject& subject, float seconds) {
 }
 
 FollowCamera::Shot FollowCamera::shot() const {
+    Shot shot = wanted();
+    if (held_from_) {
+        shot.eye = world::moved(*held_from_, world::from_to(*held_from_, shot.eye) * held_share_);
+    }
+    return shot;
+}
+
+world::Position FollowCamera::pivot_of(const Subject& subject) {
+    return world::moved(subject.feet, {0.0F, kPivot, 0.0F});
+}
+
+float FollowCamera::wall_room() {
+    return kWallRoom.get();
+}
+
+float FollowCamera::wall_ahead() {
+    return kWallAhead.get();
+}
+
+void FollowCamera::hold(const world::Position& from, float free, float ahead, float seconds) {
+    const world::Vec3 out = world::from_to(from, wanted().eye);
+    const float wanted = std::sqrt((out.x * out.x) + (out.y * out.y) + (out.z * out.z));
+    const float reach =
+        walls_.step(wanted, free, ahead, seconds, kWallEase.get(), kWallRelease.get());
+    held_from_ = from;
+    held_share_ = wanted > 1.0e-3F ? std::clamp(reach / wanted, 0.0F, 1.0F) : 1.0F;
+}
+
+void FollowCamera::let_go() {
+    walls_.reset();
+    held_from_.reset();
+    held_share_ = 1.0F;
+}
+
+FollowCamera::Shot FollowCamera::wanted() const {
     const Framing frame =
         framing(std::clamp(running_.value, 0.0F, 1.0F), std::clamp(outdoors_.value, 0.0F, 1.0F));
     const world::Position aim =
@@ -445,6 +496,7 @@ void FollowCamera::look(float yaw, float pitch, float distance) {
 }
 
 void FollowCamera::carry(const world::Portal& portal) {
+    let_go();
     const auto turned = [&](world::Vec3 v) { return world::quarter_turned(v, portal.turn); };
     origin_ = world::through(portal, origin_);
     line_foot_ = world::through(portal, line_foot_);

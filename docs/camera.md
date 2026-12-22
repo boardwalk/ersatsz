@@ -30,7 +30,8 @@ From the motion (`camera_rig.h`, `camera_world.h`):
    with its goal moving in a straight line: taken, into `src/ease`, beside
    `settle` (`ease::Spring`). Its version that overshoots is not: only the
    drone's overshoot used it.
-2. Pulling in for walls, and looking ahead for them: not taken; see Walls.
+2. Pulling in for walls, and looking ahead for them: taken on 2026-12-21,
+   to take the cut view out; see Walls.
 3. The drone rig (dead zones, lookahead, overshoot, pull-back, the dip on
    landing): not taken. It is the old part of bzr's camera.
 4. The drone's tow: not taken.
@@ -200,10 +201,14 @@ up. Measured once, by hand: walking straight in, on the middle and 0.6 and
 
 ## Walls
 
-The view is cut where something is between the camera and the place looked
-into, so the camera can be behind a wall and still show the player. That may
-not last. If the camera has to stay out of walls, this is what bzr does, and
-it is all that was left behind:
+Taken on 2026-12-21, to take the cut view out: with nothing cut away from
+the view, the camera has to stay out of walls. As bzr does it,
+and as built here (`FollowCamera::hold`, `ease::Shortfall`,
+`sim::Simulation::clear_along`, the stage's `keep_camera_out`), with the
+settings `wall_room`, `wall_ease`, `wall_release` and `wall_ahead` in the
+camera section. The sweep starts at the point on the character the camera
+follows, 1.3 m up, and is not made while the camera is left behind at a
+portal. There is no shoulder here.
 
 - **The sweep.** A sphere of 0.3 m is swept from the pivot out to where the
   camera is wanted; where it stops is as far out as the walls let the camera

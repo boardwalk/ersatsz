@@ -1,5 +1,6 @@
 #include "ease/ease.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace ease {
@@ -9,6 +10,27 @@ float settle(float value, float target, float half_life, float seconds) {
         return target;
     }
     return target + ((value - target) * std::exp2(-seconds / half_life));
+}
+
+void Shortfall::reset() {
+    pull_.reset(0.0F);
+    short_ = 0.0F;
+    soon_ = 0.0F;
+}
+
+float Shortfall::step(float wanted, float free, float ahead, float seconds, float coming_in,
+                      float going_out) {
+    const float goal = std::max(short_, soon_);
+    pull_.step(goal, goal, goal > pull_.value ? coming_in : going_out, seconds);
+    if (pull_.value < short_) {
+        pull_.reset(short_);
+    }
+    short_ = std::max(0.0F, wanted - free);
+    soon_ = std::max(0.0F, wanted - ahead);
+    if (short_ > pull_.value) {
+        pull_.reset(short_);
+    }
+    return wanted - std::max(0.0F, pull_.value);
 }
 
 void Spring::reset(float to) {
