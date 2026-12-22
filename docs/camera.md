@@ -189,8 +189,9 @@ portal turns, when its eye goes through the hole, or at once, wherever it
 is, when it no longer sees the character through the doorway (the character
 turning off along the far side, say). While it is left behind, the place it
 looks into stays the one it was in: the point it looks at, the character
-carried back, can be past the doorway, in the ground, which made the camera
-take itself for buried and draw the land's underside dark. Which portal was gone through the
+carried back, can be past the doorway, in the ground, which, while there was
+a view from inside the ground, made the camera take itself for buried and
+draw the land's underside dark. Which portal was gone through the
 client works out for itself; the simulation is unchanged. While the
 character is in a doorway, a copy of it is drawn on the other side, and the
 doorway hides what has gone through: what is seen through a doorway now

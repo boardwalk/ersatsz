@@ -258,10 +258,9 @@ public:
           screen_bit_(take_bits(shared)), through_bit_(screen_bit_ + 1),
           meshes_(view::share_meshes(shared.renderer, shared.level, shared.pieces, shared.land,
                                      world::cell_of(welcome.feet), both())),
-          pieces_(renderer_, render::Group::Solids, both()),
-          buried_(renderer_, render::Group::Buried, both()),
-          character_(renderer_, render::Group::Whole, both()),
-          behind_copy_(renderer_, render::Group::Whole, 1U << screen_bit_),
+          pieces_(renderer_, render::Group::Scenery, both()),
+          character_(renderer_, render::Group::Others, both()),
+          behind_copy_(renderer_, render::Group::Others, 1U << screen_bit_),
           others_(renderer_, render::Group::Others, both()),
           coming_out_(renderer_, render::Group::Others, 1U << through_bit_),
           doorways_(renderer_, render::Group::Doorways, both()) {
@@ -435,15 +434,12 @@ public:
             follow_character(seconds);
         }
 
-        // Which place the camera is looking into now: the one that the point
-        // it looks at is in. Nothing about the picture depends on where the
-        // character is, only on the camera. When that point passes through a
-        // doorway, the picture changes to that of the next place at once.
-        // While the camera is left behind a doorway the character has gone
-        // through, the point it looks at stands for the character seen
-        // through the doorway, and may be past the doorway, in the wall
-        // round it or out in the open: the camera is still looking into the
-        // place it was in.
+        // Which place the camera is looking into now, which frames it as
+        // outdoors or not: the one that the point it looks at is in. While the
+        // camera is left behind a doorway the character has gone through, the
+        // point it looks at stands for the character seen through the
+        // doorway, and may be past the doorway, in the wall round it or out
+        // in the open: the camera is still looking into the place it was in.
         if (!behind_) {
             here_ = place_of(focus_);
         }
@@ -483,13 +479,10 @@ public:
             scene.camera.far = std::max(scene.camera.far, 3.0F * reach_of(*level_.land));
         }
 
-        // What the picture is, client/level_view.h says.
+        // What the picture is, view/level_view.h says.
         const world::Position eye = world::moved(
             view, {scene.camera.position.x, scene.camera.position.y, scene.camera.position.z});
         pieces_.keep(view::piece_instances(meshes_));
-        buried_.keep(view::buried_instances(meshes_));
-        // The character is what the camera is there to follow, so no cut
-        // into a place takes anything away from it.
         character_.keep(anchored(character_instances(view), scene.origin));
         std::vector<render::Instance> character;
         if (behind_) {
@@ -513,7 +506,7 @@ public:
         std::ranges::move(other_characters(view), std::back_inserter(others));
         others_.keep(anchored(std::move(others), scene.origin));
         doorways_.keep(anchored(portal_instances(view), scene.origin));
-        scene.view = view_into(level_, meshes_, here_, eye, focus_, view, screen_bit_);
+        scene.view = view::view_of(meshes_, focus_, view, screen_bit_);
         const world::Position target = world::moved(
             view, {scene.camera.target.x, scene.camera.target.y, scene.camera.target.z});
         if (const std::optional<world::Portal> portal = looked_through(eye, target)) {
@@ -589,16 +582,16 @@ public:
         const render::Vec3 toward = to_render(world::quarter_turned(across, portal.turn));
         // From the doorway's near face, which is where what is on this side
         // stops showing: so that nothing in the doorway shows on neither.
-        const render::Cut::Plane plane{
+        const render::View::Plane plane{
             .toward = toward,
             .from = render::dot(toward, to_render(world::from_to(view, portal.to))) -
                     (kDoorwayThick * 0.5F),
         };
 
-        // Everything else is as on this side, cut like the world. A
+        // Everything else is as on this side, clipped to the plane. A
         // character in the doorway, its middle not yet through, is already
         // coming out of the far side: what has gone through of it shows
-        // there, the rest cut away with what is on this side.
+        // there, the rest clipped away with what is on this side.
         std::vector<render::Instance> things;
         if (!behind_ && in_doorway(portal, world::moved(drawn().feet, kMiddle))) {
             std::ranges::move(followed([&](const sim::CharacterView& real) {
@@ -609,7 +602,7 @@ public:
                               std::back_inserter(things));
         }
         coming_out_.keep(anchored(std::move(things), through.origin));
-        through.view = view_beyond(meshes_, plane, far_target, view, through_bit_);
+        through.view = view::view_of(meshes_, far_target, view, through_bit_, plane);
         return through;
     }
 
@@ -739,7 +732,6 @@ public:
             }
         }
         meshes_.pieces = std::move(now);
-        meshes_.buried = shared_.pieces.buried;
         std::erase_if(appearing_, [&](const Appearing& appearing) {
             return std::ranges::find(meshes_.pieces, appearing.mesh.value, [](const auto& piece) {
                        return piece.mesh.value;
@@ -1372,7 +1364,7 @@ private:
     // Whether the player may fly, and be put somewhere.
     bool may_fly_;
 
-    // Which place the camera looks into.
+    // Which place the camera looks into, which frames it as outdoors or not.
     view::Place here_;
 
     render::MeshId capsule_;
@@ -1386,13 +1378,11 @@ private:
     // draws, and the land round where its own camera looks.
     view::LevelMeshes meshes_;
     // What the seat draws, as the renderer keeps it, from one frame's scene
-    // to the next: the level's pieces and the ground a cut goes through;
-    // the character, and its copy on this side of a doorway it is going
-    // through; the keys, doors and other characters; the character coming
-    // out of the far side of a doorway, as seen through it; and the
-    // doorways. Kept as the scene is made, which is when they are drawn.
+    // to the next: the level's pieces; the character, and its copy on this side of a doorway it is
+    // going through; the keys, doors and other characters; the character coming out of the far side
+    // of a doorway, as seen through it; and the doorways. Kept as the scene is made, which is when
+    // they are drawn.
     mutable view::Kept pieces_;
-    mutable view::Kept buried_;
     mutable view::Kept character_;
     mutable view::Kept behind_copy_;
     mutable view::Kept others_;
@@ -1477,7 +1467,6 @@ public:
         // put into again whenever one comes, changes or goes.
         base_ = shared_.level;
         base_pieces_ = shared_.pieces.pieces.size();
-        base_buried_ = shared_.pieces.buried.size();
         if (replayed_) {
             listen(false);
         } else {
@@ -2274,36 +2263,18 @@ private:
         work::Aside<view::SiteMade> made;
     };
 
-    // The level's land as it will be with a hole more in it, after those
-    // of the sites that are not in the level yet: for a site's meshes to
-    // be made from. Nothing if the level is not part of a land.
-    [[nodiscard]] std::optional<world::Land> land_with(const world::Box& hole) const {
-        if (!shared_.level.land) {
-            return std::nullopt;
-        }
-        world::Land land = *shared_.level.land;
-        for (const Coming& coming : coming_) {
-            land.holes.push_back(coming.placed.site.hole);
-        }
-        land.holes.push_back(hole);
-        return land;
-    }
-
     // A site has been placed: its meshes are made, `aside` or here and now,
     // and with them it is put into the level.
     void placed(const game::Placed& site, std::vector<world::Box>& holes, bool aside) {
         // One that is told again before it was made is made as it now is.
         forget_coming(site.site.number);
-        std::optional<world::Land> land = land_with(site.site.hole);
         if (!aside) {
-            put_site(site, view::make_site(land ? &*land : nullptr, site.site.dungeon), holes);
+            put_site(site, view::make_site(site.site.dungeon), holes);
             return;
         }
         coming_.push_back({
             .placed = site,
-            .made = work::aside([land = std::move(land), made = site.site.dungeon] {
-                return view::make_site(land ? &*land : nullptr, made);
-            }),
+            .made = work::aside([made = site.site.dungeon] { return view::make_site(made); }),
         });
     }
 
@@ -2353,11 +2324,7 @@ private:
             .site = placed.site,
             .origin = made.origin,
             .pieces = site_mesh(std::move(made.pieces)),
-            .buried = std::nullopt,
         };
-        if (made.buried) {
-            shown.buried = site_mesh(std::move(*made.buried));
-        }
         sites_.insert_or_assign(placed.site.number, std::move(shown));
         relevel();
         holes.push_back(placed.site.hole);
@@ -2376,9 +2343,6 @@ private:
             spare_meshes_.push_back(mesh);
         };
         spare(found->second.pieces);
-        if (found->second.buried) {
-            spare(*found->second.buried);
-        }
         holes.push_back(found->second.site.hole);
         sites_.erase(found);
         relevel();
@@ -2391,7 +2355,6 @@ private:
         world::Level level = base_;
         shared_.portals.assign(level.portals.begin(), level.portals.end());
         shared_.pieces.pieces.resize(base_pieces_);
-        shared_.pieces.buried.resize(base_buried_);
         for (const auto& [number, shown] : sites_) {
             if (level.land) {
                 level.land->holes.push_back(shown.site.hole);
@@ -2399,9 +2362,6 @@ private:
             places::add_spaces(level, shown.site.dungeon);
             std::ranges::copy(shown.site.dungeon.portals, std::back_inserter(shared_.portals));
             shared_.pieces.pieces.push_back({.mesh = shown.pieces, .origin = shown.origin});
-            if (shown.buried) {
-                shared_.pieces.buried.push_back({.mesh = *shown.buried, .origin = shown.origin});
-            }
         }
         shared_.level = std::move(level);
     }
@@ -2514,11 +2474,9 @@ private:
         places::PlacedSite site;
         world::Cell origin;
         render::MeshId pieces;
-        std::optional<render::MeshId> buried;
     };
     world::Level base_;
     std::size_t base_pieces_ = 0;
-    std::size_t base_buried_ = 0;
     std::map<std::uint32_t, Shown> sites_;
     std::vector<render::MeshId> spare_meshes_;
     // A seat that is saying who its player is, until the host answers; and

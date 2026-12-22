@@ -663,12 +663,8 @@ void Fsr3::write_sets() {
     }
 }
 
-void Fsr3::choose_jitter(Extent render, Extent size, bool moving) {
+void Fsr3::choose_jitter(Extent render, Extent size) {
     render_ = render;
-    if (!moving) {
-        jitter_ = {0.0F, 0.0F};
-        return;
-    }
     // ffxFsr3UpscalerGetJitterOffset: Halton (2, 3) over as many steps as
     // the render size asks for, in its pixels, each from -0.5 to 0.5.
     const std::int32_t phases = std::max(

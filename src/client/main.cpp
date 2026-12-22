@@ -100,8 +100,8 @@
 //                   S km south of the middle of the world; one who is kept
 //                   comes back where they were
 //
-// How dungeons are shown, and the land of the world scene, are checked by
-// programs of their own: ersatsz-viewcheck and ersatsz-landcheck.
+// The land of the world scene is checked by a program of its own:
+// ersatsz-landcheck.
 //
 // In the dungeon, move with W, A, S and D or the arrow keys and jump with
 // space; or use a gamepad's left stick and its bottom face button, with the

@@ -17,38 +17,9 @@
 #include <utility>
 #include <vector>
 
-// How a level is shown.
-//
-// The camera looks into one place: one of the level's spaces, or the open
-// air. The picture is this:
-//
-//     Along every line of sight, whatever comes before the line first enters
-//     that place is left out. From there on, the world is drawn as any
-//     renderer would draw it. Where the line enters the place inside
-//     something solid, the solid thing is shown cut through, in the dark.
-//
-// So a camera can stand in solid rock, or on the far side of three other
-// rooms, and see the place it looks into as if nothing were in the way. What
-// is in that place hides what is behind it; its walls hide the rooms beyond
-// them; and through its doorways the rooms beyond show as far as there is a
-// clear line, and no further. A camera inside the place has entered it
-// already, so nothing is left out, and it sees what anyone standing there
-// would.
-//
-// The open air is a place like any other, and places can be inside it: a
-// trench or a shaft is open to the sky, and is a place of its own all the
-// same. The place looked into is the smallest one that the point the camera
-// looks at is in. A camera that is in a place which that one is inside has
-// nothing left out either: from up in the open air, a trench is seen in the
-// field it is dug in. From under the ground it is seen alone, through its
-// side, as a room is.
-//
-// The cut is made against the place, which is a few boxes that the level
-// says outright, and not against anything the world is made of. So nothing
-// is asked of the world's meshes that an ordinary renderer would not ask:
-// they can be any shape, touch, overlap and bury one another's faces. The one
-// thing a solid mesh has to be is closed, and only so that a cut can tell
-// when it is going through one. Nothing here knows how big a cell is.
+// How a level is shown: its pieces, and the surface of its land drawn round
+// what the camera looks at, as the renderer's instances; and the views of
+// them.
 namespace view {
 
 // The tiles that a land's surface is drawn in when it is drawn round
@@ -61,8 +32,8 @@ namespace view {
 [[nodiscard]] render::MeshData land_tile(const world::Land& land, std::size_t level,
                                          world::Cell corner);
 
-// Where the camera can look: into one of the level's spaces, or into none
-// of them, which is the open air.
+// Where something is: in one of the level's spaces, or in none of them,
+// which is the open air.
 using Place = std::optional<std::size_t>;
 
 // The tiles of a land's surface that several views of the land draw, each
@@ -96,13 +67,10 @@ struct LevelMeshes {
     // site that has been placed in it since.
     std::vector<Placed> pieces;
 
-    // For a level that is part of a land: the blocks of its ground that a
-    // cut can go through, as closed shapes, round the level's spaces and
-    // those of each site likewise; and the surface of the land, for each
+    // For a level that is part of a land: the surface of the land, for each
     // size of block: the tiles of it that are drawn, each a mesh measured
     // from its own north-west corner, and the meshes that tiles no longer
     // drawn have given up, for the next tiles to take.
-    std::vector<Placed> buried;
     struct Tile {
         world::Cell corner;
         render::MeshId mesh;
@@ -176,9 +144,8 @@ private:
     std::vector<render::InstanceId> ids_;
 };
 
-// The level's pieces, and the ground a cut can go through, as instances.
+// The level's pieces, as instances.
 [[nodiscard]] std::vector<render::Instance> piece_instances(const LevelMeshes& meshes);
-[[nodiscard]] std::vector<render::Instance> buried_instances(const LevelMeshes& meshes);
 
 // The tiles of the land's surface are drawn in `views`: see
 // render::Instance::views.
@@ -200,18 +167,14 @@ LevelMeshes share_meshes(render::Renderer& renderer, const world::Level& level,
 // with.
 void release_land(render::Renderer& renderer, LevelMeshes& meshes);
 
-// The meshes of a site that has been placed in a level: of its pieces, and,
-// in a level that is part of a land, of the ground round its spaces; and
-// the cell both are measured from. Making them takes a while and reads
-// nothing but what it is given, so it can be done aside: `land` is the
-// level's land, if it has one, as it is with the site's cutting taken out
-// of it.
+// The mesh of a site's pieces, and the cell it is measured from. Making it
+// takes a while and reads nothing but what it is given, so it can be done
+// aside.
 struct SiteMade {
     world::Cell origin;
     render::PackedMesh pieces;
-    std::optional<render::PackedMesh> buried;
 };
-[[nodiscard]] SiteMade make_site(const world::Land* land, const world::Level& site);
+[[nodiscard]] SiteMade make_site(const world::Level& site);
 
 // Once the land's surface has been taken away over a site's cutting, or
 // is whole again where one was, has the tiles that are drawn there made
@@ -230,26 +193,17 @@ void remake_land(render::Renderer& renderer, const world::Level& level,
 void follow_land(render::Renderer& renderer, const world::Level& level, LevelMeshes& meshes,
                  world::Cell focus, bool at_once);
 
-// The picture of a level for a camera at `eye` that looks at `looked_at`
-// and into `place`, of the instances that have the bit `seen`. The scene is
-// measured from `measured_from`. What is to be cut like the world is in
-// render::Group::Others, and what must not be cut, which is whatever the
-// camera is there to follow, in render::Group::Whole.
+// The picture of a level for a camera that looks at `looked_at`, of the
+// instances that have the bit `seen`; and only of what is beyond `beyond`,
+// if there is a plane, which is what is seen through a doorway. The scene
+// is measured from `measured_from`.
 //
 // Land that is drawn in blocks of several sizes changes from each size to
 // the next with distance from what the camera looks at, a little at a time,
 // so that nothing jumps where one size gives way to another or when the land
 // is brought round somewhere new: see render::FarForm.
-[[nodiscard]] render::View view_into(const world::Level& level, const LevelMeshes& meshes,
-                                     Place place, const world::Position& eye,
-                                     const world::Position& looked_at,
-                                     const world::Position& measured_from, std::uint32_t seen);
-
-// The picture of a level beyond a plane, as if every line of sight began
-// there, from whatever camera: what is seen through a doorway. As view_into,
-// with everything cut like the world.
-[[nodiscard]] render::View view_beyond(const LevelMeshes& meshes, const render::Cut::Plane& plane,
-                                       const world::Position& looked_at,
-                                       const world::Position& measured_from, std::uint32_t seen);
+[[nodiscard]] render::View view_of(const LevelMeshes& meshes, const world::Position& looked_at,
+                                   const world::Position& measured_from, std::uint32_t seen,
+                                   std::optional<render::View::Plane> beyond = std::nullopt);
 
 } // namespace view

@@ -10,14 +10,11 @@
 // picture since the frame before, for FSR 3 to follow it by: from the
 // camera's moving, and the instance's.
 //
-// A view can be cut into: see Cut in scene.h. The world is then drawn by a
-// fragment shader that works out, for the line of sight through each
-// fragment, how far away the line enters the place being looked into, and
-// keeps the fragment only if it is further away than that.
+// A view seen through a doorway is clipped to what is beyond the doorway:
+// see View::beyond in scene.h.
 
-// The most boxes a cut's place can be made of, and the most sizes of block
-// the ground has, each with its far form; the same as the renderer's.
-static const int kMaxCutBoxes = 16;
+// The most sizes of block the ground has, each with its far form; the same
+// as the renderer's.
 static const int kMostRings = 12;
 // A draw in a list: Vulkan's five words, then the slot of the instance it
 // draws.
@@ -32,21 +29,15 @@ struct Globals
     // xy: how far the jitter moves the picture in clip space; zw: how much
     // of clip space a pixel is, each way.
     float4 jitter;
-    float4 light_direction; // xyz: the way the light travels; w: 1 to colour by position
-    float4 eye;             // xyz: where the camera is; w: how many boxes follow
+    float4 light_direction; // xyz: the way the light travels
+    float4 eye;             // xyz: where the camera is
     // x: the radius of the planet the world curves like, or 0 for flat; y:
     // how far from the camera the curve starts; z: how far off haze has
     // taken all but a third of a thing's colour, or 0 for none.
     float4 distance;
     float4 background;      // rgb: what shows where there is nothing
-    // The boxes of the place a view is cut into, each a hair smaller than it
-    // is. So the walls of the place itself, which lie right in the sides of
-    // the boxes, and whatever lies flat against them, are plainly short of
-    // where a line of sight enters, from whatever angle.
-    float4 cut_low[kMaxCutBoxes];
-    float4 cut_high[kMaxCutBoxes];
-    // Or, if xyz is not nothing, the place is beyond a plane instead: where
-    // the dot product of a point with xyz is at least w.
+    // What is drawn is beyond this plane: where the dot product of a point
+    // with xyz, plus w, is not less than nothing.
     float4 beyond;
     // xyz: where the view is measured from, in whole metres.
     int4 origin;
@@ -78,19 +69,12 @@ struct Instance
 
 struct Draw
 {
-    // 1 to draw in the instance's colour alone, unlit. 2 for the same even
-    // in a picture that is coloured by position. 3 for the background's
-    // colour. 4 for the dark of a triangle's edge.
+    // 1 for the background's colour. 2 for the dark of a triangle's edge.
     float flat;
-    // With `listed`, where the list drawn starts among the draws; without,
-    // the slot of the first instance drawn.
+    // Where the list drawn starts among the draws.
     uint first;
-    uint listed;
 };
 
-static const float kPositionWave = 8.0;
-// A line of sight that never enters the place has an entry this far away.
-static const float kNoEntry = 1.0e30;
 
 [[vk::binding(0, 0)]] ConstantBuffer<Globals> globals;
 [[vk::binding(1, 0)]] StructuredBuffer<Instance> instances;
@@ -112,7 +96,6 @@ struct VertexInput
     float far_height : FARHEIGHT;
     float4 far_normal : FARNORMAL;
     float3 far_color : FARCOLOR;
-    uint instance : SV_InstanceID;
     uint draw : SV_DrawIndex;
 };
 
@@ -126,6 +109,9 @@ struct VertexOutput
     nointerpolation float shown;
     // Where it was in clip space the frame before.
     float4 before;
+    // How far beyond the plane that the view keeps what is beyond it is:
+    // what is short of it is clipped away.
+    float beyond : SV_ClipDistance0;
 };
 
 // Where the world puts what is at `world`: the curve of the world is in the
@@ -144,8 +130,7 @@ float4 drawn_at(float4 world)
 [shader("vertex")]
 VertexOutput vertex_main(VertexInput input)
 {
-    uint slot = draw.listed != 0 ? draws[((draw.first + input.draw) * kCommandWords) + 5]
-                                 : draw.first + input.instance;
+    uint slot = draws[((draw.first + input.draw) * kCommandWords) + 5];
     Instance instance = instances[slot];
     // A mesh with a far form turns into it with distance: this is the one
     // thing that has to be done for each corner on each frame, because how
@@ -184,31 +169,20 @@ VertexOutput vertex_main(VertexInput input)
     output.normal = mul(instance.model, float4(own_normal, 0.0)).xyz;
     output.color = float4(instance.color.rgb * own_color, input.color.a);
     output.world = world.xyz;
+    output.beyond = dot(globals.beyond.xyz, world.xyz) + globals.beyond.w;
     output.shown = instance.color.a;
     return output;
 }
 
 float4 shade(float3 normal, float3 color, float3 world)
 {
-    if (draw.flat > 3.5)
+    if (draw.flat > 1.5)
     {
         return float4(0.01, 0.012, 0.016, 1.0);
     }
-    if (draw.flat > 2.5)
-    {
-        return float4(globals.background.rgb, 1.0);
-    }
-    if (draw.flat > 1.5)
-    {
-        return float4(color, 1.0);
-    }
-    if (globals.light_direction.w > 0.5)
-    {
-        return float4(abs((frac(world / kPositionWave) * 2.0) - 1.0), 1.0);
-    }
     if (draw.flat > 0.5)
     {
-        return float4(color, 1.0);
+        return float4(globals.background.rgb, 1.0);
     }
     float3 facing = normalize(normal);
     float sun = max(dot(facing, -normalize(globals.light_direction.xyz)), 0.0);
@@ -286,78 +260,12 @@ Drawn fragment_main(VertexOutput input)
     return drawn(shade(input.normal, surface(input), input.world), input);
 }
 
-
-
-// How far along the line of sight from the camera through `place` the line
-// first enters the place being looked into, in the scene's units, or
-// kNoEntry if it never does.
-float entry(float3 place)
-{
-    float3 from = globals.eye.xyz;
-    float3 along = normalize(place - from);
-    // Stops a line that runs exactly along a side from dividing by zero.
-    float3 safe = float3(abs(along.x) < 1.0e-8 ? 1.0e-8 : along.x,
-                         abs(along.y) < 1.0e-8 ? 1.0e-8 : along.y,
-                         abs(along.z) < 1.0e-8 ? 1.0e-8 : along.z);
-    if (any(globals.beyond.xyz != 0.0))
-    {
-        // How far short of the plane the camera is, and how fast the line
-        // closes on it.
-        float short_of = globals.beyond.w - dot(globals.beyond.xyz, from);
-        float closing = dot(globals.beyond.xyz, along);
-        if (short_of <= 0.0)
-        {
-            return 0.0;
-        }
-        return closing > 0.0 ? short_of / closing : kNoEntry;
-    }
-    float first = kNoEntry;
-    int boxes = min(int(globals.eye.w), kMaxCutBoxes);
-    for (int i = 0; i < boxes; ++i)
-    {
-        float3 a = (globals.cut_low[i].xyz - from) / safe;
-        float3 b = (globals.cut_high[i].xyz - from) / safe;
-        float3 nearer = min(a, b);
-        float3 further = max(a, b);
-        float enters = max(max(nearer.x, nearer.y), max(nearer.z, 0.0));
-        float leaves = min(min(further.x, further.y), further.z);
-        if (leaves > enters)
-        {
-            first = min(first, enters);
-        }
-    }
-    return first;
-}
-
-// How much further away a place is than where its line of sight enters the
-// place being looked into: more than nothing if it is beyond there.
-float beyond(float3 place)
-{
-    return distance(place, globals.eye.xyz) - entry(place);
-}
-
-// The world in a view that is cut into: kept only where it is beyond the
-// place where its line of sight enters. Decided at the middle of the pixel,
-// where every fragment drawn there is worked out, so that the front and the
-// back of a solid thing are cut at the very same place, which counting them
-// depends on.
-[shader("fragment")]
-Drawn fragment_cut(VertexOutput input)
-{
-    if (left_out(input.position.xy, input.shown) || beyond(input.world) <= 0.0)
-    {
-        discard;
-    }
-    return drawn(shade(input.normal, surface(input), input.world), input);
-}
-
 // A doorway: what is seen through it, at the same pixel, and how that
-// moved. In a view that is cut into, it is cut like the world.
+// moved.
 [shader("fragment")]
 Drawn fragment_window(VertexOutput input)
 {
-    if (left_out(input.position.xy, input.shown) ||
-        ((globals.eye.w > 0.5 || any(globals.beyond.xyz != 0.0)) && beyond(input.world) <= 0.0))
+    if (left_out(input.position.xy, input.shown))
     {
         discard;
     }

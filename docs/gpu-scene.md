@@ -37,7 +37,7 @@ about 0.1 ms of GPU culling.
 ## The user's steers
 
 - Do not optimise for the cut view, which may not be kept. Optimise for more
-  portals and larger ones.
+  portals and larger ones. (It was taken out on 2026-12-21: see the end.)
 - Nothing stacked on top that will have to be undone: what we draw is simple
   now, and lighting, sky, grass and detail come later.
 - Work goes on the GPU when it returns more than it costs, balanced against
@@ -67,7 +67,8 @@ afresh on the CPU each frame. A slot holds:
   nothing is ever moved to keep them small;
 - its colour, how much of it is shown, and where it was the frame before;
 - which group it is drawn in (solids, others, ground, whole, doorways, and
-  the cut's own) and which views it belongs to, as bits: each pane and each
+  the cut's own; since the cut went, scenery, others and doorways) and which
+  views it belongs to, as bits: each pane and each
   portal's view, since split screen draws each player's rings of ground,
   and a tile two of them share is one slot;
 - for a tile of ground, its ring, by number. The far form a ring turns into
@@ -224,3 +225,21 @@ in Tracy in the profile build; Tracy's GPU zones gain the cull.
    meshes cannot narrow: the solids cost 1.07 ms on the screen and 1.22
    ms through the doorway, counted and then drawn. Split into parts, they
    would be culled like the ground.
+
+## Afterwards
+
+- **Whole faces** (2026-12-21). The pieces' mesh no longer divides every
+  face along the half-metre lattice; the checkerboard is drawn in the
+  shader from where the fragment is in the world. The dungeon at the
+  second mark went from about 1.2 million triangles to a few thousand.
+- **The cut view taken out** (2026-12-21), with the view from inside the
+  ground, once the camera was kept out of walls and the ground
+  (docs/camera.md, Walls). Gone with it: the count, mark and cut
+  pipelines, the stencil (depth is `D32_SFLOAT` alone), depth clamping,
+  the renderer's own slots for the cut's boxes and the draw that is in no
+  list, the buried ground and its meshes, the groups Whole, Ground and
+  Buried (three are left: scenery, others, doorways), the picture coloured
+  by position and the as-drawn path past FSR 3 that only it used, and
+  `ersatsz-viewcheck` with the awkward dungeons it drew. What is seen
+  through a doorway keeps what is beyond the doorway's plane by a clip
+  distance in the vertex shader, which the cull's fifth plane matches.

@@ -3,7 +3,6 @@
 #include "logging/logging.h"
 #include "render/fsr3.h"
 #include "render/shaders.h"
-#include "render/shapes.h"
 #include "render/vk.h"
 #include "tracy/Tracy.hpp"
 #include "tracy/TracyVulkan.hpp"
@@ -76,18 +75,7 @@ constexpr float kLeastRenderScale = 1.0F / 3.0F;
 constexpr float kJumpMetres = 20.0F;
 // What the screen is sent without HDR, as the log says it.
 constexpr const char* kSentSrgb = "8-bit sRGB";
-// Depth, and beside it a small number for each pixel, which is used to count
-// how many solid things a cut goes through there.
-constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT_S8_UINT;
-constexpr VkImageAspectFlags kDepthAspects =
-    VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
-// Of the eight bits of that number, the top one marks the pixels where a
-// line of sight enters the place that a view is cut into, and the rest count.
-constexpr std::uint32_t kEntersBit = 0x80;
-constexpr std::uint32_t kCountBits = 0x7F;
-// The shader is given the boxes of a cut's place this much smaller on every
-// side than they are, in the scene's units: see mesh.slang.
-constexpr float kJustIn = 0.002F;
+constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 
 // The CPU prepares one frame while the GPU may still be drawing the one
 // before, so everything that changes from frame to frame exists twice.
@@ -102,10 +90,6 @@ constexpr std::size_t kThrough = 1;
 constexpr std::size_t kAllViews = kViews * kMostPanes;
 
 constexpr std::uint32_t kMaxInstances = 65536;
-// The renderer's own slots, at the start: for each view, the boxes of a
-// place it is cut into, once in the cut's colour and once in the
-// background's. They are written every frame, and are in no list.
-constexpr std::uint32_t kOwnSlots = kAllViews * 2 * kMaxCutBoxes;
 // The lists of draws cull.slang makes, for each view and each group, and how
 // many draws they have room for between them.
 constexpr std::size_t kLists = kAllViews * kGroups;
@@ -136,15 +120,12 @@ constexpr VkShaderStageFlags kDrawStages =
 struct Globals {
     Mat4 view_projection; // with the jitter
     Mat4 view_projection_before;
-    std::array<float, 4> jitter{};          // in clip space, and a pixel's share of it
-    std::array<float, 4> light_direction{}; // the fourth is 1 to colour by position
-    std::array<float, 4> eye{};             // the fourth is how many boxes follow
-    std::array<float, 4> distance{};        // curve radius, where it starts, haze
+    std::array<float, 4> jitter{}; // in clip space, and a pixel's share of it
+    std::array<float, 4> light_direction{};
+    std::array<float, 4> eye{};
+    std::array<float, 4> distance{}; // curve radius, where it starts, haze
     std::array<float, 4> background{};
-    // The boxes of the place a view is cut into.
-    std::array<std::array<float, 4>, kMaxCutBoxes> cut_low{};
-    std::array<std::array<float, 4>, kMaxCutBoxes> cut_high{};
-    std::array<float, 4> beyond{};        // a cut's plane, if it has one: see Cut::beyond
+    std::array<float, 4> beyond{};        // what is drawn is beyond this: see View::beyond
     std::array<std::int32_t, 4> origin{}; // where the view is measured from, in whole metres
     // How each ring of the ground turns into its far form, two for each.
     std::array<std::array<float, 4>, kMostRings * 2> rings{};
@@ -166,9 +147,8 @@ struct InstanceData {
 
 struct DrawData {
     float flat = 0.0F;
-    // With `listed`, where the list drawn starts; without, the first slot.
+    // Where the list drawn starts.
     std::uint32_t first = 0;
-    std::uint32_t listed = 0;
 };
 
 // The part of a pane's picture that what is seen through its doorway is
@@ -311,8 +291,8 @@ struct PaneState {
     // The world, for the screen and for what is seen through its doorways.
     Targets screen;
     Targets through;
-    // Put the world brought up by FSR 3, or as drawn, with the interface.
-    std::array<VkDescriptorSet, 2> present_sets{};
+    // Put the world brought up by FSR 3 with the interface.
+    VkDescriptorSet present_set = VK_NULL_HANDLE;
 };
 
 struct Frame {
@@ -471,27 +451,10 @@ struct List {
     std::uint32_t room = 0;
 };
 
-// Some of the renderer's own slots, drawn as one mesh: the first, and how
-// many.
-struct Slots {
-    std::uint32_t first = 0;
-    std::uint32_t count = 0;
-};
-
 // A view, ready to draw.
 struct ViewCalls {
     // Its list of each group.
     std::array<List, kGroups> lists;
-    // Whether the camera is in the ground, with no cut.
-    bool inside = false;
-    // The place cut into, if the view is cut into.
-    Slots into;
-    // The same boxes in the background's colour.
-    Slots through;
-    bool cut = false;
-    // Whether the cut is beyond a plane, and the camera inside the box that
-    // `into` and `through` draw.
-    bool round_camera = false;
     // The frame's draws, and how many each list holds.
     VkBuffer draws = VK_NULL_HANDLE;
     VkBuffer counts = VK_NULL_HANDLE;
@@ -592,9 +555,6 @@ public:
             vkDestroyCommandPool(device_.device, utility_pool_, nullptr);
             vkDestroyDescriptorPool(device_.device, descriptor_pool_, nullptr);
             vkDestroyPipeline(device_.device, pipeline_, nullptr);
-            vkDestroyPipeline(device_.device, cut_pipeline_, nullptr);
-            vkDestroyPipeline(device_.device, count_pipeline_, nullptr);
-            vkDestroyPipeline(device_.device, mark_pipeline_, nullptr);
             vkDestroyPipeline(device_.device, wire_pipeline_, nullptr);
             vkDestroyPipeline(device_.device, window_pipeline_, nullptr);
             vkDestroyPipelineLayout(device_.device, pipeline_layout_, nullptr);
@@ -634,17 +594,13 @@ public:
     Vulkan& operator=(const Vulkan&) = delete;
 
     bool start() {
-        if (!create_instance() || !create_device() || !create_pipeline() ||
-            !create_overlay_pipeline() || !create_cull_pipelines() || !create_frames() ||
-            !start_gpu_zones() || !create_present() ||
-            !resize(options_.window ? options_.window->size_in_pixels() : options_.size) ||
-            // A picture is of one pane, to begin with: so that whatever
-            // stops FSR 3 from running here is found now.
-            !lay_out({Pane{}}, 1.0F)) {
-            return false;
-        }
-        cube_ = add_mesh(cube());
-        return true;
+        return create_instance() && create_device() && create_pipeline() &&
+               create_overlay_pipeline() && create_cull_pipelines() && create_frames() &&
+               start_gpu_zones() && create_present() &&
+               resize(options_.window ? options_.window->size_in_pixels() : options_.size) &&
+               // A picture is of one pane, to begin with: so that whatever
+               // stops FSR 3 from running here is found now.
+               lay_out({Pane{}}, 1.0F);
     }
 
     MeshId add_mesh(const MeshData& mesh) {
@@ -726,7 +682,7 @@ public:
     }
 
     void change(InstanceId id, const Instance& instance) {
-        if (id.value < kOwnSlots || id.value >= slots_.size()) {
+        if (id.value >= slots_.size()) {
             return;
         }
         const InstanceData now = packed(instance);
@@ -743,7 +699,7 @@ public:
     }
 
     void take_out(InstanceId id) {
-        if (id.value < kOwnSlots || id.value >= slots_.size()) {
+        if (id.value >= slots_.size()) {
             return;
         }
         hold(slots_[id.value], -1);
@@ -841,17 +797,13 @@ public:
                 return fit == Fit::Minimised; // nothing to draw on, or failed
             }
         }
-        // A picture of positions is checked pixel by pixel, so it is shown
-        // as it is drawn, at the picture's size.
-        as_drawn_ = std::ranges::any_of(picture.panes,
-                                        [](const Pane& pane) { return pane.scene.positions; });
-        if (!lay_out(picture.panes, as_drawn_ ? 1.0F : picture.render_scale) || !put_meshes()) {
+        if (!lay_out(picture.panes, picture.render_scale) || !put_meshes()) {
             return false;
         }
         // RCAS is told how many stops short of its most, as AMD's FSR 3 tells
         // it; a picture shown as drawn is not sharpened at all.
         const float stops = 2.0F - (2.0F * std::clamp(picture.sharpening, 0.0F, 1.0F));
-        sharpening_ = as_drawn_ ? 0.0F : std::exp2(-stops);
+        sharpening_ = std::exp2(-stops);
 
         Frame& frame = frames_.at(frame_index_);
         const Clock::time_point before_fence = Clock::now();
@@ -939,7 +891,7 @@ public:
         // What is seen through doorways first, since the screen's view reads
         // its picture. The views share the frame's jitter, so that the
         // doorways' picture lines up with the screen's.
-        pane.fsr3.choose_jitter(pane.world, extent_of(pane), !as_drawn_);
+        pane.fsr3.choose_jitter(pane.world, extent_of(pane));
         const bool seen = scene.through.has_value();
         if (seen) {
             const Through& through = *scene.through;
@@ -949,7 +901,7 @@ public:
             const ViewCalls through_calls = write_frame_data(
                 frame, scene, through.camera, before, through.view, through.origin, through_view);
             TracyVkZone(gpu_zones_, frame.commands, "seen through doorways");
-            record_scene(frame, scene, through.view, through_calls, through_view, false);
+            record_scene(frame, scene, through_calls, through_view, false);
         } else {
             // Nothing is followed onto the next picture seen through a
             // doorway, which may be through another.
@@ -963,7 +915,7 @@ public:
             write_frame_data(frame, scene, camera, before, scene.view, scene.origin, screen);
         {
             TracyVkZone(gpu_zones_, frame.commands, "world");
-            record_scene(frame, scene, scene.view, calls, screen, seen);
+            record_scene(frame, scene, calls, screen, seen);
         }
         // The world brought up to the pane's size, from its light, how
         // that moved, and its depth.
@@ -973,23 +925,19 @@ public:
         }
         change_layout(frame.commands, pane.screen.depth.image,
                       VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, kDepthAspects);
-        if (as_drawn_) {
-            pane.fsr3.forget();
-        } else {
-            TracyVkZone(gpu_zones_, frame.commands, "FSR 3");
-            pane.fsr3.record(frame.commands,
-                             {
-                                 .view_projection = sees,
-                                 .view_projection_before = before.view_projection,
-                                 .eye = camera.position,
-                                 .eye_before = before.eye,
-                                 .near = camera.near,
-                                 .far = camera.far,
-                                 .fov_y_radians = camera.fov_y_radians,
-                             },
-                             before.jumped);
-        }
+                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
+        TracyVkZone(gpu_zones_, frame.commands, "FSR 3");
+        pane.fsr3.record(frame.commands,
+                         {
+                             .view_projection = sees,
+                             .view_projection_before = before.view_projection,
+                             .eye = camera.position,
+                             .eye_before = before.eye,
+                             .near = camera.near,
+                             .far = camera.far,
+                             .fov_y_radians = camera.fov_y_radians,
+                         },
+                         before.jumped);
     }
 
     Image read_pixels() {
@@ -1142,10 +1090,9 @@ private:
         features12.descriptorBindingPartiallyBound = VK_TRUE;
         features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
 
-        // Counting the solid things a cut goes through has to count the far
-        // sides of things that reach past the furthest the camera sees.
+        // What is seen through a doorway is clipped to the far side of it.
         VkPhysicalDeviceFeatures features{};
-        features.depthClamp = VK_TRUE;
+        features.shaderClipDistance = VK_TRUE;
         // Triangles drawn as their edges alone, to show how things are made.
         features.fillModeNonSolid = VK_TRUE;
         // The world drawn from lists that the graphics card makes of what it
@@ -1196,8 +1143,7 @@ private:
         constexpr VkFormatFeatureFlags kDepthNeeds =
             VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
         if ((depth_format.optimalTilingFeatures & kDepthNeeds) != kDepthNeeds) {
-            return fail("this graphics device cannot keep depth and counts in one image, and "
-                        "read the depth");
+            return fail("this graphics device cannot keep depth in a format it can read");
         }
         const auto* const world_format = std::ranges::find_if(
             kWorldFormats, [this](VkFormat format) { return can_draw_world_in(format); });
@@ -1392,19 +1338,11 @@ private:
         viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
         viewport.viewportCount = 1;
         viewport.scissorCount = 1;
-        // Which faces are drawn, how depth is used and what is done with the
-        // counts changes from draw to draw.
+        // Whether depth is written changes from draw to draw.
         const std::array dynamic = {
             VK_DYNAMIC_STATE_VIEWPORT,
             VK_DYNAMIC_STATE_SCISSOR,
-            VK_DYNAMIC_STATE_CULL_MODE,
-            VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
             VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-            VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE,
-            VK_DYNAMIC_STATE_STENCIL_OP,
-            VK_DYNAMIC_STATE_STENCIL_REFERENCE,
-            VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
-            VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
         };
         VkPipelineDynamicStateCreateInfo dynamic_state{};
         dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
@@ -1437,9 +1375,6 @@ private:
         depth.depthTestEnable = VK_TRUE;
         depth.depthWriteEnable = VK_TRUE;
         depth.depthCompareOp = VK_COMPARE_OP_GREATER;
-        depth.front.compareMask = 0xFFU;
-        depth.front.writeMask = 0xFFU;
-        depth.back = depth.front;
 
         // The light, and how far it moved.
         std::array<VkPipelineColorBlendAttachmentState, 2> blend_attachments{};
@@ -1468,69 +1403,27 @@ private:
 
         rendering.pColorAttachmentFormats = formats.data();
         rendering.depthAttachmentFormat = kDepthFormat;
-        rendering.stencilAttachmentFormat = kDepthFormat;
 
-        // The pipelines differ in which shaders they run and in what they
-        // write.
+        // The pipelines differ in their fragment shader: the world's, or a
+        // doorway's.
+        blend_attachments[0].colorWriteMask = 0xFU;
+        blend_attachments[1].colorWriteMask = 0x3U;
         struct Kind {
             VkPipeline* pipeline;
-            // Which shaders it runs: those for a view as it is, those for
-            // the world in a view that is cut into, or those for a doorway.
-            const char* vertex;
             const char* fragment;
-            bool writes_colour;
-            // Whether it draws what is nearer or further than the camera
-            // sees as if it were at the nearest or the furthest it does see.
-            bool clamps;
         };
         const std::array kinds = {
-            Kind{
-                .pipeline = &pipeline_,
-                .vertex = "vertex_main",
-                .fragment = "fragment_main",
-                .writes_colour = true,
-                .clamps = false,
-            },
-            Kind{
-                .pipeline = &cut_pipeline_,
-                .vertex = "vertex_main",
-                .fragment = "fragment_cut",
-                .writes_colour = true,
-                .clamps = false,
-            },
-            Kind{
-                .pipeline = &count_pipeline_,
-                .vertex = "vertex_main",
-                .fragment = "fragment_cut",
-                .writes_colour = false,
-                .clamps = true,
-            },
-            Kind{
-                .pipeline = &mark_pipeline_,
-                .vertex = "vertex_main",
-                .fragment = "fragment_cut",
-                .writes_colour = true,
-                .clamps = true,
-            },
-            Kind{
-                .pipeline = &window_pipeline_,
-                .vertex = "vertex_main",
-                .fragment = "fragment_window",
-                .writes_colour = true,
-                .clamps = false,
-            },
+            Kind{.pipeline = &pipeline_, .fragment = "fragment_main"},
+            Kind{.pipeline = &window_pipeline_, .fragment = "fragment_window"},
         };
         VkResult result = VK_SUCCESS;
         for (const Kind& kind : kinds) {
             const std::array stages = {
-                stage(VK_SHADER_STAGE_VERTEX_BIT, kind.vertex),
+                stage(VK_SHADER_STAGE_VERTEX_BIT, "vertex_main"),
                 stage(VK_SHADER_STAGE_FRAGMENT_BIT, kind.fragment),
             };
             pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
             pipeline_info.pStages = stages.data();
-            raster.depthClampEnable = kind.clamps ? VK_TRUE : VK_FALSE;
-            blend_attachments[0].colorWriteMask = kind.writes_colour ? 0xFU : 0;
-            blend_attachments[1].colorWriteMask = kind.writes_colour ? 0x3U : 0;
             result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1, &pipeline_info,
                                                nullptr, kind.pipeline);
             if (result != VK_SUCCESS) {
@@ -1548,7 +1441,6 @@ private:
             pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
             pipeline_info.pStages = stages.data();
             raster.polygonMode = VK_POLYGON_MODE_LINE;
-            raster.depthClampEnable = VK_FALSE;
             raster.depthBiasEnable = VK_TRUE;
             raster.depthBiasConstantFactor = 2.0F;
             raster.depthBiasSlopeFactor = 2.0F;
@@ -1806,12 +1698,11 @@ private:
         VkDescriptorSetAllocateInfo allocate{};
         allocate.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
         allocate.descriptorPool = descriptor_pool_;
-        const std::array layouts = {present_set_layout_, present_set_layout_};
-        allocate.descriptorSetCount = static_cast<std::uint32_t>(layouts.size());
-        allocate.pSetLayouts = layouts.data();
+        allocate.descriptorSetCount = 1;
+        allocate.pSetLayouts = &present_set_layout_;
         for (PaneState& pane : panes_) {
             if (const VkResult result =
-                    vkAllocateDescriptorSets(device_.device, &allocate, pane.present_sets.data());
+                    vkAllocateDescriptorSets(device_.device, &allocate, &pane.present_set);
                 result != VK_SUCCESS) {
                 return fail("vkAllocateDescriptorSets", result);
             }
@@ -1915,9 +1806,8 @@ private:
         return pipeline;
     }
 
-    // Has the sets that put a frame together read the pictures just made:
-    // the one the world was brought up to, or the one it was drawn into,
-    // and the interface.
+    // Has the set that puts a frame together read the pictures just made:
+    // the one the world was brought up to, and the interface.
     void bind_present(const PaneState& pane) {
         const std::array images = {
             VkDescriptorImageInfo{
@@ -1927,25 +1817,18 @@ private:
             },
             VkDescriptorImageInfo{
                 .sampler = VK_NULL_HANDLE,
-                .imageView = pane.screen.color.view,
-                .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            },
-            VkDescriptorImageInfo{
-                .sampler = VK_NULL_HANDLE,
                 .imageView = interface_.view,
                 .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             },
         };
-        std::array<VkWriteDescriptorSet, 4> writes{};
-        for (std::uint32_t i = 0; i < writes.size(); ++i) {
-            const std::uint32_t set = i / 2;
-            const std::uint32_t binding = i % 2;
-            writes.at(i).sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes.at(i).dstSet = pane.present_sets.at(set);
-            writes.at(i).dstBinding = binding;
-            writes.at(i).descriptorCount = 1;
-            writes.at(i).descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-            writes.at(i).pImageInfo = &images.at(binding == 0 ? set : 2);
+        std::array<VkWriteDescriptorSet, 2> writes{};
+        for (std::uint32_t binding = 0; binding < writes.size(); ++binding) {
+            writes.at(binding).sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes.at(binding).dstSet = pane.present_set;
+            writes.at(binding).dstBinding = binding;
+            writes.at(binding).descriptorCount = 1;
+            writes.at(binding).descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            writes.at(binding).pImageInfo = &images.at(binding);
         }
         vkUpdateDescriptorSets(device_.device, static_cast<std::uint32_t>(writes.size()),
                                writes.data(), 0, nullptr);
@@ -1990,7 +1873,7 @@ private:
             const PaneState& pane = panes_.at(number);
             vkCmdSetScissor(commands, 0, 1, &pane.rect);
             vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, present_layout_, 0,
-                                    1, &pane.present_sets.at(as_drawn_ ? 1 : 0), 0, nullptr);
+                                    1, &pane.present_set, 0, nullptr);
             const OutputData output{
                 .mode = static_cast<std::uint32_t>(encoding),
                 .white = hdr10 ? paper_white() / 10000.0F : 0.0F,
@@ -2224,11 +2107,12 @@ private:
         }
 
         // Each frame has a set for each view, and one for the overlay; and
-        // two sets, which every frame shares, put the pictures together.
+        // a set for each pane, which every frame shares, puts the pictures
+        // together.
         // FSR 3 has sets of its own.
         constexpr auto kSets = static_cast<std::uint32_t>(kFramesInFlight * kAllViews);
         constexpr auto kOverlaySets = static_cast<std::uint32_t>(kFramesInFlight);
-        constexpr auto kPresentSets = static_cast<std::uint32_t>(2 * kMostPanes);
+        constexpr auto kPresentSets = static_cast<std::uint32_t>(kMostPanes);
         constexpr std::uint32_t kPresentImages = kPresentSets * 2;
         // And a set for cull.slang.
         constexpr auto kCullSets = static_cast<std::uint32_t>(kFramesInFlight);
@@ -2722,7 +2606,7 @@ private:
                           VK_IMAGE_ASPECT_COLOR_BIT) ||
             !create_image(targets.depth, kDepthFormat, size,
                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                          kDepthAspects)) {
+                          VK_IMAGE_ASPECT_DEPTH_BIT)) {
             return false;
         }
         VkImageViewCreateInfo view_info{};
@@ -3388,20 +3272,8 @@ private:
             }
             culled.planes.at(side) = plane;
         }
-        // What a cut by a plane keeps; or everything.
-        culled.planes.at(4) = {0.0F, 0.0F, 0.0F, 1.0F};
-        if (view.cut && view.cut->beyond) {
-            const Cut::Plane& plane = *view.cut->beyond;
-            const float length = std::sqrt(dot(plane.toward, plane.toward));
-            if (length > 0.0F) {
-                culled.planes.at(4) = {
-                    plane.toward.x / length,
-                    plane.toward.y / length,
-                    plane.toward.z / length,
-                    -plane.from / length,
-                };
-            }
-        }
+        // What the view keeps beyond; or everything.
+        culled.planes.at(4) = kept_beyond(view);
         const auto metres = [](std::int64_t value) {
             return static_cast<std::int32_t>(
                 std::clamp<std::int64_t>(value, std::numeric_limits<std::int32_t>::min(),
@@ -3527,7 +3399,7 @@ private:
             2.0F / static_cast<float>(pane.world.width),
             2.0F / static_cast<float>(pane.world.height),
         };
-        globals.light_direction = {light.x, light.y, light.z, scene.positions ? 1.0F : 0.0F};
+        globals.light_direction = {light.x, light.y, light.z, 0.0F};
         globals.distance = {scene.curve_radius, scene.curve_from, scene.haze, 0.0F};
         globals.background = {scene.background.r, scene.background.g, scene.background.b, 1.0F};
         const auto metres = [](std::int64_t value) {
@@ -3548,58 +3420,8 @@ private:
             globals.rings.at(ring * 2) = {far.round.x, far.round.z, far.from, far.to};
             globals.rings.at((ring * 2) + 1) = {far.shift, 0.0F, 0.0F, 0.0F};
         }
-        // The boxes of the place cut into, for the shader, and as cubes to
-        // draw: once in the cut's colour, for the cut faces, and once in the
-        // background's, for what shows through the place.
-        struct Cube {
-            Mat4 transform;
-            Color color;
-        };
-        std::vector<Cube> into;
-        std::vector<Cube> through;
-        if (view.cut && view.cut->beyond) {
-            // Beyond a plane: what a line enters the place by is one box
-            // round the camera, which every line of sight comes out of, and
-            // whose far side is where the camera sees no further.
-            const Cut::Plane& plane = *view.cut->beyond;
-            globals.beyond = {plane.toward.x, plane.toward.y, plane.toward.z, plane.from};
-            const float half = camera.far * 0.5F;
-            into.push_back({
-                .transform = transform(camera.position, {}, Vec3(half, half, half)),
-                .color = view.cut->face,
-            });
-            through.push_back({.transform = into.back().transform, .color = scene.background});
-        } else if (view.cut) {
-            for (const Box& box : view.cut->into) {
-                if (into.size() == kMaxCutBoxes) {
-                    break;
-                }
-                globals.cut_low.at(into.size()) = {
-                    box.low.x + kJustIn,
-                    box.low.y + kJustIn,
-                    box.low.z + kJustIn,
-                    0.0F,
-                };
-                globals.cut_high.at(into.size()) = {
-                    box.high.x - kJustIn,
-                    box.high.y - kJustIn,
-                    box.high.z - kJustIn,
-                    0.0F,
-                };
-                const Vec3 half = (box.high - box.low) * 0.5F;
-                into.push_back({
-                    .transform = transform(box.low + half, {}, half),
-                    .color = view.cut->face,
-                });
-                through.push_back({.transform = into.back().transform, .color = scene.background});
-            }
-        }
-        globals.eye = {
-            camera.position.x,
-            camera.position.y,
-            camera.position.z,
-            static_cast<float>(into.size()),
-        };
+        globals.beyond = kept_beyond(view);
+        globals.eye = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
         const Buffer& buffer = frame.globals.at(which);
         std::memcpy(buffer.mapped, &globals, sizeof(globals));
         vmaFlushAllocation(allocator_, buffer.allocation, 0, VK_WHOLE_SIZE);
@@ -3610,35 +3432,33 @@ private:
         }
         calls.draws = frame.draws.buffer;
         calls.counts = frame.work.buffer;
-        calls.inside = view.inside.has_value() && !view.cut;
-        calls.cut = view.cut.has_value();
-        calls.round_camera = view.cut && view.cut->beyond;
-        // The boxes in the view's own slots, measured from where it is.
-        auto* copy = static_cast<InstanceData*>(frame.instances.mapped);
-        const auto own = [&](const std::vector<Cube>& boxes, std::uint32_t first) {
-            for (std::size_t i = 0; i < boxes.size(); ++i) {
-                copy[first + i] = {
-                    .model = boxes[i].transform,
-                    .before = boxes[i].transform,
-                    .at = {globals.origin[0], globals.origin[1], globals.origin[2], -1},
-                    .color = {boxes[i].color.r, boxes[i].color.g, boxes[i].color.b, 1.0F},
-                    .what = {cube_.value, 0, 0, 0},
+        return calls;
+    }
+
+    // The plane a view keeps what is beyond, as the dot product of a point
+    // with xyz, plus w, is at least nothing beyond it; or one that keeps
+    // everything.
+    [[nodiscard]] static std::array<float, 4> kept_beyond(const View& view) {
+        if (view.beyond) {
+            const float length = std::sqrt(dot(view.beyond->toward, view.beyond->toward));
+            if (length > 0.0F) {
+                return {
+                    view.beyond->toward.x / length,
+                    view.beyond->toward.y / length,
+                    view.beyond->toward.z / length,
+                    -view.beyond->from / length,
                 };
             }
-            return Slots{.first = first, .count = static_cast<std::uint32_t>(boxes.size())};
-        };
-        const auto first = static_cast<std::uint32_t>(which * 2 * kMaxCutBoxes);
-        calls.into = own(into, first);
-        calls.through = own(through, first + kMaxCutBoxes);
-        return calls;
+        }
+        return {0.0F, 0.0F, 0.0F, 1.0F};
     }
 
     // Records the drawing of a view, `which`, into its images. What is seen
     // through doorways is left ready to be read by the screen's view; the
     // screen's is left to draw() to make ready. `seen` is whether there is a
     // picture of what is seen through this view's doorways.
-    void record_scene(const Frame& frame, const Scene& scene, const View& drawn,
-                      const ViewCalls& view, std::size_t which, bool seen) {
+    void record_scene(const Frame& frame, const Scene& scene, const ViewCalls& view,
+                      std::size_t which, bool seen) {
         const PaneState& pane = panes_.at(which / kViews);
         const bool screen = which % kViews == kScreen;
         const Targets& targets = screen ? pane.screen : pane.through;
@@ -3661,9 +3481,13 @@ private:
         vkCmdSetScissor(commands, 0, 1, screen ? &area : &windows_.at(which / kViews).pixels);
         vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
                                 &frame.sets.at(which), 0, nullptr);
-        const VkDeviceSize offset = 0;
-        vkCmdBindVertexBuffers(commands, 0, 1, &vertices_.buffer, &offset);
-        vkCmdBindIndexBuffer(commands, indices_.buffer, 0, VK_INDEX_TYPE_UINT32);
+        // A scene with no meshes, such as the menu's, has no buffers for
+        // them, and draws nothing from them.
+        if (vertices_.buffer != VK_NULL_HANDLE) {
+            const VkDeviceSize offset = 0;
+            vkCmdBindVertexBuffers(commands, 0, 1, &vertices_.buffer, &offset);
+            vkCmdBindIndexBuffer(commands, indices_.buffer, 0, VK_INDEX_TYPE_UINT32);
+        }
 
         // Last frame's pixels are not needed, so every image starts undefined.
         for (const Target* target : {&targets.color, &targets.moved}) {
@@ -3671,7 +3495,7 @@ private:
                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         }
         change_layout(commands, targets.depth.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, kDepthAspects);
+                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
 
         VkRenderingAttachmentInfo color{};
         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -3679,12 +3503,9 @@ private:
         color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        // A view that is cut into starts as the colour of what is left out,
-        // and one from inside the ground as the colour of the ground.
-        const Color nothing = drawn.cut ? drawn.cut->face : drawn.inside.value_or(scene.background);
-        color.clearValue.color.float32[0] = nothing.r;
-        color.clearValue.color.float32[1] = nothing.g;
-        color.clearValue.color.float32[2] = nothing.b;
+        color.clearValue.color.float32[0] = scene.background.r;
+        color.clearValue.color.float32[1] = scene.background.g;
+        color.clearValue.color.float32[2] = scene.background.b;
         color.clearValue.color.float32[3] = 1.0F;
         // Where nothing is drawn nothing moved; FSR 3 works out how the sky
         // did itself.
@@ -3692,8 +3513,7 @@ private:
         moved.imageView = targets.moved.view;
         moved.clearValue = {};
         const std::array colors = {color, moved};
-        // Depth and the counts are two parts of one image. The screen's
-        // depth is kept for FSR 3.
+        // The screen's depth is kept for FSR 3.
         VkRenderingAttachmentInfo depth{};
         depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         depth.imageView = targets.depth.view;
@@ -3710,56 +3530,28 @@ private:
         rendering.colorAttachmentCount = static_cast<std::uint32_t>(colors.size());
         rendering.pColorAttachments = colors.data();
         rendering.pDepthAttachment = &depth;
-        rendering.pStencilAttachment = &depth;
         vkCmdBeginRendering(commands, &rendering);
-        if (view.cut) {
-            TracyVkZone(gpu_zones_, commands, "cut into");
-            record_cut_view(commands, view);
-        } else if (view.inside) {
-            TracyVkZone(gpu_zones_, commands, "from inside the ground");
-            record_view_from_inside(commands, view);
-        } else {
-            // Each its own zone, so that what costs is seen apart.
-            {
-                TracyVkZone(gpu_zones_, commands, "solids");
-                draw(commands, view, Group::Solids, with(pipeline_));
-            }
-            {
-                TracyVkZone(gpu_zones_, commands, "others");
-                draw(commands, view, Group::Others, with(pipeline_));
-            }
-            {
-                TracyVkZone(gpu_zones_, commands, "ground");
-                draw(commands, view, Group::Ground, with(pipeline_));
-            }
-            {
-                TracyVkZone(gpu_zones_, commands, "whole");
-                draw(commands, view, Group::Whole, with(pipeline_));
-            }
+        // Each its own zone, so that what costs is seen apart.
+        {
+            TracyVkZone(gpu_zones_, commands, "scenery");
+            draw(commands, view, Group::Scenery, with(pipeline_));
         }
-        if (scene.wires && !view.cut) {
+        {
+            TracyVkZone(gpu_zones_, commands, "others");
+            draw(commands, view, Group::Others, with(pipeline_));
+        }
+        if (scene.wires) {
             TracyVkZone(gpu_zones_, commands, "wires");
-            // The edges of the world's triangles, over what has been drawn
+            // The edges of the scenery's triangles, over what has been drawn
             // of them and hidden by whatever is nearer.
             How wires = with(wire_pipeline_);
             wires.colours = Colours::Edge;
             wires.writes_depth = false;
-            for (const Group group : {Group::Solids, Group::Ground}) {
-                draw(commands, view, group, wires);
-            }
+            draw(commands, view, Group::Scenery, wires);
         }
-        // Doorways, showing what is seen through them, or the background;
-        // drawn, like the world, only where a line of sight comes into the
-        // air, if it does not start there.
-        How doorways = with(view.cut ? cut_pipeline_ : pipeline_);
-        if (seen) {
-            doorways.pipeline = window_pipeline_;
-        }
+        // Doorways, showing what is seen through them, or the background.
+        How doorways = with(seen ? window_pipeline_ : pipeline_);
         doorways.colours = Colours::Background;
-        if (view.cut || view.inside) {
-            doorways.where = VK_COMPARE_OP_EQUAL;
-            doorways.with = kEntersBit;
-        }
         {
             TracyVkZone(gpu_zones_, commands, "doorways");
             draw(commands, view, Group::Doorways, doorways);
@@ -3776,48 +3568,17 @@ private:
         }
     }
 
-    // How a draw is coloured, numbered as mesh.slang's Draw has it: lit, or
-    // in the instances' own colours unlit, or that even in a picture that is
-    // coloured by position.
-    enum class Colours : std::uint8_t { Lit = 0, Flat = 1, Plain = 2, Background = 3, Edge = 4 };
-
-    // Which faces of what it draws are drawn: those seen from in front, as
-    // usual, or from behind, or both.
-    enum class Faces : std::uint8_t { Front, Back, Both };
+    // How a draw is coloured, numbered as mesh.slang's Draw has it: lit,
+    // in the background's colour, or as the dark of an edge.
+    enum class Colours : std::uint8_t { Lit = 0, Background = 1, Edge = 2 };
 
     // How a draw is made.
     struct How {
         VkPipeline pipeline = VK_NULL_HANDLE;
-        Faces faces = Faces::Front;
-        // Whether the nearer hides the further, and is remembered as nearer.
-        bool depth = true;
+        // Whether it is remembered as nearer, to hide what is further.
         bool writes_depth = true;
         Colours colours = Colours::Lit;
-        // Drawn only where the pixel's number, taking the bits of `of`,
-        // compares this way with `with`: the test is of `with` against the
-        // number, as Vulkan has it.
-        VkCompareOp where = VK_COMPARE_OP_ALWAYS;
-        std::uint32_t with = 0;
-        std::uint32_t of = 0xFF;
-        // What it does to the bits `changes` of the number wherever it is
-        // drawn: to those of a face seen from in front, and from behind.
-        VkStencilOp front = VK_STENCIL_OP_KEEP;
-        VkStencilOp back = VK_STENCIL_OP_KEEP;
-        std::uint32_t changes = 0;
     };
-
-    // Which faces Vulkan is to leave out for those to be the ones drawn.
-    [[nodiscard]] static VkCullModeFlags left_out(Faces faces) {
-        switch (faces) {
-        case Faces::Both:
-            return VK_CULL_MODE_NONE;
-        case Faces::Back:
-            return VK_CULL_MODE_FRONT_BIT;
-        case Faces::Front:
-            break;
-        }
-        return VK_CULL_MODE_BACK_BIT;
-    }
 
     [[nodiscard]] static How with(VkPipeline pipeline) {
         How how;
@@ -3835,7 +3596,6 @@ private:
         const DrawData data{
             .flat = static_cast<float>(how.colours),
             .first = list.first,
-            .listed = 1,
         };
         vkCmdPushConstants(commands, pipeline_layout_, kDrawStages, 0, sizeof(data), &data);
         constexpr std::uint32_t kStride = kCommandWords * sizeof(std::uint32_t);
@@ -3844,146 +3604,10 @@ private:
                                       list.room, kStride);
     }
 
-    // Draws some of the renderer's own slots, which are boxes.
-    void draw(VkCommandBuffer commands, Slots slots, const How& how) const {
-        if (slots.count == 0) {
-            return;
-        }
-        set(commands, how);
-        const DrawData data{
-            .flat = static_cast<float>(how.colours),
-            .first = slots.first,
-            .listed = 0,
-        };
-        vkCmdPushConstants(commands, pipeline_layout_, kDrawStages, 0, sizeof(data), &data);
-        const MeshRange& cube = meshes_.at(cube_.value);
-        vkCmdDrawIndexed(commands, cube.index_count, slots.count, cube.first_index,
-                         cube.first_vertex, 0);
-    }
-
     // Makes the draws that follow be made `how`.
     static void set(VkCommandBuffer commands, const How& how) {
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, how.pipeline);
-        vkCmdSetCullMode(commands, left_out(how.faces));
-        vkCmdSetDepthCompareOp(commands, how.depth ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_ALWAYS);
-        vkCmdSetDepthWriteEnable(commands, how.depth && how.writes_depth ? VK_TRUE : VK_FALSE);
-        const bool numbers = how.where != VK_COMPARE_OP_ALWAYS || how.changes != 0;
-        vkCmdSetStencilTestEnable(commands, numbers ? VK_TRUE : VK_FALSE);
-        vkCmdSetStencilOp(commands, VK_STENCIL_FACE_FRONT_BIT, VK_STENCIL_OP_KEEP, how.front,
-                          VK_STENCIL_OP_KEEP, how.where);
-        vkCmdSetStencilOp(commands, VK_STENCIL_FACE_BACK_BIT, VK_STENCIL_OP_KEEP, how.back,
-                          VK_STENCIL_OP_KEEP, how.where);
-        vkCmdSetStencilReference(commands, VK_STENCIL_FACE_FRONT_AND_BACK, how.with);
-        vkCmdSetStencilCompareMask(commands, VK_STENCIL_FACE_FRONT_AND_BACK, how.of);
-        vkCmdSetStencilWriteMask(commands, VK_STENCIL_FACE_FRONT_AND_BACK, how.changes);
-    }
-
-    // A view that is cut into: see Cut in scene.h.
-    void record_cut_view(VkCommandBuffer commands, const ViewCalls& view) const {
-        // Mark the pixels where a line of sight enters the place at all.
-        // The boxes of the place are drawn with the shader that leaves out
-        // what comes before a line enters, which keeps their far sides just
-        // where a line does enter: so the marks and everything drawn after
-        // them agree to the last pixel about which lines those are. The
-        // pixels start as the background, which is what such a line shows if
-        // it comes to nothing more.
-        How mark = with(mark_pipeline_);
-        mark.faces = Faces::Both;
-        mark.depth = false;
-        mark.colours = Colours::Plain;
-        mark.front = VK_STENCIL_OP_REPLACE;
-        mark.back = VK_STENCIL_OP_REPLACE;
-        mark.with = kEntersBit;
-        mark.changes = kEntersBit;
-        {
-            TracyVkZone(gpu_zones_, commands, "marking where it enters");
-            draw(commands, view.through, mark);
-        }
-        // There, count for every line of sight how many solid things the
-        // place where it enters is inside. Following the line on from there
-        // to where nothing is left, it comes out of each of those once more
-        // than it goes in, and out of every other as often as it goes in.
-        // The shader leaves out what comes before the line enters.
-        How count = with(count_pipeline_);
-        count.faces = Faces::Both;
-        count.depth = false;
-        count.where = VK_COMPARE_OP_EQUAL;
-        count.with = kEntersBit;
-        count.of = kEntersBit;
-        count.front = VK_STENCIL_OP_DECREMENT_AND_WRAP;
-        count.back = VK_STENCIL_OP_INCREMENT_AND_WRAP;
-        count.changes = kCountBits;
-        {
-            TracyVkZone(gpu_zones_, commands, "counting solids");
-            draw(commands, view, Group::Solids, count);
-        }
-        {
-            TracyVkZone(gpu_zones_, commands, "counting buried");
-            draw(commands, view, Group::Buried, count);
-        }
-        // Where that is none, the line enters into the air: draw the world
-        // beyond there as usual.
-        How world = with(cut_pipeline_);
-        world.where = VK_COMPARE_OP_EQUAL;
-        world.with = kEntersBit;
-        {
-            TracyVkZone(gpu_zones_, commands, "beyond: solids");
-            draw(commands, view, Group::Solids, world);
-        }
-        {
-            TracyVkZone(gpu_zones_, commands, "beyond: others");
-            draw(commands, view, Group::Others, world);
-            // Beyond a plane, a cut takes away what is in front of it of
-            // anything.
-            if (view.round_camera) {
-                draw(commands, view, Group::Whole, world);
-            }
-        }
-        {
-            TracyVkZone(gpu_zones_, commands, "beyond: ground");
-            draw(commands, view, Group::Ground, world);
-        }
-        // Where it is not, the cut goes through something solid: draw the
-        // face of the place that the line enters by, in the cut's colour.
-        // The mark alone is less than the mark with a count beside it.
-        How faces = with(pipeline_);
-        faces.faces = view.round_camera ? Faces::Back : Faces::Front;
-        faces.colours = Colours::Flat;
-        faces.where = VK_COMPARE_OP_LESS;
-        faces.with = kEntersBit;
-        {
-            TracyVkZone(gpu_zones_, commands, "faces of the cut");
-            draw(commands, view.into, faces);
-        }
-        // What no cut into a place's boxes takes anything away from.
-        if (!view.round_camera) {
-            TracyVkZone(gpu_zones_, commands, "not cut");
-            draw(commands, view, Group::Whole, with(pipeline_));
-        }
-    }
-
-    // A view from inside the ground: see View::inside in scene.h.
-    void record_view_from_inside(VkCommandBuffer commands, const ViewCalls& view) const {
-        // A line of sight comes out into the air where it passes through
-        // the ground's surface from behind. Mark those pixels, and start them
-        // as the background.
-        How mark = with(pipeline_);
-        mark.faces = Faces::Back;
-        mark.depth = false;
-        mark.colours = Colours::Background;
-        mark.back = VK_STENCIL_OP_REPLACE;
-        mark.with = kEntersBit;
-        mark.changes = kEntersBit;
-        draw(commands, view, Group::Ground, mark);
-        // There, the world as usual: whatever is seen is seen through one of
-        // those.
-        How world = with(pipeline_);
-        world.where = VK_COMPARE_OP_EQUAL;
-        world.with = kEntersBit;
-        for (const Group group : {Group::Solids, Group::Others, Group::Ground}) {
-            draw(commands, view, group, world);
-        }
-        draw(commands, view, Group::Whole, with(pipeline_));
+        vkCmdSetDepthWriteEnable(commands, how.writes_depth ? VK_TRUE : VK_FALSE);
     }
 
     bool submit(const Frame& frame, std::uint32_t screen_image) {
@@ -4049,13 +3673,8 @@ private:
 
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
-    // For a view as it is; for the world in a view that is cut into; for
-    // counting the solid things a cut goes through; and for marking where
-    // lines of sight enter the place cut into.
+    // For the world, and its edges.
     VkPipeline pipeline_ = VK_NULL_HANDLE;
-    VkPipeline cut_pipeline_ = VK_NULL_HANDLE;
-    VkPipeline count_pipeline_ = VK_NULL_HANDLE;
-    VkPipeline mark_pipeline_ = VK_NULL_HANDLE;
     VkPipeline wire_pipeline_ = VK_NULL_HANDLE;
     // For doorways, which show what is seen through them.
     VkPipeline window_pipeline_ = VK_NULL_HANDLE;
@@ -4090,8 +3709,6 @@ private:
     std::array<Opening, kMostPanes> windows_{};
     bool said_too_many_quads_ = false;
     bool said_too_many_draws_ = false;
-    // A cube from -1 to 1 on every axis, for the boxes of a cut.
-    MeshId cube_;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
     VkCommandPool utility_pool_ = VK_NULL_HANDLE;
     // The profiler's view of the GPU: nothing in a build without it.
@@ -4120,11 +3737,11 @@ private:
     // many instances of each group each bit of the views has. And for each
     // frame, the slots changed since its copy was last brought up to date,
     // with which frames each slot is listed for.
-    std::vector<InstanceData> slots_ = std::vector<InstanceData>(kOwnSlots);
+    std::vector<InstanceData> slots_;
     std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> free_slots_;
     std::array<std::array<std::uint32_t, kGroups>, 32> held_{};
     std::array<std::vector<std::uint32_t>, kFramesInFlight> changed_;
-    std::vector<std::uint8_t> changed_for_ = std::vector<std::uint8_t>(kOwnSlots);
+    std::vector<std::uint8_t> changed_for_;
     // cull.slang's passes, and what they are given.
     VkDescriptorSetLayout cull_set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout cull_layout_ = VK_NULL_HANDLE;
@@ -4176,7 +3793,6 @@ private:
 
     bool drawn_ = false;           // the world's and the interface's pictures hold a frame
     bool swapchain_stale_ = false; // the screen changed; make a new swapchain
-    bool as_drawn_ = false;        // the last frame is shown as drawn, not brought up by FSR 3
     float sharpening_ = 0.0F;      // how much the world is sharpened once it is brought up
     // How long the last frame drawn waited.
     Waited waited_;

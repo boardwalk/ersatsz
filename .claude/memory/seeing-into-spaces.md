@@ -1,9 +1,11 @@
 ---
 name: seeing-into-spaces
-description: How enclosed places are shown (2026-12-11) — one mesh per roofed space chosen on the CPU, the current space drawn whole, the next seen through doorways by the character's line of sight, nothing else underground; camera free under a roof and kept above ground outdoors; the user's notes and steers
+description: ENDED 2026-12-21, cut view removed; history of how enclosed places were shown (2026-12-11) — one mesh per roofed space chosen on the CPU, the current space drawn whole, the next seen through doorways by the character's line of sight, nothing else underground; camera free under a roof and kept above ground outdoors; the user's notes and steers
 metadata:
   type: project
 ---
+
+**Ended 2026-12-21:** the cut view and the view from inside the ground were taken out, by the user's choice, once the camera was kept out of walls and the ground by bzr's sweep (see [[camera-rework]]). The user found the cut underbaked (walls snapping in one frame as the camera moved into them); its allure was really a dungeon map, which is to be designed separately, likely from per-piece instances hidden by view bits. Spaces stay: the camera's outdoors framing uses the place looked into. `ersatsz-viewcheck` and the awkward dungeons went with it. What follows is the history.
 
 On 2026-12-11 the user chose enclosing the dungeon as the next step (see [[next-directions]]) and asked for: an entrance from above ground ("a flat space with a hole in the ground" is fine; "you're above ground, you find a dungeon, you travel into said dungeon, and then maybe you turn around and come back out", likened to entering a pipe in Super Mario); "some sort of loop or additional path", because real spaces are "a little bit more confined" with "multiple choices" at points and should feel "more real rather than a bit of a diorama"; and for all of it to exercise the camera, which "may need some tweaking".
 

@@ -586,7 +586,7 @@ MODULES = [
         libraries=("tracy",),
         sdl=True,
     ),
-    # --- The checks: `build.py check` runs all but view and land.
+    # --- The checks: `build.py check` runs all but land.
     # What they share, included as "common/check.h".
     Module("checks", folder="checks/common"),
     check("sim", uses=("logging", "assets", "record", "world", "land", "dungeon", "places", "physics", "sim", "bot")),
@@ -614,8 +614,7 @@ MODULES = [
             "net",
         ),  # fmt: skip
     ),
-    # Run by hand: they draw, or take long.
-    check("view", uses=("logging", "work", "view", "render", "image", "record", "world", "land", "dungeon", "places")),
+    # Run by hand: it takes long.
     check(
         "land",
         uses=(

@@ -6,7 +6,7 @@
 - [World coordinates](world-coordinates.md) — agreed and built 2026-12-11: 256 m sectors, 21 bits per axis in a 64-bit id, float offset, home at the midpoint, column partitions; half-metre grid of pieces (boxes, ramps), not blocks
 - [Design direction](design-direction.md) — grid-aligned platforming + forgiving hack-and-slash, seamless world; dungeons are 2D-Zelda-in-3D made by rule at run time (plans with matching keys and doors, an exit portal, room pieces in an envelope), platforming secondary there; readability is a priority
 - [Next directions](next-directions.md) — four directions floated 2026-12-11; enclosure done and committed 2026-12-12; user then leaned towards extreme render distance with LOD next, undecided when written
-- [Seeing into spaces](seeing-into-spaces.md) — how dungeons are shown: cut the view against the declared boxes of the place looked into, rooms and the open air alike (stencil count + arithmetic in the shader); world is ordinary closed meshes; checked by `--viewcheck`; only the camera decides; full history, dead ends and the user's steers
+- [Seeing into spaces](seeing-into-spaces.md) — ended 2026-12-21: the cut view and the view from inside the ground removed, camera kept out of walls instead; a dungeon map to be designed apart; full history, dead ends and the user's steers
 - [User background](user-background.md) — experienced game dev, Rust and C++; wants code-first, bottom-up, step-by-step
 - [Work on main](work-on-main.md) — commit on main; no feature branches unless told; the interface branch (2026-12-17) was a one-off, now merged
 - [Geometry constraints](geometry-constraints.md) — thousands of varied pieces, nothing pairwise, rendering must not depend on grid size or on exact joined-up surfaces; 2026-12-13 the placement rule was dropped: a piece is a shape, a position and a whole-number turn
@@ -17,7 +17,7 @@
 - [Sanitizers on request](sanitizers-on-request.md) — 2026-12-17: asan/tsan only when asked; CI checks debug and release only
 - [Discuss before reworking](discuss-before-reworking.md) — on design-shaping notes, reply with diagnosis, rules and choices, and wait for a steer before changing code
 - [Keep it forgiving](keep-it-forgiving.md) — never override the user's tuning or tune harder; bot runs don't measure difficulty
-- [Verifying builds](verifying-builds.md) — build.py commands, checksum and screenshot checks, `ersatsz-viewcheck` and `ersatsz-landcheck` by hand; the client's options trimmed 2026-12-18 (no walk since 2026-12-15), what has run on which machine, how CI results reach me
+- [Verifying builds](verifying-builds.md) — build.py commands, checksum and screenshot checks, `ersatsz-landcheck` by hand (the view check went 2026-12-21); the client's options trimmed 2026-12-18 (no walk since 2026-12-15), what has run on which machine, how CI results reach me
 - [Frame capture](frame-capture.md) — 2026-12-16: every windowed session recorded; --replay draws any frame; use it, not temporary patches; 2026-12-19 reworked: a recording is what the host told, which has every player's camera per tick; no device events; any session local or remote
 - [Landscape and far view](landscape-and-far-view.md) — 2026-12-12: terrain is full 3D, no heightfield; mild curve plus haze; planet size open; say "pieces", not "tiles"
 - [Pushing](pushing.md) — the user pushes themselves; do not ask or offer after a commit

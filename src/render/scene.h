@@ -77,14 +77,11 @@ struct FarForm {
 
 // Which of a view's groups an instance is drawn in: see View.
 enum class Group : std::uint8_t {
-    Solids = 0,
+    Scenery = 0,
     Others = 1,
-    Whole = 2,
-    Ground = 3,
-    Buried = 4,
-    Doorways = 5,
+    Doorways = 2,
 };
-constexpr std::size_t kGroups = 6;
+constexpr std::size_t kGroups = 3;
 
 // The most sizes of block a view's ground is drawn in, each with a far form
 // of its own: see View::rings.
@@ -94,7 +91,7 @@ constexpr std::size_t kMostRings = 12;
 // is taken out: see Renderer::put. A face seen from behind is not drawn.
 struct Instance {
     MeshId mesh;
-    Group group = Group::Solids;
+    Group group = Group::Scenery;
     // The views it is drawn in: each whose `seen` is one of these bits.
     std::uint32_t views = 0;
     // Where it is measured from, in whole metres, as Scene::origin is; and
@@ -109,8 +106,7 @@ struct Instance {
     // How much of it is drawn, from nothing to all of it: less than all is
     // drawn at a share of the pixels it covers, scattered evenly over them
     // and the same pixels for everything, so that something can come into
-    // view a little at a time. A solid thing is drawn front and back at the
-    // same pixels, so a cut still finds it closed.
+    // view a little at a time.
     float shown = 1.0F;
     // Where it was drawn the frame before, measured from `at` too, if it has
     // moved since: so that what is gathered from frame to frame follows it.
@@ -124,67 +120,15 @@ struct InstanceId {
     std::uint32_t value = 0;
 };
 
-// A box with its sides square to the axes.
-struct Box {
-    Vec3 low;
-    Vec3 high;
-};
-
-// The most boxes a cut's place can be made of; any more are ignored.
-constexpr std::size_t kMaxCutBoxes = 16;
-
-// A cut into a view: a place to look into, whatever is in the way.
-//
-// Along every line of sight, whatever comes before the line first enters the
-// place is left out, and from there on everything is drawn as usual: the
-// scene's background shows where the line comes to nothing after that. Where
-// a line enters the place inside something solid, the solid thing is shown
-// cut through, in one flat colour, as in a drawing of a building with a wall
-// taken off. A line that never enters the place shows that colour too.
-//
-// The camera must be outside the place: from inside it there is nothing to
-// cut.
-//
-// The place is either some boxes, or everything beyond a plane, which is how
-// what is seen through a doorway is drawn: from wherever the camera is,
-// whatever it is inside, and as if the line of sight began at the doorway.
-struct Cut {
-    // The boxes that between them make up the place. They may touch or
-    // overlap.
-    std::vector<Box> into;
-    // The colour of a solid thing where the cut goes through it, and of
-    // everything along a line of sight that never enters the place.
-    Color face;
-    // Or the plane the place is beyond: what is `from` or more along
-    // `toward`, in the scene's units. The boxes are not looked at if there is
-    // one.
-    struct Plane {
-        Vec3 toward;
-        float from = 0.0F;
-    };
-    std::optional<Plane> beyond;
-};
-
 // One picture of a world, of the instances the renderer keeps.
 //
 // They are drawn in groups:
 //
-// - Solids: solid things. Each mesh must be closed, with no holes in its
-//   skin, for a cut to tell where it goes through one; they may touch and
-//   overlap one another freely.
-// - Others: anything else, a mesh that is not closed, or that should not show
-//   a cut face. A cut takes away what is in front of it all the same.
-// - Whole: things that no cut into a place's boxes takes anything away from.
-//   A cut beyond a plane takes away what is in front of it, as of the others.
-// - Ground: the surface of the ground, sheets with the ground on one side of
-//   them and air on the other, seen only from the air's side. A cut takes
-//   away what is in front of it, as it does of anything.
-// - Buried: the ground that those are the surface of, as closed shapes.
-//   Never drawn: only there for a cut to tell when it goes through the
-//   ground.
+// - Scenery: the pieces the world is made of, and the surface of the ground:
+//   what the wires show the edges of.
+// - Others: everything else, such as characters and things.
 // - Doorways: wherever one is drawn, what is seen through it shows, which is
-//   the scene's `through`; or the background, if there is none. They are cut
-//   like the world.
+//   the scene's `through`; or the background, if there is none.
 struct View {
     // Which instances it draws: those that have this bit, from 0 to 31,
     // among their views.
@@ -192,17 +136,15 @@ struct View {
     // How each size of block of the ground turns into its far form, by its
     // ring: see Instance::ring. No more than kMostRings.
     std::vector<FarForm> rings;
-    // With no cut, a view is all of the above as any renderer would draw it.
-    std::optional<Cut> cut;
-    // Set when the camera is in the ground, and there is no cut: the colour
-    // of the ground's inside. A line of sight shows the world only from
-    // where it comes out through the ground's surface into the air, and one
-    // that never does shows this.
-    std::optional<Color> inside;
+    // If it has one, the plane it keeps what is beyond: only what is
+    // `from` or more along `toward`, in the scene's units, is drawn. What is
+    // seen through a doorway is beyond the doorway on the far side.
+    struct Plane {
+        Vec3 toward;
+        float from = 0.0F;
+    };
+    std::optional<Plane> beyond;
 };
-
-// How far apart the peaks are in a picture coloured by position.
-constexpr float kPositionWave = 8.0F;
 
 struct Camera {
     Vec3 position{0.0F, 0.0F, 10.0F};
@@ -298,14 +240,9 @@ struct Scene {
     Vec3 light_direction{-0.4F, -1.0F, -0.3F};
     View view;
     // For looking at how things are made: draws the edges of every triangle
-    // of the world over the picture, as dark lines, wherever the triangle
-    // itself is seen. Not in a view that is cut into.
+    // of the scenery over the picture, as dark lines, wherever the triangle
+    // itself is seen.
     bool wires = false;
-    // For checking pictures: colours every surface by where it is and by
-    // nothing else. Each of red, green and blue goes from 0 to 1 and back
-    // along one axis of the scene, every `kPositionWave` units. Shown just
-    // as it is drawn, at the picture's size, not brought up by FSR 3.
-    bool positions = false;
 };
 
 // The most panes a picture can have.

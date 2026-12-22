@@ -7,11 +7,11 @@
 // May be in sight: its mesh's box, moved as the instance is, wider by as
 // far as the ground's far form moves a corner sideways and lower by as far
 // as the world's curve takes its furthest side down, is not wholly outside
-// any side of what the camera sees, nor of the plane a cut by one keeps
-// what is beyond. Those four sides meet at the camera, so nothing behind it
-// is drawn; but nothing is left out for being nearer than the nearest it
-// sees, or further than the furthest, since a cut counts the sides of
-// things wherever they are along the line of sight.
+// any side of what the camera sees, nor of the plane that a view seen
+// through a doorway keeps what is beyond. Those four sides meet at the
+// camera, so nothing behind it is drawn. Nothing is left out for being
+// nearer than the nearest it sees, or further than the furthest: the
+// furthest is far, and drawing finds the few nearer than the nearest.
 //
 // In three passes over the slots, each a workgroup of kWide at a time:
 // `count` counts how many of each list each workgroup has, `scan` works out
@@ -20,7 +20,7 @@
 // work buffer, which the draws read their counts from.
 
 // The same as the renderer's.
-static const uint kGroups = 6;
+static const uint kGroups = 3;
 static const uint kViews = 8;
 static const uint kLists = kGroups * kViews;
 static const uint kWide = 64;

@@ -61,14 +61,8 @@ public:
     void read_from(VkImageView color, VkImageView depth, VkImageView moved);
 
     // Chooses the jitter of a frame about to be drawn at `render`, of a
-    // picture `size` big; none unless `moving`, for a frame that will be
-    // shown as drawn, not given to record.
-    void choose_jitter(Extent render, Extent size, bool moving);
-    // Begins gathering again with the next frame recorded, the frames since
-    // the last having been left out.
-    void forget() {
-        history_.any = false;
-    }
+    // picture `size` big.
+    void choose_jitter(Extent render, Extent size);
     // `view_projection` moved by the frame's jitter; and how far that moves
     // the picture in clip space, right and down.
     [[nodiscard]] Mat4 jittered(const Mat4& view_projection) const;

@@ -32,3 +32,5 @@ Step 4 committed as 26bc844. Step 5 built 2026-12-16 (uncommitted when written):
 Step 5 committed as 2fd45ea. Step 6 built 2026-12-16 (uncommitted when written): outdoor framings in `framing()` in camera.cpp, outdoors = `!here_`, distances 5.0/6.5 m (bzr's ratios on the user's 4/5; flagged to the user, alternative was the user's 4/5 outdoors with bzr's 3/3.8 indoors). Only the land picture changed.
 
 Step 6 committed as df38964 (the user chose to keep the field of view as built: one fixed top-to-bottom angle, Hor+, outdoor widening added in degrees to it). Step 7 (portal step 3) built 2026-12-16 (uncommitted when written); see [[portals]].
+
+**Walls built 2026-12-21** (commit 610deb5): bzr's sweep and look-ahead, as `docs/camera.md` Walls says; settings `wall_room`, `wall_ease`, `wall_release`, `wall_ahead` in the camera section; `sim::Simulation::clear_along` sweeps a ball against still bodies; `ease::Shortfall` is bzr's Reach. Done so that the cut view could go.

@@ -585,9 +585,6 @@ clean.
 
 ## Checks
 
-- **`ersatsz-viewcheck 40` takes 18 s** at `--size 480x270`, and over a minute at
-  the default size: over the 10 s limit. It is run by hand, not by
-  `build.py check`.
 - **The simulation's checksum (`CHECK_CHECKSUM`) has only been checked on
   x86-64 Linux.**
 - **The render checks are slow on software Vulkan.** With FSR 3 a

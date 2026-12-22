@@ -4,7 +4,6 @@
 #include "view/land_mesh.h"
 #include "view/piece_mesh.h"
 #include "work/work.h"
-#include "world/spaces.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -20,10 +19,6 @@
 namespace view {
 
 namespace {
-
-// A view is cut into the boxes of a space, and the renderer takes only so
-// many: whatever makes spaces keeps to as many.
-static_assert(world::kMostSpaceBoxes <= render::kMaxCutBoxes);
 
 render::Vec3 to_render(world::Vec3 value) {
     return {value.x, value.y, value.z};
@@ -197,7 +192,7 @@ render::Instance tile_instance(std::size_t level, world::Cell corner, render::Me
     const Anchor anchor = anchor_of(at);
     return {
         .mesh = mesh,
-        .group = render::Group::Ground,
+        .group = render::Group::Scenery,
         .views = views,
         .at = anchor.at,
         .transform =
@@ -364,31 +359,6 @@ world::Cell origin_of(const std::vector<world::Piece>& pieces) {
                           : world::chunk_of(world::cell_of(pieces.front().at));
 }
 
-// The blocks of a land's ground round each of some spaces, which is what a
-// cut into one of them goes through, for a land drawn in blocks of several
-// sizes.
-std::vector<world::Piece> ground_round(const world::Land& land,
-                                       const std::vector<world::Space>& spaces) {
-    std::vector<world::Piece> ground;
-    if (land.levels < 2) {
-        return ground;
-    }
-    const auto snapped = [&land](std::int32_t cell) {
-        return world::floor_divide(cell, 2 * land.block) * 2 * land.block;
-    };
-    for (const world::Space& space : spaces) {
-        for (const world::Box& box : space.boxes) {
-            const std::int32_t x = snapped(box.low.x) - (2 * land.block);
-            const std::int32_t z = snapped(box.low.z) - (2 * land.block);
-            const std::vector<world::Piece> round = land::land_ground(
-                land, x, z, snapped(box.low.x + box.size.x) + (4 * land.block) - x,
-                snapped(box.low.z + box.size.z) + (4 * land.block) - z);
-            ground.insert(ground.end(), round.begin(), round.end());
-        }
-    }
-    return ground;
-}
-
 // Makes again, at once, every tile of a land's surface that is drawn and
 // has any of a box under it, seen from above.
 void remake_tiles(render::Renderer& renderer, const world::Land& land, LevelMeshes& meshes,
@@ -423,7 +393,6 @@ LevelMeshes share_meshes(render::Renderer& renderer, const world::Level& level,
                          world::Cell round, std::uint32_t views) {
     LevelMeshes meshes{
         .pieces = pieces.pieces,
-        .buried = pieces.buried,
         .ground = {},
         .round = round,
         .making = {},
@@ -456,7 +425,6 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
         };
         return {
             .pieces = {pieces},
-            .buried = {},
             .ground = {},
             .round = {},
             .making = {},
@@ -464,27 +432,16 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
             .views = 0,
         };
     }
-    // The blocks of ground are stood on and counted, and what is drawn of
-    // the ground is the land's surface, in blocks that double in size with
-    // each level out.
+    // The blocks of ground are stood on, and what is drawn of the ground is
+    // the land's surface, in blocks that double in size with each level out.
     const world::Land& land = *level.land;
     const auto split = level.pieces.begin() + static_cast<std::ptrdiff_t>(land.ground_pieces);
-    // The ground that a cut can go through: all of it, for a stretch of land
-    // on its own, and otherwise what is round each of the level's spaces.
-    std::vector<world::Piece> buried(level.pieces.begin(), split);
-    const std::vector<world::Piece> round = ground_round(land, level.spaces);
-    buried.insert(buried.end(), round.begin(), round.end());
     const LevelMeshes::Placed pieces{
         .mesh = renderer.add_mesh(pieces_mesh({split, level.pieces.end()}, origin)),
         .origin = origin,
     };
-    const LevelMeshes::Placed ground{
-        .mesh = renderer.add_mesh(pieces_mesh(buried, origin)),
-        .origin = origin,
-    };
     return {
         .pieces = {pieces},
-        .buried = {ground},
         .ground = {},
         .round = land.centre,
         .making = {},
@@ -493,17 +450,9 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
     };
 }
 
-SiteMade make_site(const world::Land* land, const world::Level& site) {
-    SiteMade made{
-        .origin = origin_of(site.pieces),
-        .pieces = {},
-        .buried = std::nullopt,
-    };
-    made.pieces = render::pack(pieces_mesh(site.pieces, made.origin));
-    if (land != nullptr) {
-        made.buried = render::pack(pieces_mesh(ground_round(*land, site.spaces), made.origin));
-    }
-    return made;
+SiteMade make_site(const world::Level& site) {
+    const world::Cell origin = origin_of(site.pieces);
+    return {.origin = origin, .pieces = render::pack(pieces_mesh(site.pieces, origin))};
 }
 
 void remake_land(render::Renderer& renderer, const world::Level& level,
@@ -625,52 +574,13 @@ std::vector<render::FarForm> rings(const LevelMeshes& meshes, const world::Posit
 
 } // namespace
 
-render::View view_into(const world::Level& level, const LevelMeshes& meshes, Place place,
-                       const world::Position& eye, const world::Position& looked_at,
-                       const world::Position& measured_from, std::uint32_t seen) {
-    render::View view{
-        .seen = seen,
-        .rings = rings(meshes, looked_at, measured_from),
-        .cut = std::nullopt,
-        .inside = std::nullopt,
-    };
-    // A camera inside the place it looks into needs nothing taken away, and
-    // nor does one in the open air that looks into a place inside it.
-    const world::Space& into = place ? level.spaces[*place] : level.sky;
-    const bool within = place && world::open_to_sky(level, *place);
-    // Over a land, the open air is declared as everywhere, and a camera is
-    // out of it only in the ground. A room or a trench under the ground is a
-    // hollow in it, not ground.
-    const bool buried = level.land && land::in_ground(*level.land, meshes.round, eye);
-    if (place && world::inside(into, eye)) {
-        return view;
-    }
-    if (world::inside(into, eye) || (within && world::inside(level.sky, eye) && !buried)) {
-        // A camera in the ground that looks into the open air sees nothing
-        // of it.
-        if (buried) {
-            view.inside = kDark;
-        }
-        return view;
-    }
-    render::Cut cut{.into = {}, .face = kDark, .beyond = std::nullopt};
-    for (const world::Box& box : into.boxes) {
-        const render::Vec3 low =
-            to_render(world::from_to(measured_from, world::position_of(box.low)));
-        cut.into.push_back({.low = low, .high = low + to_render(world::to_metres(box.size))});
-    }
-    view.cut = std::move(cut);
-    return view;
-}
-
-render::View view_beyond(const LevelMeshes& meshes, const render::Cut::Plane& plane,
-                         const world::Position& looked_at, const world::Position& measured_from,
-                         std::uint32_t seen) {
+render::View view_of(const LevelMeshes& meshes, const world::Position& looked_at,
+                     const world::Position& measured_from, std::uint32_t seen,
+                     std::optional<render::View::Plane> beyond) {
     return {
         .seen = seen,
         .rings = rings(meshes, looked_at, measured_from),
-        .cut = render::Cut{.into = {}, .face = kDark, .beyond = plane},
-        .inside = std::nullopt,
+        .beyond = beyond,
     };
 }
 
@@ -743,7 +653,7 @@ std::vector<render::Instance> instances_of(const std::vector<LevelMeshes::Placed
         const Anchor anchor = anchor_of(at);
         instances.push_back({
             .mesh = what.mesh,
-            .group = render::Group::Solids,
+            .group = render::Group::Scenery,
             .views = 0,
             .at = anchor.at,
             .transform = render::transform(to_render(world::from_to(anchor.from, at)), {},
@@ -760,10 +670,6 @@ std::vector<render::Instance> instances_of(const std::vector<LevelMeshes::Placed
 
 std::vector<render::Instance> piece_instances(const LevelMeshes& meshes) {
     return instances_of(meshes.pieces);
-}
-
-std::vector<render::Instance> buried_instances(const LevelMeshes& meshes) {
-    return instances_of(meshes.buried);
 }
 
 } // namespace view
