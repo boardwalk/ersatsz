@@ -43,21 +43,24 @@ std::unique_ptr<session::Server> level_host(const game::Recipe& recipe, bool bot
         game::host(std::move(made->level), std::nullopt, nullptr, bot, recipe));
 }
 
-std::unique_ptr<session::Server> world_host(const WorldSetup& setup) {
+std::unique_ptr<session::Server> world_host(const WorldSetup& setup, bool* taken) {
     // The level's land points into the land of the map, so the host keeps
     // that for as long as it is.
     const game::Recipe recipe = game::world_recipe(
         setup.level, setup.start.value_or(game::kWorldStart), land::kLandBlock, setup.levels);
     std::optional<game::Level> made = game::make_level(recipe, setup.map);
     if (!made) {
+        logging::error(kLog, "no world can be made from the map at {}", setup.map);
         return nullptr;
     }
-    std::optional<game::Opened> opened = game::open_world(*made->map, {
-                                                                          .start = setup.start,
-                                                                          .keep = setup.keep,
-                                                                          .block = land::kLandBlock,
-                                                                          .levels = setup.levels,
-                                                                      });
+    std::optional<game::Opened> opened = game::open_world(*made->map,
+                                                          {
+                                                              .start = setup.start,
+                                                              .keep = setup.keep,
+                                                              .block = land::kLandBlock,
+                                                              .levels = setup.levels,
+                                                          },
+                                                          taken);
     if (!opened) {
         return nullptr;
     }

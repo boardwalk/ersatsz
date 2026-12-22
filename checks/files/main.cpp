@@ -56,6 +56,16 @@ int run() {
     expect(files::append(log, "first\n") && files::append(log, "second\n") &&
                files::read(log) == "first\nsecond\n",
            "what is added goes on the end, and the file and its folder are made");
+
+    const std::filesystem::path claimed = folder / "claims" / "one.lock";
+    bool taken = true;
+    std::optional<files::Claim> claim = files::Claim::of(claimed, taken);
+    expect(claim && !taken, "a file that is not there is made and claimed");
+    expect(!files::Claim::of(claimed, taken) && taken, "and is claimed only once");
+    claim.reset();
+    expect(files::Claim::of(claimed, taken) && !taken, "until that is given up");
+    expect(!files::Claim::of(folder / "a-folder", taken) && !taken,
+           "what cannot be claimed at all is not said to be taken");
     return check::summary("ersatsz-filescheck");
 }
 

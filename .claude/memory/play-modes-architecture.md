@@ -439,7 +439,7 @@ joins one, drawing other clients' characters, noticing clients that go;
   open}` replaces the makers' `away`; `make_joined_stage(JoinSetup)`.
   Options `--serve PORT`, `--open PORT`, `--join HOST[:PORT]`;
   `--player` is optional now (a joiner without it is a new character);
-  a server keeps in `<own>/server`. The stage draws every character in
+  a server keeps in `<own>/world`, as playing alone does (it had `<own>/server` until 2026-12-22: the user wants it flat under the game's folder, and more than one world is the player's to manage with `--keep`; joining keeps nothing of the world). A host claims the world (`files::Claim`, `world/open.lock`) and one that is open is refused; `ersatsz-store` does not claim. The stage draws every character in
   the simulation that is no seat's (`Shared::strangers`). hostcheck:
   two clients and a host joined only by the transport over a made-up
   network losing a tenth; one goes and its player leaves. Run by hand:

@@ -303,8 +303,10 @@ std::unique_ptr<MenuStage> make_menu_stage(render::Renderer& renderer, const Joi
 // that is kept in assets and every other somewhere chosen by chance.
 // Whenever the player goes into the dungeon of the site they are going to,
 // the next is placed, and the world is kept. With `bot`, a bot walks the
-// way. Nothing if there is no map, or what is kept cannot be read.
-std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup);
+// way. Nothing if there is no map, or what is kept cannot be read; `taken`
+// is then whether it is open already (game::open_world).
+std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup,
+                                        bool* taken = nullptr);
 
 // The stage of a recording being played: there is no host, only what one
 // told, as the recording kept it, of which `before` went before the first

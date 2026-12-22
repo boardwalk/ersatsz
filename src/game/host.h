@@ -2,6 +2,7 @@
 
 #include "account/account.h"
 #include "bot/walker.h"
+#include "files/files.h"
 #include "game/locks.h"
 #include "game/seam.h"
 #include "game/shelf.h"
@@ -52,6 +53,9 @@ struct WorldState {
     std::unique_ptr<places::Places> places;
     // The things as they were kept, until the simulation has them.
     std::optional<sim::ThingsKept> things;
+    // What keeps every other host out of the store, given up after it is
+    // closed.
+    std::optional<files::Claim> claim;
     std::unique_ptr<store::Store> store;
     // Where the places read the sites that are kept from, as they are
     // wanted: the store.
@@ -89,8 +93,10 @@ struct Opened {
 // Reads what has been placed and unlocked in the world from where it is
 // kept, or begins it anew. Nobody is in it yet: a host has players join.
 // Nothing, and says why, if what is kept cannot be read, or there is no
-// land there.
-std::optional<Opened> open_world(const land::MapLand& map, const WorldSetup& setup);
+// land there; or if it is open already, here or in another program, since
+// each would write over what the other keeps: then `taken` is made true.
+std::optional<Opened> open_world(const land::MapLand& map, const WorldSetup& setup,
+                                 bool* taken = nullptr);
 
 class Host final : public session::Game {
 public:

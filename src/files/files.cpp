@@ -5,6 +5,17 @@
 #include <iterator>
 #include <system_error>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
 namespace files {
 
 namespace {
@@ -74,5 +85,51 @@ bool append(const std::filesystem::path& path, std::string_view bytes) {
     out.flush();
     return static_cast<bool>(out);
 }
+
+#ifdef _WIN32
+
+std::optional<Claim> Claim::of(const std::filesystem::path& path, bool& taken) {
+    make_folder_of(path);
+    // Opened to be shared with nobody.
+    HANDLE const file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    taken = file == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
+    if (file == INVALID_HANDLE_VALUE) {
+        return std::nullopt;
+    }
+    return Claim(reinterpret_cast<std::intptr_t>(file));
+}
+
+Claim::~Claim() {
+    if (held_ != kNone) {
+        CloseHandle(reinterpret_cast<HANDLE>(held_));
+    }
+}
+
+#else
+
+std::optional<Claim> Claim::of(const std::filesystem::path& path, bool& taken) {
+    make_folder_of(path);
+    taken = false;
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): the system's own.
+    const int file = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (file < 0) {
+        return std::nullopt;
+    }
+    if (flock(file, LOCK_EX | LOCK_NB) != 0) {
+        taken = errno == EWOULDBLOCK;
+        close(file);
+        return std::nullopt;
+    }
+    return Claim(file);
+}
+
+Claim::~Claim() {
+    if (held_ != kNone) {
+        close(static_cast<int>(held_));
+    }
+}
+
+#endif
 
 } // namespace files

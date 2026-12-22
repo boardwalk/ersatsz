@@ -15,10 +15,12 @@ namespace client {
 
 // The host of a level on its own, made from a recipe; and of the world, as
 // the world scene has it. Nothing if nothing makes a level from that, or
-// what is kept of the world cannot be read. With `bot`, a bot plays for
+// what is kept of the world cannot be read; `taken` is then whether it is
+// open already (game::open_world). With `bot`, a bot plays for
 // every player.
 [[nodiscard]] std::unique_ptr<session::Server> level_host(const game::Recipe& recipe, bool bot);
-[[nodiscard]] std::unique_ptr<session::Server> world_host(const WorldSetup& setup);
+[[nodiscard]] std::unique_ptr<session::Server> world_host(const WorldSetup& setup,
+                                                          bool* taken = nullptr);
 
 // An end's own keys (net/noise.h), as kept in a file: read from it, or made
 // and written there if it is not there yet, for the end to be the same one

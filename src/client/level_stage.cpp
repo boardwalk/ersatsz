@@ -2749,8 +2749,9 @@ std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, b
     return level_stage(renderer, game::trial_land_recipe(levels), how, false, steady);
 }
 
-std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup) {
-    std::unique_ptr<session::Server> host = world_host(setup);
+std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup,
+                                        bool* taken) {
+    std::unique_ptr<session::Server> host = world_host(setup, taken);
     if (!host) {
         return nullptr;
     }

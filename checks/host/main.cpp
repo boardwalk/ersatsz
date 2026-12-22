@@ -1193,6 +1193,19 @@ Answered ask(session::Server& host, session::Link& link, std::vector<session::As
     return all;
 }
 
+// A world whose host stopped before it kept anything of its own is still
+// that world when it is opened again.
+void checks_begun(const std::shared_ptr<const land::MapLand>& map,
+                  const std::filesystem::path& keep) {
+    const game::WorldSetup setup = {.start = std::nullopt, .keep = keep, .block = 4, .levels = 11};
+    account::Realm realm{};
+    if (const std::optional<game::Opened> begun = game::open_world(*map, setup)) {
+        realm = begun->state.realm;
+    }
+    const std::optional<game::Opened> again = game::open_world(*map, setup);
+    expect(again && again->state.realm == realm, "a world only begun is the same one again");
+}
+
 // A host that keeps a world keeps accounts in it: every seat says who it is
 // before its player is let in, and then has its own account's characters
 // and no others.
@@ -1656,6 +1669,9 @@ void checks_world(const std::shared_ptr<const land::MapLand>& map,
         return;
     }
     checks_sites_sound(kept_first->placement);
+    bool taken = false;
+    expect(!game::open_world(*map, setup, &taken) && taken,
+           "a world that is open is not opened by another");
     // What it kept of its things, by the column each is over.
     const std::vector<std::string> left_things = kept_things(*again->state.store);
     expect(count_of(left_things, "baddie") == 3 && count_of(left_things, "door") >= 2 &&
@@ -2152,6 +2168,8 @@ int run(const char* map_path) {
     check::Folder keep("hostcheck");
     checks_parts(map);
     checks_world(map, keep.path(), map_path);
+    keep.empty();
+    checks_begun(map, keep.path());
     keep.empty();
     checks_placed(map, keep.path());
     keep.empty();

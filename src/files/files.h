@@ -1,4 +1,4 @@
-// Reading a file whole, and writing one whole or not at all.
+// Reading a file whole, writing one whole or not at all, and claiming one.
 #pragma once
 
 #include <cstdint>
@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace files {
 
@@ -36,5 +37,32 @@ enum class Readers : std::uint8_t {
 // they are not there. A program stopped as it writes may leave only some of
 // them.
 [[nodiscard]] bool append(const std::filesystem::path& path, std::string_view bytes);
+
+// A file claimed: while this is, no other claim on it is given, to this
+// program or another. The system gives it up when the program ends, however
+// it does, so what is left of the file says nothing.
+class Claim {
+public:
+    // Claims a file, making it, and the folder it is in, if they are not
+    // there. Nothing if it cannot be; then `taken` is whether that is because
+    // it is claimed already.
+    [[nodiscard]] static std::optional<Claim> of(const std::filesystem::path& path, bool& taken);
+
+    Claim(Claim&& other) noexcept : held_(std::exchange(other.held_, kNone)) {}
+    Claim& operator=(Claim&& other) noexcept {
+        std::swap(held_, other.held_);
+        return *this;
+    }
+    Claim(const Claim&) = delete;
+    Claim& operator=(const Claim&) = delete;
+    ~Claim();
+
+private:
+    // What the system knows the open file by, of whichever system.
+    static constexpr std::intptr_t kNone = -1;
+    explicit Claim(std::intptr_t held) : held_(held) {}
+
+    std::intptr_t held_ = kNone;
+};
 
 } // namespace files

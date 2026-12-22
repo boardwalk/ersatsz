@@ -60,6 +60,8 @@ const logging::Tag kLog("game");
 // (see record/fields.h).
 constexpr std::uint64_t kFormat = 9;
 constexpr const char* kWorldFolder = "world";
+// In that folder, claimed by the host that has the world open.
+constexpr const char* kClaimFile = "open.lock";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kThingsKey = "world/things";
 constexpr std::string_view kSites = "site/";
@@ -102,10 +104,19 @@ template <typename T> bool read_record(std::string_view bytes, T& thing) {
 }
 
 // Opens the store a world is kept in, in the folder called world of the
-// folder things are kept in. One kept another way than this is moved aside,
-// and a new one begun. Nothing, and says why, if it cannot be opened.
-std::unique_ptr<store::Store> open_store(const std::filesystem::path& keep) {
+// folder things are kept in, claimed first for this host alone. One kept
+// another way than this is moved aside, and a new one begun. False, and says
+// why, if it cannot be opened; `taken` is whether another host has it.
+bool open_store(const std::filesystem::path& keep, WorldState& state, bool& taken) {
     const std::filesystem::path folder = keep / kWorldFolder;
+    const std::filesystem::path claimed = folder / kClaimFile;
+    state.claim = files::Claim::of(claimed, taken);
+    if (!state.claim) {
+        logging::error(kLog, "the world kept in {} {}", folder.string(),
+                       taken ? "is already open, here or in another program"
+                             : "cannot be claimed: its folder cannot be written to");
+        return false;
+    }
     std::string why;
     std::unique_ptr<store::Store> store = store::Store::open(folder, &why);
     std::uint64_t format = kFormat;
@@ -122,6 +133,8 @@ std::unique_ptr<store::Store> open_store(const std::filesystem::path& keep) {
     }
     if (store && format != kFormat) {
         store.reset();
+        // Not every system moves a folder with a file open in it.
+        state.claim.reset();
         const std::filesystem::path aside = keep / std::format("world-format-{}", format);
         std::error_code error;
         std::filesystem::remove_all(aside, error);
@@ -130,12 +143,14 @@ std::unique_ptr<store::Store> open_store(const std::filesystem::path& keep) {
                       "the world in {} is kept another way than this program keeps one, and has "
                       "been moved to {}; a new world is begun",
                       folder.string(), aside.string());
-        store = error ? nullptr : store::Store::open(folder, &why);
+        state.claim = files::Claim::of(claimed, taken);
+        store = error || !state.claim ? nullptr : store::Store::open(folder, &why);
     }
     if (!store) {
         logging::error(kLog, "the world kept in {} cannot be opened: {}", folder.string(), why);
     }
-    return store;
+    state.store = std::move(store);
+    return state.store != nullptr;
 }
 
 // The key that says a site is over a column of sectors; and all those of a
@@ -202,6 +217,9 @@ bool read_world(WorldState& state) {
     } else {
         state.realm = account::new_realm();
         store::Batch batch;
+        // With which way the world is kept, or a host stopped before it
+        // keeps anything else would leave one that cannot be told.
+        batch.put(std::string(kFormatKey), record_of(kFormat));
         batch.put(std::string(account::kRealmKey), record_of(account::bytes_of(state.realm)));
         state.store->write(std::move(batch));
     }
@@ -337,13 +355,17 @@ std::optional<double> number_in(const sim::Message& message, std::string_view na
 
 } // namespace
 
-std::optional<Opened> open_world(const land::MapLand& map, const WorldSetup& setup) {
+std::optional<Opened> open_world(const land::MapLand& map, const WorldSetup& setup, bool* taken) {
     WorldState state;
     state.places = std::make_unique<places::Places>();
     state.start = setup.start;
     if (setup.keep) {
-        state.store = open_store(*setup.keep);
-        if (!state.store || !read_world(state)) {
+        bool open_already = false;
+        const bool opened = open_store(*setup.keep, state, open_already);
+        if (taken != nullptr) {
+            *taken = open_already;
+        }
+        if (!opened || !read_world(state)) {
             return std::nullopt;
         }
     }

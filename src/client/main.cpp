@@ -30,9 +30,8 @@
 //                   told to stop. WHERE is a port (24642 is the usual one),
 //                   on every address this machine has; or ADDRESS:PORT, on
 //                   that one of them only, as 127.0.0.1:24642 lets in only
-//                   what runs on this machine. Its world is kept in the
-//                   folder server of the game's own folder unless told
-//                   otherwise
+//                   what runs on this machine. Its world is the one that
+//                   is played alone, unless --keep says otherwise
 //   --open WHERE    play as usual, and let clients on other machines join,
 //                   on a port or an address and a port as for --serve: they
 //                   play in the same world
@@ -66,7 +65,8 @@
 //   --keep DIR      keep what is placed in the world, and the players, in
 //                   the folder DIR: the game's own folder for the user
 //                   unless told otherwise, and nowhere with --headless.
-//                   --keep - keeps nothing
+//                   --keep - keeps nothing. A world is open in one program
+//                   at a time: another that would open it is refused
 //   --settings FILE the client's own tuning, read from FILE while the game
 //                   runs (src/settings/settings.h): settings.luau in the
 //                   game's own folder for the user unless told otherwise, and
@@ -804,9 +804,8 @@ bool recorded(const Options& options) {
 }
 
 // Where the world is kept, if it is: where asked, or in the game's own
-// folder for the user, or with --headless nowhere. A host with no window
-// keeps its own in the folder server there: what is played on a host for
-// others is not what is played alone.
+// folder for the user, or with --headless nowhere. It is the same world
+// whether it is played alone or by others too.
 std::optional<std::filesystem::path> where_kept(const Options& options) {
     if (options.keep) {
         if (*options.keep == "-") {
@@ -817,8 +816,7 @@ std::optional<std::filesystem::path> where_kept(const Options& options) {
     if (options.headless) {
         return std::nullopt;
     }
-    const std::optional<std::filesystem::path> own = own_folder();
-    return own && options.serve ? *own / "server" : own;
+    return own_folder();
 }
 
 // Where the settings or the bindings are read from, if they are: where
@@ -958,7 +956,7 @@ std::unique_ptr<client::Stage> placed_stage(const Options& options, render::Rend
     if (stage == nullptr && options.join) {
         // Why not has been said.
     } else if (stage == nullptr && options.scene == "world") {
-        logging::error(kLog, "the world could not be begun, with its map at {}", map_file());
+        logging::error(kLog, "the world could not be begun");
     } else if (stage == nullptr) {
         logging::error(kLog, "there is no scene called {}", options.scene);
     } else {
@@ -1452,10 +1450,12 @@ void start_recording(const Options& options, client::Stage& stage, client::Recor
 }
 
 // The stage of what was chosen at the menu: the world, alone or with
-// others let in; or a host that was joined.
+// others let in; or a host that was joined. Nothing if it could not be
+// begun; `taken` is then whether the world is open already.
 std::unique_ptr<client::Stage> chosen_stage(const Options& options, render::Renderer& renderer,
                                             client::MenuStage& menu,
-                                            const std::optional<std::filesystem::path>& keep) {
+                                            const std::optional<std::filesystem::path>& keep,
+                                            bool& taken) {
     if (menu.chose() == client::MenuStage::Chose::Join) {
         return menu.take_joined();
     }
@@ -1463,7 +1463,7 @@ std::unique_ptr<client::Stage> chosen_stage(const Options& options, render::Rend
     if (menu.chose() == client::MenuStage::Chose::Host) {
         setup.how.open = menu.where();
     }
-    return client::make_world_stage(renderer, setup);
+    return client::make_world_stage(renderer, setup, &taken);
 }
 
 // A host with no window, no renderer and nobody playing here: only the
@@ -1471,7 +1471,7 @@ std::unique_ptr<client::Stage> chosen_stage(const Options& options, render::Rend
 int serve(const Options& options, const client::Listening& where) {
     std::unique_ptr<session::Server> host = make_host(options, where_kept(options));
     if (!host) {
-        logging::error(kLog, "there is no host for the scene {}", options.scene);
+        logging::error(kLog, "the scene {} could not be begun", options.scene);
         return 1;
     }
     // Its keys are those kept beside its world, if that is kept: the same
@@ -1509,9 +1509,11 @@ std::unique_ptr<client::Stage> stage_from_menu(const Playing& playing,
             menu->chose() == client::MenuStage::Chose::Nothing) {
             return nullptr;
         }
-        stage = chosen_stage(playing.options, playing.renderer, *menu, keep);
+        bool taken = false;
+        stage = chosen_stage(playing.options, playing.renderer, *menu, keep, taken);
         if (!stage) {
-            menu->came_to_nothing("That could not be begun: where the game was started says why.");
+            menu->came_to_nothing(taken ? "This world is already open."
+                                        : "That could not be begun: the log says why.");
         }
     }
     return stage;
