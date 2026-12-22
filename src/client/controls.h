@@ -4,11 +4,6 @@
 
 // Everything a player can do with their devices that can be bound, and what
 // each is bound to unless they say otherwise (bindings/bindings.h).
-//
-// Not here yet, but still told by their buttons where they are done, since
-// they are held, tapped or done with another button held: leaving and going
-// back to the start (level_stage.cpp), and turning the camera with the mouse
-// and clicking to swing it behind (camera.cpp).
 namespace client {
 
 // The window's own, whatever is going on in the game: over every other layer.
@@ -25,10 +20,11 @@ inline const bindings::Layer kWorldLayer("world", "Playing in the world.");
 inline const bindings::Action kMove(kWorldLayer, "move", bindings::Kind::Direction,
                                     {"pad:left_stick", "keys:w,a,s,d", "keys:up,left,down,right"},
                                     "run");
-inline const bindings::Action kLook(kWorldLayer, "look", bindings::Kind::Direction,
-                                    {"pad:right_stick"}, "turn the camera");
+inline const bindings::Action kLook(kWorldLayer, "look", bindings::Kind::Look,
+                                    {"pad:right_stick", "mouse:right+motion"}, "turn the camera");
 inline const bindings::Action kLookBehind(kWorldLayer, "look_behind", bindings::Kind::Button,
-                                          {"pad:r3"}, "swing the camera behind the character");
+                                          {"pad:r3", "mouse:right (tap)"},
+                                          "swing the camera behind the character");
 inline const bindings::Action kZoomIn(kWorldLayer, "zoom_in", bindings::Kind::Button,
                                       {"mouse:wheel_up"}, "bring the camera nearer");
 inline const bindings::Action kZoomOut(kWorldLayer, "zoom_out", bindings::Kind::Button,
@@ -39,6 +35,11 @@ inline const bindings::Action kDown(kWorldLayer, "down", bindings::Kind::Button,
                                     {"pad:east", "key:c"}, "fly down");
 inline const bindings::Action kFly(kWorldLayer, "fly", bindings::Kind::Button,
                                    {"pad:north", "key:f"}, "start or stop flying, if allowed");
+inline const bindings::Action kGoBack(kWorldLayer, "go_back", bindings::Kind::Button,
+                                      {"pad:back", "key:r"}, "go back to the start, if allowed");
+inline const bindings::Action kLeave(kWorldLayer, "leave", bindings::Kind::Button,
+                                     {"pad:back (hold 1)", "key:backspace (hold 1)"},
+                                     "leave the game to the others playing here");
 inline const bindings::Action kOpenMap(kWorldLayer, "open_map", bindings::Kind::Button,
                                        {"pad:dpad_up", "key:m"}, "look at the map");
 
@@ -47,8 +48,8 @@ inline const bindings::Layer kMapLayer("map", "Looking at the map. What is bound
                                               "does what it does in the world.");
 inline const bindings::Action kCloseMap(kMapLayer, "close_map", bindings::Kind::Button,
                                         {"pad:dpad_up", "key:m"}, "go back to playing");
-inline const bindings::Action kMapLook(kMapLayer, "look", bindings::Kind::Direction,
-                                       {"pad:right_stick"}, "turn the map");
+inline const bindings::Action kMapLook(kMapLayer, "look", bindings::Kind::Look,
+                                       {"pad:right_stick", "mouse:right+motion"}, "turn the map");
 inline const bindings::Action kMapZoomIn(kMapLayer, "zoom_in", bindings::Kind::Button,
                                          {"mouse:wheel_up"}, "look from nearer");
 inline const bindings::Action kMapZoomOut(kMapLayer, "zoom_out", bindings::Kind::Button,

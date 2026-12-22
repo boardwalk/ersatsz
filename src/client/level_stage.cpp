@@ -127,37 +127,9 @@ std::uint8_t back_turn(const world::Portal& portal) {
     return static_cast<std::uint8_t>(4U - (portal.turn % 4U));
 }
 
-// A device a player plays with: the keyboard with the mouse, or a gamepad.
-// Nought is the keyboard, and a gamepad is one more than SDL's number for
-// it.
-using Device = std::int64_t;
-constexpr Device kKeyboard = 0;
-
-// The device an event is from, if it is from one a player plays with.
-std::optional<Device> device_of(const SDL_Event& event) {
-    switch (event.type) {
-    case SDL_EVENT_KEY_DOWN:
-    case SDL_EVENT_KEY_UP:
-    case SDL_EVENT_MOUSE_MOTION:
-    case SDL_EVENT_MOUSE_WHEEL:
-    case SDL_EVENT_MOUSE_BUTTON_DOWN:
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-        return kKeyboard;
-    case SDL_EVENT_GAMEPAD_ADDED:
-    case SDL_EVENT_GAMEPAD_REMOVED:
-        return Device{event.gdevice.which} + 1;
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-    case SDL_EVENT_GAMEPAD_BUTTON_UP:
-        return Device{event.gbutton.which} + 1;
-    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        return Device{event.gaxis.which} + 1;
-    default:
-        return std::nullopt;
-    }
-}
-
-// How long a player holds their leave button to leave, in seconds.
-constexpr float kLeaveHeld = 1.0F;
+using bindings::Device;
+using bindings::device_of;
+using bindings::kKeyboard;
 
 // A site that is placed while the game goes on comes into view over this
 // many seconds, so that if it is in sight it does not leap into it.
@@ -261,7 +233,7 @@ public:
           coming_out_(renderer_, render::Group::Others, 1U << through_bit_),
           doorways_(renderer_, render::Group::Doorways, both()),
           places_(renderer_, render::Group::Scenery, 1U << map_bit_) {
-        controls_.play({&kWorldLayer});
+        play_layers();
         latest_.feet = welcome.feet;
         snap();
         camera_.behind(latest_.facing);
@@ -331,10 +303,13 @@ public:
     void moved_pane() {
         jump_ = true;
     }
-    // Whether the player has asked to leave: by holding Backspace, or a
-    // gamepad's back button, for a second.
-    [[nodiscard]] bool leaving() const {
-        return leave_held_ >= kLeaveHeld && !asked_to_leave_;
+    // Whether the player has asked to leave since this was last asked.
+    [[nodiscard]] bool leaving() {
+        return std::exchange(leaving_, false) && !asked_to_leave_;
+    }
+    // Whether the player is turning the camera with the mouse.
+    [[nodiscard]] bool holds_mouse() const {
+        return controls_.holds_mouse();
     }
     // The host has been asked to have the player leave: they are in until
     // it says they have.
@@ -344,23 +319,14 @@ public:
 
     // An event from the player's own device.
     void handle(const SDL_Event& event) {
+        const std::vector<bindings::Press> presses = controls_.handle(event);
         if (mapped_) {
-            map_.handle(event);
+            map_.drag(controls_.moved(kMapLook));
         } else {
-            camera_.handle(event);
+            camera_.drag(controls_.moved(kLook));
         }
-        for (const bindings::Press& press : controls_.handle(event)) {
+        for (const bindings::Press& press : presses) {
             pressed(press);
-        }
-        // A gamepad's back button takes the character back when it is let
-        // go: held, it has the player leave, and they have left by then.
-        const bool away_key =
-            event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_R && !event.key.repeat;
-        const bool away_button = event.type == SDL_EVENT_GAMEPAD_BUTTON_UP &&
-                                 event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK;
-        // Being put somewhere is, like flying, for those who are let.
-        if ((away_key || away_button) && !bot_ && may_fly_) {
-            go_back();
         }
     }
 
@@ -412,10 +378,9 @@ public:
     }
 
     void frame(float seconds, float between) {
-        // Held long enough, the leave button has the player leave.
-        const bool leave = controls_.held(bindings::key(SDL_SCANCODE_BACKSPACE)) ||
-                           controls_.held(bindings::pad(SDL_GAMEPAD_BUTTON_BACK));
-        leave_held_ = leave ? leave_held_ + seconds : 0.0F;
+        for (const bindings::Press& press : controls_.waited(SDL_GetTicksNS())) {
+            pressed(press);
+        }
         drawn_before_ = drawn_now_;
         between_ = between;
         fade_in(seconds);
@@ -910,12 +875,21 @@ private:
     void toggle_map() {
         mapped_ = !mapped_;
         if (mapped_) {
-            controls_.play({&kWorldLayer, &kMapLayer});
             map_.open(FollowCamera::pivot_of(subject()), camera_.yaw());
-        } else {
-            controls_.play({&kWorldLayer});
         }
+        play_layers();
         jump_ = true;
+    }
+
+    // What the player's devices are for. What is the window's own does
+    // nothing here, having been done already (main.cpp), but is not for
+    // anything else, and may be held along with something.
+    void play_layers() {
+        if (mapped_) {
+            controls_.play({&kWorldLayer, &kMapLayer, &kWindowLayer});
+        } else {
+            controls_.play({&kWorldLayer, &kWindowLayer});
+        }
     }
 
     // Asks the host to have the character fly, or to stop: said once, as a
@@ -1343,19 +1317,32 @@ private:
         return instances;
     }
 
-    // Does what the player pressed. What is the camera's is not done while
-    // they look at the map, which has a camera of its own.
-    void pressed(const bindings::Press& press) {
+    // Takes a camera nearer or farther, if that is what the player pressed:
+    // whether it was.
+    bool zoomed(const bindings::Press& press) {
         const bindings::Action* action = press.action;
         if (action == &kZoomIn || action == &kZoomOut) {
             if (!mapped_) {
                 camera_.zoom(action == &kZoomIn ? press.far : -press.far);
             }
-        } else if (action == &kMapZoomIn || action == &kMapZoomOut) {
+            return true;
+        }
+        if (action == &kMapZoomIn || action == &kMapZoomOut) {
             map_.zoom(action == &kMapZoomIn ? press.far : -press.far);
-        } else if (press.times == 0) {
-            // A wheel turned, but not by a whole notch yet.
-        } else if (action == &kLookBehind) {
+            return true;
+        }
+        return false;
+    }
+
+    // Does what the player pressed. What is the camera's is not done while
+    // they look at the map, which has a camera of its own.
+    void pressed(const bindings::Press& press) {
+        const bindings::Action* action = press.action;
+        if (zoomed(press) || press.times == 0) {
+            // Or a wheel turned, but not by a whole notch yet.
+            return;
+        }
+        if (action == &kLookBehind) {
             if (!mapped_) {
                 camera_.swing_behind();
             }
@@ -1365,6 +1352,11 @@ private:
             }
         } else if (action == &kFly && !bot_ && may_fly_) {
             toggle_flying();
+        } else if (action == &kGoBack && !bot_ && may_fly_) {
+            // Being put somewhere is, like flying, for those who are let.
+            go_back();
+        } else if (action == &kLeave) {
+            leaving_ = true;
         }
     }
 
@@ -1476,10 +1468,10 @@ private:
     // ahead.
     std::optional<world::Position> pivot_was_;
     world::Vec3 behind_way_;
-    // What the player does with their devices, and for how long the leave
-    // button has been held.
+    // What the player does with their devices, and whether they have asked
+    // to leave since that was last looked at.
     bindings::Player controls_;
-    float leave_held_ = 0.0F;
+    bool leaving_ = false;
     // Whether the player may fly, and be put somewhere.
     bool may_fly_;
 
@@ -1623,7 +1615,7 @@ public:
             return;
         }
         Seat* seat = seat_with(*device);
-        if (seat == nullptr && pressed(event)) {
+        if (seat == nullptr && pressed(event) && !for_window(event)) {
             const auto free = std::ranges::find_if(
                 seats_, [](const auto& each) { return !each->device().has_value(); });
             if (free != seats_.end()) {
@@ -1685,6 +1677,10 @@ public:
                 .playing = character.playing,
             });
         }
+    }
+
+    [[nodiscard]] bool holds_mouse() const override {
+        return std::ranges::any_of(seats_, [](const auto& seat) { return seat->holds_mouse(); });
     }
 
     [[nodiscard]] bool interface_may_take(const SDL_Event& event) const override {
@@ -1812,6 +1808,14 @@ private:
         return (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) ||
                event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
                event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    }
+
+    // Whether an event is something pressed for the window itself, which is
+    // not playing.
+    [[nodiscard]] static bool for_window(const SDL_Event& event) {
+        bindings::Player window;
+        window.play({&kWindowLayer});
+        return !window.handle(event).empty();
     }
 
     // Whether an event is a device's join button pressed: Return on the

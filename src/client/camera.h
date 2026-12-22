@@ -1,25 +1,24 @@
 #pragma once
 
+#include "bindings/bindings.h"
 #include "ease/ease.h"
 #include "render/scene.h"
 #include "world/level.h"
 #include "world/position.h"
-
-#include <SDL3/SDL.h>
 
 #include <optional>
 
 namespace client {
 
 // How a camera is turned, the same for every camera: radians a pixel of the
-// mouse dragged with its right button, and radians a second of a stick pushed
+// mouse moved to turn it, and radians a second of a stick pushed
 // `right` and `up` (each from -1 to 1, nothing inside the dead zone) for
 // `seconds`. Each is how far to turn round and how far up.
 struct Turn {
     float round = 0.0F;
     float up = 0.0F;
 };
-Turn dragged(const SDL_MouseMotionEvent& motion);
+Turn dragged(bindings::Moved by);
 Turn pushed(float right, float up, float seconds);
 
 // The map's camera: it circles the character from far off and high up,
@@ -47,8 +46,8 @@ public:
     // Turns it as a stick pushed this far right and up turns a camera over
     // so many seconds.
     void push(float right, float up, float seconds);
-    // Dragging with the right mouse button turns it.
-    void handle(const SDL_Event& event);
+    // Turns it as the mouse moved so far turns a camera.
+    void drag(bindings::Moved by);
     // Takes it in by so many notches of a wheel, or out by as many below
     // nought.
     void zoom(float notches);
@@ -185,9 +184,8 @@ public:
         return turned_;
     }
 
-    // The player turning it, by the mouse dragged with its right button. A
-    // click of the right button swings it back behind the character.
-    void handle(const SDL_Event& event);
+    // The player turning it, by moving the mouse so far.
+    void drag(bindings::Moved by);
     // The player moving it nearer by so many notches of a wheel, or farther
     // by as many below nought.
     void zoom(float notches);
@@ -267,11 +265,6 @@ private:
     ease::Spring swing_pitch_;
     float to_yaw_ = 0.0F;
     float to_pitch_ = 0.0F;
-    // When the right mouse button was last pressed, in nanoseconds as SDL
-    // tells the time, and how many pixels the mouse has moved since: whether
-    // letting it go is a click.
-    Uint64 clicked_at_ = 0;
-    float click_moved_ = 0.0F;
     // How far round the player has turned it in all, and whether they have
     // turned it since the last step.
     float turned_ = 0.0F;

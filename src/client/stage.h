@@ -52,6 +52,13 @@ public:
     // fill the picture.
     [[nodiscard]] virtual std::vector<render::Pane> panes() const = 0;
 
+    // Whether a player is turning something with the mouse, which is then kept
+    // where it is, hidden, so that it turns as far as it is moved and is not
+    // stopped by the edge of the screen.
+    [[nodiscard]] virtual bool holds_mouse() const {
+        return false;
+    }
+
     // Whether the interface may have an event before the stage does: not,
     // while a player is choosing, one from any device but theirs, so that
     // the others play on; but the keyboard's while there is something to

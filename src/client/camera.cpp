@@ -1,7 +1,5 @@
 #include "client/camera.h"
 
-#include "bindings/bindings.h"
-
 #include "settings/settings.h"
 
 #include <algorithm>
@@ -34,8 +32,7 @@ const settings::Number kWheelStep(kSection, "wheel_step", 0.15F, 0.01F, 0.9F,
                                   "camera, as a share of how far out it is");
 const settings::Number kSwing(kSection, "swing", 0.15F, 0.0F, 5.0F,
                               "half-life in seconds of the camera swinging back behind the\n"
-                              "character, on a click of the right mouse button or the right\n"
-                              "stick clicked in");
+                              "character, when asked to by look_behind");
 const settings::Number kStartPitch(kSection, "start_pitch", 10.0F, -89.0F, 89.0F,
                                    "degrees above what it looks at that the camera starts at, and\n"
                                    "swings back to");
@@ -246,10 +243,6 @@ constexpr float kHeldAhead = 0.5F;
 constexpr float kZoomHalfLife = 0.08F;
 // Seconds the right stick is left alone after it is clicked in.
 constexpr float kClickRest = 0.3F;
-// A press of the right mouse button shorter than this, in seconds, that
-// moves the mouse fewer pixels than this, is a click, not a drag.
-constexpr double kClickLongest = 0.3;
-constexpr float kClickFarthest = 4.0F;
 // Radians a second the character must turn by for it to be turning where it
 // stands, and how near, in radians, a settle must come to behind it, and to
 // its pitch, to be finished.
@@ -309,9 +302,9 @@ float behind_of(world::Vec3 facing) {
 
 } // namespace
 
-Turn dragged(const SDL_MouseMotionEvent& motion) {
+Turn dragged(bindings::Moved by) {
     const float radians = kMouseTurn.get() * kDegree;
-    return {.round = -motion.xrel * radians, .up = motion.yrel * radians};
+    return {.round = -by.x * radians, .up = by.y * radians};
 }
 
 Turn pushed(float right, float up, float seconds) {
@@ -355,10 +348,8 @@ void MapCamera::push(float right, float up, float seconds) {
     turn(pushed(right, up, seconds));
 }
 
-void MapCamera::handle(const SDL_Event& event) {
-    if (event.type == SDL_EVENT_MOUSE_MOTION && (event.motion.state & SDL_BUTTON_RMASK) != 0) {
-        turn(dragged(event.motion));
-    }
+void MapCamera::drag(bindings::Moved by) {
+    turn(dragged(by));
 }
 
 void MapCamera::zoom(float notches) {
@@ -531,19 +522,9 @@ FollowCamera::Shot FollowCamera::wanted_raised(float raised) const {
     };
 }
 
-void FollowCamera::handle(const SDL_Event& event) {
-    if (event.type == SDL_EVENT_MOUSE_MOTION && (event.motion.state & SDL_BUTTON_RMASK) != 0) {
-        turn(dragged(event.motion));
-        click_moved_ += std::abs(event.motion.xrel) + std::abs(event.motion.yrel);
-    } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
-               event.button.button == SDL_BUTTON_RIGHT) {
-        clicked_at_ = event.button.timestamp;
-        click_moved_ = 0.0F;
-    } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_RIGHT) {
-        const double held = static_cast<double>(event.button.timestamp - clicked_at_) * 1.0e-9;
-        if (held < kClickLongest && click_moved_ < kClickFarthest) {
-            swing_asked_ = true;
-        }
+void FollowCamera::drag(bindings::Moved by) {
+    if (by.x != 0.0F || by.y != 0.0F) {
+        turn(dragged(by));
     }
 }
 

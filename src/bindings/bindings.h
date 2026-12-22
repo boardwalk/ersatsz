@@ -5,13 +5,12 @@
 #include <SDL3/SDL.h>
 
 #include <array>
-#include <bitset>
-#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -39,7 +38,7 @@
 // says how everything is named.
 //
 // The game asks a Player, which hears one player's devices, what is held,
-// what was pressed and which way is pushed, by action, and never by button.
+// what was done and which way is pushed, by action, and never by button.
 namespace bindings {
 
 // bindings.luau.
@@ -58,11 +57,7 @@ constexpr Button kFirstTrigger = kFirstPad + SDL_GAMEPAD_BUTTON_COUNT;
 constexpr Button kFirstMouse = kFirstTrigger + 2;
 constexpr Button kWheelUp = kFirstMouse + SDL_BUTTON_X2 + 1;
 constexpr Button kWheelDown = kWheelUp + 1;
-constexpr std::size_t kButtons = kWheelDown + 1;
 
-constexpr Button key(SDL_Scancode code) {
-    return static_cast<Button>(code);
-}
 constexpr Button pad(SDL_GamepadButton button) {
     return static_cast<Button>(kFirstPad + button);
 }
@@ -71,10 +66,30 @@ constexpr Button pad(SDL_GamepadButton button) {
 enum class Stick : std::uint8_t { Left, Right };
 // Four buttons that push up, left, down and right.
 using Four = std::array<Button, 4>;
-// What an action can be bound to: a button's to a button, and a direction's
-// to a stick or four buttons.
-using Binding = std::variant<Button, Stick, Four>;
-enum class Kind : std::uint8_t { Button, Direction };
+// The mouse moved.
+struct Motion {
+    bool operator==(const Motion&) const = default;
+};
+
+// How a button does what it is bound to: when it is pressed, when it is let
+// go soon after, or when it has been held for a time.
+enum class Way : std::uint8_t { Press, Tap, Hold };
+
+// Something an action is bound to: what is pressed, pushed or moved, the
+// buttons that must be held for it to count, and the way of pressing it, with
+// for how many seconds if that is holding it.
+struct Binding {
+    std::variant<Button, Stick, Four, Motion> input;
+    std::vector<Button> with;
+    Way way = Way::Press;
+    float hold = 0.0F;
+
+    bool operator==(const Binding&) const = default;
+};
+
+// What an action is: a button; a direction, which a stick or four buttons
+// push; or looking round, which the mouse can do besides.
+enum class Kind : std::uint8_t { Button, Direction, Look };
 
 // A binding as the file writes it, if that is one: see kBindings' text.
 std::optional<Binding> binding_of(std::string_view text);
@@ -161,7 +176,7 @@ private:
     mutable Bound staged_;
 };
 
-// An action's button was pressed: `times` times, and how far, which is once
+// An action was done by a button: `times` times, and how far, which is once
 // and 1 but for the wheel. That goes by notches, and a wheel with none
 // between them goes far less than one at a time, and is pressed each time it
 // has gone a whole one: what is done so many times goes by `times`, and what
@@ -179,14 +194,37 @@ struct Push {
     float y = 0.0F;
 };
 
+// How far the mouse has moved, in pixels right and down.
+struct Moved {
+    float x = 0.0F;
+    float y = 0.0F;
+};
+
+// A device a player plays with: the keyboard with the mouse, or a gamepad.
+// Nought is the keyboard, and a gamepad is one more than SDL's number for
+// it.
+using Device = std::int64_t;
+constexpr Device kKeyboard = 0;
+
+// The device an event is from, if it is from one a player plays with.
+std::optional<Device> device_of(const SDL_Event& event);
+
 // What one player does with their devices, known only from the events it is
 // given and never asked of the devices themselves. Whoever gives it events
 // gives it those of that player's own devices.
 //
-// What is pressed is for the highest of the layers in force that has
-// something bound to it, and until it is let go it stays that layer's: a
-// button that opens the map does nothing in the map until it is pressed
-// again. Pushing a stick is for the highest that has it bound at the time.
+// What is pressed is for the highest of the layers in force that has it
+// bound with what is held along with it, and there for the binding with the
+// most held along: with L1 held, South is what L1 and South are bound to if
+// they are, and what South is if not. Until it is let go it stays that
+// layer's: a button that opens the map does nothing in the map until it is
+// pressed again. Pushing a stick or moving the mouse goes the same way, by
+// what is held at the time.
+//
+// A button does what it is bound to at once, unless it has to wait to know
+// what is meant: if it is also bound to being held, or is held along with
+// something else in a layer in force, it does it when it is let go, and not
+// at all if it has done one of those by then. A direction never waits.
 //
 // A button pressed counts as held until a tick has seen it, even if it is let
 // go first: however long a frame is, a tap within it is not lost.
@@ -197,39 +235,73 @@ public:
         layers_ = std::move(layers);
     }
 
-    // Takes an event, and gives what was pressed by it, in the order the
+    // Takes an event, and gives what was done by it, in the order the
     // actions were declared.
     std::vector<Press> handle(const SDL_Event& event);
+    // What has been done by holding a button until `now`, in nanoseconds as
+    // SDL tells the time of events: to be asked every frame.
+    std::vector<Press> waited(Uint64 now);
     // A tick has seen what is held: what was pressed and let go since the
     // last tick is held no longer.
-    void ticked() {
-        pressed_.reset();
-    }
+    void ticked();
 
     [[nodiscard]] bool held(const Action& action) const;
     [[nodiscard]] Push pushed(const Action& action) const;
-    // Whether a button is held, whatever it is bound to.
-    [[nodiscard]] bool held(Button button) const {
-        return down_[button] || pressed_[button];
+    // How far the mouse has moved for an action since this was last asked.
+    Moved moved(const Action& action);
+    // Whether moving the mouse now is for an action, so that it should not
+    // be stopped by the edge of the screen.
+    [[nodiscard]] bool holds_mouse() const {
+        return !chosen(Motion{}).empty();
     }
 
 private:
-    std::vector<Press> press(Button button, int times, float far);
+    // Something bound to an input that is what the input now does.
+    struct Chosen {
+        const Action* action = nullptr;
+        const Binding* binding = nullptr;
+    };
+    // An action a button that is down is for: whether it is doing it, until
+    // let go; and whether it did since the last tick.
+    struct Doing {
+        const Action* action = nullptr;
+        Way way = Way::Press;
+        float hold = 0.0F;
+        bool directs = false;
+        bool on = false;
+        bool fresh = false;
+        bool done = false;
+    };
+    // A button that is down, or was since the last tick: since when; how far
+    // the mouse has moved since, in pixels; whether what it does alone waits
+    // for it to be let go; and whether it has been used for something else.
+    struct Down {
+        Button button = 0;
+        bool down = true;
+        Uint64 since = 0;
+        float moved = 0.0F;
+        bool waits = false;
+        bool used = false;
+        std::vector<Doing> doing;
+    };
+
+    using Input = decltype(Binding::input);
+    [[nodiscard]] std::vector<Chosen> chosen(const Input& input) const;
+    [[nodiscard]] bool all_down(const std::vector<Button>& buttons) const;
+    [[nodiscard]] bool goes_with_others(Button button) const;
+    void use(const std::vector<Chosen>& chosen);
+    std::vector<Press> happened(const SDL_Event& event);
     std::vector<Press> move(const SDL_GamepadAxisEvent& moved);
-    std::vector<Press> change(Button button, bool down, bool repeated);
-    [[nodiscard]] bool held_for(Button button, const Layer& layer) const {
-        return held(button) && owners_.at(button) == &layer;
-    }
-    [[nodiscard]] Push stick(Stick stick, const Layer& layer) const;
+    void move(const SDL_MouseMotionEvent& moved);
+    std::vector<Press> change(Button button, bool down, bool repeated, Uint64 when);
+    std::vector<Press> press(Button button, bool repeated, Uint64 when);
+    std::vector<Press> let_go(Button button, Uint64 when);
+    [[nodiscard]] bool four_held(Button button, const Action& action) const;
 
     std::vector<const Layer*> layers_;
-    std::bitset<kButtons> down_;
-    // Pressed since the last tick.
-    std::bitset<kButtons> pressed_;
-    // Whose each button is, as it was last pressed: nobody's if nothing was
-    // bound to it.
-    std::array<const Layer*, kButtons> owners_{};
+    std::vector<Down> downs_;
     std::array<float, SDL_GAMEPAD_AXIS_COUNT> axes_{};
+    std::vector<std::pair<const Action*, Moved>> moved_;
 };
 
 } // namespace bindings

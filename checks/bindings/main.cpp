@@ -12,6 +12,7 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -30,6 +31,40 @@ const bindings::Action kOpen(kPlaying, "open", Kind::Button, {"key:m"}, "open wh
 const bindings::Layer kOver("over", "What is over.");
 const bindings::Action kClose(kOver, "close", Kind::Button, {"key:m"}, "close it");
 const bindings::Action kTurn(kOver, "turn", Kind::Direction, {"pad:left_stick"}, "turn it");
+
+const bindings::Layer kCombined("combined", "Taps, holds and what is held along.");
+const bindings::Action kHit(kCombined, "hit", Kind::Button, {"pad:west"}, "hit");
+const bindings::Action kFirst(kCombined, "first", Kind::Button, {"pad:l1+west"}, "use the first");
+const bindings::Action kBoth(kCombined, "both", Kind::Button, {"pad:l1+r1+west"}, "use both");
+const bindings::Action kGuard(kCombined, "guard", Kind::Button, {"pad:l1"}, "guard");
+const bindings::Action kBack(kCombined, "back", Kind::Button, {"pad:back"}, "go back");
+const bindings::Action kLeave(kCombined, "leave", Kind::Button, {"pad:back (hold 1)"}, "leave");
+const bindings::Action kLook(kCombined, "look", Kind::Look,
+                             {"pad:right_stick", "mouse:right+motion"}, "look");
+const bindings::Action kAim(kCombined, "aim", Kind::Look, {"pad:l1+right_stick"}, "aim");
+const bindings::Action kSwing(kCombined, "swing", Kind::Button, {"mouse:right (tap)"}, "swing");
+
+// An event as it would be so many seconds after the start.
+SDL_Event at(float seconds, SDL_Event event) {
+    event.common.timestamp = static_cast<Uint64>(static_cast<double>(seconds) * 1.0e9);
+    return event;
+}
+
+SDL_Event right_button(bool down) {
+    SDL_Event event{};
+    event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+    event.button.button = SDL_BUTTON_RIGHT;
+    event.button.down = down;
+    return event;
+}
+
+SDL_Event motion(float right, float down) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.xrel = right;
+    event.motion.yrel = down;
+    return event;
+}
 
 SDL_Event key(SDL_Scancode code, bool down, bool repeat = false) {
     SDL_Event event{};
@@ -70,7 +105,7 @@ bool only(const std::vector<bindings::Press>& presses, const bindings::Action& a
 
 void checks_names() {
     const auto is_button = [](const char* text, bindings::Button button) {
-        return bindings::binding_of(text) == bindings::Binding(button);
+        return bindings::binding_of(text) == bindings::Binding{.input = button, .with = {}};
     };
     expect(is_button("key:space", SDL_SCANCODE_SPACE) &&
                is_button("key:left_shift", SDL_SCANCODE_LSHIFT) &&
@@ -93,13 +128,22 @@ void checks_names() {
                is_button("mouse:wheel_up", bindings::kWheelUp) &&
                is_button("mouse:wheel_down", bindings::kWheelDown),
            "the mouse's buttons and wheel are named");
-    expect(bindings::binding_of("keys:up,left,down,right") == bindings::Binding(bindings::Four{
-                                                                  SDL_SCANCODE_UP,
-                                                                  SDL_SCANCODE_LEFT,
-                                                                  SDL_SCANCODE_DOWN,
-                                                                  SDL_SCANCODE_RIGHT,
-                                                              }),
+    const std::optional<bindings::Binding> four = bindings::binding_of("keys:up,left,down,right");
+    expect(four && four->input == decltype(bindings::Binding::input)(bindings::Four{
+                                      SDL_SCANCODE_UP,
+                                      SDL_SCANCODE_LEFT,
+                                      SDL_SCANCODE_DOWN,
+                                      SDL_SCANCODE_RIGHT,
+                                  }),
            "four keys are a direction");
+    const std::optional<bindings::Binding> held =
+        bindings::binding_of("pad:l1+r1+south (hold 0.5)");
+    expect(held && held->input == decltype(held->input)(bindings::pad(SDL_GAMEPAD_BUTTON_SOUTH)) &&
+               held->with.size() == 2 && held->way == bindings::Way::Hold && held->hold == 0.5F,
+           "buttons held along, and the way of pressing, are understood");
+    expect(bindings::binding_of("key:left_shift+mouse:left") &&
+               bindings::binding_of("mouse:right+motion"),
+           "a button is of the device before it unless it says");
     for (const char* wrong : {
              "",
              "key:",
@@ -109,6 +153,17 @@ void checks_names() {
              "keys:w,a,s",
              "keys:w,a,s,d,e",
              "mouse:wheel",
+             "mouse:motion",
+             "pad:l1+",
+             "pad:l1+l1",
+             "pad:left_stick+south",
+             "mouse:wheel_up+left",
+             "mouse:wheel_up (hold)",
+             "pad:left_stick (tap)",
+             "pad:south (hold 9)",
+             "pad:south (hold x)",
+             "pad:south (press)",
+             "pad:south)",
              "key:Space",
          }) {
         expect(!bindings::binding_of(wrong), "what is not a name is not taken for one");
@@ -177,6 +232,76 @@ void checks_layers() {
            "a stick is the lower one's again when the higher goes, but not a button");
 }
 
+void checks_combined() {
+    constexpr SDL_GamepadButton kWest = SDL_GAMEPAD_BUTTON_WEST;
+    constexpr SDL_GamepadButton kL1 = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
+    constexpr SDL_GamepadButton kR1 = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
+    bindings::Player player;
+    player.play({&kCombined});
+    const auto press = [&](float when, SDL_GamepadButton which) {
+        return player.handle(at(when, button(which, true)));
+    };
+    const auto let_go = [&](float when, SDL_GamepadButton which) {
+        return player.handle(at(when, button(which, false)));
+    };
+    expect(only(press(1.0F, kWest), kHit), "a button alone does what it is bound to alone");
+    let_go(1.1F, kWest);
+    expect(press(2.0F, kL1).empty(), "one held along with others waits");
+    expect(only(press(2.1F, kWest), kFirst) && player.held(kFirst) && !player.held(kHit),
+           "a button with another held does what the two are bound to, and not its own");
+    let_go(2.2F, kWest);
+    press(2.3F, kR1);
+    expect(only(press(2.4F, kWest), kBoth), "of what is bound, that with the most held is done");
+    let_go(2.5F, kL1);
+    expect(player.held(kBoth), "and is held until its own button is let go");
+    let_go(2.5F, kWest);
+    let_go(2.5F, kR1);
+    player.ticked();
+    expect(!player.held(kGuard), "what was held along with something does nothing of its own");
+    press(3.0F, kL1);
+    expect(only(let_go(3.1F, kL1), kGuard) && player.held(kGuard),
+           "and does if nothing came of it, held until a tick has seen it");
+    player.ticked();
+    expect(!player.held(kGuard), "and no longer");
+
+    expect(press(4.0F, SDL_GAMEPAD_BUTTON_BACK).empty() &&
+               only(let_go(4.9F, SDL_GAMEPAD_BUTTON_BACK), kBack),
+           "a button that can be held long does what it is bound to when it is let go before");
+    press(5.0F, SDL_GAMEPAD_BUTTON_BACK);
+    expect(player.waited(5'900'000'000).empty() && only(player.waited(6'000'000'000), kLeave) &&
+               player.held(kLeave) && player.waited(6'100'000'000).empty(),
+           "held for long enough it is done once, and held");
+    expect(let_go(6.5F, SDL_GAMEPAD_BUTTON_BACK).empty(), "and not what a press is bound to");
+    press(7.0F, SDL_GAMEPAD_BUTTON_BACK);
+    expect(only(let_go(8.5F, SDL_GAMEPAD_BUTTON_BACK), kLeave),
+           "held for long enough with nobody asking until it is let go, it is still done");
+
+    expect(!player.holds_mouse(), "the mouse is free with nothing held");
+    player.handle(at(9.0F, motion(50.0F, 0.0F)));
+    player.handle(at(9.0F, right_button(true)));
+    expect(player.holds_mouse(), "and held with its button");
+    player.handle(at(9.1F, motion(2.0F, 1.0F)));
+    expect(only(player.handle(at(9.2F, right_button(false))), kSwing),
+           "a tap may shake the mouse a little");
+    const bindings::Moved shaken = player.moved(kLook);
+    expect(shaken.x == 2.0F && shaken.y == 1.0F && player.moved(kLook).x == 0.0F,
+           "the mouse moves only what it is held for, and says how far once");
+    player.handle(at(10.0F, right_button(true)));
+    player.handle(at(10.1F, motion(20.0F, 0.0F)));
+    expect(player.handle(at(10.2F, right_button(false))).empty(), "a drag is not a tap");
+    player.handle(at(11.0F, right_button(true)));
+    expect(player.handle(at(11.4F, right_button(false))).empty(), "nor is a long press");
+
+    player.handle(at(12.0F, axis(SDL_GAMEPAD_AXIS_RIGHTX, 1.0F)));
+    expect(player.pushed(kLook).x == 1.0F && player.pushed(kAim).x == 0.0F,
+           "a stick alone pushes what it is bound to alone");
+    press(12.1F, kL1);
+    expect(player.pushed(kLook).x == 0.0F && player.pushed(kAim).x == 1.0F,
+           "and with a button held, what the two are bound to");
+    player.handle(at(12.2F, axis(SDL_GAMEPAD_AXIS_RIGHTX, 0.9F)));
+    expect(let_go(12.3F, kL1).empty(), "which uses the button");
+}
+
 std::string text_of(const std::filesystem::path& path) {
     return files::read(path).value_or("");
 }
@@ -205,7 +330,7 @@ void checks_file(const std::filesystem::path& file) {
            "what the file binds is kept, and what is no action goes");
     expect(has(kept, R"(move = { "pad:left_stick", "key:w" }, -- default)") &&
                has(kept, "not used, not a list of directions") && kMove.bound().size() == 2 &&
-               std::holds_alternative<bindings::Four>(kMove.bound().at(1)),
+               std::holds_alternative<bindings::Four>(kMove.bound().at(1).input),
            "a direction bound to a button is said to be wrong, and stays as it was");
 
     bindings::Player player;
@@ -237,6 +362,7 @@ int run() {
     checks_names();
     checks_devices();
     checks_layers();
+    checks_combined();
     const check::Folder folder("bindingscheck");
     checks_file(folder / "bindings.luau");
     return check::summary("ersatsz-bindingscheck");

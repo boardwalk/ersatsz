@@ -138,6 +138,9 @@
 // started. The readout at the top left says where it is, in the terms
 // --start takes.
 //
+// All of these but joining are what the devices do unless bindings.luau, in
+// the game's own folder, says otherwise (src/client/controls.h).
+//
 // F12 saves what is on screen as the next unused screenshots/ersatsz-NNNN.png
 // in the game's own folder for the user. Closing the window quits.
 //
@@ -205,6 +208,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <random>
@@ -503,32 +507,75 @@ struct Asked {
 // Whether an event is a key that types something, while the interface wants
 // something typed: it is that then, whatever else it is bound to.
 bool types(const interface::Host* host, const SDL_Event& event) {
-    return host != nullptr && host->wants_text() && event.type == SDL_EVENT_KEY_DOWN &&
+    return host != nullptr && host->wants_text() &&
+           (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) &&
            event.key.key >= SDLK_SPACE && (event.key.key & SDLK_SCANCODE_MASK) == 0 &&
            event.key.key != SDLK_DELETE;
 }
 
-// Does what is bound for the window itself, if an event is that: whether it
-// was. The settings are the interface's to show, if the stage lets it have
-// the event.
-bool window_takes(interface::Host* host, const client::Stage& stage, bindings::Player& controls,
-                  const SDL_Event& event, Asked& asked) {
-    bool taken = false;
-    for (const bindings::Press& press : controls.handle(event)) {
-        if (press.times == 0 || types(host, event)) {
-            continue;
+// What is bound for the window itself, for each device: what is held on one
+// is nothing to another. It sees what the devices do in the game too, so that
+// what is held for something there is known here to be.
+class WindowControls {
+public:
+    // What an event does, and whether it was something for the window. The
+    // settings are the interface's to show, if the stage lets it have the
+    // event.
+    bool takes(interface::Host* host, const client::Stage& stage, const SDL_Event& event,
+               Asked& asked) {
+        const std::optional<bindings::Device> from = bindings::device_of(event);
+        if (!from) {
+            return false;
         }
-        if (press.action == &client::kTakeScreenshot) {
-            asked.screenshot = true;
-            taken = true;
-        } else if (press.action == &client::kShowSettings && host != nullptr &&
-                   stage.interface_may_take(event)) {
-            taken =
-                host->event({.kind = "action", .name = press.action->key(), .text = ""}) || taken;
+        OnDevice& device = devices_[*from];
+        device.last = event;
+        const bool taken = answer(host, stage, device, device.controls.handle(event), asked);
+        if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
+            devices_.erase(*from);
+        }
+        return taken;
+    }
+
+    // What has been done by holding something.
+    void waited(interface::Host* host, const client::Stage& stage, Asked& asked) {
+        for (auto& [number, device] : devices_) {
+            answer(host, stage, device, device.controls.waited(SDL_GetTicksNS()), asked);
+            device.controls.ticked();
         }
     }
-    return taken;
-}
+
+private:
+    struct OnDevice {
+        OnDevice() {
+            controls.play({&client::kWorldLayer, &client::kMapLayer, &client::kWindowLayer});
+        }
+
+        bindings::Player controls;
+        // The last that was heard of it.
+        SDL_Event last{};
+    };
+
+    static bool answer(interface::Host* host, const client::Stage& stage, const OnDevice& device,
+                       const std::vector<bindings::Press>& presses, Asked& asked) {
+        bool taken = false;
+        for (const bindings::Press& press : presses) {
+            if (press.times == 0 || types(host, device.last)) {
+                continue;
+            }
+            if (press.action == &client::kTakeScreenshot) {
+                asked.screenshot = true;
+                taken = true;
+            } else if (press.action == &client::kShowSettings && host != nullptr &&
+                       stage.interface_may_take(device.last)) {
+                taken = host->event({.kind = "action", .name = press.action->key(), .text = ""}) ||
+                        taken;
+            }
+        }
+        return taken;
+    }
+
+    std::map<bindings::Device, OnDevice> devices_;
+};
 
 // Whether the interface, if there is one, takes an event: one the stage
 // lets it have.
@@ -542,33 +589,24 @@ bool interface_takes(interface::Host* host, const client::Stage& stage, const SD
 }
 
 // What is bound for the window itself has each event first, then the
-// interface, if there is one, and the stage is given what they leave
-// (client::StageShare). The events for the stage go in `for_stage`, if there
-// is one: none do while a recording is played.
-Asked handle_events(interface::Host* host, const client::Stage& stage, bindings::Player& controls,
+// interface, if there is one, and the stage is given what the interface
+// leaves (client::StageShare): what the window has done too, since it may
+// have been done with something the stage knows to be held. The events for the stage go in
+// `for_stage`, if there is one: none do while a recording is played.
+Asked handle_events(interface::Host* host, const client::Stage& stage, WindowControls& controls,
                     client::StageShare& shared, std::vector<SDL_Event>* for_stage) {
     ZoneScopedN("events");
     Asked asked;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
-        const bool taken = window_takes(host, stage, controls, event, asked) ||
-                           interface_takes(host, stage, event);
+        const bool taken =
+            !controls.takes(host, stage, event, asked) && interface_takes(host, stage, event);
         if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
             event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
             asked.screen_changed = true;
         }
         if (event.type == SDL_EVENT_QUIT) {
             asked.quit = true;
-        }
-        // While the right button is held to turn the camera, the mouse is held
-        // where it is, hidden, so that it turns as far as it is moved and is
-        // not stopped by the edge of the screen.
-        if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-             event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
-            event.button.button == SDL_BUTTON_RIGHT && !(taken && event.button.down)) {
-            if (SDL_Window* window = SDL_GetWindowFromID(event.button.windowID)) {
-                SDL_SetWindowRelativeMouseMode(window, for_stage != nullptr && event.button.down);
-            }
         }
         // A gamepad says what it does only once it is opened.
         if (event.type == SDL_EVENT_GAMEPAD_ADDED) {
@@ -581,6 +619,7 @@ Asked handle_events(interface::Host* host, const client::Stage& stage, bindings:
             for_stage->push_back(*share);
         }
     }
+    controls.waited(host, stage, asked);
     return asked;
 }
 
@@ -1267,11 +1306,15 @@ void tell_interface(const Options& options, const client::Stage& stage, const Ti
     interface.facts = interface_facts(stage, timer, readout, frame);
 }
 
-// Keeps the interface's density that of the screen the window is on, and
-// the window taking text when the interface wants it.
-void follow_window(SDL_Window* window, Interface& interface) {
+// Keeps the interface's density that of the screen the window is on, the
+// window taking text when the interface wants it, and the mouse held where it
+// is while a player turns something with it.
+void follow_window(SDL_Window* window, const client::Stage& stage, Interface& interface) {
     if (window == nullptr) {
         return;
+    }
+    if (stage.holds_mouse() != SDL_GetWindowRelativeMouseMode(window)) {
+        SDL_SetWindowRelativeMouseMode(window, stage.holds_mouse());
     }
     const float density = SDL_GetWindowPixelDensity(window);
     interface.density = density > 0.0F ? density : 1.0F;
@@ -1314,8 +1357,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     bool over = false;
     bool running = true;
     client::StageShare shared;
-    bindings::Player controls;
-    controls.play({&client::kWindowLayer});
+    WindowControls controls;
     // In a window the frames are paced, and each is measured: work that is
     // done a little a frame has what they leave spare.
     Measure measure = begin_measure(options.headless ? nullptr : window);
@@ -1325,7 +1367,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         follow_wires(stage, wires);
         Asked asked;
         std::vector<SDL_Event> events;
-        follow_window(window, interface);
+        follow_window(window, stage, interface);
         Uint64 held = 0;
         if (!options.headless) {
             held = hold_to_rate(began);
