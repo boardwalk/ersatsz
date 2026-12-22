@@ -243,3 +243,13 @@ in Tracy in the profile build; Tracy's GPU zones gain the cull.
   `ersatsz-viewcheck` with the awkward dungeons it drew. What is seen
   through a doorway keeps what is beyond the doorway's plane by a clip
   distance in the vertex shader, which the cull's fifth plane matches.
+- **A mesh for each piece** (2026-12-21). `view::piece_meshes` makes one
+  for each authored piece, all of a group (the level's, or a site's)
+  measured from one cell and shaded by height across the group, and each
+  is an instance of its own: culled, and later shown or left out of a
+  view, as itself. The branch for blocks of ground went from the mesher:
+  a land's ground is drawn as its surface, and nothing else makes them.
+  Pictures identical. At the second mark the world went from 0.93 to
+  0.64 ms of the GPU, and what is seen through the doorway from 3,124
+  triangles to 940; at the first, outdoors, nothing changed much.
+

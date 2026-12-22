@@ -352,6 +352,17 @@ void bring_land(render::Renderer& renderer, const world::Land& land, LevelMeshes
 
 namespace {
 
+// Has the renderer take meshes.
+std::vector<render::MeshId> add_all(render::Renderer& renderer,
+                                    const std::vector<render::MeshData>& meshes) {
+    std::vector<render::MeshId> ids;
+    ids.reserve(meshes.size());
+    for (const render::MeshData& mesh : meshes) {
+        ids.push_back(renderer.add_mesh(mesh));
+    }
+    return ids;
+}
+
 // The cell that pieces are measured from when drawn: the corner of the
 // chunk the first of them is in.
 world::Cell origin_of(const std::vector<world::Piece>& pieces) {
@@ -420,7 +431,7 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
     const world::Cell origin = origin_of(level.pieces);
     if (!level.land) {
         const LevelMeshes::Placed pieces{
-            .mesh = renderer.add_mesh(pieces_mesh(level.pieces, origin)),
+            .meshes = add_all(renderer, piece_meshes(level.pieces, origin)),
             .origin = origin,
         };
         return {
@@ -437,7 +448,7 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
     const world::Land& land = *level.land;
     const auto split = level.pieces.begin() + static_cast<std::ptrdiff_t>(land.ground_pieces);
     const LevelMeshes::Placed pieces{
-        .mesh = renderer.add_mesh(pieces_mesh({split, level.pieces.end()}, origin)),
+        .meshes = add_all(renderer, piece_meshes({split, level.pieces.end()}, origin)),
         .origin = origin,
     };
     return {
@@ -452,7 +463,11 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
 
 SiteMade make_site(const world::Level& site) {
     const world::Cell origin = origin_of(site.pieces);
-    return {.origin = origin, .pieces = render::pack(pieces_mesh(site.pieces, origin))};
+    SiteMade made{.origin = origin, .pieces = {}};
+    for (const render::MeshData& mesh : piece_meshes(site.pieces, origin)) {
+        made.pieces.push_back(render::pack(mesh));
+    }
+    return made;
 }
 
 void remake_land(render::Renderer& renderer, const world::Level& level,
@@ -644,24 +659,26 @@ void Kept::clear() noexcept {
 
 namespace {
 
-// Each of `placed` as an instance.
+// Each mesh of `placed` as an instance.
 std::vector<render::Instance> instances_of(const std::vector<LevelMeshes::Placed>& placed) {
     std::vector<render::Instance> instances;
-    instances.reserve(placed.size());
     for (const LevelMeshes::Placed& what : placed) {
         const world::Position at = world::position_of(what.origin);
         const Anchor anchor = anchor_of(at);
-        instances.push_back({
-            .mesh = what.mesh,
-            .group = render::Group::Scenery,
-            .views = 0,
-            .at = anchor.at,
-            .transform = render::transform(to_render(world::from_to(anchor.from, at)), {},
-                                           {1.0F, 1.0F, 1.0F}),
-            .color = {},
-            .ring = std::nullopt,
-            .shown = what.shown,
-        });
+        const render::Mat4 transform =
+            render::transform(to_render(world::from_to(anchor.from, at)), {}, {1.0F, 1.0F, 1.0F});
+        for (const render::MeshId mesh : what.meshes) {
+            instances.push_back({
+                .mesh = mesh,
+                .group = render::Group::Scenery,
+                .views = 0,
+                .at = anchor.at,
+                .transform = transform,
+                .color = {},
+                .ring = std::nullopt,
+                .shown = what.shown,
+            });
+        }
     }
     return instances;
 }

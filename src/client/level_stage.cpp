@@ -38,6 +38,7 @@
 #include <exception>
 #include <filesystem>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -160,6 +161,13 @@ constexpr float kLeaveHeld = 1.0F;
 // A site that is placed while the game goes on comes into view over this
 // many seconds, so that if it is in sight it does not leap into it.
 constexpr float kFadeIn = 2.0F;
+
+// Pieces drawn together are told apart by the first of their meshes, which
+// no other pieces have; pieces with none, by a number no mesh has.
+std::uint32_t first_mesh(const view::LevelMeshes::Placed& placed) {
+    return placed.meshes.empty() ? std::numeric_limits<std::uint32_t>::max()
+                                 : placed.meshes.front().value;
+}
 
 // Over open land the world is drawn curving away as the ground of a planet
 // this big does, in metres, which is much bigger than the world really is
@@ -719,8 +727,11 @@ public:
         std::vector<view::LevelMeshes::Placed> now = shared_.pieces.pieces;
         bool changed = now.size() != meshes_.pieces.size();
         for (view::LevelMeshes::Placed& each : now) {
-            const auto was = std::ranges::find(meshes_.pieces, each.mesh.value,
-                                               [](const auto& piece) { return piece.mesh.value; });
+            if (each.meshes.empty()) {
+                continue;
+            }
+            const auto was =
+                std::ranges::find(meshes_.pieces, each.meshes.front().value, first_mesh);
             if (was != meshes_.pieces.end()) {
                 each.shown = was->shown;
                 continue;
@@ -728,14 +739,13 @@ public:
             changed = true;
             if (fade) {
                 each.shown = 0.0F;
-                appearing_.push_back({.mesh = each.mesh, .along = 0.0F});
+                appearing_.push_back({.mesh = each.meshes.front(), .along = 0.0F});
             }
         }
         meshes_.pieces = std::move(now);
         std::erase_if(appearing_, [&](const Appearing& appearing) {
-            return std::ranges::find(meshes_.pieces, appearing.mesh.value, [](const auto& piece) {
-                       return piece.mesh.value;
-                   }) == meshes_.pieces.end();
+            return std::ranges::find(meshes_.pieces, appearing.mesh.value, first_mesh) ==
+                   meshes_.pieces.end();
         });
         if (!changed) {
             return;
@@ -1084,8 +1094,7 @@ private:
     void fade_in(float seconds) {
         for (Appearing& appearing : appearing_) {
             appearing.along = ease::toward(appearing.along, 1.0F, seconds / kFadeIn);
-            const auto piece = std::ranges::find(meshes_.pieces, appearing.mesh.value,
-                                                 [](const auto& each) { return each.mesh.value; });
+            const auto piece = std::ranges::find(meshes_.pieces, appearing.mesh.value, first_mesh);
             if (piece != meshes_.pieces.end()) {
                 piece->shown = ease::slow_ends(appearing.along);
             }
@@ -1312,8 +1321,8 @@ private:
     bool bot_;
     world::Position start_;
     world::Position feet_before_;
-    // The meshes of pieces coming into view, and how far along they are,
-    // from 0 to 1.
+    // The pieces coming into view, by the first of their meshes, and how far
+    // along they are, from 0 to 1.
     struct Appearing {
         render::MeshId mesh;
         float along = 0.0F;
@@ -2323,8 +2332,11 @@ private:
         Shown shown{
             .site = placed.site,
             .origin = made.origin,
-            .pieces = site_mesh(std::move(made.pieces)),
+            .pieces = {},
         };
+        for (render::PackedMesh& mesh : made.pieces) {
+            shown.pieces.push_back(site_mesh(std::move(mesh)));
+        }
         sites_.insert_or_assign(placed.site.number, std::move(shown));
         relevel();
         holes.push_back(placed.site.hole);
@@ -2342,7 +2354,7 @@ private:
             shared_.renderer.replace_mesh(mesh, render::PackedMesh{});
             spare_meshes_.push_back(mesh);
         };
-        spare(found->second.pieces);
+        std::ranges::for_each(found->second.pieces, spare);
         holes.push_back(found->second.site.hole);
         sites_.erase(found);
         relevel();
@@ -2361,7 +2373,7 @@ private:
             }
             places::add_spaces(level, shown.site.dungeon);
             std::ranges::copy(shown.site.dungeon.portals, std::back_inserter(shared_.portals));
-            shared_.pieces.pieces.push_back({.mesh = shown.pieces, .origin = shown.origin});
+            shared_.pieces.pieces.push_back({.meshes = shown.pieces, .origin = shown.origin});
         }
         shared_.level = std::move(level);
     }
@@ -2473,7 +2485,7 @@ private:
     struct Shown {
         places::PlacedSite site;
         world::Cell origin;
-        render::MeshId pieces;
+        std::vector<render::MeshId> pieces;
     };
     world::Level base_;
     std::size_t base_pieces_ = 0;

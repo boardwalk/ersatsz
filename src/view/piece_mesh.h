@@ -9,17 +9,19 @@
 
 namespace view {
 
-// What pieces look like: one mesh holding every piece, each as a closed shape
-// of its own, measured from `origin`. Pieces that touch are not joined up, and
-// the faces between them are left in: nothing that draws this needs them
-// gone. A piece's shape is the one it collides as.
+// What pieces look like: a mesh for each, in the order of the pieces, each a
+// closed shape measured from `origin`, so that each can be drawn, or left
+// out, as itself. Pieces that touch are not joined up, and the faces between
+// them are left in: nothing that draws them needs them gone. A piece's shape
+// is the one it collides as.
 //
-// Each face is whole: two triangles for a square side. The tops of boxes and
-// ramps are checkered, the shader drawing a checkerboard of metre squares
-// that lies the same way all over the world, whatever is under it, to read
-// distances off.
-[[nodiscard]] render::MeshData pieces_mesh(const std::vector<world::Piece>& pieces,
-                                           world::Cell origin);
+// Each face is whole: two triangles for a square side. Tops are checkered,
+// the shader drawing a checkerboard of metre squares that lies the same way
+// all over the world, whatever is under it, to read distances off; and are
+// lighter the higher they are, from the lowest of these pieces to the
+// highest.
+[[nodiscard]] std::vector<render::MeshData> piece_meshes(const std::vector<world::Piece>& pieces,
+                                                         world::Cell origin);
 
 // What the meshes of the world are put together with, for whatever else
 // makes one.

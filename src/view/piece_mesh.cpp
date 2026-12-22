@@ -123,11 +123,11 @@ void smooth(render::MeshData& mesh, const std::vector<std::size_t>& vertices) {
 // A flat face's corners, in order round its edge.
 using Polygon = std::vector<render::Vec3>;
 
-// Adds the faces of pieces to a mesh, all measured from one cell.
+// Makes the meshes of pieces, all measured from one cell.
 class Mesher {
 public:
-    Mesher(render::MeshData& mesh, world::Cell origin, const std::vector<world::Piece>& pieces)
-        : mesh_(mesh), from_(world::position_of(origin)) {
+    Mesher(world::Cell origin, const std::vector<world::Piece>& pieces)
+        : from_(world::position_of(origin)) {
         // The lowest and highest the pieces reach, to shade their tops by
         // height.
         low_ = std::numeric_limits<float>::max();
@@ -140,7 +140,8 @@ public:
         }
     }
 
-    void add(const world::Piece& piece) {
+    [[nodiscard]] render::MeshData mesh_of(const world::Piece& piece) const {
+        render::MeshData mesh;
         const world::Vec3 at = world::from_to(from_, piece.at);
         for (const world::Face& face : world::faces(piece)) {
             Polygon corners;
@@ -148,57 +149,26 @@ public:
                 const world::Vec3 point = at + world::placed(piece, corner);
                 corners.emplace_back(point.x, point.y, point.z);
             }
-            const render::Vec3 out = to_render(world::turned(piece.turn, face.out));
-            if (piece.shape == world::Shape::Ground) {
-                add_ground_face(piece, face.top, std::move(corners), out, at.y - low_);
-            } else {
-                add_whole(piece.surface, face.top, std::move(corners), out);
-            }
+            add_whole(mesh, piece.surface, face.top, std::move(corners),
+                      to_render(world::turned(piece.turn, face.out)));
         }
-    }
-
-    // Shades the tops of the blocks of ground as one surface.
-    void smooth() {
-        view::smooth(mesh_, smoothed_);
+        return mesh;
     }
 
 private:
-    // A face of a box or a ramp, whole. A top is checkered, but for gold and
-    // water, and is lighter the higher each corner is.
-    void add_whole(world::Surface surface, bool top, Polygon face, render::Vec3 out) {
-        const std::size_t before = mesh_.vertices.size();
-        add_face(mesh_, std::move(face), out, side_color(surface));
+    // A face of a piece, whole. A top is checkered, but for gold and water,
+    // and is lighter the higher each corner is.
+    void add_whole(render::MeshData& mesh, world::Surface surface, bool top, Polygon face,
+                   render::Vec3 out) const {
+        const std::size_t before = mesh.vertices.size();
+        add_face(mesh, std::move(face), out, side_color(surface));
         if (!top) {
             return;
         }
-        for (std::size_t i = before; i < mesh_.vertices.size(); ++i) {
-            render::Vertex& corner = mesh_.vertices[i];
+        for (std::size_t i = before; i < mesh.vertices.size(); ++i) {
+            render::Vertex& corner = mesh.vertices[i];
             corner.color = top_color(surface, true, height(corner.position.y - low_));
             corner.checkered = surface != world::Surface::Gold && surface != world::Surface::Water;
-        }
-    }
-
-    // A face of a block of ground. Its top is shaded as part of one smooth
-    // surface with the blocks around it, see smooth(), and is one shade of
-    // the checkerboard all over: a block is a square of its own.
-    void add_ground_face(const world::Piece& piece, bool top, Polygon face, render::Vec3 out,
-                         float base) {
-        if (!top) {
-            add_face(mesh_, std::move(face), out, side_color(piece.surface));
-            return;
-        }
-        const auto cells = [](float metres) {
-            return std::max(1, static_cast<int>(std::lround(metres / world::kCellSize)));
-        };
-        const world::Cell cell = world::cell_of(piece.at);
-        const bool light = (world::floor_divide(cell.x, cells(piece.size.x)) +
-                            world::floor_divide(cell.z, cells(piece.size.z))) %
-                               2 ==
-                           0;
-        const std::size_t before = mesh_.vertices.size();
-        add_face(mesh_, std::move(face), out, top_color(piece.surface, light, height(base)));
-        for (std::size_t i = before; i < mesh_.vertices.size(); ++i) {
-            smoothed_.push_back(i);
         }
     }
 
@@ -207,12 +177,9 @@ private:
         return metres_above_low / (high_ - low_);
     }
 
-    render::MeshData& mesh_;
     world::Position from_;
     float low_ = 0.0F;
     float high_ = 1.0F;
-    // The vertices of the tops of blocks of ground.
-    std::vector<std::size_t> smoothed_;
 };
 
 } // namespace
@@ -234,14 +201,15 @@ void smooth_normals(render::MeshData& mesh, const std::vector<std::size_t>& vert
     smooth(mesh, vertices);
 }
 
-render::MeshData pieces_mesh(const std::vector<world::Piece>& pieces, world::Cell origin) {
-    render::MeshData mesh;
-    Mesher mesher(mesh, origin, pieces);
+std::vector<render::MeshData> piece_meshes(const std::vector<world::Piece>& pieces,
+                                           world::Cell origin) {
+    const Mesher mesher(origin, pieces);
+    std::vector<render::MeshData> meshes;
+    meshes.reserve(pieces.size());
     for (const world::Piece& piece : pieces) {
-        mesher.add(piece);
+        meshes.push_back(mesher.mesh_of(piece));
     }
-    mesher.smooth();
-    return mesh;
+    return meshes;
 }
 
 } // namespace view

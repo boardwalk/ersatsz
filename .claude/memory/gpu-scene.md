@@ -17,4 +17,4 @@ Chosen by the user on 2026-12-21 after profiling their recording: "yes, you shou
 
 See [[cpu-decides-gpu-draws]], [[profiling]], [[mac-build]], [[portals]].
 
-**After the plan, 2026-12-21:** whole faces with the checkerboard in the shader (ed2c296); the camera kept out of walls (610deb5); the cut view removed (groups now Scenery, Others, Doorways; cull.slang has its own kGroups, keep it in step with scene.h; depth D32_SFLOAT; the doorway's view clipped by SV_ClipDistance). Next agreed: part 2, each authored piece its own instance, then a map view as a design conversation.
+**After the plan, 2026-12-21:** whole faces with the checkerboard in the shader (ed2c296); the camera kept out of walls (610deb5); the cut view removed (groups now Scenery, Others, Doorways; cull.slang has its own kGroups, keep it in step with scene.h; depth D32_SFLOAT; the doorway's view clipped by SV_ClipDistance). Part 2 done the same day: a mesh and an instance per authored piece (`view::piece_meshes`; `LevelMeshes::Placed` holds a group's meshes, one origin, one fade; the stage names a group by its first mesh). Next agreed: a map view, as a design conversation when the user is ready.
