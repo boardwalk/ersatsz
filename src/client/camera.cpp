@@ -58,6 +58,17 @@ const settings::Number kWallEase(kSection, "wall_ease", 0.1F, 0.0F, 2.0F,
 const settings::Number kWallRelease(kSection, "wall_release", 0.4F, 0.0F, 5.0F,
                                     "half-life in seconds of the camera going back out as a wall\n"
                                     "lets it");
+const settings::Number kWallRiseRoom(kSection, "wall_rise_room", 1.5F, 0.0F, 20.0F,
+                                     "metres of room out from the character the camera rises to\n"
+                                     "find, when a wall behind the character leaves it less");
+const settings::Number kWallRiseMost(kSection, "wall_rise_most", 45.0F, 0.0F, 90.0F,
+                                     "the most degrees the camera rises for it");
+const settings::Number kWallRiseEase(kSection, "wall_rise_ease", 0.15F, 0.0F, 5.0F,
+                                     "half-life in seconds of the camera rising");
+const settings::Number
+    kWallRiseRelease(kSection, "wall_rise_release", 0.6F, 0.0F, 5.0F,
+                     "half-life in seconds of the camera going back down as the\n"
+                     "wall lets it");
 const settings::Number
     kWallAhead(kSection, "wall_ahead", 0.25F, 0.0F, 2.0F,
                "seconds ahead the camera looks for walls, the character carried\n"
@@ -464,19 +475,41 @@ void FollowCamera::hold(const world::Position& from, float free, float ahead, fl
     held_share_ = wanted > 1.0e-3F ? std::clamp(reach / wanted, 0.0F, 1.0F) : 1.0F;
 }
 
+float FollowCamera::rise_room() {
+    return kWallRiseRoom.get();
+}
+
+float FollowCamera::rise_most() {
+    return kWallRiseMost.get() * kDegree;
+}
+
+void FollowCamera::rise(float raised, float seconds) {
+    if (seconds <= 0.0F) {
+        raised_.reset(raised);
+        return;
+    }
+    raised_.step(raised, raised,
+                 raised > raised_.value ? kWallRiseEase.get() : kWallRiseRelease.get(), seconds);
+}
+
 void FollowCamera::let_go() {
+    raised_.reset(0.0F);
     walls_.reset();
     held_from_.reset();
     held_share_ = 1.0F;
 }
 
 FollowCamera::Shot FollowCamera::wanted() const {
+    return wanted_raised(raised_.value);
+}
+
+FollowCamera::Shot FollowCamera::wanted_raised(float raised) const {
     const Framing frame =
         framing(std::clamp(running_.value, 0.0F, 1.0F), std::clamp(outdoors_.value, 0.0F, 1.0F));
     const world::Position aim =
         world::moved(origin_, {east_.value, up_.value + frame.height, south_.value});
-    float pitch = std::clamp(pitch_ + tilt_.value + (frame.pitch * kDegree), -89.0F * kDegree,
-                             89.0F * kDegree);
+    float pitch = std::clamp(pitch_ + tilt_.value + (frame.pitch * kDegree) + raised,
+                             -89.0F * kDegree, 89.0F * kDegree);
     const float distance = frame.distance * zoomed_.value;
     if (const float lined = std::clamp(lined_.value, 0.0F, 1.0F); lined > 0.0F) {
         // Low enough and high enough for the eye to go through the hole.

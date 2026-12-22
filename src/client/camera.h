@@ -142,8 +142,10 @@ public:
     // Where it is: where it would be, brought in along its line out from the
     // character as far as walls hold it (hold), looking the same way.
     [[nodiscard]] Shot shot() const;
-    // Where it would be with nothing in the way.
+    // Where it would be with nothing in the way; and that, raised by
+    // `raised` radians in place of what it is raised by now (rise).
     [[nodiscard]] Shot wanted() const;
+    [[nodiscard]] Shot wanted_raised(float raised) const;
 
     // Where its line out to where it would be starts, for walls to be looked
     // for along: the point on the character that it follows, as drawn.
@@ -158,6 +160,14 @@ public:
     // moment from now. A wall it is heading for brings it in gently; one
     // that cuts in, at once; and it goes back out gently as they let go.
     void hold(const world::Position& from, float free, float ahead, float seconds);
+
+    // Raises it by `raised` radians over its pitch, for a wall behind the
+    // character, eased up and back down, `seconds` on, or at once with
+    // none: how much room out from the character it rises to find, and the
+    // most it rises, are its settings.
+    void rise(float raised, float seconds);
+    [[nodiscard]] static float rise_room();
+    [[nodiscard]] static float rise_most();
     // Lets it be where it would be, and forgets the walls.
     void let_go();
 
@@ -219,6 +229,8 @@ private:
     // How far short of where it would be walls hold it: from where, and as
     // a share of how far out it would be.
     ease::Shortfall walls_;
+    // How far it is raised for a wall behind the character, in radians.
+    ease::Spring raised_;
     std::optional<world::Position> held_from_;
     float held_share_ = 1.0F;
     // Where the point on the character that is followed was at the last

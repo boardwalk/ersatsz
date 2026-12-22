@@ -508,7 +508,16 @@ public:
         const world::Position eye = world::moved(
             view, {scene.camera.position.x, scene.camera.position.y, scene.camera.position.z});
         pieces_.keep(view::piece_instances(meshes_));
-        character_.keep(anchored(character_instances(view), scene.origin));
+        std::vector<render::Instance> body = character_instances(view);
+        // The character, but not its shadow, goes from sight as the camera
+        // comes close to it, so as not to be seen from inside.
+        const float shown = shown_from(look.eye);
+        for (render::Instance& instance : body) {
+            if (instance.mesh.value != sphere_.value) {
+                instance.shown = shown;
+            }
+        }
+        character_.keep(anchored(std::move(body), scene.origin));
         std::vector<render::Instance> character;
         if (behind_) {
             // The character on this side of the doorway it has gone through,
@@ -1100,8 +1109,32 @@ private:
         const sim::Simulation& simulation = reach_->simulation();
         const float room = FollowCamera::wall_room();
         const world::Position pivot = FollowCamera::pivot_of(followed);
-        // Not by way of the point it aims at, which trails the character and
-        // may be round a corner the camera's own line is clear of.
+        // With a wall close behind the character, the camera rises for room
+        // out from it: by the least that has that room, or the most room
+        // there is. Then not by way of the point it aims at, which trails
+        // the character and may be round a corner the camera's own line is
+        // clear of.
+        constexpr float kRiseStep = 5.0F * std::numbers::pi_v<float> / 180.0F;
+        float raised = 0.0F;
+        float most_room = -1.0F;
+        const int steps =
+            static_cast<int>(std::floor((FollowCamera::rise_most() / kRiseStep) + 1.0e-3F));
+        for (int step = 0; step <= steps; ++step) {
+            const float rise = static_cast<float>(step) * kRiseStep;
+            const world::Vec3 line = world::from_to(pivot, camera_.wanted_raised(rise).eye);
+            const float far = std::sqrt((line.x * line.x) + (line.y * line.y) + (line.z * line.z));
+            const float wanted_room = std::min(FollowCamera::rise_room(), far);
+            const float has =
+                std::min(simulation.clear_along(who_, pivot, line, room), wanted_room);
+            if (has > most_room + 0.05F) {
+                most_room = has;
+                raised = rise;
+            }
+            if (has >= wanted_room - 0.01F) {
+                break;
+            }
+        }
+        camera_.rise(raised, seconds);
         const world::Vec3 out = world::from_to(pivot, camera_.wanted().eye);
         const float free = simulation.clear_along(who_, pivot, out, room);
         // Ahead: not with nothing moving, nor for a jump of more than 8 m,
@@ -1247,6 +1280,22 @@ private:
             }
         }
         return now;
+    }
+
+    // How much of the character is drawn, seen from `eye`: all of it but
+    // close to, and none of it from inside or almost.
+    [[nodiscard]] float shown_from(const world::Position& eye) const {
+        constexpr float kGone = 0.1F;
+        constexpr float kWhole = 0.5F;
+        const world::Vec3 from_feet = world::from_to(drawn().feet, eye);
+        // From the line down its middle, less its girth.
+        const float low = sim::kCharacterRadius;
+        const float high = sim::kCharacterRadius + (2.0F * sim::kCharacterHalfHeight);
+        const float up = std::clamp(from_feet.y, low, high);
+        const float away = std::sqrt((from_feet.x * from_feet.x) + (from_feet.z * from_feet.z) +
+                                     ((from_feet.y - up) * (from_feet.y - up))) -
+                           sim::kCharacterRadius;
+        return ease::slow_ends(std::clamp((away - kGone) / (kWhole - kGone), 0.0F, 1.0F));
     }
 
     // The character: its body, and a shadow straight below to show where a

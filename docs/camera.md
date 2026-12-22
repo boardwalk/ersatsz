@@ -224,7 +224,20 @@ character had just come past, when the camera's own line was clear: the
 camera was brought in onto the character, or faced back away from it into
 the wall, for a quarter of a second; running the camera again over the
 recordings, it swung round by more than 130 degrees in a frame in all
-three. It is not made while the camera is left behind at a portal. There is no shoulder
+three. It is not made while the camera is left behind at a portal.
+
+With a wall close behind the character, its line has no room, and the
+camera would come in onto the character. So it rises: of its pitch and up
+to 45 degrees more (`wall_rise_most`) by fives, the least that has 1.5 m of
+room out from the character (`wall_rise_room`), or the most room there is;
+eased up by half-life 0.15 s and back down by 0.6 s (`wall_rise_ease`,
+`wall_rise_release`), and on top of the player's pitch, so that with the
+wall gone it is where they put it. A wall that cuts in all at once, as a
+pillar beside a jump, still brings the camera in at once while it rises,
+for about a sixth of a second; and the character fades from sight as the
+camera comes within half a metre of it, gone within a tenth, its shadow
+staying, so that it is never seen from inside. On bot runs the camera rose
+in 50 frames of 12,000 in the made dungeon and in none in the other. There is no shoulder
 here.
 
 - **The sweep.** A sphere of 0.3 m is swept from the pivot out to where the
