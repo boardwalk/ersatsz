@@ -23,12 +23,18 @@ jobs:
       # The build Steam currently ships to players, pinned by date. The tag
       # "latest" in the same repository names the newest such build.
       image: registry.gitlab.steamos.cloud/steamrt/steamrt4/sdk:4.0.20261110.268882
+      # Kept from one run to the next: see ERSATSZ_CACHE in build.py. The
+      # runner's configuration has to list it under valid_volumes; if it does
+      # not, everything is built from nothing, and nothing else is different.
+      volumes:
+        - ersatsz-ci-cache:/cache
     env:
       # Fail instead of quietly changing uv.lock if it is out of date.
       UV_LOCKED: "1"
       # uv's cache and the workspace are on different filesystems here, so it
       # cannot hard-link packages into place; say so instead of being warned.
       UV_LINK_MODE: copy
+      ERSATSZ_CACHE: /cache
     steps:
       - name: Check out
         env:

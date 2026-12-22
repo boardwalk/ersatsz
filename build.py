@@ -27,6 +27,11 @@ Shaders under src/ are compiled by a pinned Slang compiler that the build
 downloads into build/tools.
 uv supplies Python, Ninja and CMake at the versions in uv.lock; LLVM is the one
 tool that has to be installed on the machine.
+
+With ERSATSZ_CACHE naming a folder, what is slow to make and seldom changes is
+kept there from one checkout to the next, for CI: what is downloaded, SDL and
+curl as built, and what ccache keeps of every compile. Any of it can be
+deleted at any time.
 """
 
 from __future__ import annotations
@@ -55,6 +60,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "src"
 BUILD = ROOT / "build"
+CACHE = Path(os.environ["ERSATSZ_CACHE"]) if os.environ.get("ERSATSZ_CACHE") else None
 
 # --- Pins ---------------------------------------------------------------------
 
@@ -779,6 +785,13 @@ def clang_major(clangxx: Path) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def compiler_version(toolchain: Toolchain) -> str:
+    """The compiler's whole version, down to the commit it was built from."""
+    return subprocess.run(
+        [toolchain.compiler("clang++"), "--version"], capture_output=True, text=True, check=True
+    ).stdout
+
+
 def find_toolchain() -> Toolchain:
     """Locate LLVM at the pinned major version, or stop with instructions."""
     candidates: list[Path] = []
@@ -859,6 +872,26 @@ class Built:
     link_args: list[str]
 
 
+def download(url: str, sha256: str, name: str) -> Path:
+    """The file at url, downloaded as name unless it has been already."""
+    downloads = (CACHE or BUILD) / "downloads"
+    downloads.mkdir(parents=True, exist_ok=True)
+    # By its hash too in the cache, where every version ever used may be.
+    file = downloads / (f"{sha256[:16]}-{name}" if CACHE else name)
+    if not file.exists():
+        print(f"Fetching {url}")
+        # Under a name of this run's own until it is whole, since another job
+        # may be using the cache.
+        partial = file.with_name(f"{file.name}.{os.getpid()}.part")
+        urllib.request.urlretrieve(url, partial)
+        partial.replace(file)
+    digest = hashlib.sha256(file.read_bytes()).hexdigest()
+    if digest != sha256:
+        file.unlink()
+        fail(f"{file.name} has SHA-256 {digest}, expected {sha256}")
+    return file
+
+
 def fetch(name: str, url: str, sha256: str, dest: Path, marker: str, bare: bool = False) -> None:
     """Download and unpack an archive into dest, unless dest is already there.
 
@@ -867,17 +900,8 @@ def fetch(name: str, url: str, sha256: str, dest: Path, marker: str, bare: bool 
     file that shows dest is populated."""
     if (dest / marker).exists():
         return
-    downloads = BUILD / "downloads"
-    downloads.mkdir(parents=True, exist_ok=True)
-    archive = downloads / (name + (".tar.xz" if url.endswith(".tar.xz") else ".tar.gz"))
-    if not archive.exists():
-        print(f"Fetching {url}")
-        urllib.request.urlretrieve(url, archive)
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    if digest != sha256:
-        archive.unlink()
-        fail(f"{archive.name} has SHA-256 {digest}, expected {sha256}")
-    unpacked = downloads / "unpacked"
+    archive = download(url, sha256, name + (".tar.xz" if url.endswith(".tar.xz") else ".tar.gz"))
+    unpacked = BUILD / "downloads" / "unpacked"
     shutil.rmtree(unpacked, ignore_errors=True)
     with tarfile.open(archive) as tar:
         tar.extractall(unpacked, filter="data")
@@ -890,14 +914,10 @@ def fetch_file(url: str, sha256: str, dest: Path) -> None:
     """Download one file to dest, unless it is already there."""
     if dest.exists():
         return
-    print(f"Fetching {url}")
+    file = download(url, sha256, dest.name)
     dest.parent.mkdir(parents=True, exist_ok=True)
     partial = dest.with_suffix(dest.suffix + ".part")
-    urllib.request.urlretrieve(url, partial)
-    digest = hashlib.sha256(partial.read_bytes()).hexdigest()
-    if digest != sha256:
-        partial.unlink()
-        fail(f"{dest.name} has SHA-256 {digest}, expected {sha256}")
+    shutil.copyfile(file, partial)
     partial.rename(dest)
 
 
@@ -959,12 +979,14 @@ def build_with_cmake(
     target: Target,
     pc: str,
     licence: str,
+    sha256: str,
 ) -> Built:
     """Build a library as a static library with its own CMake, and install it
     under build/deps. Its own Ninja build decides what is out of date, so an
     edit anywhere in its source is picked up by the next build. pc is the
-    name of the pkg-config file it installs, which says how to use it, and
-    licence its licence's file in source."""
+    name of the pkg-config file it installs, which says how to use it,
+    licence its licence's file in source, and sha256 the source's hash as it
+    was downloaded."""
     work = BUILD / "deps" / target.name / name
     build_dir = work / "build"
     prefix = work / "install"
@@ -993,6 +1015,19 @@ def build_with_cmake(
         ]
     configured_with = work / "configure-args.txt"
     wanted = "\n".join(configure)
+    kept = None
+    if CACHE:
+        # All that decides what comes of building it. A checkout with the
+        # cache has the source as it was downloaded, so its hash stands for
+        # it; the system is there for the libraries CMake looks for in it.
+        system = Path("/etc/os-release")
+        made_of = "\n".join([
+            wanted, sha256, compiler_version(toolchain),
+            system.read_text() if system.exists() else platform.platform(),
+        ])  # fmt: skip
+        kept = CACHE / "built" / f"{name}-{hashlib.sha256(made_of.encode()).hexdigest()[:32]}"
+        if kept.exists():
+            return built_library(name, kept, pc, source / licence)
     if (
         not (build_dir / "build.ninja").exists()
         or not configured_with.exists()
@@ -1020,7 +1055,20 @@ def build_with_cmake(
     if built_something:
         run([cmake, "--install", str(build_dir)], quiet=True)
         installed.touch()
+    if kept:
+        partial = kept.with_name(f"{kept.name}.{os.getpid()}.part")
+        shutil.copytree(prefix, partial)
+        try:
+            partial.rename(kept)
+        except OSError:
+            # Another job has just kept the same.
+            shutil.rmtree(partial)
+        prefix = kept
+    return built_library(name, prefix, pc, source / licence)
 
+
+def built_library(name: str, prefix: Path, pc: str, licence: Path) -> Built:
+    """What build_with_cmake has installed under prefix."""
     # The library is static, so the system libraries and frameworks it needs
     # are ours to link. Its pkg-config file lists them, and what its headers
     # must be compiled with; the library itself is linked by path instead.
@@ -1036,7 +1084,7 @@ def build_with_cmake(
     return Built(
         include_dir=prefix / "include",
         library=library,
-        licence=source / licence,
+        licence=licence,
         flags=[flag for flag in cflags if not flag.startswith("-I")],
         link_args=[str(library), *(arg for arg in listed if arg != own and not arg.startswith("-L"))],
     )
@@ -1046,7 +1094,8 @@ def build_sdl(toolchain: Toolchain, target: Target) -> Built:
     fetch_sdl()
     options = ["-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_TEST_LIBRARY=OFF", "-DSDL_TESTS=OFF",
                "-DSDL_EXAMPLES=OFF"]  # fmt: skip
-    return build_with_cmake("SDL", SDL_DIR, options, toolchain, target, "sdl3.pc", "LICENSE.txt")
+    return build_with_cmake("SDL", SDL_DIR, options, toolchain, target, "sdl3.pc", "LICENSE.txt",
+                            SDL_SHA256)  # fmt: skip
 
 
 def build_curl(toolchain: Toolchain, target: Target) -> Built:
@@ -1069,7 +1118,8 @@ def build_curl(toolchain: Toolchain, target: Target) -> Built:
     ]  # fmt: skip
     options = [f"-D{option}=OFF" for option in off]
     options += [f"-DCURL_DISABLE_{part}=ON" for part in disabled]
-    return build_with_cmake("curl", CURL_DIR, options, toolchain, target, "libcurl.pc", "COPYING")
+    return build_with_cmake("curl", CURL_DIR, options, toolchain, target, "libcurl.pc", "COPYING",
+                            CURL_SHA256)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -1263,6 +1313,9 @@ def write_ninja(
             defines += library.sanitizer_defines
         return [f"-D{define}" for define in defines]
 
+    # What goes before the compiler, for ccache to answer in its place.
+    launcher = [require_tool("ccache")] if CACHE else []
+
     lines = [
         "# Generated by build.py. Do not edit; run `uv run build.py` instead.",
         "ninja_required_version = 1.11",
@@ -1270,13 +1323,13 @@ def write_ninja(
         f"cxx = {shell_join([str(toolchain.compiler('clang++'))])}",
         "",
         "rule cxx",
-        "  command = $cxx $flags -MD -MF $out.d -c $in -o $out",
+        f"  command = {' '.join([*launcher, '$cxx'])} $flags -MD -MF $out.d -c $in -o $out",
         "  depfile = $out.d",
         "  deps = gcc",
         "  description = CXX $in",
         "",
         "rule cc",
-        f"  command = {shell_join([str(toolchain.compiler('clang'))])} $flags -MD -MF $out.d -c $in -o $out",
+        f"  command = {shell_join([*launcher, str(toolchain.compiler('clang'))])} $flags -MD -MF $out.d -c $in -o $out",
         "  depfile = $out.d",
         "  deps = gcc",
         "  description = CC $in",
@@ -1941,6 +1994,18 @@ def write_if_changed(path: Path, text: str) -> None:
 
 
 def main() -> None:
+    if CACHE:
+        os.environ.update(
+            CCACHE_DIR=str(CACHE / "ccache"),
+            CCACHE_MAXSIZE="4G",
+            # A file's inputs are those the compiler lists in its depfile.
+            # Left to look for them itself, ccache sees what is included but
+            # may not see what is embedded, and so could answer with an old
+            # shader.
+            CCACHE_DEPEND="1",
+            # The compiler is told by its version, not by when it was installed.
+            CCACHE_COMPILERCHECK="%compiler% --version",
+        )
     # When output goes to a file or a CI log, keep our messages in order with
     # those of the tools we run instead of holding them back until exit.
     sys.stdout.reconfigure(line_buffering=True)
