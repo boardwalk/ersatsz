@@ -34,6 +34,8 @@ local password = ""
 local remember = false
 local called = ""
 
+local window: ui.Window
+
 local function played(seconds: number): string
     if seconds < 60 then
         return `{seconds} s`
@@ -147,6 +149,7 @@ local function login_page(): { ui.Node }
             disabled = now.busy,
             on_change = function(checked: boolean)
                 remember = checked
+                window:refresh()
             end,
         }),
         ui.row({
@@ -255,7 +258,7 @@ local function view(): ui.Node
     return ui.column(column)
 end
 
-local window = ui.window({
+window = ui.window({
     title = "Log in",
     modal = true,
     level = 30,

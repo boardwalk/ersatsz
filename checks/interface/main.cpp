@@ -522,6 +522,12 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     key("tab");
     type("again");
     key("tab");
+    const std::size_t clear = frame(main, joining).size();
+    static_cast<void>(press("south"));
+    const std::size_t ticked = frame(main, joining).size();
+    static_cast<void>(press("south"));
+    expect(ticked > clear && frame(main, joining).size() == clear,
+           "the box to be remembered shows its tick, and can be cleared again");
     static_cast<void>(press("south"));
     key("tab");
     static_cast<void>(press("south"));
