@@ -82,7 +82,7 @@ end
 -- The readout shown or hidden as the settings were when last looked at.
 local seen: number? = nil
 local function follow_readout()
-    local changes = settings.changes()
+    local changes = settings.count_changes()
     if changes == seen then
         return
     end

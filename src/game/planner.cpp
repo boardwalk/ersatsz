@@ -136,8 +136,8 @@ struct Planner::ScriptApi {
 
     static int get_player_field(lua_State* L) {
         const std::string_view name = luaL_checkstring(L, 2);
-        if (name == "been") {
-            lua_pushcfunction(L, check_been, "been");
+        if (name == "has_entered") {
+            lua_pushcfunction(L, check_has_entered, "has_entered");
             return 1;
         }
         const Player player = get_player(L, 1);
@@ -164,7 +164,7 @@ struct Planner::ScriptApi {
         return 1;
     }
 
-    static int check_been(lua_State* L) {
+    static int check_has_entered(lua_State* L) {
         const Player player = get_player(L, 1);
         const std::uint32_t place = get_value<std::uint32_t>(L, 2, kPlaceTag, "a place");
         const std::vector<std::uint32_t>& been = player.saved->sites_entered;
@@ -317,7 +317,7 @@ struct Planner::ScriptApi {
     };
     static constexpr std::array<Function, 4> kFunctions = {
         Function{
-            .name = "near",
+            .name = "find_near",
             .function = find_near,
             .type = "(self: World, at: At, metres: number) -> { Place }",
             .about = "Returns the places within a distance, nearest first.",
@@ -331,7 +331,7 @@ struct Planner::ScriptApi {
                      "in metres. This is slow: the turn waits for it, but the game goes on.",
         },
         Function{
-            .name = "way",
+            .name = "can_walk",
             .function = find_way,
             .type = "(self: World, from: At, spot: Spot) -> boolean",
             .about = "Returns true if the player could walk to the spot. Slow, like find.",
@@ -392,7 +392,7 @@ export type Player = {
     -- The place that the player is inside, if any.
     read inside: Place?,
     -- Returns true if the player has ever entered the place.
-    read been: (self: Player, place: Place) -> boolean,
+    read has_entered: (self: Player, place: Place) -> boolean,
 }
 
 export type World = {

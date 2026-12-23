@@ -225,7 +225,7 @@ Destination get_destination(lua_State* L, int index) {
     luaL_error(L, "expected a place, or an object to hold it");
 }
 
-// sim:near(self, metres)
+// sim:find_near(self, metres)
 int find_near(lua_State* L) {
     const Turn& turn = get_turn(L);
     check_self(L, turn, 2);
@@ -238,7 +238,7 @@ int find_near(lua_State* L) {
     return 1;
 }
 
-// sim:toward(self, other)
+// sim:get_offset(self, other)
 int get_offset_to(lua_State* L) {
     const Turn& turn = get_turn(L);
     check_self(L, turn, 2);
@@ -247,7 +247,7 @@ int get_offset_to(lua_State* L) {
     return 1;
 }
 
-// sim:held(holder)
+// sim:get_held(holder)
 int get_held_objects(lua_State* L) {
     const std::vector<ObjectId> ids = get_turn(L).get_held_objects(get_object(L, 2));
     lua_createtable(L, static_cast<int>(ids.size()), 0);
@@ -258,7 +258,7 @@ int get_held_objects(lua_State* L) {
     return 1;
 }
 
-// sim:messages(self)
+// sim:get_messages(self)
 int get_messages(lua_State* L) {
     const Turn& turn = get_turn(L);
     check_self(L, turn, 2);
@@ -291,7 +291,7 @@ int send_message(lua_State* L) {
     return 0;
 }
 
-// sim:world(what, with)
+// sim:send_to_world(what, with)
 int send_to_world(lua_State* L) {
     Turn& turn = get_turn(L);
     std::string name = luaL_checkstring(L, 2);
@@ -386,26 +386,26 @@ struct ScriptFunction {
 };
 constexpr std::array<ScriptFunction, 9> kFunctions = {
     ScriptFunction{
-        .name = "near",
+        .name = "find_near",
         .function = find_near,
         .type = "(self: Sim, me: Handle, metres: number) -> { Object }",
         .about = "Returns the characters, and the objects that lie in the world, within a\n"
                  "distance of this one, lowest id first. A partition gets everything in it.",
     },
     ScriptFunction{
-        .name = "toward",
+        .name = "get_offset",
         .function = get_offset_to,
         .type = "(self: Sim, me: Handle, other: Handle) -> vector",
         .about = "Returns the offset in metres from this object to the other.",
     },
     ScriptFunction{
-        .name = "held",
+        .name = "get_held",
         .function = get_held_objects,
         .type = "(self: Sim, by: Handle) -> { Object }",
         .about = "Returns what an object or character holds, lowest id first.",
     },
     ScriptFunction{
-        .name = "messages",
+        .name = "get_messages",
         .function = get_messages,
         .type = "(self: Sim, me: Handle) -> { Message }",
         .about = "Returns the messages sent to this object since its last turn.",
@@ -417,7 +417,7 @@ constexpr std::array<ScriptFunction, 9> kFunctions = {
         .about = "Sends a message to another object, for its next turn. It may never be read.",
     },
     ScriptFunction{
-        .name = "world",
+        .name = "send_to_world",
         .function = send_to_world,
         .type = "(self: Sim, what: string, with: Values?) -> ()",
         .about = "Sends a message to the host, which reads it after the tick.",

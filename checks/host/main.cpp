@@ -2208,11 +2208,11 @@ void checks_planner(const std::shared_ptr<const land::MapLand>& map,
     // another is taken by then, and so is each a second time.
     Stood greedy(land, opened->level.start);
     game::Planner all(greedy, script(R"(
-        local before = #world:near(player.at, 800)
+        local before = #world:find_near(player.at, 800)
         for _, spot in world:find({ "dungeon" }, player.at, 400, 550) do
             assert(not (world:place(spot) and world:place(spot)))
         end
-        assert(#world:near(player.at, 800) >= before)
+        assert(#world:find_near(player.at, 800) >= before)
     )"));
     const int placed = all.run_turns_for(1);
     bool apart = true;

@@ -14,9 +14,9 @@ end
 local baddie: types.Kind = {
     step = function(self, sim)
         local nearest: vector? -- the offset to the nearest character
-        for _, other in sim:near(self, SIGHT) do
+        for _, other in sim:find_near(self, SIGHT) do
             if other.kind == "character" then
-                local to = sim:toward(self, other)
+                local to = sim:get_offset(self, other)
                 -- On its head or about to land there, and not rising.
                 if get_ground_distance(to) < 0.5 and to.y > 1.2 and to.y < 2.0 and other.velocity.y <= 0 then
                     sim:destroy(self)

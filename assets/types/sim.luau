@@ -46,17 +46,17 @@ export type Message = { read what: string, read from: Object?, read [string]: an
 export type Sim = {
     -- Returns the characters, and the objects that lie in the world, within a
     -- distance of this one, lowest id first. A partition gets everything in it.
-    read near: (self: Sim, me: Handle, metres: number) -> { Object },
+    read find_near: (self: Sim, me: Handle, metres: number) -> { Object },
     -- Returns the offset in metres from this object to the other.
-    read toward: (self: Sim, me: Handle, other: Handle) -> vector,
+    read get_offset: (self: Sim, me: Handle, other: Handle) -> vector,
     -- Returns what an object or character holds, lowest id first.
-    read held: (self: Sim, by: Handle) -> { Object },
+    read get_held: (self: Sim, by: Handle) -> { Object },
     -- Returns the messages sent to this object since its last turn.
-    read messages: (self: Sim, me: Handle) -> { Message },
+    read get_messages: (self: Sim, me: Handle) -> { Message },
     -- Sends a message to another object, for its next turn. It may never be read.
     read send: (self: Sim, to: Handle, what: string, with: Values?) -> (),
     -- Sends a message to the host, which reads it after the tick.
-    read world: (self: Sim, what: string, with: Values?) -> (),
+    read send_to_world: (self: Sim, what: string, with: Values?) -> (),
     -- Makes an object, which exists from the next tick. Returns nil if there is
     -- no such kind.
     read make: (self: Sim, kind: string, where: Where, carrying: Values?) -> Object?,

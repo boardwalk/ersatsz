@@ -165,12 +165,12 @@ export type Entry = {
 
 export type Host = {
     fill: (left: number, top: number, right: number, bottom: number, color: Color) -> (),
-    text: (x: number, baseline: number, words: string, size: number, color: Color, effects: Effects?) -> number,
+    draw_text: (x: number, baseline: number, words: string, size: number, color: Color, effects: Effects?) -> number,
     measure: (words: string, size: number) -> number,
-    metrics: (size: number) -> (number, number, number),
+    get_metrics: (size: number) -> (number, number, number),
     clip: (left: number, top: number, right: number, bottom: number) -> (),
     unclip: () -> (),
-    text_input: (wanted: boolean) -> (),
+    set_text_input: (wanted: boolean) -> (),
     request: (asked: Request) -> (),
 }
 

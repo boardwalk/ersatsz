@@ -17,7 +17,7 @@ local function fits(self: Door, object: types.Object): boolean
 end
 
 local function find_key(self: Door, sim: types.Sim, who: types.Object): types.Object?
-    for _, object in sim:held(who) do
+    for _, object in sim:get_held(who) do
         if fits(self, object) then
             return object
         end

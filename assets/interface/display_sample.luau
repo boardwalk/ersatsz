@@ -1,7 +1,7 @@
 -- Display text and the effects text can be drawn with, over the world, to
 -- see and check how they are drawn: the "display" picture check draws it
 -- (build.py), with --interface display_sample. Text from 40 pixels to the em
--- is drawn from finer fields (text/field.h); the effects are host.text's.
+-- is drawn from finer fields (text/field.h); the effects are host.draw_text's.
 
 local host = require("@host")
 local ui = require("./ui")

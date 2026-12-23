@@ -176,7 +176,7 @@ local window = ui.window({
 win = window
 
 function panel.open()
-    seen = settings.changes()
+    seen = settings.count_changes()
     window:open()
     window:focus_first()
 end
@@ -194,8 +194,8 @@ function panel.is_open(): boolean
 end
 
 function panel.frame()
-    if window:is_open() and settings.changes() ~= seen then
-        seen = settings.changes()
+    if window:is_open() and settings.count_changes() ~= seen then
+        seen = settings.count_changes()
         window:refresh()
     end
 end

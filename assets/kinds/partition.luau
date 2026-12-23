@@ -11,7 +11,7 @@ local types = require("@sim")
 local NOT_VALUES = { what = true, from = true, kind = true, at = true }
 
 local function is_here(self: types.Handle, sim: types.Sim, site: number?, index: number): boolean
-    for _, object in sim:near(self, 0) do
+    for _, object in sim:find_near(self, 0) do
         if object.index == index and object.site == site then
             return true
         end
@@ -25,10 +25,10 @@ local partition: types.Kind = {
         -- a site may be removed and made again in one turn, and a message
         -- may come twice.
         local removed, made = {}, {}
-        for _, message in sim:messages(self) do
+        for _, message in sim:get_messages(self) do
             local site, index = message.site, message.index
             if message.what == "remove_site_objects" then
-                for _, object in sim:near(self, 0) do
+                for _, object in sim:find_near(self, 0) do
                     if object.site == site then
                         sim:destroy(object)
                     end

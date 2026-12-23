@@ -36,7 +36,7 @@ export type Section = { name: string, help: string, settings: { Setting } }
 export type Settings = {
     list: () -> { Section },
     set: (section: string, key: string, value: number | boolean | string, keep: boolean?) -> (boolean, string?),
-    changes: () -> number,
+    count_changes: () -> number,
 }
 
 return (nil :: any) :: Settings

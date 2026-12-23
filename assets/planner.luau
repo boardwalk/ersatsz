@@ -29,8 +29,8 @@ local planner: types.Planner = {
             return nil
         end
         local untried = 0
-        for _, place in world:near(player.at, NEAR) do
-            if not player:been(place) then
+        for _, place in world:find_near(player.at, NEAR) do
+            if not player:has_entered(place) then
                 untried += 1
             end
         end
@@ -50,7 +50,7 @@ local planner: types.Planner = {
             if spot.noticed > HARDLY and not player.inside and untried > 0 then
                 return 10
             end
-            if world:way(from, spot) and world:place(spot) then
+            if world:can_walk(from, spot) and world:place(spot) then
                 return nil
             end
         end

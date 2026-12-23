@@ -25,7 +25,7 @@ local entry: host.Entry = {
             local baseline = top + MARGIN
             for _, size in SIZES do
                 baseline += size * SPACING
-                host.text(2 * MARGIN, baseline, WORDS, size, colours.ink)
+                host.draw_text(2 * MARGIN, baseline, WORDS, size, colours.ink)
             end
             top += panel + MARGIN
         end

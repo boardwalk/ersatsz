@@ -979,7 +979,7 @@ struct Host::Scripts {
                 "(left: number, top: number, right: number, bottom: number, color: Color) -> ()",
         },
         HostFunction{
-            .name = "text",
+            .name = "draw_text",
             .function = draw_text,
             .type = "(x: number, baseline: number, words: string, size: number, color: Color, "
                     "effects: Effects?) -> number",
@@ -990,7 +990,7 @@ struct Host::Scripts {
             .type = "(words: string, size: number) -> number",
         },
         HostFunction{
-            .name = "metrics",
+            .name = "get_metrics",
             .function = get_metrics,
             .type = "(size: number) -> (number, number, number)",
         },
@@ -1001,7 +1001,7 @@ struct Host::Scripts {
         },
         HostFunction{.name = "unclip", .function = pop_clip, .type = "() -> ()"},
         HostFunction{
-            .name = "text_input",
+            .name = "set_text_input",
             .function = set_text_input,
             .type = "(wanted: boolean) -> ()",
         },

@@ -279,7 +279,7 @@ worth building, which are in `ideas.md`.
 - **A site is the only kind of thing that can be put on the land.** What
   is placed can be changed and taken away since 2026-12-20, each by its
   own number, and only a rule of the simulation asks for it
-  (`sim:world`); but a site can be changed only to another dungeon in
+  (`sim:send_to_world`); but a site can be changed only to another dungeon in
   the same place.
 - **A new character's first sites are waited for.** Where they come in is
   chosen where something can be placed near, before they are in the

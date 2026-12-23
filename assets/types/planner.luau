@@ -43,17 +43,17 @@ export type Player = {
     -- The place that the player is inside, if any.
     read inside: Place?,
     -- Returns true if the player has ever entered the place.
-    read been: (self: Player, place: Place) -> boolean,
+    read has_entered: (self: Player, place: Place) -> boolean,
 }
 
 export type World = {
     -- Returns the places within a distance, nearest first.
-    read near: (self: World, at: At, metres: number) -> { Place },
+    read find_near: (self: World, at: At, metres: number) -> { Place },
     -- Returns the spots where one of the kinds could go, between two distances
     -- in metres. This is slow: the turn waits for it, but the game goes on.
     read find: (self: World, kinds: { string }, from: At, nearest: number, furthest: number) -> { Spot },
     -- Returns true if the player could walk to the spot. Slow, like find.
-    read way: (self: World, from: At, spot: Spot) -> boolean,
+    read can_walk: (self: World, from: At, spot: Spot) -> boolean,
     -- Places what fits in the spot. Returns nil if the ground is unsuitable
     -- or something else is there by now.
     read place: (self: World, spot: Spot) -> Place?,

@@ -151,7 +151,7 @@ constexpr std::array<Function, 3> kFunctions = {
         .type = "(section: string, key: string, value: number | boolean | string, keep: "
                 "boolean?) -> (boolean, string?)",
     },
-    Function{.name = "changes", .function = push_change_count, .type = "() -> number"},
+    Function{.name = "count_changes", .function = push_change_count, .type = "() -> number"},
 };
 
 } // namespace

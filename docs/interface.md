@@ -25,12 +25,12 @@ When a script changes, all of them start again and nothing is kept. If a script 
 | Function | What it does |
 |---|---|
 | `fill(left, top, right, bottom, color)` | Draws a rectangle, with its edges on whole pixels. |
-| `text(x, baseline, words, size, color, effects)` | Draws a line of text and returns its width. |
+| `draw_text(x, baseline, words, size, color, effects)` | Draws a line of text and returns its width. |
 | `measure(words, size)` | Returns the width of a line of text. |
-| `metrics(size)` | Returns the height above the baseline, the depth below it, and the gap between lines. |
+| `get_metrics(size)` | Returns the height above the baseline, the depth below it, and the gap between lines. |
 | `clip(left, top, right, bottom)` | Limits drawing to a box, inside the current one. |
 | `unclip()` | Goes back to the box before. |
-| `text_input(wanted)` | Turns typing on or off. |
+| `set_text_input(wanted)` | Turns typing on or off. |
 | `request({ what = NAME, ... })` | Asks the game to do something (`src/interface/requests.h`). |
 
 Positions and sizes are in points from the top left. The game chooses how many pixels a point has. A colour is `{r, g, b, a}` with values from 0 to 1, in sRGB. `a` is 1 if it is left out. Later drawing covers earlier drawing.
@@ -55,7 +55,7 @@ They can reach a quarter of the text size, or an eighth for text of 40 pixels an
 |---|---|
 | `list()` | Returns the sections: `{name, help, settings}`. Each setting has `key`, `help`, `kind`, `value`, `default` and `at_start`. The kind is `"number"` (with `min` and `max`), `"truth"`, or `"choice"` (with `names`). |
 | `set(section, key, value, keep)` | Changes a setting, and saves it if `keep` is true. Returns true, or false and a message. |
-| `changes()` | Returns a number that goes up when a setting changes. |
+| `count_changes()` | Returns a number that goes up when a setting changes. |
 
 ## Events
 

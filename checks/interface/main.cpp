@@ -90,7 +90,7 @@ return {
     frame = function(facts, width, height)
         shapes.box(0, 0, width, height)
         for _, line in facts.status do
-            host.text(10, 20, line, 16, { 1, 1, 1 })
+            host.draw_text(10, 20, line, 16, { 1, 1, 1 })
         end
     end,
 }
@@ -193,7 +193,7 @@ local seen = {}
 return {
     frame = function(_facts, width, height)
         host.fill(0.3, 0, width, height, { 1, 1, 1 })
-        host.text(1.25, 10, seen.kind .. " " .. seen.name .. " " .. tostring(seen.repeated) .. " " .. tostring(seen.x), 10, { 1, 1, 1 })
+        host.draw_text(1.25, 10, seen.kind .. " " .. seen.name .. " " .. tostring(seen.repeated) .. " " .. tostring(seen.x), 10, { 1, 1, 1 })
     end,
     event = function(e)
         seen = e
@@ -230,9 +230,9 @@ return {
         host.fill(30, 0, 100, 100, { 1, 1, 1 })
         host.fill(60, 0, 100, 100, { 1, 1, 1 })
         host.unclip()
-        host.text(0, 60, "W", 40, { 1, 1, 1 })
+        host.draw_text(0, 60, "W", 40, { 1, 1, 1 })
         host.clip(0, 0, 640, 55)
-        host.text(0, 60, "W", 40, { 1, 1, 1 })
+        host.draw_text(0, 60, "W", 40, { 1, 1, 1 })
         host.unclip()
     end,
 }
@@ -258,8 +258,8 @@ return {
 local host = require("@host")
 return {
     frame = function()
-        host.text(0, 30, "Hi", 12, { 1, 1, 1 })
-        host.text(0, 30, "Hi", 12, { 1, 1, 1 }, {
+        host.draw_text(0, 30, "Hi", 12, { 1, 1, 1 })
+        host.draw_text(0, 30, "Hi", 12, { 1, 1, 1 }, {
             outline = { color = { 0, 0, 0 }, width = 1 },
             shadow = { color = { 0, 0, 0 }, x = 2, y = 3, softness = 1 },
             glow = { color = { 1, 1, 0 }, width = 40 },
@@ -295,8 +295,8 @@ return {
 local host = require("@host")
 return {
     frame = function()
-        host.text(0, 30, "Hi", 12, { 1, 1, 1 })
-        host.text(0, 30, "Hi", 12, { 1, 1, 1 }, { outline = { color = { 0, 0, 0 } } })
+        host.draw_text(0, 30, "Hi", 12, { 1, 1, 1 })
+        host.draw_text(0, 30, "Hi", 12, { 1, 1, 1 }, { outline = { color = { 0, 0, 0 } } })
     end,
 }
 )");
@@ -309,7 +309,7 @@ return {
 
     write(folder / "main.luau", R"(
 local host = require("@host")
-return { frame = function() host.text(0, 30, "Hi", 12, { 1, 1, 1 }, { outline = { width = 1 } }) end }
+return { frame = function() host.draw_text(0, 30, "Hi", 12, { 1, 1, 1 }, { outline = { width = 1 } }) end }
 )");
     drawn = frame(host);
     expect(has(host.get_error(), "an effect has a color"),
@@ -752,13 +752,13 @@ local size, shown, shape = found.settings[1], found.settings[2], found.settings[
 assert(size.kind == "number" and size.value == 2.5 and size.min == 0 and size.max == 10, "a number")
 assert(shown.kind == "truth" and shown.value == true, "a truth")
 assert(shape.kind == "choice" and shape.names[2] == "square", "a choice")
-local before = settings.changes()
+local before = settings.count_changes()
 assert(settings.set("shapes", "size", 4, false), "a number is set")
 assert(settings.set("shapes", "shape", "square", true), "a choice is set, and kept")
 local ok, why = settings.set("shapes", "size", 40, true)
 assert(not ok and string.find(why, "from 0 to 10"), "what a setting cannot be is refused")
 assert(not settings.set("shapes", "colour", 1, true), "what is not a setting is refused")
-assert(settings.changes() == before + 2, "changes count what was set")
+assert(settings.count_changes() == before + 2, "changes count what was set")
 return { frame = function() end }
 )");
     interface::Host host(folder, "main", fonts, face);

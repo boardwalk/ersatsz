@@ -46,7 +46,7 @@
 --                                               or "right"; with `outline`,
 --                                               `shadow` or `glow`, drawn
 --                                               with those under it (see
---                                               host.text)
+--                                               host.draw_text)
 --   ui.space{ width = 0, height = 0 }           room, or with `fill`, all that
 --                                               is left
 --   ui.button{ "words", on_click = function(node) end, disabled = false }
@@ -525,7 +525,7 @@ end
 local function line_of(size: number): (number, number)
     local line = lines[size]
     if not line then
-        local ascent, descent = host.metrics(size)
+        local ascent, descent = host.get_metrics(size)
         line = { ascent = ascent, descent = descent }
         lines[size] = line
     end
@@ -827,10 +827,10 @@ end
 local function words(text: string, x: number, node: Node, size: number, color: Color, effects: host.Effects?)
     local ascent, descent = line_of(size)
     local baseline = node.y + (node.h - ascent - descent) / 2 + ascent
-    host.text(x, baseline, text, size, color, effects)
+    host.draw_text(x, baseline, text, size, color, effects)
 end
 
--- The effects a text node asks for, as host.text takes them: nil for none.
+-- The effects a text node asks for, as host.draw_text takes them: nil for none.
 local function effects_of(node: Node): host.Effects?
     if node.outline or node.shadow or node.glow then
         return { outline = node.outline, shadow = node.shadow, glow = node.glow }
@@ -1173,14 +1173,14 @@ function ui.field(props: FieldProps?): Node
     node.focus = function()
         if node.state.edit == nil then
             node.state.edit, node.state.cursor = node.text, #node.text
-            host.text_input(true)
+            host.set_text_input(true)
         end
     end
     node.blur = function()
         local state = node.state
         local text = state.edit
         state.edit, state.cursor, state.offset = nil, nil, nil
-        host.text_input(false)
+        host.set_text_input(false)
         if text ~= nil then
             -- What was typed is what the field holds from now on, whether
             -- or not whoever made it does anything about it.
@@ -1195,7 +1195,7 @@ function ui.field(props: FieldProps?): Node
         local text, cursor = state.edit or node.text, state.cursor or #node.text
         if state.edit == nil then
             state.edit, state.cursor = text, cursor
-            host.text_input(true)
+            host.set_text_input(true)
         end
         if e.kind == "text" then
             edited(string.sub(text, 1, cursor) .. e.text .. string.sub(text, cursor + 1), cursor + #e.text)
@@ -1387,14 +1387,14 @@ local function draw_window(self: Window)
         fill(self.box_x, self.box_y, self.box_w, height, bar.ground)
         local ascent, descent = line_of(bar.size)
         local baseline = self.box_y + (height - ascent - descent) / 2 + ascent
-        host.text(self.box_x + (self.pad or theme.pad), baseline, title, bar.size, ui.theme.text.color)
+        host.draw_text(self.box_x + (self.pad or theme.pad), baseline, title, bar.size, ui.theme.text.color)
         if self.on_close then
             local x, y, w, h = self:close_box()
             if self.close_hovered then
                 fill(x, y, w, h, ui.theme.control.hovered)
             end
             local mark = "×"
-            host.text(x + (w - ui.measure(mark, bar.size)) / 2, baseline, mark, bar.size, ui.theme.text.color)
+            host.draw_text(x + (w - ui.measure(mark, bar.size)) / 2, baseline, mark, bar.size, ui.theme.text.color)
         end
     end
     draw(self.tree)

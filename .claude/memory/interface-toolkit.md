@@ -47,13 +47,13 @@ interface toolkit, for debugging and for polished game interfaces alike.
    keyboard, gamepad. **Built and committed 2026-12-17.**
    - Recordings hold only what reaches the stage (`client::stage_share`):
      releases always pass, and a taken stick reaches the stage at rest.
-   - Windows can be `input = false` or `modal`. The readout follows the live setting `interface.readout`, off by default (user's choice; F2 removed 2026-12-18); main.luau reads it through `@settings` when `settings.changes()` moves.
+   - Windows can be `input = false` or `modal`. The readout follows the live setting `interface.readout`, off by default (user's choice; F2 removed 2026-12-18); main.luau reads it through `@settings` when `settings.count_changes()` moves.
    - The interface is scaled by pixel density × the `interface.scale`
      setting.
    - No `sim::Input` route yet: nothing acts on the game (see `issues.md`).
 5. Widgets and polish. **Built and committed 2026-12-17, in three commits.**
    - Widgets: button, checkbox, slider, menu, field, list. Window titles,
-     dragging, a close ×. `host.clip`, and `host.text_input` for typing.
+     dragging, a close ×. `host.clip`, and `host.set_text_input` for typing.
      `gallery.luau` and the `widgets` picture check.
    - F1 or start opens a menu (`game_menu.luau`, 2026-12-22, the user: a
      traditional vertical list, not things hung off the settings panel):

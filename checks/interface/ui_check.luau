@@ -62,7 +62,7 @@ local function check_stacks_and_text()
 
     local words = ui.text({ "Sphinx of quartz", size = 16 })
     ui.lay_out(words, 0, 0)
-    local ascent, descent = host.metrics(16)
+    local ascent, descent = host.get_metrics(16)
     expect(
         words.w == math.ceil(host.measure("Sphinx of quartz", 16)) and words.h == math.ceil(ascent + descent),
         "text is as wide as its words and as high as its line"
