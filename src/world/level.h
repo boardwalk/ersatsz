@@ -7,6 +7,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace land {
@@ -99,18 +102,15 @@ constexpr float kPortalHigh = 3.0F;
 // faces: what has to be near for it to be.
 [[nodiscard]] Box portal_reach(const Portal& portal);
 
-// A door that is locked, and its key. The door is solid until whoever holds
-// the key comes up to it, and then it is gone for good. The key lies where
-// it is until someone comes to it, who then holds it for good.
-struct Lock {
-    // What the door fills while it is shut.
-    Box door;
-    // Where the key lies: on the floor there.
-    Position key;
-    // Which lock it is: no other lock in the world has the same. A level
-    // made on its own numbers its locks from nought; whatever places it in
-    // a world with others numbers them again.
-    std::uint64_t id = 0;
+// A thing that is to lie in a level when it is begun, or put in a world:
+// its kind, by name, where, and what it carries, by name. What such a thing
+// is, and what it does, is for the rule of its kind to say
+// (assets/kinds): to whatever makes a level, it is something to put
+// somewhere.
+struct Content {
+    std::string kind;
+    Position at;
+    std::vector<std::pair<std::string, std::variant<bool, double, std::string, Vec3>>> carrying;
 };
 
 struct Level {
@@ -132,8 +132,8 @@ struct Level {
     std::optional<Land> land;
     // The ways out of it, or on from it, that there are.
     std::vector<Portal> portals;
-    // Its locked doors, each with its key.
-    std::vector<Lock> locks;
+    // The things that lie in it as it begins.
+    std::vector<Content> contents;
     // Where a player's feet start.
     Position start;
     // Places to stand, in order, that lead from the start to the gold and back

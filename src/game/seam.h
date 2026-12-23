@@ -2,7 +2,6 @@
 
 #include "game/carried.h"
 #include "game/following.h"
-#include "game/locks.h"
 #include "game/said.h"
 #include "land/map_land.h"
 #include "places/places.h"

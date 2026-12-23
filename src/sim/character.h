@@ -21,12 +21,4 @@ void step_character(Controller& controller, Body& body, const Input& input, floa
 // runs.
 [[nodiscard]] Input walking(world::Vec3 velocity);
 
-// A character's turn among the things, before it is moved: it takes any
-// key it has come to that lies there, which is its own from the end of the
-// tick, unless another took it first; and it asks any door it has come up
-// to to open. A key is a thing of the kind "key" and a door one of the
-// kind "door", which carries how big it is (kBox). Whether a door opens is
-// the door's to say, a tick later.
-void use_locks(Turn& turn);
-
 } // namespace sim

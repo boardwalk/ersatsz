@@ -3,7 +3,7 @@
 #include "account/account.h"
 #include "bot/walker.h"
 #include "files/files.h"
-#include "game/locks.h"
+#include "game/contents.h"
 #include "game/seam.h"
 #include "game/shelf.h"
 #include "land/land.h"
@@ -242,8 +242,10 @@ private:
                        std::vector<sim::Thing> holding);
     [[nodiscard]] std::vector<sim::Thing> remove_character(sim::CharacterId id);
     void mode_character(sim::CharacterId id, std::uint8_t modes);
-    // Says something to the partition over a place.
+    // Says something to the partition over a place; and several things, in
+    // order.
     void hear(Heard heard);
+    void hear_all(std::vector<Heard> heard);
     // Has there be a baddie on the land a little way from a place, where
     // there is land. For now this is all that puts one in the world: one
     // for each new character, near where it begins.
@@ -261,13 +263,13 @@ private:
     // Whether a place is clear of every character but a player's own, for
     // one to be put there.
     [[nodiscard]] bool clear_of_others(const Playing& playing, const world::Position& at) const;
-    // In a level on its own, gives the keys a character holds back to the
-    // level, to lie where they lay.
-    void lay_keys(sim::CharacterId character);
+    // In a level on its own, gives what a character holds of the level's own
+    // things back to it, to lie where they lay as it began.
+    void lay_back(sim::CharacterId character);
     // Puts a player's character down at `feet` as one new to the world: in
     // the world scene, holding what it held; in a level on its own, with
-    // the keys it held back where they lay, and with nobody else in, every
-    // key back and every door shut.
+    // what it held back where it lay, and with nobody else in, everything
+    // the level began with there again.
     void start_again(Playing& playing, const world::Position& feet);
     // In the world scene, keeps what has been placed, the things and every
     // player who is in, if they are kept: gives them to the store, which

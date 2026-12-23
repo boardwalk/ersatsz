@@ -1,7 +1,7 @@
 #include "game/host.h"
 
 #include "chance/chance.h"
-#include "game/locks.h"
+#include "game/contents.h"
 #include "land/map.h"
 #include "logging/logging.h"
 #include "places/kept.h"
@@ -58,7 +58,7 @@ const logging::Tag kLog("game");
 // be read as it is, and then a world kept the old way is left where it is
 // and a new one begun; adding a field to what is kept does not need that
 // (see record/fields.h).
-constexpr std::uint64_t kFormat = 9;
+constexpr std::uint64_t kFormat = 10;
 constexpr const char* kWorldFolder = "world";
 // In that folder, claimed by the host that has the world open.
 constexpr const char* kClaimFile = "open.lock";
@@ -227,7 +227,7 @@ bool read_world(WorldState& state) {
         logging::error(kLog, "what is kept of the world cannot be read");
     }
     // The number the next site gets: no number is ever given twice, since
-    // what was a site's, its locks among it, goes by its number.
+    // what was a site's goes by its number.
     std::uint32_t next = 0;
     if (const std::optional<std::string> kept = state.store->get(kNextSiteKey);
         kept && read_record(*kept, next)) {
@@ -403,16 +403,13 @@ Host::Host(world::Level level, std::optional<WorldState> world,
         did(Granted{.column = column, .range = range}, std::vector{column});
     });
     // The things of a world that was kept are as they were left. A level's
-    // own locks are told of once, as it begins.
+    // own are told of once, as it begins.
     if (world_) {
         if (const std::optional<sim::ThingsKept> kept = std::exchange(world_->things, {})) {
             simulation_->carry(*kept);
         }
     }
-    for (const world::Lock& lock : level_.locks) {
-        hear(key_lies(lock));
-        hear(door_shut(lock));
-    }
+    hear_all(laid_out(level_));
 }
 
 void Host::run_by(session::Server& server) {
@@ -838,6 +835,12 @@ void Host::hear(Heard heard) {
     did(std::move(heard), std::move(touched));
 }
 
+void Host::hear_all(std::vector<Heard> heard) {
+    for (Heard& each : heard) {
+        hear(std::move(each));
+    }
+}
+
 void Host::put_baddie(const world::Position& near) {
     if (!level_.land) {
         return;
@@ -847,7 +850,7 @@ void Host::put_baddie(const world::Position& near) {
         land::land_top(*level_.land, world::position_of({beside.x, 0, beside.z}));
     const world::Position at = world::position_of(
         {beside.x, world::floor_divide(ground, world::kStepsPerCell) + 1, beside.z});
-    hear(Heard{.at = at, .what = "baddie", .with = {{"at", at}}});
+    hear(laid("baddie", at, {{"walks", true}}));
 }
 
 Host::~Host() {
@@ -1146,9 +1149,9 @@ void Host::leave(session::ClientId client, Seat seat) {
     }
     if (!world_ && !playing->lifted) {
         // Nothing is kept of a character in a level on its own: it is
-        // destroyed, and the keys it held are first given back to the
-        // level, or they would be destroyed with it.
-        lay_keys(playing->character);
+        // destroyed, and what it held of the level's is first given back to
+        // the level, or it would be destroyed with it.
+        lay_back(playing->character);
     }
     // In a world it is away, kept with all it holds until its player is
     // back.
@@ -1179,22 +1182,17 @@ bool Host::clear_of_others(const Playing& playing, const world::Position& at) co
     });
 }
 
-void Host::lay_keys(sim::CharacterId character) {
+void Host::lay_back(sim::CharacterId character) {
     for (const sim::Seen& held : simulation_->held(character)) {
-        const sim::Value* carried = simulation_->carried(held.id, "lock");
-        const double* number = carried != nullptr ? std::get_if<double>(carried) : nullptr;
-        if (held.kind != "key" || number == nullptr) {
+        const sim::Value* carried = simulation_->carried(held.id, "nth");
+        const double* nth = carried != nullptr ? std::get_if<double>(carried) : nullptr;
+        if (nth == nullptr || *nth < 0.0 || *nth >= static_cast<double>(level_.contents.size())) {
             continue;
         }
-        const auto lock = std::ranges::find_if(level_.locks, [&](const world::Lock& each) {
-            return static_cast<double>(each.id) == *number;
-        });
-        if (lock != level_.locks.end()) {
-            // From over where its holder is to over where it is to lie.
-            did(Laid{.thing = held.id, .at = lock->key},
-                std::vector{over(character), column_over(lock->key)});
-            simulation_->lay(held.id, lock->key);
-        }
+        // From over where its holder is to over where it is to lie.
+        const world::Position& at = level_.contents.at(static_cast<std::size_t>(*nth)).at;
+        did(Laid{.thing = held.id, .at = at}, std::vector{over(character), column_over(at)});
+        simulation_->lay(held.id, at);
     }
 }
 
@@ -1204,15 +1202,12 @@ void Host::start_again(Playing& playing, const world::Position& feet) {
     // is shut. With others in, the rest of the level is as they have left
     // it.
     if (!world_ && !playing.lifted) {
-        lay_keys(playing.character);
+        lay_back(playing.character);
     }
     lift(playing);
     playing.lifted = false;
     if (!world_ && playing_.size() == 1) {
-        for (const world::Lock& lock : level_.locks) {
-            hear(key_lies(lock));
-            hear(door_shut(lock));
-        }
+        hear_all(laid_out(level_));
     }
     add_character(playing.character, feet, std::exchange(playing.holding, {}));
 }
@@ -1332,7 +1327,7 @@ void Host::stand_sites() {
 }
 
 // A site has been placed, or one that was there made again: it is to be
-// kept; and it and its locks are told of to the simulation, once. Those of
+// kept; and what is in it is told of to the simulation, once. The things of
 // a site that was kept are among the things that were.
 void Host::site_placed(std::uint32_t number) {
     if (!world_) {
@@ -1345,11 +1340,7 @@ void Host::site_placed(std::uint32_t number) {
     }
     world.unkept_sites.try_emplace(number);
     world.changed_sites.try_emplace(number);
-    hear(site_stands(*site));
-    for (const world::Lock& lock : site->dungeon.locks) {
-        hear(key_lies(lock));
-        hear(door_shut(lock));
-    }
+    hear_all(laid_out(*site));
     stand_sites();
 }
 
@@ -1437,7 +1428,7 @@ void Host::show_sites_to(session::ClientId client, Sees& sees) {
     }
 }
 
-// What was a site's is no more: its keys and doors that lie are taken
+// What was a site's is no more: the things of it that lie are taken
 // away by the partitions they are over, and it is to be kept as it now is,
 // or as gone.
 void Host::forget_site(const places::PlacedSite& site) {
@@ -1448,12 +1439,7 @@ void Host::forget_site(const places::PlacedSite& site) {
     const std::vector<world::Sector> over = places::columns_over(site.placement.site);
     world.unkept_sites.insert_or_assign(site.number, over);
     world.changed_sites.insert_or_assign(site.number, over);
-    hear(site_gone(site));
-    for (const world::Lock& lock : site.dungeon.locks) {
-        for (Heard& gone : lock_gone(lock)) {
-            hear(std::move(gone));
-        }
-    }
+    hear_all(gone(site));
 }
 
 // A site has another dungeon, made from another seed, in the place it

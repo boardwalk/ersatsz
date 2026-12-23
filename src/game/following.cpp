@@ -1,7 +1,5 @@
 #include "game/following.h"
 
-#include "game/locks.h"
-
 #include <algorithm>
 #include <exception>
 #include <utility>

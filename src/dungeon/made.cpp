@@ -1171,12 +1171,13 @@ private:
                        layout_.rooms.at(room).piece().keys.at(static_cast<std::size_t>(before)));
     }
 
-    // The doors and keys. A door fills its passage from side to side and
-    // floor to roof, just outside the doorway of the way's first room,
-    // where the passage is always level.
+    // The keys and doors: the key of each lock and then its door, each
+    // carrying which lock it is of. A door fills its passage from side to
+    // side and floor to roof, just outside the doorway of the way's first
+    // room, where the passage is always level.
     void add_locks() {
-        std::vector<world::Lock>& locks = carver_.dungeon().locks;
-        locks.resize(plan_.keys.size());
+        std::vector<world::Content>& contents = carver_.dungeon().contents;
+        contents.resize(2 * plan_.keys.size());
         for (std::size_t way = 0; way < plan_.ways.size(); ++way) {
             const std::size_t lock = plan_.ways.at(way).lock;
             if (lock == kNoLock) {
@@ -1194,10 +1195,17 @@ private:
                                    (to.z * kDoorThick) - (to.x * kWayReach));
             const world::Cell low = {std::min(near.x, far.x), sill.y, std::min(near.z, far.z)};
             const world::Cell high = {std::max(near.x, far.x), far.y, std::max(near.z, far.z)};
-            locks.at(lock) = {
-                .door = carver_.placed({.low = low, .size = high - low}),
-                .key = carver_.position(key_at(lock)),
-                .id = lock,
+            const world::Box door = carver_.placed({.low = low, .size = high - low});
+            const auto which = static_cast<double>(lock);
+            contents.at(2 * lock) = {
+                .kind = "key",
+                .at = carver_.position(key_at(lock)),
+                .carrying = {{"lock", which}},
+            };
+            contents.at((2 * lock) + 1) = {
+                .kind = "door",
+                .at = world::position_of(door.low),
+                .carrying = {{"box", world::to_metres(door.size)}, {"lock", which}},
             };
         }
     }

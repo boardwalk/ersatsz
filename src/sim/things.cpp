@@ -85,9 +85,9 @@ float length(world::Vec3 metres) {
 
 } // namespace
 
-// A turn: of a thing, of a partition's own rule (which has no thing, and
-// is nought), or of a character. What it asks for is kept until it is
-// over, and done as the tick ends.
+// A turn: of a thing, or of a partition's own rule, which has no thing and
+// is nought. What it asks for is kept until it is over, and done as the
+// tick ends.
 class Things::Taking final : public Turn {
 public:
     // One turn is taken at a time: what this one asks for is the last of
@@ -991,14 +991,6 @@ void Things::take_turns() {
             }
         }
     }
-}
-
-std::unique_ptr<Turn> Things::turn_of(ThingId character) {
-    const Seen* seen = this->character(character);
-    if (seen == nullptr) {
-        return nullptr;
-    }
-    return std::make_unique<Taking>(*this, column_of(seen->place), character, &seen->place);
 }
 
 void Things::end() {

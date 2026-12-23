@@ -1,7 +1,6 @@
 #pragma once
 
 #include "game/carried.h"
-#include "game/locks.h"
 #include "land/land.h"
 #include "places/places.h"
 #include "world/level.h"

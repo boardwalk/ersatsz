@@ -449,7 +449,7 @@ FIDELITYFX_FILES = {
 # first dungeon, the land or those inputs are changed on purpose, run the
 # check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "2f15af89857f5aac"
+CHECK_CHECKSUM = "a292bb54dae4ffdf"
 
 # What checks/script prints: a checksum of the results of number arithmetic
 # done by a Luau script. The same rule applies: one value for every machine and

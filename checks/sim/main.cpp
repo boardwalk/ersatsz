@@ -45,7 +45,7 @@
 #include "dungeon/first.h"
 #include "dungeon/made.h"
 #include "dungeon/room_pieces.h"
-#include "game/locks.h"
+#include "game/contents.h"
 #include "land/land.h"
 #include "physics/runtime.h"
 #include "sim/hash.h"
@@ -107,13 +107,22 @@ Site site_at(world::Cell base) {
     return {.level = dungeon::first_dungeon(base), .ground = {}, .nearby = {}};
 }
 
-// Has a simulation told of locks, as the game's host tells its own.
-void tell_of_locks(sim::Simulation& simulation, const std::vector<world::Lock>& locks) {
-    for (const world::Lock& lock : locks) {
-        for (game::Heard heard : {game::key_lies(lock), game::door_shut(lock)}) {
-            simulation.tell(heard.at, std::move(heard.what), std::move(heard.with));
-        }
+// Has the world say something to a simulation, as the game's host does; and
+// all there is to say of a level's own things.
+void tell(sim::Simulation& simulation, game::Heard heard) {
+    simulation.tell(heard.at, std::move(heard.what), std::move(heard.with));
+}
+
+void lay_out(sim::Simulation& simulation, const world::Level& level) {
+    for (game::Heard& heard : game::laid_out(level)) {
+        tell(simulation, std::move(heard));
     }
+}
+
+// How many of a level's own things are of a kind.
+std::size_t count_of(const world::Level& level, std::string_view kind) {
+    return static_cast<std::size_t>(
+        std::ranges::count(level.contents, kind, &world::Content::kind));
 }
 
 // How many things of a kind there are in a snapshot.
@@ -144,7 +153,7 @@ constexpr sim::CharacterId kWho = 1;
 sim::Simulation simulation_of(const Site& site) {
     sim::Simulation simulation(site.level.pieces, site.ground, site.level.portals, site.nearby,
                                game::kinds());
-    tell_of_locks(simulation, site.level.locks);
+    lay_out(simulation, site.level);
     simulation.add(kWho, site.level.start);
     sim::CharacterId next = kWho;
     for (const world::Position& start : site.others.starts) {
@@ -287,10 +296,15 @@ world::Level course(world::Cell base) {
     block({32, 0, 0}, {8, 2, kCourseWide});
     put({40, 0, 0}, {8, 2, kCourseWide}, world::Shape::Ramp, world::Side::West);
     const std::int32_t middle = kCourseWide / 2;
-    made.locks.push_back({
-        .door = {.low = base + world::Cell(90, 0, 0), .size = {2, 6, kCourseWide}},
-        .key = world::position_of(base + world::Cell(70, 0, middle)),
-        .id = 1,
+    made.contents.push_back({
+        .kind = "key",
+        .at = world::position_of(base + world::Cell(70, 0, middle)),
+        .carrying = {{"lock", 1.0}},
+    });
+    made.contents.push_back({
+        .kind = "door",
+        .at = world::position_of(base + world::Cell(90, 0, 0)),
+        .carrying = {{"box", world::to_metres({2, 6, kCourseWide})}, {"lock", 1.0}},
     });
     made.portals.push_back({
         .at = world::position_of(base + world::Cell(120, 0, middle)),
@@ -561,7 +575,7 @@ struct Walked {
 Walked walk(const world::Level& dungeon, const world::Position& start,
             const std::vector<world::Position>& places, std::size_t ticks) {
     sim::Simulation simulation(dungeon.pieces, {}, dungeon.portals, {}, game::kinds());
-    tell_of_locks(simulation, dungeon.locks);
+    lay_out(simulation, dungeon);
     simulation.add(kWho, start);
     bot::Walker walker(places);
     for (std::size_t tick = 0; tick < ticks && walker.places_reached() < places.size(); ++tick) {
@@ -570,7 +584,7 @@ Walked walk(const world::Level& dungeon, const world::Position& start,
     return {
         .round = walker.places_reached() >= places.size() && simulation.falls(kWho) == 0,
         .portals = simulation.portals(kWho),
-        .doors = dungeon.locks.size() - count_of(simulation.save(), "door"),
+        .doors = count_of(dungeon, "door") - count_of(simulation.save(), "door"),
     };
 }
 
@@ -584,7 +598,7 @@ bool plays(const dungeon::MadeDungeon& made, const char* what, std::uint64_t see
     bool good = true;
     const world::Level& dungeon = made.dungeon;
     const Walked round = walk(dungeon, dungeon.start, dungeon.circuit, kMadeTicks);
-    if (!round.round || round.portals != 1 || round.doors != dungeon.locks.size()) {
+    if (!round.round || round.portals != 1 || round.doors != count_of(dungeon, "door")) {
         std::fprintf(stderr,
                      "ersatsz-simcheck: the bot did not get round the %s made from seed %" PRIu64
                      " and out by its way out\n",
@@ -719,13 +733,12 @@ bool plays_together(std::size_t ticks, const Journal& alone, const Journal& toge
     }
     const sim::Snapshot& end = together.snapshots.back();
     const sim::Snapshot::Character& second = end.characters.at(1);
-    const world::Lock& lock = here.level.locks.front();
+    const world::Position& door = here.level.contents.back().at;
     sim::Simulation simulation = simulation_of(here);
     if (!simulation.restore(end)) {
         return false;
     }
-    const float past_door =
-        world::from_to(world::position_of(lock.door.low), simulation.character(kWho + 1).feet).x;
+    const float past_door = world::from_to(door, simulation.character(kWho + 1).feet).x;
     if (count_of(end, "door") != 0 || lying(end, "key") != 0 || held_by(end, second.id) != 0 ||
         second.controller.portals != 0 || past_door < 20.0F) {
         std::fprintf(stderr, "ersatsz-simcheck: a door one character opened was not open to "
@@ -862,7 +875,7 @@ bool baddie_chases() {
     const world::Position lair = world::position_of(base + world::Cell(24, 0, 10));
     const sim::Rules rules = {.characters_collide = true};
     sim::Simulation simulation(floor, {}, {}, {}, game::kinds());
-    simulation.tell(lair, "baddie", {{"at", lair}});
+    tell(simulation, game::laid("baddie", lair, {{"walks", true}}));
     simulation.add(kWho, start);
     sim::Snapshot midway;
     for (int tick = 0; tick < kTicks; ++tick) {
@@ -999,7 +1012,7 @@ bool turns_are_whole(const std::vector<world::Piece>& floor, const world::Positi
 bool columns_rest(const std::vector<world::Piece>& floor, const world::Position& at) {
     const world::Position far = world::moved(at, {4.0F * world::kSectorSize, 0.0F, 0.0F});
     sim::Simulation simulation(floor, {}, {}, {}, game::kinds());
-    simulation.tell(at, "key", {{"at", at}, {"id", 7.0}});
+    tell(simulation, game::laid("key", at, {{"lock", 7.0}}));
     simulation.add(kWho, world::moved(at, {3.0F, 0.0F, 0.0F}));
     const auto put_at = [&](sim::Simulation& which, const world::Position& where) {
         static_cast<void>(which.remove(kWho));
@@ -1061,7 +1074,7 @@ bool things_are_owned() {
     const world::Position at = world::position_of(base + world::Cell(4, 0, 10));
     constexpr sim::CharacterId kOther = kWho + 1;
     sim::Simulation simulation(floor, {}, {}, {}, game::kinds());
-    simulation.tell(at, "key", {{"at", at}, {"id", 7.0}});
+    tell(simulation, game::laid("key", at, {{"lock", 7.0}}));
     simulation.add(kWho, at);
     simulation.add(kOther, at);
     const auto steps = [&](int ticks) {
@@ -1117,6 +1130,71 @@ bool things_are_owned() {
     expect(keys() == 0 && !simulation.has(kOther),
            "what a character held is still there when the character is gone");
     return turns_are_whole(floor, at) && columns_rest(floor, at) && good;
+}
+
+// What is laid is its site's: of two sites with a door of the same number, a
+// key opens only its own site's; one of a site's things that lies there
+// already is not laid again; and when a site is gone, or made again, what
+// lies there of it goes, what is new of it is there, and what is another
+// site's is left.
+bool things_are_a_sites() {
+    // All of it over one column of sectors.
+    const world::Cell base(600, 40, -1900);
+    const std::vector<world::Piece> floor = {
+        world::on_grid(world::Shape::Box,
+                       {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
+                       world::Surface::Stone, world::Side::East),
+    };
+    const world::Position at = world::position_of(base + world::Cell(4, 0, 10));
+    sim::Simulation simulation(floor, {}, {}, {}, game::kinds());
+    const auto lay = [&](std::string_view kind, double site, double nth, float east) {
+        sim::Values carrying = {{"lock", 0.0}, {"nth", nth}, {"site", site}};
+        if (kind == "door") {
+            sim::set_value(carrying, "box", world::Vec3(1.0F, 3.0F, 1.0F));
+        }
+        tell(simulation, game::laid(std::string(kind), world::moved(at, {east, 0.0F, 0.0F}),
+                                    std::move(carrying)));
+    };
+    const auto steps = [&](int ticks) {
+        for (int tick = 0; tick < ticks; ++tick) {
+            simulation.step({});
+        }
+    };
+    const auto count = [&](std::string_view kind) { return count_of(simulation.save(), kind); };
+    bool good = true;
+    const auto expect = [&](bool held, const char* what) {
+        if (!held) {
+            std::fprintf(stderr, "ersatsz-simcheck: %s\n", what);
+            good = false;
+        }
+    };
+    // The key of the first site is where the character is, and the door of
+    // the second within its reach.
+    lay("key", 1.0, 0.0, 0.0F);
+    lay("door", 2.0, 1.0, 0.5F);
+    simulation.add(kWho, at);
+    steps(4);
+    expect(simulation.held(kWho).size() == 1 && count("door") == 1,
+           "a site's key opened another site's door");
+    lay("door", 1.0, 1.0, 10.0F);
+    lay("door", 1.0, 1.0, 10.0F);
+    steps(2);
+    lay("door", 1.0, 1.0, 10.0F);
+    steps(2);
+    expect(count("door") == 2, "a thing of a site that lies there already was laid again");
+    // Made again: gone, and laid anew, all in one tick.
+    simulation.tell(at, "gone", {{"site", 1.0}});
+    lay("door", 1.0, 1.0, 12.0F);
+    steps(2);
+    expect(count("door") == 2, "a site made again has not its new things in place of its old");
+    simulation.tell(at, "gone", {{"site", 1.0}});
+    steps(2);
+    expect(count("door") == 1 && simulation.held(kWho).size() == 1,
+           "a site that is gone did not take just what lay there of it");
+    lay("door", 1.0, 1.0, 0.5F);
+    steps(4);
+    expect(count("door") == 1, "a site's key did not open its own door");
+    return good;
 }
 
 int run(std::size_t ticks) {
@@ -1185,6 +1263,7 @@ int run(std::size_t ticks) {
     good = ids_hold() && good;
     good = baddie_chases() && good;
     good = things_are_owned() && good;
+    good = things_are_a_sites() && good;
     good = stands_on_turned() && good;
     good = plays_made_dungeons() && good;
     return good ? 0 : 1;

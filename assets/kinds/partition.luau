@@ -1,65 +1,56 @@
--- Each partition's own rule: what the world speaks to. Told that a key
--- lies somewhere, that a door is shut or that a site stands, it makes the
--- key, the door or the site, unless the one of that id is there already.
+-- Each partition's own rule: what the world speaks to. It has things lie
+-- where the world says they do, and takes them away again, and knows
+-- nothing of what any of them is.
 --
---   key        id, at (a place)
---   door       id, at (a place), size (metres)
---   site       id, at (a place), size (metres), out (metres)
---   baddie     at (a place): one more baddie, there
---   gone       id: the lock of that id is no more, and its key and its door
---              that lie here go with it
---   site_gone  id: the site of that id is no more, and what lies here for
---              it goes with it
+--   lay    kind, at (a place): a thing of that kind is to lie there,
+--          carrying whatever else is said. One that says which it is of
+--          the things of a site, or of the level (nth, and for a site's,
+--          site), is not made if that one lies here already.
+--   gone   site: the site of that number is no more, and what lies here
+--          of it goes with it
 
--- Whether the thing of a kind that carries an id under a name is here, and
--- is not one this turn has taken away: one that is no more and one that
--- comes in its place may have the same id, and be told of in the same turn.
-local function has(self, sim, kind, name, id, gone)
-    if gone and gone[name .. id] then
-        return false
-    end
+-- What of being told to lay a thing is not for the thing to carry.
+local TELLING = { what = true, from = true, kind = true, at = true }
+
+-- Whether the thing that is the nth of a site, or of the level, lies here.
+local function lies(self, sim, site, nth)
     for _, thing in sim:near(self, 0) do
-        if thing.kind == kind and thing[name] == id then
+        if thing.nth == nth and thing.site == site then
             return true
         end
     end
     return false
 end
 
--- Takes away the things here of some kinds that carry an id under a name.
-local function take(self, sim, kinds, name, id)
-    for _, thing in sim:near(self, 0) do
-        if kinds[thing.kind] and thing[name] == id then
-            sim:destroy(thing)
-        end
-    end
-end
-
-local LOCKS = { key = true, door = true }
-local SITES = { site = true }
-
 return {
     step = function(self, sim)
-        -- What this turn has taken away, once it has taken any.
-        local gone = nil
+        -- What a turn sees is how the tick began, so what this one has done
+        -- is kept: the sites whose things it has taken away, since one that
+        -- is made again is told of in the same turn; and which things it has
+        -- laid, since one may be told of twice.
+        local gone, laid = {}, {}
         for _, message in sim:messages(self) do
-            local id = message.id
-            if message.what == "key" and not has(self, sim, "key", "lock", id, gone) then
-                sim:make("key", message.at, { lock = id })
-            elseif message.what == "door" and not has(self, sim, "door", "lock", id, gone) then
-                sim:make("door", message.at, { lock = id, box = message.size })
-            elseif message.what == "site" and not has(self, sim, "site", "site", id, gone) then
-                sim:make("site", message.at, { site = id, size = message.size, out = message.out })
-            elseif message.what == "baddie" then
-                sim:make("baddie", message.at, { walks = true })
-            elseif message.what == "gone" then
-                take(self, sim, LOCKS, "lock", id)
-                gone = gone or {}
-                gone["lock" .. id] = true
-            elseif message.what == "site_gone" then
-                take(self, sim, SITES, "site", id)
-                gone = gone or {}
-                gone["site" .. id] = true
+            local site, nth = message.site, message.nth
+            if message.what == "gone" then
+                for _, thing in sim:near(self, 0) do
+                    if thing.site == site then
+                        sim:destroy(thing)
+                    end
+                end
+                gone[site] = true
+            elseif message.what == "lay" then
+                local which = `{site} {nth}`
+                local over = site ~= nil and gone[site]
+                if nth == nil or not laid[which] and (over or not lies(self, sim, site, nth)) then
+                    laid[which] = true
+                    local carrying = {}
+                    for name, value in message do
+                        if not TELLING[name] then
+                            carrying[name] = value
+                        end
+                    end
+                    sim:make(message.kind, message.at, carrying)
+                end
             end
         end
     end,

@@ -166,8 +166,8 @@ std::vector<render::Instance> anchored(std::vector<render::Instance> instances,
 
 // What the seats of a stage share: the host, which is this program's own,
 // and the way to it; the level as it is drawn and looked into, with the
-// sites that have been placed in it; every portal and every lock, the
-// level's own and the sites'; and who is in.
+// sites that have been placed in it; every portal, the level's own and
+// the sites'; and who is in.
 struct Shared {
     render::Renderer& renderer;
     // Whether what is drawn keeps exactly in step with what happens, and
@@ -704,8 +704,9 @@ public:
             if (out) {
                 status.emplace_back("out by the way out: done");
             }
-            if (!level_.locks.empty()) {
-                status.push_back(keys + " of " + std::to_string(level_.locks.size()));
+            const auto there = std::ranges::count(level_.contents, "key", &world::Content::kind);
+            if (there > 0) {
+                status.push_back(keys + " of " + std::to_string(there));
             }
         }
         return status;
@@ -1187,8 +1188,8 @@ private:
                 continue;
             }
             // Coloured by which of its dungeon's locks it is.
-            const render::Color color = kLockColours.at(
-                (static_cast<std::uint64_t>(*number) & 0xffffU) % kLockColours.size());
+            const render::Color color =
+                kLockColours.at(static_cast<std::uint64_t>(*number) % kLockColours.size());
             const world::Vec3 half =
                 door ? *size * 0.5F : world::Vec3(kKeySize, kKeySize, kKeySize);
             const world::Position middle =
@@ -1408,7 +1409,7 @@ private:
     // made.
     bool unseen_ = false;
     // What the host has told: which character the player plays; the level,
-    // its portals and its locks, which the seats share; in a world, where
+    // its portals and what is in it, which the seats share; in a world, where
     // the player's way has got to; the seat, and which character of the
     // simulation is the player's; and where going back takes it.
     std::uint64_t number_;
@@ -2422,9 +2423,9 @@ private:
     }
 
     // Takes what the host has told. A site that has been placed is put into
-    // the level, to be drawn and to be looked into, with its portals and its
-    // locks: the land's surface is taken away over its cutting. It comes
-    // into view over kFadeIn if it is to `fade`, or at once.
+    // the level, to be drawn and to be looked into, with its portals: the
+    // land's surface is taken away over its cutting. It comes into view over kFadeIn if it is to
+    // `fade`, or at once.
     //
     // While the game goes on, a site's meshes are made aside, and all of it
     // is put into the level once they are made and a frame has room: until

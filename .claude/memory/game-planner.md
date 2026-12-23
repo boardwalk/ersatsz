@@ -19,7 +19,7 @@ metadata:
 - The planner searches, looks at what was found, and places at the result directly: "You search for something, you find a place for it, and you place it." Not "place this" with the placing deciding where, which "requires you to tell the site placement all the properties of the thing that you want to place. And then you have to accept whatever gets chosen." This replaces B in [[placements]] (a rule asking the world for one more site along a way).
 - The second kind of content is a small settlement, not the bandit camp I suggested. Dungeons still have more complexity and room pieces to come.
 
-**My proposal (mine, not objected to):** the planner is a host-only script in its own Lua state, not a kind in the simulation; rules only report what happened; `src/game/locks.h` goes by having a level carry a general list of things; the planner replaces `places::Journey`.
+**My proposal (mine, not objected to):** the planner is a host-only script in its own Lua state, not a kind in the simulation; rules only report what happened; the planner replaces `places::Journey`.
 
 **Why a site search is slow, measured 2026-12-22 (release, throwaway program, a made-up trail of 180 stops over 3.6 km):**
 - Level land: 5 ms with nothing remembered, 369 ms with the trail, 360 of it `places::noticed`: 64 places x 180 stops x a line of sight looked at every 4 m. On level land every place near the trail is noticed, so all 64 are always tried.
@@ -27,10 +27,10 @@ metadata:
 - `land::land_top` works out 16 corners to answer for one: 16 us against 1 us on the map's land, the same answer at all 12,000 corners tried.
 - Sight looked at every 32 m on coarse heights, with stops merged by 64 m squares: 5.2 ms to 0.015 ms a place on level land, about 500 ms to 1 to 2 ms on the map's; same verdict at 118 of 118 places, though only one of those was unnoticed, and the seconds differ by up to a third.
 
-**Fixed and split the same day (the user said yes to doing it first), uncommitted when written:** `places::find(land, Wanted, taken)` (`src/places/find.*`) gives rooms of a size, knowing nothing of what goes in them; `places::noticed(land, remembered, top, high)`; `places::site_in(land, room)` digs a dungeon to fit a room; `places::way_to`; `Places::add` places. What to prefer (400 to 550 m, tower in sight, 10 s) is in `Journey::Search::look` in `journey.cpp`, for the planner to take over. `land_top` at a block's corner works out one height.
+**Fixed and split the same day (the user said yes to doing it first):** `places::find(land, Wanted, taken)` (`src/places/find.*`) gives rooms of a size, knowing nothing of what goes in them; `places::noticed(land, remembered, top, high)`; `places::site_in(land, room)` digs a dungeon to fit a room; `places::way_to`; `Places::add` places. What to prefer (400 to 550 m, tower in sight, 10 s) is in `Journey::Search::look` in `journey.cpp`, for the planner to take over. `land_top` at a block's corner works out one height.
 - The coarse heights of the trial above were wrong on hills (up to 30 % of visible towers called hidden: big blocks leave small valleys out). Built instead with the real ground every 32 m: about 0.7 % wrong, nearly all calling a hidden one seen.
 - 100 hilly starts with nothing remembered: 2 find no site, 3 did before.
-- Next, in the order agreed: `locks.h` to a general list of things; the planner script; a small settlement.
+- `locks.h` went the same day: a level carries a general list, `contents`, and keys and doors are their scripts' own business (see [[things-and-partitions]]). Next, in the order agreed: the planner script; a small settlement.
 
 **The user's idea, 2026-12-22, to be fitted together with the planner:** land that is not flat is certain to come back ("The game isn't going to be flat"). Placing and reshaping the land "interlock pretty tightly": verbs that search for places that can host a site while also allowing the land to be reshaped to fit it, the planner staying ahead of the players and allowed to terraform, "in such a way that the land moves minimally to fit the site". They called it "pretty big sky". Agrees with [[game-first]] ("building the terrain we want for the gameplay").
 

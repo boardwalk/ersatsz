@@ -932,18 +932,39 @@ void check_made_locks(const dungeon::MadeDungeon& made, MadeChecks& found) {
             return world::inside(space, point);
         });
     };
-    found.locks = found.locks && dungeon.locks.size() == made.plan.keys.size() &&
-                  made.doors.size() == dungeon.locks.size();
-    for (const world::Lock& lock : dungeon.locks) {
-        const Vec3 size = world::to_metres(lock.door.size);
-        const Position door = world::moved(world::position_of(lock.door.low),
-                                           {size.x * 0.5F, size.y * 0.5F, size.z * 0.5F});
-        const Position key = world::moved(lock.key, {0.0F, 0.8F, 0.0F});
-        found.locks = found.locks && size.x > 0.0F && size.y > 0.0F && size.z > 0.0F &&
-                      spaces_at(door) == 1 && solid_at(dungeon, door) == 0 && spaces_at(key) == 1 &&
-                      solid_at(dungeon, key) == 0 &&
-                      solid_at(dungeon, world::moved(lock.key, {0.1F, -0.25F, 0.1F})) == 1;
+    // Something carried, as a number or as so many metres each way.
+    const auto carried = [](const world::Content& content, std::string_view name) {
+        const auto at =
+            std::ranges::find(content.carrying, name, [](const auto& each) { return each.first; });
+        return at != content.carrying.end() ? &at->second : nullptr;
+    };
+    // Which lock each key is of, and each door, in the order they are in.
+    std::vector<double> keys;
+    std::vector<double> doors;
+    for (const world::Content& content : dungeon.contents) {
+        const auto* which = carried(content, "lock");
+        const double* lock = which != nullptr ? std::get_if<double>(which) : nullptr;
+        if (lock == nullptr) {
+            found.locks = false;
+        } else if (content.kind == "key") {
+            keys.push_back(*lock);
+            const Position key = world::moved(content.at, {0.0F, 0.8F, 0.0F});
+            found.locks = found.locks && spaces_at(key) == 1 && solid_at(dungeon, key) == 0 &&
+                          solid_at(dungeon, world::moved(content.at, {0.1F, -0.25F, 0.1F})) == 1;
+        } else if (content.kind == "door") {
+            doors.push_back(*lock);
+            const auto* box = carried(content, "box");
+            const Vec3* size = box != nullptr ? std::get_if<Vec3>(box) : nullptr;
+            const Position door =
+                size != nullptr ? world::moved(content.at, *size * 0.5F) : content.at;
+            found.locks = found.locks && size != nullptr && size->x > 0.0F && size->y > 0.0F &&
+                          size->z > 0.0F && spaces_at(door) == 1 && solid_at(dungeon, door) == 0;
+        }
     }
+    std::vector<double> locks(made.plan.keys.size());
+    std::ranges::generate(locks, [next = 0.0]() mutable { return next++; });
+    found.locks =
+        found.locks && keys == locks && doors == locks && made.doors.size() == locks.size();
 }
 
 // A point of a room piece's block, in cells, as somewhere half a cell on
@@ -2945,31 +2966,25 @@ void check_places() {
            "sites are placed apart");
 
     // What is placed of a site: its dungeon, the tower among its pieces, the
-    // hole over its cutting, locks numbered for the world, and its pieces in
+    // hole over its cutting, and its pieces in
     // groups, each once.
     const places::Site& site = first.placement.site;
     const dungeon::MadeDungeon made =
         dungeon::made_dungeon(first.placement.seed, site.envelope, site.cutting);
     const world::Box cut = dungeon::cutting_air(site.envelope, site.cutting);
-    // Groups and locks are numbered apart: no two groups have the same id,
-    // nor two locks.
+    // No two groups have the same id.
     std::size_t grouped = 0;
     std::set<std::uint64_t> group_ids;
-    std::set<std::uint64_t> lock_ids;
     for (const places::PlacedSite* placed_site : {&first, &second}) {
         for (const places::PlacedSite::Group& group : placed_site->groups) {
             grouped += placed_site == &first ? group.pieces.size() : 0;
             group_ids.insert(group.id);
         }
-        for (const world::Lock& lock : placed_site->dungeon.locks) {
-            lock_ids.insert(lock.id);
-        }
     }
     expect(first.dungeon.pieces.size() == made.dungeon.pieces.size() + 3 &&
                grouped == first.dungeon.pieces.size() && first.dungeon.portals.size() == 1 &&
                first.hole.low == cut.low && first.hole.size == cut.size &&
-               group_ids.size() == first.groups.size() + second.groups.size() &&
-               lock_ids.size() == first.dungeon.locks.size() + second.dungeon.locks.size(),
+               group_ids.size() == first.groups.size() + second.groups.size(),
            "a placed site has its dungeon and tower, in groups, a hole over its cutting, and ids "
            "no other site has");
 
@@ -2990,7 +3005,7 @@ void check_places() {
                outside.dungeon.pieces.size() <= walls + 4 + site.tower.size() &&
                outside.dungeon.pieces.size() < first.dungeon.pieces.size() &&
                std::ranges::all_of(outside.dungeon.pieces, among_whole) &&
-               outside.dungeon.portals.empty() && outside.dungeon.locks.empty() &&
+               outside.dungeon.portals.empty() && outside.dungeon.contents.empty() &&
                outside.dungeon.spaces.size() == 1 && outside.dungeon.open_spaces == 1 &&
                outside.hole == first.hole && outside.extent == first.extent,
            "a site as it is seen from outside is its cutting, the block its way out leads to and "

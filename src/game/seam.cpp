@@ -1,5 +1,6 @@
 #include "game/seam.h"
 
+#include "game/contents.h"
 #include "game/level.h"
 
 #include <exception>

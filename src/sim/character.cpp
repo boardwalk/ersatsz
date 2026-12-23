@@ -156,42 +156,6 @@ Input walking(world::Vec3 velocity) {
     return {.move_x = asked(velocity.x), .move_z = asked(velocity.z), .buttons = 0};
 }
 
-namespace {
-
-// Whether a character has come to a key: `in` is where it is from it.
-bool at_key(world::Vec3 in) {
-    return std::abs(in.x) < kKeyReach && std::abs(in.z) < kKeyReach && in.y > -1.0F && in.y < 1.5F;
-}
-
-// Whether a character has come up to a door: `in` is where it is from the
-// door's lowest corner.
-bool at_door(const Turn& turn, ThingId door, world::Vec3 in) {
-    const Value* box = turn.carried(door, kBox);
-    const auto* size = box != nullptr ? std::get_if<world::Vec3>(box) : nullptr;
-    return size != nullptr && in.x > -kDoorReach && in.x < size->x + kDoorReach &&
-           in.z > -kDoorReach && in.z < size->z + kDoorReach && in.y > -1.0F && in.y < size->y;
-}
-
-} // namespace
-
-void use_locks(Turn& turn) {
-    // How far off a thing may be and still be looked at: doors are wide.
-    constexpr float kLooksAt = 16.0F;
-    for (const ThingId other : turn.near(kLooksAt)) {
-        const std::optional<Seen> seen = turn.seen(other);
-        if (!seen) {
-            continue;
-        }
-        // Where the character is from it.
-        const world::Vec3 in = turn.toward(other) * -1.0F;
-        if (seen->kind == "key" && at_key(in)) {
-            turn.give(other, turn.self());
-        } else if (seen->kind == "door" && at_door(turn, other, in)) {
-            turn.send(other, "open", {});
-        }
-    }
-}
-
 void step_character(Controller& controller, Body& body, const Input& input, float fall_ends) {
     if ((controller.modes & kFlying) != 0) {
         fly(controller, body, input);

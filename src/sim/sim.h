@@ -130,10 +130,6 @@ constexpr float kStepUp = 0.55F; // metres
 // Ground that falls away by up to this much in a tick is followed down, as on
 // a ramp. More than that is an edge, and the character leaves the ground.
 constexpr float kStickDown = 0.3F; // metres
-// A key is picked up from this far off, along the floor, and a door is
-// opened by its key from this far off.
-constexpr float kKeyReach = 0.8F;  // metres
-constexpr float kDoorReach = 0.7F; // metres
 // A fall ends this far below the lowest piece.
 constexpr float kFallDepth = 12.0F;
 // Ground that is made as it is wanted is kept for this many chunks each way
@@ -258,9 +254,7 @@ public:
     // With `kinds`, there are things beside the characters (sim/thing.h),
     // each driven by the rule of its kind, and each partition has the
     // rule called "partition". A thing that carries a box (kBox) is solid
-    // and still. A character has a turn like any thing's as it is moved:
-    // it takes a key it has come to, which it holds from then on; and it
-    // asks a door it has come up to to open.
+    // and still.
     //
     // With `nearby`, what has been placed is there as well as the pieces
     // and portals given here, over the same chunks as the ground made

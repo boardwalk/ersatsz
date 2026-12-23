@@ -17,7 +17,7 @@ namespace session {
 // two of the same play together. It goes up whenever what goes between a
 // host and a client means something else, or the simulation steps
 // otherwise. Nothing checks that it has gone up when it should have.
-constexpr std::uint64_t kBuild = 13;
+constexpr std::uint64_t kBuild = 14;
 
 // The port a host is found on unless another is asked for.
 constexpr std::uint16_t kPort = 24642;

@@ -18,7 +18,7 @@ namespace places {
 
 namespace {
 
-// The ids of a site's locks and groups: its number, and which of them.
+// The ids of a site's groups: its number, and which of them.
 constexpr std::uint64_t id_of(std::uint32_t number, std::size_t which) {
     return (std::uint64_t{number} << 16U) | which;
 }
@@ -63,9 +63,6 @@ PlacedSite placed_with(std::uint32_t number, const Placement& placement, world::
     placed.placement = placement;
     placed.whole = whole;
     placed.dungeon = std::move(dungeon);
-    for (std::size_t lock = 0; lock < placed.dungeon.locks.size(); ++lock) {
-        placed.dungeon.locks.at(lock).id = id_of(number, lock);
-    }
     placed.hole = cutting_air(site.envelope, site.cutting);
     placed.extent = site_extent(site);
     for (auto& [chunk, pieces] : by_chunk(placed.dungeon.pieces)) {

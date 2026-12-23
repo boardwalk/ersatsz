@@ -52,10 +52,9 @@ struct PlacedSite {
     Placement placement;
     // Whether all of it is here. If not, its dungeon is only its cutting,
     // the block its way out leads to and its tower, with no way out and
-    // no locks.
+    // nothing in it.
     bool whole = true;
-    // Its dungeon, tower and all, with locks numbered for the world: no two
-    // locks of any sites have the same id.
+    // Its dungeon, tower and all.
     world::Level dungeon;
     // The air of its cutting, which the land's surface is taken away over.
     world::Box hole;

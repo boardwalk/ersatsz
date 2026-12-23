@@ -391,6 +391,22 @@ world::Level floor_level() {
     return level;
 }
 
+// Puts a key a metre and a half west of a level's start, and its door far
+// east.
+void put_lock(world::Level& level, std::uint64_t lock) {
+    const auto which = static_cast<double>(lock);
+    level.contents.push_back({
+        .kind = "key",
+        .at = world::moved(level.start, {-1.5F, 0.0F, 0.0F}),
+        .carrying = {{"lock", which}},
+    });
+    level.contents.push_back({
+        .kind = "door",
+        .at = world::position_of(world::cell_of(level.start) + world::Cell(30, 0, -2)),
+        .carrying = {{"box", world::to_metres({1, 4, 4})}, {"lock", which}},
+    });
+}
+
 // How many keys of a lock there are among some things.
 std::size_t keys_of(const sim::Simulation& simulation, const std::vector<sim::Seen>& things,
                     std::uint64_t lock) {
@@ -519,15 +535,7 @@ void checks_key_kept() {
     int lost = 0;
     for (int leaves = 0; leaves < 30; ++leaves) {
         world::Level level = floor_level();
-        level.locks.push_back({
-            .door =
-                {
-                    .low = world::cell_of(level.start) + world::Cell(30, 0, -2),
-                    .size = {1, 4, 4},
-                },
-            .key = world::moved(level.start, {-1.5F, 0.0F, 0.0F}),
-            .id = kLock,
-        });
+        put_lock(level, kLock);
         session::Server host(game::host(std::move(level), std::nullopt, nullptr, false));
         static_cast<void>(heard(host));
         static_cast<void>(
@@ -554,14 +562,9 @@ void checks_key_kept() {
 // What players do to a level on its own is left alone by those who come,
 // go and are put down again.
 void checks_level_shared() {
-    // A key a metre and a half west of the start, and its door far east.
     world::Level level = floor_level();
     constexpr std::uint64_t kLock = 7;
-    level.locks.push_back({
-        .door = {.low = world::cell_of(level.start) + world::Cell(30, 0, -2), .size = {1, 4, 4}},
-        .key = world::moved(level.start, {-1.5F, 0.0F, 0.0F}),
-        .id = kLock,
-    });
+    put_lock(level, kLock);
     session::Server host(game::host(std::move(level), std::nullopt, nullptr, false));
     Follower follower(host);
     static_cast<void>(heard(host));
@@ -1965,7 +1968,8 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
     };
     std::size_t locks = 0;
     for (const auto& [number, site] : places.sites()) {
-        locks += site.dungeon.locks.size();
+        locks += static_cast<std::size_t>(
+            std::ranges::count(site.dungeon.contents, "door", &world::Content::kind));
     }
     expect(one != nullptr && locks > 0 && count_of("door") == locks && count_of("key") == locks &&
                count_of("site") == places.sites().size() && count_of("asks") == 0,

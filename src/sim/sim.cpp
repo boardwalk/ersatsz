@@ -164,9 +164,8 @@ MadeGround make_group(const std::vector<world::Piece>& pieces) {
 }
 
 // What every partition of a simulation is made from, which none of them
-// changes while it steps: what the world is, what has been done to its
-// locks, and the shapes made of it, which are the same wherever they are
-// measured from.
+// changes while it steps: what the world is, and the shapes made of it,
+// which are the same wherever they are measured from.
 struct Shared {
     Shared(const std::vector<world::Piece>& pieces, Ground ground_, Nearby nearby_,
            std::vector<world::Portal> portals_)
@@ -695,8 +694,8 @@ public:
         Character& character_;
     };
 
-    // One tick for the characters here, lowest id first: each has a turn
-    // among the things, as any thing has, and is then moved.
+    // One tick for the characters here, lowest id first: each is moved,
+    // as its player asks or as its own rule said.
     void step(const Inputs& inputs, Things& things) {
         std::vector<world::Vec3> before;
         before.reserve(characters_.size());
@@ -710,9 +709,6 @@ public:
                 continue;
             }
             const auto asked = inputs.find(character.id);
-            if (const std::unique_ptr<Turn> turn = things.turn_of(character.id)) {
-                use_locks(*turn);
-            }
             step_character(character.controller, held,
                            asked == inputs.end() ? Input{} : asked->second, fall_ends_);
         }
@@ -1137,7 +1133,7 @@ public:
             partition->meet(rules.characters_collide ? &standing : nullptr);
         }
         // The things have their turns, with the characters as they stand
-        // for them to see; then each character has its own as it is moved.
+        // for them to see; then the characters are moved.
         crossed_.clear();
         things_.begin(standing_players());
         things_.take_turns();

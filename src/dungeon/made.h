@@ -72,7 +72,7 @@ struct MadeDungeon {
     // Each drop: where to stand at the top of it, and in the room at the
     // bottom. For checking that none can be climbed.
     std::vector<std::array<world::Position, 2>> drops;
-    // Each door, in the order of the dungeon's locks: where to stand in the
+    // Each door, in the order of the plan's keys: where to stand in the
     // room it is at, and beyond it. For checking that none can be passed
     // without its key.
     std::vector<std::array<world::Position, 2>> doors;
@@ -153,7 +153,8 @@ struct Cutting {
 // What of such a dungeon is outside its envelope, by itself: the cutting as
 // a place open to the sky, with its stone, and the block of stone the way
 // out leads to. It is what made_dungeon puts there, piece for piece, and
-// the same for every seed; there are no rooms, no way out and no locks.
+// the same for every seed; there are no rooms, no way out and
+// nothing in it.
 // Refused as made_dungeon refuses a cutting.
 [[nodiscard]] world::Level made_outside(const world::Box& envelope, const Cutting& cutting);
 

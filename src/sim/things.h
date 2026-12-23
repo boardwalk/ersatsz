@@ -161,10 +161,10 @@ inline constexpr std::string_view kPartitionKind = "partition";
 // crosses from one group to another is what is said, which is heard in
 // the next tick (crossed).
 //
-// A tick has four parts: it begins, with where the characters stand; the
-// partitions' rules and the things' take their turns; each character's own
-// rule takes a turn of the same shape, as the simulation moves it; and it
-// ends, when what each turn asked for is done, or not (sim/thing.h).
+// A tick has three parts: it begins, with where the characters stand; the
+// partitions' rules and the things' take their turns; and it ends, once
+// the simulation has moved the characters, when what each turn asked for
+// is done, or not (sim/thing.h).
 class Things {
 public:
     explicit Things(Kinds kinds);
@@ -246,8 +246,6 @@ public:
     // The turns of the partitions that are awake and of the things in
     // them, lowest column and lowest id first.
     void take_turns();
-    // A turn for a character's own rule.
-    [[nodiscard]] std::unique_ptr<Turn> turn_of(ThingId character);
     // The tick ends: what each turn asked for is done, in the order the
     // turns were taken, or none of it is; and what was said is on its way.
     void end();

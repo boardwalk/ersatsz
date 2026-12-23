@@ -300,7 +300,7 @@ worth building, which are in `ideas.md`.
   are there when the player first looks; and a character that comes in
   with fewer than two ahead has them looked for as it joins.
 - **A site's rule looks at everything near it every tick** to find the
-  characters, keys and doors among them. For two sites that is about a
+  characters among them, and so does each key and each shut door. For two sites that is about a
   microsecond a simulated tick, too little to show in a local run
   (0.015 ms a tick with the rule or without). It shows on a client some
   way from its host, which simulates about nine ticks for each one it
@@ -311,8 +311,8 @@ worth building, which are in `ideas.md`.
   later, as only an admin can be, counts as having come through.
 - **A key that someone holds outlives its lock.** When a site is changed
   or taken away its keys and doors that lie go with it, and a key in a
-  character's hand is left: a site made again has locks of the same
-  ids, so such a key opens the new door.
+  character's hand is left: a site made again has the same
+  number and locks numbered the same, so such a key opens the new door.
 - **A journey passes over a site that has been taken away** as if the
   player had been through it, and says nothing of it.
 
