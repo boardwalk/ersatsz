@@ -10,10 +10,9 @@
 
 namespace mapgen {
 
-// Runs `work(first, last)` over the rows from nothing up to `rows`, shared
-// out between the machine's processors. Only for work where no row depends
-// on another, so that the answer is the same however it is shared out.
-template <typename Work> void for_rows(std::int32_t rows, Work work) {
+// Runs `work(first, last)` over ranges of rows on all processors. No row may
+// depend on another.
+template <typename Work> void run_for_rows(std::int32_t rows, Work work) {
     const auto threads =
         std::clamp(static_cast<std::int32_t>(std::thread::hardware_concurrency()), 1, rows);
     std::vector<std::thread> running;
@@ -28,13 +27,12 @@ template <typename Work> void for_rows(std::int32_t rows, Work work) {
     }
 }
 
-// Runs `work(square)` for every square of the grid, shared out likewise, and
-// likewise only for work where no square depends on another.
-template <typename Work> void for_squares(const Grid& grid, Work work) {
-    for_rows(grid.across(), [&](std::int32_t first, std::int32_t last) {
+// Runs `work(square)` for every square in the same way.
+template <typename Work> void run_for_squares(const Grid& grid, Work work) {
+    run_for_rows(grid.get_size(), [&](std::int32_t first, std::int32_t last) {
         for (std::int32_t row = first; row < last; ++row) {
-            for (std::int32_t column = 0; column < grid.across(); ++column) {
-                work(grid.at(column, row));
+            for (std::int32_t column = 0; column < grid.get_size(); ++column) {
+                work(grid.get_square(column, row));
             }
         }
     });

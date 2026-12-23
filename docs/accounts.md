@@ -28,3 +28,17 @@ Account names have 3 to 24 letters, digits, hyphens and underscores, and are sav
 ## Flags
 
 An account can have flags, which are words that allow it to do more. `admin` allows everything.
+
+## Changing accounts
+
+`ersatsz-store account` works on the folder `world` of a host. If the host is running, it may overwrite the changes.
+
+| Command | |
+|---|---|
+| `account FOLDER` | Lists every account with its flags and characters. |
+| `account FOLDER NAME` | Shows one account. |
+| `account FOLDER NAME flag WORD` | Adds a flag. |
+| `account FOLDER NAME unflag WORD` | Removes a flag. |
+| `account FOLDER NAME password` | Sets the password to a line from standard input. |
+
+Setting a password needs the host's keys, in `identity.key` next to the folder.

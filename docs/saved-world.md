@@ -49,6 +49,19 @@ bool decode(const record::Value& value, Cell& cell);
 
 A `std::variant` is saved as a list of two: the `kName` of the type that it holds, and the value (`src/record/variant.h`).
 
+## Looking into it
+
+`ersatsz-store` shows and changes a store as text. `FOLDER` is the folder `world`. It can read a store that a game has open, but the game does not see changes and may overwrite them.
+
+| Command | |
+|---|---|
+| `dump FOLDER [PREFIX]` | Prints every key and value, or those with a prefix. |
+| `load FOLDER [FILE]` | Adds the keys and values of a dump, from a file or standard input. Creates the store if there is none. |
+| `get FOLDER KEY` | Prints a value. |
+| `put FOLDER KEY VALUE` | Sets a value. |
+| `erase FOLDER KEY` | Removes a key. |
+| `account FOLDER ...` | See [accounts.md](accounts.md). |
+
 ## Dumps
 
 `ersatsz-store dump` prints each key with its value, and `ersatsz-store load` reads the same format:

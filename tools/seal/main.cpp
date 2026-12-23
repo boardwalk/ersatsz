@@ -1,9 +1,6 @@
-// Seals a file the game fetches rather than carries (src/seal), for
-// build.py publish: into FOLDER, named by the hash of what is in it, unless
-// it is there already. Says the hash and the size, which the manifest
-// lists (assets/fetched.txt), and whether it was sealed now.
-//
-//     ersatsz-seal FILE FOLDER
+// Seals a file for the game to download, for `build.py publish`. The sealed
+// file is named after the hash of its contents. Prints the hash and size for
+// assets/fetched.txt, and whether the file was already there.
 
 #include "files/files.h"
 #include "seal/seal.h"
@@ -36,7 +33,7 @@ int run(int argc, char** argv) {
         return 0;
     }
     const std::string sealed = seal::seal(*plain);
-    // Opened again before it is put where it is fetched from.
+    // Makes sure that it opens again.
     if (sealed.empty() || seal::unseal(sealed) != plain) {
         std::fprintf(stderr, "ersatsz-seal: %s did not open as it was sealed\n",
                      file.string().c_str());

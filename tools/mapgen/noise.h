@@ -4,17 +4,13 @@
 
 namespace mapgen {
 
-// Smooth noise over the plane that repeats every `period` whole numbers each
-// way, so that it can go round the world and meet itself. A power of two.
-// Between about minus one and one.
-[[nodiscard]] float noise(float x, float z, std::uint32_t period, std::uint64_t seed);
+// Smooth noise from about -1 to 1. It repeats every `period`, a power of two,
+// so that it wraps around the world.
+[[nodiscard]] float compute_noise(float x, float z, std::uint32_t period, std::uint64_t seed);
 
-// Noise of several sizes added together, over the world: `u` and `v` are how
-// far east and south a place is, as parts of the way round. The broadest has
-// `waves` rises and falls round the world, a power of two; each layer after
-// it has twice as many and is `fade` times as strong. Between about minus
-// one and one.
-[[nodiscard]] float layered(float u, float v, std::uint32_t waves, int layers, std::uint64_t seed,
-                            float fade = 0.5F);
+// Adds `layers` sizes of noise, to about -1 to 1. `u` and `v` go from 0 to 1
+// around the world, and `waves` is a power of two.
+[[nodiscard]] float compute_layered_noise(float u, float v, std::uint32_t waves, int layers,
+                                          std::uint64_t seed, float fade = 0.5F);
 
 } // namespace mapgen

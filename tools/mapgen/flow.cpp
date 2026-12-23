@@ -18,11 +18,9 @@ namespace {
 
 constexpr Index kSea = 0;
 
-// Which squares are under the sea. Water at or below the level of the sea
-// is sea if there is a great deal of it joined together: at least a
-// two-hundredth of the world, which is more than any lake. If none is as big
-// as that, the biggest is the sea.
-std::vector<std::uint8_t> open_sea(const Grid& grid, std::span<const float> ground) {
+// Low ground is sea if it is at least a two-hundredth of the world in one
+// piece, or else the largest piece.
+std::vector<std::uint8_t> find_open_sea(const Grid& grid, std::span<const float> ground) {
     constexpr Index kUnseen = 0xffffffffU;
     std::vector<Index> water(grid.count(), kUnseen);
     std::vector<std::size_t> sizes;
@@ -40,7 +38,7 @@ std::vector<std::uint8_t> open_sea(const Grid& grid, std::span<const float> grou
             edge.pop_back();
             size += 1;
             for (const Step step : kRound) {
-                const Index beside = grid.beside(square, step);
+                const Index beside = grid.get_neighbour(square, step);
                 if (ground[beside] <= 0 && water[beside] == kUnseen) {
                     water[beside] = body;
                     edge.push_back(beside);
@@ -60,24 +58,15 @@ std::vector<std::uint8_t> open_sea(const Grid& grid, std::span<const float> grou
     return sea;
 }
 
-// The neighbour a square's water runs to, or the square itself if none is
-// lower.
-//
-// Water runs the steepest way down, which is seldom straight at a neighbour.
-// If it always went to the neighbour nearest that way, every river on a
-// smooth slope would run the same one of eight ways, side by side for ever.
-// So where the steepest way lies between two neighbours, some squares send
-// their water to one and some to the other, more of them to the nearer: and
-// rivers wander about the true way down, and meet. Which a square does is
-// settled by a number of its own, so it is the same every time.
-Index downward(const Grid& grid, std::span<const float> ground, Index square) {
+// Picks at random between the two neighbours nearest to the way down, or all
+// rivers on a slope would run in parallel.
+Index find_next_square(const Grid& grid, std::span<const float> ground, Index square) {
     constexpr float kDiagonal = std::numbers::sqrt2_v<float>;
     std::array<float, 8> slopes{};
     std::array<Index, 8> round{};
     std::size_t steepest = 0;
     for (std::size_t way = 0; way < 8; ++way) {
-        round.at(way) = grid.beside(square, kRound.at(way));
-        // Every other way round is a diagonal.
+        round.at(way) = grid.get_neighbour(square, kRound.at(way));
         slopes.at(way) =
             (ground[square] - ground[round.at(way)]) / (way % 2 == 0 ? 1.0F : kDiagonal);
         if (slopes.at(way) > slopes.at(steepest)) {
@@ -93,9 +82,8 @@ Index downward(const Grid& grid, std::span<const float> ground, Index square) {
     if (slopes.at(second) <= 0) {
         return round.at(steepest);
     }
-    // Of the two, one is straight across and one is a diagonal. The ground
-    // between them is a flat triangle, and this is which way it slopes: a
-    // quarter turn is all the way to the diagonal.
+    // The ground between the two neighbours is a flat triangle, and `turn` is
+    // its direction: 0 is straight and 1 is the diagonal.
     const std::size_t straight = steepest % 2 == 0 ? steepest : second;
     const std::size_t diagonal = steepest % 2 == 0 ? second : steepest;
     const float along = ground[square] - ground[round.at(straight)];
@@ -107,23 +95,22 @@ Index downward(const Grid& grid, std::span<const float> ground, Index square) {
         return round.at(straight);
     }
     const float turn = std::atan2(across, along) / (std::numbers::pi_v<float> / 4.0F);
-    return grid.chance(square, 0) < turn ? round.at(diagonal) : round.at(straight);
+    return grid.choose_fraction(square, 0) < turn ? round.at(diagonal) : round.at(straight);
 }
 
-std::vector<Index> downhill(const Grid& grid, std::span<const float> ground,
-                            std::span<const std::uint8_t> sea) {
+std::vector<Index> find_next_squares(const Grid& grid, std::span<const float> ground,
+                                     std::span<const std::uint8_t> sea) {
     std::vector<Index> to(grid.count());
-    for_squares(grid, [&](Index square) {
-        to[square] = sea[square] != 0 ? square : downward(grid, ground, square);
+    run_for_squares(grid, [&](Index square) {
+        to[square] = sea[square] != 0 ? square : find_next_square(grid, ground, square);
     });
     return to;
 }
 
-// Every square, each after the one its water goes to: those that go nowhere
-// first, then whatever drains into them, and so on upstream.
-std::vector<Index> upstream_order(std::span<const Index> to) {
+// Puts each square after the one its water goes to.
+std::vector<Index> sort_upstream(std::span<const Index> to) {
     const std::size_t count = to.size();
-    // The squares that drain into each square, one list after another.
+    // The squares that drain into each square, in one array.
     std::vector<Index> starts(count + 1, 0);
     for (std::size_t square = 0; square < count; ++square) {
         if (to[square] != square) {
@@ -157,7 +144,6 @@ std::vector<Index> upstream_order(std::span<const Index> to) {
     return order;
 }
 
-// Numbers the hollows, and says which each square drains into.
 void find_hollows(Flow& flow) {
     flow.hollow.assign(flow.to.size(), kSea);
     flow.bottoms.assign(1, 0);
@@ -171,17 +157,16 @@ void find_hollows(Flow& flow) {
     }
 }
 
-// A way from one hollow to the next: two neighbouring squares that drain
-// into different hollows, and how high water has to stand to get across.
+// Two neighbouring squares that drain into different hollows.
 struct Pass {
+    // The water level that gets across.
     float height = 0;
-    // How high the lower of the two squares is.
+    // The height of the lower square.
     float low = 0;
     Index one = 0;
     Index other = 0;
 
-    // Lowest first; and of passes as high as each other, which all those
-    // over one square of a rim are, the one that goes down furthest.
+    // Lowest first, and then the one that goes down furthest.
     friend auto operator<=>(const Pass&, const Pass&) = default;
 };
 
@@ -190,7 +175,7 @@ std::vector<Pass> find_passes(const Grid& grid, std::span<const float> ground,
     std::vector<Pass> passes;
     for (Index square = 0; square < hollow.size(); ++square) {
         for (std::size_t step = 0; step < 4; ++step) {
-            const Index neighbour = grid.beside(square, kRound.at(step));
+            const Index neighbour = grid.get_neighbour(square, kRound.at(step));
             if (hollow[square] != hollow[neighbour]) {
                 passes.push_back({
                     .height = std::max(ground[square], ground[neighbour]),
@@ -205,14 +190,14 @@ std::vector<Pass> find_passes(const Grid& grid, std::span<const float> ground,
     return passes;
 }
 
-// Which sets of hollows have been joined so far.
-struct Joined {
+// A union-find of hollows.
+struct HollowGroups {
     std::vector<Index> leader;
 
-    explicit Joined(std::size_t count) : leader(count) {
+    explicit HollowGroups(std::size_t count) : leader(count) {
         std::iota(leader.begin(), leader.end(), Index{0});
     }
-    Index of(Index hollow) {
+    Index find_leader(Index hollow) {
         while (leader[hollow] != hollow) {
             leader[hollow] = leader[leader[hollow]];
             hollow = leader[hollow];
@@ -220,8 +205,8 @@ struct Joined {
         return hollow;
     }
     bool join(Index a, Index b) {
-        a = of(a);
-        b = of(b);
+        a = find_leader(a);
+        b = find_leader(b);
         if (a == b) {
             return false;
         }
@@ -230,12 +215,11 @@ struct Joined {
     }
 };
 
-// The passes that water uses: taking the lowest first, each pass that joins
-// two hollows not yet joined. Along these, every hollow reaches the sea by
-// the way that makes its water stand lowest.
-std::vector<Pass> passes_used(std::span<const Pass> passes, std::span<const Index> hollow,
-                              std::size_t hollows) {
-    Joined joined(hollows);
+// Picks the lowest passes that connect every hollow to the sea, as a minimum
+// spanning tree.
+std::vector<Pass> choose_passes(std::span<const Pass> passes, std::span<const Index> hollow,
+                                std::size_t hollows) {
+    HollowGroups joined(hollows);
     std::vector<Pass> used;
     used.reserve(hollows - 1);
     for (const Pass& pass : passes) {
@@ -249,10 +233,9 @@ std::vector<Pass> passes_used(std::span<const Pass> passes, std::span<const Inde
     return used;
 }
 
-// Turns the water of a hollow round: from the square at its way out, back
-// along the squares that ran down to its bottom, each now runs to the one
-// before it, and the first runs out to `outside`.
-void turn_round(std::span<Index> to, Index way_out, Index outside) {
+// Turns the path from the way out to the bottom around, so that it leads out to
+// `outside`.
+void reverse_path(std::span<Index> to, Index way_out, Index outside) {
     Index before = outside;
     Index square = way_out;
     while (true) {
@@ -266,12 +249,11 @@ void turn_round(std::span<Index> to, Index way_out, Index outside) {
     }
 }
 
-// Works outward from the sea along the passes used: each hollow reached
-// spills over the pass it was reached by, into the square on the far side,
-// and stands at least as high as the one it spills into.
-std::vector<float> spill(std::span<const Pass> used, Flow& flow) {
+// Works from the sea inwards, and gives each hollow its way out. Returns the
+// water level of each hollow.
+std::vector<float> fill_hollows(std::span<const Pass> used, Flow& flow) {
     const std::size_t hollows = flow.bottoms.size();
-    // The passes at each hollow, one list after another.
+    // The passes of each hollow, in one array.
     std::vector<Index> starts(hollows + 1, 0);
     for (const Pass& pass : used) {
         starts[flow.hollow[pass.one] + 1] += 1;
@@ -307,42 +289,39 @@ std::vector<float> spill(std::span<const Pass> used, Flow& flow) {
             if (from != kSea && pass.height <= brim[from]) {
                 flow.lake[far_hollow] = flow.lake[from];
             }
-            turn_round(flow.to, far_side, near_side);
+            reverse_path(flow.to, far_side, near_side);
             reached.push_back(far_hollow);
         }
     }
     return brim;
 }
 
-// Whether the water of `from` comes to `to` on its way down.
-bool reaches(std::span<const Index> to, Index from, Index target) {
+bool can_reach(std::span<const Index> to, Index from, Index target) {
     while (from != target && to[from] != from) {
         from = to[from];
     }
     return from == target;
 }
 
-// Two streams that run corner to corner across the same four squares cross
-// without meeting, which water does not do. It can happen where a stream
-// has wandered off the steepest way, and where a lake spills. One of the two
-// is then sent to a square beside it instead and so into the other: the
-// first, if that neither sends water up nor round in a ring, and if it
-// would, the second, which then does neither.
-void uncross(const Grid& grid, std::span<const float> level, std::span<Index> to) {
+// Two streams can cross diagonally between four squares, which water does not
+// do. One of them is sent into the other.
+void remove_crossings(const Grid& grid, std::span<const float> level, std::span<Index> to) {
     for (Index square = 0; square < to.size(); ++square) {
         for (std::size_t corner = 1; corner < kRound.size(); corner += 2) {
             const Step step = kRound.at(corner);
-            const Index below = grid.beside(square, step);
+            const Index below = grid.get_neighbour(square, step);
             if (to[square] != below || below == square) {
                 continue;
             }
-            const Index east = grid.beside(square, {.east = step.east, .south = 0});
-            const Index south = grid.beside(square, {.east = 0, .south = step.south});
+            const Index east = grid.get_neighbour(square, {.east = step.east, .south = 0});
+            const Index south = grid.get_neighbour(square, {.east = 0, .south = step.south});
             if (to[east] != south && to[south] != east) {
                 continue;
             }
             const Index other = to[east] == south ? east : south;
-            if (level[below] <= level[other] && !reaches(to, below, other)) {
+            // Only if the water does not go up or in a ring. If it would, the
+            // other stream is safe to move.
+            if (level[below] <= level[other] && !can_reach(to, below, other)) {
                 to[other] = below;
             } else {
                 to[square] = to[other];
@@ -353,18 +332,18 @@ void uncross(const Grid& grid, std::span<const float> level, std::span<Index> to
 
 } // namespace
 
-Flow route(const Grid& grid, std::span<const float> ground, std::span<const float> rain) {
+Flow compute_flow(const Grid& grid, std::span<const float> ground, std::span<const float> rain) {
     Flow flow;
-    flow.sea = open_sea(grid, ground);
-    flow.to = downhill(grid, ground, flow.sea);
-    flow.order = upstream_order(flow.to);
+    flow.sea = find_open_sea(grid, ground);
+    flow.to = find_next_squares(grid, ground, flow.sea);
+    flow.order = sort_upstream(flow.to);
     find_hollows(flow);
 
     std::vector<float> brim = {0.0F};
     flow.lake = {kSea};
     if (flow.bottoms.size() > 1) {
         const std::vector<Pass> passes = find_passes(grid, ground, flow.hollow);
-        brim = spill(passes_used(passes, flow.hollow, flow.bottoms.size()), flow);
+        brim = fill_hollows(choose_passes(passes, flow.hollow, flow.bottoms.size()), flow);
     }
 
     const std::size_t count = grid.count();
@@ -372,10 +351,10 @@ Flow route(const Grid& grid, std::span<const float> ground, std::span<const floa
     flow.area.resize(count);
     for (std::size_t square = 0; square < count; ++square) {
         flow.level[square] = std::max(ground[square], brim[flow.hollow[square]]);
-        flow.area[square] = grid.square() * grid.square() * rain[square];
+        flow.area[square] = grid.get_square_size() * grid.get_square_size() * rain[square];
     }
-    uncross(grid, flow.level, flow.to);
-    flow.order = upstream_order(flow.to);
+    remove_crossings(grid, flow.level, flow.to);
+    flow.order = sort_upstream(flow.to);
     for (std::size_t next = count; next-- > 0;) {
         const Index square = flow.order[next];
         if (flow.to[square] != square) {

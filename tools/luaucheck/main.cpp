@@ -1,22 +1,7 @@
-// Checks the game's Luau scripts as Luau's type checker and linter see
-// them, as clang-tidy checks the C++: every script under assets, in the mode
-// and with the lints the .luaurc of its part says (strict, every lint an
-// error), each require resolved as the game resolves it. There are two
-// parts, each with its own .luaurc: the interface's scripts, in
-// assets/interface, and all the rest, which are the kinds of object and the
-// planner. An alias ("@host", "@sim") is a file under the part's types
-// folder, which says what the game gives the scripts; they are written from
-// the C++ that gives it (declarations, below) and must match it. The
-// toolkit's tests, under checks/interface, are not checked. Run from the
-// repository's root.
-//
-// Luau lets a table carry fields its type does not name; the checker adds
-// a rule of its own against that (see ExtraFields), which the scripts under
-// tools/luaucheck/checks check: each line of one that ends in a comment "extra:"
-// and a field's name must be reported for that field, and no other line.
-//
-//     ersatsz-luaucheck           check
-//     ersatsz-luaucheck --write   write the files under types first
+// Checks the game's Luau scripts with Luau's type checker and linter, and with
+// a rule of its own against misspelt fields. docs/interface.md explains how to
+// run it. The .luaurc in assets is for the kinds and the planner, and the one
+// in assets/interface for the interface.
 
 #include "files/files.h"
 #include "game/planner.h"
@@ -51,15 +36,12 @@
 
 namespace {
 
-// The parts the scripts are in, each with a .luaurc of its own. What is in
-// the interface's folder is no part of the other.
 constexpr const char* kGame = "assets";
 constexpr const char* kInterface = "assets/interface";
 constexpr const char* kTests = "tools/luaucheck/checks";
 
-// What the scripts are given for each alias the .luaurcs have, written from
-// the C++ that gives it.
-std::vector<std::pair<std::filesystem::path, std::string>> declarations() {
+// Each .luaurc has aliases for these files, such as "@host".
+std::vector<std::pair<std::filesystem::path, std::string>> make_type_files() {
     const std::filesystem::path game = std::filesystem::path(kGame) / "types";
     const std::filesystem::path interface = std::filesystem::path(kInterface) / "types";
     return {
@@ -70,8 +52,7 @@ std::vector<std::pair<std::filesystem::path, std::string>> declarations() {
     };
 }
 
-// Finds what a script requires as the host does: "./NAME" is NAME.luau
-// beside it, and "@ALIAS" the path the .luaurc gives the alias.
+// Finds a required script as the game does.
 class Resolver : public Luau::FileResolver {
 public:
     Resolver(std::filesystem::path folder, const Luau::Config& config)
@@ -122,9 +103,9 @@ private:
     const Luau::Config& config_;
 };
 
-class Configs : public Luau::ConfigResolver {
+class FixedConfig : public Luau::ConfigResolver {
 public:
-    explicit Configs(const Luau::Config& config) : config_(config) {}
+    explicit FixedConfig(const Luau::Config& config) : config_(config) {}
 
     [[nodiscard]] const Luau::Config&
     getConfig(const Luau::ModuleName& /*name*/,
@@ -136,52 +117,45 @@ private:
     const Luau::Config& config_;
 };
 
-void say(const std::string& name, const Luau::Location& at, const char* what,
-         const std::string& message) {
+void print_problem(const std::string& name, const Luau::Location& at, const char* what,
+                   const std::string& message) {
     std::printf("%s:%u:%u: %s: %s\n", name.c_str(), at.begin.line + 1, at.begin.column + 1, what,
                 message.c_str());
 }
 
-// Whether a script's types and lints are clean, saying what is wrong if not.
 bool report(const Luau::Frontend& frontend, const std::string& name,
             const Luau::CheckResult& result) {
     bool clean = true;
     for (const Luau::TypeError& error : result.errors) {
-        // Each script is reported on its own, not in each that requires it.
+        // Scripts are reported on their own, not in each script that requires
+        // them.
         if (error.moduleName != name) {
             continue;
         }
         clean = false;
         if (const auto* syntax = Luau::get_if<Luau::SyntaxError>(&error.data)) {
-            say(name, error.location, "syntax", syntax->message);
+            print_problem(name, error.location, "syntax", syntax->message);
         } else {
-            say(name, error.location, "type",
+            print_problem(
+                name, error.location, "type",
                 Luau::toString(error, Luau::TypeErrorToStringOptions{frontend.fileResolver}));
         }
     }
     for (const auto* warnings : {&result.lintResult.errors, &result.lintResult.warnings}) {
         for (const Luau::LintWarning& warning : *warnings) {
             clean = false;
-            say(name, warning.location, Luau::LintWarning::getName(warning.code), warning.text);
+            print_problem(name, warning.location, Luau::LintWarning::getName(warning.code),
+                          warning.text);
         }
     }
     return clean;
 }
 
 // ---- Extra fields ----
-//
-// Luau lets a table carry fields its type does not name, so a misspelt
-// field in a table written in place (ui.button({ on_clik = ... })) checks
-// clean. This is TypeScript's rule for object literals, which Luau lacks:
-// a table written where a table type is expected may have only the fields
-// that type names, unless the type takes any string key. Where the type
-// expected could be one of several tables, a field any of them names is
-// allowed; where it could be anything else that takes fields (any, unknown,
-// a type not yet known), the table is not checked.
 
-// The tables a type could be, or nullopt if it could be something whose
-// fields cannot be told.
-std::optional<std::vector<const Luau::TableType*>> tables_of(Luau::TypeId type) {
+// A table may only have the fields its type names, as in TypeScript. Returns
+// nullopt for types that could have any field, and those are not checked.
+std::optional<std::vector<const Luau::TableType*>> find_tables(Luau::TypeId type) {
     std::vector<const Luau::TableType*> tables;
     std::vector<Luau::TypeId> left{type};
     while (!left.empty()) {
@@ -198,16 +172,14 @@ std::optional<std::vector<const Luau::TableType*>> tables_of(Luau::TypeId type) 
         } else if (Luau::get<Luau::PrimitiveType>(part) == nullptr &&
                    Luau::get<Luau::SingletonType>(part) == nullptr &&
                    Luau::get<Luau::FunctionType>(part) == nullptr) {
-            // Neither a table nor something a table cannot be.
             return std::nullopt;
         }
     }
     return tables;
 }
 
-// Whether a table type takes a field by name: it names it, or it takes
-// keys of a type that is not only numbers.
-bool takes(const Luau::TableType& table, const std::string& field) {
+// Also true if the table takes any string as a key.
+bool has_field(const Luau::TableType& table, const std::string& field) {
     if (table.props.contains(field)) {
         return true;
     }
@@ -219,23 +191,22 @@ bool takes(const Luau::TableType& table, const std::string& field) {
     return primitive == nullptr || primitive->type != Luau::PrimitiveType::Number;
 }
 
-// A field a table written in place has that its type does not name.
-struct Extra {
+struct ExtraField {
     Luau::Location at;
     std::string field;
     std::string type;
 };
 
-class ExtraFields : public Luau::AstVisitor {
+class ExtraFieldFinder : public Luau::AstVisitor {
 public:
-    explicit ExtraFields(const Luau::Module& module) : module_(module) {}
+    explicit ExtraFieldFinder(const Luau::Module& module) : module_(module) {}
 
     bool visit(Luau::AstExprTable* node) override {
         const Luau::TypeId* expected = module_.astExpectedTypes.find(node);
         if (expected == nullptr) {
             return true;
         }
-        const std::optional<std::vector<const Luau::TableType*>> tables = tables_of(*expected);
+        const std::optional<std::vector<const Luau::TableType*>> tables = find_tables(*expected);
         if (!tables || tables->empty()) {
             return true;
         }
@@ -246,46 +217,48 @@ public:
                 continue;
             }
             const std::string field(key->value.data, key->value.size);
-            if (std::ranges::none_of(
-                    *tables, [&](const Luau::TableType* table) { return takes(*table, field); })) {
-                found_.push_back(
-                    Extra{.at = key->location, .field = field, .type = Luau::toString(*expected)});
+            if (std::ranges::none_of(*tables, [&](const Luau::TableType* table) {
+                    return has_field(*table, field);
+                })) {
+                found_.push_back(ExtraField{
+                    .at = key->location,
+                    .field = field,
+                    .type = Luau::toString(*expected),
+                });
             }
         }
         return true;
     }
 
-    std::vector<Extra> take() {
+    std::vector<ExtraField> take() {
         return std::move(found_);
     }
 
 private:
     const Luau::Module& module_;
-    std::vector<Extra> found_;
+    std::vector<ExtraField> found_;
 };
 
-std::vector<Extra> extra_fields(const Luau::Frontend& frontend, const std::string& name) {
+std::vector<ExtraField> find_extra_fields(const Luau::Frontend& frontend, const std::string& name) {
     const Luau::ModulePtr module = frontend.moduleResolver.getModule(name);
     if (!module || module->root == nullptr) {
         return {};
     }
-    ExtraFields fields(*module);
+    ExtraFieldFinder fields(*module);
     module->root->visit(&fields);
     return fields.take();
 }
 
-// Whether a script's tables written in place have only the fields their
-// types name, saying which do not if not.
 bool report_extra_fields(const Luau::Frontend& frontend, const std::string& name) {
-    const std::vector<Extra> found = extra_fields(frontend, name);
-    for (const Extra& extra : found) {
-        say(name, extra.at, "ExtraField", "'" + extra.field + "' is not a field of " + extra.type);
+    const std::vector<ExtraField> found = find_extra_fields(frontend, name);
+    for (const ExtraField& extra : found) {
+        print_problem(name, extra.at, "ExtraField",
+                      "'" + extra.field + "' is not a field of " + extra.type);
     }
     return found.empty();
 }
 
-// Whether a script of the rule's own checks has reported what its marks
-// say, and only that, saying what differs if not.
+// Compares a test's problems with the "-- extra: FIELD" marks on its lines.
 bool check_marks(const Luau::Frontend& frontend, const std::string& name,
                  const std::string& source) {
     constexpr std::string_view kMark = "-- extra: ";
@@ -301,7 +274,7 @@ bool check_marks(const Luau::Frontend& frontend, const std::string& name,
         at = end + 1;
     }
     std::set<std::pair<unsigned, std::string>> reported;
-    for (const Extra& extra : extra_fields(frontend, name)) {
+    for (const ExtraField& extra : find_extra_fields(frontend, name)) {
         reported.emplace(extra.at.begin.line, extra.field);
     }
     bool same = true;
@@ -321,8 +294,7 @@ bool check_marks(const Luau::Frontend& frontend, const std::string& name,
     return same;
 }
 
-// Checks the scripts that check ExtraFields: how many there are, and in how
-// many it is not as their marks say.
+// Returns the number of tests, and of those that failed.
 std::pair<std::size_t, int> check_tests(Luau::Frontend& frontend) {
     std::size_t tests = 0;
     int failures = 0;
@@ -341,12 +313,12 @@ std::pair<std::size_t, int> check_tests(Luau::Frontend& frontend) {
     return {tests, failures};
 }
 
-// The scripts of a part, in the order of their names.
-std::vector<std::string> scripts_of(const std::string& folder) {
+std::vector<std::string> find_scripts(const std::string& folder) {
     std::vector<std::string> scripts;
     for (auto entry = std::filesystem::recursive_directory_iterator(folder);
          entry != std::filesystem::recursive_directory_iterator(); ++entry) {
         const std::string name = entry->path().lexically_normal().generic_string();
+        // The interface is checked on its own.
         if (entry->is_directory() && name == kInterface) {
             entry.disable_recursion_pending();
         } else if (entry->is_regular_file() && entry->path().extension() == ".luau") {
@@ -357,15 +329,12 @@ std::vector<std::string> scripts_of(const std::string& folder) {
     return scripts;
 }
 
-// How many scripts were checked, and in how many there was something wrong.
-struct Checked {
+struct PartResult {
     std::size_t scripts = 0;
     int failures = 0;
 };
 
-// Checks the scripts of a part, and with the interface's, the checker's own
-// tests, which are of no part.
-Checked check_part(const std::string& folder) {
+PartResult check_part(const std::string& folder) {
     const std::filesystem::path rc = std::filesystem::path(folder) / Luau::kConfigName;
     const std::string rc_name = rc.generic_string();
     const std::optional<std::string> rc_text = files::read(rc);
@@ -383,17 +352,17 @@ Checked check_part(const std::string& folder) {
     }
 
     Resolver resolver(folder, config);
-    Configs configs(config);
+    FixedConfig configs(config);
     Luau::FrontendOptions frontend_options;
     frontend_options.runLintChecks = true;
-    // The types the checker expected of each expression, for ExtraFields.
+    // For the expected types that ExtraFieldFinder reads.
     frontend_options.retainFullTypeGraphs = true;
     Luau::Frontend frontend(Luau::SolverMode::New, &resolver, &configs, frontend_options);
     Luau::registerBuiltinGlobals(frontend, frontend.globals);
     Luau::freeze(frontend.globals.globalTypes);
 
-    Checked checked;
-    for (const std::string& script : scripts_of(folder)) {
+    PartResult checked;
+    for (const std::string& script : find_scripts(folder)) {
         const Luau::CheckResult result = frontend.check(script);
         const bool reported = report(frontend, script, result);
         if (!report_extra_fields(frontend, script) || !reported) {
@@ -410,7 +379,7 @@ Checked check_part(const std::string& folder) {
 }
 
 int run(bool write) {
-    // Every finished rollout of Luau's, as its own analyzer and editors have.
+    // Turns on every finished feature of Luau, as its own analyzer does.
     for (Luau::FValue<bool>* flag = Luau::FValue<bool>::list; flag != nullptr; flag = flag->next) {
         if (std::strncmp(flag->name, "Luau", 4) == 0 &&
             !Luau::isAnalysisFlagExperimental(flag->name)) {
@@ -419,7 +388,7 @@ int run(bool write) {
     }
 
     int failures = 0;
-    for (const auto& [path, text] : declarations()) {
+    for (const auto& [path, text] : make_type_files()) {
         if (write && files::read(path) != text) {
             if (files::write(path, text)) {
                 std::printf("ersatsz-luaucheck: wrote %s\n", path.generic_string().c_str());
@@ -434,7 +403,7 @@ int run(bool write) {
 
     std::size_t scripts = 0;
     for (const char* part : {kGame, kInterface}) {
-        const Checked checked = check_part(part);
+        const PartResult checked = check_part(part);
         scripts += checked.scripts;
         failures += checked.failures;
     }

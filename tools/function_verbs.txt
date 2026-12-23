@@ -15,6 +15,7 @@ ask
 assign
 begin
 bind
+blur
 brighten
 build
 calculate
@@ -55,6 +56,7 @@ end
 ensure
 enter
 erase
+erode
 expand
 expect
 fail
@@ -135,6 +137,7 @@ reset
 resize
 restore
 resume
+reverse
 rotate
 run
 save

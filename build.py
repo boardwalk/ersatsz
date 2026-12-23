@@ -1928,7 +1928,7 @@ def check_seam() -> None:
 
 
 # Code held to plain names and short comments, as the start of each path.
-PLAIN_CODE = ("src/",)
+PLAIN_CODE = ("src/", "tools/")
 
 # Yes-or-no functions may start with one of PREFIXES instead of a verb. Names
 # that a library or a base class chose are left alone.

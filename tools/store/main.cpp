@@ -1,44 +1,5 @@
-// Looks into a store and changes it, as text: the world and the players a
-// host keeps, or any other.
-//
-//   ersatsz-store dump FOLDER [PREFIX]   every key that begins with PREFIX,
-//                                        or every key, with its value
-//   ersatsz-store load FOLDER [FILE]     gives the store every key and value
-//                                        of a dump, read from FILE or from
-//                                        what the program is given to read;
-//                                        the store is made if there is none
-//   ersatsz-store get FOLDER KEY         the value of a key
-//   ersatsz-store put FOLDER KEY VALUE   gives a key a value, written as text
-//   ersatsz-store erase FOLDER KEY       takes a key out
-//
-// And for the accounts a host keeps with its world (account/account.h):
-//
-//   ersatsz-store account FOLDER                  every account: its name,
-//                                                 what it is let do, and
-//                                                 its characters, by name
-//                                                 and number
-//   ersatsz-store account FOLDER NAME             one account, the same
-//   ersatsz-store account FOLDER NAME flag WORD   lets the account do
-//                                                 something others may not:
-//                                                 admin is everything
-//   ersatsz-store account FOLDER NAME unflag WORD no longer
-//   ersatsz-store account FOLDER NAME password    gives the account another
-//                                                 password: a line read
-//                                                 from what the program is
-//                                                 given to read
-//
-// A password is worked with the key the host shows, which is of the keys
-// the host keeps beside the world's folder (identity.key): they are read
-// from there.
-//
-// What is changed of an account while a host has the world open, the host
-// may write over when the account next has a new character.
-//
-// FOLDER is the folder the store is in: where a host keeps a world, the
-// folder called world in the folder it keeps things in. Values are shown
-// and written as record/text.h has them, and a dump as store/dump.h has it.
-// A store may be looked into while a game has it open; what is changed in
-// it then, the game does not see, and may write over.
+// Reads and changes a store as text, such as a saved world and its accounts.
+// docs/saved-world.md and docs/accounts.md explain the commands.
 
 #include "account/account.h"
 #include "files/files.h"
@@ -69,7 +30,8 @@
 
 namespace {
 
-int usage() {
+// Returns the exit code, like the other commands.
+int print_usage() {
     std::fprintf(stderr, "usage: ersatsz-store dump FOLDER [PREFIX]\n"
                          "       ersatsz-store load FOLDER [FILE]\n"
                          "       ersatsz-store get FOLDER KEY\n"
@@ -81,8 +43,8 @@ int usage() {
     return 2;
 }
 
-// The store in a folder: one that is there already, unless it may be made.
-std::unique_ptr<store::Store> opened(const std::filesystem::path& folder, bool make) {
+// `make` creates the store if there is none.
+std::unique_ptr<store::Store> open_store(const std::filesystem::path& folder, bool make) {
     if (!make && !std::filesystem::exists(folder / "data.mdb")) {
         std::fprintf(stderr, "ersatsz-store: there is no store in %s\n", folder.string().c_str());
         return nullptr;
@@ -96,12 +58,12 @@ std::unique_ptr<store::Store> opened(const std::filesystem::path& folder, bool m
     return store;
 }
 
-int written(store::Store& store) {
+int flush_store(store::Store& store) {
     return store.flush() ? 0 : 1;
 }
 
-int dump(const std::filesystem::path& folder, std::string_view prefix) {
-    const std::unique_ptr<store::Store> store = opened(folder, false);
+int print_dump(const std::filesystem::path& folder, std::string_view prefix) {
+    const std::unique_ptr<store::Store> store = open_store(folder, false);
     if (!store) {
         return 1;
     }
@@ -110,7 +72,7 @@ int dump(const std::filesystem::path& folder, std::string_view prefix) {
     return 0;
 }
 
-// From a file, or with none named from what the program is given to read.
+// Reads standard input if there is no file.
 int load(const std::filesystem::path& folder, std::optional<std::string_view> from) {
     std::string text;
     if (from) {
@@ -123,7 +85,7 @@ int load(const std::filesystem::path& folder, std::optional<std::string_view> fr
     } else {
         text.assign(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
     }
-    const std::unique_ptr<store::Store> store = opened(folder, true);
+    const std::unique_ptr<store::Store> store = open_store(folder, true);
     if (!store) {
         return 1;
     }
@@ -132,11 +94,11 @@ int load(const std::filesystem::path& folder, std::optional<std::string_view> fr
         std::fprintf(stderr, "ersatsz-store: that is not a dump: %s\n", why.c_str());
         return 1;
     }
-    return written(*store);
+    return flush_store(*store);
 }
 
 int get(const std::filesystem::path& folder, std::string_view key) {
-    const std::unique_ptr<store::Store> store = opened(folder, false);
+    const std::unique_ptr<store::Store> store = open_store(folder, false);
     if (!store) {
         return 1;
     }
@@ -155,35 +117,35 @@ int put(const std::filesystem::path& folder, std::string_view key, std::string_v
         std::fprintf(stderr, "ersatsz-store: that is not a key and a value\n");
         return 1;
     }
-    const std::unique_ptr<store::Store> store = opened(folder, true);
+    const std::unique_ptr<store::Store> store = open_store(folder, true);
     if (!store) {
         return 1;
     }
     store::Batch batch;
     batch.put(std::string(key), record::write_cbor(*value));
     store->write(std::move(batch));
-    return written(*store);
+    return flush_store(*store);
 }
 
 int erase(const std::filesystem::path& folder, std::string_view key) {
-    const std::unique_ptr<store::Store> store = opened(folder, false);
+    const std::unique_ptr<store::Store> store = open_store(folder, false);
     if (!store) {
         return 1;
     }
     store::Batch batch;
     batch.erase(std::string(key));
     store->write(std::move(batch));
-    return written(*store);
+    return flush_store(*store);
 }
 
-template <typename T> bool read_kept(store::Store& store, std::string_view key, T& thing) {
+template <typename T> bool read_stored(store::Store& store, std::string_view key, T& thing) {
     const std::optional<std::string> bytes = store.get(key);
     const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
     return value && record::read_value(*value, thing);
 }
 
-// What the character kept under a number is called, with the number.
-std::string called(store::Store& store, std::uint64_t number) {
+// The character's name and number.
+std::string get_character_label(store::Store& store, std::uint64_t number) {
     const std::optional<std::string> bytes = store.get(std::format("player/{:010}", number));
     const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
     const record::Map* kept = value ? value->get_if<record::Map>() : nullptr;
@@ -193,14 +155,14 @@ std::string called(store::Store& store, std::uint64_t number) {
     return text != nullptr && !text->empty() ? *text + " " + numbered : numbered;
 }
 
-void show(store::Store& store, const account::Account& account) {
+void print_account(store::Store& store, const account::Account& account) {
     std::string flags;
     for (const std::string& flag : account.flags) {
         flags += " " + flag;
     }
     std::string characters;
     for (const std::uint64_t number : account.characters) {
-        characters += (characters.empty() ? " " : ", ") + called(store, number);
+        characters += (characters.empty() ? " " : ", ") + get_character_label(store, number);
     }
     std::printf("%s: let do:%s; characters:%s%s\n", account.name.c_str(),
                 flags.empty() ? " nothing more" : flags.c_str(),
@@ -208,8 +170,7 @@ void show(store::Store& store, const account::Account& account) {
                 account.proof_hash.bytes.empty() ? "; no password" : "");
 }
 
-// Shows every account a store keeps.
-void show_all(store::Store& store) {
+void print_accounts(store::Store& store) {
     std::vector<account::Account> all;
     store.scan(account::kAccountPrefix, [&](std::string_view, std::string_view bytes) {
         account::Account each;
@@ -220,20 +181,18 @@ void show_all(store::Store& store) {
         return true;
     });
     for (const account::Account& each : all) {
-        show(store, each);
+        print_account(store, each);
     }
 }
 
-// The password to give an account: a line of what the program is given to
-// read.
-std::optional<std::string> new_password() {
+// Reads one line of standard input.
+std::optional<std::string> read_password() {
     std::string line;
     return std::getline(std::cin, line) && !line.empty() ? std::optional(line) : std::nullopt;
 }
 
-// The key that the host that keeps a world shows: of the keys kept beside
-// the world's folder.
-std::optional<account::HostKey> host_key(const std::filesystem::path& folder) {
+// A world's host keeps its keys next to the folder of the world.
+std::optional<account::HostKey> read_host_key(const std::filesystem::path& folder) {
     std::istringstream in(files::read(folder / ".." / "identity.key").value_or(""));
     std::string kept;
     const std::optional<net::Key> secret =
@@ -241,23 +200,24 @@ std::optional<account::HostKey> host_key(const std::filesystem::path& folder) {
     return secret ? std::optional(net::make_key_pair(*secret).public_key) : std::nullopt;
 }
 
-int accounts(const std::filesystem::path& folder, std::span<const std::string_view> rest) {
-    const std::unique_ptr<store::Store> store = opened(folder, false);
+int run_account_command(const std::filesystem::path& folder,
+                        std::span<const std::string_view> rest) {
+    const std::unique_ptr<store::Store> store = open_store(folder, false);
     if (!store) {
         return 1;
     }
     if (rest.empty()) {
-        show_all(*store);
+        print_accounts(*store);
         return 0;
     }
     const std::optional<std::string> name = account::normalize_name(rest[0]);
     account::Account account;
-    if (!name || !read_kept(*store, account::make_key(*name), account)) {
+    if (!name || !read_stored(*store, account::make_key(*name), account)) {
         std::fprintf(stderr, "ersatsz-store: there is no such account\n");
         return 1;
     }
     if (rest.size() == 1) {
-        show(*store, account);
+        print_account(*store, account);
         return 0;
     }
     const std::string_view what = rest[1];
@@ -269,9 +229,9 @@ int accounts(const std::filesystem::path& folder, std::span<const std::string_vi
     } else if (what == "password" && rest.size() == 2) {
         record::Bytes kept_realm;
         const std::optional<account::Realm> realm =
-            read_kept(*store, account::kRealmKey, kept_realm) ? account::read_realm(kept_realm)
-                                                              : std::nullopt;
-        const std::optional<account::HostKey> host = host_key(folder);
+            read_stored(*store, account::kRealmKey, kept_realm) ? account::read_realm(kept_realm)
+                                                                : std::nullopt;
+        const std::optional<account::HostKey> host = read_host_key(folder);
         if (!realm || !host) {
             std::fprintf(stderr, "ersatsz-store: %s\n",
                          realm ? "the host's keys are not beside the store, in identity.key: a "
@@ -279,7 +239,7 @@ int accounts(const std::filesystem::path& folder, std::span<const std::string_vi
                                : "the store has no realm: it is not a world's");
             return 1;
         }
-        const std::optional<std::string> password = new_password();
+        const std::optional<std::string> password = read_password();
         if (!password) {
             std::fprintf(stderr, "ersatsz-store: there is no password to give it\n");
             return 1;
@@ -288,24 +248,24 @@ int accounts(const std::filesystem::path& folder, std::span<const std::string_vi
             account::make_client_realm(*realm, *host), account.name, *password));
         account.proof_hash.bytes.assign(kept.begin(), kept.end());
     } else {
-        return usage();
+        return print_usage();
     }
     store::Batch batch;
     batch.put(account::make_key(account.name), record::write_cbor(record::make_value(account)));
     store->write(std::move(batch));
-    show(*store, account);
-    return written(*store);
+    print_account(*store, account);
+    return flush_store(*store);
 }
 
 int run(std::span<const std::string_view> arguments) {
     if (arguments.size() < 2) {
-        return usage();
+        return print_usage();
     }
     const std::string_view command = arguments[0];
     const std::filesystem::path folder(arguments[1]);
     const std::span<const std::string_view> rest = arguments.subspan(2);
     if (command == "dump" && rest.size() <= 1) {
-        return dump(folder, rest.empty() ? std::string_view() : rest[0]);
+        return print_dump(folder, rest.empty() ? std::string_view() : rest[0]);
     }
     if (command == "load" && rest.size() <= 1) {
         return load(folder, rest.empty() ? std::nullopt : std::optional(rest[0]));
@@ -320,9 +280,9 @@ int run(std::span<const std::string_view> arguments) {
         return erase(folder, rest[0]);
     }
     if (command == "account" && rest.size() <= 3) {
-        return accounts(folder, rest);
+        return run_account_command(folder, rest);
     }
-    return usage();
+    return print_usage();
 }
 
 } // namespace

@@ -11,44 +11,32 @@
 
 namespace mapgen {
 
-// What gave each square its shape. Where at least `least_laid` metres of
-// what water laid down lie on the rock, or water stands in a lake, or it is
-// the sea, the ground is what was laid down; where the ice lay, and no such
-// depth has been laid since, it is as the ice left it; and everywhere else
-// running water cut it. `rock` is how high the surface of the rock is under
-// each square.
+// Finds what shaped each square: water, ice, or at least `least_laid` metres of
+// sediment. `rock` is the height of the rock's surface.
 [[nodiscard]] std::vector<land::Map::ShapedBy>
-shaped_by(const Grid& grid, std::span<const float> ground, const Flow& flow, const IceSettings& ice,
-          std::span<const float> rock, float least_laid);
+find_shaping(const Grid& grid, std::span<const float> ground, const Flow& flow,
+             const IceSettings& ice, std::span<const float> rock, float least_laid);
 
-struct Charting {
+struct MapSettings {
     std::uint64_t seed = 1;
-    // A river is put on the map from where at least this many square metres
-    // of land drain through it, counted as `Flow::area` counts it.
+    // Rivers on the map have at least this much `Flow::area`.
     float least_area = 5.0e9F;
-    // How high the ridges inside a square stand over its water, against how
-    // far the squares round it stand above or below it. The grid has one
-    // height for a square, the height of the stream that runs through it:
-    // the land between that stream and the next is higher, and by more the
-    // steeper the country.
+    // The height of a square's ridges, relative to the height differences
+    // around it.
     float relief = 3.0F;
-    // What gave each square its shape.
     std::span<const land::Map::ShapedBy> shaped;
-    // The rock under each square, in metres: how high the top of the old
-    // rock would stand, how high the rock's surface is, and how far down
-    // from the old top the rock is in beds.
+    // The height the old rock would have without erosion, the height of the
+    // rock now, and the depth of its beds below `top`, in metres.
     std::span<const float> top;
     std::span<const float> rock;
     std::span<const float> cover;
-    // How much rain falls on each square in a year, in metres.
+    // Metres a year.
     std::span<const float> rain;
-    // How many true metres a metre of the beds' own measure is.
+    // True metres in a metre of the beds: see `compute_height_scale`.
     float bed_scale = 1.0F;
 };
 
-// The map that is kept, from the land as it ended up and where its water
-// goes.
-[[nodiscard]] land::Map chart(const Grid& grid, std::span<const float> ground, const Flow& flow,
-                              const Charting& charting);
+[[nodiscard]] land::Map make_map(const Grid& grid, std::span<const float> ground, const Flow& flow,
+                                 const MapSettings& charting);
 
 } // namespace mapgen

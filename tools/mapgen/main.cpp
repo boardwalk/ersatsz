@@ -1,9 +1,5 @@
-// Makes the map of the world, and pictures of it to look at.
-//
-// From a seed it sketches where the land and the sea are and how fast the
-// land rises, lets rivers wear the land down for some millions of years, and
-// writes what is left: the map the game will make its land from, and
-// pictures of the whole world and of any parts asked for.
+// Makes the map of the world from a seed, and pictures of it.
+// docs/terrain-generation.md explains the steps.
 
 #include "chart.h"
 #include "erode.h"
@@ -39,24 +35,21 @@ struct Options {
     mapgen::SketchSettings sketch;
     mapgen::ErodeSettings erode;
     mapgen::IceSettings ice;
-    // How many squares the grid has each way.
+    // Squares each way.
     std::int32_t across = 1024;
-    // A river is put on the map from where this many square kilometres of
-    // land drain through it, if a metre of rain a year falls on it: more
-    // land where it is drier.
+    // The least land that a mapped river drains, in square kilometres with a
+    // metre of rain a year.
     float rivers = 5000.0F;
-    // How high the ridges inside a square stand, against how far the squares
-    // round it stand above or below it.
+    // See MapSettings.
     float relief = 3.0F;
-    // Ground with this many metres of what water laid down lying on its
-    // rock is what was laid down.
+    // Metres of sediment that make ground count as laid down.
     float laid = 10.0F;
-    // How many pixels across the pictures are.
+    // The width of the pictures.
     std::int32_t pixels = 2048;
     std::string out = "build/map";
-    // A map to look at, in place of making one.
+    // A map to draw instead of making one.
     std::string look;
-    // Parts of the world to draw besides the whole.
+    // Parts of the world to draw as well.
     std::vector<mapgen::Frame> closer;
 };
 
@@ -93,8 +86,8 @@ const char* const kUsage =
     "  --look FILE       make no map: draw the ground the game makes from\n"
     "                    this one, for each part given with --closer\n";
 
+// Reads three numbers separated by commas.
 std::optional<mapgen::Frame> parse_frame(const char* text) {
-    // Three numbers with commas between.
     std::array<double, 3> numbers{};
     for (double& number : numbers) {
         char* end = nullptr;
@@ -115,9 +108,8 @@ std::optional<mapgen::Frame> parse_frame(const char* text) {
     };
 }
 
-// Takes one of the options about what the map says of its squares, or the
-// map to look at. False if it is not one of those.
-bool take_charting(Options& options, std::string_view name, const char* value) {
+// Returns false for an unknown option.
+bool take_map_option(Options& options, std::string_view name, const char* value) {
     if (name == "--relief") {
         options.relief = std::strtof(value, nullptr);
     } else if (name == "--laid") {
@@ -130,8 +122,7 @@ bool take_charting(Options& options, std::string_view name, const char* value) {
     return true;
 }
 
-// Takes one option and its value. False if it is not known.
-bool take(Options& options, std::string_view name, const char* value) {
+bool take_option(Options& options, std::string_view name, const char* value) {
     const auto whole = [&] { return static_cast<std::int32_t>(std::strtol(value, nullptr, 10)); };
     const auto real = [&] { return std::strtof(value, nullptr); };
     if (name == "--seed") {
@@ -142,7 +133,7 @@ bool take(Options& options, std::string_view name, const char* value) {
         options.sketch.plates = whole();
     } else if (name == "--land") {
         options.ice.land = real();
-        // The sea rises at the end, so there is more land to begin with.
+        // Starts with more land, since the sea rises at the end.
         options.sketch.land = options.ice.land * 1.035F;
     } else if (name == "--dig") {
         options.ice.dig = real();
@@ -185,12 +176,12 @@ bool take(Options& options, std::string_view name, const char* value) {
         }
         options.closer.push_back(*frame);
     } else {
-        return take_charting(options, name, value);
+        return take_map_option(options, name, value);
     }
     return true;
 }
 
-bool sensible(const Options& options) {
+bool is_valid(const Options& options) {
     return options.across >= 16 && options.across <= 16384 &&
            std::has_single_bit(static_cast<std::uint32_t>(options.across)) &&
            options.sketch.plates >= 2 && options.sketch.plates <= mapgen::kMostPlates &&
@@ -205,21 +196,20 @@ std::optional<Options> parse(int argc, char** argv) {
         // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
         const char* value = arg + 1 < argc ? argv[arg + 1] : nullptr;
         // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-        if (value == nullptr || !take(options, argv[arg], value)) {
+        if (value == nullptr || !take_option(options, argv[arg], value)) {
             return std::nullopt;
         }
     }
-    if (!sensible(options)) {
+    if (!is_valid(options)) {
         return std::nullopt;
     }
     return options;
 }
 
-double seconds_since(std::chrono::steady_clock::time_point start) {
+double get_seconds_since(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
-// A line about how the land stands.
 void report(int step, std::span<const float> ground, const mapgen::Flow& flow, double seconds) {
     std::size_t land = 0;
     std::size_t lake = 0;
@@ -243,7 +233,6 @@ void report(int step, std::span<const float> ground, const mapgen::Flow& flow, d
     std::fflush(stdout);
 }
 
-// A line about what shaped the land and how much it rises and falls.
 void report_shapes(const land::Map& map) {
     std::array<std::size_t, 3> shaped{};
     std::vector<int> reliefs;
@@ -276,21 +265,21 @@ bool write_pictures(const Options& options, const mapgen::Grid& grid, const mapg
     const auto path = [&](const std::string& name) { return options.out + "/" + name + ".png"; };
     const mapgen::Frame whole = {.pixels = options.pixels};
     bool saved =
-        mapgen::save(mapgen::sketched(grid, sketch, whole), path("sketch").c_str()) &&
-        mapgen::save(mapgen::relief(grid, ground, flow, rain, whole), path("relief").c_str()) &&
-        mapgen::save(mapgen::drainage(grid, ground, flow, whole), path("drainage").c_str());
+        mapgen::save(mapgen::draw_sketch(grid, sketch, whole), path("sketch").c_str()) &&
+        mapgen::save(mapgen::draw_relief(grid, ground, flow, rain, whole),
+                     path("relief").c_str()) &&
+        mapgen::save(mapgen::draw_drainage(grid, ground, flow, whole), path("drainage").c_str());
     for (std::size_t part = 0; part < options.closer.size(); ++part) {
         mapgen::Frame frame = options.closer[part];
         frame.pixels = options.pixels;
         const std::string name = "closer-" + std::to_string(part + 1);
-        saved = saved &&
-                mapgen::save(mapgen::relief(grid, ground, flow, rain, frame), path(name).c_str());
+        saved = saved && mapgen::save(mapgen::draw_relief(grid, ground, flow, rain, frame),
+                                      path(name).c_str());
     }
     return saved;
 }
 
-// Writes the map, reads it back, and says what is wrong with it if anything
-// is.
+// Also reads the map back and checks it.
 bool write_map(const Options& options, const land::Map& map) {
     const std::string path = options.out + "/world.map";
     if (!land::save_map(map, path.c_str())) {
@@ -312,8 +301,8 @@ bool write_map(const Options& options, const land::Map& map) {
     return faults.empty();
 }
 
-// Draws the ground the game makes from a map that is already made.
-int look(const Options& options) {
+// Draws the ground that the game makes from a map.
+int draw_existing_map(const Options& options) {
     std::optional<land::Map> map = land::load_map(options.look.c_str());
     if (!map || !land::can_make_land(*map)) {
         std::fprintf(stderr, "ersatsz-mapgen: %s is not a map that land is made from\n",
@@ -326,7 +315,7 @@ int look(const Options& options) {
         mapgen::Frame frame = options.closer[part];
         frame.pixels = options.pixels;
         const std::string path = options.out + "/ground-" + std::to_string(part + 1) + ".png";
-        drawn = drawn && mapgen::save(mapgen::ground(land, frame), path.c_str());
+        drawn = drawn && mapgen::save(mapgen::draw_ground(land, frame), path.c_str());
     }
     if (!drawn) {
         std::fprintf(stderr, "ersatsz-mapgen: could not write the pictures\n");
@@ -338,18 +327,18 @@ int run(const Options& options) {
     const auto start = std::chrono::steady_clock::now();
     std::filesystem::create_directories(options.out);
     if (!options.look.empty()) {
-        return look(options);
+        return draw_existing_map(options);
     }
 
     const mapgen::Grid grid(options.across, options.sketch.seed);
     std::printf("seed %llu, %d squares each way, %.1f km a square\n",
                 static_cast<unsigned long long>(options.sketch.seed), options.across,
-                double{grid.square()} / 1000.0);
+                double{grid.get_square_size()} / 1000.0);
     const mapgen::Sketch sketch = mapgen::make_sketch(grid, options.sketch);
-    std::printf("sketched in %.1f s\n", seconds_since(start));
+    std::printf("sketched in %.1f s\n", get_seconds_since(start));
 
     std::vector<float> ground = sketch.ground;
-    // In the last steps the land rises faster where it is lifted late.
+    // The late lift is spread over the last steps.
     const std::int32_t late_steps = std::clamp(options.erode.late, 1, options.erode.steps);
     std::vector<float> late_uplift = sketch.uplift;
     for (std::size_t square = 0; square < late_uplift.size(); ++square) {
@@ -360,26 +349,23 @@ int run(const Options& options) {
     ice.seed = options.sketch.seed;
     std::vector<float> rain;
     std::vector<float> snow(ground.size());
-    // The rock: how high the top of the old rock would stand if none had
-    // been worn away, and how high the rock's surface is. To begin with both
-    // are the ground.
+    // The height the old rock would have without erosion, and the height of the
+    // rock now.
     std::vector<float> top = sketch.ground;
     std::vector<float> rock = sketch.ground;
     for (std::int32_t step = 0; step < options.erode.steps; ++step) {
-        // The rain changes as the mountains rise, but not fast. So does how
-        // high the snow line is, in the metres the land is in while it is
-        // worn: those are bigger than true metres once the land has grown
-        // taller than it is to end up.
+        // Rain changes slowly. The snow line is converted to the metres of the
+        // unfinished land, which are larger once it is too high.
         if (step % 10 == 0) {
-            rain = mapgen::rainfall(grid, ground);
-            const float scale = std::min(mapgen::land_scale(options.erode, ground), 1.0F);
+            rain = mapgen::compute_rain(grid, ground);
+            const float scale = std::min(mapgen::compute_height_scale(options.erode, ground), 1.0F);
             for (Index square = 0; square < snow.size(); ++square) {
-                snow[square] = mapgen::snow_line(grid, ice, square) / scale;
+                snow[square] = mapgen::get_snow_line(grid, ice, square) / scale;
             }
         }
-        const mapgen::Flow flow = mapgen::route(grid, ground, rain);
+        const mapgen::Flow flow = mapgen::compute_flow(grid, ground, rain);
         if (step % 10 == 0) {
-            report(step, ground, flow, seconds_since(start));
+            report(step, ground, flow, get_seconds_since(start));
         }
         const bool late = step >= options.erode.steps - late_steps;
         const std::vector<float>& uplift = late ? late_uplift : sketch.uplift;
@@ -392,69 +378,67 @@ int run(const Options& options) {
             .cover = sketch.cover,
             .seed = options.sketch.seed,
         };
-        mapgen::wear(grid, flow, land, options.erode, ground, rock);
+        mapgen::erode(grid, flow, land, options.erode, ground, rock);
         for (std::size_t square = 0; square < top.size(); ++square) {
             top[square] += uplift[square] * options.erode.years;
         }
     }
-    // The land is made as tall as it is to be, and what has been worn off
-    // the rock and what lies on it are made deeper or shallower with it.
-    const float scale = mapgen::land_scale(options.erode, ground);
+    // Depths in the rock are scaled with the land.
+    const float scale = mapgen::compute_height_scale(options.erode, ground);
     for (std::size_t square = 0; square < ground.size(); ++square) {
         top[square] = (top[square] - ground[square]) * scale;
         rock[square] = (ground[square] - rock[square]) * scale;
     }
-    mapgen::scale_land(options.erode, ground);
+    mapgen::apply_height_scale(options.erode, ground);
     for (std::size_t square = 0; square < ground.size(); ++square) {
         top[square] = ground[square] + top[square];
         rock[square] = ground[square] - rock[square];
     }
     {
-        // The ice, and then the sea. What the ice digs, it digs out of
-        // whatever is there, rock or not.
-        mapgen::glaciate(grid, mapgen::route(grid, ground, rain), ice, ground);
+        // Ice digs into rock and sediment alike.
+        mapgen::apply_ice(grid, mapgen::compute_flow(grid, ground, rain), ice, ground);
         const float rise = mapgen::raise_sea(ice, ground);
         for (std::size_t square = 0; square < ground.size(); ++square) {
             top[square] -= rise;
             rock[square] = std::min(rock[square] - rise, ground[square]);
         }
-        mapgen::silt_inlets(grid, ice, ground);
+        mapgen::fill_inlets(grid, ice, ground);
         std::printf("the sea rose %.0f m\n", double{rise});
     }
-    rain = mapgen::rainfall(grid, ground);
-    mapgen::fill_puddles(grid, mapgen::route(grid, ground, rain), options.erode, ground);
-    const mapgen::Flow flow = mapgen::route(grid, ground, rain);
-    report(options.erode.steps, ground, flow, seconds_since(start));
+    rain = mapgen::compute_rain(grid, ground);
+    mapgen::fill_puddles(grid, mapgen::compute_flow(grid, ground, rain), options.erode, ground);
+    const mapgen::Flow flow = mapgen::compute_flow(grid, ground, rain);
+    report(options.erode.steps, ground, flow, get_seconds_since(start));
 
     const std::vector<land::Map::ShapedBy> shaped =
-        mapgen::shaped_by(grid, ground, flow, ice, rock, options.laid);
+        mapgen::find_shaping(grid, ground, flow, ice, rock, options.laid);
     std::vector<float> cover = sketch.cover;
     for (float& depth : cover) {
         depth *= scale;
     }
-    const land::Map map = mapgen::chart(grid, ground, flow,
-                                        {
-                                            .seed = options.sketch.seed,
-                                            .least_area = options.rivers * 1.0e6F,
-                                            .relief = options.relief,
-                                            .shaped = shaped,
-                                            .top = top,
-                                            .rock = rock,
-                                            .cover = cover,
-                                            .rain = rain,
-                                            .bed_scale = scale,
-                                        });
+    const land::Map map = mapgen::make_map(grid, ground, flow,
+                                           {
+                                               .seed = options.sketch.seed,
+                                               .least_area = options.rivers * 1.0e6F,
+                                               .relief = options.relief,
+                                               .shaped = shaped,
+                                               .top = top,
+                                               .rock = rock,
+                                               .cover = cover,
+                                               .rain = rain,
+                                               .bed_scale = scale,
+                                           });
     report_shapes(map);
     const bool sound = write_map(options, map);
     const bool drawn = write_pictures(options, grid, sketch, ground, flow, rain) &&
-                       mapgen::save(mapgen::shaping(grid, map, {.pixels = options.pixels}),
+                       mapgen::save(mapgen::draw_shaping(grid, map, {.pixels = options.pixels}),
                                     (options.out + "/shaped.png").c_str()) &&
-                       mapgen::save(mapgen::rocks(grid, map, {.pixels = options.pixels}),
+                       mapgen::save(mapgen::draw_rocks(grid, map, {.pixels = options.pixels}),
                                     (options.out + "/rocks.png").c_str());
     if (!drawn) {
         std::fprintf(stderr, "ersatsz-mapgen: could not write the pictures\n");
     }
-    std::printf("wrote %s in %.1f s\n", options.out.c_str(), seconds_since(start));
+    std::printf("wrote %s in %.1f s\n", options.out.c_str(), get_seconds_since(start));
     return sound && drawn ? 0 : 1;
 }
 
