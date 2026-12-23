@@ -15,6 +15,11 @@ inline const bindings::Action kTakeScreenshot(kWindowLayer, "take_screenshot",
                                               bindings::Kind::Button, {"key:f12"},
                                               "keep a picture of the game");
 
+inline const bindings::Action kToggleFullscreen(kWindowLayer, "toggle_fullscreen",
+                                                bindings::Kind::Button,
+                                                {"key:f11", "key:left_alt+return"},
+                                                "fill the screen, or go back to a window");
+
 inline const bindings::Layer kWorldLayer("world", "Playing in the world.");
 inline const bindings::Action kMove(kWorldLayer, "move", bindings::Kind::Direction,
                                     {"pad:left_stick", "keys:w,a,s,d", "keys:up,left,down,right"},

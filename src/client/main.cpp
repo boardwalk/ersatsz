@@ -113,6 +113,9 @@
 // camera; the wheel moves it in and out. A click of the right mouse button, or
 // the right stick clicked in, swings it back behind the character.
 //
+// F11, or Alt and Return, has the game fill the screen, as it does unless told
+// otherwise, or puts it back in a window.
+//
 // E, or a gamepad's left face button, uses what is in front of the character
 // and is brighter for it: a key, which they then hold, or the door it opens.
 //
@@ -246,7 +249,11 @@ constexpr std::size_t kRecordingsKept = 20;
 // And how many logs.
 constexpr std::size_t kLogsKept = 20;
 
-const settings::Section kScreen("screen", "How the game is shown in its window.");
+const settings::Section kScreen("screen", "How the game is shown.");
+// As the desktop itself does it, at the desktop's own size: a window with no
+// borders over all of the screen, and on a Mac a space of its own.
+const settings::Truth kFullscreen(kScreen, "fullscreen", true,
+                                  "fill the screen; false for a window");
 const settings::Number kMostFrames(kScreen, "max_frame_rate", 0.0F, 0.0F, 1000.0F,
                                    "the most frames a second drawn; 0 for as many as the "
                                    "screen shows");
@@ -517,6 +524,10 @@ struct Asked {
     // The window is on another screen, or its screen shows frames at
     // another rate.
     bool screen_changed = false;
+    // To fill the screen or stop, as the player asked; and whether the
+    // window has begun to or stopped, whoever asked.
+    bool toggle_fullscreen = false;
+    bool fullscreen_changed = false;
 };
 
 // Whether an event is a key that types something, while the interface wants
@@ -585,6 +596,9 @@ private:
             if (press.action == &client::kTakeScreenshot) {
                 asked.screenshot = true;
                 taken = true;
+            } else if (press.action == &client::kToggleFullscreen) {
+                asked.toggle_fullscreen = true;
+                taken = true;
             } else if ((press.action == &client::kShowMenu ||
                         press.action == &client::kCloseInventory) &&
                        host != nullptr && stage.interface_may_take(device.last)) {
@@ -628,6 +642,10 @@ Asked handle_events(interface::Host* host, const client::Stage& stage, WindowCon
         if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
             event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
             asked.screen_changed = true;
+        }
+        if (event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
+            event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
+            asked.fullscreen_changed = true;
         }
         if (event.type == SDL_EVENT_QUIT) {
             asked.quit = true;
@@ -997,9 +1015,11 @@ SDL_Window* open_window() {
     if (const char* library = render::vulkan_library()) {
         SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, library);
     }
+    // The size is the window's when it does not fill the screen.
     return SDL_CreateWindow("ersatsz", 1280, 720,
                             SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN |
-                                SDL_WINDOW_HIGH_PIXEL_DENSITY);
+                                SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                                (kFullscreen.get() ? SDL_WINDOW_FULLSCREEN : 0));
 }
 
 // When the last frame was, and how much time has passed that the world has
@@ -1377,6 +1397,45 @@ void follow_window(SDL_Window* window, const client::Stage& stage, Interface& in
     }
 }
 
+// Whether the window fills the screen.
+bool fills_screen(SDL_Window* window) {
+    return window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
+// Sets whether the window is to fill the screen, for the next start too.
+void set_fullscreen(bool on) {
+    if (on == kFullscreen.get()) {
+        return;
+    }
+    if (const std::optional<std::string> why = settings::set(kFullscreen, {on}, true)) {
+        logging::warn(kLog, "screen.fullscreen was not kept: {}", *why);
+    }
+}
+
+// Has the window fill the screen or not, as the setting says; `filling` is
+// what it was last asked to do, or did. The system has ways of its own to
+// change it, such as the green button on a Mac or a window's menu: the
+// setting follows those.
+void follow_fullscreen(SDL_Window* window, const Asked& asked, bool& filling) {
+    if (window == nullptr) {
+        return;
+    }
+    if (asked.fullscreen_changed) {
+        filling = fills_screen(window);
+        set_fullscreen(filling);
+    }
+    if (asked.toggle_fullscreen) {
+        set_fullscreen(!kFullscreen.get());
+    }
+    if (kFullscreen.get() != filling) {
+        filling = kFullscreen.get();
+        if (!SDL_SetWindowFullscreen(window, filling)) {
+            logging::warn(kLog, "the window could not {} the screen: {}",
+                          filling ? "fill" : "stop filling", SDL_GetError());
+        }
+    }
+}
+
 // Has the stage draw the edges of triangles as the setting says, now that
 // `wires` says whether it does.
 void follow_wires(client::Stage& stage, bool& wires) {
@@ -1400,6 +1459,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     }
     bool wires = kWires.get();
     stage.show_wires(wires);
+    bool filling = fills_screen(window);
     Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
     FrameTimer frames{.since = SDL_GetTicksNS(), .frames = 0, .drawing = 0, .waited = {}};
     std::optional<Readout> readout;
@@ -1427,6 +1487,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
             asked = handle_events(interface.host ? &*interface.host : nullptr, stage, controls,
                                   editor, shared, session.replay == nullptr ? &events : nullptr);
         }
+        follow_fullscreen(window, asked, filling);
         std::vector<interface::Request> requests = requests_of(interface, editor, session, asked);
         const Uint64 ticked = timer.nanoseconds;
         const std::optional<Frame> now = advance(options, session, stage, timer, clock, frame, over,
