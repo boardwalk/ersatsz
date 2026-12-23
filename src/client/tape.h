@@ -15,7 +15,7 @@ namespace client {
 // Replaying them reproduces the client's simulation at every tick.
 class Tape {
 public:
-    void add_message(const session::Told& told);
+    void add_message(const session::HostMessage& told);
     void begin_tick();
     void end_tick();
     // Records the input and views, by seat, that the client predicted a tick
@@ -31,7 +31,7 @@ private:
 };
 
 struct TapeMessage {
-    session::Told message;
+    session::HostMessage message;
 };
 struct TapeBegin {};
 struct TapeEnd {};

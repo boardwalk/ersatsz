@@ -410,7 +410,7 @@ public:
             // In a replay, use the recorded look.
             focus_ = get_view_point().aim;
             jump_pending_ = std::exchange(replay_jumped_, false);
-            if (!latest_look_->behind) {
+            if (!latest_look_->behind_portal) {
                 crossed_portal_.reset();
             }
         } else if (map_open_) {
@@ -516,7 +516,7 @@ public:
     }
 
     [[nodiscard]] bool is_showing_map() const {
-        return latest_look_ ? latest_look_->mapped : map_open_;
+        return latest_look_ ? latest_look_->map_open : map_open_;
     }
 
     [[nodiscard]] bool is_roofed(const world::Position& feet) const {
@@ -627,15 +627,15 @@ public:
         const game::Look& to = *latest_look_;
         const float t = std::clamp(tick_fraction_, 0.0F, 1.0F);
         const auto blend = [&](const game::Spot& a, const game::Spot& b) {
-            const world::Position start = game::position_of(a);
-            return world::moved(start, world::from_to(start, game::position_of(b)) * t);
+            const world::Position start = game::get_position(a);
+            return world::moved(start, world::from_to(start, game::get_position(b)) * t);
         };
         return {
             .eye = blend(from.eye, to.eye),
             .aim = blend(from.aim, to.aim),
-            .extra_fov =
-                (static_cast<float>(from.wider) + (static_cast<float>(to.wider - from.wider) * t)) /
-                kWider,
+            .extra_fov = (static_cast<float>(from.extra_fov) +
+                          (static_cast<float>(to.extra_fov - from.extra_fov) * t)) /
+                         kWider,
         };
     }
 
@@ -644,13 +644,13 @@ public:
         constexpr float kWider = 10000.0F;
         const ViewPoint shot = get_view_point();
         return {
-            .eye = game::spot_of(shot.eye),
-            .aim = game::spot_of(shot.aim),
-            .wider = static_cast<std::int16_t>(
+            .eye = game::make_spot(shot.eye),
+            .aim = game::make_spot(shot.aim),
+            .extra_fov = static_cast<std::int16_t>(
                 std::clamp(std::lround(shot.extra_fov * kWider), -32000L, 32000L)),
-            .behind = crossed_portal_.has_value(),
+            .behind_portal = crossed_portal_.has_value(),
             .jumped = std::exchange(look_jumped_, false),
-            .mapped = map_open_,
+            .map_open = map_open_,
         };
     }
 
@@ -861,12 +861,12 @@ private:
         const sim::Simulation& simulation = connection_->get_simulation();
         const bool flying = simulation.has(character_id_) &&
                             (simulation.character(character_id_).modes & sim::kFlying) != 0;
-        connection_->ask(game::Mode{.seat = seat_, .mode = sim::kFlying, .on = !flying});
+        connection_->ask(game::SetMode{.seat = seat_, .mode = sim::kFlying, .on = !flying});
     }
 
     // Asks the host to move the character to `feet`.
     void request_placement(const world::Position& feet) {
-        connection_->ask(game::Place{.seat = seat_, .feet = feet});
+        connection_->ask(game::MoveCharacter{.seat = seat_, .feet = feet});
         // A remote host takes a while, so show it there already.
         requested_feet_ = feet;
         latest_.feet = feet;
@@ -1467,11 +1467,11 @@ public:
           replayed_(replayed) {
         // The world is always the first message.
         messages_ = shared_.connection->take_messages();
-        if (messages_.empty() || !std::holds_alternative<game::World>(messages_.front())) {
+        if (messages_.empty() || !std::holds_alternative<game::WorldInfo>(messages_.front())) {
             logging::error(kLog, "the host did not send its world");
             return;
         }
-        shared_.level = std::get<game::World>(std::move(messages_.front())).level;
+        shared_.level = std::get<game::WorldInfo>(std::move(messages_.front())).level;
         messages_.erase(messages_.begin());
         shared_.portals.assign(shared_.level.portals.begin(), shared_.level.portals.end());
         shared_.level_meshes = view::add_piece_meshes(renderer, shared_.level);
@@ -1554,13 +1554,13 @@ public:
         for (const SavedLogin& saved : joiner.saved_logins) {
             joining.accounts.push_back(saved.name);
         }
-        for (const game::Character& character : joiner.characters) {
+        for (const game::CharacterInfo& character : joiner.characters) {
             joining.characters.push_back({
                 .number = character.number,
                 .name = character.name,
-                .done = character.done,
-                .played = character.played,
-                .playing = character.playing,
+                .done = character.sites_finished,
+                .played = character.seconds_played,
+                .playing = character.in_use,
             });
         }
     }
@@ -1822,7 +1822,7 @@ private:
         std::string pending_name;
         bool remember = false;
         std::vector<SavedLogin> saved_logins;
-        std::vector<game::Character> characters;
+        std::vector<game::CharacterInfo> characters;
     };
 
     // Runs ticks until `done` returns true, or gives up after ten seconds.
@@ -1856,19 +1856,19 @@ private:
     }
 
     [[nodiscard]] static std::string_view get_refusal_message(std::string_view reason) {
-        if (reason == game::Refused::kPlaying) {
+        if (reason == game::JoinRefused::kPlaying) {
             return "That character is being played.";
         }
-        if (reason == game::Refused::kNoName) {
+        if (reason == game::JoinRefused::kNoName) {
             return "A name is 2 to 16 letters.";
         }
-        return reason == game::Refused::kNameTaken ? "That name is taken."
-                                                   : "That character can't join now.";
+        return reason == game::JoinRefused::kNameTaken ? "That name is taken."
+                                                       : "That character can't join now.";
     }
 
     // On a remote host with accounts, only admins may fly.
     [[nodiscard]] bool can_fly(session::Seat seat) const {
-        if (!accounts_.kept || shared_.connection->is_host_local()) {
+        if (!accounts_.enabled || shared_.connection->is_host_local()) {
             return true;
         }
         const auto flags = account_flags_.find(seat);
@@ -1883,7 +1883,7 @@ private:
             logging::error(kLog, "the host did not say whether it keeps accounts");
             return;
         }
-        if (!accounts_.kept) {
+        if (!accounts_.enabled) {
             ask_to_join(std::nullopt, find_free_seat(), std::nullopt, {});
             static_cast<void>(
                 run_ticks_until([&] { return !seats_.empty() || pending_joins_.empty(); }));
@@ -1971,13 +1971,13 @@ private:
     // one.
     void join_first_player(session::Seat seat, const std::string& account_name) {
         const std::optional<std::string>& wanted_name = player_setup_.first.character;
-        shared_.connection->ask(game::List{.seat = seat});
+        shared_.connection->ask(game::ListCharacters{.seat = seat});
         static_cast<void>(run_ticks_until([&] { return received_characters_.has_value(); }));
-        const std::vector<game::Character> characters =
+        const std::vector<game::CharacterInfo> characters =
             std::exchange(received_characters_, {}).value_or({});
         auto chosen = characters.begin();
         if (wanted_name) {
-            chosen = std::ranges::find_if(characters, [&](const game::Character& each) {
+            chosen = std::ranges::find_if(characters, [&](const game::CharacterInfo& each) {
                 return account::same_name(each.name, *wanted_name);
             });
         }
@@ -2002,7 +2002,7 @@ private:
         if (seats_.size() == 1) {
             seats_.front()->release_device(device);
         }
-        if (accounts_.kept) {
+        if (accounts_.enabled) {
             joiner.device = device;
             open_page(joiner, get_first_page(joiner));
             return;
@@ -2174,7 +2174,7 @@ private:
             }
             joiner.message.clear();
             joiner.characters.clear();
-            shared_.connection->ask(game::List{.seat = seat});
+            shared_.connection->ask(game::ListCharacters{.seat = seat});
             return;
         }
         if (attempt.was_saved && !wait) {
@@ -2240,15 +2240,15 @@ private:
         }
     }
 
-    void handle_refusal(const game::Refused& refusal) {
+    void handle_refusal(const game::JoinRefused& refusal) {
         if (pending_joins_.erase(refusal.seat) == 0) {
             return;
         }
-        refusal_message_ = get_refusal_message(refusal.why);
+        refusal_message_ = get_refusal_message(refusal.reason);
         if (joiner_ && joiner_->seat == refusal.seat) {
             joiner_->message = refusal_message_;
             if (joiner_->page == Page::Characters) {
-                shared_.connection->ask(game::List{.seat = refusal.seat});
+                shared_.connection->ask(game::ListCharacters{.seat = refusal.seat});
             }
         }
     }
@@ -2283,7 +2283,7 @@ private:
         }
         // Handling a refusal asks a local host for more, which answers at once, so repeat
         // until nothing is left.
-        for (std::vector<session::Told> messages = take_messages(); !messages.empty();
+        for (std::vector<session::HostMessage> messages = take_messages(); !messages.empty();
              messages = take_messages()) {
             handle_messages(messages, holes, aside);
         }
@@ -2293,11 +2293,11 @@ private:
 
     // A placed site whose meshes are being built.
     struct PendingSite {
-        game::Placed placed;
+        game::SiteShown placed;
         work::Aside<view::SiteMade> meshes;
     };
 
-    void add_site(const game::Placed& site, std::vector<world::Box>& holes, bool aside) {
+    void add_site(const game::SiteShown& site, std::vector<world::Box>& holes, bool aside) {
         // Replace a pending site with the same number.
         forget_pending_site(site.site.number);
         if (!aside) {
@@ -2346,7 +2346,7 @@ private:
     }
 
     // Replaces any site with the same number.
-    void insert_site(const game::Placed& placed, view::SiteMade meshes,
+    void insert_site(const game::SiteShown& placed, view::SiteMade meshes,
                      std::vector<world::Box>& holes) {
         remove_site(placed.site.number, holes);
         ShownSite shown{
@@ -2399,41 +2399,41 @@ private:
         shared_.level = std::move(level);
     }
 
-    [[nodiscard]] std::vector<session::Told> take_messages() {
-        std::vector<session::Told> messages = std::exchange(messages_, {});
+    [[nodiscard]] std::vector<session::HostMessage> take_messages() {
+        std::vector<session::HostMessage> messages = std::exchange(messages_, {});
         std::ranges::move(shared_.connection->take_messages(), std::back_inserter(messages));
         return messages;
     }
 
-    void handle_messages(const std::vector<session::Told>& messages, std::vector<world::Box>& holes,
-                         bool aside) {
-        for (const session::Told& each : messages) {
+    void handle_messages(const std::vector<session::HostMessage>& messages,
+                         std::vector<world::Box>& holes, bool aside) {
+        for (const session::HostMessage& each : messages) {
             if (const auto* welcome = std::get_if<game::Welcome>(&each)) {
                 handle_welcome(*welcome);
-            } else if (const auto* refusal = std::get_if<game::Refused>(&each)) {
+            } else if (const auto* refusal = std::get_if<game::JoinRefused>(&each)) {
                 handle_refusal(*refusal);
             } else if (const auto* left = std::get_if<session::Unseated>(&each)) {
                 remove_seat(left->seat);
-            } else if (const auto* list = std::get_if<game::Characters>(&each)) {
+            } else if (const auto* list = std::get_if<game::CharacterList>(&each)) {
                 received_characters_ = list->characters;
                 if (joiner_ && joiner_->seat == list->seat) {
                     joiner_->characters = list->characters;
                 }
-            } else if (const auto* accounts = std::get_if<game::Accounts>(&each)) {
+            } else if (const auto* accounts = std::get_if<game::AccountsInfo>(&each)) {
                 // Mix in the host's key, so that a login sent to an impostor is useless on
                 // the real host.
                 accounts_ = *accounts;
                 accounts_.realm = account::realm_at(
                     accounts->realm, shared_.connection->get_host_key().value_or(net::Key()));
                 accounts_received_ = true;
-            } else if (const auto* in = std::get_if<game::LoggedIn>(&each)) {
+            } else if (const auto* in = std::get_if<game::LoginAccepted>(&each)) {
                 account_flags_[in->seat] = in->flags;
                 handle_login_answer(in->seat, true, false);
-            } else if (const auto* denied = std::get_if<game::Denied>(&each)) {
+            } else if (const auto* denied = std::get_if<game::LoginDenied>(&each)) {
                 handle_login_answer(denied->seat, false, denied->wait);
-            } else if (const auto* site = std::get_if<game::Placed>(&each)) {
+            } else if (const auto* site = std::get_if<game::SiteShown>(&each)) {
                 add_site(*site, holes, aside);
-            } else if (const auto* removed = std::get_if<game::Unplaced>(&each)) {
+            } else if (const auto* removed = std::get_if<game::SiteHidden>(&each)) {
                 forget_pending_site(removed->number);
                 remove_site(removed->number, holes);
             }
@@ -2461,7 +2461,7 @@ private:
     std::optional<std::filesystem::path> user_folder_;
     bool replayed_ = false;
     // The realm is mixed with the host's key (account::realm_at).
-    game::Accounts accounts_;
+    game::AccountsInfo accounts_;
     bool accounts_received_ = false;
     std::map<session::Seat, std::vector<std::string>> account_flags_;
     std::optional<Joiner> joiner_;
@@ -2486,13 +2486,13 @@ private:
     std::optional<bool> login_answer_;
     // The host limits how often it checks passwords.
     bool told_to_wait_ = false;
-    std::optional<std::vector<game::Character>> received_characters_;
+    std::optional<std::vector<game::CharacterInfo>> received_characters_;
     std::string refusal_message_;
     // Set if the first player cancels.
     bool finished_ = false;
     // Players waiting for the host to let them in, and their devices.
     std::map<session::Seat, std::optional<Device>> pending_joins_;
-    std::vector<session::Told> messages_;
+    std::vector<session::HostMessage> messages_;
     bool wireframe_ = false;
 };
 
@@ -2531,18 +2531,19 @@ std::unique_ptr<Stage> create_level_stage(render::Renderer& renderer, const game
 
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot,
                                           const HostOptions& options) {
-    return create_level_stage(renderer, game::first_dungeon_recipe(), options, bot, true);
+    return create_level_stage(renderer, game::make_first_dungeon_recipe(), options, bot, true);
 }
 
 std::unique_ptr<Stage> make_generated_stage(render::Renderer& renderer, std::uint64_t seed,
                                             world::Cell shape, bool bot,
                                             const HostOptions& options) {
-    return create_level_stage(renderer, game::made_dungeon_recipe(seed, shape), options, bot, true);
+    return create_level_stage(renderer, game::make_generated_dungeon_recipe(seed, shape), options,
+                              bot, true);
 }
 
 std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool deterministic,
                                        const HostOptions& options) {
-    return create_level_stage(renderer, game::trial_land_recipe(levels), options, false,
+    return create_level_stage(renderer, game::make_trial_land_recipe(levels), options, false,
                               deterministic);
 }
 

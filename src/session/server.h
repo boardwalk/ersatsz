@@ -51,7 +51,7 @@ public:
     virtual void went(ClientId client) = 0;
 
     // A client has asked something that is the game's own to answer.
-    virtual void asked(ClientId client, const Asked& asked) = 0;
+    virtual void asked(ClientId client, const ClientMessage& asked) = 0;
 
     // What a client that follows has to do to its own, in order, to have
     // what goes with the parts it holds in the tick about to be taken and
@@ -61,14 +61,14 @@ public:
     // it was last asked for that client, by what was done or by what the
     // client holds.
     [[nodiscard]] virtual std::vector<game::Change>
-    holding(ClientId client, const std::vector<game::Where>& parts, bool anew) = 0;
+    holding(ClientId client, const std::vector<game::PartId>& parts, bool anew) = 0;
 
     // The parts of the simulation that whoever plays each of some lots of
     // characters holds in the tick about to be taken, lowest first: all
     // that those characters, and what is round them, reach in a tick, so
     // that one who has those parts and no others takes the tick in them
-    // as the host does (game/carried.h). One lot for each client.
-    [[nodiscard]] virtual std::vector<std::vector<game::Where>>
+    // as the host does (game/simulation_types.h). One lot for each client.
+    [[nodiscard]] virtual std::vector<std::vector<game::PartId>>
     parts(const std::vector<std::vector<game::Entity>>& players) const = 0;
     // Before a tick: what the game itself asks in it, over what the players
     // have asked, as where something plays for a player; and the rules the
@@ -134,7 +134,7 @@ public:
     // ---- For the game ----
 
     // Tells a client something.
-    void tell(ClientId client, Told told);
+    void tell(ClientId client, HostMessage told);
 
     // Whether a client is whoever runs the host.
     [[nodiscard]] bool trusted(ClientId client) const;
@@ -151,7 +151,7 @@ public:
     // it or was changed by it, for those who hold all of them to be told
     // of it, and those who hold only some to be given the parts they hold
     // whole; or nothing, of what every follower does whatever it holds.
-    void did(game::Change change, std::optional<std::vector<game::Where>> touched);
+    void did(game::Change change, std::optional<std::vector<game::PartId>> touched);
 
 private:
     // A tick a client has been told and has not said it has: at which tick
@@ -179,7 +179,7 @@ private:
         // The parts of the simulation it holds, lowest first; and how the
         // player of each character in them looked at the world when the
         // client was last told.
-        std::vector<game::Where> holds;
+        std::vector<game::PartId> holds;
         std::map<game::Entity, game::Look> looks;
         std::size_t knows = 0;
         bool again = false;
@@ -213,7 +213,7 @@ private:
     [[nodiscard]] Sitting* sitting(ClientId client, Seat seat);
     void hear(Client& client);
     void hear_input(Sitting& sitting, const Input& input) const;
-    void hear_follower(Client& client, const Asked& asked);
+    void hear_follower(Client& client, const ClientMessage& asked);
     void begin_following(Client& client);
     // What is asked of what a player plays in the tick that leaves the
     // simulation at `tick`.
@@ -221,14 +221,14 @@ private:
     static void tell_again(Client& client, Ticked ticked);
     // The parts each client that follows holds in the tick about to be
     // taken, in the order of the clients.
-    [[nodiscard]] std::vector<std::vector<game::Where>> parts_held() const;
+    [[nodiscard]] std::vector<std::vector<game::PartId>> parts_held() const;
     // Before a tick is taken: has each client that follows hold what it
     // is to, and begins what it is told of the tick with all that comes
     // before the tick itself. For each client, in order; nothing for one
     // that does not follow.
     [[nodiscard]] std::vector<Ticked> before_tick(const game::Inputs& inputs);
-    [[nodiscard]] Ticked before_for(const Client& client, const std::vector<game::Where>& was,
-                                    const std::vector<game::Where>& occupied) const;
+    [[nodiscard]] Ticked before_for(const Client& client, const std::vector<game::PartId>& was,
+                                    const std::vector<game::PartId>& occupied) const;
     void after_for(const Client& client, Ticked& ticked) const;
     // How the players of the characters in the parts a client holds look
     // at the world, where the client has not been told as much: which it
@@ -249,7 +249,7 @@ private:
     // it was done as a tick began and not between two.
     struct Done {
         game::Change change;
-        std::optional<std::vector<game::Where>> touched;
+        std::optional<std::vector<game::PartId>> touched;
         bool begins = false;
     };
     std::vector<Done> changes_;

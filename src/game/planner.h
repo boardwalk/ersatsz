@@ -19,122 +19,96 @@
 
 struct lua_State;
 
-// The planner: what puts things on the land ahead of the players. What is
-// put where, and when, is for a script to say (assets/planner.luau; what it
-// is given is in its types, assets/types/planner.luau); this runs it, and
-// does what it asks.
-//
-// Only a host has one. What it does is told to those that follow as
-// anything done to the world is, so nothing it goes by has to be the same
-// anywhere else, and it need not come out the same twice.
-//
-// A player's turn may take longer than a tick: looking for spots, and for a
-// way to one, is done aside, and the turn goes on once it is done. There is
-// one turn at a time, for all the players, since each is to see what the
-// one before it placed.
+// Runs the host's assets/planner.luau, which places things near players. Turns
+// run one at a time, but slow searches run in the background.
 namespace game {
 
 class Planner {
 public:
-    // What a planner is given of a player who is in.
     struct Player {
-        const places::Player* kept = nullptr;
+        const places::Player* saved = nullptr;
         world::Position at;
         bool flying = false;
     };
 
-    // The world as whoever has a planner gives it, which outlives it.
-    class Given {
+    // The planner's access to the world. Must outlive the planner.
+    class WorldAccess {
     public:
-        Given() = default;
-        virtual ~Given() = default;
-        Given(const Given&) = delete;
-        Given& operator=(const Given&) = delete;
-        Given(Given&&) = delete;
-        Given& operator=(Given&&) = delete;
+        WorldAccess() = default;
+        virtual ~WorldAccess() = default;
+        WorldAccess(const WorldAccess&) = delete;
+        WorldAccess& operator=(const WorldAccess&) = delete;
+        WorldAccess(WorldAccess&&) = delete;
+        WorldAccess& operator=(WorldAccess&&) = delete;
 
-        [[nodiscard]] virtual const world::Land& land() const = 0;
-        [[nodiscard]] virtual places::Places& places() = 0;
-        // Who is in, by number, in any order; and one of them, if they are.
-        [[nodiscard]] virtual std::vector<std::uint64_t> players() const = 0;
-        [[nodiscard]] virtual std::optional<Player> player(std::uint64_t number) const = 0;
-        // Where players have been and are, within `reach` cells of one.
-        [[nodiscard]] virtual places::Remembered remembered(world::Cell near,
-                                                            std::int32_t reach) const = 0;
-        // Something has been put among the places, under this number.
-        virtual void placed(std::uint32_t number) = 0;
+        [[nodiscard]] virtual const world::Land& get_land() const = 0;
+        [[nodiscard]] virtual places::Places& get_places() = 0;
+        [[nodiscard]] virtual std::vector<std::uint64_t> get_players() const = 0;
+        [[nodiscard]] virtual std::optional<Player> find_player(std::uint64_t number) const = 0;
+        // The places players have seen near a point. `reach` is in cells.
+        [[nodiscard]] virtual places::Remembered find_remembered(world::Cell near,
+                                                                 std::int32_t reach) const = 0;
+        virtual void handle_placed(std::uint32_t number) = 0;
     };
 
-    // With the script in `file`. If it cannot be run, that is said, and
-    // nothing is ever placed.
-    Planner(Given& given, const std::filesystem::path& file);
+    // If the script cannot run, this logs an error and never places anything.
+    Planner(WorldAccess& access, const std::filesystem::path& file);
     ~Planner();
     Planner(const Planner&) = delete;
     Planner& operator=(const Planner&) = delete;
     Planner(Planner&&) = delete;
     Planner& operator=(Planner&&) = delete;
 
-    // The types of all that the script is given, as Luau writes them:
-    // assets/types/planner.luau, which `ersatsz-luaucheck --write` writes.
-    [[nodiscard]] static std::string types();
+    [[nodiscard]] static std::string get_script_types();
 
-    // After each tick: the turn being taken goes on, if what it waits for
-    // is done; or the player who has waited longest for theirs has one.
-    void ticked();
+    // Continues the current turn if it is ready, or starts the next one.
+    void run_tick();
 
-    // Gives a player turns until one places nothing, waiting for each: for
-    // one who is about to come in, to find things already there. How many
-    // were placed.
-    int settle(std::uint64_t player);
+    // Blocks until a turn places nothing. Returns how many were placed.
+    int run_turns_for(std::uint64_t player);
 
-    // A player has left: their turn, if they are having it, comes to
-    // nothing.
-    void left(std::uint64_t player);
+    void remove_player(std::uint64_t player);
 
 private:
-    // A spot as the script has it, with the site that fits there once that
-    // has been worked out.
-    struct Held {
+    // `site` is set once it has been worked out.
+    struct SpotState {
         places::Spot spot;
         std::optional<places::Site> site;
     };
     using Spots = work::Aside<std::vector<places::Spot>>;
     using Way = work::Aside<std::optional<places::Site>>;
-    // A turn being taken: whose, the thread of the script it is taken in,
-    // what it waits for, and for a way, to which spot.
-    struct Taking {
+    // A turn in progress. `pending` is what it waits for, and `way_target` the
+    // spot that a pending way leads to.
+    struct Turn {
         std::uint64_t player = 0;
         lua_State* thread = nullptr;
         int ref = 0;
-        std::variant<std::monostate, Spots, Way> waits;
-        std::shared_ptr<Held> to;
-        int placed = 0;
+        std::variant<std::monostate, Spots, Way> pending;
+        std::shared_ptr<SpotState> way_target;
+        int placed_count = 0;
     };
-    // What the script calls.
-    struct Calls;
+    struct ScriptApi;
 
-    void open(const std::filesystem::path& file);
-    void begin(std::uint64_t player);
-    [[nodiscard]] bool ready() const;
-    void go_on();
-    void resume(int given);
-    void end(double wait);
-    void report(const std::string& what);
-    std::optional<std::uint32_t> put(Held& held);
+    void load_script(const std::filesystem::path& file);
+    void start_turn(std::uint64_t player);
+    [[nodiscard]] bool is_ready() const;
+    void continue_turn();
+    void resume(int values);
+    void end_turn(double wait);
+    void report_once(const std::string& what);
+    std::optional<std::uint32_t> fill_spot(SpotState& held);
 
-    Given& given_;
+    WorldAccess& access_;
     lua_State* state_;
-    int step_ = 0;
-    int world_ = 0;
+    int step_ref_ = 0;
+    int world_ref_ = 0;
     std::uint64_t ticks_ = 0;
-    // The tick each player's next turn is due: at once, for one who has
-    // had none.
-    std::map<std::uint64_t, std::uint64_t> due_;
-    std::unique_ptr<Taking> taking_;
-    // What was being worked out for players who have left. It is let go of
-    // once it is done, since letting go of what is being done waits for it.
+    // The tick when each player's next turn is due.
+    std::map<std::uint64_t, std::uint64_t> next_turns_;
+    std::unique_ptr<Turn> turn_;
+    // Destroying unfinished work would block, so it is kept until done.
     std::vector<std::variant<std::monostate, Spots, Way>> abandoned_;
-    // What has been said of the script failing, each once.
+    // Counts each error, to log it only once.
     std::map<std::string, int> reported_;
 };
 

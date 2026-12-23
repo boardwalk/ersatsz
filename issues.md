@@ -544,7 +544,7 @@ clean.
   back. A level on its own gives a leaver's keys back; a kept world does
   not, as it never did.
 - **A column that has gone to rest stays in the host's memory until the
-  host stops** (`game::Shelf`), beside its record in the store. It is not
+  host stops** (`game::ColumnStore`), beside its record in the store. It is not
   in the simulation, hashed or sent, but a host that runs long with
   players going far holds every column they have been near. Letting one
   go once the store has it needs the store to say that a batch was

@@ -50,14 +50,14 @@ AheadStats Ahead::stats() const {
     return stats;
 }
 
-std::vector<Told> Ahead::hear() {
-    std::vector<Told> passed;
+std::vector<HostMessage> Ahead::hear() {
+    std::vector<HostMessage> passed;
     for (; !link_->told.empty(); link_->told.pop_front()) {
-        Told& each = link_->told.front();
-        if (std::unique_ptr<game::Following> world = game::begins(each)) {
+        HostMessage& each = link_->told.front();
+        if (std::unique_ptr<game::FollowerWorld> world = game::create_follower_world(each)) {
             // The game's world, twice over: as told, and as looked ahead to.
             told_ = std::make_unique<Replica>(std::move(world));
-            ahead_ = std::make_unique<Replica>(game::begins(each));
+            ahead_ = std::make_unique<Replica>(game::create_follower_world(each));
         } else if (told_ == nullptr) {
             // Nothing comes before the world.
             continue;
@@ -167,7 +167,7 @@ Ahead::Guess Ahead::guess(std::uint64_t tick) const {
     for (const game::Entity id : ahead_->simulation().characters()) {
         const auto last = last_.inputs.find(id);
         game::Input input =
-            last == last_.inputs.end() ? game::Input{} : game::going_on(last->second);
+            last == last_.inputs.end() ? game::Input{} : game::predict_input(last->second);
         const auto seat = seats_.find(id);
         if (sent != sent_.end() && seat != seats_.end()) {
             const auto asked = sent->second.find(seat->second);
@@ -232,7 +232,7 @@ void Ahead::tick(const std::map<Seat, game::Input>& asked) {
     if (ticks == 0) {
         for (const auto& [seat, input] : asked) {
             const auto kept = kept_.find(seat);
-            kept_[seat] = kept == kept_.end() ? input : game::merged(kept->second, input);
+            kept_[seat] = kept == kept_.end() ? input : game::merge_inputs(kept->second, input);
         }
     }
     for (int taken = 0; taken < ticks; ++taken) {
@@ -241,8 +241,8 @@ void Ahead::tick(const std::map<Seat, game::Input>& asked) {
         for (const auto& [seat, input] : asked) {
             const auto kept = kept_.find(seat);
             // What is asked once is asked in the first of them.
-            const game::Input now = taken == 0 ? input : game::going_on(input);
-            sending[seat] = kept == kept_.end() ? now : game::merged(kept->second, now);
+            const game::Input now = taken == 0 ? input : game::predict_input(input);
+            sending[seat] = kept == kept_.end() ? now : game::merge_inputs(kept->second, now);
         }
         kept_.clear();
         look_ahead(tick);

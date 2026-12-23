@@ -1,0 +1,145 @@
+#pragma once
+
+#include "account/account.h"
+#include "game/level.h"
+#include "game/simulation_types.h"
+#include "places/places.h"
+#include "session/said.h"
+#include "world/level.h"
+#include "world/position.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The game's own messages between client and host (session/said.h has the
+// rest). kName is part of the format. A host with a saved world has accounts:
+// a seat logs in, then joins as one of its account's characters. On other
+// hosts, characters are new and have no names.
+namespace game {
+
+using session::Seat;
+
+// Messages from the client.
+
+struct ListCharacters {
+    static constexpr std::string_view kName = "list";
+    Seat seat = 0;
+};
+
+// Joins as an existing character, or as a new one called `name`.
+struct Join {
+    static constexpr std::string_view kName = "join";
+    Seat seat = 0;
+    std::optional<std::uint64_t> character;
+    std::string name;
+};
+
+// Also logs the seat out.
+struct Leave {
+    static constexpr std::string_view kName = "leave";
+    Seat seat = 0;
+};
+
+// Turns a mode such as sim::kFlying on or off. The host may ignore it.
+struct SetMode {
+    static constexpr std::string_view kName = "mode";
+    Seat seat = 0;
+    std::uint8_t mode = 0;
+    bool on = false;
+};
+
+// The host may ignore this too.
+struct MoveCharacter {
+    static constexpr std::string_view kName = "place";
+    Seat seat = 0;
+    world::Position feet;
+};
+
+// Logs a seat in. An unknown name creates an account with this proof.
+struct Login {
+    static constexpr std::string_view kName = "login";
+    Seat seat = 0;
+    std::string name;
+    account::Proof proof{};
+};
+
+// Messages from the host.
+
+// Always the first message. Only the recipe is sent to other machines.
+struct WorldInfo {
+    static constexpr std::string_view kName = "world";
+    Recipe recipe;
+    world::Level level;
+};
+
+// Always the second message.
+struct AccountsInfo {
+    static constexpr std::string_view kName = "accounts";
+    bool enabled = false;
+    account::Realm realm{};
+};
+
+// `flags` are the account's special permissions.
+struct LoginAccepted {
+    static constexpr std::string_view kName = "logged_in";
+    Seat seat = 0;
+    std::string name;
+    std::vector<std::string> flags;
+};
+struct LoginDenied {
+    static constexpr std::string_view kName = "denied";
+    Seat seat = 0;
+    // The proof was not checked, because of too many wrong ones. Try later.
+    bool wait = false;
+};
+
+struct CharacterInfo {
+    std::uint64_t number = 0;
+    std::string name;
+    std::size_t sites_finished = 0;
+    std::uint32_t seconds_played = 0;
+    bool in_use = false;
+};
+
+struct CharacterList {
+    static constexpr std::string_view kName = "characters";
+    Seat seat = 0;
+    std::vector<CharacterInfo> characters;
+};
+
+struct Welcome {
+    static constexpr std::string_view kName = "welcome";
+    Seat seat = 0;
+    std::uint64_t number = 0;
+    std::string name;
+    Entity character = 0;
+    world::Position start;
+    world::Position feet;
+};
+
+// `reason` is one of the words below, or empty for anything else.
+struct JoinRefused {
+    static constexpr std::string_view kName = "refused";
+    Seat seat = 0;
+    std::string reason;
+
+    static constexpr std::string_view kPlaying = "playing";
+    static constexpr std::string_view kNoName = "name";
+    static constexpr std::string_view kNameTaken = "taken";
+};
+
+// A site near one of the client's players. Far sites come without their
+// insides, and are sent again when a player gets closer.
+struct SiteShown {
+    static constexpr std::string_view kName = "placed";
+    places::PlacedSite site;
+};
+struct SiteHidden {
+    static constexpr std::string_view kName = "unplaced";
+    std::uint32_t number = 0;
+};
+
+} // namespace game

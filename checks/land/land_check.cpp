@@ -431,12 +431,12 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
         return false;
     }
     const land::MapLand map(std::move(*read));
-    std::optional<game::Opened> opened = game::open_world(map, {
-                                                                   .start = start,
-                                                                   .keep = std::nullopt,
-                                                                   .block = block,
-                                                                   .levels = levels,
-                                                               });
+    std::optional<game::OpenedWorld> opened = game::open_world(map, {
+                                                                        .start = start,
+                                                                        .save_folder = std::nullopt,
+                                                                        .block = block,
+                                                                        .levels = levels,
+                                                                    });
     if (!opened || !opened->level.land) {
         return false;
     }
@@ -444,13 +444,13 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     // is checked with the holes of those sites in it, and the character
     // stands where they come in.
     world::Level level = opened->level;
-    session::Server host(
-        game::host(std::move(opened->level), std::move(opened->state),
-                   std::shared_ptr<const land::MapLand>(std::shared_ptr<void>(), &map), false));
+    session::Server host(game::create_host(
+        std::move(opened->level), std::move(opened->state),
+        std::shared_ptr<const land::MapLand>(std::shared_ptr<void>(), &map), false));
     host.link()->asked.emplace_back(game::Join{.seat = 1, .character = {}, .name = {}});
     host.hear();
-    for (const session::Told& told : host.link()->told) {
-        if (const game::Placed* placed = std::get_if<game::Placed>(&told)) {
+    for (const session::HostMessage& told : host.link()->told) {
+        if (const game::SiteShown* placed = std::get_if<game::SiteShown>(&told)) {
             level.land->holes.push_back(placed->site.hole);
         } else if (const game::Welcome* welcome = std::get_if<game::Welcome>(&told)) {
             level.start = welcome->start;
@@ -462,7 +462,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     // A character at the start, left alone for two seconds.
     const physics::Runtime runtime;
     constexpr sim::CharacterId kWho = 1;
-    sim::Simulation simulation(level.pieces, game::land_ground_of(*level.land));
+    sim::Simulation simulation(level.pieces, game::make_land_ground(*level.land));
     simulation.add(kWho, level.start);
     for (int tick = 0; tick < 120; ++tick) {
         simulation.step({});

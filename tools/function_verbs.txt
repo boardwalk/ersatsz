@@ -24,6 +24,7 @@ commit
 compare
 compute
 connect
+continue
 convert
 copy
 count
@@ -78,6 +79,7 @@ pin
 play
 poll
 pop
+predict
 prepare
 print
 process
@@ -96,6 +98,7 @@ replace
 replay
 report
 request
+require
 reserve
 reset
 resize

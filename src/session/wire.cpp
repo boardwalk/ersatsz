@@ -11,33 +11,33 @@
 
 namespace session {
 
-record::Value kept(const Looking& looking) {
+record::Value encode(const Looking& looking) {
     record::List list;
     list.items.push_back(record::value_of(looking.character));
-    list.items.push_back(game::kept(looking.look));
+    list.items.push_back(game::encode(looking.look));
     return record::Value(std::move(list));
 }
 
-bool kept_as(const record::Value& value, Looking& looking) {
+bool decode(const record::Value& value, Looking& looking) {
     const auto* list = value.as<record::List>();
     return list != nullptr && list->items.size() == 2 &&
            record::read(list->items[0], looking.character) &&
-           game::kept_as(list->items[1], looking.look);
+           game::decode(list->items[1], looking.look);
 }
 
-std::string wire_of(const Asked& asked) {
+std::string wire_of(const ClientMessage& asked) {
     return record::cbor_of(record::named_of(asked));
 }
 
-std::optional<Asked> asked_of(std::string_view wire) {
+std::optional<ClientMessage> asked_of(std::string_view wire) {
     const std::optional<record::Value> value = record::value_of_cbor(wire);
-    Asked asked;
+    ClientMessage asked;
     return value && record::read_named(*value, asked) ? std::optional(std::move(asked))
                                                       : std::nullopt;
 }
 
-std::string wire_of(const Told& told) {
-    return game::goes_as_bytes(told) ? record::cbor_of(record::named_of(told)) : std::string();
+std::string wire_of(const HostMessage& told) {
+    return game::can_encode(told) ? record::cbor_of(record::named_of(told)) : std::string();
 }
 
 namespace {
@@ -53,22 +53,22 @@ void add_empty(std::string& all, std::index_sequence<Each...> /*each*/) {
 
 std::string wire_dictionary() {
     std::string all;
-    add_empty<Told>(all, std::make_index_sequence<std::variant_size_v<Told>>());
-    add_empty<Asked>(all, std::make_index_sequence<std::variant_size_v<Asked>>());
+    add_empty<HostMessage>(all, std::make_index_sequence<std::variant_size_v<HostMessage>>());
+    add_empty<ClientMessage>(all, std::make_index_sequence<std::variant_size_v<ClientMessage>>());
     // What goes every tick comes last, where it is nearest to hand.
-    all += wire_of(Told(Ticked{}));
-    all += wire_of(Asked(Input{}));
-    all += wire_of(Asked(Looked{}));
-    all += wire_of(Asked(Reached{}));
+    all += wire_of(HostMessage(Ticked{}));
+    all += wire_of(ClientMessage(Input{}));
+    all += wire_of(ClientMessage(Looked{}));
+    all += wire_of(ClientMessage(Reached{}));
     return all;
 }
 
 Reading::Reading(std::string map_path) : arrival_(std::move(map_path)) {}
 
-std::optional<Told> Reading::told(std::string_view wire) {
+std::optional<HostMessage> Reading::told(std::string_view wire) {
     const std::optional<record::Value> value = record::value_of_cbor(wire);
-    Told told;
-    if (!value || !record::read_named(*value, told) || !arrival_.arrived(told)) {
+    HostMessage told;
+    if (!value || !record::read_named(*value, told) || !arrival_.restore(told)) {
         return std::nullopt;
     }
     return told;

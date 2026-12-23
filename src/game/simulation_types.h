@@ -1,0 +1,131 @@
+#pragma once
+
+#include "physics/runtime.h"
+#include "places/places.h"
+#include "sim/sim.h"
+#include "world/position.h"
+
+#include <cstdint>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+// The parts of the simulation that the session code handles without looking
+// inside: the simulation itself, each player's input, the changes made between
+// ticks, and each player's camera.
+namespace game {
+
+using sim::Input;
+using sim::Inputs;
+using sim::Rules;
+using sim::Snapshot;
+using Entity = sim::CharacterId;
+using sim::Simulation;
+
+// A client may hold only some parts. A part matches the host's if every part
+// it can affect in a tick is there too (session::Game::parts).
+using PartId = world::Sector;
+using Part = sim::Whole;
+
+[[nodiscard]] PartId get_part(const Simulation& simulation, Entity entity);
+
+// Exactly one must exist while any simulation does.
+using physics::Runtime;
+
+constexpr std::uint32_t kTicksPerSecond = sim::kTicksPerSecond;
+
+// Combines the inputs of two ticks into one.
+[[nodiscard]] constexpr Input merge_inputs(Input earlier, Input later) {
+    return sim::merged(earlier, later);
+}
+
+// Guesses the next input when none has arrived: the last one, without its
+// one-time actions.
+[[nodiscard]] constexpr Input predict_input(Input input) {
+    return sim::going_on(input);
+}
+
+// A position rounded to 1/256 m, as an offset from the sector's corner.
+struct Spot {
+    world::Sector sector;
+    std::uint16_t x = 0;
+    std::uint16_t y = 0;
+    std::uint16_t z = 0;
+
+    bool operator==(const Spot&) const = default;
+};
+[[nodiscard]] Spot make_spot(const world::Position& position);
+[[nodiscard]] world::Position get_position(const Spot& spot);
+
+// A player's camera, for replays. `extra_fov` is in 1/10,000 radians, and
+// `behind_portal` is set if only the character has gone through.
+struct Look {
+    Spot eye;
+    Spot aim;
+    std::int16_t extra_fov = 0;
+    bool behind_portal = false;
+    bool jumped = false;
+    bool map_open = false;
+
+    bool operator==(const Look&) const = default;
+};
+
+// The changes made between ticks. A follower that applies them all, with the
+// same inputs, matches the host. kName is part of the format.
+struct CharacterAdded {
+    static constexpr std::string_view kName = "added";
+    sim::CharacterId character = 0;
+    world::Position spawn;
+    std::vector<sim::Object> holding;
+};
+// The host may keep the character and what it held, to add it again.
+struct CharacterRemoved {
+    static constexpr std::string_view kName = "removed";
+    sim::CharacterId character = 0;
+};
+struct ObjectPlaced {
+    static constexpr std::string_view kName = "laid";
+    sim::ObjectId object = 0;
+    world::Position at;
+};
+// The contents of a column that wakes at the next tick.
+struct ColumnWoken {
+    static constexpr std::string_view kName = "woke";
+    world::Sector column;
+    sim::Values carrying;
+    std::vector<sim::Object> objects;
+};
+// Handled by the script of the partition at `at`.
+struct PartitionMessage {
+    static constexpr std::string_view kName = "heard";
+    world::Position at;
+    std::string what;
+    sim::Values with;
+};
+// Followers only have the sites over the parts they hold.
+struct SiteAdded {
+    static constexpr std::string_view kName = "sited";
+    std::uint32_t number = 0;
+    places::Placement placement;
+};
+struct SiteRemoved {
+    static constexpr std::string_view kName = "unsited";
+    std::uint32_t number = 0;
+};
+// More ids for the objects created over a column.
+struct IdsGranted {
+    static constexpr std::string_view kName = "granted";
+    world::Sector column;
+    sim::IdRange range;
+};
+
+// Replaces all of the character's modes.
+struct ModesSet {
+    static constexpr std::string_view kName = "moded";
+    sim::CharacterId character = 0;
+    std::uint8_t modes = 0;
+};
+using Change = std::variant<CharacterAdded, CharacterRemoved, ObjectPlaced, ColumnWoken,
+                            PartitionMessage, SiteAdded, SiteRemoved, ModesSet, IdsGranted>;
+
+} // namespace game

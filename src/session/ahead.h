@@ -54,7 +54,7 @@ public:
     // was guessed wrong. Gives back, in order, all that was told that is
     // not only about how the simulation goes: the level, the sites, and
     // what is said to the players.
-    [[nodiscard]] std::vector<Told> hear();
+    [[nodiscard]] std::vector<HostMessage> hear();
 
     // One tick of the client's own, with what each of its players asks of
     // their character, by seat. It looks one tick further ahead, as a

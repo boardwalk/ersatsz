@@ -72,8 +72,8 @@ private:
     [[nodiscard]] bool lost();
     // Something as it is once it has been bytes: nothing if it could not
     // be.
-    [[nodiscard]] std::optional<Asked> as_sent(const Asked& asked);
-    [[nodiscard]] std::optional<Told> as_sent(Told told);
+    [[nodiscard]] std::optional<ClientMessage> as_sent(const ClientMessage& asked);
+    [[nodiscard]] std::optional<HostMessage> as_sent(HostMessage told);
 
     std::shared_ptr<Link> host_end_;
     std::shared_ptr<Link> client_end_;
@@ -84,8 +84,8 @@ private:
     std::uint64_t now_ = 0;
     // What is on its way each way, in the order it set out; and when the
     // last thing that must stay in order arrives, each way.
-    std::vector<Crossing<Asked>> asked_;
-    std::vector<Crossing<Told>> told_;
+    std::vector<Crossing<ClientMessage>> asked_;
+    std::vector<Crossing<HostMessage>> told_;
     std::uint64_t asked_in_order_ = 0;
     std::uint64_t told_in_order_ = 0;
 };

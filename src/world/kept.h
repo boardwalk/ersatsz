@@ -11,12 +11,12 @@
 // east, up and south; everything else is a map of its fields by name.
 namespace world {
 
-[[nodiscard]] record::Value kept(const Cell& cell);
-[[nodiscard]] bool kept_as(const record::Value& value, Cell& cell);
-[[nodiscard]] record::Value kept(const Sector& sector);
-[[nodiscard]] bool kept_as(const record::Value& value, Sector& sector);
-[[nodiscard]] record::Value kept(const Vec3& metres);
-[[nodiscard]] bool kept_as(const record::Value& value, Vec3& metres);
+[[nodiscard]] record::Value encode(const Cell& cell);
+[[nodiscard]] bool decode(const record::Value& value, Cell& cell);
+[[nodiscard]] record::Value encode(const Sector& sector);
+[[nodiscard]] bool decode(const record::Value& value, Sector& sector);
+[[nodiscard]] record::Value encode(const Vec3& metres);
+[[nodiscard]] bool decode(const record::Value& value, Vec3& metres);
 
 template <typename Fields> void describe(Fields& fields, Position& position) {
     fields("sector", position.sector);

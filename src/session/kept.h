@@ -1,12 +1,12 @@
 #pragma once
 
-#include "game/kept.h"
+#include "game/encoding.h"
 #include "record/fields.h"
 #include "record/value.h"
 #include "session/said.h"
 
 // What the machinery's own things hold, to send them: see record/fields.h.
-// What they carry of the game's, the game says (game/kept.h).
+// What they carry of the game's, the game says (game/encoding.h).
 namespace session {
 
 template <typename Fields> void describe(Fields& fields, Input& input) {
@@ -57,8 +57,8 @@ template <typename Fields> void describe(Fields& fields, Unseated& unseated) {
 }
 
 // A character and how its player looks, as a list of the two.
-[[nodiscard]] record::Value kept(const Looking& looking);
-[[nodiscard]] bool kept_as(const record::Value& value, Looking& looking);
+[[nodiscard]] record::Value encode(const Looking& looking);
+[[nodiscard]] bool decode(const record::Value& value, Looking& looking);
 
 template <typename Fields> void describe(Fields& fields, Began& began) {
     fields("before", began.before);

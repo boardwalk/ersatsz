@@ -694,15 +694,15 @@ client::WorldSetup make_world_setup(const Options& options,
 std::unique_ptr<session::Server>
 create_host(const Options& options, const std::optional<std::filesystem::path>& save_folder) {
     if (options.scene == "dungeon") {
-        return client::create_level_host(game::first_dungeon_recipe(), options.bot);
+        return client::create_level_host(game::make_first_dungeon_recipe(), options.bot);
     }
     if (options.scene == "made") {
         return client::create_level_host(
-            game::made_dungeon_recipe(options.seed, world::Cell(4, 8, 4)), options.bot);
+            game::make_generated_dungeon_recipe(options.seed, world::Cell(4, 8, 4)), options.bot);
     }
     if (options.scene == "land") {
         return client::create_level_host(
-            game::trial_land_recipe(static_cast<int>(std::lround(kLandLevels.get()))), false);
+            game::make_trial_land_recipe(static_cast<int>(std::lround(kLandLevels.get()))), false);
     }
     return options.scene == "world"
                ? client::create_world_host(make_world_setup(options, save_folder))

@@ -1,7 +1,7 @@
 #include "game/seam.h"
 
-#include "game/contents.h"
 #include "game/level.h"
+#include "game/object_messages.h"
 
 #include <exception>
 #include <optional>
@@ -9,41 +9,40 @@
 
 namespace game {
 
-std::unique_ptr<Following> begins(const session::Told& told) {
-    const auto* world = std::get_if<World>(&told);
-    return world != nullptr ? std::make_unique<Following>(world->level, kinds()) : nullptr;
+std::unique_ptr<FollowerWorld> create_follower_world(const session::HostMessage& message) {
+    const auto* world = std::get_if<WorldInfo>(&message);
+    return world != nullptr ? std::make_unique<FollowerWorld>(world->level, load_kinds()) : nullptr;
 }
 
-std::unique_ptr<Following> begins(const session::Told& told, sim::Kinds kinds) {
-    const auto* world = std::get_if<World>(&told);
-    return world != nullptr ? std::make_unique<Following>(world->level, std::move(kinds)) : nullptr;
+std::unique_ptr<FollowerWorld> create_follower_world(const session::HostMessage& message,
+                                                     sim::Kinds kinds) {
+    const auto* world = std::get_if<WorldInfo>(&message);
+    return world != nullptr ? std::make_unique<FollowerWorld>(world->level, std::move(kinds))
+                            : nullptr;
 }
 
-bool goes_as_bytes(const session::Told& told) {
-    // Nothing that makes a level makes one from no recipe.
-    const auto* world = std::get_if<World>(&told);
-    return world == nullptr || !world->made_from.kind.empty();
+bool can_encode(const session::HostMessage& message) {
+    const auto* world = std::get_if<WorldInfo>(&message);
+    return world == nullptr || !world->recipe.kind.empty();
 }
 
-Arrival::Arrival(std::string map_path) : map_path_(std::move(map_path)) {}
+MessageRestorer::MessageRestorer(std::string map_path) : map_path_(std::move(map_path)) {}
 
-bool Arrival::arrived(session::Told& told) {
-    if (auto* world = std::get_if<World>(&told)) {
-        std::optional<Level> made = make_level(world->made_from, map_path_);
-        if (!made) {
+bool MessageRestorer::restore(session::HostMessage& message) {
+    if (auto* world = std::get_if<WorldInfo>(&message)) {
+        std::optional<Level> level = make_level(world->recipe, map_path_);
+        if (!level) {
             return false;
         }
-        map_ = std::move(made->map);
-        world->level = std::move(made->level);
-    } else if (auto* placed = std::get_if<Placed>(&told)) {
+        map_ = std::move(level->map);
+        world->level = std::move(level->level);
+    } else if (auto* placed = std::get_if<SiteShown>(&message)) {
         try {
-            const places::PlacedSite& told_of = placed->site;
-            placed->site = told_of.whole
-                               ? places::placed(told_of.number, told_of.placement)
-                               : places::placed_outside(told_of.number, told_of.placement);
+            const places::PlacedSite& site = placed->site;
+            placed->site = site.whole ? places::placed(site.number, site.placement)
+                                      : places::placed_outside(site.number, site.placement);
         } catch (const std::exception&) {
-            // Its dungeon cannot be made in it: not a site this build
-            // places.
+            // This build cannot make the dungeon.
             return false;
         }
     }

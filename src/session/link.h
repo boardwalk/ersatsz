@@ -15,18 +15,18 @@ namespace session {
 //
 // A host may have several clients, each with a link of its own.
 struct Link {
-    std::deque<Asked> asked;
-    std::deque<Told> told;
+    std::deque<ClientMessage> asked;
+    std::deque<HostMessage> told;
 };
 
 // Whether something may be lost on the way, and come out of order: what is
 // soon out of date, and is said again or made up for. Everything else
 // comes, in the order it was sent.
-[[nodiscard]] inline bool may_be_lost(const Asked& asked) {
+[[nodiscard]] inline bool may_be_lost(const ClientMessage& asked) {
     return std::holds_alternative<Input>(asked) || std::holds_alternative<Looked>(asked) ||
            std::holds_alternative<Reached>(asked);
 }
-[[nodiscard]] inline bool may_be_lost(const Told& told) {
+[[nodiscard]] inline bool may_be_lost(const HostMessage& told) {
     return std::holds_alternative<Ticked>(told);
 }
 

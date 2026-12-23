@@ -64,7 +64,7 @@ std::vector<std::pair<std::filesystem::path, std::string>> declarations() {
     const std::filesystem::path interface = std::filesystem::path(kInterface) / "types";
     return {
         {game / "sim.luau", sim::script_types()},
-        {game / "planner.luau", game::Planner::types()},
+        {game / "planner.luau", game::Planner::get_script_types()},
         {interface / "host.luau", interface::host_types()},
         {interface / "settings.luau", interface::settings_types()},
     };

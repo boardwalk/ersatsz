@@ -37,7 +37,7 @@ void Hosting::receive() {
         for (const bool loose : {false, true}) {
             for (const std::string& wire :
                  loose ? connection->received_loose() : connection->received()) {
-                if (const std::optional<Asked> asked = asked_of(wire)) {
+                if (const std::optional<ClientMessage> asked = asked_of(wire)) {
                     link->asked.push_back(*asked);
                 }
             }
@@ -66,7 +66,7 @@ void Hosting::send() {
             continue;
         }
         for (; !link->told.empty(); link->told.pop_front()) {
-            const Told& told = link->told.front();
+            const HostMessage& told = link->told.front();
             std::string wire = wire_of(told);
             if (wire.empty()) {
                 continue;
@@ -97,7 +97,7 @@ void Joining::receive() {
     for (const bool loose : {false, true}) {
         for (const std::string& wire :
              loose ? connection->received_loose() : connection->received()) {
-            if (std::optional<Told> told = reading_.told(wire)) {
+            if (std::optional<HostMessage> told = reading_.told(wire)) {
                 link_->told.push_back(std::move(*told));
             } else {
                 garbled_ += 1;
@@ -109,7 +109,7 @@ void Joining::receive() {
 void Joining::send() {
     if (net::Connection* connection = client_.connection()) {
         for (; !link_->asked.empty(); link_->asked.pop_front()) {
-            const Asked& asked = link_->asked.front();
+            const ClientMessage& asked = link_->asked.front();
             std::string wire = wire_of(asked);
             if (may_be_lost(asked) && wire.size() <= kLongestLoose) {
                 connection->send_loose(std::move(wire));

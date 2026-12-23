@@ -24,10 +24,10 @@ public:
     HostConnection(HostConnection&&) = delete;
     HostConnection& operator=(HostConnection&&) = delete;
 
-    virtual void ask(const session::Asked& asked) = 0;
+    virtual void ask(const session::ClientMessage& asked) = 0;
 
     // Excludes messages that only advance the simulation.
-    [[nodiscard]] virtual std::vector<session::Told> take_messages() = 0;
+    [[nodiscard]] virtual std::vector<session::HostMessage> take_messages() = 0;
 
     // The looks do not affect the simulation.
     virtual void run_tick(const std::map<session::Seat, game::Input>& asked,

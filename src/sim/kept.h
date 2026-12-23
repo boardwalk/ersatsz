@@ -21,7 +21,7 @@ namespace sim {
 // the buttons; and of one that uses something or puts something down three
 // more: what is used, with what, and what is put down, any of which may be
 // nought.
-[[nodiscard]] inline record::Value kept(const Input& input) {
+[[nodiscard]] inline record::Value encode(const Input& input) {
     record::List list;
     list.items = {
         record::value_of(input.move_x),
@@ -36,7 +36,7 @@ namespace sim {
     return record::Value(std::move(list));
 }
 
-[[nodiscard]] inline bool kept_as(const record::Value& value, Input& input) {
+[[nodiscard]] inline bool decode(const record::Value& value, Input& input) {
     const auto* list = value.as<record::List>();
     input.use = 0;
     input.with = 0;
@@ -52,17 +52,17 @@ namespace sim {
 
 // What is asked of each character is a list of pairs: a character's id and
 // what is asked of it, lowest id first.
-[[nodiscard]] inline record::Value kept(const Inputs& inputs) {
+[[nodiscard]] inline record::Value encode(const Inputs& inputs) {
     record::List list;
     for (const auto& [id, input] : inputs) {
         record::List pair;
-        pair.items = {record::value_of(id), kept(input)};
+        pair.items = {record::value_of(id), encode(input)};
         list.items.emplace_back(std::move(pair));
     }
     return record::Value(std::move(list));
 }
 
-[[nodiscard]] inline bool kept_as(const record::Value& value, Inputs& inputs) {
+[[nodiscard]] inline bool decode(const record::Value& value, Inputs& inputs) {
     const auto* list = value.as<record::List>();
     if (list == nullptr) {
         return false;
@@ -73,7 +73,7 @@ namespace sim {
         CharacterId id = 0;
         Input input;
         if (pair == nullptr || pair->items.size() != 2 || !record::read(pair->items[0], id) ||
-            !kept_as(pair->items[1], input)) {
+            !decode(pair->items[1], input)) {
             return false;
         }
         inputs[id] = input;
@@ -100,7 +100,7 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
 
 // A character of a snapshot is a map of its fields, with the physics
 // engine's state of it as bytes: it is not text.
-[[nodiscard]] inline record::Value kept(const Snapshot::Character& character) {
+[[nodiscard]] inline record::Value encode(const Snapshot::Character& character) {
     record::Map map;
     map.set("id", record::value_of(character.id));
     map.set("column", record::value_of(character.column));
@@ -109,7 +109,7 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
     return record::Value(std::move(map));
 }
 
-[[nodiscard]] inline bool kept_as(const record::Value& value, Snapshot::Character& character) {
+[[nodiscard]] inline bool decode(const record::Value& value, Snapshot::Character& character) {
     const auto* map = value.as<record::Map>();
     if (map == nullptr) {
         return false;
@@ -131,7 +131,7 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
 // Something an object carries is kept as what it is: a truth, a number,
 // text, three numbers for metres, a map with `object` for another object,
 // and a place as a place is kept; nothing is nothing.
-[[nodiscard]] inline record::Value kept(const Value& value) {
+[[nodiscard]] inline record::Value encode(const Value& value) {
     return std::visit(
         [](const auto& each) {
             using Kind = std::decay_t<decltype(each)>;
@@ -148,7 +148,7 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
         value);
 }
 
-[[nodiscard]] inline bool kept_as(const record::Value& value, Value& into) {
+[[nodiscard]] inline bool decode(const record::Value& value, Value& into) {
     const auto read = [&]<typename Kind>(Kind made) {
         const bool good = record::read(value, made);
         into = std::move(made);
@@ -181,15 +181,15 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
 }
 
 // What an object carries by name is a map of them.
-[[nodiscard]] inline record::Value kept(const Values& values) {
+[[nodiscard]] inline record::Value encode(const Values& values) {
     record::Map map;
     for (const auto& [name, value] : values) {
-        map.set(name, kept(value));
+        map.set(name, encode(value));
     }
     return record::Value(std::move(map));
 }
 
-[[nodiscard]] inline bool kept_as(const record::Value& value, Values& values) {
+[[nodiscard]] inline bool decode(const record::Value& value, Values& values) {
     const auto* map = value.as<record::Map>();
     if (map == nullptr) {
         return false;
@@ -198,7 +198,7 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
     bool good = true;
     for (const auto& [name, each] : map->fields()) {
         Value read;
-        good = kept_as(each, read) && good;
+        good = decode(each, read) && good;
         set_value(values, name, std::move(read));
     }
     return good;

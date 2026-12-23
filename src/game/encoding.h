@@ -1,0 +1,159 @@
+#pragma once
+
+#include "game/level.h"
+#include "game/messages.h"
+#include "game/simulation_types.h"
+#include "places/kept.h"
+#include "record/fields.h"
+#include "record/named.h"
+#include "record/value.h"
+#include "sim/kept.h"
+
+// The encoding of the game's messages, for sending and storing
+// (record/fields.h). The names of fields and types are part of the format.
+namespace game {
+
+// Encoded as a list of numbers, since one is sent every tick.
+[[nodiscard]] record::Value encode(const Look& look);
+[[nodiscard]] bool decode(const record::Value& value, Look& look);
+
+[[nodiscard]] record::Value encode(const AccountsInfo& accounts);
+[[nodiscard]] bool decode(const record::Value& value, AccountsInfo& accounts);
+[[nodiscard]] record::Value encode(const Login& login);
+[[nodiscard]] bool decode(const record::Value& value, Login& login);
+
+template <typename Fields> void describe(Fields& fields, ListCharacters& list) {
+    fields("seat", list.seat);
+}
+
+template <typename Fields> void describe(Fields& fields, Join& join) {
+    fields("seat", join.seat);
+    fields("character", join.character);
+    fields("name", join.name);
+}
+
+template <typename Fields> void describe(Fields& fields, Leave& leave) {
+    fields("seat", leave.seat);
+}
+
+template <typename Fields> void describe(Fields& fields, SetMode& mode) {
+    fields("seat", mode.seat);
+    fields("mode", mode.mode);
+    fields("on", mode.on);
+}
+
+template <typename Fields> void describe(Fields& fields, MoveCharacter& place) {
+    fields("seat", place.seat);
+    fields("feet", place.feet);
+}
+
+template <typename Fields> void describe(Fields& fields, Recipe& recipe) {
+    fields("kind", recipe.kind);
+    fields("with", recipe.parameters);
+}
+
+template <typename Fields> void describe(Fields& fields, CharacterInfo& character) {
+    fields("number", character.number);
+    fields("name", character.name);
+    fields("done", character.sites_finished);
+    fields("played", character.seconds_played);
+    fields("playing", character.in_use);
+}
+
+template <typename Fields> void describe(Fields& fields, CharacterList& characters) {
+    fields("seat", characters.seat);
+    fields("characters", characters.characters);
+}
+
+template <typename Fields> void describe(Fields& fields, Welcome& welcome) {
+    fields("seat", welcome.seat);
+    fields("number", welcome.number);
+    fields("name", welcome.name);
+    fields("character", welcome.character);
+    fields("start", welcome.start);
+    fields("feet", welcome.feet);
+}
+
+template <typename Fields> void describe(Fields& fields, JoinRefused& refused) {
+    fields("seat", refused.seat);
+    fields("why", refused.reason);
+}
+
+template <typename Fields> void describe(Fields& fields, LoginDenied& denied) {
+    fields("seat", denied.seat);
+    fields("wait", denied.wait);
+}
+
+template <typename Fields> void describe(Fields& fields, LoginAccepted& logged_in) {
+    fields("seat", logged_in.seat);
+    fields("name", logged_in.name);
+    fields("flags", logged_in.flags);
+}
+
+template <typename Fields> void describe(Fields& fields, CharacterAdded& added) {
+    fields("character", added.character);
+    fields("spawn", added.spawn);
+    fields("holding", added.holding);
+}
+
+template <typename Fields> void describe(Fields& fields, CharacterRemoved& removed) {
+    fields("character", removed.character);
+}
+
+template <typename Fields> void describe(Fields& fields, ObjectPlaced& laid) {
+    fields("object", laid.object);
+    fields("at", laid.at);
+}
+
+template <typename Fields> void describe(Fields& fields, ColumnWoken& woke) {
+    fields("column", woke.column);
+    fields("carrying", woke.carrying);
+    fields("objects", woke.objects);
+}
+
+template <typename Fields> void describe(Fields& fields, PartitionMessage& heard) {
+    fields("at", heard.at);
+    fields("what", heard.what);
+    fields("with", heard.with);
+}
+
+template <typename Fields> void describe(Fields& fields, IdsGranted& granted) {
+    fields("column", granted.column);
+    fields("range", granted.range);
+}
+
+template <typename Fields> void describe(Fields& fields, ModesSet& moded) {
+    fields("character", moded.character);
+    fields("modes", moded.modes);
+}
+
+// The receiver builds levels and sites from their recipes (MessageRestorer).
+template <typename Fields> void describe(Fields& fields, WorldInfo& world) {
+    fields("made_from", world.recipe);
+}
+
+template <typename Fields> void describe(Fields& fields, SiteShown& placed) {
+    fields("number", placed.site.number);
+    fields("placement", placed.site.placement);
+    fields("whole", placed.site.whole);
+}
+template <typename Fields> void describe(Fields& fields, SiteHidden& unplaced) {
+    fields("number", unplaced.number);
+}
+template <typename Fields> void describe(Fields& fields, SiteRemoved& unsited) {
+    fields("number", unsited.number);
+}
+
+template <typename Fields> void describe(Fields& fields, SiteAdded& sited) {
+    fields("number", sited.number);
+    fields("placement", sited.placement);
+}
+
+[[nodiscard]] inline record::Value encode(const Change& change) {
+    return record::named_of(change);
+}
+[[nodiscard]] inline bool decode(const record::Value& value, Change& change) {
+    return record::read_named(value, change);
+}
+
+} // namespace game

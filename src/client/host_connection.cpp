@@ -88,7 +88,7 @@ void save_known_key(const std::optional<std::filesystem::path>& user_folder,
     }
 }
 
-bool is_simulation_message(const session::Told& told) {
+bool is_simulation_message(const session::HostMessage& told) {
     return std::holds_alternative<session::Began>(told) ||
            std::holds_alternative<session::Ticked>(told) ||
            std::holds_alternative<session::Dropped>(told);
@@ -96,7 +96,7 @@ bool is_simulation_message(const session::Told& told) {
 
 void append_to_tape(std::optional<Tape>& tape, const session::Link& link) {
     if (tape) {
-        for (const session::Told& each : link.told) {
+        for (const session::HostMessage& each : link.told) {
             tape->add_message(each);
         }
     }
@@ -129,12 +129,12 @@ public:
         }
     }
 
-    void ask(const session::Asked& asked) override {
+    void ask(const session::ClientMessage& asked) override {
         host_->link()->asked.push_back(asked);
         host_->hear();
     }
 
-    [[nodiscard]] std::vector<session::Told> take_messages() override {
+    [[nodiscard]] std::vector<session::HostMessage> take_messages() override {
         take_link_messages();
         return std::exchange(messages_, {});
     }
@@ -187,9 +187,9 @@ public:
 private:
     // Records every message, and keeps those meant for the stage.
     void take_link_messages() {
-        std::deque<session::Told>& from = host_->link()->told;
+        std::deque<session::HostMessage>& from = host_->link()->told;
         append_to_tape(tape_, *host_->link());
-        for (session::Told& each : from) {
+        for (session::HostMessage& each : from) {
             if (!is_simulation_message(each)) {
                 messages_.push_back(std::move(each));
             }
@@ -200,7 +200,7 @@ private:
     std::unique_ptr<session::Server> host_;
     net::KeyPair keys_;
     std::optional<Tape> tape_;
-    std::vector<session::Told> messages_;
+    std::vector<session::HostMessage> messages_;
     std::optional<session::Hosting> remote_clients_;
     std::optional<Pacer> pacer_;
 };
@@ -238,11 +238,11 @@ public:
         return ahead_.simulation() != nullptr;
     }
 
-    void ask(const session::Asked& asked) override {
+    void ask(const session::ClientMessage& asked) override {
         lag_.link()->asked.push_back(asked);
     }
 
-    [[nodiscard]] std::vector<session::Told> take_messages() override {
+    [[nodiscard]] std::vector<session::HostMessage> take_messages() override {
         return std::exchange(messages_, {});
     }
 
@@ -252,7 +252,7 @@ public:
             tape_->begin_tick();
         }
         append_to_tape(tape_, *lag_.link());
-        std::vector<session::Told> messages = ahead_.hear();
+        std::vector<session::HostMessage> messages = ahead_.hear();
         std::ranges::move(messages, std::back_inserter(messages_));
         send_looks(*lag_.link(), looks);
         ahead_.tick(asked);
@@ -310,7 +310,7 @@ private:
     net::KeyPair keys_;
     std::optional<session::Hosting> remote_clients_;
     std::optional<Pacer> pacer_;
-    std::vector<session::Told> messages_;
+    std::vector<session::HostMessage> messages_;
 };
 
 // A host in another program, drawn from a prediction.
@@ -391,11 +391,11 @@ public:
                                : "the server did not send its world";
     }
 
-    void ask(const session::Asked& asked) override {
+    void ask(const session::ClientMessage& asked) override {
         joining_.link()->asked.push_back(asked);
     }
 
-    [[nodiscard]] std::vector<session::Told> take_messages() override {
+    [[nodiscard]] std::vector<session::HostMessage> take_messages() override {
         return std::exchange(messages_, {});
     }
 
@@ -409,7 +409,7 @@ public:
         }
         joining_.receive();
         append_to_tape(tape_, *joining_.link());
-        std::vector<session::Told> messages = ahead_.hear();
+        std::vector<session::HostMessage> messages = ahead_.hear();
         std::ranges::move(messages, std::back_inserter(messages_));
         send_looks(*joining_.link(), looks);
         ahead_.tick(asked);
@@ -472,7 +472,7 @@ private:
     session::Ahead ahead_;
     bool keep_time_;
     Pacer pacer_;
-    std::vector<session::Told> messages_;
+    std::vector<session::HostMessage> messages_;
 };
 
 // Feeds a recording's messages to the client's simulation, and repeats its
@@ -489,9 +489,9 @@ public:
         return ahead_.simulation() != nullptr;
     }
 
-    void ask(const session::Asked& /*asked*/) override {}
+    void ask(const session::ClientMessage& /*asked*/) override {}
 
-    [[nodiscard]] std::vector<session::Told> take_messages() override {
+    [[nodiscard]] std::vector<session::HostMessage> take_messages() override {
         play_between_ticks();
         return std::exchange(messages_, {});
     }
@@ -547,8 +547,8 @@ public:
 
 private:
     void process_messages() {
-        std::vector<session::Told> messages = ahead_.hear();
-        for (const session::Told& each : messages) {
+        std::vector<session::HostMessage> messages = ahead_.hear();
+        for (const session::HostMessage& each : messages) {
             if (const auto* seated = std::get_if<session::Seated>(&each)) {
                 seats_[seated->entity] = seated->seat;
             }
@@ -606,7 +606,7 @@ private:
     std::shared_ptr<session::Link> link_;
     session::Ahead ahead_;
     std::deque<TapeItem> queue_;
-    std::vector<session::Told> messages_;
+    std::vector<session::HostMessage> messages_;
     bool unreadable_ = false;
     // Seats of the client's user_folder characters.
     std::map<game::Entity, session::Seat> seats_;

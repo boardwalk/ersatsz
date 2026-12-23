@@ -3,10 +3,10 @@
 #include "account/account.h"
 #include "bot/walker.h"
 #include "files/files.h"
-#include "game/contents.h"
+#include "game/column_store.h"
+#include "game/object_messages.h"
 #include "game/planner.h"
 #include "game/seam.h"
-#include "game/shelf.h"
 #include "land/land.h"
 #include "land/map_land.h"
 #include "physics/runtime.h"
@@ -31,88 +31,56 @@
 #include <string_view>
 #include <vector>
 
-// The game's own half of a host: the world as it goes on and all that is
-// kept of it, who plays in it and as what, and every rule there is. The
-// machinery of a session runs it (session/server.h): it steps the
-// simulation here, asks this what clients ask of the game, and says to them
-// what this asks it to.
-//
-// Every machine that plays the same world has to step it the same, so
-// nothing here draws, hears a device or reads the clock. What is only seen,
-// the camera and anything else that moves on screen without changing what
-// happens, goes on in the client, as often as it draws.
+// The game's side of a host: the world, its players, and the rules.
+// session/server.h runs it. Every machine must step the world the same way, so
+// nothing here may draw, read input or read the clock.
 namespace game {
 
-// What the world has beside its level: what has been placed in it, what
-// had been unlocked in it when it was opened; the store that and its
-// players are kept in, if they are kept, with how many of the sites placed
-// are in it; and where a new character comes into it, if that was asked
-// for. Each is where it is for as long as the host is.
+// The state of the world besides its level.
 struct WorldState {
     std::unique_ptr<places::Places> places;
-    // The objects as they were kept, until the simulation has them.
+    // As loaded, until the simulation takes them.
     std::optional<sim::ObjectsKept> objects;
-    // What keeps every other host out of the store, given up after it is
-    // closed.
+    // Keeps other processes out. Declared before the store, so that it is
+    // released after the store closes.
     std::optional<files::Claim> claim;
     std::unique_ptr<store::Store> store;
-    // Where the places read the sites that are kept from, as they are
-    // wanted: the store.
-    std::unique_ptr<places::SitesKept> sites_kept;
-    // The sites that have been placed, changed or taken away since the
-    // world was last kept, by number, each with the columns it was kept as
-    // being over until then; and since it was opened, which are given
-    // again if something could not be written.
-    std::map<std::uint32_t, std::vector<world::Sector>> unkept_sites;
+    std::unique_ptr<places::SitesKept> stored_sites;
+    // Maps each site to the columns it was last stored under. `unsaved` is
+    // since the last save, and `changed` since the world was opened.
+    std::map<std::uint32_t, std::vector<world::Sector>> unsaved_sites;
     std::map<std::uint32_t, std::vector<world::Sector>> changed_sites;
     std::optional<world::Cell> start;
-    // The world's own number, which the passwords of its accounts are
-    // worked with (account/account.h): made when the world is.
+    // Mixed into the passwords of accounts (account/account.h).
     account::Realm realm{};
 };
 
-// How the world is opened: where a new character comes into it, if that is
-// asked for and nobody is playing for it to come in beside; the folder the
-// world and its characters are kept in, if they are kept, in a store in the
-// folder called world there (store/store.h; ersatsz-store shows what is in
-// it); and the land's blocks, as world::mapped_land takes them.
+// `start` is for new characters when nobody is playing. `block` and `levels`
+// are as in land::mapped_land.
 struct WorldSetup {
     std::optional<world::Cell> start;
-    std::optional<std::filesystem::path> keep;
+    std::optional<std::filesystem::path> save_folder;
     int block = 4;
     int levels = 11;
 };
 
-// The world as it is kept, and its level: the land of the map.
-struct Opened {
+struct OpenedWorld {
     WorldState state;
     world::Level level;
 };
 
-// Reads what has been placed and unlocked in the world from where it is
-// kept, or begins it anew. Nobody is in it yet: a host has players join.
-// Nothing, and says why, if what is kept cannot be read, or there is no
-// land there; or if it is open already, here or in another program, since
-// each would write over what the other keeps: then `taken` is made true.
-std::optional<Opened> open_world(const land::MapLand& map, const WorldSetup& setup,
-                                 bool* taken = nullptr);
+// Opens the saved world, or makes a new one. Returns nothing if it cannot be
+// read, or is open already, which also sets `already_open`.
+std::optional<OpenedWorld> open_world(const land::MapLand& map, const WorldSetup& setup,
+                                      bool* already_open = nullptr);
 
 class Host final : public session::Game {
 public:
-    // The game of a host of `level`, with nobody in it yet; in the world
-    // scene with `world` round it, its land made from `map`, which is kept
-    // for as long as this is. With `bot`, in a level on its own, a bot plays
-    // for every player, and what they ask of their characters is not heard.
-    //
-    // `made_from` is what the level was made from, if something that
-    // makes levels made it: a client on another machine is told that, and
-    // makes the level itself.
-    // `kinds` are the rules of the kinds of object there are: the game's own
-    // unless told otherwise.
+    // `world` is only given for the world scene. `bot` plays for everyone, in
+    // a level of its own. Remote clients build the level from `recipe`.
     Host(world::Level level, std::optional<WorldState> world,
-         std::shared_ptr<const land::MapLand> map, bool bot, Recipe made_from = {},
-         sim::Kinds kinds = game::kinds());
-    // The world is kept as this goes, where it is kept.
+         std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe = {},
+         sim::Kinds kinds = game::load_kinds());
     ~Host() override;
     Host(const Host&) = delete;
     Host& operator=(const Host&) = delete;
@@ -123,247 +91,167 @@ public:
     [[nodiscard]] Simulation& simulation() override {
         return *simulation_;
     }
-    // A client that comes is told the level, and whether it has to say
-    // who it is. What has been placed in it, it is told as its players
-    // come near.
-    //
-    // A host that keeps a world keeps accounts in it. A player is let in
-    // only once their seat has said which account is theirs, with the
-    // proof of its password; then only that account's characters are
-    // listed and played, a new character has a name no other has and is
-    // the account's, and only an account flagged for it may do what others
-    // may not, as to fly. The players of a client that is whoever runs the
-    // host say who they are like any others, but may do everything.
+    // On a host with a saved world, a seat must log in before it can list or
+    // play characters.
     void came(session::ClientId client) override;
     void went(session::ClientId client) override;
-    // What is asked of the game is done at once: players join and leave,
-    // the characters are listed, a character is put somewhere.
-    //
-    // A player joins as a character that is kept where it was, holding
-    // what it held; or as a new one, which comes into the world beside the
-    // player who has been in longest, or with nobody in, where the world
-    // was asked to begin, the first character at a place chosen on the
-    // world that is kept in assets and every other somewhere chosen by
-    // chance. In a level on its own every character is new and comes in
-    // at the level's start.
-    void asked(session::ClientId client, const session::Asked& asked) override;
-    // A client's own simulation has the sites over the parts it holds,
-    // and no others.
+    // A saved character comes back where it was. A new one appears beside
+    // another player, or somewhere new if nobody is playing.
+    void asked(session::ClientId client, const session::ClientMessage& message) override;
     [[nodiscard]] std::vector<Change> holding(session::ClientId client,
-                                              const std::vector<Where>& parts, bool anew) override;
-    [[nodiscard]] std::vector<std::vector<Where>>
+                                              const std::vector<PartId>& parts, bool anew) override;
+    [[nodiscard]] std::vector<std::vector<PartId>>
     parts(const std::vector<std::vector<Entity>>& players) const override;
     void asks(Inputs& inputs) override;
     [[nodiscard]] Rules rules() const override;
     void ticked() override;
 
 private:
-    // A player who is in: the character they play, as it is kept; their
-    // seat and which character of the simulation is theirs; and what is
-    // followed of it from tick to tick.
-    struct Playing {
+    // A player in the game, and the character they play.
+    struct ActivePlayer {
         places::Player player;
-        // Whose player it is, and their seat there.
         session::ClientId client = 0;
         Seat seat = 0;
         sim::CharacterId character = 0;
-        // Whether the character has been taken out of the world, as it is
-        // on its way to being put somewhere else or kept: it is away from
-        // the simulation, `player` has where it stood, and `holding` all
-        // it held, which went out with it.
-        bool lifted = false;
-        // What the character holds: as it was kept, until the character
-        // is put in; and as it went out with it, while it is lifted.
-        std::vector<sim::Object> holding;
+        // The character is not in the simulation, and `held_objects` has what
+        // it held.
+        bool out_of_world = false;
+        std::vector<sim::Object> held_objects;
         std::optional<bot::Walker> walker;
-        // How many ticks it has been followed for.
         std::uint64_t ticks = 0;
     };
 
-    // What is known of a client: the name of the account each of its
-    // seats has said is its own; and how many times it has said one
-    // wrongly.
-    struct Known {
+    // `accounts` holds the account each seat has logged in to.
+    struct ClientInfo {
         std::map<Seat, std::string> accounts;
-        int denied = 0;
+        int failed_logins = 0;
     };
-    // An account that has been given wrong proofs: how many, one after
-    // another, and the tick until which no proof for it is looked at. It
-    // is whoever's the tries were: closing a connection and opening
-    // another does not begin again.
-    struct Slowed {
-        std::uint64_t wrong = 0;
-        std::uint64_t until = 0;
+    // Kept by account, so that reconnecting does not reset it.
+    struct LoginDelay {
+        std::uint64_t failures = 0;
+        std::uint64_t until_tick = 0;
     };
 
-    // Whether the host keeps accounts; the client a link is of; the
-    // account a seat of a client's has said is its own, as it is kept now,
-    // if it has said one; and whether a seat may do what only some may.
-    [[nodiscard]] bool keeps_accounts() const {
+    [[nodiscard]] bool has_accounts() const {
         return world_ && world_->store;
     }
-    [[nodiscard]] std::optional<account::Account> kept_account(std::string_view name) const;
-    [[nodiscard]] std::optional<account::Account> account_of(session::ClientId client,
-                                                             Seat seat) const;
-    [[nodiscard]] bool may(session::ClientId client, Seat seat, std::string_view flag) const;
-    void login(session::ClientId client, const Login& login);
-    void keep_account(const account::Account& account);
-    [[nodiscard]] std::uint64_t new_number(const std::vector<Character>& all) const;
-    // Why a client's player may not join as what was asked, in a word of
-    // Refused's, or as a word of no meaning; nothing if they may. `name` is
-    // then what a new character is to be called.
-    [[nodiscard]] std::optional<std::string> why_not(session::ClientId client, const Join& asked,
-                                                     const std::vector<Character>& all,
-                                                     std::string& name) const;
+    [[nodiscard]] std::optional<account::Account> load_account(std::string_view name) const;
+    [[nodiscard]] std::optional<account::Account> get_account(session::ClientId client,
+                                                              Seat seat) const;
+    [[nodiscard]] bool has_permission(session::ClientId client, Seat seat,
+                                      std::string_view flag) const;
+    void log_in(session::ClientId client, const Login& login);
+    void save_account(const account::Account& account);
+    [[nodiscard]] std::uint64_t get_new_number(const std::vector<CharacterInfo>& all) const;
+    // Returns the reason a player may not join, which may be empty, or nothing
+    // if they may. Sets `name` for a new character.
+    [[nodiscard]] std::optional<std::string> check_join(session::ClientId client,
+                                                        const Join& request,
+                                                        const std::vector<CharacterInfo>& all,
+                                                        std::string& name) const;
 
-    [[nodiscard]] Playing* in_seat(session::ClientId client, Seat seat);
-    // The characters there are; and those of them that are an account's.
-    [[nodiscard]] std::vector<Character> characters() const;
-    [[nodiscard]] std::vector<Character> characters(const account::Account& account) const;
-    void join(session::ClientId client, const Join& asked);
-    // What changes the simulation between ticks: each is done, and is put
-    // down to be told to the clients that follow.
-    // Something done to the simulation, with the columns it had to do
-    // with, or nothing of what every follower does (session::Server::did).
-    void did(Change change, std::optional<std::vector<Where>> touched);
-    // The column a character is over; and the groups of columns at the
-    // far side of the portals near a column, added to some.
-    [[nodiscard]] Where over(sim::CharacterId character) const;
-    void through(Where column, const std::map<Where, std::size_t>& group_of,
-                 std::set<std::size_t>& groups) const;
+    [[nodiscard]] ActivePlayer* find_player_in_seat(session::ClientId client, Seat seat);
+    [[nodiscard]] std::vector<CharacterInfo> load_characters() const;
+    [[nodiscard]] std::vector<CharacterInfo> load_characters(const account::Account& account) const;
+    void join_player(session::ClientId client, const Join& request);
+    // Tells followers about a change. `touched` is every column it involves,
+    // or nothing if all followers need it.
+    void report_change(Change change, std::optional<std::vector<PartId>> touched);
+    [[nodiscard]] PartId get_character_column(sim::CharacterId character) const;
+    void add_groups_through_portals(PartId column, const std::map<PartId, std::size_t>& group_of,
+                                    std::set<std::size_t>& groups) const;
     void add_character(sim::CharacterId id, const world::Position& spawn,
                        std::vector<sim::Object> holding);
     [[nodiscard]] std::vector<sim::Object> remove_character(sim::CharacterId id);
-    void mode_character(sim::CharacterId id, std::uint8_t modes);
-    // Says something to the partition over a place; and several things, in
-    // order.
-    void hear(Heard heard);
-    void hear_all(std::vector<Heard> heard);
-    // Has there be a baddie on the land a little way from a place, where
-    // there is land. For now this is all that puts one in the world: one
-    // for each new character, near where it begins.
-    void put_baddie(const world::Position& near);
-    // A new character's place in the world: beside whoever has been in
-    // longest; or with nobody in, where the world begins, with something
-    // placed near it to do.
-    void begin(Playing& playing);
-    [[nodiscard]] world::Position beside(const Playing& playing) const;
-    void leave(session::ClientId client, Seat seat);
-    // Takes a player's character out of the simulation, if it is in it.
-    void lift(Playing& playing);
-    // Where a player's character is, or where it stood when it was lifted.
-    [[nodiscard]] world::Position feet(const Playing& playing) const;
-    // Whether a place is clear of every character but a player's own, for
-    // one to be put there.
-    [[nodiscard]] bool clear_of_others(const Playing& playing, const world::Position& at) const;
-    // In a level on its own, gives what a character holds of the level's own
-    // objects back to it, to lie where they lay as it began.
-    void lay_back(sim::CharacterId character);
-    // Puts a player's character down at `feet` as one new to the world: in
-    // the world scene, holding what it held; in a level on its own, with
-    // what it held back where it lay, and with nobody else in, everything
-    // the level began with there again.
-    void start_again(Playing& playing, const world::Position& feet);
-    // In the world scene, keeps what has been placed, the objects and every
-    // player who is in, if they are kept: gives them to the store, which
-    // writes them behind.
-    void keep();
-    // The sites of the world that are here, by number: those that have
-    // been wanted since it was opened. None outside the world scene.
-    [[nodiscard]] const std::map<std::uint32_t, places::PlacedSite>& sites() const;
-    struct Sees;
-    // Has the sites that are here stand in the land and the simulation;
-    // and one that has just been placed be kept and told to the
-    // simulation. Has the sites that are kept near a place, or near every
-    // character, be here.
-    void stand_sites();
-    void site_placed(std::uint32_t number);
-    void look_near(const world::Position& at);
-    void look_round();
-    // Tells each client what it is to show of the sites, where that has
-    // changed; and one client, by where its characters now are.
-    void show_sites();
-    void show_sites_to(session::ClientId client, Sees& sees);
-    // The land has a hole over each site there is; a site is changed, to
-    // have another dungeon in the same place; and one is taken away. Its
-    // keys and doors that lie go with what it was.
-    void hole_land();
-    void change_site(std::uint32_t number, std::uint64_t seed);
-    void take_site(std::uint32_t number);
-    void forget_site(const places::PlacedSite& site);
-    // What the rules of the simulation said to the world in the tick just
-    // taken.
-    void hear_rules();
-    [[nodiscard]] Playing* named_in(const sim::Message& message, std::string_view name);
-    void follow(Playing& playing);
+    void set_modes(sim::CharacterId id, std::uint8_t modes);
+    void send_to_partition(PartitionMessage message);
+    void send_all_to_partitions(std::vector<PartitionMessage> messages);
+    // The only source of baddies for now: one near each new character's start.
+    void add_baddie(const world::Position& near);
+    void choose_start(ActivePlayer& active);
+    [[nodiscard]] world::Position find_position_beside(const ActivePlayer& active) const;
+    void remove_player(session::ClientId client, Seat seat);
+    void take_out_of_world(ActivePlayer& active);
+    // Works for characters outside the simulation too.
+    [[nodiscard]] world::Position get_feet(const ActivePlayer& active) const;
+    [[nodiscard]] bool is_clear_of_others(const ActivePlayer& active,
+                                          const world::Position& at) const;
+    // Outside a saved world, puts the level's own objects back where they
+    // started.
+    void put_back_objects(sim::CharacterId character);
+    // Moves the character as if it were new. Outside a saved world this also
+    // resets what it held, and the whole level if nobody else is playing.
+    void move_player(ActivePlayer& active, const world::Position& feet);
+    // Does not wait for the disk.
+    void save();
+    [[nodiscard]] const std::map<std::uint32_t, places::PlacedSite>& get_sites() const;
+    struct ClientSites;
+    // Makes holes and ground for newly loaded sites.
+    void update_standing_sites();
+    void handle_new_site(std::uint32_t number);
+    void load_sites_near(const world::Position& at);
+    void load_sites_near_players();
+    // Sends each client the sites that its players can see.
+    void send_sites();
+    void send_sites_to(session::ClientId client, ClientSites& sites);
+    void update_land_holes();
+    void replace_site(std::uint32_t number, std::uint64_t seed);
+    void remove_site(std::uint32_t number);
+    void clear_site(const places::PlacedSite& site);
+    void handle_rule_messages();
+    [[nodiscard]] ActivePlayer* find_named_player(const sim::Message& message,
+                                                  std::string_view name);
+    void update_trail(ActivePlayer& active);
 
-    // The land of the map that the level's land is made from, if it is made
-    // from one. It comes before everything that uses it, so that it is the
-    // last of them to go.
+    // Declared first so that it is destroyed last: other members read from it.
     std::shared_ptr<const land::MapLand> map_;
-    // The level as the host has it: with a hole in its land over each site
-    // that has been placed.
+    // The land has a hole at each site.
     world::Level level_;
-    Recipe made_from_;
+    Recipe recipe_;
     std::optional<WorldState> world_;
-    // The server this is run by, once it has said; and what is known
-    // of each client.
     session::Server* server_ = nullptr;
-    std::map<session::ClientId, Known> known_;
+    std::map<session::ClientId, ClientInfo> clients_;
     bool bot_;
-    // The sites that stand in the world, with a hole in the land and
-    // ground in the simulation, each with a stamp that no site has had
-    // before, which it has until it is changed.
-    std::map<std::uint32_t, std::uint64_t> standing_;
-    // The last stamp given: it goes up whenever any site comes to stand,
-    // is changed or is taken away.
+    // Each site gets a new stamp when it is added or changed.
+    std::map<std::uint32_t, std::uint64_t> site_stamps_;
+    // Raised whenever any site changes.
     std::uint64_t last_stamp_ = 0;
-    // What a client has of the sites. Those its own simulation has, each
-    // by the stamp it had when the client was told to put it; with the
-    // parts it held, and the last stamp there was, when those were last
-    // looked at. And those it is shown, each by its stamp and whether it
-    // is shown whole; with where the client's players' characters were,
-    // and the last stamp there was, when what it is shown was last looked
-    // at.
-    struct Shown {
+    // The sites a client has, by stamp. `followed` are those in its
+    // simulation, and `shown` are those it draws.
+    struct ShownSite {
         std::uint64_t stamp = 0;
         bool whole = false;
 
-        bool operator==(const Shown&) const = default;
+        bool operator==(const ShownSite&) const = default;
     };
-    struct Sees {
-        std::map<std::uint32_t, std::uint64_t> follows;
-        std::vector<Where> parts;
-        std::uint64_t followed_as_of = 0;
-        std::map<std::uint32_t, Shown> shown;
-        std::vector<world::Cell> from;
-        std::uint64_t as_of = 0;
+    struct ClientSites {
+        std::map<std::uint32_t, std::uint64_t> followed;
+        std::vector<PartId> followed_parts;
+        std::uint64_t followed_stamp = 0;
+        std::map<std::uint32_t, ShownSite> shown;
+        std::vector<world::Cell> positions;
+        std::uint64_t shown_stamp = 0;
     };
-    std::map<session::ClientId, Sees> sees_;
+    std::map<session::ClientId, ClientSites> client_sites_;
     physics::Runtime runtime_;
-    // What is simulated: the players' characters, on the level's ground.
-    // The columns at rest, which the simulation asks for as they wake.
-    // The accounts that have been given wrong proofs, by name, until one
-    // is given the right one.
-    std::map<std::string, Slowed, std::less<>> slowed_;
-    std::unique_ptr<Shelf> shelf_;
+    std::map<std::string, LoginDelay, std::less<>> login_delays_;
+    std::unique_ptr<ColumnStore> columns_;
     std::unique_ptr<sim::Simulation> simulation_;
-    // The players who are in, in the order they joined.
-    std::vector<std::unique_ptr<Playing>> playing_;
-    // Where the other players of the world have been, by number, as they
-    // were when last kept.
-    std::map<std::uint64_t, places::Trail> away_;
-    // In a world, what puts things in it, and the world as it is given
-    // that. It goes first, since what it is having done aside reads the
-    // land.
-    class Planned;
-    std::unique_ptr<Planned> planned_;
+    // In the order they joined.
+    std::vector<std::unique_ptr<ActivePlayer>> players_;
+    // The paths of saved players who are not playing.
+    std::map<std::uint64_t, places::Trail> absent_trails_;
+    // Declared last so that it is destroyed first: its background work reads
+    // the land.
+    class PlannerWorld;
+    std::unique_ptr<PlannerWorld> planner_world_;
     std::unique_ptr<Planner> planner_;
 };
 
-// The game's half of a host, for a server to run.
-[[nodiscard]] std::unique_ptr<session::Game>
-host(world::Level level, std::optional<WorldState> world, std::shared_ptr<const land::MapLand> map,
-     bool bot, Recipe made_from = {}, sim::Kinds kinds = game::kinds());
+[[nodiscard]] std::unique_ptr<session::Game> create_host(world::Level level,
+                                                         std::optional<WorldState> world,
+                                                         std::shared_ptr<const land::MapLand> map,
+                                                         bool bot, Recipe recipe = {},
+                                                         sim::Kinds kinds = game::load_kinds());
 
 } // namespace game

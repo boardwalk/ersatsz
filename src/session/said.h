@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/carried.h"
+#include "game/simulation_types.h"
 
 #include <cstdint>
 #include <optional>
@@ -10,9 +10,9 @@
 // What the machinery of a session says for itself between a host and a
 // client: what a player asks of the simulation each tick, how they look at
 // it, and how a client follows the simulation with one of its own. It
-// names nothing of the game's but what game/carried.h says it carries.
+// names nothing of the game's but what game/simulation_types.h says it carries.
 //
-// Everything else that goes between them is the game's own (game/said.h),
+// Everything else that goes between them is the game's own (game/messages.h),
 // which the machinery carries without reading. Both kinds go over the one
 // link (session/link.h).
 namespace session {
@@ -107,7 +107,7 @@ struct Began {
     static constexpr std::string_view kName = "began";
     std::vector<game::Change> before;
     std::uint64_t tick = 0;
-    std::vector<game::Where> holds;
+    std::vector<game::PartId> holds;
     std::vector<game::Part> parts;
     std::vector<Looking> looks;
 };
@@ -148,10 +148,10 @@ struct Began {
 struct Ticked {
     static constexpr std::string_view kName = "ticked";
     std::uint64_t tick = 0;
-    std::vector<game::Where> leaving;
+    std::vector<game::PartId> leaving;
     std::vector<game::Change> changes;
     std::vector<game::Part> given;
-    std::vector<game::Where> coming;
+    std::vector<game::PartId> coming;
     std::vector<game::Change> begins;
     game::Inputs inputs;
     game::Rules rules;

@@ -11,7 +11,7 @@ namespace session {
 
 // A simulation kept in step with a host's by what the host tells a client
 // that follows it (Follow), and by nothing else. It has the game's world
-// as one that follows begins with it (game::Following); it is begun from
+// as one that follows begins with it (game::FollowerWorld); it is begun from
 // how the host's simulation stood (Began), and then given each tick
 // (Ticked). After each it stands as the host's did after that tick.
 //
@@ -19,7 +19,7 @@ namespace session {
 // holds are the game's, handed on unopened.
 class Replica {
 public:
-    explicit Replica(std::unique_ptr<game::Following> world);
+    explicit Replica(std::unique_ptr<game::FollowerWorld> world);
 
     // Begins as the host's simulation stood. False if that cannot be done.
     [[nodiscard]] bool began(const Began& began);
@@ -45,22 +45,22 @@ public:
     [[nodiscard]] bool match(const Replica& other);
 
     [[nodiscard]] const game::Simulation& simulation() const {
-        return world_->simulation();
+        return world_->get_simulation();
     }
     // The game's world, for the game's own to look at.
-    [[nodiscard]] const game::Following& world() const {
+    [[nodiscard]] const game::FollowerWorld& world() const {
         return *world_;
     }
 
     // The parts of the simulation it holds, lowest first.
-    [[nodiscard]] const std::vector<game::Where>& holds() const {
+    [[nodiscard]] const std::vector<game::PartId>& holds() const {
         return holds_;
     }
 
 private:
-    std::unique_ptr<game::Following> world_;
+    std::unique_ptr<game::FollowerWorld> world_;
     bool begun_ = false;
-    std::vector<game::Where> holds_;
+    std::vector<game::PartId> holds_;
 };
 
 } // namespace session

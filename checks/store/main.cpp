@@ -267,11 +267,11 @@ struct Spot {
     std::int32_t z = 0;
 };
 
-record::Value kept(const Spot& spot) {
+record::Value encode(const Spot& spot) {
     return list_of({record::value_of(spot.x), record::value_of(spot.z)});
 }
 
-bool kept_as(const record::Value& value, Spot& spot) {
+bool decode(const record::Value& value, Spot& spot) {
     const auto* list = value.as<record::List>();
     return list != nullptr && list->items.size() == 2 && record::read(list->items[0], spot.x) &&
            record::read(list->items[1], spot.z);

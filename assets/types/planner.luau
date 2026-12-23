@@ -1,72 +1,68 @@
 --!strict
--- What the planner's script is given, for the type checker and for editors,
--- brought in with require("@planner"). Written by
--- `ersatsz-luaucheck --write` from src/game/planner.cpp: change it there.
+-- The types that the planner's script uses, from require("@planner").
+-- `ersatsz-luaucheck --write` generates this file from src/game/planner.cpp,
+-- so make changes there.
 
--- Where something is in the world, which the script is given and hands on,
--- and cannot look into. There is no such field: it only keeps this from
--- being taken for anything else.
+-- A position in the world. Scripts can pass it on but not look inside: the
+-- field does not exist, and only keeps other tables from being accepted.
 export type At = { read __at: true }
 
--- Something that has been placed.
+-- A place that is in the world.
 export type Place = {
     read kind: string,
     read number: number,
-    -- Its middle.
+    -- The middle of the place.
     read at: At,
-    -- Where its way out leads.
+    -- The position that its exit leads to.
     read out: At,
 }
 
--- Somewhere that something could be placed, and what it would cost.
+-- Ground where a place could go.
 export type Spot = {
-    -- What kind of place could go there.
+    -- The kind of place that fits here.
     read kind: string,
-    -- Its middle.
+    -- The middle of the spot.
     read at: At,
-    -- For how many seconds players had it in sight with nothing there;
-    -- being in sight of it now is a hundred thousand.
+    -- How many seconds players have seen this ground empty, or 100,000 if
+    -- one can see it now.
     read noticed: number,
-    -- Whether its top is in sight from where it was looked for.
+    -- True if its top can be seen from the position searched from.
     read seen: boolean,
-    -- Whether the way into it is on that side.
+    -- True if its entrance faces that position.
     read faces: boolean,
-    -- By how many metres the ground there rises and falls.
+    -- The difference in metres between its highest and lowest ground.
     read uneven: number,
 }
 
--- The player whose turn it is, as they are now: they go on while a turn
--- waits.
+-- The player whose turn it is. Fields give their current values, which can
+-- change while a turn waits.
 export type Player = {
-    -- Where they are.
     read at: At,
-    -- Whether they fly, as only an admin may.
+    -- Only admins can fly.
     read flying: boolean,
-    -- The place whose dungeon they are in, if any.
+    -- The place that the player is inside, if any.
     read inside: Place?,
-    -- Whether they have gone into a place.
+    -- Returns true if the player has ever entered the place.
     read been: (self: Player, place: Place) -> boolean,
 }
 
 export type World = {
-    -- The places there are whose middles are that near, nearest first.
+    -- Returns the places within a distance, nearest first.
     read near: (self: World, at: At, metres: number) -> { Place },
-    -- The spots where one of any of those kinds could go, between so many
-    -- metres from somewhere and so many. This takes a while: the turn waits
-    -- for it, and the game does not.
+    -- Returns the spots where one of the kinds could go, between two distances
+    -- in metres. This is slow: the turn waits for it, but the game goes on.
     read find: (self: World, kinds: { string }, from: At, nearest: number, furthest: number) -> { Spot },
-    -- Whether what would go in a spot can be walked to. This takes a while,
-    -- as find does.
+    -- Returns true if the player could walk to the spot. Slow, like find.
     read way: (self: World, from: At, spot: Spot) -> boolean,
-    -- Puts it there, and gives the place: or nil, if the ground will not do,
-    -- or something else has been put there since.
+    -- Places what fits in the spot. Returns nil if the ground is unsuitable
+    -- or something else is there by now.
     read place: (self: World, spot: Spot) -> Place?,
 }
 
--- What the script gives back.
+-- The script returns one of these.
 export type Planner = {
-    -- A player's turn. It gives back how many seconds to leave them before
-    -- their next, if more than one.
+    -- Runs a player's turn. Returns the seconds until their next one, which
+    -- is 1 if omitted.
     step: (player: Player, world: World) -> number?,
 }
 

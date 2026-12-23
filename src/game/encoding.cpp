@@ -1,4 +1,4 @@
-#include "game/kept.h"
+#include "game/encoding.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -7,28 +7,28 @@
 
 namespace game {
 
-record::Value kept(const Accounts& accounts) {
+record::Value encode(const AccountsInfo& accounts) {
     record::Map map;
-    map.set("kept", record::Value(accounts.kept));
+    map.set("kept", record::Value(accounts.enabled));
     map.set("realm", record::Value(account::bytes_of(accounts.realm)));
     return record::Value(std::move(map));
 }
 
-bool kept_as(const record::Value& value, Accounts& accounts) {
+bool decode(const record::Value& value, AccountsInfo& accounts) {
     const auto* map = value.as<record::Map>();
     const record::Value* kept = map != nullptr ? map->find("kept") : nullptr;
     const record::Value* realm = map != nullptr ? map->find("realm") : nullptr;
     const auto* bytes = realm != nullptr ? realm->as<record::Bytes>() : nullptr;
     const std::optional<account::Realm> read =
         bytes != nullptr ? account::realm_of(*bytes) : std::nullopt;
-    if (kept == nullptr || !read || !record::read(*kept, accounts.kept)) {
+    if (kept == nullptr || !read || !record::read(*kept, accounts.enabled)) {
         return false;
     }
     accounts.realm = *read;
     return true;
 }
 
-record::Value kept(const Login& login) {
+record::Value encode(const Login& login) {
     record::Map map;
     map.set("seat", record::Value(std::uint64_t{login.seat}));
     map.set("name", record::Value(login.name));
@@ -36,7 +36,7 @@ record::Value kept(const Login& login) {
     return record::Value(std::move(map));
 }
 
-bool kept_as(const record::Value& value, Login& login) {
+bool decode(const record::Value& value, Login& login) {
     const auto* map = value.as<record::Map>();
     const record::Value* seat = map != nullptr ? map->find("seat") : nullptr;
     const record::Value* name = map != nullptr ? map->find("name") : nullptr;
@@ -52,7 +52,7 @@ bool kept_as(const record::Value& value, Login& login) {
     return true;
 }
 
-record::Value kept(const Look& look) {
+record::Value encode(const Look& look) {
     record::List list;
     const auto put = [&](std::int64_t whole) { list.items.push_back(record::value_of(whole)); };
     for (const Spot* spot : {&look.eye, &look.aim}) {
@@ -63,12 +63,12 @@ record::Value kept(const Look& look) {
         put(spot->y);
         put(spot->z);
     }
-    put(look.wider);
-    put((look.behind ? 1 : 0) + (look.jumped ? 2 : 0) + (look.mapped ? 4 : 0));
+    put(look.extra_fov);
+    put((look.behind_portal ? 1 : 0) + (look.jumped ? 2 : 0) + (look.map_open ? 4 : 0));
     return record::Value(std::move(list));
 }
 
-bool kept_as(const record::Value& value, Look& look) {
+bool decode(const record::Value& value, Look& look) {
     constexpr std::size_t kNumbers = 14;
     const auto* list = value.as<record::List>();
     if (list == nullptr || list->items.size() != kNumbers) {
@@ -85,12 +85,12 @@ bool kept_as(const record::Value& value, Look& look) {
         take(spot->y);
         take(spot->z);
     }
-    take(look.wider);
+    take(look.extra_fov);
     std::uint8_t flags = 0;
     take(flags);
-    look.behind = (flags & 1U) != 0;
+    look.behind_portal = (flags & 1U) != 0;
     look.jumped = (flags & 2U) != 0;
-    look.mapped = (flags & 4U) != 0;
+    look.map_open = (flags & 4U) != 0;
     return good;
 }
 

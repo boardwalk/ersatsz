@@ -1890,12 +1890,11 @@ def source_files(*suffixes: str) -> list[Path]:
 # are the seam; and it may name nothing of the simulation's, the world's or
 # the accounts', and of the game's only what the seam is for.
 MACHINERY = ["src/session/*.h", "src/session/*.cpp", "src/client/host_connection.*", "src/client/tape.*"]
-SEAM_HEADERS = {"game/seam.h", "game/carried.h", "game/kept.h"}
+SEAM_HEADERS = {"game/seam.h", "game/simulation_types.h", "game/encoding.h"}
 SEAM_NAMES = {
     "Input", "Inputs", "Rules", "Snapshot", "Entity", "Simulation", "Runtime", "kTicksPerSecond",
-    "Where", "Part", "where",
-    "merged", "going_on", "Change", "Look", "Following", "begins", "goes_as_bytes", "Arrival", "kept",
-    "kept_as",
+    "PartId", "Part", "get_part", "merge_inputs", "predict_input", "Change", "Look", "FollowerWorld",
+    "create_follower_world", "can_encode", "MessageRestorer", "encode", "decode",
 }  # fmt: skip
 NOT_THE_MACHINERYS = ("sim", "world", "land", "dungeon", "places", "account", "store", "bot", "physics", "view", "render")
 
@@ -1933,7 +1932,7 @@ def check_seam() -> None:
 
 # The code converted to plain names and short comments, as the start of each
 # path. The rest is linted without those two rules until it is converted.
-CONVERTED = ("src/client/", "src/fetch/")
+CONVERTED = ("src/client/", "src/fetch/", "src/game/")
 
 # Yes-or-no functions may start with one of PREFIXES instead of a verb. Names
 # that a library or a base class chose are left alone.

@@ -40,30 +40,30 @@ std::unique_ptr<session::Server> create_level_host(const game::Recipe& recipe, b
         return nullptr;
     }
     return std::make_unique<session::Server>(
-        game::host(std::move(made->level), std::nullopt, nullptr, bot, recipe));
+        game::create_host(std::move(made->level), std::nullopt, nullptr, bot, recipe));
 }
 
 std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool* already_open) {
-    const game::Recipe recipe = game::world_recipe(
+    const game::Recipe recipe = game::make_world_recipe(
         setup.flat, setup.start.value_or(game::kWorldStart), land::kLandBlock, setup.levels);
     std::optional<game::Level> made = game::make_level(recipe, setup.map);
     if (!made) {
         logging::error(kLog, "could not make a world from the map at {}", setup.map);
         return nullptr;
     }
-    std::optional<game::Opened> opened = game::open_world(*made->map,
-                                                          {
-                                                              .start = setup.start,
-                                                              .keep = setup.save_folder,
-                                                              .block = land::kLandBlock,
-                                                              .levels = setup.levels,
-                                                          },
-                                                          already_open);
+    std::optional<game::OpenedWorld> opened = game::open_world(*made->map,
+                                                               {
+                                                                   .start = setup.start,
+                                                                   .save_folder = setup.save_folder,
+                                                                   .block = land::kLandBlock,
+                                                                   .levels = setup.levels,
+                                                               },
+                                                               already_open);
     if (!opened) {
         return nullptr;
     }
     // Use the level as the recipe makes it, as clients do.
-    return std::make_unique<session::Server>(game::host(
+    return std::make_unique<session::Server>(game::create_host(
         std::move(made->level), std::move(opened->state), std::move(made->map), false, recipe));
 }
 

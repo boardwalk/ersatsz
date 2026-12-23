@@ -32,8 +32,8 @@
 // Something better kept otherwise than as a map says how itself, with two
 // functions in its own namespace:
 //
-//   record::Value kept(const Cell& cell);
-//   bool kept_as(const record::Value& value, Cell& cell);
+//   record::Value encode(const Cell& cell);
+//   bool decode(const record::Value& value, Cell& cell);
 //
 // Whole numbers, real numbers, truths, text, bytes and values themselves
 // are kept as they are; a vector as a list; an optional as what it holds,
@@ -75,8 +75,8 @@ concept Described = requires(Putting& putting, T& thing) { describe(putting, thi
 
 template <typename T>
 concept KeptItself = requires(const T& thing, const Value& value, T& read_into) {
-    { kept(thing) } -> std::convertible_to<Value>;
-    { kept_as(value, read_into) } -> std::convertible_to<bool>;
+    { encode(thing) } -> std::convertible_to<Value>;
+    { decode(value, read_into) } -> std::convertible_to<bool>;
 };
 
 template <typename T> struct IsVector : std::false_type {};
@@ -142,7 +142,7 @@ template <typename T> Value value_of(const T& thing) {
     } else if constexpr (detail::KeptItself<T>) {
         // Before a list of whatever it holds: what says how it is kept is
         // kept that way.
-        return kept(thing);
+        return encode(thing);
     } else if constexpr (detail::IsVector<T>::value) {
         List list;
         list.items.reserve(thing.size());
@@ -174,7 +174,7 @@ template <typename T> bool read(const Value& value, T& thing) {
     } else if constexpr (std::floating_point<T>) {
         return detail::read_real(value, thing);
     } else if constexpr (detail::KeptItself<T>) {
-        return kept_as(value, thing);
+        return decode(value, thing);
     } else if constexpr (detail::IsVector<T>::value) {
         const auto* list = value.as<List>();
         if (list == nullptr) {
