@@ -1,15 +1,15 @@
 # World Scale, Travel and Content Placement
 
-Status: a working document. What is decided is under "Constraints from Dan". The questionnaire near the end is where the open questions are being settled, one answer at a time: fill in an answer, and what follows from it gets written into the sections above it. The rest is a catalogue of options and a proposed direction from an early discussion.
+A working document. The decisions are under "Constraints from Dan". The questionnaire near the end has Dan's answers to most of the open questions, in Dan's own words. The rest is a list of options and a proposed direction from an early discussion.
 
-Companion document: `terrain-generation.md` (how the world is generated and stored).
+Related document: `terrain-generation.md` (how the world is generated and stored).
 
 ## The problem
 
-The world is a planet at roughly Earth scale. Authored content can only ever cover a tiny fraction of it. With realistic feature spacing it is hours of walking between anything interesting. Two failure modes sit on either side:
+The world is a planet at roughly Earth scale. Authored content can only ever cover a tiny fraction of it. With realistic feature spacing it is hours of walking between anything interesting. It can fail in two opposite ways:
 
-- **Volume without interest.** Huge space filled with nothing, or with the same few things repeated (the No Man's Sky / Starfield problem).
-- **The portal hallway.** Fast travel becomes so free that the world collapses into a menu of destinations and geography stops mattering.
+- **Volume without interest.** A huge space with nothing in it, or with the same few things repeated (the No Man's Sky / Starfield problem).
+- **The portal hallway.** Fast travel is so easy that the world becomes a menu of destinations, and geography stops mattering.
 
 ## Constraints from Dan
 
@@ -20,114 +20,114 @@ The world is a planet at roughly Earth scale. Authored content can only ever cov
 - Large-scale terrain is not edited after generation. Content goes where the terrain already suits it, or terrain is patched locally.
 - How to deal with scale is an open question.
 
-Added 2026-12-14, after the land of the map could be walked and flown over:
+Added on 2026-12-14, when it was possible to walk and fly over the land of the map:
 
 - **What this is for.** An interesting setting for a game: memorable and interesting to look at, and usable enough to play in. Realistic only enough that a local view is plausible.
-- **Game first.** The land has run ahead of the game. The two have to be joined on purpose; the game will not do it by itself.
-- **The world stays large.** Scale and awe, in size and breadth, are one of the things the project is for. Making the world smaller is not the answer; the aim is a large world that is also playable and compelling.
-- **Travel is a mix.** Overland, making for a landmark or fighting across country; and hopping across the world by a controlled fast travel that goes where the game means it to go, not anywhere. Walking the whole way is always allowed.
-- **Places are persistent.** Visit the same place and it is the same, so places can be got to know.
-- **Lonely, not empty.** The world's mood is a lonely one. Desolation is wanted; nothingness is not.
-- **Caves, arches and the like** are placed after generation, by rule or by hand. They do not come out of the generator.
+- **Game first.** The land has been developed further than the game. The two have to be connected on purpose, because that will not happen by itself.
+- **The world stays large.** Scale and awe are among the goals of the project. Making the world smaller is not the answer. The aim is a large world that is also playable and compelling.
+- **Travel is a mix.** Players walk towards a landmark or fight their way across the land, and they cross the world with controlled fast travel, which only goes where the game intends. Walking the whole way is always allowed.
+- **Places are persistent.** A place is the same on every visit, so players can get to know it.
+- **Lonely, not empty.** The mood of the world is lonely. It should feel desolate, but there must be something there.
+- **Caves, arches and the like** are placed after generation, by rule or by hand. The generator does not make them.
 
-What that leaves to settle is how big things are and how long they take: the questionnaire below.
+Still to be decided was how big things are and how long they take, which the questionnaire below asks.
 
 ## Proposed world structure: an archipelago of regions
 
-Let authoring capacity set the amount of content, and treat the planet as context for it.
+The amount of content depends on how much we can make. The planet is the setting for it.
 
 - **Dense regions.** Handcrafted or heavily curated areas with their own identity, sized like a conventional open-world map or smaller.
-- **Wilderness between them.** Real procedural terrain: vistas, routes, and the sense of a whole world. It does not pretend to be full.
-- **Journeys.** Crossing between regions is a designed experience using one or more of the travel schemes below.
+- **Wilderness between them.** Real procedural terrain: vistas, routes, and the sense of a whole world. It is not meant to look full.
+- **Journeys.** Travelling between regions is a designed experience that uses one or more of the techniques below.
 
-The central design question becomes: what does the journey between regions feel like?
+The main design question is then: what does the journey between regions feel like?
 
 ## Travel techniques
 
 | Technique | Examples | Strength | Risk |
 |---|---|---|---|
-| Sparse travel network: routes only between neighbouring nodes | Morrowind's silt striders and boats | Geography still matters; planning a route is a small puzzle | Needs enough nodes to be useful without becoming a complete graph |
-| Two-scale traversal: move on a zoomed-out map where time and supplies are spent, drop to ground on arrival or encounter | Mount & Blade, Daggerfall | Makes planetary distance cheap in play time while keeping it meaningful | The overworld layer is a second game to design |
-| Travel as the game | Wind Waker's sailing, Sable's bike, Death Stranding | The in-between is content, not a gap | Needs real mechanics; gets old if the terrain is monotonous |
+| Sparse travel network: routes only between neighbouring nodes | Morrowind's silt striders and boats | Geography still matters; planning a route is a small puzzle | Needs enough nodes to be useful, but not links between all of them |
+| Two-scale traversal: move on a zoomed-out map where time and supplies are spent, drop to ground on arrival or encounter | Mount & Blade, Daggerfall | Crossing a planet takes little play time, but still means something | The overworld layer is a second game to design |
+| Travel as the game | Wind Waker's sailing, Sable's bike, Death Stranding | The journey itself is content | Needs real mechanics; gets old if the terrain is monotonous |
 | Player-built infrastructure: speed is earned along routes already walked | Death Stranding's roads and ziplines | Fast travel becomes a reward tied to specific geography | Significant systems work |
-| Tiered speed: foot, mount, ship, flight | Many | Natural progression; flight suits the high-altitude views the terrain supports | Top tier can trivialize everything below it |
-| Honest emptiness | Shadow of the Colossus | Empty land as mood and scale | Only works when the world does not pretend to be full |
-| Compressed world | Skyrim, Breath of the Wild | Dense and fully authored | Not this project: it abandons planetary scale |
+| Tiered speed: foot, mount, ship, flight | Many | Natural progression; flight suits the high-altitude views the terrain supports | The fastest tier can make the others pointless |
+| Honest emptiness | Shadow of the Colossus | Empty land gives mood and scale | Only works if the world is not meant to look full |
+| Compressed world | Skyrim, Breath of the Wild | Dense and fully authored | Not for this project, because it gives up the size of a planet |
 
 These combine. For example: tiered speed within a region, a sparse network or two-scale map between regions.
 
-## Keeping fast travel from collapsing the world
+## Keeping fast travel from shrinking the world
 
-The portal hallway appears when the travel graph becomes complete and free. Levers against that:
+The portal hallway appears when every place is linked to every other at no cost. Ways to prevent that:
 
-- **Keep edges local.** Fast links connect neighbours, not arbitrary pairs. Long trips are chains of hops.
-- **Price by distance.** Cost in time, money, supplies or risk scales with how far the trip goes.
+- **Keep links local.** Fast links connect neighbours, not any two places. Long trips are several hops.
+- **Price by distance.** Longer trips cost more time, money, supplies or risk.
 - **Limit capacity.** Fast travel cannot carry everything (cargo, mounts, companions), so some trips still have to be made the slow way.
-- **Give endpoints a place in the world.** You travel *from* a physical node, not from anywhere via a menu.
-- **Make it earned per route.** A link exists because the player walked or built it.
-- **Allow interruption.** Journeys can be broken by events, so they are not pure teleports.
+- **Give fast travel a place in the world.** Players travel *from* a real place, not from a menu anywhere.
+- **Make players earn each route.** A link exists because the player walked or built it.
+- **Allow interruption.** Events can interrupt a journey, so that it is not just a teleport.
 
-Which of these apply is a tuning question. The principle is that travel cost should never reach zero in all of time, resources and attention at once.
+Which of these to use is a matter of tuning. The principle is that travel should always cost something, whether time, resources or attention.
 
 ## Procedural versus handcrafted
 
-Procedural generation makes space. It does not make meaning.
+Procedural generation makes space, not meaning.
 
-- **Procedural is the substrate:** terrain, vistas, routes, weather, ecology.
+- **Procedural is the base:** terrain, vistas, routes, weather, ecology.
 - **Handcrafted is the meaning:** sites, encounters, stories. Placed as patches on the procedural terrain.
-- **Never repeat an authored piece in recognizable form.** Seeing an identical outpost a second time is what breaks the illusion, more than emptiness does.
-- **Do not sprinkle content uniformly.** Cluster it into regions and leave the rest as honest wilderness.
+- **Never repeat an authored piece in recognizable form.** Seeing an identical outpost again breaks the illusion more than emptiness does.
+- **Do not spread content evenly.** Put it into regions, and leave the rest as real wilderness.
 - **Vary rules by region**, not only seeds, so regions differ in kind.
 
 ## Composition and landmarks
 
-Breath of the Wild's designers described shaping terrain with triangular landforms at several scales, which block sightlines and then reveal landmarks as the player goes around or over them. That map was hand-composed, but parts of the idea can be automated as search over generated terrain rather than generation:
+Breath of the Wild's designers described how they shaped terrain with triangular landforms of several sizes. These block the view, and then reveal landmarks as the player goes around or over them. That map was made by hand, but parts of the idea can be automated by searching generated terrain:
 
-- Pick landmark candidates by topographic prominence and isolation.
-- Use viewshed analysis along likely routes to find occlude-then-reveal moments.
-- Exaggerate or patch the high-scoring sites; leave the rest alone.
-- Tag landmarks with archetypes and enforce spacing per archetype, so no trick repeats within a region. Any device used too often becomes wallpaper.
+- Choose landmarks by prominence and isolation.
+- Compute what is visible along likely routes, to find places where something hidden comes into view.
+- Exaggerate or patch the best sites, and leave the rest alone.
+- Give each landmark a type, and keep landmarks of the same type apart, so that nothing repeats within a region. Players stop noticing anything that is used too often.
 
-Details of the terrain-side queries are in `terrain-generation.md` under "Site search and patches".
+`terrain-generation.md` has details under "Searching for sites, and patches".
 
-## How this couples to the terrain data
+## How this uses the terrain data
 
-- The stored river graph and derived maps make site and route search a query problem: rivers of a given size, passes between basins, natural harbours, defensible high ground.
+- With the stored rivers and derived maps, finding sites and routes is a search: rivers of a given size, passes between basins, natural harbours, defensible high ground.
 - Rivers, coasts and passes are natural travel corridors. A sparse travel network can follow them.
-- Region boundaries can follow drainage divides or climate zones, which gives regions distinct terrain character for free.
-- Authored sites are terrain patches. Routes between them should be checked against the real generated terrain, not assumed.
+- Region boundaries can follow drainage divides or climate zones, which gives each region its own kind of terrain without extra work.
+- Authored sites are terrain patches. Routes between them should be checked on the generated terrain.
 
-## What the game does today
+## The numbers in December 2026
 
-Numbers from the code as it stands, to answer against. None of them is a decision.
+These came from the game on 2026-12-14, as a basis for the answers. None of them is a decision.
 
-**Getting about on foot.** The character is 1.6 m tall, runs at 6 m a second, and a full jump reaches about 2.5 m.
+**Moving on foot.** The character is 1.6 m tall, runs at 6 m a second, and a full jump reaches about 2.5 m.
 
 | Distance | What it is | Running time |
 |---|---|---|
 | 100 m | | 17 s |
 | 1 km | | 2 min 47 s |
-| 2 km | as far as level ground can be seen, standing on it | 5 min 30 s |
+| 2 km | how far level ground is visible when standing on it | 5 min 30 s |
 | 8 km | one square of the map | 22 min |
-| 14 km | as far as can be seen from the top of a 100 m mesa | 39 min |
-| 40 km | where the haze hides everything | 1 h 51 min |
+| 14 km | how far it is visible from the top of a 100 m mesa | 39 min |
+| 40 km | the haze hides everything beyond this | 1 h 51 min |
 | 1,000 km | | 46 h |
-| 33,554 km | once round the world | 65 days without stopping |
+| 33,554 km | once around the world | 65 days without stopping |
 
-**How far can be seen.** The picture curves as a planet of 1,000 km radius would, and haze closes in at 40 km. So how far off something shows depends on how high it and the viewer are:
+**How far players can see.** The picture curves like a planet with a radius of 1,000 km, and haze hides everything beyond 40 km. So the distance at which something is visible depends on its height and the height of the viewer:
 
 | Standing | Sees level ground out to | Sees the top of a 100 m mesa from | Sees the top of a 1,000 m peak from |
 |---|---|---|---|
 | On level ground | 2 km | 16 km | 40 km (the haze) |
 | On a 100 m mesa | 14 km | 28 km | 40 km (the haze) |
 
-**What the land is made of.** Valleys come 8 km, 2 km, 500 m, 128 m and 32 m apart. Walls of rock are 5 to 25 m high (small beds) or 80 to 180 m (great beds). Nothing in the land is between half a metre and five metres, which is the size of what the character does. Of eight places picked at random on land, about half were open plain with no walls in view.
+**What the land is made of.** Valleys come 8 km, 2 km, 500 m, 128 m and 32 m apart. Walls of rock are 5 to 25 m high (small beds) or 80 to 180 m (great beds). The land has nothing between half a metre and five metres high, which is the size that matters for the character's moves. Of eight random places on land, about half were open plains without walls in view.
 
-**What there is besides land.** One dungeon placed by hand, under a field of its own; and, since 2026-12-14, bare dungeons made by rule from a seed, in a scene of their own (`--scene made:N`). Neither is in the land of the map. No towns, roads, ruins, water in the valleys, plants or creatures outdoors.
+**What else there was.** One handmade dungeon under its own field, and generated dungeons in a scene of their own (`--scene made:N`). Neither was in the land of the map. There were no towns, roads, ruins, water in the valleys, plants or creatures outdoors. Since then, the planner places dungeons in the world near the players, and their exits are portals.
 
 ## Questionnaire
 
-Answer in place: under each question, replace the line after **Answer:**. A number, a tick against an option, or "don't know yet" are all good answers. Where there is a *starting guess*, it is Claude's, there to be struck out. Answers get moved up into the sections above as they settle.
+The answers are Dan's, unedited. Each *starting guess* was Claude's.
 
 ### A. How long things take
 
@@ -430,8 +430,8 @@ It can be at our present start location.
 
 ## Open questions
 
-Most of what was open here is now asked in the questionnaire above: how many regions and how far apart (B3, D3, G4), what carries the journey between them (A5, B1 to B5), and what the player does in the wilderness (F1, F2). Fast travel is settled in principle: there is some, it goes where the game means it to, and walking is always allowed. Still open and not asked above:
+The questionnaire answers most of what was open: how many regions there are and how far apart (B3, D3, G4), how players travel between them (A5, B1 to B5), and what they do in the wilderness (F1, F2). Fast travel is decided in principle: it exists, it only goes where the game intends, and walking is always allowed. Still open:
 
-- Is flight available to the player, and when? It changes what terrain and sightline design can rely on.
-- Does anything made by rule count as an activity, or are all activities authored?
-- How are regions chosen: searched for on the generated planet, or is the planet made again until good candidates exist?
+- Can the player fly, and when? That affects what the design of terrain and views can rely on.
+- Can generated content be an activity, or are all activities made by hand?
+- How are regions chosen? Either by searching the generated planet, or by generating planets until one has good candidates.

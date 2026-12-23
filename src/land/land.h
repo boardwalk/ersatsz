@@ -99,7 +99,7 @@ struct LandFaces {
     world::Cell from;
     std::vector<std::array<world::Vec3, 3>> triangles;
 };
-// The same triangles that are drawn near by. Empty for the trial land.
+// The same triangles that are drawn nearby. Empty for the trial land.
 [[nodiscard]] LandFaces make_ground_faces(const world::Land& land, std::int32_t x, std::int32_t z,
                                           std::int32_t across_x, std::int32_t across_z);
 

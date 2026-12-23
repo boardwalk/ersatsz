@@ -189,7 +189,7 @@ void check_text() {
         {"round", Value(2.0F)},
         {"tenth", Value(0.1F)},
         {"wide", Value(0.1)},
-        {"nought", Value(-0.0F)},
+        {"minus0", Value(-0.0F)},
         {"far", Value(std::numeric_limits<float>::infinity())},
         {"text", Value("a \"quoted\" \\ line\n\ttab \x01 \xc3\xbc")},
         {"bytes", Value(record::Bytes{std::string("\x00\xff\x10", 3)})},
@@ -208,7 +208,7 @@ void check_text() {
                    "  \"bytes\": h'00ff10',\n"
                    "  \"round\": 2.0,\n"
                    "  \"tenth\": 0.1,\n"
-                   "  \"nought\": -0.0,\n"
+                   "  \"minus0\": -0.0,\n"
                    "  \"number\": 18446744073709551615\n"
                    "}",
            "a value is shown as text, on several lines if it is too long for one");

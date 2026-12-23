@@ -25,10 +25,10 @@ namespace assets {
 // Also the format of assets/fetched.txt, which build.py publish writes: a line
 // `from URL`, and `NAME SIZE HASH` for each file.
 struct FetchedFile {
-    std::string name; // under assets/, as find is asked for it
+    std::string name; // under assets/, as for find()
     std::uint64_t size = 0;
     // From seal::compute_hash(). Also its name on the server and in the cache.
-    std::string hash; // seal::hash_of what is in it, and the name it is fetched by
+    std::string hash;
 };
 
 struct Manifest {

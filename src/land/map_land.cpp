@@ -305,7 +305,7 @@ std::int64_t get_rock_top(const Map& map, unsigned bits, std::uint32_t east, std
 
 // In cells. In bigger blocks the walls would come out as a jumble.
 constexpr std::int32_t kSmallBedsShow = 16;
-// Beds go by the ground with this many smaller sizes of valley.
+// Beds follow the ground with this many smaller sizes of valley.
 constexpr std::int32_t kBedValleySizes = 3;
 constexpr std::int32_t kGreatBedsShow = 1024;
 // In fiftieths of a metre a year: bare rock up to the first, soil from the

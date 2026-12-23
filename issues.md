@@ -1,648 +1,193 @@
 # Issues
 
-A running list of what is known to be wrong, slow, missing or risky: each
-entry is something someone would want put right. Add to it as things are
-found; take an entry out when it is fixed, saying so in the commit.
+Known problems: things that are wrong, slow, missing or risky, and that someone would want fixed. Add new ones as they are found. When one is fixed, remove it here and say so in the commit.
 
-Not here: what was decided and how things work, which the code and the
-commits say; what has and has not been tried; and things that might be
-worth building, which are in `ideas.md`.
+Decisions and explanations belong in the code and the commits, and things that might be worth building in `ideas.md`.
 
-## The world as players come to it
+## Sites and the planner
 
-- **More than one player works only by sharing a store, one game at a
-  time.** Each game has the whole world in memory: two games at once on one store
-  would each place a site under the same number, and the later would write
-  over the earlier. The server is meant to replace this.
-- **The sites of a column are read on the main thread,** the first time
-  a character comes within two columns of it, a client is to be shown
-  that far (2.2 km), or a site is looked for near it: the tick waits
-  for the disk, as it does for a column's objects, and each site read is
-  made then, 0.2 ms apiece. The same reading ahead would serve both.
-- **A site that has been read stays in memory** until the host stops, as
-  a column at rest does.
-- **A kept site whose dungeon can no longer be made is passed over
-  without a word,** as a newer rule might have it. Before 2026-12-20
-  the world would not open.
-- **On level land, a dungeon is put where the player sees it come.** With
-  nothing to hide behind, a tower is in sight from everywhere near. The
-  planner waits until they are under the ground while there is something
-  near still to do, but someone who walks past everything gets one in
-  front of them, 400 to 550 m off: 4 in a walk of 4.2 km (2026-12-22). It
-  fades in. Accepted for now (2026-12-16): changes to the land's shape
-  are expected to give more places out of sight.
-- **By the shore of the map's own land, a site is put in the sea.** The
-  sea counts as ground, and is the most level there is, so it is found
-  first: from 8 places on the shore, all 8 sites were in the sea
-  (2026-12-22). Level land has no sea.
-- **Looking for spots over hills takes a while:** about 0.15 s on the
-  map's own land after an hour's walking, off the main thread
-  (2026-12-22), against 3 ms on level land. Nearly all of it is seeing
-  whether each of 64 places was in sight of where players have been. A
-  player with one thing left to do and in the open has it done again
-  every ten seconds, and what it finds is not used.
-- **A group shares what is near.** Two places nobody in it has been to are
-  two for all of them, however many they are. If they run out, the planner
-  would have to keep more the more players there are near.
+- **Sites are read on the main thread.** A site is read from the disk the first time a character comes within two columns of it, a client needs to see it (2.2 km), or a search looks near it. The tick waits for the disk, as it does for the objects of a column, and making each site takes another 0.2 ms. Reading ahead would solve both.
+- **A site stays in memory until the host stops,** like the objects of an unloaded column.
+- **A saved site is skipped silently if its dungeon can no longer be made,** for example after the rules change. Before 2026-12-20 the whole world failed to open.
+- **On flat land, dungeons appear in plain sight.** There is nothing to hide them, so a tower is visible from everywhere nearby. The planner waits until the player is underground while there is something left to do nearby. A player who walks past everything gets a dungeon 400 to 550 m in front of them: 4 times in a walk of 4.2 km (2026-12-22). It fades in. Accepted for now (2026-12-16), because later changes to the shape of the land should give more hidden places.
+- **Near the coast on the map's land, sites go into the sea.** The sea counts as ground and is perfectly level, so it is found first. In 8 of 8 tests on the coast, the site was in the sea (2026-12-22). The flat land has no sea.
+- **Searching for spots in hills is slow.** On the map's land it takes about 0.15 s after an hour of walking, on another thread (2026-12-22), compared to 3 ms on flat land. Nearly all of that time is for checking whether 64 places were visible from where players have been. If a player is outdoors with one thing left to do, the search runs again every ten seconds and its result is not used.
+- **A group shares the content near it.** Two unexplored places are two for the whole group, whatever its size. If groups run out of things to do, the planner should provide more for more players.
+- **Sites are searched for one at a time for all players,** so that two do not get the same ground. With a dozen players, they would wait for each other.
+- **A site can be placed on top of a player.** The search prefers places that no present player would notice, but uses others if there are none. Nothing keeps a site away from players.
+- **A new character waits for its first sites.** It starts where something can be placed nearby, and that has to be there when the player first looks. So the host's tick waits for the planner: a few ms on flat land, and well under a second on the map's land.
+- **Only sites can be placed on the land.** Since 2026-12-20 they can be changed and removed, but only by a script (`sim:send_to_world`), and a site can only be changed into another dungeon at the same place.
+- **The site script checks everything near it in every tick,** to find the characters. That matters on a remote client, which simulates about nine ticks for each one that it receives. Every script that only needs characters has this cost.
+- **A site only remembers who was inside while it is awake.** If a character is taken out of a dungeon and is later put directly at its exit, which only an admin can do, that counts as completing it.
+- **A held key survives its lock.** When a site is changed or removed, its doors and the keys on the ground are removed too, but not a key that a character holds. A new version of the site has the same number and the same lock numbers, so the old key opens the new door.
 
 ## Several players on one screen
 
-- **A player who leaves is in until the host says they have,** which a
-  host some way off takes the way there and back to do: their pane stays
-  that long.
-- **Players far apart each cost what one does.** Seats share the land's
-  tiles where their cameras draw the same ones, and all share the meshes
-  of what is placed; two players side by side cost little more than one,
-  but each that goes far off has its own 940 MB of land.
-- **One player chooses at a time,** and while the settings are open nobody
-  plays: the interface is one for the whole screen, and so is the readout.
-  There is nothing drawn for each player in their own part.
-- **How the screen is shared out cannot be chosen:** halves side by side
-  for two, quarters for four, and of three the third has the whole lower
-  half.
-- **The settings panel takes every player's keys and buttons** while one
-  of them has it open, since it is a modal window and only the join
-  window is kept to its own player's device. The others' characters stand
-  still. Found in review 2026-12-18; the user said to leave it for now.
-- **One player at a time can have their inventory open,** and until they
-  close it nobody else can open theirs, or the menu: F1 and whatever is
-  bound to it do nothing for the others.
-- **Sites are looked for one at a time for all the players,** so that no
-  two are found on the same ground. A dozen players each wanting sites
-  ahead would wait on each other.
-- **A site can be placed where a player stands.** Looking prefers what
-  nobody who is in would notice, and falls back to what they would; and
-  nothing keeps it off a player, the one it is for or another.
-- **A new player is put beside the first without looking at what is
-  there:** to their right, their left or behind them, clear of the other
-  characters but not of walls. In a narrow place they may start in one.
+- **A leaving player's pane stays until the host confirms,** which takes a round trip to a remote host.
+- **Players who are far apart cost as much as separate games.** Players share land tiles that they both see, and all of them share the meshes of sites. So two players side by side cost little more than one, but each player who goes far away needs another 940 MB for land.
+- **Only one player at a time can use the menu,** and nobody can play while the settings are open. The interface and the readout are for the whole screen. Players have nothing in their own part.
+- **The split of the screen is fixed:** two halves side by side, or four quarters. With three players, the third gets the whole lower half.
+- **The settings panel takes the input of every player** while one of them has it open, because it is a modal window. Only the join window is limited to its player's device. The other characters stand still. Found in a review on 2026-12-18, and the user decided to leave it for now.
+- **Only one player at a time can open their inventory.** Until they close it, the others cannot open theirs or the menu, not even with F1.
+- **A new player can start inside a wall.** They are put to the right of, left of or behind the first player, away from other characters, but walls are not checked.
 
-## Playing on a host somewhere else
+## Playing on a remote host
 
-- **The client looks at most two seconds ahead of what it is told.**
-  With `--away`, more than about 900 ms each way is past that: what is
-  asked comes late and the client goes back all the time. The user
-  played it at a second each way on 2026-12-18 and saw this; they
-  found it otherwise as expected, two players of one client being in
-  step with each other since both are looked ahead to together.
-- **While a host some way off has not answered,** a player who joins
-  sees nothing of theirs for the way there and back, one put down
-  somewhere is drawn standing there, and the first player's joining
-  holds the program without drawing. A second player who presses to
-  join while the first is still waiting is not heard.
-- **Going back over ticks can undo a portal,** and the seat takes a
-  change in how many a character has been through for going through
-  one. Not seen; it would be a wrong camera cut.
-- **Players strung out across the land are all one client's to
-  simulate.** A client holds the columns its players' characters make
-  awake, and every column joined to those by others that are awake: two
-  players three columns apart are joined, and so is a whole line of
-  them, each within three of the next. Keeping a client to its own
-  surroundings needs each column to keep copies of what is beside it,
-  as was first drawn up; not seen to cost anything yet.
-- **A column is sent whole again when anything comes into it from a
-  part the client does not hold:** something said to an object there from
-  far off, a character through a portal. Right, and simple, but all
-  that is over the column goes for one message.
-- **Nothing says anything to an object far off yet,** so that way across
-  is checked only by a character through a portal.
-- **A crowd's cameras all go to each of the crowd.** A client is told how
-  the player of every character it holds looks at the world, each tick
-  it changes, so that a recording can be played from where any of them
-  looked: over twenty bytes a tick for each that moves. Nothing plays a
-  recording from another player's place yet; when something does, they
-  could be told less often than every tick.
-- **Two players who did not come in together are hard to bring
-  together.** A new character comes in beside whoever has been in
-  longest, but one that was kept comes back where it was, and nothing
-  shows a player where the others are. The user found this playing two
-  clients on 2026-12-18: "something we also need to rectify eventually".
-- **One person cannot play two clients at once,** which is what testing
-  this needs. A bot for the client's own player was offered and set
-  aside by the user, who doubted they could keep near one: to come back
-  to.
-- **A client whose program is killed, or whose network goes, is waited
-  for ten seconds;** one that quits says goodbye and is gone at once
-  (2026-12-18, from the review).
-- **The ticks a client has not said it has are told again a few at a
-  time,** eight to forty a tick, each one message. To be bundled when
-  what is sent is cut down.
-- **Two builds are told apart by a number changed by hand**
-  (`session::kBuild`). Nothing changes it when the simulation or what is
-  sent changes, and nothing compares the maps the two ends have, nor the
-  rules of the kinds of object, which each end reads from its own
-  `assets/kinds`: a client with other scripts than its host no longer
-  stands as the host does, and nothing says so.
-- **When the host is not heard from, the world stops** and only the
-  readout says why. A client does not look for the host again.
-- **A session played with no window keeps its own time,** since nothing
-  else does.
-- **A character played on another machine is drawn plainly:** straight
-  from where one tick left it to the next, with no shadow under it, and
-  it jumps when the client had guessed it wrong.
-- **What goes as bytes is not small.** Measured 2026-12-19 through a
-  relay, a packet each way each tick: a client sends 242 bytes a tick
-  (14.5 kB/s) whatever happens, the last three ticks' inputs as three
-  things of 32 bytes, its camera (47 to 57) though it has not moved, how
-  far it has got (35), and 53 of the packet's own; a host sends each
-  client 178 bytes a tick (10.7 kB/s) for one character moving, and 33
-  to 45 more for each other that moves, most of it their camera. Every
-  field's name is in everything. A tick is told once unless it is lost
-  (it was told seven times over at a tenth of a second there and back).
-  Since 2026-12-20 a packet's frames go packed with a dictionary of one
-  empty thing of each kind (`net/pack.h`, `session::wire_dictionary`),
-  which makes the names cost little: 127 bytes a tick from a client (7.6
-  kB/s) and 123 to it (7.4). A dictionary made from real traffic took the
-  same sessions to about 94 and 105 bytes a packet when tried by hand,
-  but more than a third of that gain was it knowing where those
-  sessions' characters stood: with the same traffic moved elsewhere and
-  later it is about 113 and 125. What no dictionary shortens is what is
-  new each tick: each camera's twelve numbers (over twenty bytes a
-  player), the hash (8), the ticks. Still to do: that dictionary, made
-  by the build from a session it plays; one thing a tick from a client;
-  and two ticks to a packet, whose own 53 bytes are
-  now near half of it. Since a client is told only of the part of the
-  simulation its players reach, and only the cameras of those in it
-  (2026-12-20),
-  what a host sends each client no longer grows with the players there
-  are when they are apart: 7.7 kB/s with one, 6.7 each with four, 7.1
-  each with eight, where four had been 12.5 each. What a client sends is
-  134 bytes a tick, seven more than it was.
-- **A tick that is lost is a round trip late, and one lost twice, two.**
-  The host tells a tick again only when it is overdue. With a fifth of
-  everything lost a client falls a second behind at the worst. Telling
-  each tick with the one before it would cover one loss at no wait.
-- **A site is made again by everything that is told of it:** by what
-  reads the bytes, and by each of a far client's two simulations, as
-  well as by the host. Each could take the one made already.
-- **Something asked that comes too late is taken with the next:** where
-  the latest said to go, with every button any of them held. A press is
-  not lost, but a tap and a release that come together are one tick's
-  press.
-- **How far ahead a client keeps is counted in ticks told, not time.**
-  It keeps two ticks to spare and gives up one after a second of having
-  more; untried on a real network, where the two machines' clocks also
-  drift.
-- **Other players' characters jump when a guess was wrong.** They are
-  drawn where the client last looked ahead to; nothing smooths the
-  correction yet.
+- **The client predicts at most two seconds ahead.** With `--away`, a delay of more than about 900 ms each way is too long: input arrives late, and the client keeps correcting itself. The user saw this at one second each way on 2026-12-18. Everything else was as expected, and two players on one client stayed in step, because they are predicted together.
+- **Waiting for a remote host is visible.** A joining player sees nothing until the reply arrives, a character that was put somewhere stands still, and nothing is drawn while the first player joins. A second player's button to join is ignored while the first one is waiting.
+- **A correction could undo a portal.** The client detects a portal by a change in the character's count of portals, so a corrected prediction could look like another one, and cut the camera. Not seen yet.
+- **A line of players is simulated by every client in it.** A client simulates the awake columns of its players and all awake columns connected to them. Players up to three columns apart are connected, and so is a whole chain of them. To avoid this, each column would need copies of its neighbours, as in the first design. It has not caused a problem yet.
+- **A column is sent again completely if anything enters it from a part that the client does not hold,** such as a message to an object or a character from a portal. That is simple and correct, but a whole column is sent for one message.
+- **Messages to distant objects are not tested,** because nothing sends any yet. Only a character going through a portal tests that path.
+- **Everyone's camera is sent to everyone nearby.** A client receives the camera of every player whose character it holds, whenever it changes, so that a recording can be watched from any of them. That is over 20 bytes a tick for each moving player. Nothing uses it yet, and it could be sent less often.
+- **Two players who joined separately have trouble meeting.** A new character starts next to the player who has been there longest, but a saved character returns to its old place, and nothing shows where other players are. The user noticed this with two clients on 2026-12-18: "something we also need to rectify eventually".
+- **One person cannot play two clients at once,** which testing this needs. A bot for the client's player was suggested, but the user doubted that they could stay close to it. To be considered again.
+- **A client that crashes or loses its network stays for ten seconds.** One that quits normally is removed at once (2026-12-18, from the review).
+- **Missing ticks are sent again as separate messages,** 8 to 40 in each tick. They should be combined when the traffic is reduced.
+- **Nothing notices different builds or scripts.** The build number (`session::kBuild`) is changed by hand, and nothing checks that it was changed with the simulation or the messages. The maps are not compared, and neither are the scripts of kinds, which each side reads from its own `assets/kinds`. A client with different scripts gets out of step without an explanation.
+- **If the host is silent, the world stops.** The client predicts for two seconds and waits, and after ten seconds the readout says so. It does not return to the menu, and does not join again when the host is back, although the host has removed its players by then. Seen on 2026-12-19 with a relay that sent nothing for 14 s.
+- **Characters from other machines are drawn simply.** They move in straight lines from tick to tick, have no shadow, and jump when a prediction was wrong. Nothing smooths the correction.
+- **Messages are large.** Measured through a relay, with one packet each way in every tick:
+  - 2026-12-19: a client sent 242 bytes a tick (14.5 kB/s). That was the inputs of the last three ticks (32 bytes each), its camera (47 to 57), its progress (35) and the packet itself (53). A host sent each client 178 bytes a tick (10.7 kB/s) for one moving character, and 33 to 45 for each other one, mostly for its camera. The name of every field is sent every time.
+  - 2026-12-20: with compression and a dictionary of empty messages (`net/compression.h`, `session::build_wire_dictionary`), this is 127 bytes a tick from a client (7.6 kB/s) and 123 to it (7.4 kB/s). Clients now only receive the parts near their players, so the traffic no longer grows with distant players: 7.7 kB/s for each client with one player, 6.7 with four and 7.1 with eight. Before, it was 12.5 with four. A client sends 7 bytes more than before, 134.
+  - A dictionary made from real traffic gave 94 and 105 bytes. More than a third of that gain came from knowing the positions in those sessions. With the same traffic at another place and time, it gave 113 and 125.
+  - No dictionary helps with new data: the twelve numbers of each camera (over 20 bytes a player), the hash (8 bytes) and the tick numbers.
+  - Still to do: let the build make that dictionary from a session, send one message a tick from a client, and put two ticks into a packet, because the packet's own 53 bytes are nearly half of it.
+- **A lost tick arrives a round trip late,** and one that is lost twice arrives two round trips late, because the host only sends a tick again when it is overdue. With 20% loss, a client can fall a second behind. Sending each tick together with the previous one would cover single losses without waiting.
+- **A site is made several times:** when the message is read, by each of a remote client's two simulations, and by the host. They could share one.
+- **Late inputs are combined.** The next tick uses the newest direction and all pressed buttons. No press is lost, but a press and a release that arrive together count as one tick.
+- **The client's lead is counted in ticks, not in time.** It keeps two spare ticks, and drops one after a second with more. This has not been tested on a real network, where the clocks of two machines also drift apart.
 
-## Accounts
+## Accounts and the menu
 
-- **Logging in and naming a character need the keyboard.** A player with
-  only a gamepad can choose an account that is remembered here and a
-  character it has, and no more: there is no keyboard on the screen.
-  The user chose this for a first version (2026-12-19).
-- **While someone types who they are, the keyboard is theirs:** a player
-  who plays with it stands still until they are done, as with the
-  settings panel.
-- **Remembering is per machine and for whoever is at it:** an account
-  that was remembered is anyone's who sits down there, on that host,
-  until its password is changed. It is asked for with a box that starts
-  unticked, and nothing forgets one but a password that has stopped
-  being right; there is nothing in the window to forget one with.
-- **A character's name is two to sixteen letters,** with a space, a
-  hyphen or an apostrophe between two of them, and no two on a host are
-  the same but for capitals. Only the letters a to z: the names of most
-  of the world's people are not names here yet. An account's name is
-  shown as it is kept, in small letters.
-- **A character cannot be renamed, deleted or given to another
-  account,** but by hand with the store tool; and an account has as
-  many as it likes.
-- **A new account's first character comes into the world where chance
-  puts it,** unless someone is already in: see players being hard to
-  bring together, under the network.
-- **A client whose host has gone stays where it is.** With nothing heard
-  from the host it looks ahead for two seconds and then stops, and after
-  ten the host is taken for gone: the readout says "host: not heard
-  from", and nothing else happens. It is not taken back to the menu, and
-  it does not join again when the host can be reached, though the host
-  has let its players go by then. Seen 2026-12-19 with a relay that
-  passed nothing for 14 s.
-- **The menu comes back only from before anyone has joined:** going
-  back from saying who the first player is. Once someone is in, leaving
-  a game is closing the window. The menu has nothing behind it but the
-  sky's colour, and neither has the window that asks who plays first.
-- **When playing or hosting cannot begin, the menu says only that it
-  could not,** and to look where the game was started for why: a port
-  that is taken, for one.
-- **What a client sends of a password lets whoever has it log in to that
-  host** until the password is changed: it is the password worked on
-  slowly with the name, the host's realm and the key the host showed, not
-  the password, so it is no use on another host, even one that says the
-  same realm, or for another name, and gives the password up only to
-  someone who works through guesses as slowly; but it is all the host
-  asks for. It is what `logins.txt` keeps of an account that asked to be
-  remembered, for the machine's owner alone to read. A way of showing one
-  knows it without sending it is for later.
-- **An account is the host's key's as well as its world's.** A password
-  is worked with the key the host shows (`identity.key`, beside the
-  world's folder). A world moved without it, or a host whose key is made
-  again, knows nobody's password any more: each has to be given again
-  with the store tool.
-- **A host that is met for the first time, and is not the host, is told
-  it** like the real one: see the transport's first meeting.
-- **Someone who keeps guessing at an account keeps its owner waiting.**
-  After a second wrong try for an account nothing is looked at for it for
-  a second, then two, up to a minute, whoever asks: the owner is told to
-  try again in a minute like the guesser. Five wrong tries and a client
-  is refused until it comes again; the client in the host's own program
-  may try for ever and never waits.
-- **Anyone can make an account,** as many as they like, on a host that
-  lets clients in.
-- **What the store tool changes of an account while a host has the
-  world open, the host may write over** when the account next gains a
-  character.
-- **A character that was named and then backed out of before the host
-  answered is made all the same,** and leaves at once: it is the
-  account's, and its name is taken.
-- **An account that may not fly may not go back to its start either**
-  (R, or a gamepad's back button): both are being put somewhere.
-- **Following the simulation needs no account,** but a client with no
-  player is told nothing of what is in the world: not the simulation,
-  not how anyone looks at it, and since 2026-12-20 no site either. It is
-  still told the level, which is the land's recipe.
-- **A site pops into view two kilometres off.** A client is shown a site
-  whole while a character of its players is within 256 m of it (kept to
-  384 m), and only what is seen of it from outside, about a twentieth
-  of the whole in memory, as far as 2 km (kept to 2.2 km); nothing
-  further off, though a tower can be seen from further on high ground.
-  The outside is still 5 MB a site, most of it the tower.
-- **A site through a portal is shown by how far it is, not by what is
-  seen.** A portal that led somewhere far off would show a site at its
-  far side from outside only, or not at all. The only portals there are
-  lead out of a dungeon to its own way out.
-- **A client's own simulation makes each site again whenever it comes to
-  hold a part the site is over,** and forgets it when it holds none:
-  0.2 ms a site, on the main thread. A client's stage makes the same
-  dungeon once more to show it.
-- **A site is the only kind of thing that can be put on the land.** What
-  is placed can be changed and taken away since 2026-12-20, each by its
-  own number, and only a rule of the simulation asks for it
-  (`sim:send_to_world`); but a site can be changed only to another dungeon in
-  the same place.
-- **A new character's first sites are waited for.** Where they come in is
-  chosen where something can be placed near, before they are in the
-  simulation, so that it is there when they first look: the host's tick
-  waits for the planner then, a few ms on level land and well under a
-  second on the map's own.
-- **A site's rule looks at everything near it every tick** to find the
-  characters among them. It shows on a client some way from its host,
-  which simulates about nine ticks for each one it is told. Every rule
-  that wants only the characters pays the same.
-- **A site remembers who was in it only while it is awake.** A character
-  taken out of a dungeon and put straight at its way out some time
-  later, as only an admin can be, counts as having come through.
-- **A key that someone holds outlives its lock.** When a site is changed
-  or taken away its keys and doors that lie go with it, and a key in a
-  character's hand is left: a site made again has the same number and
-  locks numbered the same, so such a key opens the new door.
+- **Logging in and naming a character need a keyboard.** With only a gamepad, a player can choose a remembered account and an existing character. There is no keyboard on the screen. The user chose this for the first version (2026-12-19).
+- **While someone types their login, the keyboard player's character stands still,** as with the settings panel.
+- **A remembered account can be used by anyone at that machine,** until its password changes. Remembering is off by default. Nothing in the window can forget an account.
+- **Character names only allow the letters a to z,** 2 to 16 of them, with single spaces, hyphens or apostrophes between them. Many real names are not possible. Names on a host must differ in more than capitals. Account names are shown in lower case.
+- **Characters cannot be renamed, deleted or moved to another account,** except with the store tool. The number of characters for an account is not limited.
+- **A new account's first character starts at a random place,** unless someone is already playing. See above about players meeting.
+- **The menu is empty behind its windows,** apart from the colour of the sky. So is the window that asks who plays first.
+- **The menu does not say why a game could not start,** for example because a port is in use. It only refers to the log.
+- **The proof of a password is enough to log in.** Anyone who gets it can log in to that host until the password changes. It is useless on other hosts and for other names, and finding the password from it takes many slow guesses. `logins.txt` has it for remembered accounts, readable only by the user. A method that proves the password without sending the proof is for later.
+- **Accounts depend on the host's key.** Passwords are combined with the key in `identity.key`, next to the world's folder. If a world is moved without it or the key is made again, every password must be set again with the store tool.
+- **A false host can collect proofs on the first visit.** See the transport's first connection below.
+- **Someone who guesses passwords also locks out the owner.** After two wrong attempts for an account, all attempts are refused for a second, then two, up to a minute. After five wrong attempts, a client is refused until it connects again. The client in the host's own program is never limited.
+- **Anyone can make any number of accounts** on a host that accepts clients.
+- **A running host can overwrite changes from the store tool** when the account next gets a character.
+- **Cancelling after naming a character still creates it,** if the host had not answered yet. It leaves at once, but its name is taken.
+- **An account that may not fly may not return to the start either** (R, or the gamepad's back button), because both move a character freely.
+- **A client without players receives the level but nothing else:** no simulation, cameras or sites.
+
+## What a client sees
+
+- **Sites pop into view at 2 km.** A client gets a whole site within 256 m of its players (and keeps it to 384 m), and only the outside up to 2 km (and keeps it to 2.2 km). From high ground a tower could be seen from further away. The outside is about a twentieth of the memory of the whole, but still 5 MB, mostly for the tower.
+- **A site seen through a portal depends on the player's distance to it.** A portal to a distant place would show only the outside of a site there, or nothing. All portals now lead from a dungeon to its own entrance.
+- **A client makes a site again each time it needs one,** which takes 0.2 ms on the main thread. The client's stage makes the same dungeon a second time for drawing.
 
 ## The transport
 
-- **A host met for the first time is taken for whoever answers.** Every
-  packet is sealed and each end knows the other by its key (Noise XX,
-  2026-12-18), and a client remembers the key of each host it has met;
-  but the first time, nothing says the key is the right host's. When a
-  host's key changes, its line is taken out of `hosts.txt` by hand.
-- **A refusal is not sealed:** someone who sees a client's hello can
-  answer it with one before the host does. And each hello costs the host
-  three workings of keys before the sender has shown it is there, up to
-  256 unfinished at once: a cookie that costs nothing would come first.
-- **A client's keys are a file anyone who can read it can use,** kept
-  for its owner only (`identity.key`; a host's is `host.key` with its
-  world). A client with no window and no `--keep` is someone new every
-  time.
-- **The keys come from `std::random_device`,** which is the machine's own
-  source on Linux; to be looked at on Windows.
-- **Monocypher's licence is not in what players get.** It is in the
-  public domain where that can be, and two-clause BSD elsewhere.
-- **Nothing holds back for a crowded network:** a connection sends up to
-  sixteen packets a tick, about a megabyte a second, whatever becomes
-  of them.
-- **A packet is taken for lost by time alone,** twice as long as answers
-  take and four ticks more. What is lost of the stream is slow to go
-  again; counting later packets was tried and sent a great deal twice
-  when many packets go in one tick.
-- **IPv4 only, and sockets as POSIX has them only.** The Windows build
-  needs its own.
-- **Sockets are asked once a tick, on the thread that ticks.**
+- **The first connection to a host trusts whoever answers.** Packets are sealed, both sides have keys (Noise XX, 2026-12-18), and a client remembers the key of every host. But nothing confirms the key the first time. If a host's key changes, its line in `hosts.txt` has to be deleted by hand.
+- **Refusals are not sealed.** Someone who sees a client's hello can refuse it before the host answers. Each hello also costs the host three key computations before the sender has proved its address, for up to 256 unfinished connections. A cheap cookie should come first.
+- **A client's key is a plain file** (`identity.key`, also for a host), readable only by the user. Whoever can read it can use it. A client without a window or `--keep` gets a new key every time.
+- **Keys come from `std::random_device`,** which uses the system's source on Linux. This should be checked on Windows.
+- **There is no congestion control.** A connection sends up to 16 packets a tick, about 1 MB/s, whether they arrive or not.
+- **Lost packets are detected only by time:** after twice the round trip and four ticks. So the stream resumes slowly after a loss. Detecting losses from later packets was tried, but sent too much twice when one tick has many packets.
+- **IPv4 only.**
+- **Sockets are read once a tick, on the thread of the simulation.**
 
-## Game rules in the machinery
+## Game rules in the general code
 
-The user asked on 2026-12-18 for what is specific to the game to be kept
-apart from what simulates and replicates, with only a few things assumed
-about the game. Since 2026-12-19 the machinery of a session
-(`src/session`, and the client's ways to a host and its tape) reads one
-thing of the game's, `src/game/seam.h`, and `build.py lint` fails if it
-names anything else. These are the places where the line is still not
-clean.
+On 2026-12-18 the user asked for the game's own rules to be separate from simulating and replicating. Since 2026-12-19 the code for sessions (`src/session`, and the client's connections and tape) uses only `src/game/seam.h` from the game, and `build.py lint` checks this. These places are not separate yet:
 
-- **The player's character and portals are still built into the
-  partitions.** Since 2026-12-19 keys, doors and baddies are objects
-  with rules in scripts (`assets/kinds`), on machinery that knows none of them
-  (`sim/objects.*`), and the character's rule is apart from the physics
-  engine (`sim/character.*` behind `sim/body.h`). But `sim/sim.cpp` still
-  makes the character's body, steps it and carries it through portals
-  itself, and the character's rule names keys and doors by their kinds. A
-  character owns objects, by its id, and is not itself among them: it is
-  taken out and destroyed by the host, not by a turn.
-- **The client's ways to a host and its tape are machinery kept in the
-  client's folder** (`client/host_connection.*`, `client/tape.*`), since they are
-  made from what the client is started with.
-- **A welcome says which object in the simulation is the player's, and so
-  does being seated:** the game's message and the machinery's each carry
-  it. And since a character's id in the simulation is its number
-  (2026-12-19), a welcome says that number twice.
-- **The game's half of a host is one class** (`game::Host`): accounts,
-  who plays as what, sites, where a new player stands,
-  modes, the bot and keeping the world. It is all the game's, but it is
-  a great deal in one place.
-- **The stage waits for the game's own answers by name:** a seat knows
-  it was put somewhere by finding its character near where it asked,
-  and joining and choosing each have their own way of waiting for a host
-  that is some way off.
+- **The player's character and portals are built into the partitions.** Keys, doors and baddies are objects with scripts (`assets/kinds`), and the character's rules are separate from the physics engine (`sim/character.*`, `sim/body.h`). But `sim/sim.cpp` still makes the character's body, steps it and moves it through portals, and the character's rules name keys and doors. A character owns objects by its id but is not an object itself, and the host adds and removes it.
+- **The client's connections and tape are general code in the client's folder** (`client/host_connection.*`, `client/tape.*`), because they are made from the client's options.
+- **The player's id is sent twice,** in the game's welcome and in the general message about the seat. The welcome also has the character's id twice, because it is the same as its number (2026-12-19).
+- **`game::Host` does too much:** accounts, characters, sites, starting places, modes, the bot and saving.
+- **The stage recognizes the game's answers indirectly.** It knows that a character was moved because it appears near the requested place. Joining and choosing a character each wait for a remote host in their own way.
 
 ## Portals
 
-- **The camera jumps through a portal when it loses sight of the
-  character** through the doorway before its own eye gets there: the
-  character turning off along the far side straight after going through,
-  as the bot does. It is carried over where it is, which can be inside the
-  ground on the far side.
-- **A faint seam shows where the two halves of a character in a doorway
-  meet,** from the shading either side.
-- **Only one doorway at a time is seen through:** the nearest in sight,
-  within 100 m. Any other doorway in sight is drawn as a flat panel of the
-  sky's colour, and so is a doorway seen through a doorway.
-- **What is seen through a doorway is only what is already loaded.** Every
-  way out leads to the stone beside its own dungeon, close by, so this does
-  not show yet; a portal that leads far would show the land round the
-  camera, not round where it leads.
+- **The camera can jump through a portal,** if it loses sight of the character through the doorway before its own eye is through. That happens when the character turns to the side right after going through, as the bot does. The camera can then be in the ground on the other side.
+- **A character in a doorway has a faint seam** where its two halves meet, because their shading differs.
+- **Only one doorway shows its view:** the nearest visible one within 100 m. Others are flat and have the colour of the sky, including a doorway seen through a doorway.
+- **A doorway only shows what is already loaded.** All exits lead to a place near their own dungeon, so this is not visible yet. A portal to a distant place would show the land around the camera instead.
 
 ## Frame rate
 
-- **The world scene keeps the graphics card busy about 11 ms a frame** in
-  a 1280x720 window at twice the pixels (2560x1440): about 90 fps, short
-  of the 120 Hz screen. The game's own work is about 1 ms of that, and
-  presenting frames differently changes nothing. Measured 2026-12-16 on
-  the Radeon 8060S, with a Sunshine stream running.
-- **Some sessions run at a flat 20 fps for no known reason.** On
-  2026-12-16 every session from 21:03 on held exactly 3 ticks a frame,
-  inside a dungeon and out; the ones before held a flat 60. Those
-  recordings replay at about 90 fps here, over the same stream. Seen in
-  bzr too, possibly to do with focus. The readout at the top left of the window now says whether
-  a frame waits on the graphics card or on the screen: look there the
-  next time. Seen again 2026-12-20: two sessions with a bot, begun from
-  a shell outside the desktop and so never given the keyboard, each ran
-  at 50 ms a frame from first to last on the 120 Hz screen, the main
-  thread working 1.2 ms of each and waiting 49.
-- **Giving the graphics card a site's meshes takes one frame some 26
-  ms.** A site is about 2.4 million corners, 110 MB as the card has
-  them. Making them is done aside now, but they are copied into the
-  card's memory in one piece as the next frame is drawn
-  (`upload_meshes` in renderer.cpp; `render.meshes` in the log). To be
-  copied over several frames before the site is first drawn, or the
-  site made of fewer corners.
-- **Every batch of land tiles holds its frame up 5 to 9 ms.** Before
-  any mesh is written, the renderer waits until the graphics card has
-  finished everything it was given, though tiles that are new are not
-  drawn from yet. It happens each time the camera has gone a block
-  further. Measured 2026-12-20 in a window.
-- **A site is in the simulation some frames before it is seen.** Its
-  meshes take about 150 ms to make aside, and until they are made the
-  cutting, the rooms and the portals are not drawn or looked into,
-  though a character can already fall into them.
-- **On the map's land, a tick that brings new ground takes 2 to 9 ms,**
-  and the host's cutting the land for a new site 3 to 12. Both are
-  inside the simulation's tick, where work cannot be spread by the
-  clock. The level land the game uses now does neither.
-- **Nothing puts work that matters now before work that can wait.** Work
-  aside is done in the order it was asked for, so a site nobody will
-  see for a minute is made before tiles under the camera. Not seen to
-  matter yet.
+- **The world takes the GPU about 11 ms a frame** in a 1280x720 window with double pixel density (2560x1440), about 90 fps on a 120 Hz screen. The game's own work takes about 1 ms, and other ways of presenting frames made no difference. Measured on 2026-12-16 on the Radeon 8060S, with a Sunshine stream running.
+- **Some sessions run at exactly 20 fps for an unknown reason.** On 2026-12-16 every session from 21:03 on had exactly 3 ticks a frame, in dungeons and outdoors, and earlier ones had 60 fps. The recordings of those sessions replay at about 90 fps with the same stream. bzr had this too, possibly because of window focus. On 2026-12-20 two bot sessions, started from a shell outside the desktop and never focused, took 50 ms for every frame on the 120 Hz screen, of which the main thread worked 1.2 ms and waited 49. The readout now shows whether a frame waits for the GPU or the screen, so look there next time.
+- **Uploading a site's meshes takes about 26 ms in one frame.** A site has about 2.4 million vertices, 110 MB on the GPU. The meshes are made in the background, but copied all at once (`upload_meshes` in renderer.cpp, `render.meshes` in the log). The copy should be spread over several frames, or the site should have fewer vertices.
+- **Every batch of land tiles delays its frame by 5 to 9 ms,** each time the camera has moved by a block. The renderer waits for the GPU to finish everything before it writes a mesh, although new tiles are not in use yet. Measured on 2026-12-20 in a window.
+- **A site exists in the simulation before it is visible.** Its meshes take about 150 ms to make. Until then the entrance, rooms and portals are not drawn, but a character can already fall in.
+- **New ground on the map's land takes 2 to 9 ms of a tick,** and cutting the land for a new site takes the host 3 to 12 ms. Work in a tick cannot be spread over time. The flat land that the game uses now has neither cost.
+- **Background work has no priorities.** It runs in the order it was requested, so a site that nobody will see for a minute can delay tiles under the camera. This has not been a visible problem yet.
 
 ## The picture
 
-- **HDR has not been judged by eye.** Built 2026-12-17: with `screen.hdr`
-  on and the desktop's HDR on, the screen is sent HDR10, white at 203
-  nits times the desktop's white, and told the frame's brightest is the
-  white times the headroom SDL says (here 1572 nits). In bzr, KWin dimmed
-  white to 0.71 when told a brightest the frame did not reach; bzr's last
-  version told the brightest anyway. Compare the interface's white with
-  HDR on and off; if HDR's is dimmer, tell the screen the white instead
-  (`send_hdr_metadata` in renderer.cpp).
-- **Light past white has no chosen look.** Nothing in the world is
-  brighter than white yet. `present.slang` bends what would be, channel
-  by channel, toward the brightest the screen shows: a stand-in. FSR 3
-  gathers frames in a squeezed form of the light, as AMD's HDR input
-  asks, so the edges brightened by averaging past white that bzr saw with
-  multisampling should not come back; not seen either way.
-- **The render scale is set by hand.** Next: time the frame
-  on the graphics card and choose the scale from that, with
-  `render_scale = 0` meaning so and the default. FSR 4 when AMD ships it
-  for Linux.
-- **The 8-bit picture is not dithered,** so a smooth gradient could show
-  bands. None seen yet.
+- **HDR has not been judged by eye.** Built on 2026-12-17. With `screen.hdr` and the desktop's HDR on, the screen gets HDR10, with white at 203 nits times the desktop's white. The reported maximum brightness is that white times SDL's headroom (1572 nits here). In bzr, KWin dimmed white to 0.71 if the frames did not reach the reported maximum, and bzr's last version still reported it. Compare the white of the interface with HDR on and off. If it is dimmer with HDR, report the brightness of white instead (`send_hdr_metadata` in renderer.cpp).
+- **Light brighter than white has no designed look.** Nothing in the world is that bright yet. `present.slang` bends each channel towards the screen's maximum, as a placeholder. FSR 3 combines frames in a compressed form of the light, as AMD requires for HDR, so the bright edges that bzr had with multisampling should not appear. Neither has been seen.
+- **The render scale is set by hand.** Next: measure the GPU time and choose the scale from it, with `render_scale = 0` for automatic as the default. Use FSR 4 when AMD releases it for Linux.
+- **The 8-bit picture is not dithered,** so smooth gradients could show bands. None seen yet.
 
 ## Recordings
 
-- **Every player's camera is in what every client is told,** so it is in
-  every recording, but there is no way yet to choose to see as another
-  player does: a replay shows the panes the session had.
-- **A recording is about 9 kB a second of play while the character
-  moves** (450 kB for 3000 frames alone in the first dungeon: 90 bytes a
-  tick of what the host told and 40 of the camera, most of both the
-  names of their fields), where one of device events was next to
-  nothing; twenty are kept. On a host some way off that loses some of
-  what it sends, every tick told again is kept too: 570 kB for 520
-  frames at one in twenty lost. A terser way of writing what goes
-  between machines, and packing it, are for later (the user,
-  2026-12-19).
+- **A replay only shows the panes of the session.** Recordings have every player's camera, but there is no way to choose another one yet.
+- **Recordings are large:** about 9 kB for each second of movement (450 kB for 3000 frames alone in the first dungeon, with 90 bytes a tick from the host and 40 for the camera, mostly field names). Twenty are kept. On a remote host with losses, repeated ticks are recorded too: 570 kB for 520 frames with 5% loss. A shorter format and compression are for later (the user, 2026-12-19).
 
 ## The log
 
-- **A log's last lines are not in its file until later.** The file is
-  written as files are, a few thousand bytes at a time, and at once only
-  after an error. A host with no window says its address and its key in
-  its log, and they are not there to read until much more has been said or
-  the host stops (`--log -` shows them); and a program that dies without
-  ending loses what it had not yet written.
-- **Not everything goes to the log.** SDL still writes what it has to say
-  to the terminal; the programs that check and the tools print as they
-  did, which is their result.
-- **Nothing in the game shows the log.** It is read as a file.
+- **The last lines of a log reach its file late.** The file is written in blocks of a few thousand bytes, and at once only after an error or in a crash. A host without a window logs its address and key, but they are not in the file until more has been logged (`--log -` shows them at once). If the program is killed, the last lines are lost.
+- **Some messages are not in the log.** SDL writes to the terminal.
+- **The game cannot show its log.** It has to be read as a file.
 
 ## Simulation
 
-- **When a site is placed depends on the clock.** The search for the next
-  site runs on another thread and is taken up at the first tick after it
-  finishes, so the tick a new site appears on, and becomes solid, varies
-  from run to run. Clients are told the tick, so they agree with their
-  host, and a recording plays as its session went; but the same session
-  played twice from the start would not place it at the same tick.
-- **Falling more than 0.25 s behind drops the rest.** A frame runs at most
-  15 ticks, and time past that is not made up: the world runs slower than
-  the clock. Alone that is harmless; shared, a machine behind the others'
-  ticks would have to catch up or be put right, and nothing does that yet.
-- **Partitions step one after another, on one thread.** Each has what it
-  needs to step by itself: its own characters, and the others as they
-  stood when the tick began. But the scratch memory the physics engine is
-  given is shared, and the ground's shapes are made as they are gathered;
-  stepping them on several threads needs scratch memory for each thread.
-- **Characters are solid to each other, and to the objects that walk, and
-  none can shove another.** Whether one should, or should stand on
-  another, has not been tried by anyone playing.
-- **Baddies come from one line in the host:** one for each new character,
-  a few metres from where it begins on the land (`Host::put_baddie`), to
-  show that a scripted object works. Nothing puts them where a site's
-  content would, and a level on its own has none.
-- **An object has one of two bodies or none:** a still box, or one that
-  walks, which is a character's capsule moved by the character's own rule
-  and no faster than a run. Nothing says how a kind looks either: the
-  client draws whatever walks as a red character, with no shadow, and keys
-  and doors as it always drew them.
-- **How far objects are stepped and seen is by whole columns of sectors,**
-  not by distance: everything over the nine columns round a character has
-  its turn, and a rule may look as far as those reach, 256 m to 512 m. The
-  100 m or so that was talked of is not a limit anywhere.
-- **Every object in the world is gone through to draw a frame,** once for
-  each pane, to find the keys and doors (`Simulation::objects`); and the
-  objects of nine columns are gone through each tick for each partition, to
-  find the still ones. Fine with a few sites; to be found by where they
-  are when there are many.
-- **The rules of kinds are read from `assets/kinds` under the folder the
-  game is run from.** Run from anywhere else there are no keys, doors or
-  baddies, and one line on the terminal says so.
-- **An object that some turn changes every tick shuts out the turns after
-  it.** An object is changed by one turn in a tick, the first in the order
-  they are taken (`sim/object.h`), and a turn that comes after and would
-  change it comes to nothing, all of it. That is what keeps two from
-  having the same coins. What a player uses has its turn before
-  all the others, so it is not shut out; but an object whose own rule sets
-  something on it each tick is then never changed by an object that comes
-  after. Knowing what each turn read, and failing it only if that has
-  changed, would put it right.
-- **A press to use something can be lost on a bad connection:** 2 in 40
-  where a tenth of all that is sent is lost and it comes out of order.
-  The client shows it done and then not. It is never done twice.
-- **Only one thing can be used in a tick,** and of two pressed for in
-  ticks that the host takes together, the later is.
-- **What is nearest is what is used,** so a door that cannot be opened
-  keeps a key a little further off from being taken until the player
-  turns or steps away.
-- **What is dropped is hidden from straight behind.** It lies 0.8 m before
-  the character, which stands between it and the camera until either
-  turns.
-- **Dropping over nothing does nothing, and nothing says so:** with no
-  ground within 64 m below, as when flying high, the object stays in
-  hand.
-- **An object that is held has no turn and hears nothing.** What is said to
-  it goes unheard. It can be used by the character that holds it.
-- **A key held by a character that is away is out of the world.** In a
-  kept world the door it opens stays shut for everyone until its holder is
-  back. A level on its own gives a leaver's keys back; a kept world does
-  not, as it never did.
-- **A column that has gone to rest stays in the host's memory until the
-  host stops** (`game::ColumnStore`), beside its record in the store. It is not
-  in the simulation, hashed or sent, but a host that runs long with
-  players going far holds every column they have been near. Letting one
-  go once the store has it needs the store to say that a batch was
-  written, which it does not yet.
-- **A column's record is read as the column wakes, inside the tick,** and
-  reading the store waits for whatever is still being written to it. Not
-  seen to take long yet. The way out is to tell ahead which columns will
-  be wanted: a column wakes a sector away from the nearest character, so
-  the columns just beyond those that are awake, the way a character is
-  heading, can be read aside (`work::start_task`) before they are needed. A
-  column then wakes on the same tick as it does now, with what was read
-  ahead, and the tick reads the store itself, waiting, only for one that
-  was not foreseen: through a portal, or as a player comes in.
-- **A column whose record cannot be read wakes with nothing,** with a line
-  on the terminal, and is kept over as it then stands.
-- **What is said to an object at rest goes unheard,** and nothing tells the
-  sender. Only the world, speaking to a partition by its place, wakes
-  one.
-- **The character sometimes stops dead on the made-up land,** on the
-  ground, often going downhill, and stays exactly where it is until it
-  jumps. Found 2026-12-18 in the headless check's walk, which it held for
-  0.8 s. In a trial of 200 walks of 30 s it happened 4 to 7 times, at each
-  of four heights from 174 m to 2,734 m: about once in 15 to 25 minutes of
-  walking, and no likelier high up. Not tried on the land of the map or in
-  a dungeon, and not looked into.
-- **A world kept another way than the program keeps one is moved aside,
-  not brought over.** There is a number for the way it is kept
-  (`world/format`), and when it differs the store is renamed and a new one
-  begun. Steps that bring an old world over are for when one matters.
+- **The tick on which a site appears depends on the clock.** The search runs on another thread, and its result is used in the first tick after it finishes. The host sends the tick, so clients and recordings agree with it, but playing the same session again from the start would give other ticks.
+- **Delays of more than 0.25 s are dropped.** A frame runs at most 15 ticks, and the rest of the time is lost, so the world runs slower than the clock. That is harmless alone. In a shared game, a slow machine would have to catch up or be corrected, and nothing does that yet.
+- **Partitions step one after another on one thread.** Each has all it needs to step alone: its own characters, and the others as they were when the tick began. To use several threads, each needs its own scratch memory for the physics engine, and the shapes of the ground, which are now made as they are collected, must allow for it.
+- **Characters cannot push each other or walking objects.** They are solid to each other. Whether they should push, or stand on each other, has not been tried in play.
+- **Baddies come from one line in the host:** one for each new character, a few metres from its start (`Host::add_baddie`), to show that scripted objects work. Sites have none, and neither do single levels.
+- **Objects have only two kinds of body:** a still box, or a walking capsule that moves like a character and never faster than a run. Kinds do not define their appearance either. The client draws everything that walks as a red character without a shadow, and has its own drawing for keys and doors.
+- **The range of objects is counted in whole columns, not distance.** Everything in the nine columns around a character gets turns, and a script can look equally far, which is 256 to 512 m. The planned limit of about 100 m does not exist.
+- **Drawing a frame goes through every object in the world,** once for each pane, to find the keys and doors (`Simulation::get_objects`). Each partition also goes through the objects of nine columns in every tick, to find the still ones. That is fine for a few sites, but they should be found by position when there are many.
+- **An object that changes in every tick blocks later turns.** Only one turn can change an object in a tick, the first in the order (`sim/object.h`), and a later turn that tries is dropped completely. That prevents two objects from getting the same coins. Objects that a player uses go first, so they are not affected. But if the script of an object changes it in every tick, objects later in the order can never change it. The solution is to record what each turn read, and drop it only if that changed.
+- **Using an object can fail on a bad connection:** 2 of 40 times with 10% loss and packets out of order. The client shows the result and then takes it back. It never happens twice.
+- **Only one object can be used in a tick.** If the host receives two uses for one tick, it takes the later one.
+- **The nearest object is always the one that is used.** A door that cannot be opened prevents a player from taking a key slightly further away, until they turn or move.
+- **A dropped object is hidden behind the character.** It lies 0.8 m in front, so the character is between it and the camera until one of them turns.
+- **Dropping an object in the air does nothing, without a message.** If there is no ground within 64 m below, for example when flying high, the character keeps it.
+- **Held objects get no turns and no messages.** Messages to them are lost. The character that holds one can use it.
+- **A key held by an absent character is not in the world.** In a saved world, its door stays shut for everyone until that character returns. A single level puts the keys of a leaving player back.
+- **Unloaded columns stay in the host's memory until it stops** (`game::ColumnStore`), as well as in the store. They are not simulated, hashed or sent, but a long-running host keeps every column that any player was near. To remove one, the store must report when a batch is written, which it does not do yet.
+- **A column is read from the store inside the tick in which it wakes,** and that waits for pending writes. It has not been slow yet. The solution is to read ahead: a column wakes when a character is one sector away, so the columns beyond, in the direction of movement, can be read in the background (`work::start_task`). It would wake on the same tick as now, and the tick would only have to wait after a portal or when a player joins.
+- **A column that cannot be read wakes up empty,** with a line in the log, and is then saved in that state.
+- **Messages to objects at rest are lost,** and the sender is not told. Only the host can wake a partition, by sending it a message.
+- **The character sometimes gets stuck on the trial land.** It stops on the ground, often while going downhill, and stays there until it jumps. Found on 2026-12-18 in the walk of the check, where it lasted 0.8 s. In 200 test walks of 30 s it happened 4 to 7 times at each of four heights from 174 to 2,734 m, about once in 15 to 25 minutes of walking, and height made no difference. It was not tested on the map's land or in dungeons, and the cause is unknown.
 
 ## Checks
 
-- **The simulation's checksum (`CHECK_CHECKSUM`) has only been checked on
-  x86-64 Linux.**
-- **The render checks are slow on software Vulkan.** With FSR 3 a
-  headless run draws its last 8 frames, not one. On llvmpipe here (32
-  threads) the seven take 5.6 s together, the doorway alone 5.4 s,
-  against 1.1 s on the Radeon (2026-12-17). A machine with fewer threads
-  would take longer.
-
-## Packages
-
-- **`build.py package` carries only the fonts' and FidelityFX's
-  licences.** SDL, Luau, Jolt, LMDB, Zstandard, the Vulkan Memory Allocator, volk
-  and vk-bootstrap are built into the programs too, and their licences ask
-  for their notices to go with them.
+- **The simulation's checksum (`CHECK_CHECKSUM`) has only been checked on x86-64 Linux.**
+- **The render checks are slow with software Vulkan.** With FSR 3, a run without a window draws its last 8 frames. On 2026-12-17, seven pictures took 5.6 s together with llvmpipe on 32 threads, of which the doorway took 5.4 s, compared to 1.1 s on the Radeon. Machines with fewer threads take longer.
 
 ## Interface
 
-- **A modal window is moved through with the D-pad, not the left stick.**
-  The stick is taken while one is open, so the character stops, but it
-  moves no focus.
-- **The interface's scripts are read from `assets/interface` under the
-  folder the game is run from,** as the map is. Run from anywhere else, the
-  window shows an error where the readout would be.
-- **Text does not wrap.** A line is drawn as given. The settings panel
-  shows each setting's help in the lines its help was broken into in the
-  code, so a long one makes the panel wider.
-- **The settings panel moves every number by a free slider.** A setting
-  that is a whole number, such as the most frames a second, moves through
-  fractions, and none can be typed exactly. Settings say no step, and the
-  panel has no field for a number.
-- **The settings panel's arrows write the settings file at each step,**
-  where a slider dragged by the mouse writes it once it is let go.
+- **The left stick does not move the focus in a modal window.** Only the D-pad does. The character stops, because the window takes the stick.
+- **Text does not wrap.** The settings panel shows each description with the line breaks from the code, so a long line makes the panel wider.
+- **Sliders in the settings panel do not use steps.** A whole number, such as the highest frame rate, moves through fractions, and no exact number can be typed. Settings do not define a step, and the panel has no field for numbers.
+- **The settings panel's arrows save the file at every step.** A slider moved with the mouse saves it once, when it is released.
 
 ## Luau types
 
-- **What an object carries is not checked where another reads it, nor
-  where it is made.** A kind says what its own objects carry, and is taken
-  at its word (`assets/types/sim.luau`): one laid without its `lock` is
-  found out only when the script runs.
-- **A request's fields that are left out are not refused where it is
-  asked,** only by the checker: the game takes what is missing as empty,
-  nought or false. A name there is no request of, or a field of the wrong
-  kind, stops the scripts with an error.
-- **The types written for what the client says and what may be asked
-  carry no words about each field** (`assets/interface/types/host.luau`):
-  those are in `src/interface/facts.h` and `requests.h`.
-- **The settings file has no type yet.** A hand-edited settings file is
-  checked only by the settings module as it reads it.
+- **The values of an object are not checked when another script reads them, or when an object is made.** A kind declares the values of its own objects, and nothing verifies them (`assets/types/sim.luau`). A key made without its `lock` is only noticed when the script runs.
+- **Missing fields in a request are only found by the type checker.** The game treats them as empty, zero or false. An unknown request or a field of the wrong type stops the scripts with an error.
+- **The generated types for facts and requests have no descriptions** (`assets/interface/types/host.luau`). Those are in `src/interface/facts.h` and `requests.h`.
+- **The settings file has no type.** Only the settings code checks it, when it is read.
 
 ## Interface text
 
-- **How heavy text looks was judged by eye from one picture**, on one
-  screen: 0.1 px of added weight at 10 px to the em, none from 24 px, and
-  the coverage adjusted by the text's brightness (overlay.slang's
-  `adjust_coverage`). To be looked at again with real interface text.
-- **A glyph not made ahead is made on the drawing thread** the first time
-  it is drawn, which costs a little time in that frame. Only printable
-  ASCII and Latin-1 are made ahead.
-- **The first glyph on each page of fields waits for the graphics card to
-  go idle,** so that every frame's binding of the pages can change. Once a
-  page, at most 8 times a session.
-- **Glyphs past 8 pages are not drawn,** with one message. Unlikely with
-  one face and Latin text.
-- **A glow or a soft shadow reaches only as far as the fields do:** a
-  quarter of an em from text smaller than 40 pixels to the em, an eighth
-  from display text, which is 5 pixels at 40. A wider glow needs fields
-  that reach further, which costs room on the pages.
-- **Display text is made on the drawing thread,** none of it ahead, the
-  first time each glyph is drawn at 40 pixels to the em or more.
+- **The weight of text was judged by eye from one picture** on one screen: 0.1 px of extra weight at 10 px to the em, none from 24 px, and a correction for the brightness of the text (`adjust_coverage` in overlay.slang). It should be checked again with the real interface.
+- **Glyphs outside ASCII and Latin-1 are made on the drawing thread** the first time they are drawn, which takes a little time in that frame.
+- **The first glyph on each glyph page waits for the GPU to be idle,** because every frame's bindings change. That happens at most 8 times in a session.
+- **Glyphs beyond 8 pages are not drawn,** with one message in the log. That is unlikely with one font and Latin text.
+- **Glows and soft shadows have a limited reach:** a quarter of an em for text below 40 px to the em, and an eighth for larger text, which is 5 px at 40. A wider glow needs larger distance fields, which take more room on the pages.
+- **Large text is always made on the drawing thread,** the first time each glyph is drawn at 40 px to the em or more.

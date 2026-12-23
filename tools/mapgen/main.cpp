@@ -42,7 +42,7 @@ struct Options {
     float rivers = 5000.0F;
     // See MapSettings.
     float relief = 3.0F;
-    // Metres of sediment that make ground count as laid down.
+    // Metres of sediment that make ground count as sediment.
     float laid = 10.0F;
     // The width of the pictures.
     std::int32_t pixels = 2048;

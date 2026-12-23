@@ -808,7 +808,7 @@ bool check_baddie() {
     }
     const std::vector<sim::ObjectInfo> came = find_baddies(simulation);
     if (came.size() != 1) {
-        std::fprintf(stderr, "ersatsz-simcheck: the baddie that was placed is not there\n");
+        std::fprintf(stderr, "ersatsz-simcheck: the placed baddie does not exist\n");
         return false;
     }
     const world::Vec3 off =
@@ -1033,7 +1033,7 @@ bool check_ownership() {
                           world::add_offset(at, {12.0F, 0.0F, 0.0F}));
     steps(2);
     expect(count_on_ground(simulation.save(), "key") == 1,
-           "an object put on the ground is not there");
+           "an object put on the ground does not exist");
     static_cast<void>(simulation.remove_character(kOther));
     simulation.add_character(kOther, world::add_offset(at, {12.0F, 0.0F, 0.0F}));
     steps(2);

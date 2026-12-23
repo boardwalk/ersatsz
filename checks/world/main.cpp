@@ -1737,7 +1737,7 @@ void check_map_beds() {
     }
     expect(smooth_same, "beds do not move the ground of uniform rock");
     expect(highest_wall > 4 * world::kStepsPerMetre, "a hillside with beds has a wall");
-    expect(no_walls_buried, "beds do not show under ground that water laid down");
+    expect(no_walls_buried, "beds are not visible under sediment");
 
     const world::Land land = {
         .center = wall,
