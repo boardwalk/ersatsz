@@ -40,7 +40,6 @@
 #include <filesystem>
 #include <format>
 #include <iterator>
-#include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -148,14 +147,9 @@ std::uint8_t get_reverse_turn(const world::Portal& portal) {
 using bindings::Device;
 using bindings::get_device;
 using bindings::kKeyboard;
+using PieceGroup = view::LevelMeshes::PieceGroup;
 
 constexpr float kFadeInSeconds = 2.0F;
-
-// Identifies pieces that are drawn together.
-std::uint32_t get_first_mesh(const view::LevelMeshes::PieceGroup& placed) {
-    return placed.meshes.empty() ? std::numeric_limits<std::uint32_t>::max()
-                                 : placed.meshes.front().value;
-}
 
 // The radius of the planet the land is drawn curving on, and the distance over
 // which haze hides it, in metres.
@@ -712,35 +706,31 @@ public:
         }
     }
 
-    // Adds newly placed sites to what this seat draws. `fade` fades them in.
+    // Until the character is in the simulation.
+    [[nodiscard]] bool is_arriving() const {
+        return awaiting_character_;
+    }
+
+    // Draws the current sites. `fade` fades in the ones that were not drawn
+    // before.
     void show_sites(bool fade) {
-        // Keep the opacity of pieces already shown, and fade in new ones.
-        std::vector<view::LevelMeshes::PieceGroup> pieces = shared_.level_meshes.pieces;
-        bool changed = pieces.size() != meshes_.pieces.size();
-        for (view::LevelMeshes::PieceGroup& each : pieces) {
-            if (each.meshes.empty()) {
-                continue;
-            }
-            const auto shown =
-                std::ranges::find(meshes_.pieces, each.meshes.front().value, get_first_mesh);
+        std::vector<PieceGroup> pieces = shared_.level_meshes.pieces;
+        for (PieceGroup& each : pieces) {
+            // A site gets new meshes when its exterior is swapped for the whole
+            // site, or back. That must not be seen, so go by its number.
+            const auto shown = std::ranges::find(meshes_.pieces, each.site, &PieceGroup::site);
             if (shown != meshes_.pieces.end()) {
                 each.shown = shown->shown;
-                continue;
-            }
-            changed = true;
-            if (fade) {
+            } else if (fade && each.site) {
                 each.shown = 0.0F;
-                fading_pieces_.push_back({.mesh = each.meshes.front(), .progress = 0.0F});
+                fading_sites_.push_back({.number = *each.site, .progress = 0.0F});
             }
         }
         meshes_.pieces = std::move(pieces);
-        std::erase_if(fading_pieces_, [&](const FadingPiece& appearing) {
-            return std::ranges::find(meshes_.pieces, appearing.mesh.value, get_first_mesh) ==
+        std::erase_if(fading_sites_, [&](const FadingSite& appearing) {
+            return std::ranges::find(meshes_.pieces, appearing.number, &PieceGroup::site) ==
                    meshes_.pieces.end();
         });
-        if (!changed) {
-            return;
-        }
         // The indices of the spaces may have changed.
         current_place_ = std::nullopt;
         current_place_ = find_place(focus_);
@@ -1095,17 +1085,17 @@ private:
     }
 
     void update_fades(float seconds) {
-        for (FadingPiece& appearing : fading_pieces_) {
+        for (FadingSite& appearing : fading_sites_) {
             appearing.progress =
                 ease::move_toward(appearing.progress, 1.0F, seconds / kFadeInSeconds);
             const auto piece =
-                std::ranges::find(meshes_.pieces, appearing.mesh.value, get_first_mesh);
+                std::ranges::find(meshes_.pieces, appearing.number, &PieceGroup::site);
             if (piece != meshes_.pieces.end()) {
                 piece->shown = ease::ease_in_out(appearing.progress);
             }
         }
-        std::erase_if(fading_pieces_,
-                      [](const FadingPiece& appearing) { return appearing.progress >= 1.0F; });
+        std::erase_if(fading_sites_,
+                      [](const FadingSite& appearing) { return appearing.progress >= 1.0F; });
     }
 
     // Doors that are shut and keys that nobody holds, coloured by lock.
@@ -1373,11 +1363,11 @@ private:
     world::Position start_;
     world::Position feet_before_;
     // `progress` goes from 0 to 1.
-    struct FadingPiece {
-        render::MeshId mesh;
+    struct FadingSite {
+        std::uint32_t number = 0;
         float progress = 0.0F;
     };
-    std::vector<FadingPiece> fading_pieces_;
+    std::vector<FadingSite> fading_sites_;
     bool wireframe_ = false;
     // The character after the last two ticks.
     sim::CharacterView previous_;
@@ -2217,6 +2207,10 @@ private:
                              : "That's not the right password.";
     }
 
+    [[nodiscard]] bool is_anyone_arriving() const {
+        return std::ranges::any_of(seats_, [](const auto& seat) { return seat->is_arriving(); });
+    }
+
     [[nodiscard]] Seat* find_seat_with(Device device) const {
         const auto found = std::ranges::find_if(
             seats_, [&](const auto& each) { return each->get_device() == device; });
@@ -2410,8 +2404,12 @@ private:
             }
             places::add_spaces(level, shown.site.dungeon);
             std::ranges::copy(shown.site.dungeon.portals, std::back_inserter(shared_.portals));
-            shared_.level_meshes.pieces.push_back(
-                {.meshes = shown.pieces, .place_meshes = shown.places, .origin = shown.origin});
+            shared_.level_meshes.pieces.push_back({
+                .meshes = shown.pieces,
+                .place_meshes = shown.places,
+                .origin = shown.origin,
+                .site = number,
+            });
         }
         shared_.level = std::move(level);
     }
@@ -2449,7 +2447,8 @@ private:
             } else if (const auto* denied = std::get_if<game::LoginDenied>(&each)) {
                 handle_login_answer(denied->seat, false, denied->wait);
             } else if (const auto* site = std::get_if<game::SiteShown>(&each)) {
-                add_site(*site, holes, aside);
+                // The sites around a new character must be there from the start.
+                add_site(*site, holes, aside && !is_anyone_arriving());
             } else if (const auto* removed = std::get_if<game::SiteHidden>(&each)) {
                 forget_pending_site(removed->number);
                 remove_site(removed->number, holes);
@@ -2462,7 +2461,7 @@ private:
         if (!holes.empty()) {
             std::vector<view::LevelMeshes*> views;
             for (const std::unique_ptr<Seat>& seat : seats_) {
-                seat->show_sites(fade);
+                seat->show_sites(fade && !seat->is_arriving());
                 views.push_back(&seat->get_meshes());
             }
             for (const world::Box& hole : holes) {
