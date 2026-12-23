@@ -194,81 +194,64 @@ const settings::Number kSlopeMost(kFollowSection, "slope_most", 25.0F, 0.0F, 60.
 const settings::Number kSlopeEase(kFollowSection, "slope_ease", 0.3F, 0.0F, 5.0F,
                                   "half-life in seconds of the camera's tilt following the ground");
 
-// How the camera frames the character: how far out it is, in metres, how
-// high above the point followed it aims, in metres, and in degrees what is
-// added to its pitch and how much wider it sees.
+// Distance and height in metres, pitch and extra field of view in degrees.
 struct Framing {
     float distance = 0.0F;
     float height = 0.0F;
     float pitch = 0.0F;
-    float wider = 0.0F;
+    float extra_fov = 0.0F;
 };
 
-Framing mixed(const Framing& from, const Framing& to, float amount) {
+Framing mix_framings(const Framing& from, const Framing& to, float amount) {
     return {
         .distance = ease::mix(from.distance, to.distance, amount),
         .height = ease::mix(from.height, to.height, amount),
         .pitch = ease::mix(from.pitch, to.pitch, amount),
-        .wider = ease::mix(from.wider, to.wider, amount),
+        .extra_fov = ease::mix(from.extra_fov, to.extra_fov, amount),
     };
 }
 
-// The framing that far over to running, from 0 to 1, and to outdoors.
-Framing framing(float running, float outdoors) {
+Framing get_framing(float running, float outdoors) {
     const Framing walk{.distance = kWalkDistance.get(), .height = kWalkHeight.get()};
     const Framing run{.distance = kRunDistance.get(), .height = kRunHeight.get()};
     const Framing outdoor_walk{
         .distance = kOutdoorWalkDistance.get(),
         .height = kOutdoorWalkHeight.get(),
         .pitch = kOutdoorWalkPitch.get(),
-        .wider = kOutdoorWalkWider.get(),
+        .extra_fov = kOutdoorWalkWider.get(),
     };
     const Framing outdoor_run{
         .distance = kOutdoorRunDistance.get(),
         .height = kOutdoorRunHeight.get(),
         .pitch = kOutdoorRunPitch.get(),
-        .wider = kOutdoorRunWider.get(),
+        .extra_fov = kOutdoorRunWider.get(),
     };
-    return mixed(mixed(walk, run, running), mixed(outdoor_walk, outdoor_run, running), outdoors);
+    return mix_framings(mix_framings(walk, run, running),
+                        mix_framings(outdoor_walk, outdoor_run, running), outdoors);
 }
 
-// The point on the character that the camera follows is this far above its
-// feet, in metres: as bzr's is 1.5 m up a character of about 1.8 m.
-constexpr float kPivot = 1.3F;
-// Brought in by a wall, the camera looks at a point at least this far in
-// front of it, in metres: so that which way it looks is kept, as a look
-// recorded to within a few millimetres.
-constexpr float kHeldAhead = 0.5F;
-// Half-life, in seconds, of the camera going nearer or farther on the wheel.
+// Metres above the feet of the point the camera follows.
+constexpr float kPivotHeight = 1.3F;
+// Keeps the aim in front of the eye, so the view direction stays precise.
+constexpr float kMinAimDistance = 0.5F;
 constexpr float kZoomHalfLife = 0.08F;
-// Seconds the right stick is left alone after it is clicked in.
-constexpr float kClickRest = 0.3F;
-// Radians a second the character must turn by for it to be turning where it
-// stands, and how near, in radians, a settle must come to behind it, and to
-// its pitch, to be finished.
-constexpr float kTurning = 10.0F * kDegree;
-constexpr float kSettled = 0.5F * kDegree;
-// Half-life, in seconds, of lining up through a doorway, and how high above
-// its foot, in metres, the camera's eye is kept while it does: within the
-// hole, which is 3 m high, with room for how near the camera sees from.
-constexpr float kLineUp = 0.15F;
-constexpr float kEyeLowest = 0.5F;
-constexpr float kEyeHighest = 2.5F;
-// How near, in radians, the swing comes to where it is going before it is
-// done.
-constexpr float kSwingDone = 2.0e-4F;
-// How far, in metres, the character goes from where the springs are
-// measured from before they are measured again from where it is.
-constexpr float kMeasuredAgain = 64.0F;
+constexpr float kStickIgnoreSeconds = 0.3F;
+constexpr float kMinTurnRate = 10.0F * kDegree;
+constexpr float kSettledAngle = 0.5F * kDegree;
+// Metres above the foot of a 3 m doorway that the eye must pass between.
+constexpr float kAlignHalfLife = 0.15F;
+constexpr float kMinEyeHeight = 0.5F;
+constexpr float kMaxEyeHeight = 2.5F;
+constexpr float kSwingDoneAngle = 2.0e-4F;
+constexpr float kMaxOriginDistance = 64.0F;
 
-// An angle as the same turn from -pi to pi.
-float wrap(float radians) {
+// To the range -pi to pi.
+float wrap_angle(float radians) {
     return std::remainder(radians, 2.0F * std::numbers::pi_v<float>);
 }
 
-// How far over to the running framing a character going `speed` across
-// the ground is, from 0 to 1: smoothly from run_from to run_full.
-float running_at(float speed) {
+// 0 for the walking framing, 1 for the running one.
+float get_running_blend(float speed) {
     const float from = kRunFrom.get();
     const float full = kRunFull.get();
     if (full <= from) {
@@ -277,7 +260,7 @@ float running_at(float speed) {
     return ease::slow_ends((speed - from) / (full - from));
 }
 
-float speed_of(const FollowCamera::Subject& subject) {
+float get_ground_speed(const FollowCamera::Subject& subject) {
     return std::hypot(subject.velocity.x, subject.velocity.z);
 }
 
@@ -287,27 +270,24 @@ float clamp_pitch(float pitch) {
     return std::clamp(pitch, lowest, highest);
 }
 
-// How much nearer or farther than its framings the camera can be: as near
-// and as far as the walking framing is let be.
 float clamp_zoom(float zoom) {
     const float walk = kWalkDistance.get();
     const float nearest = kNearest.get();
     return std::clamp(zoom, nearest / walk, std::max(nearest, kFarthest.get()) / walk);
 }
 
-// The yaw behind a character facing `facing`.
-float behind_of(world::Vec3 facing) {
+float get_yaw_behind(world::Vec3 facing) {
     return std::atan2(-facing.x, -facing.z);
 }
 
 } // namespace
 
-Turn dragged(bindings::Moved by) {
+Rotation convert_drag(bindings::Moved by) {
     const float radians = kMouseTurn.get() * kDegree;
-    return {.round = -by.x * radians, .up = by.y * radians};
+    return {.yaw = -by.x * radians, .pitch = by.y * radians};
 }
 
-Turn pushed(float right, float up, float seconds) {
+Rotation convert_push(float right, float up, float seconds) {
     const float length = std::hypot(right, up);
     if (length <= bindings::kStickDeadZone) {
         return {};
@@ -316,7 +296,7 @@ Turn pushed(float right, float up, float seconds) {
     const float amount = std::pow(std::min(1.0F, past), kStickCurve.get());
     const float rate = kStickTurn.get() * kDegree * amount / length;
     const float invert = kStickInvert.get() ? -1.0F : 1.0F;
-    return {.round = -right * rate * seconds, .up = -up * rate * 0.6F * invert * seconds};
+    return {.yaw = -right * rate * seconds, .pitch = -up * rate * 0.6F * invert * seconds};
 }
 
 void MapCamera::open(const world::Position& at, float yaw) {
@@ -334,7 +314,7 @@ void MapCamera::follow(const world::Position& at) {
     aim_ = at;
 }
 
-MapCamera::Shot MapCamera::shot() const {
+MapCamera::Shot MapCamera::get_shot() const {
     const float pitch = std::clamp(pitch_.value_or(kMapPitch.get() * kDegree),
                                    kMapLowest.get() * kDegree, kMapHighest.get() * kDegree);
     const float distance =
@@ -344,12 +324,12 @@ MapCamera::Shot MapCamera::shot() const {
     return {.eye = world::moved(aim_, out * distance), .aim = aim_};
 }
 
-void MapCamera::push(float right, float up, float seconds) {
-    turn(pushed(right, up, seconds));
+void MapCamera::rotate_by_stick(float right, float up, float seconds) {
+    rotate(convert_push(right, up, seconds));
 }
 
-void MapCamera::drag(bindings::Moved by) {
-    turn(dragged(by));
+void MapCamera::rotate_by_mouse(bindings::Moved by) {
+    rotate(convert_drag(by));
 }
 
 void MapCamera::zoom(float notches) {
@@ -358,127 +338,125 @@ void MapCamera::zoom(float notches) {
                            kMapNearest.get(), kMapFarthest.get());
 }
 
-void MapCamera::turn(Turn by) {
-    yaw_ += by.round;
-    pitch_ = std::clamp(pitch_.value_or(kMapPitch.get() * kDegree) + by.up,
+void MapCamera::rotate(Rotation by) {
+    yaw_ += by.yaw;
+    pitch_ = std::clamp(pitch_.value_or(kMapPitch.get() * kDegree) + by.pitch,
                         kMapLowest.get() * kDegree, kMapHighest.get() * kDegree);
 }
 
-void FollowCamera::cut(const Subject& subject) {
-    let_go();
-    origin_ = world::moved(subject.feet, {0.0F, kPivot, 0.0F});
-    was_ = {};
+void FollowCamera::snap_to(const Subject& subject) {
+    forget_walls();
+    origin_ = world::moved(subject.feet, {0.0F, kPivotHeight, 0.0F});
+    last_pivot_ = {};
     east_.reset(0.0F);
     up_.reset(0.0F);
     south_.reset(0.0F);
-    was_speed_ = speed_of(subject);
-    running_.reset(running_at(was_speed_));
-    outdoors_.reset(subject.outdoors ? 1.0F : 0.0F);
-    zoomed_.reset(zoom_);
-    zoom_was_ = zoom_;
-    settle_known_ = false;
-    going_was_ = behind_of(subject.facing);
-    tilt_.reset(0.0F);
-    tilt_goal_ = 0.0F;
+    last_speed_ = get_ground_speed(subject);
+    running_blend_.reset(get_running_blend(last_speed_));
+    outdoor_blend_.reset(subject.outdoors ? 1.0F : 0.0F);
+    eased_zoom_.reset(zoom_);
+    last_zoom_ = zoom_;
+    settle_started_ = false;
+    last_heading_ = get_yaw_behind(subject.facing);
+    slope_tilt_.reset(0.0F);
+    slope_tilt_goal_ = 0.0F;
 }
 
-void FollowCamera::step(const Subject& subject, float seconds) {
-    if (swing_asked_) {
-        swing_asked_ = false;
+void FollowCamera::update(const Subject& subject, float seconds) {
+    if (swing_requested_) {
+        swing_requested_ = false;
         swinging_ = true;
         swing_yaw_.reset(yaw_);
         swing_pitch_.reset(pitch_);
-        to_yaw_ = yaw_ + wrap(behind_of(subject.facing) - yaw_);
-        to_pitch_ = clamp_pitch(kStartPitch.get() * kDegree);
+        swing_yaw_goal_ = yaw_ + wrap_angle(get_yaw_behind(subject.facing) - yaw_);
+        swing_pitch_goal_ = clamp_pitch(kStartPitch.get() * kDegree);
         zoom_ = 1.0F;
     }
-    stick_rests_ = std::max(0.0F, stick_rests_ - seconds);
-    swing(seconds);
-    tilt(subject, seconds);
-    if (!line_up(subject, seconds)) {
-        settle(subject, seconds);
+    stick_ignored_seconds_ = std::max(0.0F, stick_ignored_seconds_ - seconds);
+    update_swing(seconds);
+    update_tilt(subject, seconds);
+    if (!align_with_doorway(subject, seconds)) {
+        update_settle(subject, seconds);
     }
 
-    const world::Position pivot = world::moved(subject.feet, {0.0F, kPivot, 0.0F});
+    const world::Position pivot = world::moved(subject.feet, {0.0F, kPivotHeight, 0.0F});
     world::Vec3 now = world::from_to(origin_, pivot);
-    if (std::hypot(now.x, now.y, now.z) > kMeasuredAgain) {
+    if (std::hypot(now.x, now.y, now.z) > kMaxOriginDistance) {
         const world::Vec3 shift = world::from_to(pivot, origin_);
         origin_ = pivot;
         now = {};
-        was_ = was_ + shift;
+        last_pivot_ = last_pivot_ + shift;
         east_.value += shift.x;
         up_.value += shift.y;
         south_.value += shift.z;
     }
-    east_.step(was_.x, now.x, kFollow.get(), seconds);
-    up_.step(was_.y, now.y, kFollowUp.get(), seconds);
-    south_.step(was_.z, now.z, kFollow.get(), seconds);
-    was_ = now;
+    east_.step(last_pivot_.x, now.x, kFollow.get(), seconds);
+    up_.step(last_pivot_.y, now.y, kFollowUp.get(), seconds);
+    south_.step(last_pivot_.z, now.z, kFollow.get(), seconds);
+    last_pivot_ = now;
 
-    const float speed = speed_of(subject);
-    running_.step(running_at(was_speed_), running_at(speed), kBlend.get(), seconds);
-    // Out to the outdoor framings slowly, so that stepping outside opens the
-    // view up, and back quickly.
+    const float speed = get_ground_speed(subject);
+    running_blend_.step(get_running_blend(last_speed_), get_running_blend(speed), kBlend.get(),
+                        seconds);
     const float outdoors = subject.outdoors ? 1.0F : 0.0F;
-    outdoors_.step(outdoors, outdoors,
-                   outdoors > outdoors_.value ? kOutdoorWiden.get() : kOutdoorNarrow.get(),
-                   seconds);
-    was_speed_ = speed;
-    zoomed_.step(zoom_was_, zoom_, kZoomHalfLife, seconds);
-    zoom_was_ = zoom_;
+    outdoor_blend_.step(
+        outdoors, outdoors,
+        outdoors > outdoor_blend_.value ? kOutdoorWiden.get() : kOutdoorNarrow.get(), seconds);
+    last_speed_ = speed;
+    eased_zoom_.step(last_zoom_, zoom_, kZoomHalfLife, seconds);
+    last_zoom_ = zoom_;
 }
 
-FollowCamera::Shot FollowCamera::shot() const {
-    Shot shot = wanted();
-    if (!held_from_) {
+FollowCamera::Shot FollowCamera::get_shot() const {
+    Shot shot = get_unobstructed_shot();
+    if (!wall_origin_) {
         return shot;
     }
-    // Brought in along the line from the character, still looking the way
-    // it would: never turned by a wall, nor looking at a point that is
-    // behind it or in the wall. What it looks at is the point along that way
-    // nearest where it would aim.
+    // Move the eye in without changing the view direction, aiming at the point
+    // on that line closest to the original aim.
     const world::Vec3 way = world::from_to(shot.eye, shot.aim);
     const float far = std::sqrt((way.x * way.x) + (way.y * way.y) + (way.z * way.z));
-    shot.eye = world::moved(*held_from_, world::from_to(*held_from_, shot.eye) * held_share_);
+    shot.eye = world::moved(*wall_origin_, world::from_to(*wall_origin_, shot.eye) * wall_scale_);
     if (far > 1.0e-3F) {
         const world::Vec3 along = way * (1.0F / far);
         const world::Vec3 to_aim = world::from_to(shot.eye, shot.aim);
         const float ahead = (to_aim.x * along.x) + (to_aim.y * along.y) + (to_aim.z * along.z);
-        shot.aim = world::moved(shot.eye, along * std::max(ahead, kHeldAhead));
+        shot.aim = world::moved(shot.eye, along * std::max(ahead, kMinAimDistance));
     }
     return shot;
 }
 
-world::Position FollowCamera::pivot_of(const Subject& subject) {
-    return world::moved(subject.feet, {0.0F, kPivot, 0.0F});
+world::Position FollowCamera::get_pivot(const Subject& subject) {
+    return world::moved(subject.feet, {0.0F, kPivotHeight, 0.0F});
 }
 
-float FollowCamera::wall_room() {
+float FollowCamera::get_wall_clearance() {
     return kWallRoom.get();
 }
 
-float FollowCamera::wall_ahead() {
+float FollowCamera::get_wall_lookahead() {
     return kWallAhead.get();
 }
 
-void FollowCamera::hold(const world::Position& from, float free, float ahead, float seconds) {
-    const world::Vec3 out = world::from_to(from, wanted().eye);
+void FollowCamera::keep_out_of_walls(const world::Position& from, float free, float ahead,
+                                     float seconds) {
+    const world::Vec3 out = world::from_to(from, get_unobstructed_shot().eye);
     const float wanted = std::sqrt((out.x * out.x) + (out.y * out.y) + (out.z * out.z));
     const float reach =
         walls_.step(wanted, free, ahead, seconds, kWallEase.get(), kWallRelease.get());
-    held_from_ = from;
-    held_share_ = wanted > 1.0e-3F ? std::clamp(reach / wanted, 0.0F, 1.0F) : 1.0F;
+    wall_origin_ = from;
+    wall_scale_ = wanted > 1.0e-3F ? std::clamp(reach / wanted, 0.0F, 1.0F) : 1.0F;
 }
 
-float FollowCamera::rise_room() {
+float FollowCamera::get_raise_clearance() {
     return kWallRiseRoom.get();
 }
 
-float FollowCamera::rise_most() {
+float FollowCamera::get_max_raise() {
     return kWallRiseMost.get() * kDegree;
 }
 
-void FollowCamera::rise(float raised, float seconds) {
+void FollowCamera::raise(float raised, float seconds) {
     if (seconds <= 0.0F) {
         raised_.reset(raised);
         return;
@@ -487,30 +465,31 @@ void FollowCamera::rise(float raised, float seconds) {
                  raised > raised_.value ? kWallRiseEase.get() : kWallRiseRelease.get(), seconds);
 }
 
-void FollowCamera::let_go() {
+void FollowCamera::forget_walls() {
     raised_.reset(0.0F);
     walls_.reset();
-    held_from_.reset();
-    held_share_ = 1.0F;
+    wall_origin_.reset();
+    wall_scale_ = 1.0F;
 }
 
-FollowCamera::Shot FollowCamera::wanted() const {
-    return wanted_raised(raised_.value);
+FollowCamera::Shot FollowCamera::get_unobstructed_shot() const {
+    return get_raised_shot(raised_.value);
 }
 
-FollowCamera::Shot FollowCamera::wanted_raised(float raised) const {
-    const Framing frame =
-        framing(std::clamp(running_.value, 0.0F, 1.0F), std::clamp(outdoors_.value, 0.0F, 1.0F));
+FollowCamera::Shot FollowCamera::get_raised_shot(float raised) const {
+    const Framing frame = get_framing(std::clamp(running_blend_.value, 0.0F, 1.0F),
+                                      std::clamp(outdoor_blend_.value, 0.0F, 1.0F));
     const world::Position aim =
         world::moved(origin_, {east_.value, up_.value + frame.height, south_.value});
-    float pitch = std::clamp(pitch_ + tilt_.value + (frame.pitch * kDegree) + raised,
+    float pitch = std::clamp(pitch_ + slope_tilt_.value + (frame.pitch * kDegree) + raised,
                              -89.0F * kDegree, 89.0F * kDegree);
-    const float distance = frame.distance * zoomed_.value;
-    if (const float lined = std::clamp(lined_.value, 0.0F, 1.0F); lined > 0.0F) {
-        // Low enough and high enough for the eye to go through the hole.
-        const float above = world::from_to(line_foot_, aim).y;
-        const float lowest = std::asin(std::clamp((kEyeLowest - above) / distance, -1.0F, 1.0F));
-        const float highest = std::asin(std::clamp((kEyeHighest - above) / distance, -1.0F, 1.0F));
+    const float distance = frame.distance * eased_zoom_.value;
+    if (const float lined = std::clamp(alignment_.value, 0.0F, 1.0F); lined > 0.0F) {
+        // Keep the eye low and high enough to fit through the doorway.
+        const float above = world::from_to(doorway_foot_, aim).y;
+        const float lowest = std::asin(std::clamp((kMinEyeHeight - above) / distance, -1.0F, 1.0F));
+        const float highest =
+            std::asin(std::clamp((kMaxEyeHeight - above) / distance, -1.0F, 1.0F));
         pitch = ease::mix(pitch, std::clamp(pitch, lowest, highest), lined);
     }
     const world::Vec3 out(std::cos(pitch) * std::sin(yaw_), std::sin(pitch),
@@ -518,13 +497,13 @@ FollowCamera::Shot FollowCamera::wanted_raised(float raised) const {
     return {
         .eye = world::moved(aim, out * distance),
         .aim = aim,
-        .wider = frame.wider * kDegree,
+        .extra_fov = frame.extra_fov * kDegree,
     };
 }
 
-void FollowCamera::drag(bindings::Moved by) {
+void FollowCamera::rotate_by_mouse(bindings::Moved by) {
     if (by.x != 0.0F || by.y != 0.0F) {
-        turn(dragged(by));
+        rotate(convert_drag(by));
     }
 }
 
@@ -532,171 +511,159 @@ void FollowCamera::zoom(float notches) {
     zoom_ = clamp_zoom(zoom_ * std::pow(1.0F - kWheelStep.get(), notches));
 }
 
-void FollowCamera::swing_behind() {
-    swing_asked_ = true;
-    stick_rests_ = kClickRest;
+void FollowCamera::start_swing_behind() {
+    swing_requested_ = true;
+    stick_ignored_seconds_ = kStickIgnoreSeconds;
 }
 
-void FollowCamera::push(float right, float up, float seconds) {
-    if (stick_rests_ > 0.0F) {
+void FollowCamera::rotate_by_stick(float right, float up, float seconds) {
+    if (stick_ignored_seconds_ > 0.0F) {
         return;
     }
-    const Turn by = pushed(right, up, seconds);
-    if (by.round != 0.0F || by.up != 0.0F) {
-        turn(by);
+    const Rotation by = convert_push(right, up, seconds);
+    if (by.yaw != 0.0F || by.pitch != 0.0F) {
+        rotate(by);
     }
 }
 
-void FollowCamera::behind(world::Vec3 facing) {
+void FollowCamera::snap_behind(world::Vec3 facing) {
     swinging_ = false;
-    turn_to(behind_of(facing));
+    rotate_to(get_yaw_behind(facing));
     pitch_ = clamp_pitch(kStartPitch.get() * kDegree);
     zoom_ = 1.0F;
 }
 
-void FollowCamera::round_to(float yaw) {
+void FollowCamera::snap_to_yaw(float yaw) {
     swinging_ = false;
-    turn_to(yaw);
+    rotate_to(yaw);
 }
 
-void FollowCamera::look(float yaw, float pitch, float distance) {
+void FollowCamera::pin_to(float yaw, float pitch, float distance) {
     swinging_ = false;
-    turn_to(yaw);
+    rotate_to(yaw);
     pitch_ = clamp_pitch(pitch);
     zoom_ = clamp_zoom(distance / kWalkDistance.get());
     pinned_ = true;
 }
 
-void FollowCamera::carry(const world::Portal& portal) {
-    let_go();
+void FollowCamera::move_through(const world::Portal& portal) {
+    forget_walls();
     const auto turned = [&](world::Vec3 v) { return world::quarter_turned(v, portal.turn); };
     origin_ = world::through(portal, origin_);
-    line_foot_ = world::through(portal, line_foot_);
-    was_ = turned(was_);
+    doorway_foot_ = world::through(portal, doorway_foot_);
+    last_pivot_ = turned(last_pivot_);
     const world::Vec3 value = turned({east_.value, up_.value, south_.value});
     const world::Vec3 speed = turned({east_.speed, up_.speed, south_.speed});
     east_ = {.value = value.x, .speed = speed.x};
     up_ = {.value = value.y, .speed = speed.y};
     south_ = {.value = value.z, .speed = speed.z};
-    // A quarter turn from east towards south takes a camera's yaw a quarter
-    // turn back. The player's own turning goes round with it, so that the
-    // way the keys push keeps its way across the ground.
+    // A quarter turn from east to south turns the yaw a quarter turn back.
+    // Turning total_rotation_ too keeps the player's push direction.
     const float by = -0.5F * std::numbers::pi_v<float> * static_cast<float>(portal.turn % 4U);
-    yaw_ = wrap(yaw_ + by);
-    turned_ += by;
-    going_was_ = wrap(going_was_ + by);
+    yaw_ = wrap_angle(yaw_ + by);
+    total_rotation_ += by;
+    last_heading_ = wrap_angle(last_heading_ + by);
     swing_yaw_.value += by;
-    to_yaw_ += by;
-    settle_known_ = false;
+    swing_yaw_goal_ += by;
+    settle_started_ = false;
 }
 
-void FollowCamera::turn(Turn by) {
+void FollowCamera::rotate(Rotation by) {
     swinging_ = false;
     pinned_ = false;
-    turn_to(yaw_ + by.round);
-    pitch_ = clamp_pitch(pitch_ + by.up);
+    rotate_to(yaw_ + by.yaw);
+    pitch_ = clamp_pitch(pitch_ + by.pitch);
 }
 
-void FollowCamera::turn_to(float yaw) {
-    turned_ += wrap(yaw - yaw_);
-    yaw_ = wrap(yaw);
-    held_ = true;
+void FollowCamera::rotate_to(float yaw) {
+    total_rotation_ += wrap_angle(yaw - yaw_);
+    yaw_ = wrap_angle(yaw);
+    rotated_ = true;
 }
 
-void FollowCamera::swing(float seconds) {
+void FollowCamera::update_swing(float seconds) {
     if (!swinging_) {
         return;
     }
-    swing_yaw_.step(to_yaw_, to_yaw_, kSwing.get(), seconds);
-    swing_pitch_.step(to_pitch_, to_pitch_, kSwing.get(), seconds);
-    turn_to(swing_yaw_.value);
+    swing_yaw_.step(swing_yaw_goal_, swing_yaw_goal_, kSwing.get(), seconds);
+    swing_pitch_.step(swing_pitch_goal_, swing_pitch_goal_, kSwing.get(), seconds);
+    rotate_to(swing_yaw_.value);
     pitch_ = clamp_pitch(swing_pitch_.value);
-    if (std::abs(swing_yaw_.value - to_yaw_) < kSwingDone &&
-        std::abs(swing_pitch_.value - to_pitch_) < kSwingDone) {
+    if (std::abs(swing_yaw_.value - swing_yaw_goal_) < kSwingDoneAngle &&
+        std::abs(swing_pitch_.value - swing_pitch_goal_) < kSwingDoneAngle) {
         swinging_ = false;
     }
 }
 
-void FollowCamera::tilt(const Subject& subject, float seconds) {
-    float goal = tilt_goal_;
+void FollowCamera::update_tilt(const Subject& subject, float seconds) {
+    float goal = slope_tilt_goal_;
     if (subject.ground_up && subject.ground_up->y > 1.0e-3F) {
         const world::Vec3 up = *subject.ground_up;
-        // How far the ground rises for each metre ahead.
+        // Metres of rise per metre ahead.
         const float rise = ((up.x * std::sin(yaw_)) + (up.z * std::cos(yaw_))) / up.y;
         const float most = kSlopeMost.get() * kDegree;
         goal = std::clamp(-kSlope.get() * std::atan(rise), -most, most);
     }
-    tilt_.step(tilt_goal_, goal, kSlopeEase.get(), seconds);
-    tilt_goal_ = goal;
+    slope_tilt_.step(slope_tilt_goal_, goal, kSlopeEase.get(), seconds);
+    slope_tilt_goal_ = goal;
 }
 
-bool FollowCamera::line_up(const Subject& subject, float seconds) {
-    // A camera put where it is asked to be stays there.
+bool FollowCamera::align_with_doorway(const Subject& subject, float seconds) {
     const bool lining = subject.doorway.has_value() && !pinned_;
     const float lined = lining ? 1.0F : 0.0F;
-    lined_.step(lined, lined, kLineUp, seconds);
+    alignment_.step(lined, lined, kAlignHalfLife, seconds);
     if (!lining) {
         return false;
     }
-    line_foot_ = subject.doorway->foot;
-    // Straight behind the way through, so that the camera comes through as
-    // far to one side as the character did.
+    doorway_foot_ = subject.doorway->foot;
     const world::Vec3 way = subject.doorway->way;
-    const float off = wrap(std::atan2(-way.x, -way.z) - yaw_);
-    yaw_ = wrap(yaw_ + off - ease::settle(off, 0.0F, kLineUp, seconds));
-    held_ = false;
-    settle_known_ = false;
+    const float off = wrap_angle(std::atan2(-way.x, -way.z) - yaw_);
+    yaw_ = wrap_angle(yaw_ + off - ease::settle(off, 0.0F, kAlignHalfLife, seconds));
+    rotated_ = false;
+    settle_started_ = false;
     return true;
 }
 
-void FollowCamera::settle(const Subject& subject, float seconds) {
-    // Which way the character goes, as the yaw of a camera behind it, and
-    // whether it is turning.
-    const float going = behind_of(subject.facing);
-    const bool turning = std::abs(wrap(going - going_was_)) > kTurning * seconds;
-    going_was_ = going;
+void FollowCamera::update_settle(const Subject& subject, float seconds) {
+    const float going = get_yaw_behind(subject.facing);
+    const bool turning = std::abs(wrap_angle(going - last_heading_)) > kMinTurnRate * seconds;
+    last_heading_ = going;
 
-    const bool held = held_ || swinging_ || pinned_;
-    held_ = false;
-    if (held || !settle_known_) {
+    const bool held = rotated_ || swinging_ || pinned_;
+    rotated_ = false;
+    if (held || !settle_started_) {
         settle_yaw_.reset(yaw_);
         settle_yaw_goal_ = yaw_;
         settle_pitch_.reset(pitch_);
         settle_pitch_goal_ = pitch_;
-        settle_known_ = true;
+        settle_started_ = true;
         if (held) {
-            alone_ = 0.0F;
-            towards_ = 0.0F;
+            untouched_seconds_ = 0.0F;
+            approaching_seconds_ = 0.0F;
             finishing_ = false;
             return;
         }
     }
-    alone_ += seconds;
-    const bool fast = speed_of(subject) > kSettleSpeed.get();
-    bool moving = alone_ >= kSettleDelay.get() && (fast || turning);
+    untouched_seconds_ += seconds;
+    const bool fast = get_ground_speed(subject) > kSettleSpeed.get();
+    bool moving = untouched_seconds_ >= kSettleDelay.get() && (fast || turning);
 
-    const float off = wrap(going - settle_yaw_.value);
-    // A settle once begun is finished, all the way round behind the
-    // character and back to its pitch, even if the character stops; one
-    // that never began, because the character stopped first, leaves the
-    // camera where the player put it.
+    const float off = wrap_angle(going - settle_yaw_.value);
     const float pitch_off = clamp_pitch(kStartPitch.get() * kDegree) - settle_pitch_.value;
-    if (std::abs(off) < kSettled &&
-        (kSettlePitch.get() <= 0.0F || std::abs(pitch_off) < kSettled)) {
+    if (std::abs(off) < kSettledAngle &&
+        (kSettlePitch.get() <= 0.0F || std::abs(pitch_off) < kSettledAngle)) {
         finishing_ = false;
     }
     moving = moving || finishing_;
     const float turn_around = kSettleTurnAround.get();
     const bool towards = std::abs(off) > kSettleWithin.get() * kDegree;
-    towards_ = moving && towards ? towards_ + seconds : 0.0F;
-    // Going straight at the camera, it waits to turn round, if it ever will.
+    approaching_seconds_ = moving && towards ? approaching_seconds_ + seconds : 0.0F;
     const bool waits = towards && turn_around > 0.0F;
-    const bool settling =
-        kSettle.get() > 0.0F && moving && (!towards || (waits && towards_ >= turn_around));
+    const bool settling = kSettle.get() > 0.0F && moving &&
+                          (!towards || (waits && approaching_seconds_ >= turn_around));
     if (settling) {
         finishing_ = true;
     } else if (finishing_ && !waits) {
-        // Nothing will turn it round.
         finishing_ = false;
     }
 
@@ -704,15 +671,13 @@ void FollowCamera::settle(const Subject& subject, float seconds) {
     const float was = settle_yaw_.value;
     settle_yaw_.step(settle_yaw_goal_, goal, std::max(kSettle.get(), 1.0e-3F), seconds);
     settle_yaw_goal_ = goal;
-    // No faster than the most: only a sudden change of way is slowed, the
-    // spring easing it out as it comes near.
+    // Limit the speed, which only matters after a sudden change of direction.
     if (const float most = kSettleMost.get() * kDegree; most > 0.0F) {
         settle_yaw_.value =
             was + std::clamp(settle_yaw_.value - was, -most * seconds, most * seconds);
         settle_yaw_.speed = std::clamp(settle_yaw_.speed, -most, most);
     }
-    // Kept as the same turn from -pi to pi, since it is only read wrapped.
-    const float round = wrap(settle_yaw_.value) - settle_yaw_.value;
+    const float round = wrap_angle(settle_yaw_.value) - settle_yaw_.value;
     settle_yaw_.value += round;
     settle_yaw_goal_ += round;
 
@@ -727,22 +692,22 @@ void FollowCamera::settle(const Subject& subject, float seconds) {
     pitch_ = clamp_pitch(settle_pitch_.value);
 }
 
-world::Vec3 Steering::heading(float right, float forward, float yaw, float turned) {
+world::Vec3 Steering::steer(float right, float forward, float yaw, float turned) {
     const float length = std::hypot(right, forward);
     if (length == 0.0F) {
-        kept_ = false;
+        steering_ = false;
         return {};
     }
-    // The push's own angle: nothing straight ahead, a quarter turn to the
-    // right as much below.
+    // 0 is straight ahead and a right turn is negative.
     const float angle = std::atan2(-right, forward);
-    if (!kept_ || std::abs(wrap(angle - angle_)) > kSteerAgain.get() * kDegree) {
-        kept_ = true;
-        ground_ = yaw + angle;
-        turned_ = turned;
-        angle_ = angle;
+    if (!steering_ || std::abs(wrap_angle(angle - start_angle_)) > kSteerAgain.get() * kDegree) {
+        steering_ = true;
+        start_direction_ = yaw + angle;
+        start_rotation_ = turned;
+        start_angle_ = angle;
     }
-    const float way = ground_ + (turned - turned_) + wrap(angle - angle_);
+    const float way =
+        start_direction_ + (turned - start_rotation_) + wrap_angle(angle - start_angle_);
     return world::Vec3(-std::sin(way), 0.0F, -std::cos(way)) * length;
 }
 

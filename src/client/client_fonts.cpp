@@ -1,4 +1,4 @@
-#include "client/type.h"
+#include "client/client_fonts.h"
 
 #include "text/noto_sans.h"
 
@@ -12,8 +12,8 @@ namespace {
 static_assert(text::kPageTexels == render::kFieldPageTexels);
 static_assert(text::kMostPages == render::kFieldPages);
 
-// Printable ASCII and Latin-1: what most text is made of.
-std::u32string common_characters() {
+// Printable ASCII and Latin-1.
+std::u32string get_common_characters() {
     std::u32string characters;
     for (char32_t c = U' '; c <= U'~'; ++c) {
         characters.push_back(c);
@@ -26,17 +26,17 @@ std::u32string common_characters() {
 
 } // namespace
 
-bool start_type(Type& type) {
+bool load_fonts(ClientFonts& type) {
     const std::optional<text::FaceId> sans = type.fonts.add(fonts::kNotoSans);
     if (!sans) {
         return false;
     }
     type.sans = *sans;
-    type.fonts.make_ahead(type.sans, common_characters());
+    type.fonts.make_ahead(type.sans, get_common_characters());
     return true;
 }
 
-void put_fields(render::Renderer& renderer, text::Fonts& fonts) {
+void upload_glyphs(render::Renderer& renderer, text::Fonts& fonts) {
     for (const text::PageChange& change : fonts.changes()) {
         renderer.put_field_texels(change.page, change.x, change.y, change.width, change.height,
                                   change.texels);

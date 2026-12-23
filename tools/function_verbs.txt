@@ -2,6 +2,7 @@
 # Add a verb when one is missing. Leave out words that read as nouns
 # (place, record, state): they are why the list exists.
 add
+align
 allocate
 append
 apply
@@ -13,6 +14,7 @@ calculate
 cancel
 check
 choose
+clamp
 clear
 close
 collect
@@ -43,6 +45,7 @@ find
 finish
 flush
 follow
+forget
 format
 gather
 generate
@@ -61,18 +64,22 @@ log
 make
 measure
 merge
+mix
 move
 open
 pack
 parse
 pause
+pin
 play
 poll
 pop
 prepare
 print
+process
 push
 put
+raise
 read
 receive
 reload
@@ -80,6 +87,7 @@ remove
 rename
 render
 replace
+replay
 report
 request
 reserve
@@ -87,6 +95,7 @@ reset
 resize
 restore
 resume
+rotate
 run
 save
 say
@@ -96,9 +105,11 @@ send
 set
 show
 skip
+snap
 sort
 split
 start
+steer
 step
 stop
 submit
@@ -115,4 +126,6 @@ use
 validate
 wait
 walk
+wrap
 write
+zoom

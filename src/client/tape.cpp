@@ -10,11 +10,11 @@ namespace client {
 
 namespace {
 
-// What each thing on a tape begins with.
-constexpr char kTold = 1;
+// The first byte of each item.
+constexpr char kMessage = 1;
 constexpr char kBegin = 2;
 constexpr char kEnd = 3;
-constexpr char kAhead = 4;
+constexpr char kPrediction = 4;
 
 void put_count(std::string& bytes, std::size_t count) {
     const auto written = static_cast<std::uint32_t>(count);
@@ -23,7 +23,7 @@ void put_count(std::string& bytes, std::size_t count) {
     bytes.append(raw.data(), raw.size());
 }
 
-// Some bytes with how many they are before them.
+// Prefixes the bytes with their count.
 void put_bytes(std::string& bytes, std::string_view some) {
     put_count(bytes, some.size());
     bytes.append(some);
@@ -49,10 +49,8 @@ std::optional<std::string_view> take_bytes(std::string_view& bytes) {
     return some;
 }
 
-// What the players asked in a tick that was looked ahead to, and how each
-// looked at the world.
-std::optional<TapeAhead> take_ahead(std::string_view& bytes) {
-    TapeAhead ahead;
+std::optional<TapePrediction> take_prediction(std::string_view& bytes) {
+    TapePrediction ahead;
     const std::optional<std::uint32_t> asked = take_count(bytes);
     for (std::uint32_t i = 0; asked && i < *asked; ++i) {
         const std::optional<std::string_view> wire = take_bytes(bytes);
@@ -61,7 +59,7 @@ std::optional<TapeAhead> take_ahead(std::string_view& bytes) {
         if (input == nullptr) {
             return std::nullopt;
         }
-        ahead.asked[input->seat] = input->input;
+        ahead.inputs[input->seat] = input->input;
     }
     const std::optional<std::uint32_t> looks = asked ? take_count(bytes) : std::nullopt;
     for (std::uint32_t i = 0; looks && i < *looks; ++i) {
@@ -78,12 +76,11 @@ std::optional<TapeAhead> take_ahead(std::string_view& bytes) {
 
 } // namespace
 
-void Tape::told(const session::Told& told) {
-    // A level with no recipe has no bytes, and is not on the tape: there
-    // is no playing it back.
+void Tape::add_message(const session::Told& told) {
+    // A level without a recipe cannot be serialized, so it cannot be replayed.
     const std::string wire = session::wire_of(told);
     if (!wire.empty()) {
-        bytes_.push_back(kTold);
+        bytes_.push_back(kMessage);
         put_bytes(bytes_, wire);
     }
 }
@@ -96,9 +93,9 @@ void Tape::end_tick() {
     bytes_.push_back(kEnd);
 }
 
-void Tape::looked_ahead(const std::map<session::Seat, game::Input>& asked,
-                        const std::map<session::Seat, game::Look>& looks) {
-    bytes_.push_back(kAhead);
+void Tape::add_prediction(const std::map<session::Seat, game::Input>& asked,
+                          const std::map<session::Seat, game::Look>& looks) {
+    bytes_.push_back(kPrediction);
     put_count(bytes_, asked.size());
     for (const auto& [seat, input] : asked) {
         put_bytes(bytes_, session::wire_of(session::Asked(
@@ -123,15 +120,15 @@ bool read_tape(std::string_view bytes, session::Reading& reading, std::deque<Tap
             items.emplace_back(TapeBegin{});
         } else if (kind == kEnd) {
             items.emplace_back(TapeEnd{});
-        } else if (kind == kTold) {
+        } else if (kind == kMessage) {
             const std::optional<std::string_view> wire = take_bytes(bytes);
             std::optional<session::Told> told = wire ? reading.told(*wire) : std::nullopt;
             if (!told) {
                 return false;
             }
-            items.emplace_back(TapeTold{.told = std::move(*told)});
-        } else if (kind == kAhead) {
-            std::optional<TapeAhead> ahead = take_ahead(bytes);
+            items.emplace_back(TapeMessage{.message = std::move(*told)});
+        } else if (kind == kPrediction) {
+            std::optional<TapePrediction> ahead = take_prediction(bytes);
             if (!ahead) {
                 return false;
             }

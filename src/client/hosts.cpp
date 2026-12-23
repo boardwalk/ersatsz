@@ -25,16 +25,16 @@ namespace {
 
 const logging::Tag kLog("client.hosts");
 
-// Whether the program has been told to stop.
-std::atomic<bool> stopped = false; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+std::atomic<bool> stop_requested = false;
 
-void stop(int /*signal*/) {
-    stopped = true;
+void request_stop(int /*signal*/) {
+    stop_requested = true;
 }
 
 } // namespace
 
-std::unique_ptr<session::Server> level_host(const game::Recipe& recipe, bool bot) {
+std::unique_ptr<session::Server> create_level_host(const game::Recipe& recipe, bool bot) {
     std::optional<game::Level> made = game::make_level(recipe, {});
     if (!made) {
         return nullptr;
@@ -43,34 +43,31 @@ std::unique_ptr<session::Server> level_host(const game::Recipe& recipe, bool bot
         game::host(std::move(made->level), std::nullopt, nullptr, bot, recipe));
 }
 
-std::unique_ptr<session::Server> world_host(const WorldSetup& setup, bool* taken) {
-    // The level's land points into the land of the map, so the host keeps
-    // that for as long as it is.
+std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool* already_open) {
     const game::Recipe recipe = game::world_recipe(
-        setup.level, setup.start.value_or(game::kWorldStart), land::kLandBlock, setup.levels);
+        setup.flat, setup.start.value_or(game::kWorldStart), land::kLandBlock, setup.levels);
     std::optional<game::Level> made = game::make_level(recipe, setup.map);
     if (!made) {
-        logging::error(kLog, "no world can be made from the map at {}", setup.map);
+        logging::error(kLog, "could not make a world from the map at {}", setup.map);
         return nullptr;
     }
     std::optional<game::Opened> opened = game::open_world(*made->map,
                                                           {
                                                               .start = setup.start,
-                                                              .keep = setup.keep,
+                                                              .keep = setup.save_folder,
                                                               .block = land::kLandBlock,
                                                               .levels = setup.levels,
                                                           },
-                                                          taken);
+                                                          already_open);
     if (!opened) {
         return nullptr;
     }
-    // The level as the recipe makes it, which is how a client that is told
-    // the recipe has it.
+    // Use the level as the recipe makes it, as clients do.
     return std::make_unique<session::Server>(game::host(
         std::move(made->level), std::move(opened->state), std::move(made->map), false, recipe));
 }
 
-net::KeyPair kept_keys(const std::optional<std::filesystem::path>& file) {
+net::KeyPair load_or_create_keys(const std::optional<std::filesystem::path>& file) {
     if (file) {
         std::string kept;
         std::istringstream in(files::read(*file).value_or(""));
@@ -78,69 +75,68 @@ net::KeyPair kept_keys(const std::optional<std::filesystem::path>& file) {
             if (const std::optional<net::Key> secret = net::key_of(kept)) {
                 return net::keys_of(*secret);
             }
-            logging::warn(kLog, "{} does not hold a key; a new one is made", file->string());
+            logging::warn(kLog, "{} does not contain a key; making a new one", file->string());
         }
     }
     const net::KeyPair made = net::keys_of(net::random_key());
     if (file) {
-        // Nobody else on the machine is to read it.
         if (!files::write(*file, net::written(made.secret) + '\n', files::Readers::Owner)) {
-            logging::error(kLog, "the keys could not be kept in {}", file->string());
+            logging::error(kLog, "could not save the keys to {}", file->string());
         }
     }
     return made;
 }
 
-std::unique_ptr<net::Udp> listen_on(const Listening& where) {
-    net::Address on{.ip = 0, .port = where.port};
-    if (!where.address.empty()) {
-        const std::optional<net::Address> found = net::address_of(where.address, where.port);
+std::unique_ptr<net::Udp> listen_on(const ListenAddress& address) {
+    net::Address on{.ip = 0, .port = address.port};
+    if (!address.address.empty()) {
+        const std::optional<net::Address> found = net::address_of(address.address, address.port);
         if (!found) {
-            logging::error(kLog, "there is no address {} to be found", where.address);
+            logging::error(kLog, "could not resolve the address {}", address.address);
             return nullptr;
         }
         on = *found;
     }
-    std::string why;
-    std::unique_ptr<net::Udp> socket = net::open_udp(on, &why);
+    std::string error;
+    std::unique_ptr<net::Udp> socket = net::open_udp(on, &error);
     if (!socket) {
-        logging::error(kLog, "{}{}port {} cannot be had: {}", where.address,
-                       where.address.empty() ? "" : ", ", where.port, why);
+        logging::error(kLog, "could not listen on {}{}port {}: {}", address.address,
+                       address.address.empty() ? "" : ", ", address.port, error);
         return nullptr;
     }
-    logging::info(kLog, "clients find the host on {}, port {}",
-                  where.address.empty() ? "every address of this machine" : where.address.c_str(),
+    logging::info(kLog, "listening on {}, port {}",
+                  address.address.empty() ? "every address of this machine"
+                                          : address.address.c_str(),
                   socket->port());
     return socket;
 }
 
-int serve(std::unique_ptr<session::Server> host, const Listening& where,
-          const std::optional<std::filesystem::path>& keys) {
-    std::unique_ptr<net::Udp> socket = listen_on(where);
+int run_server(std::unique_ptr<session::Server> host, const ListenAddress& address,
+               const std::optional<std::filesystem::path>& keys) {
+    std::unique_ptr<net::Udp> socket = listen_on(address);
     if (!socket) {
         return 1;
     }
-    logging::info(kLog, "a host with no window");
-    const net::KeyPair own = kept_keys(keys);
-    logging::info(kLog, "the host's key is {}", net::written(own.shown));
-    session::Hosting hosting(*host, std::move(socket), std::random_device()(), own);
-    std::signal(SIGINT, stop);
-    std::signal(SIGTERM, stop);
+    logging::info(kLog, "running a server without a window");
+    const net::KeyPair key_pair = load_or_create_keys(keys);
+    logging::info(kLog, "the server's key is {}", net::written(key_pair.shown));
+    session::Hosting hosting(*host, std::move(socket), std::random_device()(), key_pair);
+    std::signal(SIGINT, request_stop);
+    std::signal(SIGTERM, request_stop);
     using Clock = std::chrono::steady_clock;
     constexpr std::chrono::nanoseconds kTick(1'000'000'000 / sim::kTicksPerSecond);
-    // Behind by more than this, the host does not hurry to make it up.
-    constexpr std::chrono::milliseconds kFarBehind(250);
+    // When further behind than this, drop the ticks instead of catching up.
+    constexpr std::chrono::milliseconds kMaxCatchUp(250);
     Clock::time_point next = Clock::now();
     std::size_t clients = 0;
     std::size_t players = 0;
-    // Each turn is measured as a frame is, for the log to say when one was
-    // long (work/work.h): its number is how many there have been.
+    // Reported like a frame, so that long ticks are logged (work/work.h).
     const auto milliseconds = [](Clock::duration time) {
         return std::chrono::duration<double, std::milli>(time).count();
     };
     std::uint64_t turn = 0;
     Clock::time_point began = next;
-    while (!stopped) {
+    while (!stop_requested) {
         hosting.receive();
         const Clock::time_point before = Clock::now();
         host->tick();
@@ -153,7 +149,7 @@ int serve(std::unique_ptr<session::Server> host, const Listening& where,
         }
         next += kTick;
         const Clock::time_point now = Clock::now();
-        if (next + kFarBehind < now) {
+        if (next + kMaxCatchUp < now) {
             next = now;
         }
         std::this_thread::sleep_until(next);
@@ -168,7 +164,7 @@ int serve(std::unique_ptr<session::Server> host, const Listening& where,
         });
         began = ended;
     }
-    logging::info(kLog, "the host is told to stop");
+    logging::info(kLog, "stopping the server");
     return 0;
 }
 

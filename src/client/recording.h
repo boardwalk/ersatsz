@@ -12,46 +12,29 @@
 
 namespace client {
 
-// A play session as it can be played again, to show someone what happened
-// in the game or in the picture: what the client was told by its host, as
-// it goes between machines (client/tape.h), which is all that changes the
-// world and has how every player looked at it, tick by tick; and for every
-// frame how many ticks the world went on by, how long the frame was and
-// how far between ticks it was drawn.
-//
-// Nothing else. It has nothing of the players' devices or of the
-// interface, so neither is played again: what is seen is the world as it
-// went, from where each player saw it, to within a tick. And nothing of
-// how the game was set up: a session played again by another build goes
-// its own way.
+// A play session that can be replayed: the host's messages, which carry all
+// world state, and the timing of each frame. Input is not included.
 
-// One frame of a session: the ticks the world went on by in it, the seconds
-// what is only seen went on by, how far from the last tick to the next the
-// world was drawn, from 0 to 1, whether the player marked it; and what
-// went between the stage and its host in it. See Stage::frame.
+// `seconds` and `tick_fraction` are the arguments of Stage::update_frame.
+// `marked` is set if the player marked this frame.
 struct RecordedFrame {
     std::uint32_t ticks = 0;
     float seconds = 0.0F;
-    float between = 1.0F;
+    float tick_fraction = 1.0F;
     bool marked = false;
-    std::string taped;
+    std::string tape;
 };
 
-// Writes a session as it goes, so that what there is of it is kept if the
-// game stops without warning.
 class Recorder {
 public:
-    // Starts a recording at `path`, of a session in which `before` went
-    // between the stage and its host before its first frame. False, with
-    // nothing started, if the file cannot be made.
-    bool start(const std::filesystem::path& path, std::string_view before);
+    // `initial_tape` is the tape from before the first frame. Returns false if the
+    // file cannot be created.
+    bool start(const std::filesystem::path& path, std::string_view initial_tape);
 
-    // Adds the next frame.
-    void frame(const RecordedFrame& frame);
+    void add_frame(const RecordedFrame& frame);
 
-    // How many frames it has: the number of the last, as a replay counts
-    // them, from 1.
-    [[nodiscard]] std::uint64_t frames() const {
+    // Also the number of the last frame, as replays count from 1.
+    [[nodiscard]] std::uint64_t get_frame_count() const {
         return frames_;
     }
 
@@ -60,15 +43,13 @@ private:
     std::uint64_t frames_ = 0;
 };
 
-// A session read back.
 struct Recording {
-    // What went between the stage and its host before the first frame.
-    std::string before;
+    // From before the first frame.
+    std::string initial_tape;
     std::vector<RecordedFrame> frames;
 };
 
-// Reads a recording: as much as was written of it. Nothing if it is not
-// one.
+// Reads as much as was written. Returns nothing if this is not a recording.
 std::optional<Recording> read_recording(const std::filesystem::path& path);
 
 } // namespace client

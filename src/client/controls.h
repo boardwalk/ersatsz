@@ -2,13 +2,12 @@
 
 #include "bindings/bindings.h"
 
-// Everything a player can do with their devices that can be bound, and what
-// each is bound to unless they say otherwise (bindings/bindings.h).
+// Every bindable action and its default bindings (bindings/bindings.h).
 namespace client {
 
-// The window's own, whatever is going on in the game: over every other layer.
+// Active whatever else is going on.
 inline const bindings::Layer kWindowLayer("window", "Whatever is going on in the game.");
-// F1 does this too, whatever is bound, so that it can always be done.
+// F1 always opens the menu too, whatever is bound here.
 inline const bindings::Action kShowMenu(kWindowLayer, "show_menu", bindings::Kind::Button,
                                         {"pad:start"}, "open or close the menu, as F1 always does");
 inline const bindings::Action kTakeScreenshot(kWindowLayer, "take_screenshot",
@@ -52,7 +51,7 @@ inline const bindings::Action kLeave(kWorldLayer, "leave", bindings::Kind::Butto
 inline const bindings::Action kOpenMap(kWorldLayer, "open_map", bindings::Kind::Button,
                                        {"pad:dpad_up", "key:m"}, "look at the map");
 
-// Over the world's: what is not bound here does what it does in the world.
+// Actions not bound here fall through to the world's bindings.
 inline const bindings::Layer kMapLayer("map", "Looking at the map. What is bound to nothing here\n"
                                               "does what it does in the world.");
 inline const bindings::Action kCloseMap(kMapLayer, "close_map", bindings::Kind::Button,
@@ -64,8 +63,7 @@ inline const bindings::Action kMapZoomIn(kMapLayer, "zoom_in", bindings::Kind::B
 inline const bindings::Action kMapZoomOut(kMapLayer, "zoom_out", bindings::Kind::Button,
                                           {"mouse:wheel_down"}, "look from farther out");
 
-// Only what closes it: what is done in it is the window's (the interface's
-// inventory_panel.luau), and what is bound to nothing here does nothing.
+// The panel handles its own input (inventory_panel.luau).
 inline const bindings::Layer kInventoryLayer("inventory", "Looking at what you are carrying.");
 inline const bindings::Action kCloseInventory(kInventoryLayer, "close_inventory",
                                               bindings::Kind::Button, {"key:i"},

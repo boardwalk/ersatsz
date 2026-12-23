@@ -18,12 +18,11 @@ namespace {
 
 const logging::Tag kLog("client.logins");
 
-std::filesystem::path logins_file(const std::filesystem::path& own) {
-    return own / "logins.txt";
+std::filesystem::path get_logins_path(const std::filesystem::path& user_folder) {
+    return user_folder / "logins.txt";
 }
 
-// A realm as it is written: two letters to a byte.
-std::string written(const account::Realm& realm) {
+std::string format_realm(const account::Realm& realm) {
     constexpr std::array<char, 17> kDigits{"0123456789abcdef"};
     std::string text;
     for (const std::uint8_t byte : realm) {
@@ -33,14 +32,12 @@ std::string written(const account::Realm& realm) {
     return text;
 }
 
-// Every login that is kept, by realm as written and then by name: a later
-// line is instead of an earlier one for the same, and one with no proof
-// forgets it.
-using Kept = std::map<std::pair<std::string, std::string>, account::Proof>;
+// Keyed by formatted realm and account name.
+using Logins = std::map<std::pair<std::string, std::string>, account::Proof>;
 
-Kept read(const std::filesystem::path& own) {
-    Kept kept;
-    std::istringstream in(files::read(logins_file(own)).value_or(""));
+Logins read_logins(const std::filesystem::path& user_folder) {
+    Logins kept;
+    std::istringstream in(files::read(get_logins_path(user_folder)).value_or(""));
     std::string line;
     while (std::getline(in, line)) {
         std::istringstream words(line);
@@ -48,8 +45,7 @@ Kept read(const std::filesystem::path& own) {
         std::string name;
         std::string proof;
         std::string more;
-        // A line of some other kind, as an older build wrote them, is let
-        // go, and the lines after it are read as they are.
+        // Skip lines written by older builds.
         if (!(words >> realm >> name >> proof) || (words >> more) ||
             realm.size() != 2 * account::Realm().size()) {
             continue;
@@ -63,53 +59,52 @@ Kept read(const std::filesystem::path& own) {
     return kept;
 }
 
-// Writes them all again, so that what was forgotten is gone from the file
-// too, and has nobody else on the machine read it.
-void write(const std::filesystem::path& own, const Kept& kept) {
+// Rewrites the whole file, so that removed logins do not linger in it.
+void write_logins(const std::filesystem::path& user_folder, const Logins& kept) {
     std::string text;
-    for (const auto& [whose, proof] : kept) {
-        text += whose.first + ' ' + whose.second + ' ' + net::written(proof) + '\n';
+    for (const auto& [key, proof] : kept) {
+        text += key.first + ' ' + key.second + ' ' + net::written(proof) + '\n';
     }
-    if (!files::write(logins_file(own), text, files::Readers::Owner)) {
-        logging::warn(kLog, "the logins kept could not be written");
+    if (!files::write(get_logins_path(user_folder), text, files::Readers::Owner)) {
+        logging::warn(kLog, "could not save the logins");
     }
 }
 
 } // namespace
 
-std::vector<SavedLogin> saved_logins(const std::optional<std::filesystem::path>& own,
-                                     const account::Realm& realm) {
+std::vector<SavedLogin> load_logins(const std::optional<std::filesystem::path>& user_folder,
+                                    const account::Realm& realm) {
     std::vector<SavedLogin> saved;
-    if (!own) {
+    if (!user_folder) {
         return saved;
     }
-    const std::string where = written(realm);
-    for (const auto& [whose, proof] : read(*own)) {
-        if (whose.first == where) {
-            saved.push_back({.name = whose.second, .proof = proof});
+    const std::string where = format_realm(realm);
+    for (const auto& [key, proof] : read_logins(*user_folder)) {
+        if (key.first == where) {
+            saved.push_back({.name = key.second, .proof = proof});
         }
     }
     return saved;
 }
 
-void remember_login(const std::optional<std::filesystem::path>& own, const account::Realm& realm,
-                    const std::string& name, const account::Proof& proof) {
-    if (!own) {
+void save_login(const std::optional<std::filesystem::path>& user_folder,
+                const account::Realm& realm, const std::string& name, const account::Proof& proof) {
+    if (!user_folder) {
         return;
     }
-    Kept kept = read(*own);
-    kept[{written(realm), name}] = proof;
-    write(*own, kept);
+    Logins kept = read_logins(*user_folder);
+    kept[{format_realm(realm), name}] = proof;
+    write_logins(*user_folder, kept);
 }
 
-void forget_login(const std::optional<std::filesystem::path>& own, const account::Realm& realm,
-                  const std::string& name) {
-    if (!own) {
+void remove_login(const std::optional<std::filesystem::path>& user_folder,
+                  const account::Realm& realm, const std::string& name) {
+    if (!user_folder) {
         return;
     }
-    Kept kept = read(*own);
-    if (kept.erase({written(realm), name}) > 0) {
-        write(*own, kept);
+    Logins kept = read_logins(*user_folder);
+    if (kept.erase({format_realm(realm), name}) > 0) {
+        write_logins(*user_folder, kept);
     }
 }
 

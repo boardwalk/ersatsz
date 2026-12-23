@@ -352,7 +352,7 @@ loss; (c) the stage draws from that, behind an option.
   going back; with another player, jitter 2 and a fifth lost, 61 goings
   back in 600 ticks, never apart from the host.
 - (b) committed as d5bfb76.
-- (c) built 2026-12-18 (uncommitted when written). `client/reach.h`:
+- (c) built 2026-12-18 (uncommitted when written). `client/host_connection.h` (was `reach.h`):
   `Reach` is the stage's way to its host (`ask`, `told`, `tick(asked by
   seat)`, `simulation()`, `at_once()`, `status()`); `reach_to(host,
   away)` gives `Near` (the host's own simulation, asks heard at once) or

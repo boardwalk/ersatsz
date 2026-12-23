@@ -10,8 +10,8 @@
 
 namespace client {
 
-std::filesystem::path next_dated(const std::filesystem::path& folder, std::string_view extension,
-                                 std::size_t kept) {
+std::filesystem::path prepare_dated_path(const std::filesystem::path& folder,
+                                         std::string_view extension, std::size_t kept) {
     std::error_code error;
     std::filesystem::create_directories(folder, error);
     std::vector<std::filesystem::path> there;
@@ -21,7 +21,7 @@ std::filesystem::path next_dated(const std::filesystem::path& folder, std::strin
             there.push_back(file->path());
         }
     }
-    // Named by when they were made, so the oldest come first.
+    // The names sort by date.
     std::ranges::sort(there);
     while (!there.empty() && there.size() + 1 > kept) {
         std::filesystem::remove(there.front(), error);

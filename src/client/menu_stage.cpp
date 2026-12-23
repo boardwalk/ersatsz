@@ -1,6 +1,5 @@
-// The menu the game begins with: see MenuStage in stage.h.
 
-#include "client/reach.h"
+#include "client/host_connection.h"
 #include "client/stage.h"
 #include "files/files.h"
 #include "session/carry.h"
@@ -19,29 +18,28 @@
 
 namespace client {
 
-std::optional<Listening> listening_of(std::string_view written) {
-    const std::size_t colon = written.rfind(':');
-    const std::string_view port =
-        colon == std::string_view::npos ? written : written.substr(colon + 1);
+std::optional<ListenAddress> parse_listen_address(std::string_view text) {
+    const std::size_t colon = text.rfind(':');
+    const std::string_view port = colon == std::string_view::npos ? text : text.substr(colon + 1);
     unsigned number = 0;
     const auto read = std::from_chars(port.data(), port.data() + port.size(), number);
     if (port.empty() || read.ec != std::errc() || read.ptr != port.data() + port.size() ||
         number > 65535) {
         return std::nullopt;
     }
-    return Listening{
+    return ListenAddress{
         .address =
-            colon == std::string_view::npos ? std::string() : std::string(written.substr(0, colon)),
+            colon == std::string_view::npos ? std::string() : std::string(text.substr(0, colon)),
         .port = static_cast<std::uint16_t>(number),
     };
 }
 
-void join_at(std::string_view written, std::uint16_t usual, JoinSetup& setup) {
-    const std::size_t colon = written.rfind(':');
-    setup.host = std::string(written.substr(0, colon));
-    setup.port = usual;
+void parse_join_address(std::string_view text, std::uint16_t default_port, JoinSetup& setup) {
+    const std::size_t colon = text.rfind(':');
+    setup.host = std::string(text.substr(0, colon));
+    setup.port = default_port;
     if (colon != std::string_view::npos) {
-        const std::string_view port = written.substr(colon + 1);
+        const std::string_view port = text.substr(colon + 1);
         unsigned number = 0;
         const auto read = std::from_chars(port.data(), port.data() + port.size(), number);
         if (read.ec == std::errc() && number <= 65535) {
@@ -55,127 +53,121 @@ namespace {
 class Menu final : public MenuStage {
 public:
     Menu(render::Renderer& renderer, JoinSetup join) : renderer_(renderer), join_(std::move(join)) {
-        // Where a host was last joined.
-        if (join_.own) {
-            std::istringstream last(files::read(last_file()).value_or(""));
+        if (join_.user_folder) {
+            std::istringstream last(files::read(get_last_address_path()).value_or(""));
             std::getline(last, address_);
         }
     }
 
-    void handle(const SDL_Event& /*event*/) override {}
+    void handle_event(const SDL_Event& /*event*/) override {}
 
-    // A host that is being found is a tick nearer.
-    void tick() override {
-        if (!finding_ || finding_->step()) {
+    void run_tick() override {
+        if (!attempt_ || attempt_->step()) {
             return;
         }
-        std::unique_ptr<Reach> reach = finding_->take();
+        std::unique_ptr<HostConnection> reach = attempt_->take_connection();
         if (!reach) {
-            told_ = sentence(finding_->why());
-            finding_.reset();
+            message_ = format_sentence(attempt_->get_error());
+            attempt_.reset();
             return;
         }
-        finding_.reset();
-        joined_ =
-            make_reached_stage(renderer_, std::move(reach), join_.who, join_.own, join_.steady);
-        if (!joined_) {
-            told_ = "The server did not let you in.";
+        attempt_.reset();
+        joined_stage_ = make_connected_stage(renderer_, std::move(reach), join_.players,
+                                             join_.user_folder, join_.deterministic);
+        if (!joined_stage_) {
+            message_ = "The server did not let you in.";
             return;
         }
-        // Only a convenience: if it cannot be kept, the address is asked for again.
-        if (join_.own && !files::write(last_file(), address_ + '\n')) {
+        // Not worth reporting: the player only has to type the address again.
+        if (join_.user_folder && !files::write(get_last_address_path(), address_ + '\n')) {
             address_.clear();
         }
-        chose_ = Chose::Join;
+        choice_ = Choice::Join;
     }
 
-    [[nodiscard]] std::vector<render::Pane> panes() const override {
+    [[nodiscard]] std::vector<render::Pane> get_panes() const override {
         return {render::Pane{}};
     }
 
-    void tell(interface::Facts& facts) const override {
+    void fill_facts(interface::Facts& facts) const override {
         facts.menu = interface::Menu{
-            .told = finding_ ? finding_->doing() + "..." : told_,
-            .busy = finding_ != nullptr,
+            .told = attempt_ ? attempt_->get_description() + "..." : message_,
+            .busy = attempt_ != nullptr,
             .address = address_,
         };
     }
 
-    [[nodiscard]] bool over() const override {
-        return chose_ != Chose::Nothing;
+    [[nodiscard]] bool is_finished() const override {
+        return choice_ != Choice::Nothing;
     }
 
-    void request(const interface::Request& asked) override {
-        if (std::holds_alternative<interface::Cancel>(asked)) {
-            finding_.reset();
-            told_.clear();
-        } else if (finding_) {
-            // One thing at a time.
-        } else if (std::holds_alternative<interface::Play>(asked)) {
-            chose_ = Chose::Play;
-        } else if (const auto* host = std::get_if<interface::HostServer>(&asked)) {
-            if (const std::optional<Listening> where = listening_of(host->address)) {
-                where_ = *where;
-                chose_ = Chose::Host;
+    void handle_request(const interface::Request& request) override {
+        if (std::holds_alternative<interface::Cancel>(request)) {
+            attempt_.reset();
+            message_.clear();
+        } else if (attempt_) {
+            // Ignore requests until the attempt finishes.
+        } else if (std::holds_alternative<interface::Play>(request)) {
+            choice_ = Choice::Play;
+        } else if (const auto* host = std::get_if<interface::HostServer>(&request)) {
+            if (const std::optional<ListenAddress> where = parse_listen_address(host->address)) {
+                listen_address_ = *where;
+                choice_ = Choice::Host;
             } else {
-                told_ = "That's not a valid address.";
+                message_ = "That's not a valid address.";
             }
-        } else if (const auto* connect = std::get_if<interface::Connect>(&asked)) {
+        } else if (const auto* connect = std::get_if<interface::Connect>(&request)) {
             address_ = connect->address;
-            join();
+            start_joining();
         }
     }
 
-    [[nodiscard]] Chose chose() const override {
-        return chose_;
+    [[nodiscard]] Choice get_choice() const override {
+        return choice_;
     }
-    [[nodiscard]] Listening where() const override {
-        return where_;
+    [[nodiscard]] ListenAddress get_listen_address() const override {
+        return listen_address_;
     }
     [[nodiscard]] std::unique_ptr<Stage> take_joined() override {
-        return std::move(joined_);
+        return std::move(joined_stage_);
     }
-    void came_to_nothing(std::string why) override {
-        chose_ = Chose::Nothing;
-        told_ = std::move(why);
+    void show_error(std::string error) override {
+        choice_ = Choice::Nothing;
+        message_ = std::move(error);
     }
 
 private:
-    [[nodiscard]] std::filesystem::path last_file() const {
-        return join_.own.value_or(std::filesystem::path()) / "joined.txt";
+    [[nodiscard]] std::filesystem::path get_last_address_path() const {
+        return join_.user_folder.value_or(std::filesystem::path()) / "joined.txt";
     }
 
-    // What the program says of itself, as a sentence to show.
-    [[nodiscard]] static std::string sentence(std::string said) {
-        if (!said.empty() && said.front() >= 'a' && said.front() <= 'z') {
-            said.front() = static_cast<char>(said.front() - 'a' + 'A');
+    [[nodiscard]] static std::string format_sentence(std::string text) {
+        if (!text.empty() && text.front() >= 'a' && text.front() <= 'z') {
+            text.front() = static_cast<char>(text.front() - 'a' + 'A');
         }
-        return said.empty() || said.back() == '.' ? said : said + ".";
+        return text.empty() || text.back() == '.' ? text : text + ".";
     }
 
-    // Begins finding the host that was asked for.
-    void join() {
+    void start_joining() {
         if (address_.empty()) {
-            told_ = "Type an address.";
+            message_ = "Type an address.";
             return;
         }
         JoinSetup setup = join_;
-        join_at(address_, session::kPort, setup);
-        std::string why;
-        finding_ = find_host(setup, why);
-        told_ = finding_ ? std::string() : sentence(why);
+        parse_join_address(address_, session::kPort, setup);
+        std::string error;
+        attempt_ = start_connecting(setup, error);
+        message_ = attempt_ ? std::string() : format_sentence(error);
     }
 
     render::Renderer& renderer_;
     JoinSetup join_;
-    // What the menu has to say; where a host is to be joined; a host that
-    // is being found; and what was chosen.
-    std::string told_;
+    std::string message_;
     std::string address_;
-    std::unique_ptr<Finding> finding_;
-    Chose chose_ = Chose::Nothing;
-    Listening where_;
-    std::unique_ptr<Stage> joined_;
+    std::unique_ptr<ConnectionAttempt> attempt_;
+    Choice choice_ = Choice::Nothing;
+    ListenAddress listen_address_;
+    std::unique_ptr<Stage> joined_stage_;
 };
 
 } // namespace

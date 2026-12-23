@@ -6,9 +6,9 @@
 #include "logging/logging.h"
 
 #include "account/account.h"
+#include "client/host_connection.h"
 #include "client/hosts.h"
 #include "client/logins.h"
-#include "client/reach.h"
 #include "dungeon/made.h"
 #include "ease/ease.h"
 #include "game/host.h"
@@ -212,7 +212,7 @@ struct Shared {
     // that uses what the host keeps, the land of a map among them, so that
     // it is the last of them to go: land may still be being made from it
     // on another thread when the stage is done with.
-    std::unique_ptr<Reach> reach;
+    std::unique_ptr<HostConnection> reach;
     world::Level level;
     std::deque<world::Portal> portals;
     // The meshes of the level's pieces and of the sites placed, which every
@@ -270,7 +270,7 @@ public:
         play_layers();
         latest_.feet = welcome.feet;
         snap();
-        camera_.behind(latest_.facing);
+        camera_.snap_behind(latest_.facing);
         cut_camera();
         // With a host some way off the simulation may not have the
         // character yet: the camera goes behind it once it does.
@@ -357,7 +357,7 @@ public:
     // What the character holds, and what is before it that any of that
     // would be used on.
     [[nodiscard]] interface::Inventory inventory() const {
-        const sim::Simulation& simulation = reach_->simulation();
+        const sim::Simulation& simulation = reach_->get_simulation();
         interface::Inventory inventory;
         if (!simulation.has(who_)) {
             return inventory;
@@ -403,9 +403,9 @@ public:
     void handle(const SDL_Event& event) {
         const std::vector<bindings::Press> presses = controls_.handle(event);
         if (mapped_) {
-            map_.drag(controls_.moved(kMapLook));
+            map_.rotate_by_mouse(controls_.moved(kMapLook));
         } else {
-            camera_.drag(controls_.moved(kLook));
+            camera_.rotate_by_mouse(controls_.moved(kLook));
         }
         for (const bindings::Press& press : presses) {
             pressed(press);
@@ -420,7 +420,7 @@ public:
             return std::nullopt;
         }
         last_ = latest_;
-        const sim::Simulation& simulation = reach_->simulation();
+        const sim::Simulation& simulation = reach_->get_simulation();
         feet_before_ = simulation.character(who_).feet;
         portals_before_ = simulation.portals(who_);
         return bot_ ? std::nullopt : std::optional(player_input());
@@ -432,13 +432,13 @@ public:
     void after_tick(bool ticked) {
         if (ticked) {
             const bool waited = placing_.has_value();
-            const sim::Simulation& simulation = reach_->simulation();
+            const sim::Simulation& simulation = reach_->get_simulation();
             if (!arrived()) {
                 // Still to come.
             } else if (waited) {
                 if (std::exchange(unseen_, false)) {
                     snap();
-                    camera_.behind(latest_.facing);
+                    camera_.snap_behind(latest_.facing);
                 }
                 cut_camera();
             } else {
@@ -449,7 +449,7 @@ public:
             }
             // A recording played says how the player looked as each tick
             // was asked for. One that jumped there is not moved to.
-            if (const std::optional<game::Look> told = reach_->look_of(who_)) {
+            if (const std::optional<game::Look> told = reach_->find_look(who_)) {
                 const bool jumped = told->jumped && told != shown_latest_;
                 shown_before_ = jumped || !shown_latest_ ? told : shown_latest_;
                 shown_latest_ = told;
@@ -477,11 +477,11 @@ public:
         } else if (mapped_) {
             // The camera that follows the character goes on following it,
             // to be as it would be when the map is left.
-            map_.push(look.x, look.y, seconds);
+            map_.rotate_by_stick(look.x, look.y, seconds);
             follow_character(seconds);
-            map_.follow(FollowCamera::pivot_of(subject()));
+            map_.follow(FollowCamera::get_pivot(subject()));
         } else {
-            camera_.push(look.x, look.y, seconds);
+            camera_.rotate_by_stick(look.x, look.y, seconds);
             follow_character(seconds);
         }
 
@@ -704,12 +704,12 @@ public:
     // the character is drawn between where those left it.
     [[nodiscard]] Seen seen() const {
         if (mapped_) {
-            const MapCamera::Shot shot = map_.shot();
+            const MapCamera::Shot shot = map_.get_shot();
             return {.eye = shot.eye, .aim = shot.aim, .wider = 0.0F};
         }
         if (!shown_latest_) {
-            const FollowCamera::Shot shot = camera_.shot();
-            return {.eye = shot.eye, .aim = shot.aim, .wider = shot.wider};
+            const FollowCamera::Shot shot = camera_.get_shot();
+            return {.eye = shot.eye, .aim = shot.aim, .wider = shot.extra_fov};
         }
         constexpr float kWider = 10000.0F;
         const game::Look& from = shown_before_ ? *shown_before_ : *shown_latest_;
@@ -759,7 +759,7 @@ public:
         std::snprintf(along.data(), along.size(), "%.3f km east, %.3f km south",
                       cell.x / cells_per_kilometre, cell.z / cells_per_kilometre);
         std::vector<std::string> status = {sector.data(), along.data()};
-        const sim::Simulation& simulation = reach_->simulation();
+        const sim::Simulation& simulation = reach_->get_simulation();
         const bool in = simulation.has(who_);
         if (in && (simulation.character(who_).modes & sim::kFlying) != 0) {
             status.emplace_back("flying");
@@ -788,7 +788,7 @@ public:
     }
 
     void look(float yaw, float pitch, float distance) {
-        camera_.look(yaw, pitch, distance);
+        camera_.pin_to(yaw, pitch, distance);
         cut_camera();
     }
 
@@ -895,7 +895,7 @@ private:
         // Flying, it is as it was when it took off; and still to be put
         // somewhere, it is there already as far as the player sees.
         if (arrived()) {
-            latest_ = reach_->simulation().character(who_);
+            latest_ = reach_->get_simulation().character(who_);
         }
         last_ = latest_;
         drawn_now_ = latest_;
@@ -950,7 +950,7 @@ private:
     void toggle_map() {
         mapped_ = !mapped_;
         if (mapped_) {
-            map_.open(FollowCamera::pivot_of(subject()), camera_.yaw());
+            map_.open(FollowCamera::get_pivot(subject()), camera_.get_yaw());
         }
         play_layers();
         jump_ = true;
@@ -971,7 +971,7 @@ private:
     // command would be, and done by the host if it lets this player. From
     // then on the character is under other rules, and nothing here is.
     void toggle_flying() {
-        const sim::Simulation& simulation = reach_->simulation();
+        const sim::Simulation& simulation = reach_->get_simulation();
         const bool flying =
             simulation.has(who_) && (simulation.character(who_).modes & sim::kFlying) != 0;
         reach_->ask(game::Mode{.seat = seat_, .mode = sim::kFlying, .on = !flying});
@@ -995,7 +995,7 @@ private:
     // the client is ahead of the host.
     [[nodiscard]] bool arrived() {
         constexpr float kNear = 4.0F;
-        const sim::Simulation& simulation = reach_->simulation();
+        const sim::Simulation& simulation = reach_->get_simulation();
         if (!simulation.has(who_)) {
             return false;
         }
@@ -1077,12 +1077,12 @@ private:
     // doorway itself, within kCarriedWithin; or at once, wherever it is, when
     // it can no longer see the character through the doorway.
     void follow_character(float seconds) {
-        const world::Position eye = camera_.shot().eye;
+        const world::Position eye = camera_.get_shot().eye;
         const FollowCamera::Subject followed = subject();
-        camera_.step(followed, seconds);
+        camera_.update(followed, seconds);
         keep_camera_out(followed, seconds);
         if (behind_) {
-            const world::Position now = camera_.shot().eye;
+            const world::Position now = camera_.get_shot().eye;
             // The character is drawn a little after the game moves it, so it
             // may not be through the doorway yet, as it is drawn, and seen
             // straight on from this side.
@@ -1094,12 +1094,12 @@ private:
                                   *behind_, now, world::moved(now, behind_way_ * kCarriedWithin)) ||
                               (through_yet && !world::goes_through(*behind_, now, middle));
             if (gone) {
-                camera_.carry(*behind_);
+                camera_.move_through(*behind_);
                 behind_.reset();
                 jump_ = true;
             }
         }
-        focus_ = camera_.shot().aim;
+        focus_ = camera_.get_shot().aim;
     }
 
     // The character has gone through a portal, from `before`: the camera
@@ -1147,12 +1147,12 @@ private:
         jump_ = true;
         snap();
         behind_.reset();
-        camera_.cut(subject());
-        focus_ = camera_.shot().aim;
+        camera_.snap_to(subject());
+        focus_ = camera_.get_shot().aim;
         here_ = place_of(focus_);
-        camera_.cut(subject());
+        camera_.snap_to(subject());
         keep_camera_out(subject(), 0.0F);
-        focus_ = camera_.shot().aim;
+        focus_ = camera_.get_shot().aim;
     }
 
     // Keeps the camera out of walls and the ground, `seconds` on, following
@@ -1164,14 +1164,14 @@ private:
     // camera is left behind at a portal, following the character through
     // it: the character is not where it is drawn from there.
     void keep_camera_out(const FollowCamera::Subject& followed, float seconds) {
-        if (behind_ || !reach_->simulation().has(who_)) {
-            camera_.let_go();
+        if (behind_ || !reach_->get_simulation().has(who_)) {
+            camera_.forget_walls();
             pivot_was_.reset();
             return;
         }
-        const sim::Simulation& simulation = reach_->simulation();
-        const float room = FollowCamera::wall_room();
-        const world::Position pivot = FollowCamera::pivot_of(followed);
+        const sim::Simulation& simulation = reach_->get_simulation();
+        const float room = FollowCamera::get_wall_clearance();
+        const world::Position pivot = FollowCamera::get_pivot(followed);
         // With a wall close behind the character, the camera rises for room
         // out from it: by the least that has that room, or the most room
         // there is. Then not by way of the point it aims at, which trails
@@ -1181,12 +1181,12 @@ private:
         float raised = 0.0F;
         float most_room = -1.0F;
         const int steps =
-            static_cast<int>(std::floor((FollowCamera::rise_most() / kRiseStep) + 1.0e-3F));
+            static_cast<int>(std::floor((FollowCamera::get_max_raise() / kRiseStep) + 1.0e-3F));
         for (int step = 0; step <= steps; ++step) {
             const float rise = static_cast<float>(step) * kRiseStep;
-            const world::Vec3 line = world::from_to(pivot, camera_.wanted_raised(rise).eye);
+            const world::Vec3 line = world::from_to(pivot, camera_.get_raised_shot(rise).eye);
             const float far = std::sqrt((line.x * line.x) + (line.y * line.y) + (line.z * line.z));
-            const float wanted_room = std::min(FollowCamera::rise_room(), far);
+            const float wanted_room = std::min(FollowCamera::get_raise_clearance(), far);
             const float has =
                 std::min(simulation.clear_along(who_, pivot, line, room), wanted_room);
             if (has > most_room + 0.05F) {
@@ -1197,8 +1197,8 @@ private:
                 break;
             }
         }
-        camera_.rise(raised, seconds);
-        const world::Vec3 out = world::from_to(pivot, camera_.wanted().eye);
+        camera_.raise(raised, seconds);
+        const world::Vec3 out = world::from_to(pivot, camera_.get_unobstructed_shot().eye);
         const float free = simulation.clear_along(who_, pivot, out, room);
         // Ahead: not with nothing moving, nor for a jump of more than 8 m,
         // which is no motion; nor for a character heading into a wall, which
@@ -1206,7 +1206,7 @@ private:
         float ahead = free;
         if (pivot_was_ && seconds > 0.0F) {
             const world::Vec3 moved =
-                world::from_to(*pivot_was_, pivot) * (FollowCamera::wall_ahead() / seconds);
+                world::from_to(*pivot_was_, pivot) * (FollowCamera::get_wall_lookahead() / seconds);
             const float far =
                 std::sqrt((moved.x * moved.x) + (moved.y * moved.y) + (moved.z * moved.z));
             if (far >= 0.05F && far <= 8.0F &&
@@ -1217,7 +1217,7 @@ private:
         if (seconds > 0.0F) {
             pivot_was_ = pivot;
         }
-        camera_.hold(pivot, free, ahead, seconds);
+        camera_.keep_out_of_walls(pivot, free, ahead, seconds);
     }
 
     // Brings what is coming into view `seconds` further into it.
@@ -1240,7 +1240,7 @@ private:
     // is brighter.
     [[nodiscard]] std::vector<render::Instance> lock_instances(const world::Position& view) const {
         std::vector<render::Instance> instances;
-        const sim::Simulation& simulation = reach_->simulation();
+        const sim::Simulation& simulation = reach_->get_simulation();
         const sim::ObjectId before = to_use().value_or(0);
         for (const sim::Seen& object : simulation.objects()) {
             // One that is held lies nowhere.
@@ -1381,9 +1381,9 @@ private:
         constexpr float kFrom = 0.3F;
         const world::Position knee = world::moved(character.feet, {0.0F, kFrom, 0.0F});
         if (const std::optional<float> drop =
-                !reach_->simulation().has(who_)
+                !reach_->get_simulation().has(who_)
                     ? std::nullopt
-                    : reach_->simulation().ground_below(who_, knee, 24.0F)) {
+                    : reach_->get_simulation().ground_below(who_, knee, 24.0F)) {
             instances.push_back({
                 .mesh = sphere_,
                 .transform =
@@ -1422,7 +1422,7 @@ private:
         }
         if (action == &kLookBehind) {
             if (!mapped_) {
-                camera_.swing_behind();
+                camera_.start_swing_behind();
             }
         } else if (action == (mapped_ ? &kCloseMap : &kOpenMap)) {
             if (!bot_ && !shown_latest_) {
@@ -1446,7 +1446,8 @@ private:
     // along the ground, and to its right. It keeps its way across the
     // ground while the camera turns by itself.
     [[nodiscard]] world::Vec3 heading(bindings::Push push) {
-        const world::Vec3 way = steering_.heading(push.x, push.y, camera_.yaw(), camera_.turned());
+        const world::Vec3 way =
+            steering_.steer(push.x, push.y, camera_.get_yaw(), camera_.get_total_rotation());
         // The camera left behind at a portal looks the way it did on this
         // side; the character goes that way turned as the portal turns.
         return behind_ ? world::quarter_turned(way, behind_->turn) : way;
@@ -1455,7 +1456,7 @@ private:
     // What the character would use, if its player pressed the button for it:
     // nothing while they look at the map.
     [[nodiscard]] std::optional<sim::ObjectId> to_use() const {
-        const sim::Simulation& simulation = reach_->simulation();
+        const sim::Simulation& simulation = reach_->get_simulation();
         return !mapped_ && simulation.has(who_) ? simulation.to_use(who_) : std::nullopt;
     }
 
@@ -1493,7 +1494,7 @@ private:
     // share, first.
     Shared& shared_;
     render::Renderer& renderer_;
-    Reach* reach_;
+    HostConnection* reach_;
     // Where the character has been asked to be put, until the simulation
     // has it there.
     std::optional<world::Position> placing_;
@@ -1656,7 +1657,7 @@ public:
     // `replayed`, it is the stage of a recording being played: nobody is
     // asked anything and no device is heard. Whoever the host welcomed then
     // is in, and looks at the world as they looked then (play).
-    LevelStage(render::Renderer& renderer, std::unique_ptr<Reach> reach, Who who,
+    LevelStage(render::Renderer& renderer, std::unique_ptr<HostConnection> reach, PlayerSetup who,
                std::optional<std::filesystem::path> own, bool bot, bool steady, bool replayed)
         : shared_{
               .renderer = renderer,
@@ -1677,7 +1678,7 @@ public:
           who_(std::move(who)), own_(std::move(own)), replayed_(replayed) {
         // The world is the first thing the host has told; the rest is
         // taken as anything told is.
-        told_ = shared_.reach->told();
+        told_ = shared_.reach->take_messages();
         if (told_.empty() || !std::holds_alternative<game::World>(told_.front())) {
             logging::error(kLog, "the host did not tell the world");
             return;
@@ -1711,7 +1712,7 @@ public:
     // do on it then is the interface's to hear, which asks for what they
     // choose (see request). A gamepad that is taken away takes its player
     // with it, unless they are the only one.
-    void handle(const SDL_Event& event) override {
+    void handle_event(const SDL_Event& event) override {
         const std::optional<Device> device = device_of(event);
         if (!device) {
             return;
@@ -1745,7 +1746,7 @@ public:
     // How things stand: with one player, for them; with more, the same for
     // each, said to be theirs; and how things stand with a host some way
     // off. And whoever is saying who they are and choosing a character.
-    void tell(interface::Facts& facts) const override {
+    void fill_facts(interface::Facts& facts) const override {
         if (seats_.size() == 1) {
             facts.status = seats_.front()->status();
         } else {
@@ -1755,7 +1756,7 @@ public:
                 }
             }
         }
-        std::ranges::copy(shared_.reach->status(), std::back_inserter(facts.status));
+        std::ranges::copy(shared_.reach->get_status(), std::back_inserter(facts.status));
         facts.may_add_player = may_add_player();
         if (const Seat* seat = looking_in()) {
             facts.inventory = seat->inventory();
@@ -1786,11 +1787,11 @@ public:
         }
     }
 
-    [[nodiscard]] bool holds_mouse() const override {
+    [[nodiscard]] bool is_capturing_mouse() const override {
         return std::ranges::any_of(seats_, [](const auto& seat) { return seat->holds_mouse(); });
     }
 
-    [[nodiscard]] bool interface_may_take(const SDL_Event& event) const override {
+    [[nodiscard]] bool can_interface_take(const SDL_Event& event) const override {
         if (!choosing_) {
             // The window of what a character holds is its own player's, and
             // the others play on.
@@ -1813,7 +1814,7 @@ public:
     // What is asked with the interface: for another player to join, what is
     // to be done with something a character holds, and what whoever is
     // choosing asks.
-    void request(const interface::Request& asked) override {
+    void handle_request(const interface::Request& asked) override {
         if (std::holds_alternative<interface::AddPlayer>(asked)) {
             if (may_add_player()) {
                 choose(std::nullopt).page = Page::Device;
@@ -1855,28 +1856,28 @@ public:
         }
     }
 
-    [[nodiscard]] bool over() const override {
+    [[nodiscard]] bool is_finished() const override {
         return over_;
     }
 
-    [[nodiscard]] std::optional<std::string> taped() override {
-        return shared_.reach->taped();
+    [[nodiscard]] std::optional<std::string> take_tape() override {
+        return shared_.reach->take_tape();
     }
 
     // A frame of a recording: what the host told in it is there to be
     // taken as its ticks are, and whoever was told they were in before its
     // first tick is.
-    void play(std::string_view taped) override {
-        shared_.reach->play(taped);
+    void replay_frame(std::string_view taped) override {
+        shared_.reach->replay_frame(taped);
         listen(true);
     }
 
-    [[nodiscard]] bool astray() const override {
-        return shared_.reach->astray();
+    [[nodiscard]] bool has_diverged() const override {
+        return shared_.reach->has_diverged();
     }
 
     // Has a tick taken, with what each player asks of their character.
-    void tick() override {
+    void run_tick() override {
         proved();
         // And how each looks at the world, which goes with it.
         std::map<session::Seat, sim::Input> asked;
@@ -1887,7 +1888,7 @@ public:
             }
             looks[seat->seat()] = seat->looked();
         }
-        shared_.reach->tick(asked, looks);
+        shared_.reach->run_tick(asked, looks);
         for (const std::unique_ptr<Seat>& seat : seats_) {
             seat->after_tick(true);
         }
@@ -1895,7 +1896,7 @@ public:
         listen(true);
     }
 
-    void frame(float seconds, float between) override {
+    void update_frame(float seconds, float between) override {
         for (const std::unique_ptr<Seat>& seat : seats_) {
             seat->frame(seconds, between);
         }
@@ -1909,7 +1910,7 @@ public:
         }
     }
 
-    [[nodiscard]] std::vector<render::Pane> panes() const override {
+    [[nodiscard]] std::vector<render::Pane> get_panes() const override {
         std::vector<render::Pane> panes = laid_out(seats_.size());
         for (std::size_t seat = 0; seat < seats_.size(); ++seat) {
             panes.at(seat).scene = seats_.at(seat)->scene();
@@ -1917,14 +1918,14 @@ public:
         return panes;
     }
 
-    void show_wires(bool shown) override {
+    void show_wireframe(bool shown) override {
         for (const std::unique_ptr<Seat>& seat : seats_) {
             seat->show_wires(shown);
         }
         wires_ = shown;
     }
 
-    void look(float yaw, float pitch, float distance) override {
+    void set_camera(float yaw, float pitch, float distance) override {
         for (const std::unique_ptr<Seat>& seat : seats_) {
             seat->look(yaw, pitch, distance);
         }
@@ -2004,7 +2005,7 @@ private:
     // them: every character in the simulation that is no seat's. And the
     // objects that walk, which have bodies as characters have.
     void meet_strangers() {
-        const sim::Simulation& simulation = shared_.reach->simulation();
+        const sim::Simulation& simulation = shared_.reach->get_simulation();
         std::vector<Shared::Stranger> now;
         const auto meet = [&](sim::CharacterId id, render::Color color) {
             const sim::CharacterView latest = simulation.character(id);
@@ -2078,8 +2079,8 @@ private:
         constexpr int kLongest = 600;
         listen(false);
         for (int tick = 0; tick < kLongest && !done(); ++tick) {
-            shared_.reach->tick({}, {});
-            shared_.reach->wait();
+            shared_.reach->run_tick({}, {});
+            shared_.reach->wait_for_tick();
             listen(false);
         }
         return done();
@@ -2120,7 +2121,7 @@ private:
     // Whether the player in a seat may fly: on a host that keeps accounts
     // and is not this program's own, only one whose account is let to.
     [[nodiscard]] bool may_fly(session::Seat seat) const {
-        if (!accounts_.kept || shared_.reach->runs_host()) {
+        if (!accounts_.kept || shared_.reach->is_host_local()) {
             return true;
         }
         const auto flags = flags_.find(seat);
@@ -2142,9 +2143,9 @@ private:
             if (seats_.empty()) {
                 logging::error(kLog, "the player could not join the world");
             }
-        } else if (who_.first.login) {
-            first_as_said(*who_.first.login);
-        } else if (who_.asks) {
+        } else if (who_.first.account) {
+            first_as_said(*who_.first.account);
+        } else if (who_.can_ask) {
             static_cast<void>(choose(std::nullopt));
         } else {
             logging::error(kLog, "the world keeps accounts: --login NAME says who plays, and "
@@ -2175,13 +2176,13 @@ private:
     // password here, or else by the password, if there is one to be had.
     [[nodiscard]] Known know_first(session::Seat seat, const std::string& name) {
         Known known;
-        const std::vector<SavedLogin> saved = saved_logins(own_, accounts_.realm);
+        const std::vector<SavedLogin> saved = load_logins(own_, accounts_.realm);
         const auto kept = std::ranges::find(saved, name, &SavedLogin::name);
         if (kept != saved.end()) {
             known = {.in = logs_in(seat, name, kept->proof), .tried = true};
             // One the host would not look at yet may still be right.
             if (!known.in && !told_to_wait_) {
-                forget_login(own_, accounts_.realm, name);
+                remove_login(own_, accounts_.realm, name);
             }
         }
         const std::optional<std::string> password =
@@ -2209,7 +2210,7 @@ private:
         const Known known = know_first(seat, *name);
         if (known.in) {
             join_first(seat, *name);
-        } else if (who_.asks) {
+        } else if (who_.can_ask) {
             Choosing& choosing = choose(std::nullopt);
             if (choosing.page != Page::Login) {
                 turn(choosing, Page::Login);
@@ -2285,7 +2286,7 @@ private:
         Choosing& choosing = choosing_.emplace();
         choosing.device = device;
         choosing.seat = free_seat();
-        choosing.saved = saved_logins(own_, accounts_.realm);
+        choosing.saved = load_logins(own_, accounts_.realm);
         choosing.page = first_page(choosing);
         return choosing;
     }
@@ -2443,7 +2444,7 @@ private:
         if (in) {
             // Remembered only if they asked to be.
             if (asked.remember) {
-                remember_login(own_, accounts_.realm, asked.name, asked.proof);
+                save_login(own_, accounts_.realm, asked.name, asked.proof);
             }
             choosing.account = asked.name;
             if (choosing.page != Page::Characters) {
@@ -2456,7 +2457,7 @@ private:
         }
         if (asked.saved && !wait) {
             // One remembered that is not right any more is not kept.
-            forget_login(own_, accounts_.realm, asked.name);
+            remove_login(own_, accounts_.realm, asked.name);
             std::erase_if(choosing.saved,
                           [&](const SavedLogin& each) { return each.name == asked.name; });
         }
@@ -2708,7 +2709,7 @@ private:
     // What the host has told and the stage has not taken, in order.
     [[nodiscard]] std::vector<session::Told> take_told() {
         std::vector<session::Told> told = std::exchange(told_, {});
-        std::ranges::move(shared_.reach->told(), std::back_inserter(told));
+        std::ranges::move(shared_.reach->take_messages(), std::back_inserter(told));
         return told;
     }
 
@@ -2730,8 +2731,8 @@ private:
                 // the key it showed: another host that says the same realm
                 // showed another key, and is given nothing of use there.
                 accounts_ = *accounts;
-                accounts_.realm = account::realm_at(accounts->realm,
-                                                    shared_.reach->host_key().value_or(net::Key()));
+                accounts_.realm = account::realm_at(
+                    accounts->realm, shared_.reach->get_host_key().value_or(net::Key()));
                 accounts_told_ = true;
             } else if (const auto* in = std::get_if<game::LoggedIn>(&each)) {
                 flags_[in->seat] = in->flags;
@@ -2770,7 +2771,7 @@ private:
     std::vector<std::unique_ptr<Seat>> seats_;
     // Who the first player is, if that was said; and the folder what
     // players have asked to be remembered of who they are is kept in.
-    Who who_;
+    PlayerSetup who_;
     std::optional<std::filesystem::path> own_;
     // Whether this is a recording being played.
     bool replayed_ = false;
@@ -2832,73 +2833,80 @@ private:
 
 namespace {
 
-// The stage of the client of a host, reached by `reach`. Nothing if there
-// is no way to the host, or its first player was said and is not let in.
-std::unique_ptr<Stage> stage_of(render::Renderer& renderer, std::unique_ptr<Reach> reach,
-                                const Who& who, std::optional<std::filesystem::path> own, bool bot,
-                                bool steady, bool replayed = false) {
-    if (!reach) {
+std::unique_ptr<Stage> create_stage(render::Renderer& renderer,
+                                    std::unique_ptr<HostConnection> connection,
+                                    const PlayerSetup& players,
+                                    std::optional<std::filesystem::path> user_folder, bool bot,
+                                    bool deterministic, bool replayed = false) {
+    if (!connection) {
         return nullptr;
     }
-    auto stage = std::make_unique<LevelStage>(renderer, std::move(reach), who, std::move(own), bot,
-                                              steady, replayed);
+    auto stage = std::make_unique<LevelStage>(renderer, std::move(connection), players,
+                                              std::move(user_folder), bot, deterministic, replayed);
     if (!stage->begun()) {
         return nullptr;
     }
     return stage;
 }
 
-// A stage of a level on its own, with no world round it, made from a
-// recipe. Nothing if nothing makes a level from that.
-std::unique_ptr<Stage> level_stage(render::Renderer& renderer, const game::Recipe& recipe,
-                                   const Reaching& how, bool bot, bool steady) {
-    std::unique_ptr<session::Server> host = level_host(recipe, bot);
+std::unique_ptr<Stage> create_level_stage(render::Renderer& renderer, const game::Recipe& recipe,
+                                          const HostOptions& options, bool bot,
+                                          bool deterministic) {
+    std::unique_ptr<session::Server> host = create_level_host(recipe, bot);
     if (!host) {
         return nullptr;
     }
-    return stage_of(renderer, reach_to(std::move(host), how), {}, how.own, bot, steady);
+    return create_stage(renderer, connect_to_local_host(std::move(host), options), {},
+                        options.user_folder, bot, deterministic);
 }
 
 } // namespace
 
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot,
-                                          const Reaching& how) {
-    return level_stage(renderer, game::first_dungeon_recipe(), how, bot, true);
+                                          const HostOptions& options) {
+    return create_level_stage(renderer, game::first_dungeon_recipe(), options, bot, true);
 }
 
-std::unique_ptr<Stage> make_made_stage(render::Renderer& renderer, std::uint64_t seed,
-                                       world::Cell shape, bool bot, const Reaching& how) {
-    return level_stage(renderer, game::made_dungeon_recipe(seed, shape), how, bot, true);
+std::unique_ptr<Stage> make_generated_stage(render::Renderer& renderer, std::uint64_t seed,
+                                            world::Cell shape, bool bot,
+                                            const HostOptions& options) {
+    return create_level_stage(renderer, game::made_dungeon_recipe(seed, shape), options, bot, true);
 }
 
-std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool steady,
-                                       const Reaching& how) {
-    return level_stage(renderer, game::trial_land_recipe(levels), how, false, steady);
+std::unique_ptr<Stage> make_land_stage(render::Renderer& renderer, int levels, bool deterministic,
+                                       const HostOptions& options) {
+    return create_level_stage(renderer, game::trial_land_recipe(levels), options, false,
+                              deterministic);
 }
 
 std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup,
-                                        bool* taken) {
-    std::unique_ptr<session::Server> host = world_host(setup, taken);
+                                        bool* already_open) {
+    std::unique_ptr<session::Server> host = create_world_host(setup, already_open);
     if (!host) {
         return nullptr;
     }
-    return stage_of(renderer, reach_to(std::move(host), setup.how), setup.who, setup.how.own, false,
-                    setup.steady);
+    return create_stage(renderer, connect_to_local_host(std::move(host), setup.host), setup.players,
+                        setup.host.user_folder, false, setup.deterministic);
 }
 
-std::unique_ptr<Stage> make_reached_stage(render::Renderer& renderer, std::unique_ptr<Reach> reach,
-                                          const Who& who, std::optional<std::filesystem::path> own,
-                                          bool steady) {
-    return stage_of(renderer, std::move(reach), who, std::move(own), false, steady);
+std::unique_ptr<Stage> make_connected_stage(render::Renderer& renderer,
+                                            std::unique_ptr<HostConnection> connection,
+                                            const PlayerSetup& players,
+                                            std::optional<std::filesystem::path> user_folder,
+                                            bool deterministic) {
+    return create_stage(renderer, std::move(connection), players, std::move(user_folder), false,
+                        deterministic);
 }
 
-std::unique_ptr<Stage> make_replay_stage(render::Renderer& renderer, std::string_view before,
-                                         const std::string& map, bool steady) {
-    return stage_of(renderer, reach_replayed(before, map), {}, std::nullopt, false, steady, true);
+std::unique_ptr<Stage> make_replay_stage(render::Renderer& renderer, std::string_view initial_tape,
+                                         const std::string& map, bool deterministic) {
+    return create_stage(renderer, create_replay_connection(initial_tape, map), {}, std::nullopt,
+                        false, deterministic, true);
 }
 
 std::unique_ptr<Stage> make_joined_stage(render::Renderer& renderer, const JoinSetup& setup) {
-    return make_reached_stage(renderer, reach_joined(setup), setup.who, setup.own, setup.steady);
+    return make_connected_stage(renderer, connect_to_remote_host(setup), setup.players,
+                                setup.user_folder, setup.deterministic);
 }
 
 } // namespace client

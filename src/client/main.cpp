@@ -179,14 +179,14 @@
 #include "assets/assets.h"
 #include "bindings/bindings.h"
 #include "bindings/editor.h"
+#include "client/client_fonts.h"
 #include "client/controls.h"
 #include "client/dated.h"
+#include "client/host_connection.h"
 #include "client/hosts.h"
 #include "client/interface_events.h"
-#include "client/reach.h"
 #include "client/recording.h"
 #include "client/stage.h"
-#include "client/type.h"
 #include "fault/fault.h"
 #include "fetch/fetch.h"
 #include "game/host.h"
@@ -332,8 +332,8 @@ struct Options {
     // Where to be a host with no window, and where others may join, if
     // asked: a port, or an address of this machine and a port. And the
     // host to join, if one is.
-    std::optional<client::Listening> serve;
-    std::optional<client::Listening> open;
+    std::optional<client::ListenAddress> serve;
+    std::optional<client::ListenAddress> open;
     std::optional<std::string> join;
     // The name of the first player's account and of their character, for a
     // world that is kept, if they are said.
@@ -405,10 +405,10 @@ bool parse_valued(std::string_view name, const char* value, Options& options) {
     } else if (name == "--character") {
         options.character = value;
     } else if (name == "--serve") {
-        options.serve = client::listening_of(value);
+        options.serve = client::parse_listen_address(value);
         return options.serve.has_value();
     } else if (name == "--open") {
-        options.open = client::listening_of(value);
+        options.open = client::parse_listen_address(value);
         return options.open.has_value();
     } else if (name == "--join") {
         options.join = value;
@@ -509,7 +509,7 @@ render::Window describe(SDL_Window* window) {
 // What is drawn over the stage's picture, and in what: the interface, if
 // it is drawn, and what it is told.
 struct Interface {
-    client::Type type;
+    client::ClientFonts type;
     std::optional<interface::Host> host;
     interface::Facts facts;
     // How many of the picture's pixels a unit of the window's is.
@@ -601,7 +601,7 @@ private:
                 taken = true;
             } else if ((press.action == &client::kShowMenu ||
                         press.action == &client::kCloseInventory) &&
-                       host != nullptr && stage.interface_may_take(device.last)) {
+                       host != nullptr && stage.can_interface_take(device.last)) {
                 taken = host->event({.kind = "action", .name = press.action->key(), .text = ""}) ||
                         taken;
             }
@@ -615,7 +615,7 @@ private:
 // Whether the interface, if there is one, takes an event: one the stage
 // lets it have.
 bool interface_takes(interface::Host* host, const client::Stage& stage, const SDL_Event& event) {
-    if (host == nullptr || !stage.interface_may_take(event)) {
+    if (host == nullptr || !stage.can_interface_take(event)) {
         return false;
     }
     const std::optional<interface::Event> given =
@@ -735,7 +735,7 @@ double mean_milliseconds(const TickTimer& timer) {
 
 void tick(client::Stage& stage, TickTimer& timer) {
     const Uint64 before = SDL_GetTicksNS();
-    stage.tick();
+    stage.run_tick();
     timer.nanoseconds += SDL_GetTicksNS() - before;
     timer.ticks += 1;
 }
@@ -787,7 +787,7 @@ interface::Facts interface_facts(const client::Stage& stage, const TickTimer& ti
                                  const std::optional<Readout>& readout, Uint64 frame) {
     interface::Facts facts;
     facts.frame = frame;
-    stage.tell(facts);
+    stage.fill_facts(facts);
     if (readout) {
         facts.timing = interface::Timing{
             .fps = readout->fps,
@@ -812,7 +812,7 @@ std::optional<world::Cell> world_start(const Options& options) {
 }
 
 // How far off the host is made out to be, if it is, in ticks.
-std::optional<client::Away> away(const Options& options) {
+std::optional<client::SimulatedLag> away(const Options& options) {
     if (!options.far) {
         return std::nullopt;
     }
@@ -820,7 +820,7 @@ std::optional<client::Away> away(const Options& options) {
         return static_cast<int>(
             std::lround(std::max(milliseconds, 0.0) * sim::kTicksPerSecond / 1000.0));
     };
-    return client::Away{
+    return client::SimulatedLag{
         .delay = ticks(options.away[0]),
         .jitter = ticks(options.away[1]),
         .loss = static_cast<float>(std::clamp(options.away[2], 0.0, 100.0) / 100.0),
@@ -878,13 +878,13 @@ where_set(const Options& options, const std::optional<std::string>& asked, const
 }
 
 // How the stage's own host is reached.
-client::Reaching reaching(const Options& options) {
+client::HostOptions reaching(const Options& options) {
     return {
-        .away = away(options),
-        .open = options.open,
-        .pace = options.headless,
-        .taped = recorded(options),
-        .own = where_kept(options),
+        .lag = away(options),
+        .listen = options.open,
+        .keep_time = options.headless,
+        .record = recorded(options),
+        .user_folder = where_kept(options),
     };
 }
 
@@ -898,10 +898,10 @@ std::optional<std::string> read_password() {
 
 // Who plays: the first as was said, if it was; and whether there is anyone
 // to ask, which there is with a window.
-client::Who who_plays(const Options& options) {
-    client::Who who{
-        .first = {.login = options.login, .password = {}, .character = options.character},
-        .asks = !options.headless,
+client::PlayerSetup who_plays(const Options& options) {
+    client::PlayerSetup who{
+        .first = {.account = options.login, .password = {}, .character = options.character},
+        .can_ask = !options.headless,
     };
     if (options.headless) {
         who.first.password = read_password;
@@ -913,14 +913,14 @@ client::Who who_plays(const Options& options) {
 client::WorldSetup world_setup(const Options& options,
                                const std::optional<std::filesystem::path>& keep) {
     return {
-        .who = who_plays(options),
+        .players = who_plays(options),
         .map = map_file(),
-        .keep = keep,
-        .how = reaching(options),
+        .save_folder = keep,
+        .host = reaching(options),
         .levels = static_cast<int>(std::lround(kLandLevels.get())),
         .start = world_start(options),
-        .level = !options.map_land,
-        .steady = options.headless,
+        .flat = !options.map_land,
+        .deterministic = options.headless,
     };
 }
 
@@ -929,17 +929,18 @@ client::WorldSetup world_setup(const Options& options,
 std::unique_ptr<session::Server> make_host(const Options& options,
                                            const std::optional<std::filesystem::path>& keep) {
     if (options.scene == "dungeon") {
-        return client::level_host(game::first_dungeon_recipe(), options.bot);
+        return client::create_level_host(game::first_dungeon_recipe(), options.bot);
     }
     if (options.scene == "made") {
-        return client::level_host(game::made_dungeon_recipe(options.seed, world::Cell(4, 8, 4)),
-                                  options.bot);
+        return client::create_level_host(
+            game::made_dungeon_recipe(options.seed, world::Cell(4, 8, 4)), options.bot);
     }
     if (options.scene == "land") {
-        return client::level_host(
+        return client::create_level_host(
             game::trial_land_recipe(static_cast<int>(std::lround(kLandLevels.get()))), false);
     }
-    return options.scene == "world" ? client::world_host(world_setup(options, keep)) : nullptr;
+    return options.scene == "world" ? client::create_world_host(world_setup(options, keep))
+                                    : nullptr;
 }
 
 // The host to join, as it was asked for: a machine, and a port after a
@@ -949,13 +950,13 @@ client::JoinSetup join_setup(const Options& options) {
         .host = {},
         .port = session::kPort,
         .map = map_file(),
-        .who = who_plays(options),
-        .steady = options.headless,
-        .pace = options.headless,
-        .taped = recorded(options),
-        .own = where_kept(options),
+        .players = who_plays(options),
+        .deterministic = options.headless,
+        .keep_time = options.headless,
+        .record = recorded(options),
+        .user_folder = where_kept(options),
     };
-    client::join_at(options.join.value_or(std::string()), session::kPort, setup);
+    client::parse_join_address(options.join.value_or(std::string()), session::kPort, setup);
     return setup;
 }
 
@@ -972,8 +973,8 @@ std::unique_ptr<client::Stage> make_stage(const Options& options, render::Render
     if (options.scene == "made") {
         // In an envelope of 4 columns eastwards, 8 floors and 4 columns
         // southwards.
-        return client::make_made_stage(renderer, options.seed, world::Cell(4, 8, 4),
-                                       bot_plays(options), reaching(options));
+        return client::make_generated_stage(renderer, options.seed, world::Cell(4, 8, 4),
+                                            bot_plays(options), reaching(options));
     }
     if (options.scene == "land") {
         return client::make_land_stage(renderer, levels, options.headless, reaching(options));
@@ -997,9 +998,9 @@ std::unique_ptr<client::Stage> placed_stage(const Options& options, render::Rend
         logging::error(kLog, "there is no scene called {}", options.scene);
     } else {
         if (options.placed) {
-            stage->look(static_cast<float>(options.camera[0]),
-                        static_cast<float>(options.camera[1]),
-                        static_cast<float>(options.camera[2]));
+            stage->set_camera(static_cast<float>(options.camera[0]),
+                              static_cast<float>(options.camera[1]),
+                              static_cast<float>(options.camera[2]));
         }
         if (options.open_map) {
             stage->open_map();
@@ -1090,7 +1091,7 @@ std::optional<Frame> next_frame(const Options& options, const Session& session, 
         return Frame{
             .ticks = recorded.ticks,
             .seconds = recorded.seconds,
-            .between = recorded.between,
+            .between = recorded.tick_fraction,
             .events = {},
             .requests = {},
             .recorded = &recorded,
@@ -1134,7 +1135,7 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
 bool draw(render::Renderer& renderer, const client::Stage& stage, Interface& interface) {
     ZoneScopedN("drawing");
     render::Picture picture;
-    picture.panes = stage.panes();
+    picture.panes = stage.get_panes();
     picture.render_scale = kRenderScale.get();
     picture.sharpening = kSharpening.get();
     if (interface.host) {
@@ -1145,7 +1146,7 @@ bool draw(render::Renderer& renderer, const client::Stage& stage, Interface& int
                               static_cast<float>(size.height),
                               interface.density * kInterfaceScale.get(), picture.overlay);
     }
-    client::put_fields(renderer, interface.type.fonts);
+    client::upload_glyphs(renderer, interface.type.fonts);
     if (!renderer.draw(picture)) {
         logging::error(kLog, "{}", renderer.error());
         return false;
@@ -1250,18 +1251,18 @@ void measure_frame(Measure& measure, const render::Renderer& renderer, const Ask
 // what is only seen on to the frame.
 void step(client::Stage& stage, TickTimer& timer, const Frame& now) {
     if (now.recorded != nullptr) {
-        stage.play(now.recorded->taped);
+        stage.replay_frame(now.recorded->tape);
     }
     for (const SDL_Event& event : now.events) {
-        stage.handle(event);
+        stage.handle_event(event);
     }
     for (const interface::Request& request : now.requests) {
-        stage.request(request);
+        stage.handle_request(request);
     }
     for (std::uint32_t i = 0; i < now.ticks; ++i) {
         tick(stage, timer);
     }
-    stage.frame(now.seconds, now.between);
+    stage.update_frame(now.seconds, now.between);
 }
 
 // Plays the next frame on the stage, counting it in `frame`, and gives back
@@ -1301,15 +1302,15 @@ void record(const Session& session, const Asked& asked, const Frame& played, cli
     const client::RecordedFrame now{
         .ticks = played.ticks,
         .seconds = played.seconds,
-        .between = played.between,
+        .tick_fraction = played.between,
         .marked = asked.screenshot,
-        .taped = stage.taped().value_or(std::string()),
+        .tape = stage.take_tape().value_or(std::string()),
     };
-    session.recorder->frame(now);
+    session.recorder->add_frame(now);
     // Numbered as the recording is, which begins after whatever came
     // before it in the session, such as the menu.
     if (now.marked) {
-        logging::info(kLog, "marked frame {} of {}", session.recorder->frames(),
+        logging::info(kLog, "marked frame {} of {}", session.recorder->get_frame_count(),
                       session.recorded_to.string());
     }
 }
@@ -1350,7 +1351,7 @@ std::vector<interface::Request> requests_of(Interface& interface, bindings::Edit
 // Starts the interface: its type, and with a window, or when one is asked
 // for, its scripts. False, having said why, if the type cannot be read.
 bool start_interface(const Options& options, Interface& interface) {
-    if (!client::start_type(interface.type)) {
+    if (!client::load_fonts(interface.type)) {
         logging::error(kLog, "the interface's font could not be read");
         return false;
     }
@@ -1382,8 +1383,8 @@ void follow_window(SDL_Window* window, const client::Stage& stage, Interface& in
     if (window == nullptr) {
         return;
     }
-    if (stage.holds_mouse() != SDL_GetWindowRelativeMouseMode(window)) {
-        SDL_SetWindowRelativeMouseMode(window, stage.holds_mouse());
+    if (stage.is_capturing_mouse() != SDL_GetWindowRelativeMouseMode(window)) {
+        SDL_SetWindowRelativeMouseMode(window, stage.is_capturing_mouse());
     }
     const float density = SDL_GetWindowPixelDensity(window);
     interface.density = density > 0.0F ? density : 1.0F;
@@ -1441,7 +1442,7 @@ void follow_fullscreen(SDL_Window* window, const Asked& asked, bool& filling) {
 void follow_wires(client::Stage& stage, bool& wires) {
     if (kWires.get() != wires) {
         wires = kWires.get();
-        stage.show_wires(wires);
+        stage.show_wireframe(wires);
     }
 }
 
@@ -1458,7 +1459,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         return false;
     }
     bool wires = kWires.get();
-    stage.show_wires(wires);
+    stage.show_wireframe(wires);
     bool filling = fills_screen(window);
     Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
     FrameTimer frames{.since = SDL_GetTicksNS(), .frames = 0, .drawing = 0, .waited = {}};
@@ -1510,7 +1511,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
             record(session, asked, *now, stage, frame);
         }
         measure_frame(measure, renderer, asked, frame, held, timer.nanoseconds - ticked);
-        running = !asked.quit && !asked.leave && !stage.over() &&
+        running = !asked.quit && !asked.leave && !stage.is_finished() &&
                   (options.frame_limit == 0 || frame < options.frame_limit);
         FrameMark;
     }
@@ -1533,14 +1534,14 @@ bool begins_with_menu(const Options& options) {
 void start_recording(const Options& options, client::Stage& stage, client::Recorder& recorder,
                      Session& session) {
     session.recorder = nullptr;
-    const std::optional<std::string> before = stage.taped();
+    const std::optional<std::string> before = stage.take_tape();
     const std::optional<std::filesystem::path> own = own_folder();
     if (!before || (!options.record && !own)) {
         return;
     }
     const std::filesystem::path path =
         options.record ? std::filesystem::path(*options.record)
-                       : client::next_dated(*own / "recordings", ".rec", kRecordingsKept);
+                       : client::prepare_dated_path(*own / "recordings", ".rec", kRecordingsKept);
     if (recorder.start(path, *before)) {
         session.recorder = &recorder;
         session.recorded_to = path;
@@ -1557,19 +1558,19 @@ std::unique_ptr<client::Stage> chosen_stage(const Options& options, render::Rend
                                             client::MenuStage& menu,
                                             const std::optional<std::filesystem::path>& keep,
                                             bool& taken) {
-    if (menu.chose() == client::MenuStage::Chose::Join) {
+    if (menu.get_choice() == client::MenuStage::Choice::Join) {
         return menu.take_joined();
     }
     client::WorldSetup setup = world_setup(options, keep);
-    if (menu.chose() == client::MenuStage::Chose::Host) {
-        setup.how.open = menu.where();
+    if (menu.get_choice() == client::MenuStage::Choice::Host) {
+        setup.host.listen = menu.get_listen_address();
     }
     return client::make_world_stage(renderer, setup, &taken);
 }
 
 // A host with no window, no renderer and nobody playing here: only the
 // host, found where it was asked to be. The program's result.
-int serve(const Options& options, const client::Listening& where) {
+int serve(const Options& options, const client::ListenAddress& where) {
     std::unique_ptr<session::Server> host = make_host(options, where_kept(options));
     if (!host) {
         logging::error(kLog, "the scene {} could not be begun", options.scene);
@@ -1579,8 +1580,8 @@ int serve(const Options& options, const client::Listening& where) {
     // that the game shows when it is the host, since the passwords of the
     // world's accounts are worked with the key its host shows.
     const std::optional<std::filesystem::path> keep = where_kept(options);
-    return client::serve(std::move(host), where,
-                         keep ? std::optional(*keep / "identity.key") : std::nullopt);
+    return client::run_server(std::move(host), where,
+                              keep ? std::optional(*keep / "identity.key") : std::nullopt);
 }
 
 // What playing a stage is given, whichever stage it is.
@@ -1606,14 +1607,14 @@ std::unique_ptr<client::Stage> stage_from_menu(const Playing& playing,
         Asked asked;
         good = play(playing.options, playing.renderer, *menu, playing.window, playing.timer,
                     playing.frame, session, asked);
-        if (!good || asked.quit || menu->chose() == client::MenuStage::Chose::Nothing) {
+        if (!good || asked.quit || menu->get_choice() == client::MenuStage::Choice::Nothing) {
             return nullptr;
         }
         bool taken = false;
         stage = chosen_stage(playing.options, playing.renderer, *menu, keep, taken);
         if (!stage) {
-            menu->came_to_nothing(taken ? "This world is already open."
-                                        : "That could not be begun: the log says why.");
+            menu->show_error(taken ? "This world is already open."
+                                   : "That could not be begun: the log says why.");
         }
     }
     return stage;
@@ -1637,7 +1638,7 @@ bool play_from_menu(const Playing& playing, const std::optional<std::filesystem:
         Asked asked;
         good = play(playing.options, playing.renderer, *stage, playing.window, playing.timer,
                     playing.frame, session, asked);
-        again = !asked.quit && (asked.leave || stage->over());
+        again = !asked.quit && (asked.leave || stage->is_finished());
     }
     return good;
 }
@@ -1653,7 +1654,7 @@ std::optional<std::filesystem::path> start_log(const Options& options) {
         }
     } else if (!options.headless) {
         if (const std::optional<std::filesystem::path> own = own_folder()) {
-            file = client::next_dated(*own / "logs", ".log", kLogsKept);
+            file = client::prepare_dated_path(*own / "logs", ".log", kLogsKept);
         }
     }
     if (file && !logging::to(*file)) {
@@ -1725,16 +1726,16 @@ int run(const Options& options) {
         good = play_from_menu(playing, keep, recorder, session);
     } else {
         const std::unique_ptr<client::Stage> stage =
-            replay
-                ? client::make_replay_stage(*renderer, replay->before, map_file(), options.headless)
-                : placed_stage(options, *renderer, keep);
+            replay ? client::make_replay_stage(*renderer, replay->initial_tape, map_file(),
+                                               options.headless)
+                   : placed_stage(options, *renderer, keep);
         if (stage == nullptr) {
             return 2;
         }
         start_recording(options, *stage, recorder, session);
         Asked asked;
         good = play(options, *renderer, *stage, window, timer, frame, session, asked);
-        if (good && stage->astray()) {
+        if (good && stage->has_diverged()) {
             logging::error(kLog, "the recording did not play as it went: it is of another build, "
                                  "or is not whole");
             good = false;

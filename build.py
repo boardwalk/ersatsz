@@ -1889,7 +1889,7 @@ def source_files(*suffixes: str) -> list[Path]:
 # host and its tape. It may include, of the game's, only the headers that
 # are the seam; and it may name nothing of the simulation's, the world's or
 # the accounts', and of the game's only what the seam is for.
-MACHINERY = ["src/session/*.h", "src/session/*.cpp", "src/client/reach.*", "src/client/tape.*"]
+MACHINERY = ["src/session/*.h", "src/session/*.cpp", "src/client/host_connection.*", "src/client/tape.*"]
 SEAM_HEADERS = {"game/seam.h", "game/carried.h", "game/kept.h"}
 SEAM_NAMES = {
     "Input", "Inputs", "Rules", "Snapshot", "Entity", "Simulation", "Runtime", "kTicksPerSecond",
@@ -1933,7 +1933,21 @@ def check_seam() -> None:
 
 # The code converted to plain names and short comments, as the start of each
 # path. The rest is linted without those two rules until it is converted.
-CONVERTED = ("src/client/interface_events", "src/fetch/")
+CONVERTED = (
+    "src/client/camera.",
+    "src/client/client_fonts.",
+    "src/client/controls.",
+    "src/client/dated.",
+    "src/client/host_connection.",
+    "src/client/hosts.",
+    "src/client/interface_events.",
+    "src/client/logins.",
+    "src/client/menu_stage.",
+    "src/client/recording.",
+    "src/client/stage.",
+    "src/client/tape.",
+    "src/fetch/",
+)
 
 # Yes-or-no functions may start with one of PREFIXES instead of a verb. Names
 # that a library or a base class chose are left alone.

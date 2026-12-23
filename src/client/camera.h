@@ -10,107 +10,57 @@
 
 namespace client {
 
-// How a camera is turned, the same for every camera: radians a pixel of the
-// mouse moved to turn it, and radians a second of a stick pushed
-// `right` and `up` (each from -1 to 1, nothing inside the dead zone) for
-// `seconds`. Each is how far to turn round and how far up.
-struct Turn {
-    float round = 0.0F;
-    float up = 0.0F;
+// Player rotation of a camera, in radians.
+struct Rotation {
+    float yaw = 0.0F;
+    float pitch = 0.0F;
 };
-Turn dragged(bindings::Moved by);
-Turn pushed(float right, float up, float seconds);
+Rotation convert_drag(bindings::Moved by);
+Rotation convert_push(float right, float up, float seconds);
 
-// The map's camera: it circles the character from far off and high up,
-// looking down at it, a diorama's view (docs/map-view.md). The player turns
-// it round and up and down, by the mouse and the right stick, and takes it
-// in and out by the wheel, as the camera that follows the character. How
-// steep it is and how far out are kept from one time the map is looked at to
-// the next. Its settings are the camera_map section.
+// The map's camera: looks down at the character from high up
+// (docs/map-view.md). Pitch and distance persist while the map is closed.
 class MapCamera {
 public:
-    // Where it is and what it looks at.
     struct Shot {
         world::Position eye;
         world::Position aim;
     };
 
-    // Puts it looking down at `at`, facing round the way `yaw` does, as a
-    // FollowCamera's yaw: the way the player was looking.
+    // Looks at `at`, with the yaw the player was looking along.
     void open(const world::Position& at, float yaw);
-    // Keeps it looking at `at`.
     void follow(const world::Position& at);
 
-    [[nodiscard]] Shot shot() const;
+    [[nodiscard]] Shot get_shot() const;
 
-    // Turns it as a stick pushed this far right and up turns a camera over
-    // so many seconds.
-    void push(float right, float up, float seconds);
-    // Turns it as the mouse moved so far turns a camera.
-    void drag(bindings::Moved by);
-    // Takes it in by so many notches of a wheel, or out by as many below
-    // nought.
+    void rotate_by_stick(float right, float up, float seconds);
+    void rotate_by_mouse(bindings::Moved by);
+    // Positive notches move closer.
     void zoom(float notches);
 
 private:
-    void turn(Turn by);
+    void rotate(Rotation by);
 
     world::Position aim_;
     float yaw_ = 0.0F;
-    // Radians above what it looks at, and metres out from it; until it is
-    // first looked through, what it starts at.
+    // Unset until the map is first opened, then start from the settings.
     std::optional<float> pitch_;
     std::optional<float> distance_;
 };
 
-// The camera that follows the character about, from close behind it and a
-// little above. The player turns it: which way it looks round and up and
-// down is theirs, by the mouse and the right stick, and so is how near it is,
-// by the wheel. What it does by itself is how it frames the character: how
-// far out it is and how high it aims, one way walking and another running,
-// blended by how fast the character goes, and another pair outdoors, further
-// out, lower and wider, eased in slowly on stepping outside and back quickly
-// on stepping in; and it follows the character by
-// springs (ease::Spring), so that it starts and stops smoothly. Its settings
-// are the camera and camera_follow sections.
-//
-// Left alone for a moment while the character moves, or turns where it
-// stands, it settles in behind it by itself, and its pitch settles back to
-// where it starts. Not while the character runs straight at it, which would
-// swing it all the way round, unless it keeps on that way for a while: a dash
-// back leaves it be, and running out of a room turns the view round with it.
-// A settle once begun is finished, even if the character stops; stopping
-// before one begins leaves the camera where the player put it. Turned by the
-// player, it is theirs at once.
-//
-// Heading into a portal's doorway, the character takes it with it: it eases
-// round to straight behind the way through, and keeps low enough and high
-// enough to go through the hole. The character goes through
-// first, and the camera follows it carried back through the portal, as
-// though through a window, until it goes through itself and is carried over
-// (carry).
-//
-// Whoever has turned it, it tilts with the ground the character stands on,
-// along the way it looks: down where the ground falls away ahead, up where
-// it rises. In the air the last ground holds, so that a jump does not tilt
-// the view.
-//
-// It comes from the world rig of bzr's camera; docs/camera.md says what was
-// taken from it.
+// Follows the character, settling back behind it when the player leaves the
+// camera alone. See docs/camera.md.
 class FollowCamera {
 public:
-    // A portal's doorway the character is heading into: the middle of its
-    // foot, and the way through it across the ground.
+    // The middle of the doorway's foot, and the horizontal direction through
+    // it.
     struct Doorway {
         world::Position foot;
         world::Vec3 way;
     };
 
-    // What the camera follows: where the character's feet are, how fast it
-    // is going, which way it faces across the ground, the way up of the
-    // ground it stands on, if it is on the ground; whether the camera is
-    // outdoors, looking at no room; and the doorway, if any, it is to line
-    // up through.
+    // `ground_up` is the normal of the ground, or unset in the air. `doorway`
+    // is the one the character is about to enter.
     struct Subject {
         world::Position feet;
         world::Vec3 velocity;
@@ -120,206 +70,141 @@ public:
         std::optional<Doorway> doorway;
     };
 
-    // Where the camera is, the point it looks at, and how much wider than
-    // usual it sees, in radians from top to bottom.
     struct Shot {
         world::Position eye;
         world::Position aim;
-        float wider = 0.0F;
+        float extra_fov = 0.0F;
     };
 
-    // Puts it where it would settle round the subject with nothing moving:
-    // for the first frame, and any the camera should jump to rather than
-    // move to.
-    void cut(const Subject& subject);
+    // Jumps to the resting position instead of easing there.
+    void snap_to(const Subject& subject);
 
-    // Moves it on by `seconds`, the subject having gone from where it was to
-    // where it is in a straight line over them.
-    void step(const Subject& subject, float seconds);
+    void update(const Subject& subject, float seconds);
 
-    // Where it is: where it would be, brought in along its line out from the
-    // character as far as walls hold it (hold), looking the same way.
-    [[nodiscard]] Shot shot() const;
-    // Where it would be with nothing in the way; and that, raised by
-    // `raised` radians in place of what it is raised by now (rise).
-    [[nodiscard]] Shot wanted() const;
-    [[nodiscard]] Shot wanted_raised(float raised) const;
+    // The final shot, after walls have pulled the camera in.
+    [[nodiscard]] Shot get_shot() const;
+    // Ignores walls. The second overrides the current raise, in radians.
+    [[nodiscard]] Shot get_unobstructed_shot() const;
+    [[nodiscard]] Shot get_raised_shot(float raised) const;
 
-    // Where its line out to where it would be starts, for walls to be looked
-    // for along: the point on the character that it follows, as drawn.
-    [[nodiscard]] static world::Position pivot_of(const Subject& subject);
-    // How far it keeps clear of walls, and how many seconds ahead it looks
-    // for them: its settings.
-    [[nodiscard]] static float wall_room();
-    [[nodiscard]] static float wall_ahead();
+    // Wall checks start here, at the point on the character that it follows.
+    [[nodiscard]] static world::Position get_pivot(const Subject& subject);
+    // In metres and in seconds.
+    [[nodiscard]] static float get_wall_clearance();
+    [[nodiscard]] static float get_wall_lookahead();
 
-    // Keeps it out of walls, `seconds` on: along the line from `from` to
-    // where it would be, the walls let it go `free` now, and `ahead` a
-    // moment from now. A wall it is heading for brings it in gently; one
-    // that cuts in, at once; and it goes back out gently as they let go.
-    void hold(const world::Position& from, float free, float ahead, float seconds);
+    // `free` and `ahead` are the clear distances from `from` towards the
+    // unobstructed eye: now, and at the end of the lookahead.
+    void keep_out_of_walls(const world::Position& from, float free, float ahead, float seconds);
 
-    // Raises it by `raised` radians over its pitch, for a wall behind the
-    // character, eased up and back down, `seconds` on, or at once with
-    // none: how much room out from the character it rises to find, and the
-    // most it rises, are its settings.
-    void rise(float raised, float seconds);
-    [[nodiscard]] static float rise_room();
-    [[nodiscard]] static float rise_most();
-    // Lets it be where it would be, and forgets the walls.
-    void let_go();
+    // Eases the pitch up by `raised` radians to see over a wall behind the
+    // character. Jumps there if `seconds` is 0.
+    void raise(float raised, float seconds);
+    [[nodiscard]] static float get_raise_clearance();
+    [[nodiscard]] static float get_max_raise();
+    void forget_walls();
 
-    // Which way round it is, in radians, as an OrbitCamera's yaw: the camera
-    // is that way round from what it looks at.
-    [[nodiscard]] float yaw() const {
+    [[nodiscard]] float get_yaw() const {
         return yaw_;
     }
-    // How far above what it looks at it is, in radians.
-    [[nodiscard]] float pitch() const {
+    [[nodiscard]] float get_pitch() const {
         return pitch_;
     }
-    // How far round the player has turned it in all, in radians and not
-    // wrapped: not counting its settling in behind by itself.
-    [[nodiscard]] float turned() const {
-        return turned_;
+    // Unwrapped, and excludes the camera settling by itself.
+    [[nodiscard]] float get_total_rotation() const {
+        return total_rotation_;
     }
 
-    // The player turning it, by moving the mouse so far.
-    void drag(bindings::Moved by);
-    // The player moving it nearer by so many notches of a wheel, or farther
-    // by as many below nought.
+    void rotate_by_mouse(bindings::Moved by);
     void zoom(float notches);
-    // Swings it back behind the character. It may be a stick clicked in that
-    // asked: a push of it does nothing for a moment.
-    void swing_behind();
+    void start_swing_behind();
 
-    // The player turning it by a stick pushed this far right and up, from -1
-    // to 1, for `seconds`.
-    void push(float right, float up, float seconds);
+    void rotate_by_stick(float right, float up, float seconds);
 
-    // Puts it at once behind a character facing `facing`, at the pitch and
-    // distance it starts at.
-    void behind(world::Vec3 facing);
+    // Also resets pitch and zoom.
+    void snap_behind(world::Vec3 facing);
 
-    // Turns it at once to `yaw`.
-    void round_to(float yaw);
+    void snap_to_yaw(float yaw);
 
-    // Carries it through a portal, as it goes through the doorway: where it
-    // is, how it is moving and which way it looks, all turned as the portal
-    // turns what goes through it.
-    void carry(const world::Portal& portal);
+    void move_through(const world::Portal& portal);
 
-    // Puts it at once `yaw` radians round and `pitch` above what it looks
-    // at, and `distance` metres from it with the character standing still;
-    // and keeps it so, not settling, until the player turns it.
-    void look(float yaw, float pitch, float distance);
+    // Holds this view until the player rotates the camera.
+    void pin_to(float yaw, float pitch, float distance);
 
 private:
-    void turn(Turn by);
-    void turn_to(float yaw);
-    void swing(float seconds);
-    // Tilts it for the ground along the way it looks, whoever has turned it.
-    void tilt(const Subject& subject, float seconds);
-    // Lines it up through a doorway the character is heading into; whether
-    // it is.
-    bool line_up(const Subject& subject, float seconds);
-    void settle(const Subject& subject, float seconds);
+    void rotate(Rotation by);
+    void rotate_to(float yaw);
+    void update_swing(float seconds);
+    void update_tilt(const Subject& subject, float seconds);
+    bool align_with_doorway(const Subject& subject, float seconds);
+    void update_settle(const Subject& subject, float seconds);
 
-    // Where the springs are measured from, near the character, so that the
-    // numbers stay small however far it goes.
+    // The springs are relative to this nearby point, to keep the floats small.
     world::Position origin_;
-    // How far short of where it would be walls hold it: from where, and as
-    // a share of how far out it would be.
     ease::Shortfall walls_;
-    // How far it is raised for a wall behind the character, in radians.
     ease::Spring raised_;
-    std::optional<world::Position> held_from_;
-    float held_share_ = 1.0F;
-    // Where the point on the character that is followed was at the last
-    // step, from the origin, and how fast the character was going.
-    world::Vec3 was_;
-    float was_speed_ = 0.0F;
-    // That point as followed, from the origin.
+    std::optional<world::Position> wall_origin_;
+    float wall_scale_ = 1.0F;
+    world::Vec3 last_pivot_;
+    float last_speed_ = 0.0F;
+    // The smoothed pivot.
     ease::Spring east_;
     ease::Spring up_;
     ease::Spring south_;
-    // How far over to the running framing, from 0 to 1, and to the outdoor
-    // framings.
-    ease::Spring running_;
-    ease::Spring outdoors_;
+    ease::Spring running_blend_;
+    ease::Spring outdoor_blend_;
 
-    // Which way the player has turned it.
     float yaw_ = 0.0F;
     float pitch_ = 0.0F;
-    // How much nearer or farther than its framings the player wants it, and
-    // that eased, with what it was at the last step.
+    // Multiplies the framing's distance.
     float zoom_ = 1.0F;
-    ease::Spring zoomed_;
-    float zoom_was_ = 1.0F;
+    ease::Spring eased_zoom_;
+    float last_zoom_ = 1.0F;
 
-    // Swinging back behind the character: asked for, under way, and where
-    // to.
-    bool swing_asked_ = false;
+    bool swing_requested_ = false;
     bool swinging_ = false;
     ease::Spring swing_yaw_;
     ease::Spring swing_pitch_;
-    float to_yaw_ = 0.0F;
-    float to_pitch_ = 0.0F;
-    // How far round the player has turned it in all, and whether they have
-    // turned it since the last step.
-    float turned_ = 0.0F;
-    bool held_ = false;
-    // Placed by look, and kept there.
+    float swing_yaw_goal_ = 0.0F;
+    float swing_pitch_goal_ = 0.0F;
+    float total_rotation_ = 0.0F;
+    bool rotated_ = false;
     bool pinned_ = false;
 
-    // Settling in behind: whether it has begun since the player last had
-    // the camera; how long it has been left alone; how long the character
-    // has been running towards it; whether it is finishing a settle that has
-    // begun; which way the character went at the last step; and
-    // springs on the yaw and the pitch, with where each was going.
-    bool settle_known_ = false;
-    float alone_ = 0.0F;
-    float towards_ = 0.0F;
+    // Settling back behind the character. Once started it finishes, even if
+    // the character stops.
+    bool settle_started_ = false;
+    float untouched_seconds_ = 0.0F;
+    float approaching_seconds_ = 0.0F;
     bool finishing_ = false;
-    float going_was_ = 0.0F;
+    float last_heading_ = 0.0F;
     ease::Spring settle_yaw_;
     float settle_yaw_goal_ = 0.0F;
     ease::Spring settle_pitch_;
     float settle_pitch_goal_ = 0.0F;
-    // The tilt for the ground, in radians looking down, on top of the pitch,
-    // and where it was going.
-    ease::Spring tilt_;
-    float tilt_goal_ = 0.0F;
-    // Lining up through a doorway: how far, from 0 to 1, and the middle of
-    // the doorway's foot.
-    ease::Spring lined_;
-    world::Position line_foot_;
+    ease::Spring slope_tilt_;
+    float slope_tilt_goal_ = 0.0F;
+    ease::Spring alignment_;
+    world::Position doorway_foot_;
 
-    // Seconds left in which the right stick does not turn it: clicking a
-    // stick in nudges it, which would end the swing the click asked for.
-    float stick_rests_ = 0.0F;
+    // Clicking the stick in also nudges it, which would cancel the swing.
+    float stick_ignored_seconds_ = 0.0F;
 };
 
-// Which way across the ground the player pushes, with the keys or the left
-// stick, kept on the ground while the camera turns by itself. Taken from the
-// camera when the push begins or swings far, and between those turning only
-// as far as the player turns the camera: otherwise a push held to one side,
-// with the camera settling in behind, would run the character in a spiral.
+// Keeps a push's direction on the ground while the camera settles, or holding
+// sideways would run the character in a spiral.
 class Steering {
 public:
-    // The way, as a direction across the ground as long as the push is, that
-    // a push of `right` and `forward` (each from -1 to 1) asks for, with the
-    // camera at `yaw` and the player having turned it `turned` in all.
-    world::Vec3 heading(float right, float forward, float yaw, float turned);
+    // The result is as long as the push. `turned` is get_total_rotation().
+    world::Vec3 steer(float right, float forward, float yaw, float turned);
 
 private:
-    // Whether a push is being kept, and the yaw of the way it was taken as,
-    // with how far the player had turned the camera then and the push's own
-    // angle then.
-    bool kept_ = false;
-    float ground_ = 0.0F;
-    float turned_ = 0.0F;
-    float angle_ = 0.0F;
+    // The yaw, total rotation and push angle when the direction was last
+    // taken.
+    bool steering_ = false;
+    float start_direction_ = 0.0F;
+    float start_rotation_ = 0.0F;
+    float start_angle_ = 0.0F;
 };
 
 } // namespace client

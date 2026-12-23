@@ -18,12 +18,10 @@ static_assert(std::endian::native == std::endian::little,
               "recordings are written as the machine holds numbers, which is little-endian");
 
 constexpr std::string_view kMagic = "ersatsz recording 18\n";
-// Written out at least this often, in frames, so that little is lost if the
-// game stops without warning.
+// Limits how much is lost if the game crashes.
 constexpr std::uint64_t kFlushEvery = 60;
 
-// Builds up what is written.
-class Out {
+class Writer {
 public:
     template <typename T> void put(T value) {
         std::array<char, sizeof(T)> bytes{};
@@ -34,7 +32,7 @@ public:
         put(static_cast<std::uint32_t>(text.size()));
         bytes_.append(text);
     }
-    [[nodiscard]] const std::string& bytes() const {
+    [[nodiscard]] const std::string& get_bytes() const {
         return bytes_;
     }
 
@@ -42,14 +40,13 @@ private:
     std::string bytes_;
 };
 
-// Takes apart what was read. Once anything is missing, it is short, and
-// everything after reads as nothing.
-class In {
+// Reads past the end return empty values and set truncated_.
+class Reader {
 public:
-    explicit In(std::string_view bytes) : bytes_(bytes) {}
+    explicit Reader(std::string_view bytes) : bytes_(bytes) {}
     template <typename T> T take() {
         if (bytes_.size() < sizeof(T)) {
-            short_ = true;
+            truncated_ = true;
             bytes_ = {};
             return T{};
         }
@@ -61,7 +58,7 @@ public:
     std::string take_text() {
         const auto size = take<std::uint32_t>();
         if (bytes_.size() < size) {
-            short_ = true;
+            truncated_ = true;
             bytes_ = {};
             return {};
         }
@@ -69,22 +66,21 @@ public:
         bytes_.remove_prefix(size);
         return text;
     }
-    [[nodiscard]] bool done() const {
+    [[nodiscard]] bool is_empty() const {
         return bytes_.empty();
     }
-    [[nodiscard]] bool short_of() const {
-        return short_;
+    [[nodiscard]] bool is_truncated() const {
+        return truncated_;
     }
 
 private:
     std::string_view bytes_;
-    bool short_ = false;
+    bool truncated_ = false;
 };
 
 } // namespace
 
-bool Recorder::start(const std::filesystem::path& path, std::string_view before) {
-    // Another recording may have been made before this one.
+bool Recorder::start(const std::filesystem::path& path, std::string_view initial_tape) {
     if (file_.is_open()) {
         file_.close();
     }
@@ -94,24 +90,24 @@ bool Recorder::start(const std::filesystem::path& path, std::string_view before)
     if (!file_) {
         return false;
     }
-    Out out;
-    out.put_text(before);
-    file_ << kMagic << out.bytes();
+    Writer out;
+    out.put_text(initial_tape);
+    file_ << kMagic << out.get_bytes();
     file_.flush();
     return file_.good();
 }
 
-void Recorder::frame(const RecordedFrame& frame) {
+void Recorder::add_frame(const RecordedFrame& frame) {
     if (!file_.is_open()) {
         return;
     }
-    Out out;
+    Writer out;
     out.put(static_cast<std::uint8_t>(frame.marked));
     out.put(frame.ticks);
     out.put(frame.seconds);
-    out.put(frame.between);
-    out.put_text(frame.taped);
-    file_ << out.bytes();
+    out.put(frame.tick_fraction);
+    out.put_text(frame.tape);
+    file_ << out.get_bytes();
     frames_ += 1;
     if (frame.marked || frames_ % kFlushEvery == 0) {
         file_.flush();
@@ -127,22 +123,21 @@ std::optional<Recording> read_recording(const std::filesystem::path& path) {
     if (!bytes.starts_with(kMagic)) {
         return std::nullopt;
     }
-    In in(std::string_view(bytes).substr(kMagic.size()));
+    Reader in(std::string_view(bytes).substr(kMagic.size()));
     Recording recording;
-    recording.before = in.take_text();
-    if (in.short_of()) {
+    recording.initial_tape = in.take_text();
+    if (in.is_truncated()) {
         return std::nullopt;
     }
-    // A frame cut short, by the game stopping as it was written, is left
-    // out.
-    while (!in.done()) {
+    // Drop a last frame that was only partly written.
+    while (!in.is_empty()) {
         RecordedFrame frame;
         frame.marked = in.take<std::uint8_t>() != 0;
         frame.ticks = in.take<std::uint32_t>();
         frame.seconds = in.take<float>();
-        frame.between = in.take<float>();
-        frame.taped = in.take_text();
-        if (in.short_of()) {
+        frame.tick_fraction = in.take<float>();
+        frame.tape = in.take_text();
+        if (in.is_truncated()) {
             break;
         }
         recording.frames.push_back(std::move(frame));

@@ -348,7 +348,7 @@ clean.
   character owns objects, by its id, and is not itself among them: it is
   taken out and destroyed by the host, not by a turn.
 - **The client's ways to a host and its tape are machinery kept in the
-  client's folder** (`client/reach.*`, `client/tape.*`), since they are
+  client's folder** (`client/host_connection.*`, `client/tape.*`), since they are
   made from what the client is started with.
 - **A welcome says which object in the simulation is the player's, and so
   does being seated:** the game's message and the machinery's each carry

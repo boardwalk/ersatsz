@@ -1,4 +1,3 @@
-// Files kept a few at a time, the newest: recordings and logs.
 #pragma once
 
 #include <cstddef>
@@ -7,10 +6,9 @@
 
 namespace client {
 
-// Where the next file with this extension (as ".rec") goes in `folder`,
-// named by when it is: the oldest such files there are deleted so that
-// there are no more than `kept` with the new one.
-std::filesystem::path next_dated(const std::filesystem::path& folder, std::string_view extension,
-                                 std::size_t kept);
+// Returns a path in `folder` named by the current time. Deletes the oldest
+// files with this extension so that `kept` remain, counting the new one.
+std::filesystem::path prepare_dated_path(const std::filesystem::path& folder,
+                                         std::string_view extension, std::size_t kept);
 
 } // namespace client
