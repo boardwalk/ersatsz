@@ -1,11 +1,5 @@
-// Checks the log: that a filter gives each tag the level it says, by the
-// longest name that fits; that what is not understood in one is left out
-// and named; and that the lines a filter lets through are written to a
-// file, whole, and the others are not. Sets ERSATSZ_LOG for itself, and
-// writes a file of its own under the system's temporary folder, which it
-// takes away after.
-//
-//     ersatsz-loggingcheck
+// Checks the log: that a filter gives each tag its level, by the longest name
+// that fits, and that the file gets exactly the lines the filter lets through.
 
 #include "common/check.h"
 #include "files/files.h"
@@ -26,7 +20,7 @@ using logging::Level;
 
 using check::expect;
 
-void checks_filter() {
+void check_filter() {
     expect(find_level("", "net") == Level::Info, "with nothing said, a tag is at info");
     expect(find_level("warn", "net") == Level::Warn &&
                find_level("off", "sim.objects") == Level::Off,
@@ -47,15 +41,15 @@ void checks_filter() {
            "what is not understood in a filter is left out of it and named");
 }
 
-std::string text_of(const std::filesystem::path& path) {
+std::string read_file(const std::filesystem::path& path) {
     return files::read(path).value_or("");
 }
 
-bool has(const std::string& text, const char* part) {
+bool has_text(const std::string& text, const char* part) {
     return text.find(part) != std::string::npos;
 }
 
-void checks_written(const std::filesystem::path& file) {
+void check_written_lines(const std::filesystem::path& file) {
     const logging::Tag quiet("check");
     const logging::Tag loud("check.loud");
     expect(quiet.is_enabled(Level::Warn) && !quiet.is_enabled(Level::Info) &&
@@ -65,32 +59,33 @@ void checks_written(const std::filesystem::path& file) {
     logging::log_info(quiet, "not wanted");
     logging::log_warning(quiet, "{} of {}", 3, "four");
     logging::log_trace(loud, "step {:.2f}", 0.5);
-    // An error is in the file at once; the lines before it with it.
+    // An error flushes the lines before it.
     logging::log_error(quiet, "the last");
-    const std::string text = text_of(file);
-    expect(has(text, " warn  check: 3 of four\n") && has(text, " trace check.loud: step 0.50\n") &&
-               has(text, " error check: the last\n"),
+    const std::string text = read_file(file);
+    expect(has_text(text, " warn  check: 3 of four\n") &&
+               has_text(text, " trace check.loud: step 0.50\n") &&
+               has_text(text, " error check: the last\n"),
            "lines at a tag's level and above it are written, with their level and tag");
-    expect(!has(text, "not wanted"), "and a line below it is not");
+    expect(!has_text(text, "not wanted"), "and a line below it is not");
     expect(text.find("3 of four") < text.find("step 0.50") &&
                text.find("step 0.50") < text.find("the last"),
            "in the order they were said");
 }
 
 int run() {
-    // Read once, by the first tag made: none is before this.
+    // The filter is read once, when the first tag is made.
     if (setenv("ERSATSZ_LOG", "warn,check.loud=trace", 1) != 0) {
         std::printf("FAILED: could not set ERSATSZ_LOG\n");
         return 1;
     }
-    checks_filter();
+    check_filter();
     const check::Folder folder("loggingcheck");
-    checks_written(folder / "check.log");
-    return check::summary("ersatsz-loggingcheck");
+    check_written_lines(folder / "check.log");
+    return check::print_summary("ersatsz-loggingcheck");
 }
 
 } // namespace
 
 int main() {
-    return check::guarded(run);
+    return check::run_checks(run);
 }

@@ -1927,9 +1927,6 @@ def check_seam() -> None:
     print(f"session code: {len(files)} files use only the seam")
 
 
-# Code held to plain names and short comments, as the start of each path.
-PLAIN_CODE = ("src/", "tools/")
-
 # Yes-or-no functions may start with one of PREFIXES instead of a verb. Names
 # that a library or a base class chose are left alone.
 NAMING_CHECK = """
@@ -1937,7 +1934,7 @@ CustomChecks:
   - Name: function-starts-with-verb
     Query: |
       match functionDecl(
-        isExpansionInFileMatching("(^|/)(PATHS)"),
+        isExpansionInFileMatching("(^|/)(src|checks|tools)/"),
         unless(isImplicit()), unless(isMain()),
         unless(cxxConstructorDecl()), unless(cxxDestructorDecl()), unless(cxxConversionDecl()),
         unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(ofClass(isLambda()))),
@@ -1957,8 +1954,7 @@ def write_tidy_config(folder: Path) -> Path:
     listed = (ROOT / "tools" / "function_verbs.txt").read_text().splitlines()
     verbs = [line for line in listed if line and not line.startswith("#")]
     check = (
-        NAMING_CHECK.replace("PATHS", "|".join(PLAIN_CODE))
-        .replace("VERBS", "|".join(verbs))
+        NAMING_CHECK.replace("VERBS", "|".join(verbs))
         .replace("PREFIXES", "is|has|can|should")
     )
     config = folder / "clang-tidy.yaml"
@@ -1967,8 +1963,9 @@ def write_tidy_config(folder: Path) -> Path:
 
 
 def list_scripts() -> list[str]:
-    """The game's own scripts, without the type files, which are generated."""
-    scripts = (path.relative_to(ROOT) for path in (ROOT / "assets").rglob("*.luau"))
+    """The scripts of the game and its checks, without the type files, which are generated."""
+    found = (path for folder in ("assets", "checks") for path in (ROOT / folder).rglob("*.luau"))
+    scripts = (path.relative_to(ROOT) for path in found)
     return sorted(path.as_posix() for path in scripts if "types" not in path.parts)
 
 
@@ -1978,8 +1975,7 @@ def list_shaders() -> list[str]:
 
 def check_comments() -> None:
     files = [path.relative_to(ROOT).as_posix() for path in source_files(".cpp", ".h")]
-    plain = [file for file in files if file.startswith(PLAIN_CODE)]
-    run([sys.executable, "tools/check_comments.py", *plain, *list_scripts(), *list_shaders()])
+    run([sys.executable, "tools/check_comments.py", *files, *list_scripts(), *list_shaders()])
 
 
 def check_function_names() -> None:

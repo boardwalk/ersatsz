@@ -1,22 +1,6 @@
-// Checks that the land of the world scene is drawn as one surface with no
-// gaps in it, at every size of block, and that a character stands where a
-// new player comes in: see land_check.h. Draws nothing, and needs no
-// graphics card.
-//
-//   ersatsz-landcheck [--map FILE] [--start E,S] [--block N] [--levels N]
-//
-//   --map FILE    the map the world is made from: assets/world.map unless
-//                 told otherwise, looked for from where it is run
-//   --start E,S   where a new player comes in, E km east and S km south of
-//                 the middle of the world; where the world scene starts
-//                 unless told otherwise
-//   --block N     make the nearest ground of blocks N cells on a side: 2, 4
-//                 (the default, and the game's) or 8
-//   --levels N    draw the land in N sizes of block, the first reaching 384 m
-//                 and each after it twice as far: 11 unless told otherwise,
-//                 as the game does, and 12 at most
-//
-// Exits 0 if all of it was right.
+// Checks the land of the world scene: that it is drawn as one surface with no
+// gaps, and that a character can stand where a new player starts. Draws
+// nothing. See land_check.h, and docs/running.md for the options.
 
 #include "assets/assets.h"
 #include "land/land.h"
@@ -42,8 +26,7 @@ struct Options {
     int levels = land::kLandLevels;
 };
 
-// Reads "E,S" in kilometres as the cell that far east and south of the
-// middle of the world. Nothing if that is not what it is.
+// Reads "E,S", in km from the middle of the world.
 std::optional<world::Cell> parse_start(const char* text) {
     char* end = nullptr;
     const double east = std::strtod(text, &end);
@@ -61,7 +44,7 @@ std::optional<world::Cell> parse_start(const char* text) {
     return world::Cell(cells(east), 0, cells(south));
 }
 
-// The options asked for; or nothing, having said why not.
+// Prints the reason if it returns nothing.
 std::optional<Options> parse_options(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; i += 2) {

@@ -26,29 +26,27 @@ namespace landcheck {
 
 namespace {
 
-// Somewhere in the land: metres east of the land's centre, up from the sea,
-// and south of the centre.
+// In metres east of the land's centre, above the sea, and south of the centre.
 using Spot = std::array<double, 3>;
 
-// An edge of a triangle, the way round that the triangle goes.
 struct Edge {
     Spot from{};
     Spot to{};
 };
 
-// How many metres a cell is.
+// The size of a cell in metres.
 constexpr double kCell = 1.0 / world::kCellsPerMetre;
-// Places are told apart to this many parts of a metre.
+// Places are compared in this many parts of a metre.
 constexpr double kParts = 2048.0;
-// Two sizes of block agree along the line between them if they are no more
-// than this far apart, in metres.
+// Two block sizes may differ by this much along the line between them, in
+// metres.
 constexpr double kAgree = 0.02;
-// And the line is looked at this many times to the metre.
+// Samples to the metre along that line.
 constexpr double kLooks = 16.0;
 
 using Key = std::array<std::int64_t, 6>;
 
-Key key(const Edge& edge) {
+Key make_key(const Edge& edge) {
     Key made{};
     for (std::size_t part = 0; part < 3; ++part) {
         made.at(part) = std::llround(edge.from.at(part) * kParts);
@@ -57,18 +55,16 @@ Key key(const Edge& edge) {
     return made;
 }
 
-Key turned_round(const Key& of) {
+Key reverse_key(const Key& of) {
     return {of[3], of[4], of[5], of[0], of[1], of[2]};
 }
 
-// A square of the land, by its north-west corner and how far across it is,
-// in metres from the land's centre.
+// Measured in metres from the land's centre to the north-west corner.
 struct Square {
     double x = 0.0;
     double z = 0.0;
     double across = 0.0;
 
-    // Whether an edge lies along one of the square's sides.
     [[nodiscard]] bool has_on_side(const Edge& edge) const {
         const auto both = [&](std::size_t part, double at) {
             return std::abs(edge.from.at(part) - at) < 1.0e-3 &&
@@ -78,15 +74,13 @@ struct Square {
     }
 };
 
-// A hole in a land's surface, by its sides, in metres from the land's
-// centre: see world::Land::holes.
+// The sides of a hole, in metres from the land's centre.
 struct Hole {
     double west = 0.0;
     double east = 0.0;
     double north = 0.0;
     double south = 0.0;
 
-    // Whether an edge lies along one of its sides.
     [[nodiscard]] bool has_on_side(const Edge& edge) const {
         const auto on = [](double value, double at) { return std::abs(value - at) < 1.0e-3; };
         const auto between = [](double value, double low, double high) {
@@ -104,7 +98,7 @@ struct Hole {
     }
 };
 
-std::vector<Hole> holes_of(const world::Land& land) {
+std::vector<Hole> find_holes(const world::Land& land) {
     std::vector<Hole> holes;
     holes.reserve(land.holes.size());
     for (const world::Box& box : land.holes) {
@@ -118,7 +112,7 @@ std::vector<Hole> holes_of(const world::Land& land) {
     return holes;
 }
 
-Square square_of(const land::LandLevel& drawn, world::Cell round) {
+Square get_square(const land::LandLevel& drawn, world::Cell round) {
     return {
         .x = static_cast<double>(drawn.x - round.x) * kCell,
         .z = static_cast<double>(drawn.z - round.z) * kCell,
@@ -126,17 +120,16 @@ Square square_of(const land::LandLevel& drawn, world::Cell round) {
     };
 }
 
-// The edges of one tile that have no opposite in the tile: how many of them
-// are inside it, those that are along its sides, and how many are round the
-// land's holes, where they are meant to have none.
+// The edges of a tile that have no opposite in it. `holed` counts those round
+// the land's holes, which should have none.
 struct Open {
     std::size_t inside = 0;
     std::vector<Edge> sides;
     std::size_t holed = 0;
 };
 
-Open open_edges(const render::MeshData& mesh, const Square& tile, double shift, bool far,
-                const std::vector<Hole>& holes) {
+Open find_open_edges(const render::MeshData& mesh, const Square& tile, double shift, bool far,
+                     const std::vector<Hole>& holes) {
     const auto spot = [&](std::uint32_t index, bool moved_far) {
         const render::Vertex& vertex = mesh.vertices[index];
         const double moved = moved_far ? shift : 0.0;
@@ -148,8 +141,8 @@ Open open_edges(const render::MeshData& mesh, const Square& tile, double shift, 
                 (static_cast<double>(vertex.far_south) * moved),
         };
     };
-    // Each edge as it is in the form looked at, and as it is near at hand,
-    // which is where a hole is.
+    // An edge in the form being checked, and in the near form, which is the one
+    // with the holes.
     struct Both {
         Edge edge;
         Edge near;
@@ -160,8 +153,8 @@ Open open_edges(const render::MeshData& mesh, const Square& tile, double shift, 
             const std::uint32_t from = mesh.indices[first + corner];
             const std::uint32_t to = mesh.indices[first + ((corner + 1) % 3)];
             const Edge edge{.from = spot(from, far), .to = spot(to, far)};
-            const Key named = key(edge);
-            if (named != turned_round(named)) {
+            const Key named = make_key(edge);
+            if (named != reverse_key(named)) {
                 edges[named].push_back(
                     {.edge = edge, .near = {.from = spot(from, false), .to = spot(to, false)}});
             }
@@ -169,7 +162,7 @@ Open open_edges(const render::MeshData& mesh, const Square& tile, double shift, 
     }
     Open open;
     for (const auto& [named, same] : edges) {
-        const auto opposite = edges.find(turned_round(named));
+        const auto opposite = edges.find(reverse_key(named));
         const std::size_t matched = opposite == edges.end() ? 0 : opposite->second.size();
         for (std::size_t spare = matched; spare < same.size(); ++spare) {
             const Both& both = same[spare];
@@ -186,13 +179,10 @@ Open open_edges(const render::MeshData& mesh, const Square& tile, double shift, 
     return open;
 }
 
-// How many triangles of a tile of a map's land are drawn and not stood on,
-// or stood on and not drawn: what is stood on is land::make_ground_faces, and it
-// should be the very triangles of the tile as it is near at hand. Triangles
-// that cover nothing are left out, and which way round one goes is not
-// looked at.
-std::size_t unlike_stood_on(const world::Land& land, world::Cell corner, std::int32_t across,
-                            const render::MeshData& mesh) {
+// Compares the drawn triangles with those a character stands on
+// (land::make_ground_faces). Leaves out triangles with no area.
+std::size_t count_ground_differences(const world::Land& land, world::Cell corner,
+                                     std::int32_t across, const render::MeshData& mesh) {
     using Corner = std::array<std::int64_t, 3>;
     using Three = std::array<Corner, 3>;
     std::map<Three, std::int64_t> count;
@@ -240,28 +230,25 @@ std::size_t unlike_stood_on(const world::Land& land, world::Cell corner, std::in
     return unlike;
 }
 
-// What was found of the tiles of one size of block.
 struct Found {
     std::size_t tiles = 0;
     std::size_t triangles = 0;
-    // For the nearest blocks of a map's land: triangles that are drawn and
-    // not stood on, or stood on and not drawn.
+    // Triangles that are drawn but not stood on, or the reverse. Nearest blocks
+    // only.
     std::size_t unlike = 0;
-    // Edges round the land's holes, which have no opposite as they should
-    // not, near at hand.
     std::size_t holed = 0;
-    // Edges inside tiles with no opposite, near and far.
+    // Near and far.
     std::array<std::size_t, 2> open{};
-    // The edges along the sides of tiles, near and far.
     std::array<std::vector<Edge>, 2> sides;
 };
 
-Found look_at(const world::Land& land, std::size_t level, const std::vector<world::Cell>& tiles) {
+Found check_level_tiles(const world::Land& land, std::size_t level,
+                        const std::vector<world::Cell>& tiles) {
     const land::LandLevel drawn =
         land::get_level_area(land, static_cast<std::int32_t>(level), land.center);
-    // How far a whole share of a corner's far shift is: see level_view.cpp.
+    // The distance of a full far shift. See level_view.cpp.
     const double shift = static_cast<double>(2 * drawn.block_size) * kCell;
-    const std::vector<Hole> holes = holes_of(land);
+    const std::vector<Hole> holes = find_holes(land);
     Found found;
     for (const world::Cell corner : tiles) {
         const render::MeshData mesh = view::make_land_tile(land, level, corner);
@@ -273,10 +260,11 @@ Found look_at(const world::Land& land, std::size_t level, const std::vector<worl
         found.tiles += 1;
         found.triangles += mesh.indices.size() / 3;
         if (level == 0 && land.map != nullptr) {
-            found.unlike += unlike_stood_on(land, corner, land::kLandTile * drawn.block_size, mesh);
+            found.unlike +=
+                count_ground_differences(land, corner, land::kLandTile * drawn.block_size, mesh);
         }
         for (std::size_t far = 0; far < 2; ++far) {
-            Open open = open_edges(mesh, tile, shift, far == 1, holes);
+            Open open = find_open_edges(mesh, tile, shift, far == 1, holes);
             found.holed += far == 0 ? open.holed : 0;
             found.open.at(far) += open.inside;
             found.sides.at(far).insert(found.sides.at(far).end(), open.sides.begin(),
@@ -286,18 +274,16 @@ Found look_at(const world::Land& land, std::size_t level, const std::vector<worl
     return found;
 }
 
-// How many of the edges along the sides of tiles have no opposite in the
-// tile next door: but for those on the outside of the size's square, and on
-// the hole in it. Heights worked out in two tiles may be rounded differently,
-// so one part either way is let pass.
-std::size_t unmatched(const std::vector<Edge>& sides, const Square& outside,
-                      const std::optional<Square>& hole) {
+// Ignores the rim of the square and of its hole. Two tiles may round a height
+// differently, so a difference of one part is allowed.
+std::size_t count_unmatched_edges(const std::vector<Edge>& sides, const Square& outside,
+                                  const std::optional<Square>& hole) {
     std::map<Key, std::size_t> count;
     for (const Edge& edge : sides) {
-        count[key(edge)] += 1;
+        count[make_key(edge)] += 1;
     }
     const auto has_opposite = [&](const Edge& edge) {
-        const Key back = turned_round(key(edge));
+        const Key back = reverse_key(make_key(edge));
         for (std::int64_t from = -1; from <= 1; ++from) {
             for (std::int64_t to = -1; to <= 1; ++to) {
                 if (count.contains(
@@ -318,11 +304,10 @@ std::size_t unmatched(const std::vector<Edge>& sides, const Square& outside,
     return alone;
 }
 
-// How high the highest of some edges is over each place along one side of a
-// square: `side` is 0 for the west side, 1 for the east, 2 for the north and
-// 3 for the south. Nothing where no edge is.
-std::vector<std::optional<double>> top_along(const std::vector<Edge>& edges, const Square& square,
-                                             std::size_t side) {
+// The highest edge at each sample along a side: 0 west, 1 east, 2 north, 3
+// south.
+std::vector<std::optional<double>> find_top_along(const std::vector<Edge>& edges,
+                                                  const Square& square, std::size_t side) {
     const std::size_t across = side < 2 ? 0 : 2;
     const std::size_t along = side < 2 ? 2 : 0;
     const double line = (side < 2 ? square.x : square.z) + (side % 2 == 1 ? square.across : 0.0);
@@ -352,16 +337,16 @@ std::vector<std::optional<double>> top_along(const std::vector<Edge>& edges, con
     return top;
 }
 
-// How many metres of the line round a size's square its far form and the
-// next size's ground are further apart than they may be.
-double apart(const std::vector<Edge>& far_sides, const std::vector<Edge>& next_sides,
-             const Square& square) {
+// The length along the square's sides where the far form and the next size
+// differ by more than kAgree, in metres.
+double measure_gap(const std::vector<Edge>& far_sides, const std::vector<Edge>& next_sides,
+                   const Square& square) {
     double metres = 0.0;
     for (std::size_t side = 0; side < 4; ++side) {
-        const std::vector<std::optional<double>> far = top_along(far_sides, square, side);
-        const std::vector<std::optional<double>> next = top_along(next_sides, square, side);
+        const std::vector<std::optional<double>> far = find_top_along(far_sides, square, side);
+        const std::vector<std::optional<double>> next = find_top_along(next_sides, square, side);
         for (std::size_t look = 0; look < far.size(); ++look) {
-            // Where either has nothing, the other is let be.
+            // A sample with nothing on one side is not compared.
             const double here = far[look].value_or(next[look].value_or(0.0));
             if (std::abs(here - next[look].value_or(here)) > kAgree) {
                 metres += 1.0 / kLooks;
@@ -375,12 +360,11 @@ double apart(const std::vector<Edge>& far_sides, const std::vector<Edge>& next_s
 
 bool check_land_surface(const world::Land& land) {
     const std::vector<std::vector<world::Cell>> tiles = view::choose_land_tiles(land, land.center);
-    // Each size of block on a thread of its own.
     std::vector<std::future<Found>> looking;
     looking.reserve(tiles.size());
     for (std::size_t level = 0; level < tiles.size(); ++level) {
         looking.push_back(std::async(std::launch::async, [&land, &tiles, level] {
-            return look_at(land, level, tiles[level]);
+            return check_level_tiles(land, level, tiles[level]);
         }));
     }
     std::vector<Found> found;
@@ -392,18 +376,18 @@ bool check_land_surface(const world::Land& land) {
     for (std::size_t level = 0; level < found.size(); ++level) {
         const land::LandLevel drawn =
             land::get_level_area(land, static_cast<std::int32_t>(level), land.center);
-        const Square outside = square_of(drawn, land.center);
+        const Square outside = get_square(drawn, land.center);
         const std::optional<Square> hole =
             level > 0
-                ? std::optional(square_of(
+                ? std::optional(get_square(
                       land::get_level_area(land, static_cast<std::int32_t>(level) - 1, land.center),
                       land.center))
                 : std::nullopt;
         const Found& here = found[level];
-        const std::size_t between_near = unmatched(here.sides[0], outside, hole);
-        const std::size_t between_far = unmatched(here.sides[1], outside, hole);
+        const std::size_t between_near = count_unmatched_edges(here.sides[0], outside, hole);
+        const std::size_t between_far = count_unmatched_edges(here.sides[1], outside, hole);
         const double to_next = level + 1 < found.size()
-                                   ? apart(here.sides[1], found[level + 1].sides[0], outside)
+                                   ? measure_gap(here.sides[1], found[level + 1].sides[0], outside)
                                    : 0.0;
         std::printf("blocks of %g m: %zu tiles, %zu triangles; edges with no opposite inside a "
                     "tile: %zu near, %zu far; between tiles: %zu near, %zu far; off the next size "
@@ -440,10 +424,9 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     if (!opened || !opened->level.land) {
         return false;
     }
-    // A player joins, so that their way is placed ahead of them: the land
-    // is checked with the holes of those sites in it, and the character
-    // stands where they come in.
     world::Level level = opened->level;
+    // A first player joins, so that the sites near them are placed and their
+    // holes are in the land.
     session::Server host(game::create_host(
         std::move(opened->level), std::move(opened->state),
         std::shared_ptr<const land::MapLand>(std::shared_ptr<void>(), &map), false));
@@ -459,7 +442,6 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     if (!check_land_surface(*level.land)) {
         return false;
     }
-    // A character at the start, left alone for two seconds.
     const physics::Runtime runtime;
     constexpr sim::CharacterId kWho = 1;
     sim::Simulation simulation(level.pieces, game::make_land_ground(*level.land));
@@ -472,11 +454,8 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     const float top = static_cast<float>(land::get_ground_height(*level.land, feet)) /
                       static_cast<float>(world::kStepsPerMetre);
     const float height = world::get_offset(world::make_position({cell.x, 0, cell.z}), feet).y;
-    // On steep ground its feet are over the ground and not on it: it is the
-    // round of its bottom that touches, uphill of its middle, and it may be
-    // sliding. So it is held if it has not fallen through and its feet are
-    // no more than its bottom's roundness allows above the ground below
-    // them, on a slope of anything up to seventy degrees.
+    // On a slope the round bottom touches uphill of the feet, so they may be up
+    // to 0.7 m above the ground (seventy degrees).
     const bool stands =
         simulation.count_falls(kWho) == 0 && height - top > -0.1F && height - top < 0.7F;
     std::printf("ersatsz: a character at the start %s, %.2f m above the top of the ground%s\n",

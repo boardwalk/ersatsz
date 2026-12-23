@@ -1,10 +1,6 @@
-// Checks the bindings: that everything the file can name is understood and
-// nothing else is; that what the file binds is used, kept and followed; and
-// that a player's devices do what is bound, layer over layer. No device is
-// needed: the events are made up. Works in a folder of its own under the
-// system's temporary folder, and takes it away after.
-//
-//     ersatsz-bindingscheck
+// Checks the bindings: that every name in the file is understood, that the file
+// is used, kept and reread, and that devices do what is bound, layer by layer.
+// The events are made up, so no device is needed.
 
 #include "bindings/bindings.h"
 #include "checks.h"
@@ -45,13 +41,13 @@ const bindings::Action kLook(kCombined, "look", Kind::Look,
 const bindings::Action kAim(kCombined, "aim", Kind::Look, {"pad:l1+right_stick"}, "aim");
 const bindings::Action kSwing(kCombined, "swing", Kind::Button, {"mouse:right (tap)"}, "swing");
 
-// An event as it would be so many seconds after the start.
-SDL_Event at(float seconds, SDL_Event event) {
+// Gives an event a time, in seconds after the start.
+SDL_Event set_time(float seconds, SDL_Event event) {
     event.common.timestamp = static_cast<Uint64>(static_cast<double>(seconds) * 1.0e9);
     return event;
 }
 
-SDL_Event right_button(bool down) {
+SDL_Event make_right_button_event(bool down) {
     SDL_Event event{};
     event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
     event.button.button = SDL_BUTTON_RIGHT;
@@ -59,7 +55,7 @@ SDL_Event right_button(bool down) {
     return event;
 }
 
-SDL_Event motion(float right, float down) {
+SDL_Event make_motion_event(float right, float down) {
     SDL_Event event{};
     event.type = SDL_EVENT_MOUSE_MOTION;
     event.motion.xrel = right;
@@ -67,7 +63,7 @@ SDL_Event motion(float right, float down) {
     return event;
 }
 
-SDL_Event key(SDL_Scancode code, bool down, bool repeat = false) {
+SDL_Event make_key_event(SDL_Scancode code, bool down, bool repeat = false) {
     SDL_Event event{};
     event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
     event.key.scancode = code;
@@ -76,7 +72,7 @@ SDL_Event key(SDL_Scancode code, bool down, bool repeat = false) {
     return event;
 }
 
-SDL_Event button(SDL_GamepadButton which, bool down) {
+SDL_Event make_button_event(SDL_GamepadButton which, bool down) {
     SDL_Event event{};
     event.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
     event.gbutton.button = static_cast<Uint8>(which);
@@ -84,7 +80,7 @@ SDL_Event button(SDL_GamepadButton which, bool down) {
     return event;
 }
 
-SDL_Event axis(SDL_GamepadAxis which, float to) {
+SDL_Event make_axis_event(SDL_GamepadAxis which, float to) {
     SDL_Event event{};
     event.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
     event.gaxis.axis = static_cast<Uint8>(which);
@@ -92,7 +88,7 @@ SDL_Event axis(SDL_GamepadAxis which, float to) {
     return event;
 }
 
-SDL_Event wheel(float notches, int whole) {
+SDL_Event make_wheel_event(float notches, int whole) {
     SDL_Event event{};
     event.type = SDL_EVENT_MOUSE_WHEEL;
     event.wheel.y = notches;
@@ -100,11 +96,11 @@ SDL_Event wheel(float notches, int whole) {
     return event;
 }
 
-bool only(const std::vector<bindings::Press>& presses, const bindings::Action& action) {
+bool is_only_press(const std::vector<bindings::Press>& presses, const bindings::Action& action) {
     return presses.size() == 1 && presses.front().action == &action && presses.front().count == 1;
 }
 
-void checks_names() {
+void check_names() {
     const auto is_button = [](const char* text, bindings::Button button) {
         return bindings::parse_binding(text) == bindings::Binding{.input = button, .modifiers = {}};
     };
@@ -177,89 +173,92 @@ void checks_names() {
     }
 }
 
-void checks_devices() {
+void check_devices() {
     bindings::Player player;
     player.set_layers({&kPlaying});
-    expect(only(player.handle(button(SDL_GAMEPAD_BUTTON_SOUTH, true)), kJump) &&
+    expect(is_only_press(player.handle(make_button_event(SDL_GAMEPAD_BUTTON_SOUTH, true)), kJump) &&
                player.is_held(kJump),
            "a button does what it is bound to, and holds it");
-    player.handle(button(SDL_GAMEPAD_BUTTON_SOUTH, false));
+    player.handle(make_button_event(SDL_GAMEPAD_BUTTON_SOUTH, false));
     expect(player.is_held(kJump), "one let go before a tick is held until the tick has seen it");
     player.finish_tick();
     expect(!player.is_held(kJump), "and no longer");
-    player.handle(button(SDL_GAMEPAD_BUTTON_SOUTH, true));
+    player.handle(make_button_event(SDL_GAMEPAD_BUTTON_SOUTH, true));
     player.handle(SDL_Event{.type = SDL_EVENT_GAMEPAD_REMOVED});
     expect(!player.is_held(kJump), "a gamepad taken away holds nothing");
 
-    expect(only(player.handle(key(SDL_SCANCODE_M, true)), kOpen) &&
-               player.handle(key(SDL_SCANCODE_M, true, true)).empty(),
+    expect(is_only_press(player.handle(make_key_event(SDL_SCANCODE_M, true)), kOpen) &&
+               player.handle(make_key_event(SDL_SCANCODE_M, true, true)).empty(),
            "a key that repeats is pressed once");
 
-    player.handle(key(SDL_SCANCODE_W, true));
-    player.handle(key(SDL_SCANCODE_D, true));
+    player.handle(make_key_event(SDL_SCANCODE_W, true));
+    player.handle(make_key_event(SDL_SCANCODE_D, true));
     bindings::Push push = player.get_push(kMove);
     expect(push.x > 0.7F && push.x < 0.71F && push.y > 0.7F && push.y < 0.71F,
            "two keys push between their ways, no harder than one");
-    player.handle(key(SDL_SCANCODE_W, false));
-    player.handle(key(SDL_SCANCODE_D, false));
+    player.handle(make_key_event(SDL_SCANCODE_W, false));
+    player.handle(make_key_event(SDL_SCANCODE_D, false));
     player.finish_tick();
-    player.handle(axis(SDL_GAMEPAD_AXIS_LEFTX, 0.1F));
+    player.handle(make_axis_event(SDL_GAMEPAD_AXIS_LEFTX, 0.1F));
     push = player.get_push(kMove);
     expect(push.x == 0.0F && push.y == 0.0F, "a stick near its middle pushes nothing");
-    player.handle(axis(SDL_GAMEPAD_AXIS_LEFTY, -0.5F));
+    player.handle(make_axis_event(SDL_GAMEPAD_AXIS_LEFTY, -0.5F));
     push = player.get_push(kMove);
     expect(push.y > 0.49F && push.y < 0.51F, "a stick pushed up pushes up, as far as it is pushed");
 
-    std::vector<bindings::Press> presses = player.handle(wheel(0.25F, 0));
+    std::vector<bindings::Press> presses = player.handle(make_wheel_event(0.25F, 0));
     expect(presses.size() == 1 && presses.front().count == 0 && presses.front().amount == 0.25F,
            "a wheel turned less than a notch says how far, and is not pressed");
-    presses = player.handle(wheel(2.0F, 2));
+    presses = player.handle(make_wheel_event(2.0F, 2));
     expect(presses.size() == 1 && presses.front().count == 2 && presses.front().amount == 2.0F &&
-               player.handle(wheel(-1.0F, -1)).empty(),
+               player.handle(make_wheel_event(-1.0F, -1)).empty(),
            "a wheel is pressed once a notch, each way by itself");
 }
 
-void checks_layers() {
+void check_layers() {
     bindings::Player player;
     player.set_layers({&kPlaying});
-    player.handle(axis(SDL_GAMEPAD_AXIS_LEFTX, 1.0F));
-    player.handle(button(SDL_GAMEPAD_BUTTON_SOUTH, true));
-    player.handle(key(SDL_SCANCODE_M, true));
+    player.handle(make_axis_event(SDL_GAMEPAD_AXIS_LEFTX, 1.0F));
+    player.handle(make_button_event(SDL_GAMEPAD_BUTTON_SOUTH, true));
+    player.handle(make_key_event(SDL_SCANCODE_M, true));
     player.set_layers({&kPlaying, &kOver});
     expect(!player.is_held(kClose), "what opened a layer is not held in it");
     expect(player.is_held(kJump), "what was held under a layer still is");
     expect(player.get_push(kMove).x == 0.0F && player.get_push(kTurn).x == 1.0F,
            "a stick is the higher layer's while it is there");
-    player.handle(key(SDL_SCANCODE_M, false));
-    expect(only(player.handle(key(SDL_SCANCODE_M, true)), kClose),
+    player.handle(make_key_event(SDL_SCANCODE_M, false));
+    expect(is_only_press(player.handle(make_key_event(SDL_SCANCODE_M, true)), kClose),
            "what is bound in two layers is the higher one's");
-    expect(only(player.handle(key(SDL_SCANCODE_SPACE, true)), kJump),
+    expect(is_only_press(player.handle(make_key_event(SDL_SCANCODE_SPACE, true)), kJump),
            "what the higher has nothing bound to is the lower one's");
     player.set_layers({&kPlaying});
     expect(player.get_push(kMove).x == 1.0F && !player.is_held(kOpen),
            "a stick is the lower one's again when the higher goes, but not a button");
 }
 
-void checks_combined() {
+void check_combined_bindings() {
     constexpr SDL_GamepadButton kWest = SDL_GAMEPAD_BUTTON_WEST;
     constexpr SDL_GamepadButton kL1 = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
     constexpr SDL_GamepadButton kR1 = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
     bindings::Player player;
     player.set_layers({&kCombined});
     const auto press = [&](float when, SDL_GamepadButton which) {
-        return player.handle(at(when, button(which, true)));
+        return player.handle(set_time(when, make_button_event(which, true)));
     };
     const auto let_go = [&](float when, SDL_GamepadButton which) {
-        return player.handle(at(when, button(which, false)));
+        return player.handle(set_time(when, make_button_event(which, false)));
     };
-    expect(only(press(1.0F, kWest), kHit), "a button alone does what it is bound to alone");
+    expect(is_only_press(press(1.0F, kWest), kHit),
+           "a button alone does what it is bound to alone");
     let_go(1.1F, kWest);
     expect(press(2.0F, kL1).empty(), "one held along with others waits");
-    expect(only(press(2.1F, kWest), kFirst) && player.is_held(kFirst) && !player.is_held(kHit),
+    expect(is_only_press(press(2.1F, kWest), kFirst) && player.is_held(kFirst) &&
+               !player.is_held(kHit),
            "a button with another held does what the two are bound to, and not its own");
     let_go(2.2F, kWest);
     press(2.3F, kR1);
-    expect(only(press(2.4F, kWest), kBoth), "of what is bound, that with the most held is done");
+    expect(is_only_press(press(2.4F, kWest), kBoth),
+           "of what is bound, that with the most held is done");
     let_go(2.5F, kL1);
     expect(player.is_held(kBoth), "and is held until its own button is let go");
     let_go(2.5F, kWest);
@@ -267,61 +266,63 @@ void checks_combined() {
     player.finish_tick();
     expect(!player.is_held(kGuard), "what was held along with something does nothing of its own");
     press(3.0F, kL1);
-    expect(only(let_go(3.1F, kL1), kGuard) && player.is_held(kGuard),
+    expect(is_only_press(let_go(3.1F, kL1), kGuard) && player.is_held(kGuard),
            "and does if nothing came of it, held until a tick has seen it");
     player.finish_tick();
     expect(!player.is_held(kGuard), "and no longer");
 
     expect(press(4.0F, SDL_GAMEPAD_BUTTON_BACK).empty() &&
-               only(let_go(4.9F, SDL_GAMEPAD_BUTTON_BACK), kBack),
+               is_only_press(let_go(4.9F, SDL_GAMEPAD_BUTTON_BACK), kBack),
            "a button that can be held long does what it is bound to when it is let go before");
     press(5.0F, SDL_GAMEPAD_BUTTON_BACK);
     expect(player.update_holds(5'900'000'000).empty() &&
-               only(player.update_holds(6'000'000'000), kLeave) && player.is_held(kLeave) &&
-               player.update_holds(6'100'000'000).empty(),
+               is_only_press(player.update_holds(6'000'000'000), kLeave) &&
+               player.is_held(kLeave) && player.update_holds(6'100'000'000).empty(),
            "held for long enough it is done once, and held");
     expect(let_go(6.5F, SDL_GAMEPAD_BUTTON_BACK).empty(), "and not what a press is bound to");
     press(7.0F, SDL_GAMEPAD_BUTTON_BACK);
-    expect(only(let_go(8.5F, SDL_GAMEPAD_BUTTON_BACK), kLeave),
+    expect(is_only_press(let_go(8.5F, SDL_GAMEPAD_BUTTON_BACK), kLeave),
            "held for long enough with nobody asking until it is let go, it is still done");
 
     expect(!player.should_capture_mouse(), "the mouse is free with nothing held");
-    player.handle(at(9.0F, motion(50.0F, 0.0F)));
-    player.handle(at(9.0F, right_button(true)));
+    player.handle(set_time(9.0F, make_motion_event(50.0F, 0.0F)));
+    player.handle(set_time(9.0F, make_right_button_event(true)));
     expect(player.should_capture_mouse(), "and held with its button");
-    player.handle(at(9.1F, motion(2.0F, 1.0F)));
-    expect(only(player.handle(at(9.2F, right_button(false))), kSwing),
+    player.handle(set_time(9.1F, make_motion_event(2.0F, 1.0F)));
+    expect(is_only_press(player.handle(set_time(9.2F, make_right_button_event(false))), kSwing),
            "a tap may shake the mouse a little");
     const bindings::MouseMovement shaken = player.take_mouse_movement(kLook);
     expect(shaken.x == 2.0F && shaken.y == 1.0F && player.take_mouse_movement(kLook).x == 0.0F,
            "the mouse moves only what it is held for, and says how far once");
-    player.handle(at(10.0F, right_button(true)));
-    player.handle(at(10.1F, motion(20.0F, 0.0F)));
-    expect(player.handle(at(10.2F, right_button(false))).empty(), "a drag is not a tap");
-    player.handle(at(11.0F, right_button(true)));
-    expect(player.handle(at(11.4F, right_button(false))).empty(), "nor is a long press");
+    player.handle(set_time(10.0F, make_right_button_event(true)));
+    player.handle(set_time(10.1F, make_motion_event(20.0F, 0.0F)));
+    expect(player.handle(set_time(10.2F, make_right_button_event(false))).empty(),
+           "a drag is not a tap");
+    player.handle(set_time(11.0F, make_right_button_event(true)));
+    expect(player.handle(set_time(11.4F, make_right_button_event(false))).empty(),
+           "nor is a long press");
 
-    player.handle(at(12.0F, axis(SDL_GAMEPAD_AXIS_RIGHTX, 1.0F)));
+    player.handle(set_time(12.0F, make_axis_event(SDL_GAMEPAD_AXIS_RIGHTX, 1.0F)));
     expect(player.get_push(kLook).x == 1.0F && player.get_push(kAim).x == 0.0F,
            "a stick alone pushes what it is bound to alone");
     press(12.1F, kL1);
     expect(player.get_push(kLook).x == 0.0F && player.get_push(kAim).x == 1.0F,
            "and with a button held, what the two are bound to");
-    player.handle(at(12.2F, axis(SDL_GAMEPAD_AXIS_RIGHTX, 0.9F)));
+    player.handle(set_time(12.2F, make_axis_event(SDL_GAMEPAD_AXIS_RIGHTX, 0.9F)));
     expect(let_go(12.3F, kL1).empty(), "which uses the button");
 }
 
-std::string text_of(const std::filesystem::path& path) {
+std::string read_file(const std::filesystem::path& path) {
     return files::read(path).value_or("");
 }
 
-bool has(const std::string& text, const char* part) {
+bool has_text(const std::string& text, const char* part) {
     return text.find(part) != std::string::npos;
 }
 
-void checks_file(const std::filesystem::path& file) {
+void check_file(const std::filesystem::path& file) {
     settings::load(file, bindings::kBindings);
-    expect(has(text_of(file), R"(        -- jump = { "pad:south", "key:space" },)"),
+    expect(has_text(read_file(file), R"(        -- jump = { "pad:south", "key:space" },)"),
            "a missing file is written, everything commented out as it is bound");
 
     expect(files::write(file, "return { playing = {\n"
@@ -333,54 +334,54 @@ void checks_file(const std::filesystem::path& file) {
                               "} }\n"),
            "a file is written");
     settings::load(file, bindings::kBindings);
-    const std::string kept = text_of(file);
-    expect(has(kept, R"(jump = { "pad:l2", "key:j" }, -- default { "pad:south")") &&
-               has(kept, "        open = {}, -- default") && !has(kept, "fly"),
+    const std::string kept = read_file(file);
+    expect(has_text(kept, R"(jump = { "pad:l2", "key:j" }, -- default { "pad:south")") &&
+               has_text(kept, "        open = {}, -- default") && !has_text(kept, "fly"),
            "what the file binds is kept, and what is no action goes");
-    expect(has(kept, R"(move = { "pad:left_stick", "key:w" }, -- default)") &&
-               has(kept, "not used, not a list of directions") &&
+    expect(has_text(kept, R"(move = { "pad:left_stick", "key:w" }, -- default)") &&
+               has_text(kept, "not used, not a list of directions") &&
                kMove.get_bindings().size() == 2 &&
                std::holds_alternative<bindings::FourButtons>(kMove.get_bindings().at(1).input),
            "a direction bound to a button is said to be wrong, and stays as it was");
 
     bindings::Player player;
     player.set_layers({&kPlaying});
-    expect(player.handle(key(SDL_SCANCODE_SPACE, true)).empty() &&
-               player.handle(key(SDL_SCANCODE_M, true)).empty() &&
-               only(player.handle(key(SDL_SCANCODE_J, true)), kJump) &&
-               only(player.handle(key(SDL_SCANCODE_N, true)), kNear),
+    expect(player.handle(make_key_event(SDL_SCANCODE_SPACE, true)).empty() &&
+               player.handle(make_key_event(SDL_SCANCODE_M, true)).empty() &&
+               is_only_press(player.handle(make_key_event(SDL_SCANCODE_J, true)), kJump) &&
+               is_only_press(player.handle(make_key_event(SDL_SCANCODE_N, true)), kNear),
            "what the file binds is what does it, and nothing else");
-    expect(only(player.handle(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0.6F)), kJump) &&
-               player.handle(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0.45F)).empty() &&
-               player.handle(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0.6F)).empty(),
-           "a trigger is pressed once it is past half way, and once until it is let go");
+    expect(
+        is_only_press(player.handle(make_axis_event(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0.6F)), kJump) &&
+            player.handle(make_axis_event(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0.45F)).empty() &&
+            player.handle(make_axis_event(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0.6F)).empty(),
+        "a trigger is pressed once it is past half way, and once until it is let go");
 
     expect(files::write(file, "return { playing = { jump = { \"key:k\" } } }\n"),
            "a file is written");
     settings::reload(bindings::kBindings);
-    expect(only(player.handle(key(SDL_SCANCODE_K, true)), kJump) &&
-               only(player.handle(key(SDL_SCANCODE_M, true)), kOpen),
+    expect(is_only_press(player.handle(make_key_event(SDL_SCANCODE_K, true)), kJump) &&
+               is_only_press(player.handle(make_key_event(SDL_SCANCODE_M, true)), kOpen),
            "a change to the file is followed");
 }
 
 int run() {
-    // What is refused is reported, which is expected here; only what this
-    // program says is wanted.
+    // The refused bindings are reported on stderr, which is expected here.
     if (std::freopen("/dev/null", "w", stderr) == nullptr) {
         std::printf("ersatsz-bindingscheck: what the file's reader reports is shown\n");
     }
-    checks_names();
-    checks_devices();
-    checks_layers();
-    checks_combined();
+    check_names();
+    check_devices();
+    check_layers();
+    check_combined_bindings();
     const check::Folder folder("bindingscheck");
-    checks_file(folder / "bindings.luau");
-    checks_editor(folder / "edited.luau");
-    return check::summary("ersatsz-bindingscheck");
+    check_file(folder / "bindings.luau");
+    check_editor(folder / "edited.luau");
+    return check::print_summary("ersatsz-bindingscheck");
 }
 
 } // namespace
 
 int main() {
-    return check::guarded(run);
+    return check::run_checks(run);
 }

@@ -1,16 +1,7 @@
-// Checks the host with several players: that they join in seats of their
-// own, as the characters they ask for or as new ones, and are refused a
-// character someone is playing; that each is asked for what its own player
-// asks; that characters stop each other; and, in a world that is kept,
-// that a new player comes in beside the one who is there, that one who
-// leaves is kept and comes back where they were, and that the world and
-// its characters are there when it is opened again. The world's land is
-// that of a map made level, kept in a folder of its own under the
-// system's temporary folder, which is taken away after.
-//
-//     ersatsz-hostcheck MAP
-//
-// MAP is a map as ersatsz-mapgen writes one: a small one is enough.
+// Checks the host with several players: joining, seats, input, accounts,
+// prediction, the transport, and a world that is saved and opened again. The
+// world is made from the map MAP, made level: a small map from ersatsz-mapgen
+// is enough. Usage: ersatsz-hostcheck MAP
 
 #include "account/account.h"
 #include "chance/chance.h"
@@ -68,39 +59,33 @@ namespace {
 
 using check::expect;
 
-// What the host has told since it was last asked, taken off the link.
+// The host's messages since the last look, sorted by type.
 struct Heard {
     std::vector<game::Welcome> welcomes;
     std::vector<game::JoinRefused> refused;
     std::vector<game::CharacterList> lists;
     std::size_t placed = 0;
-    // The numbers of the sites told of, and of those told to be gone; and
-    // each one told of, as it was told.
+    // The numbers of the sites shown.
     std::vector<std::uint32_t> sites;
     std::vector<std::uint32_t> gone;
     std::map<std::uint32_t, places::Site> told_sites;
-    // Whether each was told whole, the last time it was told.
+    // True for a site that was last shown whole.
     std::map<std::uint32_t, bool> whole;
     std::size_t worlds = 0;
     int logged_in = 0;
     std::vector<session::SeatCleared> left;
 };
 
-// What has come down the host's own link, taken off it and sorted: what a
-// client that follows the simulation goes by, and everything, for whoever
-// asks what the host said. The players of these checks are the first
-// client's, and a client holds the parts of the simulation its own players
-// reach: so one that is to follow all that they do follows as the first
-// client, as the game's own does.
+// The messages on the host's own link. `following` has those that a simulation
+// follows, and `said` has all of them.
 struct Sorted {
     std::deque<session::HostMessage> following;
     std::deque<session::HostMessage> said;
 };
 
-// Kept by the link itself, which is held for as long as the checks run: a
-// link made later is then never where an earlier one was, and is not
-// taken for it.
-Sorted& sorted(const std::shared_ptr<session::Link>& link) {
+// Holds on to every link, so that a later link cannot get the address of an
+// earlier one.
+Sorted& sort_messages(const std::shared_ptr<session::Link>& link) {
     static std::map<std::shared_ptr<session::Link>, Sorted> all;
     Sorted& piles = all[link];
     for (; !link->to_client.empty(); link->to_client.pop_front()) {
@@ -115,10 +100,10 @@ Sorted& sorted(const std::shared_ptr<session::Link>& link) {
     return piles;
 }
 
-Heard heard(session::Server& host) {
+Heard receive_all(session::Server& host) {
     host.receive_messages();
     Heard all;
-    std::deque<session::HostMessage>& told = sorted(host.get_link()).said;
+    std::deque<session::HostMessage>& told = sort_messages(host.get_link()).said;
     for (; !told.empty(); told.pop_front()) {
         const session::HostMessage& each = told.front();
         if (const auto* welcome = std::get_if<game::Welcome>(&each)) {
@@ -145,36 +130,30 @@ Heard heard(session::Server& host) {
     return all;
 }
 
-Heard asked(session::Server& host, const session::ClientMessage& what) {
+Heard send_request(session::Server& host, const session::ClientMessage& what) {
     host.get_link()->to_host.push_back(what);
-    return heard(host);
+    return receive_all(host);
 }
 
-// A client with a simulation of its own, which it keeps in step with the
-// host's by what it is told over a link of its own, and nothing else.
+// A client with its own simulation, kept in step only by the messages on its
+// link.
 struct Follower {
-    // As the host's first client, whose players are the ones these checks
-    // play, and which so holds all that they reach; or with `apart`, as a
-    // client of its own with no players, which holds nothing.
+    // Shares the link of the host's own client, and holds all that its
+    // players reach. With `apart` it has no players, and holds nothing.
     explicit Follower(session::Server& host, bool apart = false)
         : Follower(apart ? host.connect() : host.get_link(), apart) {}
-    // As a client of its own, by a link of its own.
     Follower(std::shared_ptr<session::Link> own, bool apart) : link(std::move(own)), apart(apart) {
         link->to_host.emplace_back(session::Follow{});
     }
 
-    // Takes what has been told. Whether every tick so far left what it
-    // holds as the host's was; and it holds all of the host's simulation
-    // that a character is in, for one that holds what every player
-    // reaches.
-    [[nodiscard]] bool in_step(const session::Server& host) {
-        return takes(host) && (apart || has_all(host));
+    // True if every tick so far matched the host's, and no part with a
+    // character in it is missing.
+    [[nodiscard]] bool is_in_step(const session::Server& host) {
+        return apply_messages(host) && (apart || has_all(host));
     }
 
-    // Whether it holds every part of the host's simulation that has a
-    // character in it. Further off there may be something for a tick that
-    // is nobody's to hold: what the world has just said to a part at rest,
-    // and what that part's rule then makes, before it rests again.
+    // Only looks at parts with a character in them. The host may briefly have
+    // others, which belong to no client.
     [[nodiscard]] bool has_all(const session::Server& host) const {
         return std::ranges::all_of(
             host.get_simulation().get_occupied_columns(), [&](game::PartId part) {
@@ -183,22 +162,20 @@ struct Follower {
             });
     }
 
-    // The same of what it holds, and no more.
-    [[nodiscard]] bool takes(const session::Server& host) {
-        std::deque<session::HostMessage>& told = apart ? link->to_client : sorted(link).following;
+    // Returns false if a tick did not match the host's.
+    [[nodiscard]] bool apply_messages(const session::Server& host) {
+        std::deque<session::HostMessage>& told =
+            apart ? link->to_client : sort_messages(link).following;
         for (; !told.empty(); told.pop_front()) {
             const session::HostMessage& each = told.front();
             if (std::unique_ptr<game::FollowerWorld> world =
                     kinds ? game::create_follower_world(each, kinds())
                           : game::create_follower_world(each)) {
-                // The first client is told the world again as each player
-                // joins: only the first begins anything.
                 if (replica == nullptr) {
                     replica = std::make_unique<session::Replica>(std::move(world));
                 }
             } else if (std::holds_alternative<game::SiteShown>(each) ||
                        std::holds_alternative<game::AccountsInfo>(each)) {
-                // Not how the simulation goes.
             } else if (replica == nullptr) {
                 good = false;
             } else if (const auto* began = std::get_if<session::FollowStarted>(&each)) {
@@ -214,29 +191,25 @@ struct Follower {
                 }
             }
         }
-        // Each tick was held to the host's hash of it as it was taken. How
-        // the host stands now is not compared: what it has done since the
-        // last tick, a site placed among it, is told with the next.
+        // Each tick was compared by its hash. The host's current state may
+        // already differ, for instance by a site it has just placed.
         return good && replica && replica->is_started() &&
                replica->get_simulation().get_tick() == host.get_simulation().get_tick();
     }
 
-    // Whether its simulation has a character in it.
-    [[nodiscard]] bool has(sim::CharacterId character) const {
+    [[nodiscard]] bool has_character(sim::CharacterId character) const {
         return replica != nullptr && replica->get_simulation().has_character(character);
     }
 
-    // How many holes its own level's land has: one for each site it has.
-    [[nodiscard]] std::size_t holes() const {
+    // The land has one hole for each site.
+    [[nodiscard]] std::size_t count_holes() const {
         if (replica == nullptr || !replica->get_world().get_level().land) {
             return 0;
         }
         return replica->get_world().get_level().land->holes.size();
     }
 
-    // Whether, of some sites, it has exactly those that are over the parts
-    // it holds, which is as far round each as ground is gathered round a
-    // body: the hole over the cutting of each, lowest number first.
+    // True if it has exactly those of `sites` that are over the parts it holds.
     [[nodiscard]] bool has_sites(const std::map<std::uint32_t, places::Site>& sites) const {
         if (replica == nullptr || !replica->get_world().get_level().land) {
             return false;
@@ -269,26 +242,23 @@ struct Follower {
     std::unique_ptr<session::Replica> replica;
     bool good = true;
     int ticks = 0;
-    // The rules of the kinds of object there are, where the host was given
-    // others than the game's own.
+    // Set when the host has other kinds of object than the game's own.
     std::function<sim::Kinds()> kinds;
-    // Every character it has been told anything was asked of, and every
-    // one it has been told how the player of looks at the world.
+    // The characters it was told the input of, and those it was told the look
+    // of.
     std::set<sim::CharacterId> asked_of;
     std::set<sim::CharacterId> looks_of;
 };
 
-// A client some way from the host: a link with a made-up way between its
-// ends, and a simulation that looks ahead of the host's.
+// A client with a slow link, whose simulation predicts ahead of the host's.
 struct Far {
-    // With `reading`, all that goes between them goes as bytes.
+    // With `reading`, all messages are sent as bytes.
     Far(session::Server& host, const session::LagOptions& setup,
         std::unique_ptr<session::MessageReader> reading = nullptr)
         : lag(host.connect(), setup, std::move(reading)), ahead(lag.get_link()) {}
 
-    // A tick of the client's, with what its players ask, and of the way
-    // between: the host's comes after.
-    void tick(const std::map<session::Seat, sim::Input>& asked = {}) {
+    // A tick of the client and the link. The host's tick comes after it.
+    void run_tick(const std::map<session::Seat, sim::Input>& asked = {}) {
         for (const session::HostMessage& told : ahead.receive_messages()) {
             if (const auto* welcome = std::get_if<game::Welcome>(&told)) {
                 welcomes.push_back(*welcome);
@@ -308,21 +278,18 @@ struct Far {
         }
         lag.advance();
     }
-    // And a tick of the host's after it, whose hash is kept by its tick.
-    void turn(session::Server& host, const std::map<session::Seat, sim::Input>& asked = {}) {
-        tick(asked);
+    void run_both(session::Server& host, const std::map<session::Seat, sim::Input>& asked = {}) {
+        run_tick(asked);
         host.run_tick();
         hosted[host.get_simulation().get_tick()] = host.get_simulation().hash();
     }
 
-    // How many of the ticks from `from` on that the host has taken were
-    // looked ahead to just as the host then took them, and whether all
-    // were.
+    // The number of ticks compared, and if all were predicted exactly.
     struct Alike {
         int ticks = 0;
         bool all = true;
     };
-    [[nodiscard]] Alike alike(std::uint64_t from) const {
+    [[nodiscard]] Alike compare_ticks(std::uint64_t from) const {
         Alike found;
         for (auto each = hosted.lower_bound(from); each != hosted.end(); ++each) {
             const auto ahead_of = looked.find(each->first);
@@ -340,17 +307,16 @@ struct Far {
     int refusals = 0;
     std::size_t listed = 0;
     int denied = 0;
-    // The simulation's hash at each tick, as the client last looked ahead
-    // to it and as the host took it; and the furthest ahead of what it had
-    // been told that the client has been.
+    // The hash of each tick, as last predicted by the client and as run by the
+    // host.
     std::map<std::uint64_t, std::uint64_t> looked;
     std::map<std::uint64_t, std::uint64_t> hosted;
+    // The most ticks the client has been ahead of what the host confirmed.
     std::uint64_t furthest = 0;
 };
 
-// What is asked of a character that walks round a square, a side every
-// `side` ticks, with a jump at the middle of each.
-sim::Input round_square(int tick, int side) {
+// Turns every `side` ticks, and jumps in the middle of each side.
+sim::Input walk_square(int tick, int side) {
     // East, south, west and north.
     constexpr std::array<std::int8_t, 4> kEast = {127, 0, -127, 0};
     constexpr std::array<std::int8_t, 4> kSouth = {0, 127, 0, -127};
@@ -362,28 +328,26 @@ sim::Input round_square(int tick, int side) {
     };
 }
 
-// The characters there are for a seat of the host's own client, as the
-// host lists them.
-std::vector<game::CharacterInfo> listed(session::Server& host, session::Seat seat) {
-    const Heard all = asked(host, game::ListCharacters{.seat = seat});
+// For a seat of the host's own client.
+std::vector<game::CharacterInfo> request_characters(session::Server& host, session::Seat seat) {
+    const Heard all = send_request(host, game::ListCharacters{.seat = seat});
     return all.lists.size() == 1 ? all.lists.front().characters
                                  : std::vector<game::CharacterInfo>();
 }
 
-// What is said for a seat of the host's own client to be an account's:
-// whether it then was. The host makes nothing of a proof but to know it
-// again, so any will do.
-bool logs_in(session::Server& host, session::Seat seat, const char* name) {
-    return asked(host, game::Login{.seat = seat, .name = name, .proof = {1, 2, 3}}).logged_in == 1;
+// The host only compares proofs, so any will do here.
+bool log_in(session::Server& host, session::Seat seat, const char* name) {
+    return send_request(host, game::Login{.seat = seat, .name = name, .proof = {1, 2, 3}})
+               .logged_in == 1;
 }
 
-float apart(const world::Position& a, const world::Position& b) {
+float measure_distance(const world::Position& a, const world::Position& b) {
     const world::Vec3 between = world::get_offset(a, b);
     return std::hypot(between.x, between.y, between.z);
 }
 
-// A floor twenty metres by ten, to stand on, and a start near its west end.
-world::Level floor_level() {
+// A floor of 20 by 10 metres, with the start near its west end.
+world::Level make_floor_level() {
     world::Level level;
     const world::Cell base(5000, 20, -3000);
     level.pieces.push_back(world::make_grid_piece(
@@ -393,8 +357,7 @@ world::Level floor_level() {
     return level;
 }
 
-// Puts a key a metre and a half west of a level's start, and its door far
-// east.
+// Puts a key 1.5 m west of the start, and its door far to the east.
 void put_lock(world::Level& level, std::uint64_t lock) {
     const auto which = static_cast<double>(lock);
     level.objects.push_back({
@@ -409,9 +372,8 @@ void put_lock(world::Level& level, std::uint64_t lock) {
     });
 }
 
-// How many keys of a lock there are among some objects.
-std::size_t keys_of(const sim::Simulation& simulation, const std::vector<sim::ObjectInfo>& objects,
-                    std::uint64_t lock) {
+std::size_t count_keys(const sim::Simulation& simulation,
+                       const std::vector<sim::ObjectInfo>& objects, std::uint64_t lock) {
     return static_cast<std::size_t>(
         std::ranges::count_if(objects, [&](const sim::ObjectInfo& object) {
             const sim::Value* carried = simulation.get_value(object.id, "lock");
@@ -421,37 +383,33 @@ std::size_t keys_of(const sim::Simulation& simulation, const std::vector<sim::Ob
         }));
 }
 
-// Whether the one key of a lock lies somewhere in a simulation, and
-// whether a character holds it.
-bool lies(const sim::Simulation& simulation, std::uint64_t lock) {
+// Also false if there is not exactly one such key.
+bool is_key_on_ground(const sim::Simulation& simulation, std::uint64_t lock) {
     std::vector<sim::ObjectInfo> lying = simulation.get_objects();
     std::erase_if(lying, [](const sim::ObjectInfo& object) { return object.owner != 0; });
-    return keys_of(simulation, simulation.get_objects(), lock) == 1 &&
-           keys_of(simulation, lying, lock) == 1;
+    return count_keys(simulation, simulation.get_objects(), lock) == 1 &&
+           count_keys(simulation, lying, lock) == 1;
 }
 
-bool holds(const sim::Simulation& simulation, sim::CharacterId who, std::uint64_t lock) {
-    return keys_of(simulation, simulation.get_objects(), lock) == 1 &&
-           keys_of(simulation, simulation.get_held_objects(who), lock) == 1;
+bool is_key_held_by(const sim::Simulation& simulation, sim::CharacterId who, std::uint64_t lock) {
+    return count_keys(simulation, simulation.get_objects(), lock) == 1 &&
+           count_keys(simulation, simulation.get_held_objects(who), lock) == 1;
 }
 
-// What is asked of a character that goes west and uses what it comes to.
-sim::Input west_using(const sim::Simulation& simulation, sim::CharacterId who) {
+sim::Input walk_west_and_use(const sim::Simulation& simulation, sim::CharacterId who) {
     return {.move_x = -127, .use = simulation.find_usable_object(who).value_or(0)};
 }
 
-// A client some way off that only follows: a telling takes `kAway` ticks
-// to reach it, and its word of how far it has got as long to come back.
+// A client that only follows. Messages take `kAway` ticks each way.
 struct Followed {
     static constexpr std::uint64_t kAway = 5;
 
     Followed(session::Server& host, std::shared_ptr<session::Link> to)
         : link(std::move(to)), told(host.get_simulation().get_tick()), seen(told) {}
 
-    // A tick of the host's, and what is told in it: `lost` is a tick whose
-    // first telling does not arrive, and with `dark` nothing arrives at
-    // either end.
-    void turn(session::Server& host, std::uint64_t lost, bool dark) {
+    // The first message with the tick `lost` does not arrive. With `dark`,
+    // nothing arrives.
+    void run_both(session::Server& host, std::uint64_t lost, bool dark) {
         host.run_tick();
         const std::uint64_t now = host.get_simulation().get_tick();
         for (const session::HostMessage& each : link->to_client) {
@@ -479,112 +437,105 @@ struct Followed {
         }
     }
 
-    // Whether it has every tick that could have reached it.
-    [[nodiscard]] bool caught_up(const session::Server& host) const {
+    [[nodiscard]] bool has_caught_up(const session::Server& host) const {
         return told + kAway == host.get_simulation().get_tick();
     }
 
     std::shared_ptr<session::Link> link;
-    // What is on its way to it, by when it arrives; its word, by when the
-    // host hears it; the ticks it has; how far it has them all; and the
-    // newest. And how many tellings there have been, and of each tick.
+    // The ticks on their way to the client, and its reports on their way to the
+    // host, by when they arrive.
     std::map<std::uint64_t, std::vector<std::uint64_t>> coming;
     std::map<std::uint64_t, session::FollowProgress> saying;
     std::set<std::uint64_t> has;
+    // Has every tick up to `told`. `seen` is the newest it has.
     std::uint64_t told;
     std::uint64_t seen;
+    // The number of times each tick was sent.
     std::map<std::uint64_t, int> times;
     std::uint64_t tellings = 0;
 };
 
-// A client that follows is told each tick once, however far off it is,
-// when nothing is lost: a tick that is on its way, or whose word is, is
-// not told again. One that is lost is told again a round trip later, and
-// a few after it that have been waited for as long. And a client not
-// heard from at all is told little until it is, and then all it lacks.
-void checks_telling_again() {
-    session::Server host(game::create_host(floor_level(), std::nullopt, nullptr, false));
-    static_cast<void>(heard(host));
+// A lost tick is sent again after a round trip, together with a few that have
+// been waited for as long.
+void check_resent_ticks() {
+    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
+    static_cast<void>(receive_all(host));
     const std::shared_ptr<session::Link> link = host.connect();
     link->to_host.emplace_back(session::Follow{.resend = true});
     host.receive_messages();
     Followed client(host, link);
     for (int tick = 0; tick < 200; ++tick) {
-        client.turn(host, 0, false);
+        client.run_both(host, 0, false);
     }
-    expect(client.tellings == 200 && client.caught_up(host),
+    expect(client.tellings == 200 && client.has_caught_up(host),
            "a client some way off is told each tick once when nothing is lost");
-    // One tick's telling is lost.
     const std::uint64_t lost = host.get_simulation().get_tick() + 20;
     for (int tick = 0; tick < 100; ++tick) {
-        client.turn(host, lost, false);
+        client.run_both(host, lost, false);
     }
-    expect(client.times[lost] == 2 && client.caught_up(host) &&
+    expect(client.times[lost] == 2 && client.has_caught_up(host) &&
                client.tellings - 300 <= 2 * ((2 * Followed::kAway) + 3),
            "a tick that is lost is told again, and no more than a round trip's worth of others");
-    // Nothing gets through for two seconds, and then it does.
     const std::uint64_t before = client.tellings;
     for (int tick = 0; tick < 120; ++tick) {
-        client.turn(host, 0, true);
+        client.run_both(host, 0, true);
     }
     const std::uint64_t dark = client.tellings - before;
     for (int tick = 0; tick < 60; ++tick) {
-        client.turn(host, 0, false);
+        client.run_both(host, 0, false);
     }
-    expect(dark < 300 && client.caught_up(host),
+    expect(dark < 300 && client.has_caught_up(host),
            "a client not heard from is told little until it is heard, and then all it lacks");
 }
 
-// A key is never lost by whoever is taking it leaving: whenever they
-// leave, before they come to it, as they take it or after, the one key
-// lies where it lay.
-void checks_key_kept() {
+// Leaves at every moment before, during and after taking the key.
+void check_key_kept_on_leaving() {
     constexpr std::uint64_t kLock = 7;
     int lost = 0;
     int taken = 0;
     for (int leaves = 0; leaves < 30; ++leaves) {
-        world::Level level = floor_level();
+        world::Level level = make_floor_level();
         put_lock(level, kLock);
         session::Server host(game::create_host(std::move(level), std::nullopt, nullptr, false));
-        static_cast<void>(heard(host));
+        static_cast<void>(receive_all(host));
         static_cast<void>(
-            asked(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
+            send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
         for (int tick = 0; tick < leaves; ++tick) {
             const sim::CharacterId who = host.get_simulation().get_characters().front();
             host.get_link()->to_host.emplace_back(
-                session::Input{.seat = 1, .input = west_using(host.get_simulation(), who)});
+                session::Input{.seat = 1, .input = walk_west_and_use(host.get_simulation(), who)});
             host.run_tick();
-            taken += holds(host.get_simulation(), who, kLock) ? 1 : 0;
+            taken += is_key_held_by(host.get_simulation(), who, kLock) ? 1 : 0;
         }
-        static_cast<void>(asked(host, game::Leave{.seat = 1}));
+        static_cast<void>(send_request(host, game::Leave{.seat = 1}));
         host.run_tick();
         host.run_tick();
-        // With nobody in, the level is at rest, and nothing of it is in
-        // the simulation: the key is there for the next who comes.
+        // With no player near, the level's objects are not in the simulation.
         lost += host.get_simulation().get_objects().empty() ? 0 : 1;
         static_cast<void>(
-            asked(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
+            send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
         host.run_tick();
-        lost += lies(host.get_simulation(), kLock) ? 0 : 1;
+        lost += is_key_on_ground(host.get_simulation(), kLock) ? 0 : 1;
     }
     expect(lost == 0 && taken > 0,
            "a key lies where it lay whenever the one who was taking it leaves, at "
            "rest while nobody is in and there again for the next who comes");
 }
 
-// What players do to a level on its own is left alone by those who come,
-// go and are put down again.
-void checks_level_shared() {
-    world::Level level = floor_level();
+void check_shared_level() {
+    world::Level level = make_floor_level();
     constexpr std::uint64_t kLock = 7;
     put_lock(level, kLock);
     session::Server host(game::create_host(std::move(level), std::nullopt, nullptr, false));
     Follower follower(host);
-    static_cast<void>(heard(host));
-    static_cast<void>(asked(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
-    const Heard second = asked(host, game::Join{.seat = 2, .character = std::nullopt, .name = {}});
-    static_cast<void>(asked(host, game::Leave{.seat = 1}));
-    const Heard back = asked(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}});
+    static_cast<void>(receive_all(host));
+    static_cast<void>(
+        send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
+    const Heard second =
+        send_request(host, game::Join{.seat = 2, .character = std::nullopt, .name = {}});
+    static_cast<void>(send_request(host, game::Leave{.seat = 1}));
+    const Heard back =
+        send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}});
     if (second.welcomes.empty() || back.welcomes.empty()) {
         expect(false, "two players join a level with a lock");
         return;
@@ -592,30 +543,31 @@ void checks_level_shared() {
     const sim::CharacterId stander = second.welcomes.front().character;
     const sim::CharacterId taker = back.welcomes.front().character;
     const sim::Simulation& simulation = host.get_simulation();
-    expect(apart(simulation.get_character(taker).feet, simulation.get_character(stander).feet) >
-               1.0F,
+    expect(measure_distance(simulation.get_character(taker).feet,
+                            simulation.get_character(stander).feet) > 1.0F,
            "a player who joins when another has left is put clear of those who are in");
-    for (int tick = 0; tick < 40 && !holds(simulation, taker, kLock); ++tick) {
+    for (int tick = 0; tick < 40 && !is_key_held_by(simulation, taker, kLock); ++tick) {
         host.get_link()->to_host.emplace_back(
-            session::Input{.seat = 1, .input = west_using(simulation, taker)});
+            session::Input{.seat = 1, .input = walk_west_and_use(simulation, taker)});
         host.run_tick();
     }
-    static_cast<void>(asked(
+    static_cast<void>(send_request(
         host, game::MoveCharacter{.seat = 2, .feet = simulation.get_character(stander).feet}));
     host.run_tick();
     host.run_tick();
-    expect(holds(simulation, taker, kLock) && !lies(simulation, kLock),
+    expect(is_key_held_by(simulation, taker, kLock) && !is_key_on_ground(simulation, kLock),
            "one player put down again leaves what another holds alone");
-    static_cast<void>(asked(host, game::Leave{.seat = 1}));
-    expect(lies(simulation, kLock), "and a key lies where it lay once its holder has left");
+    static_cast<void>(send_request(host, game::Leave{.seat = 1}));
+    expect(is_key_on_ground(simulation, kLock),
+           "and a key lies where it lay once its holder has left");
     for (int tick = 0; tick < 10; ++tick) {
         host.run_tick();
     }
-    expect(follower.in_step(host) && follower.ticks > 5,
+    expect(follower.is_in_step(host) && follower.ticks > 5,
            "and through keys taken and put back, the simulation that follows stands as the host's");
 }
 
-// A kind for these checks, which counts how many times it has been used.
+// Counts its uses.
 class Bell final : public sim::Kind {
 public:
     void step(sim::Turn& /*turn*/) const override {}
@@ -629,9 +581,8 @@ public:
     }
 };
 
-// How a player who uses things some way off gets on: whether what they use
-// is used at once for them, and then by the host; and how many times the
-// host had something used that they asked to use `kTimes` times.
+// `at_once` is about the client's simulation, and `then` about the host's.
+// `times` is out of `kTimes` requests.
 struct Rung {
     static constexpr int kTimes = 40;
     bool at_once = false;
@@ -640,8 +591,8 @@ struct Rung {
     bool put_down = false;
 };
 
-Rung ring(const session::LagOptions& setup) {
-    world::Level level = floor_level();
+Rung use_from_afar(const session::LagOptions& setup) {
+    world::Level level = make_floor_level();
     constexpr std::uint64_t kLock = 7;
     put_lock(level, kLock);
     level.objects.push_back({
@@ -653,13 +604,13 @@ Rung ring(const session::LagOptions& setup) {
     kinds.emplace("bell", std::make_unique<Bell>());
     session::Server host(
         game::create_host(std::move(level), std::nullopt, nullptr, false, {}, std::move(kinds)));
-    static_cast<void>(heard(host));
+    static_cast<void>(receive_all(host));
     Far far(host, setup);
     far.lag.get_link()->to_host.emplace_back(
         game::Join{.seat = 1, .character = std::nullopt, .name = {}});
     const auto turns = [&](int count) {
         for (int tick = 0; tick < count; ++tick) {
-            far.turn(host);
+            far.run_both(host);
         }
     };
     turns(150);
@@ -673,56 +624,48 @@ Rung ring(const session::LagOptions& setup) {
         return {};
     }
     const sim::CharacterId who = far.welcomes.front().character;
-    // The key first, while the client's rules are all the host's: it knows
-    // no bell.
+    // The key goes first, because the client's rules do not know the bell.
     Rung rung;
-    far.turn(host, {{1, sim::Input{.use = found("key")}}});
-    rung.at_once =
-        holds(*far.ahead.get_simulation(), who, kLock) && lies(host.get_simulation(), kLock);
+    far.run_both(host, {{1, sim::Input{.use = found("key")}}});
+    rung.at_once = is_key_held_by(*far.ahead.get_simulation(), who, kLock) &&
+                   is_key_on_ground(host.get_simulation(), kLock);
     turns(30);
-    rung.then = holds(host.get_simulation(), who, kLock);
+    rung.then = is_key_held_by(host.get_simulation(), who, kLock);
     for (int tick = 0; tick < Rung::kTimes * 7; ++tick) {
-        far.turn(host, {{1, sim::Input{.use = tick % 7 == 0 ? bell : 0}}});
+        far.run_both(host, {{1, sim::Input{.use = tick % 7 == 0 ? bell : 0}}});
     }
     turns(60);
     const sim::Value* value = host.get_simulation().get_value(bell, "rung");
     const double* times = value != nullptr ? std::get_if<double>(value) : nullptr;
     rung.times = times != nullptr ? *times : 0.0;
-    far.turn(host, {{1, sim::Input{.drop = found("key")}}});
+    far.run_both(host, {{1, sim::Input{.drop = found("key")}}});
     turns(30);
-    rung.put_down = lies(host.get_simulation(), kLock);
+    rung.put_down = is_key_on_ground(host.get_simulation(), kLock);
     return rung;
 }
 
-// What a player asks to use is used once for each time they ask, however far
-// off they are: not again when what they ask is sent again, or when the
-// host hears nothing and has them go on as they were. Where much is lost,
-// what they ask may be too, and is never had twice.
-void checks_used_once() {
-    const Rung far = ring({.delay = 4, .jitter = 0, .loss = 0.0F, .seed = 5});
+void check_used_once() {
+    const Rung far = use_from_afar({.delay = 4, .jitter = 0, .loss = 0.0F, .seed = 5});
     expect(far.at_once && far.then,
            "what a player uses is used at once for them, and then by the host");
     expect(far.times == Rung::kTimes, "and is used once for each time they ask");
     expect(far.put_down, "and what they put down lies where the host has it");
-    const Rung lossy = ring({.delay = 4, .jitter = 2, .loss = 0.1F, .seed = 5});
+    const Rung lossy = use_from_afar({.delay = 4, .jitter = 2, .loss = 0.1F, .seed = 5});
     expect(lossy.times <= Rung::kTimes && lossy.times >= Rung::kTimes * 0.9,
            "and never more than once, over a way that loses and mixes up what is sent");
 }
 
-// A client three ticks from the host each way, by itself: what its player
-// asks happens at once for it, and comes out just as the host takes it.
-void checks_ahead_alone() {
-    session::Server host(game::create_host(floor_level(), std::nullopt, nullptr, false));
-    static_cast<void>(heard(host));
+void check_prediction_alone() {
+    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
+    static_cast<void>(receive_all(host));
     Far far(host, {.delay = 3, .jitter = 0, .loss = 0.0F, .seed = 1});
     for (int tick = 0; tick < 20; ++tick) {
-        far.turn(host);
+        far.run_both(host);
     }
     far.lag.get_link()->to_host.emplace_back(
         game::Join{.seat = 1, .character = std::nullopt, .name = {}});
-    // It joins, and finds how far ahead it has to be.
     for (int tick = 0; tick < 100; ++tick) {
-        far.turn(host);
+        far.run_both(host);
     }
     expect(far.welcomes.size() == 1 && far.ahead.get_simulation() != nullptr,
            "a client some way off follows the host and has a player join");
@@ -734,43 +677,40 @@ void checks_ahead_alone() {
         far.ahead.get_stats().predicted - host.get_simulation().get_tick();
     expect(ahead_by >= 5 && ahead_by <= 8,
            "it keeps a little further ahead of the host than what it asks takes to get there");
-    // What it asks is seen at once where it looks ahead, and not yet at
-    // the host.
+    // The client's own simulation reacts at once, and the host's not yet.
     const world::Position before = far.ahead.get_simulation()->get_character(who).feet;
     const world::Position hosts = host.get_simulation().get_character(who).feet;
-    far.turn(host, {{1, {.move_x = 127}}});
-    far.turn(host, {{1, {.move_x = 127}}});
+    far.run_both(host, {{1, {.move_x = 127}}});
+    far.run_both(host, {{1, {.move_x = 127}}});
     expect(world::get_offset(before, far.ahead.get_simulation()->get_character(who).feet).x >
                    0.02F &&
-               apart(hosts, host.get_simulation().get_character(who).feet) < 0.001F,
+               measure_distance(hosts, host.get_simulation().get_character(who).feet) < 0.001F,
            "what its player asks happens at once for the client, before the host has heard");
     const session::PredictionStats settled = far.ahead.get_stats();
     const std::uint64_t from = host.get_simulation().get_tick() + 1;
     for (int tick = 0; tick < 240; ++tick) {
-        far.turn(host, {{1, round_square(tick, 40)}});
+        far.run_both(host, {{1, walk_square(tick, 40)}});
     }
     const session::PredictionStats after = far.ahead.get_stats();
-    const Far::Alike alike = far.alike(from);
+    const Far::Alike alike = far.compare_ticks(from);
     expect(after.rollbacks == settled.rollbacks && after.mismatches == 0 && alike.all &&
                alike.ticks >= 230,
            "and with nobody else there every tick comes out as it was looked ahead to");
-    expect(apart(hosts, host.get_simulation().get_character(who).feet) > 0.5F ||
+    expect(measure_distance(hosts, host.get_simulation().get_character(who).feet) > 0.5F ||
                host.get_simulation().get_character(who).velocity.x != 0.0F,
            "and the host has its character do what was asked");
 }
 
-// A client whose way to the host is long, uneven and loses a fifth of what
-// may be lost, with another player beside it at the host: it guesses wrong
-// and goes back, and never comes apart from the host.
-void checks_ahead_together() {
-    session::Server host(game::create_host(floor_level(), std::nullopt, nullptr, false));
-    static_cast<void>(heard(host));
-    static_cast<void>(asked(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
+void check_prediction_together() {
+    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
+    static_cast<void>(receive_all(host));
+    static_cast<void>(
+        send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
     Far far(host, {.delay = 2, .jitter = 2, .loss = 0.2F, .seed = 7});
     far.lag.get_link()->to_host.emplace_back(
         game::Join{.seat = 1, .character = std::nullopt, .name = {}});
     for (int tick = 0; tick < 100; ++tick) {
-        far.turn(host);
+        far.run_both(host);
     }
     expect(far.welcomes.size() == 1, "a client with a poor way to the host has a player join");
     if (far.welcomes.empty()) {
@@ -781,40 +721,41 @@ void checks_ahead_together() {
     float gone = 0.0F;
     for (int tick = 0; tick < 600; ++tick) {
         host.get_link()->to_host.emplace_back(
-            session::Input{.seat = 1, .input = round_square(tick, 25)});
-        far.turn(host, {{1, round_square(tick + 60, 30)}});
-        gone = std::max(gone, apart(from, host.get_simulation().get_character(who).feet));
+            session::Input{.seat = 1, .input = walk_square(tick, 25)});
+        far.run_both(host, {{1, walk_square(tick + 60, 30)}});
+        gone =
+            std::max(gone, measure_distance(from, host.get_simulation().get_character(who).feet));
     }
     const session::PredictionStats busy = far.ahead.get_stats();
-    // With a fifth of everything lost, a tick may be lost three or four
-    // times over, each a round trip apart: it falls a second behind at the
-    // worst, and not the two it would wait at.
+    // A tick may be lost three or four times in a row, a round trip each. That
+    // is about a second, and the client waits at two.
     expect(busy.mismatches == 0 && busy.rollbacks > 10 && busy.repeated_ticks > busy.rollbacks &&
                gone > 1.5F && far.furthest < 90,
            "it goes back when another player does what it did not guess, and stays with the host");
-    // Everyone stands still: what it looks ahead to is right again.
     for (int tick = 0; tick < 100; ++tick) {
         host.get_link()->to_host.emplace_back(session::Input{.seat = 1, .input = {}});
-        far.turn(host, {{1, {}}});
+        far.run_both(host, {{1, {}}});
     }
+    // Everyone has stood still for a while, so predictions should be right
+    // again.
     const std::uint64_t quiet = host.get_simulation().get_tick() + 1;
     for (int tick = 0; tick < 60; ++tick) {
         host.get_link()->to_host.emplace_back(session::Input{.seat = 1, .input = {}});
-        far.turn(host, {{1, {}}});
+        far.run_both(host, {{1, {}}});
     }
-    const Far::Alike alike = far.alike(quiet);
+    const Far::Alike alike = far.compare_ticks(quiet);
     expect(far.ahead.get_stats().mismatches == 0 && alike.all && alike.ticks >= 40,
            "and once all is still, it looks ahead to just what the host then takes");
-    // The client is not heard from for eleven seconds: the host gives up
-    // telling it. When it is back it asks to follow again, and goes on.
+    // After eleven seconds of silence the host stops sending. The client then
+    // asks to follow again.
     for (int tick = 0; tick < 660; ++tick) {
         far.lag.advance();
         host.run_tick();
     }
     for (int tick = 0; tick < 200; ++tick) {
         host.get_link()->to_host.emplace_back(
-            session::Input{.seat = 1, .input = round_square(tick, 25)});
-        far.turn(host, {{1, {}}});
+            session::Input{.seat = 1, .input = walk_square(tick, 25)});
+        far.run_both(host, {{1, {}}});
     }
     const session::PredictionStats again = far.ahead.get_stats();
     expect(again.mismatches == 0 && host.get_simulation().get_tick() - again.confirmed < 20 &&
@@ -822,11 +763,8 @@ void checks_ahead_together() {
            "a client the host gave up telling follows again when it is back");
 }
 
-// A client all of whose dealings with the host go as bytes, as they do
-// between two machines: everything a client asks and is told, in the first
-// dungeon, which the client makes for itself from what the host says it is
-// made from.
-void checks_bytes() {
+// The client makes the dungeon for itself, from the host's recipe.
+void check_messages_as_bytes() {
     const game::Recipe recipe = game::make_first_dungeon_recipe();
     std::optional<game::Level> made = game::make_level(recipe, {});
     expect(made.has_value(), "the first dungeon is made from its recipe");
@@ -835,21 +773,20 @@ void checks_bytes() {
     }
     session::Server host(
         game::create_host(std::move(made->level), std::nullopt, nullptr, false, recipe));
-    static_cast<void>(heard(host));
+    static_cast<void>(receive_all(host));
     Far far(host, {.delay = 2, .jitter = 1, .loss = 0.1F, .seed = 5},
             std::make_unique<session::MessageReader>(""));
     std::deque<session::ClientMessage>& asks = far.lag.get_link()->to_host;
     asks.emplace_back(game::Join{.seat = 1, .character = std::nullopt, .name = {}});
     for (int tick = 0; tick < 60; ++tick) {
-        far.turn(host);
+        far.run_both(host);
     }
-    // The seat is taken; the characters are asked for; and a seat says who
-    // it is to a host that keeps no accounts.
+    // The seat is taken, and this host keeps no accounts.
     asks.emplace_back(game::Join{.seat = 1, .character = 7, .name = {}});
     asks.emplace_back(game::ListCharacters{.seat = 1});
     asks.emplace_back(game::Login{.seat = 2, .name = "ann", .proof = {4, 5, 6}});
-    // Another comes half way, as the character runs: how the
-    // simulation stands then goes to it as bytes.
+    // Joins while the character is running, so the simulation's state is sent
+    // as bytes.
     std::unique_ptr<Far> late;
     for (int tick = 0; tick < 200; ++tick) {
         if (tick == 110) {
@@ -857,9 +794,9 @@ void checks_bytes() {
                                          session::LagOptions{.delay = 1, .jitter = 0, .loss = 0.0F},
                                          std::make_unique<session::MessageReader>(""));
         }
-        far.tick({{1, round_square(tick, 25)}});
+        far.run_tick({{1, walk_square(tick, 25)}});
         if (late) {
-            late->tick();
+            late->run_tick();
         }
         host.run_tick();
     }
@@ -871,18 +808,17 @@ void checks_bytes() {
     if (far.welcomes.empty()) {
         return;
     }
-    // Flying, put somewhere, and gone.
     asks.emplace_back(game::SetMode{.seat = 1, .mode = sim::kFlying, .on = true});
     for (int tick = 0; tick < 30; ++tick) {
-        far.turn(host, {{1, {.buttons = sim::kJump}}});
+        far.run_both(host, {{1, {.buttons = sim::kJump}}});
     }
     asks.emplace_back(game::MoveCharacter{.seat = 1, .feet = far.welcomes.front().start});
     for (int tick = 0; tick < 30; ++tick) {
-        far.turn(host, {{1, {.move_x = 127}}});
+        far.run_both(host, {{1, {.move_x = 127}}});
     }
     asks.emplace_back(game::Leave{.seat = 1});
     for (int tick = 0; tick < 30; ++tick) {
-        far.turn(host);
+        far.run_both(host);
     }
     const session::PredictionStats stats = far.ahead.get_stats();
     const session::LaggedLink::Traffic& crossed = far.lag.get_traffic();
@@ -890,8 +826,8 @@ void checks_bytes() {
                stats.confirmed > 300 && far.ahead.get_simulation() != nullptr &&
                far.ahead.get_simulation()->get_characters().empty(),
            "and a simulation fed only by bytes stands as the host's, tick for tick");
-    // Something only a world tells of, there and back.
     session::MessageReader reading("");
+    // Only sent in a world, so the dungeon does not cover it.
     const session::HostMessage gone = game::SiteHidden{.number = 4};
     const std::optional<session::HostMessage> back = reading.decode(session::encode_message(gone));
     expect(back && std::holds_alternative<game::SiteHidden>(*back) &&
@@ -901,8 +837,8 @@ void checks_bytes() {
            "what is not something asked or told is not read as one");
 }
 
-// A network made up of nothing: what one end sends another gets a tick or
-// a few later, or never, as chance has it.
+// A made-up network that delays and loses packets. Its choices come from a
+// fixed seed, so every run is the same.
 struct Wires {
     struct Crossing {
         std::uint64_t due = 0;
@@ -910,12 +846,11 @@ struct Wires {
         std::string bytes;
     };
 
-    // Of a thousand datagrams, how many are lost; and up to how many ticks
-    // more than one each takes.
+    // Out of a thousand packets. `jitter` is the most ticks added to a packet's
+    // one.
     std::uint64_t loss = 0;
     std::uint64_t jitter = 0;
     std::uint64_t now = 0;
-    // The same chances every time it is run.
     chance::Stream chance{21};
     std::map<net::Address, std::deque<Crossing>> crossing;
 };
@@ -951,15 +886,15 @@ private:
     net::Address at_;
 };
 
-// A client on another machine, as far as anything here can tell: all it
-// has of the host comes over the transport.
+// A client on another machine. Everything from the host comes over the
+// transport.
 struct Elsewhere {
     Elsewhere(Wires& wires, const net::Address& at, const net::Address& host)
         : joining(std::make_unique<End>(wires, at), host, "", at.ip,
                   net::make_key_pair(net::generate_random_key())),
           ahead(joining.get_link()) {}
 
-    void tick(const std::map<session::Seat, sim::Input>& asked = {}) {
+    void run_tick(const std::map<session::Seat, sim::Input>& asked = {}) {
         joining.receive();
         for (const session::HostMessage& told : ahead.receive_messages()) {
             if (const auto* welcome = std::get_if<game::Welcome>(&told)) {
@@ -975,10 +910,7 @@ struct Elsewhere {
     std::vector<game::Welcome> welcomes;
 };
 
-// Two clients on other machines and a host, with the transport between
-// them over a network that loses a tenth and is uneven: each plays, sees
-// the other, and stays with the host; and one that goes is gone.
-void checks_transport() {
+void check_transport() {
     const game::Recipe recipe = game::make_first_dungeon_recipe();
     std::optional<game::Level> made = game::make_level(recipe, {});
     if (!made) {
@@ -996,9 +928,9 @@ void checks_transport() {
     bool two_there = true;
     const auto turn = [&](const sim::Input& first, const sim::Input& second) {
         wires.now += 1;
-        one.tick({{1, first}});
+        one.run_tick({{1, first}});
         if (two_there) {
-            two.tick({{1, second}});
+            two.run_tick({{1, second}});
         }
         hosting.receive();
         host.run_tick();
@@ -1011,7 +943,7 @@ void checks_transport() {
     two.joining.get_link()->to_host.emplace_back(
         game::Join{.seat = 1, .character = std::nullopt, .name = {}});
     for (int tick = 0; tick < 500; ++tick) {
-        turn(round_square(tick, 25), round_square(tick + 40, 30));
+        turn(walk_square(tick, 25), walk_square(tick + 40, 30));
     }
     const session::PredictionStats first = one.ahead.get_stats();
     const session::PredictionStats second = two.ahead.get_stats();
@@ -1024,25 +956,23 @@ void checks_transport() {
                one.ahead.get_simulation() != nullptr &&
                one.ahead.get_simulation()->get_characters().size() == 2,
            "each has the other's character in its own simulation, and stays with the host");
-    // The first is not heard from for four seconds, and comes back: it
-    // has every tick it missed within two more.
     for (int tick = 0; tick < 240; ++tick) {
         wires.now += 1;
-        two.tick({{1, round_square(tick, 30)}});
+        two.run_tick({{1, walk_square(tick, 30)}});
         hosting.receive();
         host.run_tick();
         hosting.send();
     }
     for (int tick = 0; tick < 120; ++tick) {
-        turn(round_square(tick, 25), round_square(tick + 40, 30));
+        turn(walk_square(tick, 25), walk_square(tick + 40, 30));
     }
     expect(one.ahead.get_stats().mismatches == 0 &&
                host.get_simulation().get_tick() - one.ahead.get_stats().confirmed < 20,
            "a client not heard from for a few seconds catches up when it is back");
-    // The second's machine is gone: ten seconds on, so are its players.
+    // After ten seconds of silence, the client's players leave.
     two_there = false;
     for (int tick = 0; tick < 700; ++tick) {
-        turn(round_square(tick, 25), {});
+        turn(walk_square(tick, 25), {});
     }
     expect(host.count_players() == 1 && hosting.count_clients() == 1 &&
                one.ahead.get_stats().mismatches == 0 &&
@@ -1050,13 +980,14 @@ void checks_transport() {
            "a client that goes has its players leave, and the other sees them go");
 }
 
-// A character that flies is out of the world until it is put down.
-void checks_flying() {
-    session::Server host(game::create_host(floor_level(), std::nullopt, nullptr, false));
+void check_flying() {
+    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
     Follower follower(host);
-    static_cast<void>(heard(host));
-    const Heard first = asked(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}});
-    const Heard second = asked(host, game::Join{.seat = 2, .character = std::nullopt, .name = {}});
+    static_cast<void>(receive_all(host));
+    const Heard first =
+        send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}});
+    const Heard second =
+        send_request(host, game::Join{.seat = 2, .character = std::nullopt, .name = {}});
     if (first.welcomes.empty() || second.welcomes.empty()) {
         expect(false, "two players join a level, for one to fly");
         return;
@@ -1065,18 +996,16 @@ void checks_flying() {
     const sim::CharacterId flier = second.welcomes.front().character;
     const sim::Simulation& simulation = host.get_simulation();
     const world::Position from = simulation.get_character(walker).feet;
+    // This is 1.2 m east of the walker, who walks east through it.
     const world::Position stood = simulation.get_character(flier).feet;
-    // The second stood 1.2 m east of the first, which walks east through
-    // where it was.
-    // It flies where it stands, the first walking through it, and then goes
-    // up for a second.
-    static_cast<void>(asked(host, game::SetMode{.seat = 2, .mode = sim::kFlying, .on = true}));
+    static_cast<void>(
+        send_request(host, game::SetMode{.seat = 2, .mode = sim::kFlying, .on = true}));
     for (int tick = 0; tick < 60; ++tick) {
         host.get_link()->to_host.emplace_back(session::Input{.seat = 1, .input = {.move_x = 127}});
         host.run_tick();
     }
     expect(world::get_offset(from, simulation.get_character(walker).feet).x > 3.0F &&
-               apart(simulation.get_character(flier).feet, stood) < 0.01F,
+               measure_distance(simulation.get_character(flier).feet, stood) < 0.01F,
            "a character that is flying is in nobody's way, and nothing pulls it down");
     for (int tick = 0; tick < 60; ++tick) {
         host.get_link()->to_host.emplace_back(
@@ -1084,28 +1013,27 @@ void checks_flying() {
         host.run_tick();
     }
     const float risen = world::get_offset(stood, simulation.get_character(flier).feet).y;
-    expect(std::abs(risen - sim::kFlySpeed) < 0.5F && follower.in_step(host),
+    expect(std::abs(risen - sim::kFlySpeed) < 0.5F && follower.is_in_step(host),
            "it goes up as it is asked, at the speed of flying, and one that follows has it so");
-    static_cast<void>(asked(host, game::SetMode{.seat = 2, .mode = sim::kFlying, .on = false}));
-    // It goes on up for a moment, as fast as it was going, and comes down.
+    static_cast<void>(
+        send_request(host, game::SetMode{.seat = 2, .mode = sim::kFlying, .on = false}));
     for (int tick = 0; tick < 240; ++tick) {
         host.run_tick();
     }
     expect(std::abs(world::get_offset(stood, simulation.get_character(flier).feet).y) < 0.1F &&
-               follower.in_step(host),
+               follower.is_in_step(host),
            "and no longer flying it falls to the ground, as anything does");
     const world::Position down = world::add_offset(stood, {0.0F, 0.0F, 3.0F});
-    static_cast<void>(asked(host, game::MoveCharacter{.seat = 2, .feet = down}));
-    expect(apart(simulation.get_character(flier).feet, down) < 0.01F,
+    static_cast<void>(send_request(host, game::MoveCharacter{.seat = 2, .feet = down}));
+    expect(measure_distance(simulation.get_character(flier).feet, down) < 0.01F,
            "a character is in the world where it is put");
     host.run_tick();
-    expect(follower.in_step(host) && follower.ticks == 361,
+    expect(follower.is_in_step(host) && follower.ticks == 361,
            "and one that follows has it there as the host does");
 }
 
-// How many ways of looking at the world a client has been told of, which
-// are taken off its link with all else it was told.
-std::size_t looks_told(session::Link& link) {
+// Takes every message off the link.
+std::size_t count_looks(session::Link& link) {
     std::size_t looks = 0;
     for (; !link.to_client.empty(); link.to_client.pop_front()) {
         const session::HostMessage& each = link.to_client.front();
@@ -1118,14 +1046,13 @@ std::size_t looks_told(session::Link& link) {
     return looks;
 }
 
-// How a player looks at the world is not in the simulation: the host only
-// passes it on, with the tick after it changes, to the clients that hold
-// the part of the simulation the player's character is in; and a player
-// who leaves is told that they have.
-void checks_looks() {
-    session::Server host(game::create_host(floor_level(), std::nullopt, nullptr, false));
-    static_cast<void>(heard(host));
-    const Heard in = asked(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}});
+// A look is not part of the simulation. The host passes it on to the clients
+// that hold the player's part, when it changes.
+void check_looks() {
+    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
+    static_cast<void>(receive_all(host));
+    const Heard in =
+        send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}});
     if (in.welcomes.empty()) {
         expect(false, "a player joins a level, to look at it");
         return;
@@ -1133,7 +1060,7 @@ void checks_looks() {
     const world::Position at =
         host.get_simulation().get_character(in.welcomes.front().character).feet;
     const world::Position eye = world::add_offset(at, {1.2345F, 2.5F, -4.0F});
-    expect(apart(game::get_position(game::make_spot(eye)), eye) < 0.004F,
+    expect(measure_distance(game::get_position(game::make_spot(eye)), eye) < 0.004F,
            "a spot is where it was to within a 256th of a metre each way");
     game::Look look{
         .eye = game::make_spot(eye),
@@ -1142,13 +1069,11 @@ void checks_looks() {
         .behind_portal = false,
         .jumped = true,
     };
-    static_cast<void>(asked(host, session::LookUpdate{.seat = 1, .look = look}));
+    static_cast<void>(send_request(host, session::LookUpdate{.seat = 1, .look = look}));
     host.run_tick();
-    // The player's own client begins to follow, and is told how its
-    // player looks; then nothing more of it until it changes. Another
-    // client, with a player of its own beside the first, is told as much
-    // once its player is in.
     host.get_link()->to_host.emplace_back(session::Follow{.resend = false});
+    // This client's player starts beside the first, so it should be sent the
+    // same look.
     const std::shared_ptr<session::Link> other = host.connect();
     other->to_host.emplace_back(session::Follow{.resend = false});
     other->to_host.emplace_back(game::Join{.seat = 1, .character = std::nullopt, .name = {}});
@@ -1158,16 +1083,15 @@ void checks_looks() {
     session::MessageReader reading("");
     bool as_bytes = true;
     const auto take = [&] {
-        others += looks_told(*other);
+        others += count_looks(*other);
         std::vector<session::CharacterLook> looks;
-        std::deque<session::HostMessage>& told = sorted(host.get_link()).following;
+        std::deque<session::HostMessage>& told = sort_messages(host.get_link()).following;
         for (; !told.empty(); told.pop_front()) {
             const session::HostMessage& each = told.front();
             if (const auto* start = std::get_if<session::FollowStarted>(&each)) {
                 began = start->looks;
             } else if (const auto* ticked = std::get_if<session::TickUpdate>(&each)) {
                 looks.insert(looks.end(), ticked->looks.begin(), ticked->looks.end());
-                // And it crosses as bytes whole.
                 const std::optional<session::HostMessage> back =
                     reading.decode(session::encode_message(each));
                 const auto* read = back ? std::get_if<session::TickUpdate>(&*back) : nullptr;
@@ -1188,7 +1112,7 @@ void checks_looks() {
     look.aim = game::make_spot(world::add_offset(at, {0.5F, 0.0F, 0.0F}));
     look.jumped = false;
     const std::uint64_t hash = host.get_simulation().hash();
-    static_cast<void>(asked(host, session::LookUpdate{.seat = 1, .look = look}));
+    static_cast<void>(send_request(host, session::LookUpdate{.seat = 1, .look = look}));
     expect(host.get_simulation().hash() == hash, "how a player looks changes nothing in the world");
     host.run_tick();
     const std::vector<session::CharacterLook> changed = take();
@@ -1198,20 +1122,20 @@ void checks_looks() {
     expect(host.count_players() == 2 && others == 2,
            "and a client whose player is by another's is told how that one looks, as it comes "
            "to hold it and as it changes");
-    const Heard gone = asked(host, game::Leave{.seat = 1});
-    const Heard nobody = asked(host, game::Leave{.seat = 1});
+    const Heard gone = send_request(host, game::Leave{.seat = 1});
+    const Heard nobody = send_request(host, game::Leave{.seat = 1});
     expect(gone.left.size() == 1 && gone.left.front().seat == 1 && nobody.left.empty(),
            "a player who leaves is told they have, and a seat with nobody in it is not");
 }
 
-// A level on its own: every player is new, and each has its own seat,
-// character and input.
-void checks_level() {
-    session::Server host(game::create_host(floor_level(), std::nullopt, nullptr, false));
+void check_level() {
+    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
     Follower early(host);
-    expect(heard(host).worlds == 1, "the host tells the world first");
-    const Heard first = asked(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}});
-    const Heard second = asked(host, game::Join{.seat = 2, .character = std::nullopt, .name = {}});
+    expect(receive_all(host).worlds == 1, "the host tells the world first");
+    const Heard first =
+        send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}});
+    const Heard second =
+        send_request(host, game::Join{.seat = 2, .character = std::nullopt, .name = {}});
     expect(first.welcomes.size() == 1 && second.welcomes.size() == 1 &&
                first.welcomes.front().number == 1 && second.welcomes.front().number == 2 &&
                first.welcomes.front().seat == 1 && second.welcomes.front().seat == 2 &&
@@ -1223,15 +1147,16 @@ void checks_level() {
     const sim::CharacterId walker = first.welcomes.front().character;
     const sim::CharacterId stander = second.welcomes.front().character;
     expect(
-        asked(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}).refused.size() ==
+        send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}})
+                    .refused.size() == 1 &&
+            send_request(host, game::Join{.seat = 3, .character = 2, .name = {}}).refused.size() ==
                 1 &&
-            asked(host, game::Join{.seat = 3, .character = 2, .name = {}}).refused.size() == 1 &&
             host.count_players() == 2,
         "a seat with a player in it, and a character by number where none is kept, are "
         "refused");
 
-    // They start 1.2 m apart. The first walks east into the second, which
-    // stands; then the second walks on east and the first stands.
+    // They start 1.2 m apart. The first walks into the second, and then the
+    // second walks away.
     const world::Position stood = host.get_simulation().get_character(stander).feet;
     for (int tick = 0; tick < 90; ++tick) {
         host.get_link()->to_host.emplace_back(session::Input{.seat = 1, .input = {.move_x = 127}});
@@ -1240,49 +1165,47 @@ void checks_level() {
     const float short_of =
         world::get_offset(host.get_simulation().get_character(walker).feet, stood).x;
     expect(short_of > (2.0F * sim::kCharacterRadius) - 0.01F && short_of < 0.9F &&
-               apart(stood, host.get_simulation().get_character(stander).feet) < 0.01F,
+               measure_distance(stood, host.get_simulation().get_character(stander).feet) < 0.01F,
            "each character is asked for what its own player asks, and one stops another");
-    // Another client comes when things are well under way.
     Follower late(host, true);
     const world::Position waited = host.get_simulation().get_character(walker).feet;
     for (int tick = 0; tick < 60; ++tick) {
         host.get_link()->to_host.emplace_back(session::Input{.seat = 2, .input = {.move_x = 127}});
         host.run_tick();
     }
-    // The first had been pushing on: it comes to rest within half a metre.
+    // The first was still pushing, so it may slide a little.
     expect(world::get_offset(stood, host.get_simulation().get_character(stander).feet).x > 4.0F &&
-               apart(waited, host.get_simulation().get_character(walker).feet) < 0.5F,
+               measure_distance(waited, host.get_simulation().get_character(walker).feet) < 0.5F,
            "and one that is asked for nothing comes to rest");
-    static_cast<void>(asked(host, game::Leave{.seat = 1}));
+    static_cast<void>(send_request(host, game::Leave{.seat = 1}));
     expect(host.count_players() == 1 &&
-               asked(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}})
+               send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}})
                        .welcomes.size() == 1,
            "a player who leaves is gone, and their seat can be had again");
-    // What no client of ours asks is not done: a number nothing could be
-    // kept under, and somewhere that is nowhere.
+    // Requests that only a broken client would make.
     const sim::CharacterId back = host.get_simulation().get_characters().front();
     const world::Position stands = host.get_simulation().get_character(back).feet;
     world::Position nowhere = stands;
     nowhere.offset.x = std::numeric_limits<float>::quiet_NaN();
     const std::size_t before = host.count_players();
-    expect(asked(host, game::Join{.seat = 7, .character = ~std::uint64_t{0}, .name = {}})
-                       .refused.size() == 1 &&
-               asked(host, game::Join{.seat = 7, .character = 0, .name = {}}).refused.size() == 1 &&
-               host.count_players() == before,
-           "a player is not let in as a character with a number nothing is kept under");
-    static_cast<void>(asked(host, game::MoveCharacter{.seat = 1, .feet = nowhere}));
-    static_cast<void>(asked(host, game::MoveCharacter{.seat = 2, .feet = nowhere}));
-    expect(apart(stands, host.get_simulation().get_character(back).feet) < 0.001F,
+    expect(
+        send_request(host, game::Join{.seat = 7, .character = ~std::uint64_t{0}, .name = {}})
+                    .refused.size() == 1 &&
+            send_request(host, game::Join{.seat = 7, .character = 0, .name = {}}).refused.size() ==
+                1 &&
+            host.count_players() == before,
+        "a player is not let in as a character with a number nothing is kept under");
+    static_cast<void>(send_request(host, game::MoveCharacter{.seat = 1, .feet = nowhere}));
+    static_cast<void>(send_request(host, game::MoveCharacter{.seat = 2, .feet = nowhere}));
+    expect(measure_distance(stands, host.get_simulation().get_character(back).feet) < 0.001F,
            "and a character is not put somewhere that is nowhere");
     host.run_tick();
-    expect(early.in_step(host) && late.in_step(host) && early.ticks == 151 && late.ticks == 61,
+    expect(early.is_in_step(host) && late.is_in_step(host) && early.ticks == 151 &&
+               late.ticks == 61,
            "a simulation given only what the host tells stands as the host's, tick for tick");
 }
 
-// A world that is kept, on the level land of a map.
-// What a client that is not the host's own has been told, taken off its
-// link: its welcomes and refusals, the characters it was listed, and what
-// was said of who it is.
+// The host's answers to a client that is not its own.
 struct Answered {
     std::vector<game::Welcome> welcomes;
     int refused = 0;
@@ -1321,10 +1244,9 @@ Answered ask(session::Server& host, session::Link& link, std::vector<session::Cl
     return all;
 }
 
-// A world whose host stopped before it kept anything of its own is still
-// that world when it is opened again.
-void checks_begun(const std::shared_ptr<const land::MapLand>& map,
-                  const std::filesystem::path& keep) {
+// Opens a world twice, with nothing saved in between.
+void check_unsaved_world(const std::shared_ptr<const land::MapLand>& map,
+                         const std::filesystem::path& keep) {
     const game::WorldSetup setup = {
         .start = std::nullopt,
         .save_folder = keep,
@@ -1339,11 +1261,8 @@ void checks_begun(const std::shared_ptr<const land::MapLand>& map,
     expect(again && again->state.realm == realm, "a world only begun is the same one again");
 }
 
-// A host that keeps a world keeps accounts in it: every seat says who it is
-// before its player is let in, and then has its own account's characters
-// and no others.
-void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
-                     const std::filesystem::path& keep) {
+void check_accounts(const std::shared_ptr<const land::MapLand>& map,
+                    const std::filesystem::path& keep) {
     const game::WorldSetup setup = {
         .start = std::nullopt,
         .save_folder = keep,
@@ -1379,8 +1298,8 @@ void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
         expect(early.refused == 1 && early.listed && early.listed->empty() &&
                    host.count_players() == 0,
                "a seat that has not said who it is has no characters and is not let in");
-        // To a client the realm is the host's with the key the host showed:
-        // one that says the same realm and shows another key is another.
+        // To a client, a host with the same realm but another key is another
+        // realm.
         const account::HostKey here{1};
         const account::HostKey there{2};
         expect(account::make_client_realm(realm, here) == account::make_client_realm(realm, here) &&
@@ -1389,7 +1308,7 @@ void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
                    account::make_client_realm(realm, here) != realm,
                "a realm is another to a client for each key a host shows");
         ann = account::make_proof(realm, "ann", "a password of ann's");
-        // The host makes nothing of a proof but to know it again.
+        // The host only compares proofs, so any will do.
         const account::Proof bob{7, 7, 7};
         const Answered made =
             ask(host, *one, {game::Login{.seat = 1, .name = "Ann", .proof = ann}});
@@ -1421,8 +1340,7 @@ void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
                        game::JoinRefused::kNameTaken,
                "another account neither sees that character, nor may play it, nor may have "
                "one of that name");
-        // A second player on the first's machine has an account of their
-        // own, and their character is theirs wherever they play next.
+        // A second player on the same machine, with an account of their own.
         const Answered beside = ask(host, *one,
                                     {
                                         game::Login{.seat = 2, .name = "bob", .proof = bob},
@@ -1444,8 +1362,7 @@ void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
                     1 &&
                 ask(host, *one, {game::ListCharacters{.seat = 2}}).listed.value_or({}).size() == 1,
             "a seat someone is playing in is not made another account's");
-        // A seat that said who it was and then left, with nobody in it, is
-        // nobody's again.
+        // Logs in and leaves without joining.
         const Answered sat = ask(host, *one,
                                  {
                                      game::Login{.seat = 3, .name = "bob", .proof = bob},
@@ -1460,14 +1377,12 @@ void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
         expect(sat.logged_in && sat.listed && sat.listed->size() == 1 && gone.listed &&
                    gone.listed->empty() && gone.refused == 1,
                "a seat that leaves before anyone plays in it is forgotten too");
-        // Flying is for whoever runs the host: an account not let to is
-        // left on the ground.
         const sim::CharacterId who = joined.welcomes.front().character;
         static_cast<void>(
             ask(host, *one, {game::SetMode{.seat = 1, .mode = sim::kFlying, .on = true}}));
         expect(host.get_simulation().get_character(who).modes == 0,
                "an account that is not let to fly does not");
-        // Whoever runs the host says who they are like anyone, and may.
+        // The host's own player also logs in, and may fly.
         const Answered own = ask(host, *host.get_link(),
                                  {
                                      game::Join{.seat = 1, .character = {}, .name = "Cat"},
@@ -1481,14 +1396,12 @@ void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
                "a player of the host's own client says who they are too, and may fly");
         host.run_tick();
     }
-    // The world again: the account is as it was kept, and its password is
-    // the one it was made with.
     std::optional<game::OpenedWorld> again = game::open_world(*map, setup);
     if (!again) {
         expect(false, "the world with accounts in it is opened again");
         return;
     }
-    // Let to fly, as the store tool would have it.
+    // Makes the account an admin, as the store tool would.
     account::Account kept;
     const std::optional<std::string> bytes = again->state.store->get(account::make_key("ann"));
     const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
@@ -1523,9 +1436,8 @@ void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
         ask(host, *link, {game::SetMode{.seat = 1, .mode = sim::kFlying, .on = true}}));
     expect(host.get_simulation().get_character(who).modes == sim::kFlying,
            "and an account that is let to fly does");
-    // Guessing is slow, over however many connections: after a second
-    // wrong proof none is looked at for a second, not even the right one
-    // from somewhere else; and then the right one is.
+    // After two wrong proofs, every attempt on the account must wait a second,
+    // from any connection.
     const std::shared_ptr<session::Link> guesser = host.connect();
     const std::shared_ptr<session::Link> owner = host.connect();
     const game::Login guess{.seat = 2, .name = "ann", .proof = wrong};
@@ -1543,9 +1455,8 @@ void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
            "once the wait is over");
 }
 
-// The objects of a simulation that lie somewhere, and those a store keeps
-// by the column they are over, each as text: its id and its kind.
-std::vector<std::string> objects_of(const sim::Simulation& simulation) {
+// The objects on the ground, each as "ID KIND ".
+std::vector<std::string> describe_objects(const sim::Simulation& simulation) {
     std::vector<std::string> objects;
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
         if (object.owner == 0) {
@@ -1555,7 +1466,8 @@ std::vector<std::string> objects_of(const sim::Simulation& simulation) {
     return objects;
 }
 
-std::vector<std::string> kept_objects(store::Store& store) {
+// In the same form as describe_objects.
+std::vector<std::string> describe_saved_objects(store::Store& store) {
     std::vector<std::string> objects;
     store.scan("column/", [&](std::string_view, std::string_view bytes) {
         sim::ColumnContents column;
@@ -1571,8 +1483,7 @@ std::vector<std::string> kept_objects(store::Store& store) {
     return objects;
 }
 
-// A key that a player's character holds, kept as the host keeps what a
-// character holds: beside its player.
+// Saves a key as held by a player's character.
 void keep_held(store::Store& store, sim::CharacterId holder) {
     const sim::Object key = {
         .id = sim::ObjectId{1} << 62U,
@@ -1588,15 +1499,12 @@ void keep_held(store::Store& store, sim::CharacterId holder) {
     store.write(std::move(batch));
 }
 
-// A world opened again has what the host kept as it went: its account and
-// characters, each character where it was left, and its objects, which are
-// kept by the column they are over and are in the simulation only while
-// someone is near. What a character holds is kept with its player: it is
-// in the world only while the character is.
-void checks_world_again(const std::shared_ptr<const land::MapLand>& map,
-                        const game::WorldSetup& setup, game::OpenedWorld again,
-                        const std::vector<std::string>& left_objects,
-                        const world::Position& left_at) {
+// The world's objects are saved by column, and those a character holds with its
+// player.
+void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
+                          const game::WorldSetup& setup, game::OpenedWorld again,
+                          const std::vector<std::string>& left_objects,
+                          const world::Position& left_at) {
     constexpr sim::CharacterId kHolder = 2;
     keep_held(*again.state.store, kHolder);
     {
@@ -1605,55 +1513,53 @@ void checks_world_again(const std::shared_ptr<const land::MapLand>& map,
         Follower follower(host);
         expect(host.get_simulation().get_objects().empty(),
                "nothing of a world that is opened is in its simulation until someone is in it");
-        const std::vector<game::CharacterInfo> kept =
-            logs_in(host, 1, "ann") ? listed(host, 1) : std::vector<game::CharacterInfo>();
+        const std::vector<game::CharacterInfo> kept = log_in(host, 1, "ann")
+                                                          ? request_characters(host, 1)
+                                                          : std::vector<game::CharacterInfo>();
         expect(kept.size() == 3 && kept.at(0).name == "Ann" && kept.at(1).number == 2 &&
                    kept.at(2).name == "Cy O'Dell" && !kept.at(0).in_use &&
                    kept.at(1).seconds_played >= 6,
                "and its account and its characters are there, by name, none of them being "
                "played");
-        const Heard back = asked(host, game::Join{.seat = 1, .character = kHolder, .name = {}});
-        expect(
-            back.welcomes.size() == 1 &&
-                apart(left_at,
-                      host.get_simulation().get_character(back.welcomes.front().character).feet) <
-                    0.5F,
-            "one of them comes back where the host left them");
+        const Heard back =
+            send_request(host, game::Join{.seat = 1, .character = kHolder, .name = {}});
+        expect(back.welcomes.size() == 1 &&
+                   measure_distance(
+                       left_at,
+                       host.get_simulation().get_character(back.welcomes.front().character).feet) <
+                       0.5F,
+               "one of them comes back where the host left them");
         host.run_tick();
         host.run_tick();
-        const std::vector<std::string> near = objects_of(host.get_simulation());
+        const std::vector<std::string> near = describe_objects(host.get_simulation());
         expect(host.get_simulation().get_held_objects(kHolder).size() == 1 && !near.empty() &&
                    std::ranges::includes(left_objects, near),
                "holding what was kept for it, with the objects that were left near it there");
-        expect(follower.in_step(host) && follower.ticks == 2,
+        expect(follower.is_in_step(host) && follower.ticks == 2,
                "and one that follows is given what wakes, and stands as the host does");
-        static_cast<void>(asked(host, game::Leave{.seat = 1}));
+        static_cast<void>(send_request(host, game::Leave{.seat = 1}));
         host.run_tick();
         expect(host.get_simulation().get_objects().empty(),
                "when it leaves, what it holds goes with it and what was near it goes to rest");
     }
-    // Opened once more: what it held was kept with its player, and the
-    // objects of the world by their columns, none lost and none twice.
     std::optional<game::OpenedWorld> once_more = game::open_world(*map, setup);
     if (!once_more) {
         expect(false, "a world is opened a third time");
         return;
     }
-    const bool same = kept_objects(*once_more->state.store) == left_objects;
+    const bool same = describe_saved_objects(*once_more->state.store) == left_objects;
     session::Server host(
         game::create_host(std::move(once_more->level), std::move(once_more->state), map, false));
-    const bool in =
-        logs_in(host, 1, "ann") &&
-        asked(host, game::Join{.seat = 1, .character = kHolder, .name = {}}).welcomes.size() == 1;
+    const bool in = log_in(host, 1, "ann") &&
+                    send_request(host, game::Join{.seat = 1, .character = kHolder, .name = {}})
+                            .welcomes.size() == 1;
     expect(same && in && host.get_simulation().get_held_objects(kHolder).size() == 1,
            "and what a character held when it left is kept with it, and the world's objects by "
            "their columns, as they were");
 }
 
-// A level is made only from a recipe that asks for what this build makes,
-// and a site only from one that could have been found: both come from
-// another machine, which could ask for anything.
-void checks_recipes() {
+// A recipe comes from another machine, which could send anything.
+void check_recipes() {
     const auto made = [](const game::Recipe& recipe) {
         return game::make_level(recipe, "").has_value();
     };
@@ -1676,7 +1582,7 @@ void checks_recipes() {
            "nor the land of a world with blocks of no size, or somewhere that is nowhere");
 }
 
-void checks_sites_sound(const places::Placement& placed) {
+void check_site_validation(const places::Placement& placed) {
     const auto refused = [](const places::Placement& placement) {
         places::PlacedSites places;
         try {
@@ -1694,7 +1600,7 @@ void checks_sites_sound(const places::Placement& placed) {
     long_cut.site.cutting.length = 1'000'000;
     long_cut.site.cutting.wall_tops.assign(125'000, long_cut.site.cutting.ramp_top + 1);
     places::Placement towers = placed;
-    // A copy of its first box: the tower is not read while it is filled.
+    // A copy, because assign() overwrites the original.
     const world::Box storey = towers.site.tower.front();
     towers.site.tower.assign(1000, storey);
     expect(places::is_valid(placed.site) && !refused(placed) && refused(wide) && refused(far) &&
@@ -1703,8 +1609,8 @@ void checks_sites_sound(const places::Placement& placed) {
            "not made at all");
 }
 
-void checks_world(const std::shared_ptr<const land::MapLand>& map,
-                  const std::filesystem::path& keep, const char* map_path) {
+void check_world(const std::shared_ptr<const land::MapLand>& map, const std::filesystem::path& keep,
+                 const char* map_path) {
     const game::WorldSetup setup = {
         .start = std::nullopt,
         .save_folder = keep,
@@ -1723,28 +1629,26 @@ void checks_world(const std::shared_ptr<const land::MapLand>& map,
         if (!opened) {
             return;
         }
-        // What a client some way off is told goes as bytes: it makes the
-        // land from the map for itself, and each site from how it was
-        // placed.
         session::Server host(game::create_host(
             std::move(opened->level), std::move(opened->state), map, false,
             game::make_world_recipe(true, game::kWorldStart, setup.block, setup.levels)));
         Follower early(host);
         Far far(host, {.delay = 2, .jitter = 1, .loss = 0.1F, .seed = 3},
                 std::make_unique<session::MessageReader>(map_path));
-        far.tick();
-        static_cast<void>(heard(host));
-        // Every seat says whose it is: here, all the one account's.
-        expect(asked(host, game::Join{.seat = 1, .character = {}, .name = "Ann"}).refused.size() ==
-                       1 &&
-                   logs_in(host, 1, "ann") && logs_in(host, 2, "ann"),
+        far.run_tick();
+        static_cast<void>(receive_all(host));
+        expect(send_request(host, game::Join{.seat = 1, .character = {}, .name = "Ann"})
+                           .refused.size() == 1 &&
+                   log_in(host, 1, "ann") && log_in(host, 2, "ann"),
                "a seat of the host's own client says who it is before it is let in");
-        const Heard first = asked(host, game::Join{.seat = 1, .character = {}, .name = "Ann"});
+        const Heard first =
+            send_request(host, game::Join{.seat = 1, .character = {}, .name = "Ann"});
         expect(first.welcomes.size() == 1 && first.welcomes.front().number == 1 &&
                    first.welcomes.front().name == "Ann" && first.placed == 2,
                "the first player is a new character with the name asked for, with two sites "
                "placed near");
-        const Heard second = asked(host, game::Join{.seat = 2, .character = {}, .name = "Bea"});
+        const Heard second =
+            send_request(host, game::Join{.seat = 2, .character = {}, .name = "Bea"});
         expect(second.welcomes.size() == 1 && second.welcomes.front().number == 2 &&
                    second.placed == 0,
                "a second joins as a new character, and has the first's sites to do");
@@ -1753,68 +1657,67 @@ void checks_world(const std::shared_ptr<const land::MapLand>& map,
         }
         const sim::CharacterId one = first.welcomes.front().character;
         const sim::CharacterId two = second.welcomes.front().character;
-        const float beside = apart(host.get_simulation().get_character(one).feet,
-                                   host.get_simulation().get_character(two).feet);
+        const float beside = measure_distance(host.get_simulation().get_character(one).feet,
+                                              host.get_simulation().get_character(two).feet);
         expect(beside > 0.7F && beside < 2.0F, "and comes into the world beside the first");
-        // The second walks off south for five seconds, and leaves.
         for (int tick = 0; tick < 300; ++tick) {
             host.get_link()->to_host.emplace_back(
                 session::Input{.seat = 2, .input = {.move_z = 127}});
-            far.tick();
+            far.run_tick();
             host.run_tick();
         }
         left_at = host.get_simulation().get_character(two).feet;
-        // Another client comes, to a world with sites in it.
         Follower late(host, true);
-        static_cast<void>(asked(host, game::Leave{.seat = 2}));
-        const std::vector<game::CharacterInfo> all = listed(host, 1);
-        expect(apart(left_at, host.get_simulation().get_character(one).feet) > 20.0F &&
+        static_cast<void>(send_request(host, game::Leave{.seat = 2}));
+        const std::vector<game::CharacterInfo> all = request_characters(host, 1);
+        expect(measure_distance(left_at, host.get_simulation().get_character(one).feet) > 20.0F &&
                    all.size() == 2 && all.at(0).in_use && !all.at(1).in_use &&
                    all.at(1).seconds_played == 5 && all.at(1).name == "Bea",
                "one who leaves is listed as not playing, with how long they played");
-        expect(asked(host, game::Join{.seat = 2, .character = 2, .name = {}}).refused.size() == 1,
-               "and whoever sits where they sat has to say who they are");
-        const Heard back = logs_in(host, 5, "ann")
-                               ? asked(host, game::Join{.seat = 5, .character = 2, .name = {}})
-                               : Heard();
         expect(
-            back.welcomes.size() == 1 && back.welcomes.front().number == 2 &&
-                back.welcomes.front().name == "Bea" &&
-                apart(left_at,
-                      host.get_simulation().get_character(back.welcomes.front().character).feet) <
-                    0.01F,
-            "and comes back as that character where they left, in whatever seat");
+            send_request(host, game::Join{.seat = 2, .character = 2, .name = {}}).refused.size() ==
+                1,
+            "and whoever sits where they sat has to say who they are");
+        const Heard back =
+            log_in(host, 5, "ann")
+                ? send_request(host, game::Join{.seat = 5, .character = 2, .name = {}})
+                : Heard();
+        expect(back.welcomes.size() == 1 && back.welcomes.front().number == 2 &&
+                   back.welcomes.front().name == "Bea" &&
+                   measure_distance(
+                       left_at,
+                       host.get_simulation().get_character(back.welcomes.front().character).feet) <
+                       0.01F,
+               "and comes back as that character where they left, in whatever seat");
         const auto why = [&](const game::Join& join) {
-            const Heard no = asked(host, join);
+            const Heard no = send_request(host, join);
             return no.refused.size() == 1 ? no.refused.front().reason : std::string("let in");
         };
         expect(
-            logs_in(host, 6, "ann") &&
+            log_in(host, 6, "ann") &&
                 why({.seat = 6, .character = 1, .name = {}}) == game::JoinRefused::kPlaying &&
                 why({.seat = 6, .character = 9, .name = {}}).empty() &&
                 why({.seat = 6, .character = {}, .name = "ann"}) == game::JoinRefused::kNameTaken &&
                 why({.seat = 6, .character = {}, .name = "bEA"}) == game::JoinRefused::kNameTaken &&
                 why({.seat = 6, .character = {}, .name = "C3"}) == game::JoinRefused::kNoName &&
                 why({.seat = 6, .character = {}, .name = ""}) == game::JoinRefused::kNoName &&
-                asked(host, game::Join{.seat = 6, .character = {}, .name = " Cy O'Dell "})
+                send_request(host, game::Join{.seat = 6, .character = {}, .name = " Cy O'Dell "})
                         .welcomes.size() == 1,
             "a character being played, one that is not the account's, a name another has "
             "and what is no name are refused, each for what it is; a new name is let in");
         for (int tick = 0; tick < 60; ++tick) {
-            far.tick();
+            far.run_tick();
             host.run_tick();
         }
         const session::PredictionStats ahead = far.ahead.get_stats();
-        // It has no player, and so holds none of the simulation, and is
-        // told of no site.
         expect(ahead.mismatches == 0 && ahead.confirmed > 300 &&
                    ahead.predicted > ahead.confirmed && far.lag.get_traffic().unreadable == 0,
                "a client some way off with no player follows a world as sites are placed in "
                "it");
-        expect(early.in_step(host) && late.in_step(host) && early.ticks == 360 && late.ticks == 60,
+        expect(early.is_in_step(host) && late.is_in_step(host) && early.ticks == 360 &&
+                   late.ticks == 60,
                "a simulation that follows a world stands as the host's does");
     }
-    // Opened again: what the host kept as it went.
     std::optional<game::OpenedWorld> again = game::open_world(*map, setup);
     if (!again) {
         expect(false, "the world is opened again");
@@ -1830,21 +1733,18 @@ void checks_world(const std::shared_ptr<const land::MapLand>& map,
     if (kept_first == nullptr) {
         return;
     }
-    checks_sites_sound(kept_first->placement);
+    check_site_validation(kept_first->placement);
     bool taken = false;
     expect(!game::open_world(*map, setup, &taken) && taken,
            "a world that is open is not opened by another");
-    // What it kept of its objects, by the column each is over.
-    const std::vector<std::string> left_objects = kept_objects(*again->state.store);
+    const std::vector<std::string> left_objects = describe_saved_objects(*again->state.store);
     expect(count_of(left_objects, "baddie") == 3 && count_of(left_objects, "door") >= 2 &&
                count_of(left_objects, "key") == count_of(left_objects, "door"),
            "a world keeps a baddie for each new character, and the keys and doors of its sites");
-    checks_world_again(map, setup, std::move(*again), left_objects, left_at);
+    check_reopened_world(map, setup, std::move(*again), left_objects, left_at);
 }
 
-// A client holds the parts of the simulation its own players' characters
-// reach, and is told of nothing else.
-void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
+void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
     const game::WorldSetup setup = {
         .start = std::nullopt,
         .save_folder = std::nullopt,
@@ -1856,9 +1756,8 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
         expect(false, "a world that is not kept is begun");
         return;
     }
-    // A portal a few metres east of the start, which leads three kilometres
-    // east.
     const world::Position start = opened->level.start;
+    // A portal near the start leads here.
     const world::Position far_east = world::add_offset(start, {3000.0F, 0.0F, 0.0F});
     opened->level.portals.push_back({
         .position = world::add_offset(start, {8.0F, 0.0F, 0.0F}),
@@ -1868,13 +1767,12 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
     });
     session::Server host(
         game::create_host(std::move(opened->level), std::move(opened->state), map, false));
-    // Two clients, each with one player and a simulation of its own; and
-    // a third some way off, which looks ahead, whose player stays by the
-    // start.
+    // Two clients with one player each, and a third with a slow link whose
+    // player stays at the start.
     Follower mine(host);
     Follower theirs(host.connect(true), true);
     Far far(host, {.delay = 2, .jitter = 1, .loss = 0.1F, .seed = 9});
-    const Heard joined = asked(host, game::Join{.seat = 1, .character = {}, .name = "Ann"});
+    const Heard joined = send_request(host, game::Join{.seat = 1, .character = {}, .name = "Ann"});
     theirs.link->to_host.emplace_back(game::Join{.seat = 1, .character = {}, .name = "Bea"});
     host.run_tick();
     const std::vector<sim::CharacterId> both = host.get_simulation().get_characters();
@@ -1888,7 +1786,7 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
     const auto ticks = [&](int count, sim::Input input = {}) {
         for (int tick = 0; tick < count; ++tick) {
             host.get_link()->to_host.emplace_back(session::Input{.seat = 1, .input = input});
-            far.tick();
+            far.run_tick();
             host.run_tick();
         }
     };
@@ -1897,16 +1795,14 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
         ticks(2);
     };
     ticks(30);
-    expect(far.welcomes.size() == 1 && mine.in_step(host) && theirs.in_step(host) &&
-               mine.has(two) && theirs.has(one) && theirs.has_all(host),
+    expect(far.welcomes.size() == 1 && mine.is_in_step(host) && theirs.is_in_step(host) &&
+               mine.has_character(two) && theirs.has_character(one) && theirs.has_all(host),
            "clients whose players are together each have all of the simulation");
 
-    // The second goes three kilometres west, where nothing leads.
     put(world::add_offset(start, {-3000.0F, 0.0F, 0.0F}));
-    expect(mine.takes(host) && theirs.takes(host), "one of them is put far off");
+    expect(mine.apply_messages(host) && theirs.apply_messages(host), "one of them is put far off");
     mine.asked_of.clear();
     theirs.asked_of.clear();
-    // The first says how it looks at the world, as it goes.
     const game::Look look{
         .eye = game::make_spot(world::add_offset(start, {0.0F, 3.0F, -5.0F})),
         .aim = game::make_spot(start),
@@ -1914,60 +1810,57 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
         .behind_portal = false,
         .jumped = false,
     };
-    static_cast<void>(asked(host, session::LookUpdate{.seat = 1, .look = look}));
+    static_cast<void>(send_request(host, session::LookUpdate{.seat = 1, .look = look}));
     ticks(60, {.move_z = 127});
     const bool apart_now =
         std::ranges::none_of(mine.replica->get_held_parts(), [&](game::PartId part) {
             return std::ranges::binary_search(theirs.replica->get_held_parts(), part);
         });
-    expect(mine.takes(host) && theirs.takes(host) && apart_now &&
+    expect(mine.apply_messages(host) && theirs.apply_messages(host) && apart_now &&
                !mine.replica->get_held_parts().empty() && !theirs.replica->get_held_parts().empty(),
            "far apart, each client holds its own player's part of the simulation, and stands "
            "in it as the host does");
-    expect(mine.has(one) && !mine.has(two) && theirs.has(two) && !theirs.has(one) &&
-               !mine.asked_of.contains(two) && !theirs.asked_of.contains(one) &&
-               mine.looks_of.contains(one) && !theirs.looks_of.contains(one),
+    expect(mine.has_character(one) && !mine.has_character(two) && theirs.has_character(two) &&
+               !theirs.has_character(one) && !mine.asked_of.contains(two) &&
+               !theirs.asked_of.contains(one) && mine.looks_of.contains(one) &&
+               !theirs.looks_of.contains(one),
            "and is told nothing of the other's character, nor has it, nor how its player "
            "looks at the world");
     expect(!mine.has_all(host) && !theirs.has_all(host), "which the host, with both, has");
 
-    // And comes back to within a few hundred metres.
     put(world::add_offset(host.get_simulation().get_character(one).feet, {300.0F, 0.0F, 0.0F}));
     ticks(10);
-    expect(mine.in_step(host) && theirs.in_step(host) && mine.has(two) && theirs.has(one) &&
-               theirs.looks_of.contains(one),
+    expect(mine.is_in_step(host) && theirs.is_in_step(host) && mine.has_character(two) &&
+               theirs.has_character(one) && theirs.looks_of.contains(one),
            "near each other again, each is given the other's part whole, and has it all, and "
            "how the other's player looks");
 
-    // Then to where the portal by the first leads: the first holds that
-    // too, far as it is.
     put(world::add_offset(far_east, {0.0F, 0.0F, 6.0F}));
     ticks(10);
     const world::Position before = host.get_simulation().get_character(one).feet;
-    expect(mine.in_step(host) && theirs.takes(host) && mine.has(two) &&
-               apart(before, host.get_simulation().get_character(two).feet) > 2000.0F,
+    expect(mine.is_in_step(host) && theirs.apply_messages(host) && mine.has_character(two) &&
+               measure_distance(before, host.get_simulation().get_character(two).feet) > 2000.0F,
            "what is at the far side of a portal near a player is theirs to hold too");
     const session::PredictionStats before_portal = far.ahead.get_stats();
-    // The second comes by for a moment, and goes back: then the first
-    // walks east, through the portal.
+    // The second player visits and goes back. Then the first walks through the
+    // portal.
     put(world::add_offset(start, {4.0F, 0.0F, 3.0F}));
     put(world::add_offset(far_east, {0.0F, 0.0F, 6.0F}));
-    expect(mine.in_step(host) && theirs.takes(host),
+    expect(mine.is_in_step(host) && theirs.apply_messages(host),
            "a character that goes from one part a client holds to another is in the one it "
            "went to");
-    static_cast<void>(asked(host, game::MoveCharacter{
-                                      .seat = 1,
-                                      .feet = world::add_offset(start, {4.0F, 0.0F, 0.0F}),
-                                  }));
+    static_cast<void>(send_request(host, game::MoveCharacter{
+                                             .seat = 1,
+                                             .feet = world::add_offset(start, {4.0F, 0.0F, 0.0F}),
+                                         }));
     ticks(120, {.move_x = 127});
     expect(host.get_simulation().count_portals_used(one) == 1 &&
-               apart(host.get_simulation().get_character(one).feet,
-                     host.get_simulation().get_character(two).feet) < 100.0F,
+               measure_distance(host.get_simulation().get_character(one).feet,
+                                host.get_simulation().get_character(two).feet) < 100.0F,
            "the player goes through the portal, and comes out by the other");
-    expect(mine.takes(host) && theirs.takes(host) && mine.has(two) && theirs.has(one),
+    expect(mine.apply_messages(host) && theirs.apply_messages(host) && mine.has_character(two) &&
+               theirs.has_character(one),
            "and each client stands as the host does in what it holds, through it and after");
-    // The third had the first by it, then the second for a while, then
-    // the first gone through the portal that is by it too.
     const session::PredictionStats ahead = far.ahead.get_stats();
     expect(ahead.mismatches == 0 && before_portal.mismatches == 0 && ahead.confirmed > 200 &&
                ahead.predicted > ahead.confirmed && ahead.rollbacks > 0 &&
@@ -1978,8 +1871,7 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
            "otherwise than the host");
 }
 
-// A kind of object for these checks: one that waits so many ticks, asks the
-// world what it carries to ask, and is gone.
+// Waits some ticks, sends the world the request it carries, and is gone.
 class Asks final : public sim::Kind {
 public:
     void step(sim::Turn& turn) const override {
@@ -2000,11 +1892,10 @@ public:
     }
 };
 
-// What is put on the land can be changed and taken away, and only a rule
-// of the simulation asks for it: here, objects of a kind of the checks' own,
-// which lie by where the player comes in.
-void checks_placed(const std::shared_ptr<const land::MapLand>& map,
-                   const std::filesystem::path& keep) {
+// Only a rule of the simulation can change what is placed, so these checks add
+// objects that do.
+void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
+                             const std::filesystem::path& keep) {
     const game::WorldSetup setup = {
         .start = std::nullopt,
         .save_folder = keep,
@@ -2019,10 +1910,9 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
             expect(false, "a world is begun, to change what is placed in it");
             return;
         }
-        // One that asks for the first site to be made again from another
-        // seed, after a second; and one that asks for the second to be
-        // taken away, a second after that.
         const world::Position by = world::add_offset(opened->level.start, {3.0F, 0.0F, 3.0F});
+        // One replaces the first site after a second, and the other removes the
+        // second site a second later.
         sim::ObjectsState objects;
         objects.next_id = sim::IdAllocator::kFirstId + sim::IdAllocator::kBlockSize;
         objects.objects.push_back({
@@ -2057,9 +1947,9 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
                                                map, false, {}, kinds()));
         Follower follower(host);
         follower.kinds = kinds;
-        static_cast<void>(heard(host));
-        // More sites may be placed as it goes, whenever looking for one is
-        // done: the sites there are, are those told of and not told gone.
+        static_cast<void>(receive_all(host));
+        // The planner may place more sites meanwhile, so this follows what the
+        // host says.
         std::map<std::uint32_t, places::Site> there;
         const auto told = [&](const Heard& heard_now) {
             for (const auto& [number, site] : heard_now.told_sites) {
@@ -2071,8 +1961,8 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
             return heard_now;
         };
         const Heard first =
-            told(logs_in(host, 1, "ann")
-                     ? asked(host, game::Join{.seat = 1, .character = {}, .name = "Ann"})
+            told(log_in(host, 1, "ann")
+                     ? send_request(host, game::Join{.seat = 1, .character = {}, .name = "Ann"})
                      : Heard());
         expect(first.welcomes.size() == 1 && there.contains(1) && there.contains(2),
                "a player joins a world, and two sites are placed ahead");
@@ -2080,33 +1970,30 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
             for (int tick = 0; tick < count; ++tick) {
                 host.run_tick();
             }
-            return told(heard(host));
+            return told(receive_all(host));
         };
         const Heard before = ticks(30);
-        expect(follower.in_step(host) && follower.has_sites(there) &&
+        expect(follower.is_in_step(host) && follower.has_sites(there) &&
                    std::ranges::count(before.sites, 1U) == 0 && before.gone.empty(),
                "of which one that follows has those over the parts it holds, and nothing more "
                "is told of them");
         const Heard changed = ticks(60);
         expect(std::ranges::count(changed.sites, 1U) == 1 && changed.gone.empty() &&
-                   follower.in_step(host) && follower.has_sites(there),
+                   follower.is_in_step(host) && follower.has_sites(there),
                "a rule asks for a site to be changed: a client that is shown it is told of it "
                "again, as it now is");
         const Heard taken = ticks(60);
         expect(taken.gone == std::vector<std::uint32_t>{2} && !there.contains(2) &&
-                   follower.in_step(host) && follower.has_sites(there),
+                   follower.is_in_step(host) && follower.has_sites(there),
                "and for one to be taken away: a client that is shown it is told it is gone, "
                "and one that follows has it no longer");
         sites_left = there.size();
     }
-    // Opened again: what the host kept.
     std::optional<game::OpenedWorld> again = game::open_world(*map, setup);
     if (!again) {
         expect(false, "the world is opened again after what was placed was changed");
         return;
     }
-    // The sites that are over the land for some kilometres round where the
-    // player came in: found by the columns they are over.
     places::PlacedSites& places = *again->state.places;
     const world::Cell from = world::get_cell(again->level.start);
     const world::Cell round(4000 * world::kCellsPerMetre, 0, 4000 * world::kCellsPerMetre);
@@ -2120,7 +2007,7 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
                !places.load_area(from - round, from + round),
            "the site that was changed is found where it is, kept as it was changed, and the one "
            "taken away is not kept");
-    // Nothing says the one that was taken away is over anything.
+    // No column may still list the site that was removed.
     std::size_t over_taken = 0;
     std::size_t over_any = 0;
     again->state.store->scan("column_site/", [&](std::string_view key, std::string_view) {
@@ -2133,9 +2020,7 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
            "as over none");
     expect(places.get_next_number() >= 3,
            "and no site to come is given the number of the one that went");
-    // The keys and doors there are, are those of the site there is, as it
-    // now is.
-    const std::vector<std::string> objects = kept_objects(*again->state.store);
+    const std::vector<std::string> objects = describe_saved_objects(*again->state.store);
     const auto count_of = [&](std::string_view kind) {
         return static_cast<std::size_t>(
             std::ranges::count_if(objects, [&](const std::string& object) {
@@ -2153,8 +2038,7 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
            "are there, with the object that stands for each site");
 }
 
-// A world for a planner of the checks' own, with one player in it who
-// stands still.
+// A world for a planner, with one player who stands still.
 class Stood final : public game::Planner::WorldAccess {
 public:
     Stood(const world::Land& land, const world::Position& at) : land_(land), at_(at) {
@@ -2188,10 +2072,8 @@ private:
     world::Position at_;
 };
 
-// What a planner's script asks for is done, or is refused where it has to
-// be; and one that fails, or whose player leaves, does no harm.
-void checks_planner(const std::shared_ptr<const land::MapLand>& map,
-                    const std::filesystem::path& folder) {
+void check_planner(const std::shared_ptr<const land::MapLand>& map,
+                   const std::filesystem::path& folder) {
     const std::optional<game::OpenedWorld> opened = game::open_world(
         *map, {.start = std::nullopt, .save_folder = std::nullopt, .block = 4, .levels = 11});
     if (!opened || !opened->level.land) {
@@ -2204,8 +2086,7 @@ void checks_planner(const std::shared_ptr<const land::MapLand>& map,
         std::ofstream(file) << "return { step = function(player, world)\n" << step << "\nend }\n";
         return file;
     };
-    // Every spot found is tried twice: each but the first of those over one
-    // another is taken by then, and so is each a second time.
+    // Tries every spot twice. Most overlap a site that has just been placed.
     Stood greedy(land, opened->level.start);
     game::Planner all(greedy, script(R"(
         local before = #world:find_near(player.at, 800)
@@ -2225,8 +2106,7 @@ void checks_planner(const std::shared_ptr<const land::MapLand>& map,
                apart,
            "a planner puts nothing where something has been put since it looked");
 
-    // One that fails is tried again later, and places nothing; and so is
-    // one that is no script at all.
+    // One script raises an error, and the other does not exist.
     Stood failing(land, opened->level.start);
     game::Planner fails(failing, script("world:find({ 'castle' }, player.at, 400, 550)"));
     game::Planner none(failing, folder / "not_there.luau");
@@ -2238,7 +2118,7 @@ void checks_planner(const std::shared_ptr<const land::MapLand>& map,
                failing.get_placed_sites().get_sites().empty(),
            "a planner whose script fails, or is not there, places nothing");
 
-    // A player who leaves while spots are being looked for for them.
+    // The player leaves during the search.
     Stood leaving(land, opened->level.start);
     game::Planner left(leaving, script(R"(
         world:place(world:find({ "dungeon" }, player.at, 400, 550)[1])
@@ -2249,12 +2129,10 @@ void checks_planner(const std::shared_ptr<const land::MapLand>& map,
            "a turn comes to nothing when its player leaves");
 }
 
-// What a player has done is by what the rules of the simulation say, and by
-// nothing the host sees for itself: the object that stands for a site says
-// who goes into its dungeon, and who has come out of its way out. It
-// counts whichever site it is; and going into one has another placed near.
-void checks_done(const std::shared_ptr<const land::MapLand>& map,
-                 const std::filesystem::path& keep) {
+// Progress comes from the object that stands for a site, which sees a player go
+// in and come out.
+void check_player_progress(const std::shared_ptr<const land::MapLand>& map,
+                           const std::filesystem::path& keep) {
     const game::WorldSetup setup = {
         .start = std::nullopt,
         .save_folder = keep,
@@ -2279,18 +2157,18 @@ void checks_done(const std::shared_ptr<const land::MapLand>& map,
         for (int tick = 0; tick < count; ++tick) {
             host.run_tick();
         }
-        told(heard(host));
+        told(receive_all(host));
     };
     const auto put = [&](const world::Position& feet) {
-        told(asked(host, game::MoveCharacter{.seat = 1, .feet = feet}));
+        told(send_request(host, game::MoveCharacter{.seat = 1, .feet = feet}));
         ticks(3);
     };
     const auto done = [&] {
-        const std::vector<game::CharacterInfo> all = listed(host, 1);
+        const std::vector<game::CharacterInfo> all = request_characters(host, 1);
         return all.size() == 1 ? all.front().sites_finished : std::size_t{99};
     };
-    if (logs_in(host, 1, "ann")) {
-        told(asked(host, game::Join{.seat = 1, .character = {}, .name = "Ann"}));
+    if (log_in(host, 1, "ann")) {
+        told(send_request(host, game::Join{.seat = 1, .character = {}, .name = "Ann"}));
     }
     ticks(10);
     if (!sites.contains(1) || !sites.contains(2)) {
@@ -2302,34 +2180,30 @@ void checks_done(const std::shared_ptr<const land::MapLand>& map,
     const auto way_out = [](const places::Site& site) {
         return world::add_offset(world::make_position(site.cutting.exit), {0.5F, 0.5F, 0.0F});
     };
-    // By the way out of each, without having been in either.
     put(way_out(first));
     put(way_out(second));
     ticks(90);
     expect(sites.size() == 2 && done() == 0,
            "one who comes to a way out from outside has not been through, and with two sites "
            "near to do no more are placed");
-    // Just inside the way into the second: another is looked for aside,
-    // which takes as long as it takes.
     put(world::add_offset(dungeon::get_entrance(second.envelope), {2.0F, 0.5F, 0.0F}));
+    // Just inside the second dungeon. The search for another site runs on other
+    // threads, so wait for it.
     const auto began = std::chrono::steady_clock::now();
     while (sites.size() < 3 && std::chrono::steady_clock::now() - began < std::chrono::seconds(5)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         ticks(1);
     }
-    expect(sites.size() == 3 && done() == 0 && follower.in_step(host),
+    expect(sites.size() == 3 && done() == 0 && follower.is_in_step(host),
            "going into the dungeon of either has another placed");
-    // And from inside it to its way out, as its portal puts them.
     put(way_out(second));
-    expect(done() == 1 && follower.in_step(host),
+    expect(done() == 1 && follower.is_in_step(host),
            "and coming out of its way out is having done it, whichever was placed first");
 }
 
-// A client is shown a site whole while a character of its players is near
-// enough to go into it, only what is seen of it from outside as far as a
-// site is seen, and nothing of it further off; and its own simulation has
-// the sites over the parts it holds, and no others.
-void checks_range(const std::shared_ptr<const land::MapLand>& map) {
+// A client is shown a site whole when a player is near enough to go in, its
+// outside from further off, and nothing beyond that.
+void check_site_range(const std::shared_ptr<const land::MapLand>& map) {
     const game::WorldSetup setup = {
         .start = std::nullopt,
         .save_folder = std::nullopt,
@@ -2345,10 +2219,9 @@ void checks_range(const std::shared_ptr<const land::MapLand>& map) {
     session::Server host(
         game::create_host(std::move(opened->level), std::move(opened->state), map, false));
     Follower follower(host);
-    // The sites the client is shown, and whether each is shown whole; and
-    // how many times it has been told of the first.
     std::map<std::uint32_t, places::Site> shown;
     std::map<std::uint32_t, bool> whole;
+    // Counts the times the first site was sent.
     int first_told = 0;
     const auto told = [&](const Heard& now) {
         for (const auto& [number, site] : now.told_sites) {
@@ -2362,14 +2235,15 @@ void checks_range(const std::shared_ptr<const land::MapLand>& map) {
         first_told += static_cast<int>(std::ranges::count(now.sites, 1U));
         return now;
     };
-    const Heard joined = told(asked(host, game::Join{.seat = 1, .character = {}, .name = "Ann"}));
+    const Heard joined =
+        told(send_request(host, game::Join{.seat = 1, .character = {}, .name = "Ann"}));
     if (joined.welcomes.size() != 1 || !shown.contains(1) || !shown.contains(2)) {
         expect(false, "a player joins a world, and is shown the two sites ahead");
         return;
     }
     const sim::CharacterId who = joined.welcomes.front().character;
     const places::Site first = shown.at(1);
-    // How far the character is from a site, seen from above, in metres.
+    // The distance to a site, seen from above, in metres.
     const auto off = [&](const places::Site& site) {
         const world::Box extent = places::get_site_area(site);
         const world::Cell at = world::get_cell(host.get_simulation().get_character(who).feet);
@@ -2378,11 +2252,11 @@ void checks_range(const std::shared_ptr<const land::MapLand>& map) {
         return std::hypot(east, south) / world::kCellsPerMetre;
     };
     const auto put = [&](const world::Position& feet) {
-        told(asked(host, game::MoveCharacter{.seat = 1, .feet = feet}));
+        told(send_request(host, game::MoveCharacter{.seat = 1, .feet = feet}));
         for (int tick = 0; tick < 3; ++tick) {
             host.run_tick();
         }
-        told(heard(host));
+        told(receive_all(host));
     };
     const auto as_near = [&] {
         return std::ranges::all_of(shown, [&](const auto& each) {
@@ -2390,71 +2264,68 @@ void checks_range(const std::shared_ptr<const land::MapLand>& map) {
         });
     };
     put(start);
-    expect(as_near() && follower.in_step(host) && follower.has_sites(shown),
+    expect(as_near() && follower.is_in_step(host) && follower.has_sites(shown),
            "a client is shown the sites its player is near, whole only if near enough to go "
            "in, and its own simulation has those over the parts it holds");
-    // Three kilometres off.
     put(world::add_offset(start, {-3000.0F, 0.0F, 0.0F}));
-    expect(shown.empty() && follower.in_step(host) && follower.holes() == 0,
+    expect(shown.empty() && follower.is_in_step(host) && follower.count_holes() == 0,
            "far from every site, it is shown none and has none");
-    // A kilometre west of the first; then just inside its way in.
     const world::Position out = world::make_position(first.cutting.exit);
     put(world::add_offset(out, {-1000.0F, 0.5F, 0.0F}));
     expect(shown.contains(1) && !whole.at(1) && as_near() && follower.has_sites(shown),
            "a site come back to from far off is shown again, as it is seen from outside");
     put(world::add_offset(dungeon::get_entrance(first.envelope), {2.0F, 0.5F, 0.0F}));
-    expect(shown.contains(1) && whole.at(1) && follower.in_step(host) &&
-               follower.has_sites(shown) && follower.holes() >= 1,
+    expect(shown.contains(1) && whole.at(1) && follower.is_in_step(host) &&
+               follower.has_sites(shown) && follower.count_holes() >= 1,
            "and whole once the player is at it, when its own simulation has it too");
-    // A little way off it is kept whole, and is not told again; further,
-    // it is told as it is seen from outside.
+    // A site stays whole a little beyond the distance at which it became so.
     const int before = first_told;
     put(world::add_offset(out, {-300.0F, 0.5F, 0.0F}));
     const double little = off(first);
     const bool kept = shown.contains(1) && whole.at(1) && first_told == before;
     put(world::add_offset(out, {-600.0F, 0.5F, 0.0F}));
     expect(little > 256.0 && little < 384.0 && kept && shown.contains(1) && !whole.at(1) &&
-               first_told == before + 1 && follower.in_step(host) && follower.has_sites(shown),
+               first_told == before + 1 && follower.is_in_step(host) && follower.has_sites(shown),
            "a site shown whole stays whole a little further off than it came to be, and then "
            "is shown from outside again");
 }
 
 int run(const char* map_path) {
     const physics::Runtime runtime;
-    checks_level();
-    checks_looks();
-    checks_recipes();
-    checks_telling_again();
-    checks_key_kept();
-    checks_level_shared();
-    checks_used_once();
-    checks_flying();
-    checks_ahead_alone();
-    checks_ahead_together();
-    checks_bytes();
-    checks_transport();
+    check_level();
+    check_looks();
+    check_recipes();
+    check_resent_ticks();
+    check_key_kept_on_leaving();
+    check_shared_level();
+    check_used_once();
+    check_flying();
+    check_prediction_alone();
+    check_prediction_together();
+    check_messages_as_bytes();
+    check_transport();
     std::optional<land::Map> read = land::load_map(map_path);
     if (!read || !land::can_make_land(*read)) {
         std::printf("FAILED: %s is not a map that makes land\n", map_path);
         return 1;
     }
-    // Level, as the world scene has it until land is made for the game.
+    // Level, as in the game for now.
     const auto map = std::make_shared<const land::MapLand>(land::flatten(std::move(*read), 100));
     check::Folder keep("hostcheck");
-    checks_parts(map);
-    checks_world(map, keep.path(), map_path);
-    keep.empty();
-    checks_begun(map, keep.path());
-    keep.empty();
-    checks_placed(map, keep.path());
-    keep.empty();
-    checks_planner(map, keep.path());
-    keep.empty();
-    checks_done(map, keep.path());
-    keep.empty();
-    checks_range(map);
-    checks_accounts(map, keep.path());
-    return check::summary("ersatsz-hostcheck");
+    check_held_parts(map);
+    check_world(map, keep.get_path(), map_path);
+    keep.clear();
+    check_unsaved_world(map, keep.get_path());
+    keep.clear();
+    check_placement_changes(map, keep.get_path());
+    keep.clear();
+    check_planner(map, keep.get_path());
+    keep.clear();
+    check_player_progress(map, keep.get_path());
+    keep.clear();
+    check_site_range(map);
+    check_accounts(map, keep.get_path());
+    return check::print_summary("ersatsz-hostcheck");
 }
 
 } // namespace
@@ -2464,5 +2335,5 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: ersatsz-hostcheck MAP\n");
         return 2;
     }
-    return check::guarded([&] { return run(argv[1]); });
+    return check::run_checks([&] { return run(argv[1]); });
 }

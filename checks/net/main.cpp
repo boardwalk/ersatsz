@@ -1,9 +1,5 @@
-// Checks the transport (src/net): that two ends find each other, that what
-// is sent in order arrives once and in order over a network that loses,
-// repeats and shuffles, that what is sent loose arrives at most once, that
-// ends that should not be let in are not, and that an end that goes is
-// noticed. Over a network made up here, and once over real sockets on this
-// machine.
+// Checks the transport (src/net) over a made-up network that loses, repeats and
+// shuffles packets, and once over real sockets on this machine.
 
 #include "chance/chance.h"
 #include "common/check.h"
@@ -33,8 +29,8 @@ namespace {
 
 using check::expect;
 
-// A network made up of nothing: what one end sends another gets some ticks
-// later, or twice, or never, as chance has it.
+// The made-up network. Its choices come from a fixed seed, so every run is the
+// same.
 struct Wires {
     struct Crossing {
         std::uint64_t due = 0;
@@ -52,7 +48,7 @@ struct Wires {
         }
         const int times = chance.get_next() % kParts < twice ? 2 : 1;
         std::string carried(bytes);
-        // A bit changed on the way, in every so many of the packets.
+        // Changes one byte in every `spoil` sealed packets.
         if (spoil > 0 && !carried.empty() && carried.front() == '\x04' && ++packets % spoil == 0) {
             char& middle = carried[carried.size() / 2];
             middle = middle == 'x' ? 'y' : 'x';
@@ -76,27 +72,23 @@ struct Wires {
         return come;
     }
 
-    // Of a thousand datagrams, how many are lost and how many come twice;
-    // and how many ticks each takes, and up to how many more.
+    // `loss` and `twice` are out of a thousand. `delay` is in ticks, and
+    // `jitter` is the most that is added to it.
     std::uint64_t loss = 0;
     std::uint64_t twice = 0;
     std::uint64_t delay = 1;
     std::uint64_t jitter = 0;
     std::uint64_t now = 0;
-    // The same chances every time it is run.
     chance::Stream chance{11};
     std::map<net::Address, std::deque<Crossing>> crossing;
-    // Addresses that are another machine's too: what is sent to one goes
-    // to the other.
+    // Maps an extra address of a machine to its main one.
     std::map<net::Address, net::Address> also;
-    // Every so many packets, one has a bit changed: none, if nought. And
-    // how many packets there have been, and how many were changed.
+    // Zero spoils nothing.
     std::uint64_t spoil = 0;
     std::uint64_t packets = 0;
     std::uint64_t spoiled = 0;
 };
 
-// One end's place on the made-up network.
 class End final : public net::Datagrams {
 public:
     End(Wires& wires, const net::Address& at) : wires_(wires), at_(at) {}
@@ -115,16 +107,16 @@ private:
 
 constexpr net::Address kServerAt{.ip = 1, .port = 7000};
 
-// An end's own keys, made from a number: the same every time.
-net::KeyPair own(std::uint8_t number) {
+// The same number always gives the same keys.
+net::KeyPair make_own_keys(std::uint8_t number) {
     net::Key secret{};
     secret.fill(number);
     return net::make_key_pair(secret);
 }
 constexpr std::uint64_t kBuild = 0xB111D;
 
-// A message that says which it is, of a length that goes with it.
-std::string message(int number, std::size_t length) {
+// Starts with its number, so that messages can be told apart.
+std::string make_message(int number, std::size_t length) {
     std::string made = std::to_string(number) + ":";
     chance::Stream filler(static_cast<std::uint64_t>(number));
     while (made.size() < length) {
@@ -133,13 +125,11 @@ std::string message(int number, std::size_t length) {
     return made;
 }
 
-// Two ends find each other and send both ways, in order and loose, over a
-// network that loses a fifth, repeats a tenth and shuffles.
-void checks_sending() {
+void check_sending() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, own(1));
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
     net::Client client(std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), kServerAt,
-                       kBuild, 2, own(2));
+                       kBuild, 2, make_own_keys(2));
     const auto tick = [&] {
         wires.now += 1;
         client.run_tick();
@@ -162,17 +152,16 @@ void checks_sending() {
     wires.loss = 200;
     wires.twice = 100;
     wires.jitter = 5;
-    // In order: two hundred of all lengths one way, one of them a fifth of
-    // a megabyte, and fifty the other; and one loose each tick.
     std::vector<std::string> sent_up;
     std::vector<std::string> sent_down;
     for (int number = 0; number < 200; ++number) {
         const std::size_t length = number == 77 ? 200'000 : static_cast<std::size_t>(number) * 17;
-        sent_up.push_back(message(number, length));
+        sent_up.push_back(make_message(number, length));
+        // One of these is 200 kB, far more than a packet.
         up.send(sent_up.back());
     }
     for (int number = 0; number < 50; ++number) {
-        sent_down.push_back(message(1000 + number, static_cast<std::size_t>(number) * 40));
+        sent_down.push_back(make_message(1000 + number, static_cast<std::size_t>(number) * 40));
         down.send(sent_down.back());
     }
     std::vector<std::string> got_up;
@@ -183,7 +172,7 @@ void checks_sending() {
                                          got_down.size() < sent_down.size() || ticks < 400);
          ++ticks) {
         if (ticks < 300) {
-            up.send_loose(message(5000 + ticks, 100));
+            up.send_loose(make_message(5000 + ticks, 100));
             loose_sent += 1;
         }
         tick();
@@ -198,7 +187,7 @@ void checks_sending() {
     expect(up.get_stats().pieces_resent > 50 && up.is_all_confirmed() && down.is_all_confirmed(),
            "by sending again what was lost, until all of it is said to have arrived");
     const bool once = std::ranges::all_of(loose_got, [](const auto& each) {
-        return each.second == 1 && each.first == message(std::stoi(each.first), 100);
+        return each.second == 1 && each.first == make_message(std::stoi(each.first), 100);
     });
     expect(once && loose_got.size() > 200 &&
                loose_got.size() < static_cast<std::size_t>(loose_sent),
@@ -206,9 +195,9 @@ void checks_sending() {
     up.send_loose(std::string(5000, 'x'));
     expect(up.get_stats().messages_dropped == 1,
            "and what is too long for a packet is not sent loose");
-    // A great many at once: the newest go, and the rest are let go.
+    // Too many loose messages at once. Only the newest are sent.
     for (int number = 0; number < 1000; ++number) {
-        up.send_loose(message(9000 + number, 100));
+        up.send_loose(make_message(9000 + number, 100));
     }
     wires.loss = 0;
     wires.twice = 0;
@@ -218,23 +207,21 @@ void checks_sending() {
         std::ranges::move(down.take_loose_messages(), std::back_inserter(flood));
     }
     expect(up.get_stats().messages_dropped > 900 && flood.size() <= 80 &&
-               std::ranges::find(flood, message(9999, 100)) != flood.end() &&
-               std::ranges::find(flood, message(9000, 100)) == flood.end(),
+               std::ranges::find(flood, make_message(9999, 100)) != flood.end() &&
+               std::ranges::find(flood, make_message(9000, 100)) == flood.end(),
            "of more loose messages than a few packets hold, the newest go and the oldest do not");
 }
 
-// Who is not let in, and what does not disturb a server.
-void checks_refusing() {
+void check_refusing() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, own(1), 1);
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1), 1);
     net::Client other_build(std::make_unique<End>(wires, net::Address{.ip = 3, .port = 9}),
-                            kServerAt, kBuild + 1, 3, own(3));
+                            kServerAt, kBuild + 1, 3, make_own_keys(3));
     net::Client first(std::make_unique<End>(wires, net::Address{.ip = 4, .port = 9}), kServerAt,
-                      kBuild, 4, own(4));
+                      kBuild, 4, make_own_keys(4));
     net::Client second(std::make_unique<End>(wires, net::Address{.ip = 5, .port = 9}), kServerAt,
-                       kBuild, 5, own(5));
-    // Things that are not ours, from somewhere else: nothing, rubbish, and
-    // a packet of a connection there is not.
+                       kBuild, 5, make_own_keys(5));
+    // Sends an empty packet, noise, and a packet of an unknown connection.
     End stranger(wires, net::Address{.ip = 6, .port = 9});
     stranger.send(kServerAt, "");
     stranger.send(kServerAt, std::string(300, '\x01'));
@@ -260,7 +247,8 @@ void checks_refusing() {
     if (first.get_connection() == nullptr) {
         return;
     }
-    // A packet of the first's connection from somewhere else is not its.
+    // A packet of the first client's connection, sent from another address, is
+    // refused.
     const std::uint64_t id = first.get_connection()->get_id();
     net::Connection thief(id);
     thief.send("not from the client");
@@ -277,9 +265,8 @@ void checks_refusing() {
            "a packet of a connection from somewhere else is not taken for the client's");
 }
 
-// A packet of a connection that is not sealed, as its bytes: its number
-// and its frames; and a frame that is a piece of the stream.
-std::string packet_of(std::uint64_t id, std::uint64_t number, std::string_view frames) {
+// Makes a packet for a connection that is not sealed.
+std::string make_packet(std::uint64_t id, std::uint64_t number, std::string_view frames) {
     net::Writer head;
     head.write_u8(static_cast<std::uint8_t>(net::DatagramType::Packet));
     head.write_u64(id);
@@ -287,7 +274,7 @@ std::string packet_of(std::uint64_t id, std::uint64_t number, std::string_view f
     return head.take() + std::string(frames) + std::string(16, '\0');
 }
 
-std::string piece_of(std::uint64_t from, std::string_view bytes) {
+std::string make_stream_frame(std::uint64_t from, std::string_view bytes) {
     net::Writer frame;
     frame.write_u8(2);
     frame.write_u64(from);
@@ -296,8 +283,8 @@ std::string piece_of(std::uint64_t from, std::string_view bytes) {
     return frame.take();
 }
 
-// Whether a packet that is not sealed carries the start of the stream.
-bool carries_start(std::string_view packet) {
+// For packets that are not sealed.
+bool has_stream_start(std::string_view packet) {
     net::Reader frames(packet.substr(17, packet.size() - 17 - 16));
     while (frames.count_remaining() > 0 && frames.is_valid()) {
         const std::uint8_t frame = frames.read_u8();
@@ -316,53 +303,51 @@ bool carries_start(std::string_view packet) {
     return false;
 }
 
-// What comes of the stream ahead of what goes before it is kept within
-// bounds, whatever the other end sends; and a piece that is not kept is
-// not said to have come, so the stream never stops for want of it.
-void checks_stream_kept() {
+// An end keeps a limited amount that arrives early. It must not confirm what it
+// did not keep, or the sender would never send it again.
+void check_stream_limits() {
     constexpr std::uint64_t kId = 7;
-    // Pieces of nothing, pieces far ahead, and more small ones than are
-    // kept: nothing grows without end.
     net::Connection flooded(kId);
     std::uint64_t number = 0;
     for (std::uint64_t each = 0; each < 20000; ++each) {
-        flooded.receive(packet_of(kId, ++number, piece_of(1'000'000 + (each * 70'000), "")), 1);
-        flooded.receive(packet_of(kId, ++number, piece_of((1ULL << 40U) + each, "x")), 1);
+        flooded.receive(
+            make_packet(kId, ++number, make_stream_frame(1'000'000 + (each * 70'000), "")), 1);
+        flooded.receive(make_packet(kId, ++number, make_stream_frame((1ULL << 40U) + each, "x")),
+                        1);
     }
     const std::uint64_t far = flooded.get_stats().pieces_refused;
     for (std::uint64_t each = 0; each < 20000; ++each) {
-        flooded.receive(packet_of(kId, ++number, piece_of(2 + (each * 2), "x")), 1);
+        flooded.receive(make_packet(kId, ++number, make_stream_frame(2 + (each * 2), "x")), 1);
     }
     expect(far == 20000 && flooded.count_early_pieces() == 8192 &&
                flooded.get_stats().pieces_refused == 20000 + (20000 - 8192),
            "pieces of nothing, pieces far ahead and too many small ones are not kept");
-    // The longer of two pieces from the same place is the one kept: a
-    // message of fourteen bytes, whose end comes first, short and then
-    // whole.
+    // The end of the message comes first, cut short and then whole.
     net::Connection pieced(kId);
     net::Writer stream;
     stream.write_u32(14);
     stream.write_bytes("fourteen bytes");
     const std::string bytes = stream.take();
-    pieced.receive(packet_of(kId, 1, piece_of(10, std::string_view(bytes).substr(10, 2))), 1);
-    pieced.receive(packet_of(kId, 2, piece_of(10, std::string_view(bytes).substr(10))), 1);
-    pieced.receive(packet_of(kId, 3, piece_of(0, std::string_view(bytes).substr(0, 10))), 1);
+    pieced.receive(
+        make_packet(kId, 1, make_stream_frame(10, std::string_view(bytes).substr(10, 2))), 1);
+    pieced.receive(make_packet(kId, 2, make_stream_frame(10, std::string_view(bytes).substr(10))),
+                   1);
+    pieced.receive(make_packet(kId, 3, make_stream_frame(0, std::string_view(bytes).substr(0, 10))),
+                   1);
     const std::vector<std::string> whole = pieced.take_messages();
     expect(whole.size() == 1 && whole.front() == "fourteen bytes" &&
                pieced.count_early_pieces() == 0,
            "of two pieces from the same place, the longer is kept");
-    // More sent than is kept ahead, with the start of it lost for a long
-    // while: what was not kept was not said to have come, and is sent
-    // again until it is.
     net::Connection from(kId);
     net::Connection to(kId);
+    // More than is kept early, and its start is lost for a long time.
     const std::string much(std::size_t{5} << 20U, 'm');
     from.send(much);
     std::vector<std::string> came;
     std::uint64_t now = 0;
     for (; now < 6000 && came.empty(); ++now) {
         for (const std::string& packet : from.make_packets(now)) {
-            if (now >= 400 || !carries_start(packet)) {
+            if (now >= 400 || !has_stream_start(packet)) {
                 to.receive(packet, now);
             }
         }
@@ -376,11 +361,10 @@ void checks_stream_kept() {
            "a stream with more ahead than is kept goes on once what was missing comes");
 }
 
-// Forty ticks of the same message sent both ways it can be, between two
-// ends that pack what they carry or two that do not: whether every one
-// arrived as it was sent, and how many bytes it took.
-std::pair<bool, std::uint64_t> carried(const std::string& message, const std::string& dictionary,
-                                       bool packs) {
+// Sends a message both ways for forty ticks. Returns if every one arrived
+// whole, and the bytes it took.
+std::pair<bool, std::uint64_t> send_repeatedly(const std::string& message,
+                                               const std::string& dictionary, bool packs) {
     constexpr std::uint64_t kId = 9;
     net::Connection from(kId);
     net::Connection to(kId);
@@ -408,16 +392,12 @@ std::pair<bool, std::uint64_t> carried(const std::string& message, const std::st
     return {all, from.get_stats().bytes_sent};
 }
 
-// What packets carry goes packed with a dictionary both ends have, and
-// comes out as it went in; what does not get shorter goes as it is; and
-// what says it is packed and is not, or would unpack to more than a packet
-// holds, is refused.
-void checks_packing() {
+void check_packing() {
     const std::string dictionary = "a message of the usual kind, with its usual names: ";
     net::Compressor packer(dictionary);
     const std::string usual = "a message of the usual kind, with its usual names: 42";
     const std::optional<std::string> packed = packer.compress(usual);
-    // Bytes that are like nothing: each from the one before.
+    // Random bytes do not compress.
     std::string noise(200, '\0');
     std::uint64_t state = 11;
     for (char& each : noise) {
@@ -433,11 +413,11 @@ void checks_packing() {
     expect(much && much->size() < 100 && !packer.decompress(*much, 1200) &&
                packer.decompress(*much, 100'000).has_value(),
            "what would unpack to more than it may is refused");
-    const auto [plain_came, plain_bytes] = carried(usual, dictionary, false);
-    const auto [packed_came, packed_bytes] = carried(usual, dictionary, true);
+    const auto [plain_came, plain_bytes] = send_repeatedly(usual, dictionary, false);
+    const auto [packed_came, packed_bytes] = send_repeatedly(usual, dictionary, true);
     expect(plain_came && packed_came && packed_bytes * 2 < plain_bytes,
            "two ends that pack carry the same messages in under half the bytes");
-    // One that does not pack takes nothing that says it is packed.
+    // An end with no compressor must refuse a compressed packet.
     net::Connection packs(7);
     packs.set_compressor(std::make_shared<net::Compressor>(dictionary));
     net::Connection plain(7);
@@ -450,14 +430,13 @@ void checks_packing() {
            "an end with nothing to unpack with does not take a packed packet");
 }
 
-// An end that stops is noticed by the other, after ten seconds.
-void checks_going() {
+void check_timeouts() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, own(1));
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
     net::Client client(std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), kServerAt,
-                       kBuild, 2, own(2));
+                       kBuild, 2, make_own_keys(2));
     net::Client nobody(std::make_unique<End>(wires, net::Address{.ip = 7, .port = 9}),
-                       net::Address{.ip = 99, .port = 1}, kBuild, 7, own(7));
+                       net::Address{.ip = 99, .port = 1}, kBuild, 7, make_own_keys(7));
     for (int ticks = 0; ticks < 300; ++ticks) {
         wires.now += 1;
         client.run_tick();
@@ -468,7 +447,6 @@ void checks_going() {
     expect(came.size() == 1 && client.get_connection() != nullptr && !client.is_gone() &&
                server.take_disconnected().empty() && !nobody.is_gone(),
            "two ends with nothing to say stay with each other");
-    // The client stops; then the server does.
     std::size_t went = 0;
     for (int ticks = 0; ticks < 700; ++ticks) {
         wires.now += 1;
@@ -482,12 +460,10 @@ void checks_going() {
            "and a client for a server that never answers");
 }
 
-// What a hello with someone else's address gets, and what a goodbye does.
-void checks_showing() {
+void check_forged_hello() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, own(1));
-    // A hello as a client's is, sent as if from somewhere that never
-    // hears the answer.
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
+    // A client's hello from an address that never hears the answer.
     const net::Address forged{.ip = 50, .port = 9};
     std::string hello;
     hello.push_back(static_cast<char>(net::DatagramType::Hello));
@@ -510,7 +486,7 @@ void checks_showing() {
 
     auto client = std::make_unique<net::Client>(
         std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), kServerAt, kBuild, 2,
-        own(2));
+        make_own_keys(2));
     std::vector<std::uint64_t> came;
     for (int ticks = 0; ticks < 10; ++ticks) {
         wires.now += 1;
@@ -518,7 +494,6 @@ void checks_showing() {
         server.run_tick();
         std::ranges::move(server.take_connected(), std::back_inserter(came));
     }
-    // The client is done with, and says so.
     client.reset();
     std::vector<std::uint64_t> went;
     for (int ticks = 0; ticks < 5; ++ticks) {
@@ -530,15 +505,13 @@ void checks_showing() {
            "a client that says goodbye is gone at once, not ten seconds on");
 }
 
-// Each end knows the other by its key; a server with another key than the
-// one expected is a stranger; and a packet changed on the way is no packet.
-void checks_sealed() {
+void check_sealing() {
     Wires wires;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, own(1));
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
     net::Client client(std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), kServerAt,
-                       kBuild, 2, own(2), own(1).public_key);
+                       kBuild, 2, make_own_keys(2), make_own_keys(1).public_key);
     net::Client wary(std::make_unique<End>(wires, net::Address{.ip = 3, .port = 9}), kServerAt,
-                     kBuild, 3, own(3), own(9).public_key);
+                     kBuild, 3, make_own_keys(3), make_own_keys(9).public_key);
     std::uint64_t id = 0;
     for (int ticks = 0; ticks < 40; ++ticks) {
         wires.now += 1;
@@ -549,21 +522,20 @@ void checks_sealed() {
             id = each;
         }
     }
-    expect(client.get_connection() != nullptr && server.find_key(id) == own(2).public_key &&
-               client.get_host_key() == own(1).public_key,
+    expect(client.get_connection() != nullptr &&
+               server.find_key(id) == make_own_keys(2).public_key &&
+               client.get_host_key() == make_own_keys(1).public_key,
            "each end knows the other by the key it keeps");
     expect(wary.get_refusal() == net::Refusal::WrongKey && wary.get_connection() == nullptr,
            "a client told to expect another key has nothing to do with the server");
     if (client.get_connection() == nullptr || server.find_connection(id) == nullptr) {
         return;
     }
-    // Every other packet has a bit changed on the way; and one that got
-    // through is sent a second time by someone listening.
     wires.spoil = 2;
     std::vector<std::string> sent;
     std::vector<std::string> got;
     for (int number = 0; number < 30; ++number) {
-        sent.push_back(message(number, 2000));
+        sent.push_back(make_message(number, 2000));
         client.get_connection()->send(sent.back());
     }
     for (int ticks = 0; ticks < 600 && got.size() < sent.size(); ++ticks) {
@@ -576,16 +548,14 @@ void checks_sealed() {
            "a packet changed on the way is not taken, and what it carried goes again");
 }
 
-// A network whose answers take longer than was first waited for, and a
-// host that answers from another address than it was asked at.
-void checks_slow_and_elsewhere() {
+void check_slow_and_moved_host() {
     Wires wires;
     wires.delay = 40;
     const net::Address asked_at{.ip = 77, .port = 7000};
     wires.also[asked_at] = kServerAt;
-    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, own(1));
+    net::Server server(std::make_unique<End>(wires, kServerAt), kBuild, 1, make_own_keys(1));
     net::Client client(std::make_unique<End>(wires, net::Address{.ip = 2, .port = 9}), asked_at,
-                       kBuild, 2, own(2));
+                       kBuild, 2, make_own_keys(2));
     std::vector<std::string> sent;
     std::vector<std::string> got;
     std::uint64_t id = 0;
@@ -601,7 +571,7 @@ void checks_slow_and_elsewhere() {
         if (net::Connection* connection = client.get_connection();
             connection != nullptr && sent.empty()) {
             for (int number = 0; number < 20; ++number) {
-                sent.push_back(message(number, 3000));
+                sent.push_back(make_message(number, 3000));
                 connection->send(sent.back());
             }
         }
@@ -619,12 +589,8 @@ void checks_slow_and_elsewhere() {
            "answers that take longer than was waited for still count, and the wait grows to fit");
 }
 
-// One of the published examples of the exchange, from the cacophony
-// library's file of them (github.com/haskell-cryptography/cacophony,
-// vectors/cacophony.txt), in letters: what both ends know beforehand, each
-// end's own secret and the one it makes for the once, what each of the
-// first five messages carries and what it is as sent, and what the
-// exchange's hash comes to.
+// A published example of the handshake, in hexadecimal, from the cacophony
+// library (github.com/haskell-cryptography/cacophony, vectors/cacophony.txt).
 constexpr std::string_view kBefore = "4a6f686e2047616c74";
 constexpr std::string_view kBeginnerOwn =
     "e61ef9919cde45dd5f82166404bd08e38bceb5dfdfded0a34c8df7ed542214d1";
@@ -637,6 +603,7 @@ constexpr std::string_view kAnswererPassing =
 constexpr std::string_view kExchangeHash =
     "8cf47d7b3cb5804c0109d48e8bcdbee2cbb65687d8ea2c92994ca361fb86151ad93627b98936cbb32de56e8abb21de"
     "f3925011ac3e35db9cbeea73ab9a4392c2";
+// The contents of the first five messages, and below them the messages as sent.
 constexpr std::array<std::string_view, 5> kCarried = {
     "4c756477696720766f6e204d69736573",
     "4d757272617920526f746862617264",
@@ -656,8 +623,7 @@ constexpr std::array<std::string_view, 5> kSent = {
     "bb31c9da10d5639a4cdb88a12f5c61de41bbc7df09bf75d94f8184fe4157f5c68f",
 };
 
-// Bytes from letters, two letters a byte.
-std::string bytes_of(std::string_view letters) {
+std::string read_hex(std::string_view letters) {
     std::string bytes;
     for (std::size_t at = 0; at + 1 < letters.size(); at += 2) {
         bytes.push_back(
@@ -666,40 +632,38 @@ std::string bytes_of(std::string_view letters) {
     return bytes;
 }
 
-net::Key key_from(std::string_view letters) {
+net::Key read_key(std::string_view letters) {
     return net::parse_key(letters).value_or(net::Key{});
 }
 
-// The exchange of keys comes out as the published example of it does, byte
-// for byte, and nothing but the right bytes opens what is sealed.
-void checks_keys() {
-    net::Handshake beginner(true, net::make_key_pair(key_from(kBeginnerOwn)),
-                            key_from(kBeginnerPassing), bytes_of(kBefore));
-    net::Handshake answerer(false, net::make_key_pair(key_from(kAnswererOwn)),
-                            key_from(kAnswererPassing), bytes_of(kBefore));
+void check_key_exchange() {
+    net::Handshake beginner(true, net::make_key_pair(read_key(kBeginnerOwn)),
+                            read_key(kBeginnerPassing), read_hex(kBefore));
+    net::Handshake answerer(false, net::make_key_pair(read_key(kAnswererOwn)),
+                            read_key(kAnswererPassing), read_hex(kBefore));
     bool same = true;
     for (std::size_t step = 0; step < 3; ++step) {
         net::Handshake& writes = step % 2 == 0 ? beginner : answerer;
         net::Handshake& reads = step % 2 == 0 ? answerer : beginner;
-        const std::string message = writes.write(bytes_of(kCarried.at(step)));
-        same = same && message == bytes_of(kSent.at(step)) &&
-               reads.read(message) == bytes_of(kCarried.at(step));
+        const std::string message = writes.write(read_hex(kCarried.at(step)));
+        same = same && message == read_hex(kSent.at(step)) &&
+               reads.read(message) == read_hex(kCarried.at(step));
     }
     const net::Handshake::Keys begun = beginner.make_keys();
     const net::Handshake::Keys answered = answerer.make_keys();
     expect(same && beginner.is_done() && answerer.is_done() &&
                std::string(beginner.get_hash().begin(), beginner.get_hash().end()) ==
-                   bytes_of(kExchangeHash) &&
+                   read_hex(kExchangeHash) &&
                beginner.get_hash() == answerer.get_hash(),
            "the three messages that agree keys are those of the published example, byte for byte");
-    expect(beginner.get_their_key() == net::make_key_pair(key_from(kAnswererOwn)).public_key &&
-               answerer.get_their_key() == net::make_key_pair(key_from(kBeginnerOwn)).public_key &&
+    expect(beginner.get_their_key() == net::make_key_pair(read_key(kAnswererOwn)).public_key &&
+               answerer.get_their_key() == net::make_key_pair(read_key(kBeginnerOwn)).public_key &&
                begun.sending == answered.receiving && begun.receiving == answered.sending,
            "each end has the other's own key, and the two keys to seal with");
-    // The example's next two messages, the answerer's and then the
-    // beginner's, each the first sealed with its key.
-    expect(net::seal(answered.sending, 0, {}, bytes_of(kCarried.at(3))) == bytes_of(kSent.at(3)) &&
-               net::seal(begun.sending, 0, {}, bytes_of(kCarried.at(4))) == bytes_of(kSent.at(4)),
+    // The example's fourth and fifth messages, each the first one sealed with
+    // its key.
+    expect(net::seal(answered.sending, 0, {}, read_hex(kCarried.at(3))) == read_hex(kSent.at(3)) &&
+               net::seal(begun.sending, 0, {}, read_hex(kCarried.at(4))) == read_hex(kSent.at(4)),
            "and what is sealed with them is what the example has");
     const std::string sealed = net::seal(begun.sending, 7, "beside", "some bytes");
     std::string changed = sealed;
@@ -710,11 +674,11 @@ void checks_keys() {
                !net::unseal(answered.sending, 7, "beside", sealed) &&
                !net::unseal(answered.receiving, 7, "beside", changed),
            "what is sealed opens only with its key, its number and what went beside it, whole");
-    // Someone who is neither end: their second message is not taken.
-    net::Handshake again(true, net::make_key_pair(key_from(kBeginnerOwn)),
-                         key_from(kBeginnerPassing), bytes_of(kBefore));
-    net::Handshake other(false, net::make_key_pair(key_from(kAnswererOwn)),
-                         key_from(kAnswererPassing), "something else beforehand");
+    // The two ends start from different data, so the second message is refused.
+    net::Handshake again(true, net::make_key_pair(read_key(kBeginnerOwn)),
+                         read_key(kBeginnerPassing), read_hex(kBefore));
+    net::Handshake other(false, net::make_key_pair(read_key(kAnswererOwn)),
+                         read_key(kAnswererPassing), "something else beforehand");
     const std::optional<std::string> first = other.read(again.write());
     expect(first.has_value() && !again.read(other.write()) && !again.is_done(),
            "two ends that do not agree on what went before come to nothing");
@@ -724,8 +688,7 @@ void checks_keys() {
            "a key is written out and read back, and no two made are the same");
 }
 
-// The same over real sockets, on this machine.
-void checks_sockets() {
+void check_sockets() {
     std::string why;
     const net::Address here{.ip = net::kLocalhost, .port = 0};
     std::unique_ptr<net::Udp> listening = net::open_udp(here, &why);
@@ -741,8 +704,8 @@ void checks_sockets() {
     if (!at) {
         return;
     }
-    net::Server server(std::move(listening), kBuild, 1, own(1));
-    net::Client client(std::move(calling), *at, kBuild, 2, own(2));
+    net::Server server(std::move(listening), kBuild, 1, make_own_keys(1));
+    net::Client client(std::move(calling), *at, kBuild, 2, make_own_keys(2));
     std::vector<std::string> got;
     std::uint64_t id = 0;
     bool sent = false;
@@ -755,7 +718,7 @@ void checks_sockets() {
         if (net::Connection* connection = client.get_connection(); connection != nullptr && !sent) {
             sent = true;
             for (int number = 0; number < 20; ++number) {
-                connection->send(message(number, static_cast<std::size_t>(number) * 300));
+                connection->send(make_message(number, static_cast<std::size_t>(number) * 300));
             }
         }
         if (net::Connection* connection = server.find_connection(id)) {
@@ -764,7 +727,7 @@ void checks_sockets() {
     }
     bool same = got.size() == 20;
     for (std::size_t number = 0; same && number < got.size(); ++number) {
-        same = got[number] == message(static_cast<int>(number), number * 300);
+        same = got[number] == make_message(static_cast<int>(number), number * 300);
     }
     expect(same, "two ends find each other over real sockets and send in order");
 }
@@ -772,17 +735,17 @@ void checks_sockets() {
 } // namespace
 
 int main() {
-    return check::guarded([] {
-        checks_sending();
-        checks_refusing();
-        checks_stream_kept();
-        checks_packing();
-        checks_going();
-        checks_showing();
-        checks_sealed();
-        checks_slow_and_elsewhere();
-        checks_keys();
-        checks_sockets();
-        return check::summary("ersatsz-netcheck");
+    return check::run_checks([] {
+        check_sending();
+        check_refusing();
+        check_stream_limits();
+        check_packing();
+        check_timeouts();
+        check_forged_hello();
+        check_sealing();
+        check_slow_and_moved_host();
+        check_key_exchange();
+        check_sockets();
+        return check::print_summary("ersatsz-netcheck");
     });
 }

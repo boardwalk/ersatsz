@@ -64,7 +64,12 @@ ersatsz --replay FILE --frames N --headless --screenshot FRAME.png
 - `--interface S`: use the interface script `assets/interface/S.luau` instead of `main.luau`. With `--headless`, this is needed for any interface to be drawn. `text_sample` draws a sheet of text.
 - `--validate`: turn on Vulkan's validation layers, and fail if they report anything.
 
-`ersatsz-landcheck` is a separate program that checks the land of the world.
+`ersatsz-landcheck` is a separate program that checks the land of the world: that it is drawn as one surface with no gaps, at every size of block, and that a character can stand where a new player starts. It exits with 0 if everything was right. Its options are:
+
+- `--map FILE`: the map to make the world from. The default is `assets/world.map`.
+- `--start E,S`: where a new player starts, E km east and S km south of the middle of the world. The default is where the world scene starts.
+- `--block N`: the size of the nearest blocks of ground, in cells: 2, 4 or 8. The default is 4, as in the game.
+- `--levels N`: how many sizes of block to draw, at most 12. The first reaches 384 m, and each one after it twice as far. The default is 11, as in the game.
 
 ## Default controls
 

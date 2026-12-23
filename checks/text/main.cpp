@@ -1,15 +1,8 @@
-// Checks the distance fields text is drawn from: each glyph's field drawn as
-// render/overlay.slang draws it (sampled between texels at each pixel's
-// centre, its distance turned into pixels by how many texels a pixel spans,
-// covering the pixel as far as the edge reaches past its middle), against the
-// same outline covered exactly (stb_truetype's rasterizer at 8 by 8 samples a
-// pixel), at the sizes the interface draws text at. Says, for each size, the
-// mean difference in coverage over a glyph's pixels and the worst single
-// pixel, and fails if either is more than a field that is made right gives.
-//
-// The weight added to small text (text::weight_at) and the adjustment for
-// the text's colour are left out: what is checked is that the field and the
-// outline agree.
+// Checks the distance fields for text. Each glyph is drawn from its field as
+// render/overlay.slang does it, and compared with exact coverage from
+// stb_truetype. Prints the mean and worst difference for each size. Leaves out
+// text::weight_at and the adjustment for the text's colour, which change the
+// shape on purpose.
 
 #include "text/face.h"
 #include "text/field.h"
@@ -32,9 +25,8 @@
 
 namespace {
 
-// Pixels to the em: the interface's text from its smallest at scale 1 to
-// headings at scale 2, and display text, drawn from finer fields
-// (text::detail_at).
+// In pixels to the em: interface text at scale 1 up to headings at scale 2,
+// then display text, which has finer fields (text::detail_at).
 constexpr std::array kSizes = {
     10.0F, 12.0F, 14.0F, 16.0F, 20.0F, 26.0F, 32.0F, 39.0F, 40.0F, 64.0F, 96.0F,
 };
@@ -42,11 +34,8 @@ constexpr std::string_view kCharacters =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 // Samples a pixel each way for the exact coverage.
 constexpr int kSamples = 8;
-// What a field made right gives on Noto Sans, with a little room. Measured
-// on 2026-12-17: a mean of 0.030 at 10 px to the em falling to 0.010 at 48,
-// and worst pixels of 0.20 to 0.40, at the sharp corners of M, V, W and w,
-// which a single distance rounds off a little. A broken field is far off
-// everywhere.
+// Measured on Noto Sans: a mean of 0.030 at 10 px and 0.010 at 48, and worst
+// pixels of 0.20 to 0.40 at the sharp corners of M, V and W.
 constexpr double kMostMean = 0.04;
 constexpr float kMostWorst = 0.5F;
 
@@ -56,8 +45,8 @@ struct Result {
     char worst_in = ' ';
 };
 
-// The field at a point, in its texels, between the four texels round it.
-float sample(const text::Field& field, float fx, float fy) {
+// Interpolates between the four nearest texels.
+float get_field_value(const text::Field& field, float fx, float fy) {
     const auto texel = [&](int i, int j) -> float {
         if (i < 0 || j < 0 || i >= field.width || j >= field.height) {
             return 0.0F;
@@ -73,8 +62,7 @@ float sample(const text::Field& field, float fx, float fy) {
            (((texel(i0, j0 + 1) * (1.0F - tx)) + (texel(i0 + 1, j0 + 1) * tx)) * ty);
 }
 
-// The mean difference over one glyph's pixels at `per_em`, and its worst
-// pixel; nothing for a glyph with no outline.
+// Returns nothing for a glyph with no outline.
 std::optional<Result> compare(const stbtt_fontinfo& info, const text::Face& face, char character,
                               float per_em) {
     const std::uint32_t glyph = face.find_glyph(static_cast<char32_t>(character));
@@ -122,13 +110,13 @@ std::optional<Result> compare(const stbtt_fontinfo& info, const text::Face& face
                 }
             }
             covered /= 255.0 * kSamples * kSamples;
-            // The field at the pixel's centre, in its texels.
             const float fx =
                 ((static_cast<float>(px) + 0.5F) * texels) - static_cast<float>(field->left) - 0.5F;
             const float fy =
                 ((static_cast<float>(py) + 0.5F) * texels) - static_cast<float>(field->top) - 0.5F;
-            const float distance = (sample(*field, fx, fy) - static_cast<float>(text::kEdgeValue)) /
-                                   text::kStepsPerTexel;
+            const float distance =
+                (get_field_value(*field, fx, fy) - static_cast<float>(text::kEdgeValue)) /
+                text::kStepsPerTexel;
             const float cover = std::clamp((distance / texels) + 0.5F, 0.0F, 1.0F);
             if (covered <= 0.0 && cover <= 0.0F) {
                 continue;

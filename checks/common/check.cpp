@@ -9,13 +9,12 @@ namespace check {
 
 namespace {
 
-// How the checks have gone so far.
 struct Tally {
     int checked = 0;
     int failed = 0;
 };
 
-Tally& tally() {
+Tally& get_tally() {
     static Tally all;
     return all;
 }
@@ -23,22 +22,22 @@ Tally& tally() {
 } // namespace
 
 void expect(bool ok, std::string_view what, std::source_location where) {
-    tally().checked += 1;
+    get_tally().checked += 1;
     if (!ok) {
-        tally().failed += 1;
+        get_tally().failed += 1;
         std::printf("%s:%u: FAILED: %.*s\n", where.file_name(), static_cast<unsigned>(where.line()),
                     static_cast<int>(what.size()), what.data());
     }
 }
 
-int failures() {
-    return tally().failed;
+int count_failures() {
+    return get_tally().failed;
 }
 
-int summary(std::string_view program) {
+int print_summary(std::string_view program) {
     std::printf("%.*s: %d of %d checks passed\n", static_cast<int>(program.size()), program.data(),
-                tally().checked - tally().failed, tally().checked);
-    return tally().failed == 0 ? 0 : 1;
+                get_tally().checked - get_tally().failed, get_tally().checked);
+    return get_tally().failed == 0 ? 0 : 1;
 }
 
 Folder::Folder(std::string_view name) {
@@ -47,7 +46,7 @@ Folder::Folder(std::string_view name) {
             ("ersatsz-" + std::string(name) + "-" +
              std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     if (!error) {
-        empty();
+        clear();
         std::filesystem::create_directories(path_, error);
     }
     if (error) {
@@ -60,7 +59,7 @@ Folder::~Folder() {
     std::filesystem::remove_all(path_, error);
 }
 
-void Folder::empty() {
+void Folder::clear() {
     std::error_code error;
     std::filesystem::remove_all(path_, error);
     std::filesystem::create_directories(path_, error);

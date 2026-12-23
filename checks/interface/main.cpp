@@ -1,14 +1,7 @@
-// Checks the interface's host: that the entry's frame draws what it asks for
-// and is told what the client tells it; that a script changed is taken up;
-// that a script that fails, runs too long or requires itself is reported
-// and drawn instead; that scripts keep their globals to themselves and
-// cannot change the libraries; that the game's own scripts start and draw;
-// and, by checks/interface/ui_check.luau, that the toolkit lays out, keeps
-// state across refreshes and draws windows in order. Works in a folder of
-// its own under the system's temporary folder, and takes it away after. Run
-// from the repository's root.
-//
-//     ersatsz-interfacecheck
+// Checks the interface's host: drawing, requests, reloading a changed script,
+// and reporting a script that fails, runs too long or requires itself. Also
+// starts the game's own scripts, and runs the toolkit's checks in
+// checks/interface/ui_check.luau. Run it from the repository's root.
 
 #include "assets/assets.h"
 #include "common/check.h"
@@ -39,8 +32,7 @@ const settings::Boolean kShown(kShapes, "shown", true, "whether it is shown");
 const settings::Choice<Shape> kShape(kShapes, "shape", Shape::Round,
                                      {{"round", Shape::Round}, {"square", Shape::Square}},
                                      "what it looks like");
-// The client's own setting for main.luau's readout, here on, so that the
-// readout is checked.
+// Turns on the readout in main.luau, so that it is checked too.
 const settings::Section kInterface("interface", "The interface drawn over the game.");
 const settings::Boolean kReadout(kInterface, "readout", true, "show how things stand");
 
@@ -50,7 +42,7 @@ void write(const std::filesystem::path& path, const std::string& text) {
     expect(files::write(path, text), "a file is written");
 }
 
-bool has(const std::string& text, const char* part) {
+bool has_text(const std::string& text, const char* part) {
     return text.find(part) != std::string::npos;
 }
 
@@ -62,20 +54,17 @@ std::size_t count(const std::vector<render::Quad>& drawn, render::Quad::Kind kin
     return found;
 }
 
-// The least the client gives: no more than which frame it is.
-interface::Facts least_facts() {
+interface::Facts make_empty_facts() {
     return {};
 }
 
-// The one thing asked, if one thing was and it is a One.
-template <typename One> const One* only(const std::vector<interface::Request>& asked) {
+// Null unless there is exactly one request and it is a One.
+template <typename One> const One* get_only_request(const std::vector<interface::Request>& asked) {
     return asked.size() == 1 ? std::get_if<One>(&asked.front()) : nullptr;
 }
 
-// One frame of the interface from `folder`'s `entry`, looking for changes
-// first.
-std::vector<render::Quad> frame(interface::Host& host,
-                                const interface::Facts& facts = least_facts()) {
+std::vector<render::Quad> draw_frame(interface::Host& host,
+                                     const interface::Facts& facts = make_empty_facts()) {
     host.reload_if_changed();
     std::vector<render::Quad> drawn;
     host.draw(facts, 640.0F, 360.0F, 1.0F, drawn);
@@ -107,7 +96,7 @@ return {
     interface::Facts facts;
     facts.frame = 1;
     facts.status = {"ab", "c"};
-    std::vector<render::Quad> drawn = frame(host, facts);
+    std::vector<render::Quad> drawn = draw_frame(host, facts);
     expect(host.get_error().empty() && drawn.size() == 4 &&
                count(drawn, render::Quad::Kind::Fill) == 1 && drawn[0].right == 640.0F &&
                drawn[0].bottom == 360.0F && drawn[0].color.a == 0.5F &&
@@ -124,29 +113,29 @@ return {
     end,
 }
 )");
-    drawn = frame(host, facts);
+    drawn = draw_frame(host, facts);
     expect(host.get_error().empty() && count(drawn, render::Quad::Kind::Fill) == 2,
            "a script changed is taken up");
 
     write(folder / "shapes.luau", "return { box = function() error(\"no box\") end }\n");
-    drawn = frame(host, facts);
-    expect(has(host.get_error(), "shapes.luau:1: no box") &&
+    drawn = draw_frame(host, facts);
+    expect(has_text(host.get_error(), "shapes.luau:1: no box") &&
                count(drawn, render::Quad::Kind::Glyph) > 0 &&
                count(drawn, render::Quad::Kind::Fill) == 1,
            "an error in a frame is reported, and drawn instead");
 
     write(folder / "shapes.luau", "return { box = function() error({ code = 1 }) end }\n");
-    drawn = frame(host, facts);
-    expect(has(host.get_error(), "an error that is a table"),
+    drawn = draw_frame(host, facts);
+    expect(has_text(host.get_error(), "an error that is a table"),
            "an error that is not a message is reported as what it is");
     write(folder / "shapes.luau", "error()\nreturn {}\n");
-    drawn = frame(host, facts);
-    expect(has(host.get_error(), "an error that is a nil"),
+    drawn = draw_frame(host, facts);
+    expect(has_text(host.get_error(), "an error that is a nil"),
            "and so is one that is nothing, as the scripts start");
 
     write(folder / "shapes.luau", "return { box = function() while true do end end }\n");
-    drawn = frame(host, facts);
-    expect(has(host.get_error(), "ran too long"), "a script that runs too long is stopped");
+    drawn = draw_frame(host, facts);
+    expect(has_text(host.get_error(), "ran too long"), "a script that runs too long is stopped");
     write(folder / "shapes.luau", R"(
 return {
     box = function()
@@ -156,18 +145,18 @@ return {
     end,
 }
 )");
-    drawn = frame(host, facts);
-    expect(has(host.get_error(), "ran too long"),
+    drawn = draw_frame(host, facts);
+    expect(has_text(host.get_error(), "ran too long"),
            "a script that runs too long is stopped, though it catches its error");
 
     write(folder / "shapes.luau", "return require(\"./main\")\n");
-    drawn = frame(host, facts);
-    expect(has(host.get_error(), "main.luau requires itself"),
+    drawn = draw_frame(host, facts);
+    expect(has_text(host.get_error(), "main.luau requires itself"),
            "a script that requires itself fails");
 
     write(folder / "shapes.luau", "this is not Luau\n");
-    drawn = frame(host, facts);
-    expect(has(host.get_error(), "shapes.luau:1:"), "a script that is not Luau is reported");
+    drawn = draw_frame(host, facts);
+    expect(has_text(host.get_error(), "shapes.luau:1:"), "a script that is not Luau is reported");
 
     write(folder / "shapes.luau", R"(
 shared = 1
@@ -183,7 +172,7 @@ return {
     end,
 }
 )");
-    drawn = frame(host, facts);
+    drawn = draw_frame(host, facts);
     expect(host.get_error().empty() && drawn.empty(),
            "scripts keep their globals to themselves, and cannot change the libraries");
 
@@ -207,7 +196,7 @@ return {
     given.name = "b";
     expect(!host.handle_event(given), "and one it does not is not");
     std::vector<render::Quad> scaled;
-    host.draw(least_facts(), 640.0F, 360.0F, 2.0F, scaled);
+    host.draw(make_empty_facts(), 640.0F, 360.0F, 2.0F, scaled);
     expect(host.get_error().empty() && !scaled.empty() && scaled[0].left == 1.0F &&
                scaled[0].right == 640.0F && scaled[0].bottom == 360.0F,
            "at twice the scale, the scripts' picture is half the size, its rectangles' edges on "
@@ -237,7 +226,7 @@ return {
     end,
 }
 )");
-    drawn = frame(host);
+    drawn = draw_frame(host);
     const auto box_is = [&](std::size_t i, float left, float top, float right, float bottom) {
         return i < drawn.size() && drawn[i].left == left && drawn[i].top == top &&
                drawn[i].right == right && drawn[i].bottom == bottom;
@@ -267,18 +256,19 @@ return {
     end,
 }
 )");
-    drawn = frame(host);
-    // Two glyphs plain, then a glow, a shadow, an outline and the glyphs.
+    drawn = draw_frame(host);
     expect(host.get_error().empty() && drawn.size() == 10,
            "text with effects is drawn as its glyphs, after a glow, a shadow and an outline of "
            "them");
+    // A glow, a shadow and an outline, and the two glyphs.
     if (drawn.size() == 10) {
         const render::Quad& plain = drawn[0];
         const render::Quad& glow = drawn[2];
         const render::Quad& shadow = drawn[4];
         const render::Quad& outline = drawn[6];
         const render::Quad& glyph = drawn[8];
-        // 12 pixels to the em: the fields reach 12 texels at 48 to the em.
+        // At 12 pixels to the em, the 12 texels a field reaches at 48 are 3
+        // pixels.
         const float reach = 3.0F;
         expect(glyph.left == plain.left && glyph.weight == plain.weight &&
                    outline.left == plain.left && outline.weight == plain.weight + 1.0F &&
@@ -302,7 +292,7 @@ return {
 )");
     host.reload_if_changed();
     drawn.clear();
-    host.draw(least_facts(), 1280.0F, 720.0F, 2.0F, drawn);
+    host.draw(make_empty_facts(), 1280.0F, 720.0F, 2.0F, drawn);
     expect(host.get_error().empty() && drawn.size() == 6 &&
                drawn[2].weight == drawn[0].weight + 2.0F,
            "an effect's size left out is points, as one given is");
@@ -311,13 +301,10 @@ return {
 local host = require("@host")
 return { frame = function() host.draw_text(0, 30, "Hi", 12, { 1, 1, 1 }, { outline = { width = 1 } }) end }
 )");
-    drawn = frame(host);
-    expect(has(host.get_error(), "an effect has a color"),
+    drawn = draw_frame(host);
+    expect(has_text(host.get_error(), "an effect has a color"),
            "an effect without a colour is an error");
 
-    // What the client says comes as tables of its fields by name, a list
-    // as an array, and what there is none of left out; and what a script
-    // asks goes back as the thing it named, with what went with it.
     write(folder / "main.luau", R"(
 local host = require("@host")
 return {
@@ -330,49 +317,48 @@ return {
 }
 )");
     host.reload_if_changed();
-    interface::Facts told = least_facts();
+    interface::Facts told = make_empty_facts();
     told.joining.emplace();
     told.joining->busy = true;
     told.joining->characters = {
         {.number = 1, .name = "Ann", .done = 0, .played = 0, .playing = true},
         {.number = 4, .name = "Bea", .done = 2, .played = 9, .playing = false},
     };
-    drawn = frame(host, told);
+    drawn = draw_frame(host, told);
     const std::vector<interface::Request> asked = host.take_requests();
-    expect(host.get_error().empty() && only<interface::Join>(asked) != nullptr &&
-               only<interface::Join>(asked)->character == 4,
+    expect(host.get_error().empty() && get_only_request<interface::Join>(asked) != nullptr &&
+               get_only_request<interface::Join>(asked)->character == 4,
            "what the client says is a table of its fields, and what is asked comes back whole");
     write(folder / "main.luau", R"(
 local host = require("@host")
 return { frame = function() host.request({ what = "jion", character = 4 }) end }
 )");
-    drawn = frame(host);
-    expect(has(host.get_error(), "nothing there is to ask") && host.take_requests().empty(),
+    drawn = draw_frame(host);
+    expect(has_text(host.get_error(), "nothing there is to ask") && host.take_requests().empty(),
            "asking for what there is no such thing as is an error");
     write(folder / "main.luau", R"(
 local host = require("@host")
 return { frame = function() host.request({ what = "join", character = "four" }) end }
 )");
-    drawn = frame(host);
-    expect(has(host.get_error(), "nothing there is to ask") && host.take_requests().empty(),
+    drawn = draw_frame(host);
+    expect(has_text(host.get_error(), "nothing there is to ask") && host.take_requests().empty(),
            "and so is asking with something of the wrong kind");
 
     write(folder / "main.luau", R"(
 local host = require("@host")
 return { frame = function() host.unclip() end }
 )");
-    drawn = frame(host);
-    expect(has(host.get_error(), "nothing is clipped"),
+    drawn = draw_frame(host);
+    expect(has_text(host.get_error(), "nothing is clipped"),
            "unclipping what is not clipped is an error");
 
     write(folder / "main.luau", "return {}\n");
-    drawn = frame(host, facts);
-    expect(has(host.get_error(), "no frame function"),
+    drawn = draw_frame(host, facts);
+    expect(has_text(host.get_error(), "no frame function"),
            "an entry with no frame function is reported");
 }
 
-// The game's own scripts, as they are in the repository, start and draw with
-// what the client tells them.
+// Draws the game's own scripts from the repository.
 void check_own(text::Fonts& fonts, text::FaceId face) {
     const std::filesystem::path own = assets::find("interface");
     interface::Host main(own, "main", fonts, face);
@@ -387,21 +373,18 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
         .screen_ms = 0.25,
         .tick_ms = 0.01,
     };
-    std::vector<render::Quad> drawn = frame(main, facts);
+    std::vector<render::Quad> drawn = draw_frame(main, facts);
     expect(main.get_error().empty() && count(drawn, render::Quad::Kind::Glyph) > 0,
            "main.luau draws the readout");
-    drawn = frame(main, untimed);
+    drawn = draw_frame(main, untimed);
     expect(main.get_error().empty() && count(drawn, render::Quad::Kind::Glyph) > 0,
            "main.luau draws the readout before the frames have been timed");
     const std::size_t readout = drawn.size();
     expect(main.handle_event({.kind = "key_down", .name = "f1", .text = ""}),
            "main.luau takes F1, to open the menu");
-    drawn = frame(main, facts);
+    drawn = draw_frame(main, facts);
     expect(main.get_error().empty() && drawn.size() > readout + 20,
            "and draws the menu over the readout");
-    // A player joining a world that is kept says who they are and chooses
-    // a character, a page at a time; each page opens with the first thing
-    // to choose in focus, and what is chosen is asked of the game.
     const auto show_menu = [&] {
         static_cast<void>(main.handle_event({.kind = "action", .name = "show_menu", .text = ""}));
     };
@@ -415,29 +398,25 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     const auto type = [&](const char* text) {
         static_cast<void>(main.handle_event({.kind = "text", .name = "", .text = text}));
     };
-    // The menu has another player added, who says what they will play
-    // with.
     interface::Facts roomy = untimed;
     roomy.may_add_player = true;
-    static_cast<void>(frame(main, untimed));
+    static_cast<void>(draw_frame(main, untimed));
     show_menu();
-    static_cast<void>(frame(main, roomy));
+    static_cast<void>(draw_frame(main, roomy));
     key("down");
     static_cast<void>(press("south"));
     std::vector<interface::Request> added = main.take_requests();
-    expect(main.get_error().empty() && only<interface::AddPlayer>(added) != nullptr,
+    expect(main.get_error().empty() && get_only_request<interface::AddPlayer>(added) != nullptr,
            "it asks for another player, when there is room for one");
     roomy.may_add_player = false;
     roomy.joining.emplace();
     roomy.joining->page = "device";
-    expect(main.get_error().empty() && frame(main, roomy).size() > readout + 5,
+    expect(main.get_error().empty() && draw_frame(main, roomy).size() > readout + 5,
            "who is asked what they will play with");
     static_cast<void>(press("east"));
     added = main.take_requests();
-    expect(only<interface::Back>(added) != nullptr, "and may go back");
-    static_cast<void>(frame(main, untimed));
-    // The controls: all of them, and one, whose first button is what it is
-    // bound to.
+    expect(get_only_request<interface::Back>(added) != nullptr, "and may go back");
+    static_cast<void>(draw_frame(main, untimed));
     interface::Facts controls = untimed;
     controls.controls.emplace();
     controls.controls->device = "gamepad";
@@ -451,12 +430,12 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
         .changed = false,
         .shared = true,
     });
-    expect(frame(main, controls).size() > readout + 20 && main.get_error().empty(),
+    expect(draw_frame(main, controls).size() > readout + 20 && main.get_error().empty(),
            "main.luau shows the controls");
     key("tab");
     static_cast<void>(press("south"));
     std::vector<interface::Request> changing = main.take_requests();
-    const auto* chosen = only<interface::EditControl>(changing);
+    const auto* chosen = get_only_request<interface::EditControl>(changing);
     expect(chosen != nullptr && chosen->layer == "world" && chosen->name == "jump",
            "one of which can be chosen");
     controls.controls->editing.emplace();
@@ -464,19 +443,20 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     controls.controls->editing->bound = {
         {.label = "Cross", .way = "press", .shared = "Fly", .needed = false},
     };
-    static_cast<void>(frame(main, controls));
+    static_cast<void>(draw_frame(main, controls));
     static_cast<void>(press("south"));
     changing = main.take_requests();
-    expect(only<interface::Bind>(changing) != nullptr &&
-               only<interface::Bind>(changing)->which == 1,
+    expect(get_only_request<interface::Bind>(changing) != nullptr &&
+               get_only_request<interface::Bind>(changing)->which == 1,
            "to be bound to something else");
     controls.controls->editing->asked = "Press a button.";
-    static_cast<void>(frame(main, controls));
+    static_cast<void>(draw_frame(main, controls));
     key("escape");
     changing = main.take_requests();
-    expect(main.get_error().empty() && only<interface::StopBinding>(changing) != nullptr,
+    expect(main.get_error().empty() &&
+               get_only_request<interface::StopBinding>(changing) != nullptr,
            "or not, after all");
-    static_cast<void>(frame(main, untimed));
+    static_cast<void>(draw_frame(main, untimed));
     interface::Facts joining = untimed;
     joining.joining.emplace();
     joining.joining->device = "a gamepad";
@@ -488,7 +468,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
         joining.joining->busy = busy;
         joining.joining->account = account;
         joining.joining->name = name;
-        return frame(main, joining);
+        return draw_frame(main, joining);
     };
     static_cast<void>(main.take_requests());
     drawn = at_page("accounts", "", false, "", "");
@@ -497,50 +477,45 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
            "main.luau shows a player who is joining the accounts remembered here");
     expect(press("south"), "the window takes the gamepad's button");
     std::vector<interface::Request> requests = main.take_requests();
-    expect(only<interface::LoginSaved>(requests) != nullptr &&
-               only<interface::LoginSaved>(requests)->name == "ann",
+    expect(get_only_request<interface::LoginSaved>(requests) != nullptr &&
+               get_only_request<interface::LoginSaved>(requests)->name == "ann",
            "which chooses the first account, and asks the game for it");
     static_cast<void>(press("east"));
     requests = main.take_requests();
-    expect(only<interface::Back>(requests) != nullptr,
+    expect(get_only_request<interface::Back>(requests) != nullptr,
            "going back asks the game for the page before");
-    // A name and a password: the name as it was last asked for; what is
-    // typed for the password is not drawn as it is; and being remembered
-    // is asked for, or it is not done.
     drawn = at_page("login", "", false, "", "ann");
     key("tab");
     type("hush");
-    const std::size_t typed = count(frame(main, joining), render::Quad::Kind::Glyph);
+    const std::size_t typed = count(draw_frame(main, joining), render::Quad::Kind::Glyph);
     type("!");
-    const std::size_t more = count(frame(main, joining), render::Quad::Kind::Glyph);
+    const std::size_t more = count(draw_frame(main, joining), render::Quad::Kind::Glyph);
     key("tab");
     key("tab");
     static_cast<void>(press("south"));
     requests = main.take_requests();
-    const auto* login = only<interface::Login>(requests);
+    const auto* login = get_only_request<interface::Login>(requests);
     expect(main.get_error().empty() && more == typed + 1 && login != nullptr &&
                login->name == "ann" && login->password == "hush!" && !login->remember,
            "logging in asks the game with the name and the password, a star drawn a letter, "
            "and not to be remembered");
     drawn = at_page("login", "That's not the right password.", false, "", "ann");
-    // From the button, round past going back and the name to the password,
-    // which is empty again.
     key("tab");
     key("tab");
     key("tab");
     type("again");
     key("tab");
-    const std::size_t clear = frame(main, joining).size();
+    const std::size_t clear = draw_frame(main, joining).size();
     static_cast<void>(press("south"));
-    const std::size_t ticked = frame(main, joining).size();
+    const std::size_t ticked = draw_frame(main, joining).size();
     static_cast<void>(press("south"));
-    expect(ticked > clear && frame(main, joining).size() == clear,
+    expect(ticked > clear && draw_frame(main, joining).size() == clear,
            "the box to be remembered shows its tick, and can be cleared again");
     static_cast<void>(press("south"));
     key("tab");
     static_cast<void>(press("south"));
     requests = main.take_requests();
-    login = only<interface::Login>(requests);
+    login = get_only_request<interface::Login>(requests);
     expect(main.get_error().empty() && login != nullptr && login->password == "again" &&
                login->remember,
            "and with the box ticked, to be remembered");
@@ -549,7 +524,6 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     static_cast<void>(press("east"));
     expect(main.get_error().empty() && main.take_requests().empty(),
            "while the game is busy with what was asked, nothing more is");
-    // The account's characters, by name.
     joining.joining->characters = {
         {.number = 1, .name = "Ann", .done = 2, .played = 90, .playing = true},
         {.number = 4, .name = "Bea of Dale", .done = 0, .played = 3725, .playing = false},
@@ -557,70 +531,66 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     drawn = at_page("characters", "", false, "ann", "");
     static_cast<void>(press("south"));
     requests = main.take_requests();
-    expect(main.get_error().empty() && only<interface::Join>(requests) != nullptr &&
-               only<interface::Join>(requests)->character == 4,
+    expect(main.get_error().empty() && get_only_request<interface::Join>(requests) != nullptr &&
+               get_only_request<interface::Join>(requests)->character == 4,
            "the characters page chooses the first character nobody is playing");
     key("tab");
     static_cast<void>(press("south"));
     requests = main.take_requests();
-    expect(only<interface::NamePage>(requests) != nullptr,
+    expect(get_only_request<interface::NamePage>(requests) != nullptr,
            "and a new character is asked for from there");
     drawn = at_page("name", "", false, "ann", "");
     type("Cy");
     key("tab");
     static_cast<void>(press("south"));
     requests = main.take_requests();
-    expect(main.get_error().empty() && only<interface::JoinNew>(requests) != nullptr &&
-               only<interface::JoinNew>(requests)->name == "Cy",
+    expect(main.get_error().empty() && get_only_request<interface::JoinNew>(requests) != nullptr &&
+               get_only_request<interface::JoinNew>(requests)->name == "Cy",
            "which is asked of the game by the name typed for it");
-    drawn = frame(main, untimed);
+    drawn = draw_frame(main, untimed);
     expect(main.get_error().empty() && drawn.size() < choosing,
            "and the window is gone once nobody is choosing");
-    // The menu: the first of its choices has the focus, and what is chosen
-    // is asked of the game; joining asks where first.
     interface::Facts at_menu = untimed;
     at_menu.menu = interface::Menu{.told = "", .busy = false, .address = "somewhere:7"};
-    drawn = frame(main, at_menu);
+    drawn = draw_frame(main, at_menu);
     const std::size_t choices = drawn.size();
     static_cast<void>(press("south"));
     requests = main.take_requests();
     expect(main.get_error().empty() && choices > readout + 20 &&
-               only<interface::Play>(requests) != nullptr,
+               get_only_request<interface::Play>(requests) != nullptr,
            "main.luau shows the menu, whose first choice is to play");
     key("tab");
     key("tab");
     static_cast<void>(press("south"));
-    drawn = frame(main, at_menu);
-    // Past where the host is, which is as it was last, to the button.
+    drawn = draw_frame(main, at_menu);
     key("tab");
     key("tab");
     static_cast<void>(press("south"));
     requests = main.take_requests();
-    expect(main.get_error().empty() && only<interface::Connect>(requests) != nullptr &&
-               only<interface::Connect>(requests)->address == "somewhere:7",
+    expect(main.get_error().empty() && get_only_request<interface::Connect>(requests) != nullptr &&
+               get_only_request<interface::Connect>(requests)->address == "somewhere:7",
            "connecting asks the game with where the server is");
     at_menu.menu = interface::Menu{.told = "Connecting...", .busy = true, .address = "somewhere:7"};
-    drawn = frame(main, at_menu);
+    drawn = draw_frame(main, at_menu);
     key("tab");
     static_cast<void>(press("south"));
     requests = main.take_requests();
-    expect(main.get_error().empty() && only<interface::Cancel>(requests) != nullptr,
+    expect(main.get_error().empty() && get_only_request<interface::Cancel>(requests) != nullptr,
            "and while the game is finding the server there is only not to, after all");
-    drawn = frame(main, untimed);
+    drawn = draw_frame(main, untimed);
     expect(main.get_error().empty() && drawn.size() < choices,
            "the menu is gone once the game is on");
     interface::Host sample(own, "text_sample", fonts, face);
-    drawn = frame(sample);
+    drawn = draw_frame(sample);
     expect(sample.get_error().empty() && count(drawn, render::Quad::Kind::Glyph) > 0,
            "text_sample.luau draws");
     interface::Host gallery(own, "gallery", fonts, face);
-    drawn = frame(gallery);
+    drawn = draw_frame(gallery);
     expect(gallery.get_error().empty() && count(drawn, render::Quad::Kind::Glyph) > 0,
            "gallery.luau draws");
 }
 
-// The menu of a game being played and the one the game begins with: what they
-// open, and going back from it.
+// The menu during a game, and the one the game starts with.
 void check_menus(text::Fonts& fonts, text::FaceId face) {
     interface::Host main(assets::find("interface"), "main", fonts, face);
     interface::Facts untimed;
@@ -634,106 +604,104 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     const auto press = [&](const char* button) {
         return main.handle_event({.kind = "pad_down", .name = button, .text = ""});
     };
-    // The menu: the settings, back from them to the menu with them in
-    // focus, and from there to quit; and closed with all it opened.
-    const std::size_t closed = frame(main, untimed).size();
+    const std::size_t closed = draw_frame(main, untimed).size();
     show_menu();
-    const std::size_t menu = frame(main, untimed).size();
+    const std::size_t menu = draw_frame(main, untimed).size();
     key("down");
     key("down");
     static_cast<void>(press("south"));
-    static_cast<void>(frame(main, untimed));
-    const std::size_t panel = frame(main, untimed).size();
+    static_cast<void>(draw_frame(main, untimed));
+    const std::size_t panel = draw_frame(main, untimed).size();
     static_cast<void>(press("east"));
     expect(main.get_error().empty() && menu > closed && panel > menu &&
-               frame(main, untimed).size() == menu,
+               draw_frame(main, untimed).size() == menu,
            "the menu opens the settings, and is gone back to from them");
     key("down");
     static_cast<void>(press("south"));
     const std::vector<interface::Request> quitting = main.take_requests();
-    expect(only<interface::Quit>(quitting) != nullptr, "and asks to quit");
+    expect(get_only_request<interface::Quit>(quitting) != nullptr, "and asks to quit");
     key("up");
     static_cast<void>(press("south"));
-    static_cast<void>(frame(main, untimed));
+    static_cast<void>(draw_frame(main, untimed));
     show_menu();
-    expect(frame(main, untimed).size() == closed, "what opens it closes what it opened");
+    expect(draw_frame(main, untimed).size() == closed, "what opens it closes what it opened");
     interface::Facts begun_there = untimed;
     begun_there.may_leave = true;
-    static_cast<void>(frame(main, begun_there));
+    static_cast<void>(draw_frame(main, begun_there));
     show_menu();
     key("down");
     key("down");
     key("down");
     static_cast<void>(press("south"));
     const std::vector<interface::Request> leaving = main.take_requests();
-    expect(only<interface::MainMenu>(leaving) != nullptr,
+    expect(get_only_request<interface::MainMenu>(leaving) != nullptr,
            "it can be left for the menu the game began at, if it did");
     show_menu();
     interface::Facts at_menu = untimed;
     at_menu.menu = interface::Menu{.told = "", .busy = false, .address = ""};
-    const std::size_t choices = frame(main, at_menu).size();
+    const std::size_t choices = draw_frame(main, at_menu).size();
     show_menu();
-    expect(frame(main, at_menu).size() == choices, "over which the menu of a game does not open");
+    expect(draw_frame(main, at_menu).size() == choices,
+           "over which the menu of a game does not open");
     key("down");
     key("down");
     key("down");
     key("down");
     static_cast<void>(press("south"));
-    static_cast<void>(frame(main, at_menu));
-    const std::size_t set = frame(main, at_menu).size();
+    static_cast<void>(draw_frame(main, at_menu));
+    const std::size_t set = draw_frame(main, at_menu).size();
     static_cast<void>(press("east"));
-    static_cast<void>(frame(main, at_menu));
-    expect(main.get_error().empty() && set != choices && frame(main, at_menu).size() == choices,
+    static_cast<void>(draw_frame(main, at_menu));
+    expect(main.get_error().empty() && set != choices &&
+               draw_frame(main, at_menu).size() == choices,
            "it opens the settings too, and is back after them");
 }
 
-// The window of what a character holds: each object to be used or put down,
-// and the window its player's to close.
 void check_inventory(text::Fonts& fonts, text::FaceId face) {
     interface::Host main(assets::find("interface"), "main", fonts, face);
     interface::Facts untimed;
     untimed.frame = 12;
-    const std::size_t readout = frame(main, untimed).size();
+    const std::size_t readout = draw_frame(main, untimed).size();
     const auto press = [&](const char* button) {
         return main.handle_event({.kind = "pad_down", .name = button, .text = ""});
     };
     interface::Facts carrying = untimed;
     carrying.inventory.emplace();
-    const std::size_t nothing = frame(main, carrying).size();
+    const std::size_t nothing = draw_frame(main, carrying).size();
     expect(main.get_error().empty() && nothing > readout,
            "main.luau shows that a character has nothing");
     carrying.inventory->objects = {
         {.id = 70, .kind = "key", .carrying = {{.name = "lock", .value = "2"}}},
         {.id = 71, .kind = "key", .carrying = {{.name = "lock", .value = "3"}}},
     };
-    static_cast<void>(frame(main, carrying));
-    expect(main.get_error().empty() && frame(main, carrying).size() > nothing + 20,
+    static_cast<void>(draw_frame(main, carrying));
+    expect(main.get_error().empty() && draw_frame(main, carrying).size() > nothing + 20,
            "and each object it holds, with what it carries");
     static_cast<void>(main.take_requests());
     static_cast<void>(press("dpad_down"));
     static_cast<void>(press("south"));
     std::vector<interface::Request> handling = main.take_requests();
-    const auto* used = only<interface::UseObject>(handling);
+    const auto* used = get_only_request<interface::UseObject>(handling);
     expect(used != nullptr && used->id == 70, "the first of which can be used");
     static_cast<void>(press("dpad_right"));
     static_cast<void>(press("dpad_down"));
     static_cast<void>(press("south"));
     handling = main.take_requests();
-    const auto* put_down = only<interface::DropObject>(handling);
+    const auto* put_down = get_only_request<interface::DropObject>(handling);
     expect(put_down != nullptr && put_down->id == 71, "and another put down");
     const auto close_inventory = [&] {
         return main.handle_event({.kind = "action", .name = "close_inventory", .text = ""});
     };
     expect(close_inventory(), "what is bound to closing it is taken while it is open");
     handling = main.take_requests();
-    expect(only<interface::CloseInventory>(handling) != nullptr, "and asks for it to be closed");
-    expect(frame(main, untimed).size() == readout && !close_inventory(),
+    expect(get_only_request<interface::CloseInventory>(handling) != nullptr,
+           "and asks for it to be closed");
+    expect(draw_frame(main, untimed).size() == readout && !close_inventory(),
            "and is the game's once it is");
 }
 
-// require("@settings"): the settings listed, and set, with the file written.
 void check_settings(const std::filesystem::path& folder, text::Fonts& fonts, text::FaceId face) {
-    // Kept apart from the scripts, whose folder is watched for changes.
+    // Outside the scripts' folder, which is watched for changes.
     const std::filesystem::path kept = folder / "kept";
     std::error_code failed;
     std::filesystem::create_directories(kept, failed);
@@ -762,18 +730,18 @@ assert(settings.count_changes() == before + 2, "changes count what was set")
 return { frame = function() end }
 )");
     interface::Host host(folder, "main", fonts, face);
-    frame(host);
+    draw_frame(host);
     if (!host.get_error().empty()) {
         std::printf("FAILED: %s\n", host.get_error().c_str());
     }
     const std::string text = files::read(file).value_or("");
     expect(host.get_error().empty() && kSize.get() == 4.0F && kShape.get() == Shape::Square &&
-               has(text, R"(shape = "square", -- default "round")") && has(text, "-- size = 2.5,"),
+               has_text(text, R"(shape = "square", -- default "round")") &&
+               has_text(text, "-- size = 2.5,"),
            "the scripts see the settings and set them, and what they keep is written to the file");
     settings::load(std::nullopt);
 }
 
-// The toolkit's own checks, run beside the game's scripts in `folder`.
 void check_toolkit(const std::filesystem::path& folder, text::Fonts& fonts, text::FaceId face) {
     std::error_code failed;
     for (const std::filesystem::path& from :
@@ -784,7 +752,7 @@ void check_toolkit(const std::filesystem::path& folder, text::Fonts& fonts, text
         }
     }
     interface::Host host(folder, "ui_check", fonts, face);
-    const std::vector<render::Quad> drawn = frame(host);
+    const std::vector<render::Quad> drawn = draw_frame(host);
     if (!host.get_error().empty()) {
         std::printf("FAILED: %s\n", host.get_error().c_str());
     }
@@ -794,8 +762,7 @@ void check_toolkit(const std::filesystem::path& folder, text::Fonts& fonts, text
 }
 
 int run() {
-    // What the host reports on the way, every error made here on purpose,
-    // is expected; only what this program says is wanted.
+    // The host reports the errors made here on stderr, which is expected.
     if (std::freopen("/dev/null", "w", stderr) == nullptr) {
         std::printf("ersatsz-interfacecheck: what the host reports is shown\n");
     }
@@ -806,19 +773,19 @@ int run() {
         return 1;
     }
     check::Folder folder("interfacecheck");
-    check_drawing(folder.path(), fonts, *face);
-    folder.empty();
-    check_toolkit(folder.path(), fonts, *face);
-    folder.empty();
-    check_settings(folder.path(), fonts, *face);
+    check_drawing(folder.get_path(), fonts, *face);
+    folder.clear();
+    check_toolkit(folder.get_path(), fonts, *face);
+    folder.clear();
+    check_settings(folder.get_path(), fonts, *face);
     check_own(fonts, *face);
     check_menus(fonts, *face);
     check_inventory(fonts, *face);
-    return check::summary("ersatsz-interfacecheck");
+    return check::print_summary("ersatsz-interfacecheck");
 }
 
 } // namespace
 
 int main() {
-    return check::guarded(run);
+    return check::run_checks(run);
 }

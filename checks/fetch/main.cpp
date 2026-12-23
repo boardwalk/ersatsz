@@ -1,12 +1,7 @@
-// Checks the files the game fetches rather than carries. That a file
-// sealed opens into what it was, and nothing else does: not one changed,
-// cut short or sealed by another key; that hashes are BLAKE2b's, by which
-// published files are named. That a manifest is read, and one that is not
-// one is not. And that fetching, from a folder by a file:// URL in place of
-// the server, leaves the cache with what the manifest names and nothing
-// else, fetches only what it lacks, and keeps nothing that is not what the
-// manifest says. Works in a folder of its own under the system's temporary
-// folder, which it takes away after; touches no network.
+// Checks the files the game downloads. A sealed file must open to its original,
+// and a changed, shortened or wrongly keyed one must not open. Fetching, from a
+// file:// URL in place of the server, must leave exactly the manifest's files
+// in the cache and fetch only what is missing.
 
 #include "assets/assets.h"
 #include "common/check.h"
@@ -25,7 +20,7 @@ namespace {
 
 using check::expect;
 
-void checks_sealing() {
+void check_sealing() {
     expect(seal::compute_hash("") ==
                    "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8" &&
                seal::compute_hash("abc") ==
@@ -52,7 +47,7 @@ void checks_sealing() {
     expect(!seal::unseal(std::string(once.size(), 'x')), "nor one not sealed by the key");
 }
 
-void checks_manifest() {
+void check_manifest() {
     const std::string hash(64, 'a');
     const std::optional<assets::Manifest> read = assets::parse_manifest(
         "# a note\nfrom https://example.com/x\n\nworld.map 12 " + hash + " # and another\n");
@@ -66,8 +61,7 @@ void checks_manifest() {
            "and what is not one is not");
 }
 
-// What is in a folder, by name.
-std::set<std::string> in(const std::filesystem::path& folder) {
+std::set<std::string> get_file_names(const std::filesystem::path& folder) {
     std::set<std::string> names;
     std::error_code error;
     for (std::filesystem::directory_iterator at(folder, error), end; !error && at != end;
@@ -77,7 +71,7 @@ std::set<std::string> in(const std::filesystem::path& folder) {
     return names;
 }
 
-void checks_fetching(const check::Folder& folder) {
+void check_fetching(const check::Folder& folder) {
     const std::filesystem::path server = folder / "server";
     const std::filesystem::path cache = folder / "cache";
     const std::string far = "what is fetched, " + std::string(5000, 'f');
@@ -96,7 +90,8 @@ void checks_fetching(const check::Folder& folder) {
     const fetch::IsShipped only_near = [](std::string_view name) { return name == "near"; };
 
     expect(fetch::update_cache(manifest, cache, only_near) &&
-               in(cache) == std::set<std::string>{far_hash} && files::read(cache / far_hash) == far,
+               get_file_names(cache) == std::set<std::string>{far_hash} &&
+               files::read(cache / far_hash) == far,
            "what is not carried is fetched, opened and kept by its hash; nothing else is kept");
 
     std::filesystem::remove(server / far_hash);
@@ -105,11 +100,11 @@ void checks_fetching(const check::Folder& folder) {
 
     const fetch::IsShipped all = [](std::string_view) { return true; };
     expect(files::write(cache / "stray", "x") && fetch::update_cache(manifest, cache, all) &&
-               in(cache).contains("stray"),
+               get_file_names(cache).contains("stray"),
            "when everything is carried, the cache is not looked at");
 
-    // One changed on the server, one missing from it, and one that opens
-    // into something else than the manifest says.
+    // One file changed on the server, one missing, and one with contents that
+    // do not match the manifest.
     const std::string other = "something else";
     std::string changed = seal::seal(other);
     changed[changed.size() / 2] = static_cast<char>(changed[changed.size() / 2] + 1);
@@ -134,14 +129,14 @@ void checks_fetching(const check::Folder& folder) {
 
 int run() {
     const check::Folder folder("fetchcheck");
-    checks_sealing();
-    checks_manifest();
-    checks_fetching(folder);
-    return check::summary("ersatsz-fetchcheck");
+    check_sealing();
+    check_manifest();
+    check_fetching(folder);
+    return check::print_summary("ersatsz-fetchcheck");
 }
 
 } // namespace
 
 int main() {
-    return check::guarded(run);
+    return check::run_checks(run);
 }

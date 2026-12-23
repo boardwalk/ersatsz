@@ -486,7 +486,7 @@ believe, the encryption step"). My split: (a) sealing; (b) accounts.
 - (a) built (uncommitted when written). Monocypher 4.0.3 pinned in
   build.py (`vendor/monocypher`, one C file; CC0 or BSD-2; checked on
   monocypher.org that day: `crypto_aead_init_ietf` and one write is RFC
-  8439). `net/noise.h`: `Key`, `KeyPair`, `keys_of`, `random_key`,
+  8439). `net/noise.h`: `Key`, `KeyPair`, `make_key_pair`, `generate_random_key`,
   `written`/`key_of` (hex), `seal`/`unseal` (ChaCha20-Poly1305, nonce
   four noughts and a 64-bit number), `Handshake` (Noise_XX_25519_
   ChaChaPoly_BLAKE2b, HMAC-BLAKE2b by hand). Checked byte for byte

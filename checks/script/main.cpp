@@ -1,20 +1,9 @@
-// Checks that number arithmetic in a Luau script gives the same bits on every
-// machine. The script below does the arithmetic and hands each result to
-// emit(); this program hashes what it is given and prints the checksum, which
-// `build.py check` compares with the recorded one.
-//
-//     ersatsz-scriptcheck          print the checksum
-//     ersatsz-scriptcheck --dump   also print every value, to diff two machines
-//
-// Only operations whose result the floating-point standard fixes are here:
-// + - * / % //, square root, rounding, comparisons, and conversion to and from
-// decimal text. Left out on purpose, because their results are not fixed:
-//   - sin, cos, exp, log, pow and the ^ operator, which come from the
-//     platform's maths library;
-//   - the sign and payload bits of a NaN, which differ between x86 and ARM
-//     (emit() hashes every NaN as the same value);
-//   - converting a number that does not fit to an integer, as bit32 does.
-// The simulation's scripts will need their own answer for each of those.
+// Checks that arithmetic in Luau gives the same bits on every machine. The
+// script hands each result to emit(), and the program prints a checksum that
+// `build.py check` compares with the recorded one. With --dump it also prints
+// every value. Only operations with a result fixed by the floating-point
+// standard are here. That leaves out sin, cos, exp, log, pow and ^, the sign
+// and payload of a NaN, and converting a number that does not fit an integer.
 
 #include "lua.h"
 #include "luacode.h"
@@ -161,8 +150,8 @@ void add_byte(Report& report, unsigned char byte) {
     report.hash = sim::hash_bytes(report.hash, byte, 1);
 }
 
-// emit(value): adds a number or a string to the report.
-int emit(lua_State* state) {
+// The script's emit(value). Every NaN is hashed as the same value.
+int add_value(lua_State* state) {
     auto* report = static_cast<Report*>(lua_touserdata(state, lua_upvalueindex(1)));
     if (lua_type(state, 1) == LUA_TNUMBER) {
         const double number = lua_tonumber(state, 1);
@@ -200,14 +189,14 @@ int main(int argc, char** argv) {
     lua_State* state = luaL_newstate();
     luaL_openlibs(state);
     lua_pushlightuserdata(state, &report);
-    lua_pushcclosure(state, emit, "emit", 1);
+    lua_pushcclosure(state, add_value, "emit", 1);
     lua_setglobal(state, "emit");
     luaL_sandbox(state);
 
     std::size_t bytecode_size = 0;
     char* bytecode = luau_compile(kScript.data(), kScript.size(), nullptr, &bytecode_size);
-    // A script that does not compile comes back as bytecode that reports the
-    // error when loaded, so one check covers both.
+    // A script that does not compile comes back as bytecode that raises the
+    // error when loaded, so this covers both.
     const bool loaded = luau_load(state, "=scriptcheck", bytecode, bytecode_size, 0) == 0;
     std::free(bytecode);
     if (!loaded || lua_pcall(state, 0, 0, 0) != 0) {

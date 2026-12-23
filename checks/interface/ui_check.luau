@@ -1,7 +1,7 @@
--- Checks the toolkit's layout and refresh (assets/interface/ui.luau).
--- ersatsz-interfacecheck runs it as an entry, beside the game's own
--- scripts. Its frame fails, saying which checks did, if any does; and draws
--- two windows over each other, whose order the program checks.
+-- Checks the interface toolkit (assets/interface/ui.luau). Run by
+-- ersatsz-interfacecheck beside the game's own scripts. Its frame raises an
+-- error that lists the failed checks, or draws two windows that overlap, so
+-- that the program can check their order.
 
 local host = require("@host")
 local ui = require("./ui")
@@ -14,34 +14,34 @@ local function expect(ok, what)
     end
 end
 
-local function box(node)
+local function write_box(node)
     return `{node.x},{node.y} {node.w}x{node.h}`
 end
 
 local function check_rows_and_columns()
     local a, b = ui.space({ width = 10, height = 5 }), ui.space({ width = 20, height = 9 })
     local row = ui.arrange(ui.row({ gap = 4, a, b }), 0, 0)
-    expect(box(row) == "0,0 34x9", "a row is as wide as its children and gaps, as high as the highest")
-    expect(box(a) == "0,2 10x5" and box(b) == "14,0 20x9", "a row puts its children side by side, centred")
+    expect(write_box(row) == "0,0 34x9", "a row is as wide as its children and gaps, as high as the highest")
+    expect(write_box(a) == "0,2 10x5" and write_box(b) == "14,0 20x9", "a row puts its children side by side, centred")
 
     local top, middle, bottom = ui.space({ height = 10 }), ui.space({ fill = true }), ui.space({ height = 10 })
     local column = ui.arrange(ui.column({ gap = 0, top, middle, bottom }), 0, 0, 50, 100)
     expect(
-        box(top) == "0,0 50x10" and box(middle) == "0,10 50x80" and box(bottom) == "0,90 50x10",
+        write_box(top) == "0,0 50x10" and write_box(middle) == "0,10 50x80" and write_box(bottom) == "0,90 50x10",
         "down a column, a child that fills takes the room left, and every child the column's width"
     )
 
     local narrow = ui.space({ width = 7, height = 3, fill_across = false })
     ui.arrange(ui.column({ narrow }), 0, 0, 50, 20)
-    expect(box(narrow) == "0,0 7x3", "a child that does not fill across keeps its own width")
+    expect(write_box(narrow) == "0,0 7x3", "a child that does not fill across keeps its own width")
 
     local tall = ui.space({ width = 5, height = 2, fill_across = true })
     ui.arrange(ui.row({ tall, ui.space({ width = 5, height = 12 }) }), 0, 0)
-    expect(box(tall) == "0,0 5x12", "across a row, a child that fills across takes its height")
+    expect(write_box(tall) == "0,0 5x12", "across a row, a child that fills across takes its height")
 
     local inside = ui.space({ width = 10, height = 10 })
     local padded = ui.arrange(ui.column({ pad = 5, ground = { 0, 0, 0 }, inside }), 3, 4)
-    expect(box(padded) == "3,4 20x20" and box(inside) == "8,9 10x10", "pad is room inside the edges")
+    expect(write_box(padded) == "3,4 20x20" and write_box(inside) == "8,9 10x10", "pad is room inside the edges")
 
     local shares = { ui.space({ fill = true }), ui.space({ fill = true }), ui.space({ fill = true }) }
     ui.arrange(ui.row({ gap = 0, shares[1], shares[2], shares[3] }), 0.25, 0, 10, 4)
@@ -56,8 +56,8 @@ local function check_stacks_and_text()
     local corner = ui.space({ left = 4, top = 6, width = 3, height = 2 })
     local over = ui.space({ left = 2, top = 1, fill = true })
     local stack = ui.arrange(ui.stack({ corner, over }), 10, 10, 40, 30)
-    expect(box(corner) == "14,16 3x2", "a stack puts a child at its left and top")
-    expect(box(over) == "12,11 38x29", "a child that fills a stack takes the rest of it")
+    expect(write_box(corner) == "14,16 3x2", "a stack puts a child at its left and top")
+    expect(write_box(over) == "12,11 38x29", "a child that fills a stack takes the rest of it")
     expect(stack.nw == 7 and stack.nh == 8, "a stack is as big as its children reach")
 
     local words = ui.text({ "Sphinx of quartz", size = 16 })
@@ -137,7 +137,7 @@ end
 
 local function check_input()
     local clicks = {}
-    local function clicker(name)
+    local function make_clicker(name)
         return ui.space({
             width = 20,
             height = 10,
@@ -153,52 +153,52 @@ local function check_input()
         pad = 0,
         modal = true,
         view = function()
-            return ui.column({ gap = 0, ui.row({ gap = 0, clicker("a"), clicker("b") }), clicker("c") })
+            return ui.column({ gap = 0, ui.row({ gap = 0, make_clicker("a"), make_clicker("b") }), make_clicker("c") })
         end,
         on_back = function(win)
             win.backed = true
         end,
     })
     menu:open()
-    local function node(name)
+    local function get_node(name)
         local row, c = menu.tree.children[1], menu.tree.children[2]
         return ({ a = row.children[1], b = row.children[2], c = c })[name]
     end
-    local function state(name)
-        return ui.get_state(node(name))
+    local function get_state(name)
+        return ui.get_state(get_node(name))
     end
 
     expect(not ui.handle_event({ kind = "mouse_down", name = "left", x = 10, y = 10 }), "a button where there is no window goes to the game")
     expect(not ui.handle_event({ kind = "mouse_up", name = "left", x = 10, y = 10 }), "and so does letting it go")
     expect(not ui.handle_event({ kind = "mouse_move", x = 105, y = 105 }), "the mouse moved over a window goes to the game too")
-    expect(state("a").hovered and menu.tree.state.hovered and not state("b").hovered, "what is under the mouse is hovered")
+    expect(get_state("a").hovered and menu.tree.state.hovered and not get_state("b").hovered, "what is under the mouse is hovered")
     expect(ui.handle_event({ kind = "mouse_down", name = "left", x = 105, y = 105 }), "a button over a window is taken")
-    expect(state("a").pressed, "a widget that can be clicked is pressed")
+    expect(get_state("a").pressed, "a widget that can be clicked is pressed")
     expect(ui.handle_event({ kind = "mouse_up", name = "left", x = 106, y = 104 }), "letting it go is taken")
-    expect(#clicks == 1 and clicks[1] == "a" and not state("a").pressed, "letting go over it clicks it")
+    expect(#clicks == 1 and clicks[1] == "a" and not get_state("a").pressed, "letting go over it clicks it")
 
     ui.handle_event({ kind = "mouse_down", name = "left", x = 105, y = 105 })
     expect(ui.handle_event({ kind = "mouse_move", x = 300, y = 300 }), "the mouse is held while a button is")
-    expect(not state("a").pressed, "a widget is not pressed while the mouse is off it")
+    expect(not get_state("a").pressed, "a widget is not pressed while the mouse is off it")
     ui.handle_event({ kind = "mouse_up", name = "left", x = 300, y = 300 })
     expect(#clicks == 1, "letting go off it does not click it")
     expect(not ui.handle_event({ kind = "mouse_move", x = 300, y = 300 }), "the mouse is let go with the button")
 
     expect(ui.handle_event({ kind = "mouse_down", name = "right", x = 125, y = 105 }), "the right button over a window is taken")
-    expect(not state("b").pressed, "and presses nothing")
+    expect(not get_state("b").pressed, "and presses nothing")
     ui.handle_event({ kind = "mouse_up", name = "right", x = 125, y = 105 })
     expect(ui.handle_event({ kind = "wheel", x = 0, y = 1 }), "the wheel over a window is taken")
 
     ui.handle_event({ kind = "key_down", name = "tab" })
-    expect(state("a").focused, "Tab focuses the first widget that can be clicked")
+    expect(get_state("a").focused, "Tab focuses the first widget that can be clicked")
     ui.handle_event({ kind = "key_down", name = "tab" })
     ui.handle_event({ kind = "key_down", name = "tab", shift = true })
     ui.handle_event({ kind = "key_down", name = "tab", shift = true })
-    expect(state("c").focused and not state("a").focused, "Shift+Tab goes back, round from the first to the last")
+    expect(get_state("c").focused and not get_state("a").focused, "Shift+Tab goes back, round from the first to the last")
     ui.handle_event({ kind = "pad_down", name = "dpad_up" })
-    expect(state("a").focused, "the D-pad moves the focus to the nearest that way")
+    expect(get_state("a").focused, "the D-pad moves the focus to the nearest that way")
     ui.handle_event({ kind = "key_down", name = "right" })
-    expect(state("b").focused, "and so do the arrow keys")
+    expect(get_state("b").focused, "and so do the arrow keys")
     ui.handle_event({ kind = "key_down", name = "return" })
     ui.handle_event({ kind = "pad_down", name = "south" })
     expect(#clicks == 3 and clicks[2] == "b" and clicks[3] == "b", "Return and the south button click what is focused")
@@ -268,15 +268,15 @@ local function check_widgets()
         end,
     })
     win:open()
-    local function child(i)
+    local function get_child(i)
         return win.tree.children[i]
     end
-    local function click_at(x, y)
+    local function send_click(x, y)
         ui.handle_event({ kind = "mouse_down", name = "left", x = x, y = y })
         ui.handle_event({ kind = "mouse_up", name = "left", x = x, y = y })
     end
-    local slider = child(1)
-    -- 12 wide thumb: 100 points of travel for 0 to 10.
+    local slider = get_child(1)
+    -- The thumb is 12 wide, and moves 100 points for 0 to 10.
     ui.handle_event({ kind = "mouse_down", name = "left", x = slider.x + 6 + 30, y = slider.y + 5 })
     expect(volume == 3, "pressing a slider moves it to the press, stepped")
     ui.handle_event({ kind = "mouse_move", x = slider.x + 6 + 71, y = slider.y + 200 })
@@ -287,21 +287,21 @@ local function check_widgets()
     ui.handle_event({ kind = "key_down", name = "right" })
     expect(volume == 8, "the arrow keys move a slider with the focus a step")
 
-    local box = child(2)
-    click_at(box.x + 2, box.y + 2)
+    local box = get_child(2)
+    send_click(box.x + 2, box.y + 2)
     expect(lit, "clicking a checkbox checks it")
-    click_at(child(2).x + 2, child(2).y + 2)
+    send_click(get_child(2).x + 2, get_child(2).y + 2)
     expect(not lit, "and again unchecks it")
 
-    local menu = child(3)
-    click_at(menu.x + menu.w - 2, menu.y + 2)
+    local menu = get_child(3)
+    send_click(menu.x + menu.w - 2, menu.y + 2)
     expect(quality == 2, "clicking a menu's right half steps it on")
-    click_at(child(3).x + 2, child(3).y + 2)
-    click_at(child(3).x + 2, child(3).y + 2)
+    send_click(get_child(3).x + 2, get_child(3).y + 2)
+    send_click(get_child(3).x + 2, get_child(3).y + 2)
     expect(quality == 3, "and its left half back, round from the first to the last")
 
-    local field = child(4)
-    click_at(field.x + 2, field.y + 2)
+    local field = get_child(4)
+    send_click(field.x + 2, field.y + 2)
     expect(ui.handle_event({ kind = "text", text = "c" }), "a field with the focus takes what is typed")
     expect(ui.handle_event({ kind = "key_down", name = "w" }), "and the keys")
     ui.handle_event({ kind = "text", text = "é" })
@@ -310,21 +310,21 @@ local function check_widgets()
     expect(said.edited == "abé", "typing, moving back a character and rubbing one out edits it")
     ui.handle_event({ kind = "key_down", name = "return" })
     expect(name == "abé", "Return commits what was typed")
-    click_at(child(4).x + 2, child(4).y + 2)
+    send_click(get_child(4).x + 2, get_child(4).y + 2)
     ui.handle_event({ kind = "text", text = "zz" })
     ui.handle_event({ kind = "key_down", name = "escape" })
     expect(name == "abé", "Escape puts it back")
-    click_at(child(4).x + 2, child(4).y + 2)
+    send_click(get_child(4).x + 2, get_child(4).y + 2)
     ui.handle_event({ kind = "text", text = "!" })
-    click_at(child(1).x + 2, child(1).y + 2)
+    send_click(get_child(1).x + 2, get_child(1).y + 2)
     expect(name == "abé!", "a click away commits it")
     expect(not ui.handle_event({ kind = "text", text = "x" }), "with no field focused, nothing typed is taken")
 
-    local off = child(5)
-    click_at(off.x + 2, off.y + 2)
+    local off = get_child(5)
+    send_click(off.x + 2, off.y + 2)
     expect(not said.disabled_clicked, "a button that is off cannot be clicked")
 
-    local list = child(6)
+    local list = get_child(6)
     expect(list.h == 60 and list.content == 200, "a list is as high as it is told, its rows as high as they come")
     local short = ui.arrange(ui.list({ max_height = 50, ui.space({ height = 30 }) }), 0, 0)
     local tall = ui.arrange(ui.list({ max_height = 50, ui.space({ height = 80 }) }), 0, 0)
@@ -341,8 +341,8 @@ local function check_widgets()
     expect(list.children[1].state and list.children[1].state.focused, "Tab reaches a list's rows, through a field")
     expect(list.children[1].y == list.y, "and the list scrolls to the one focused")
 
-    -- Its bar: a thumb 18 long in 60, so 42 of travel for the 140 hidden.
-    list = child(6)
+    -- The bar's thumb is 18 of 60 points, so it moves 42 for the 140 hidden.
+    list = get_child(6)
     local bar_x = list.x + list.w - 2
     ui.handle_event({ kind = "mouse_move", x = bar_x, y = list.y + 5 })
     expect(list.state.bar, "a list knows the mouse is over its bar")
@@ -350,7 +350,7 @@ local function check_widgets()
     ui.handle_event({ kind = "mouse_move", x = bar_x - 300, y = list.y + 5 + 21 })
     expect(list.children[1].y == list.y - 70, "a list's bar dragged by its thumb scrolls it, wherever across the mouse is")
     win:refresh()
-    list = child(6)
+    list = get_child(6)
     ui.handle_event({ kind = "mouse_move", x = bar_x, y = list.y + 5 + 42 })
     expect(list.children[1].y == list.y - 140, "and through a refresh")
     expect(list.state.bar and list.state.pressed, "its bar held all the while")
@@ -370,24 +370,22 @@ local function check_widgets()
     local moved_x, moved_y = win:get_box()
     expect(moved_x == x + 100 and moved_y == y + 50, "a window is dragged by its title")
     local cx, cy = win:get_close_box()
-    click_at(cx + 2, cy + 2)
+    send_click(cx + 2, cy + 2)
     expect(said.closed == win, "its close button calls on_close")
 
-    -- Closed while a slider is held, and while a field is typed in.
     said.released = nil
-    slider = child(1)
+    slider = get_child(1)
     ui.handle_event({ kind = "mouse_down", name = "left", x = slider.x + 6 + 50, y = slider.y + 5 })
     win:close()
     expect(said.released == 5, "a window closed while a slider is held lets it go")
     expect(not ui.handle_event({ kind = "mouse_move", x = 1, y = 1 }), "and the mouse goes on to the game")
     win:open()
-    click_at(child(4).x + 2, child(4).y + 2)
+    send_click(get_child(4).x + 2, get_child(4).y + 2)
     ui.handle_event({ kind = "text", text = "?" })
     win:close()
     expect(name == "abé!?", "a window closed while a field is typed in keeps what was typed")
     expect(not ui.handle_event({ kind = "text", text = "x" }), "and the keyboard goes on to the game")
-    -- A field whose maker does nothing when it is left: it still holds
-    -- what was typed, with the focus somewhere else.
+    -- These fields have no on_commit, and must keep their text all the same.
     local form = ui.window({
         x = 0,
         y = 0,
@@ -398,9 +396,9 @@ local function check_widgets()
     })
     form:open()
     local first, second = form.tree.children[1], form.tree.children[2]
-    click_at(first.x + 2, first.y + 2)
+    send_click(first.x + 2, first.y + 2)
     ui.handle_event({ kind = "text", text = "kept" })
-    click_at(second.x + 2, second.y + 2)
+    send_click(second.x + 2, second.y + 2)
     ui.handle_event({ kind = "text", text = "too" })
     expect(first.text == "kept" and first.state.edit == nil, "a field that is left holds what was typed in it")
     ui.handle_event({ kind = "key_down", name = "tab", repeated = false, shift = true, ctrl = false, alt = false })
@@ -415,7 +413,7 @@ check_windows()
 check_input()
 check_widgets()
 
--- Two windows, the one opened first over the other.
+-- The first one opened has the higher level.
 local over = ui.window({ x = 0, y = 0, level = 20, ground = { 1, 0, 0 } })
 local under = ui.window({ x = 0, y = 0, ground = { 0, 1, 0 } })
 over:open()

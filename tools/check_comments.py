@@ -2,7 +2,7 @@
 
     python tools/check_comments.py FILE...
 
-Run by `build.py lint` on the code that PLAIN_CODE in build.py lists.
+Run by `build.py lint` on all of our own code.
 """
 
 import re

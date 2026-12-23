@@ -1,14 +1,7 @@
-// Checks records and the store they are kept in: that values are written as
-// CBOR as RFC 8949's own examples are, and read back; that a value shown as
-// text reads back the same; that a struct is kept as the fields it says it
-// has;
-// that what is given to the store is read back, in order, and is
-// there when the store is opened again; and that a program stopped dead
-// while it writes leaves every batch it gave whole or not there at all.
-// Works in a folder of its own under the system's temporary folder, and
-// takes it away after.
-//
-//     ersatsz-storecheck
+// Checks records and the store: CBOR against the examples in RFC 8949, values
+// as text, structs by their fields, and that the store keeps what it is given,
+// in order. A program killed while writing must leave each batch whole or
+// absent.
 
 #include "common/check.h"
 #include "files/files.h"
@@ -47,8 +40,8 @@ namespace {
 
 using check::expect;
 
-// Bytes from hexadecimal, as the RFC's examples are given.
-std::string from_hex(std::string_view hex) {
+// The RFC gives its examples in hexadecimal.
+std::string read_hex(std::string_view hex) {
     std::string bytes;
     for (std::size_t at = 0; at + 1 < hex.size(); at += 2) {
         bytes.push_back(static_cast<char>(std::stoi(std::string(hex.substr(at, 2)), nullptr, 16)));
@@ -56,8 +49,8 @@ std::string from_hex(std::string_view hex) {
     return bytes;
 }
 
-// The value some text is: the checks write their own values so.
-record::Value parsed(std::string_view text) {
+// Throws if the text is not a value.
+record::Value parse_value(std::string_view text) {
     std::optional<record::Value> value = record::read_text(text);
     if (!value) {
         throw std::runtime_error("a check's own text is no value: " + std::string(text));
@@ -65,11 +58,11 @@ record::Value parsed(std::string_view text) {
     return std::move(*value);
 }
 
-record::Value list_of(std::vector<record::Value> items) {
+record::Value make_list(std::vector<record::Value> items) {
     return record::Value(record::List{std::move(items)});
 }
 
-record::Value map_of(std::vector<std::pair<std::string, record::Value>> fields) {
+record::Value make_map(std::vector<std::pair<std::string, record::Value>> fields) {
     record::Map map;
     for (auto& [name, value] : fields) {
         map.set(std::move(name), std::move(value));
@@ -77,12 +70,10 @@ record::Value map_of(std::vector<std::pair<std::string, record::Value>> fields) 
     return record::Value(std::move(map));
 }
 
-// Values as CBOR: the examples of RFC 8949's appendix A that are values
-// here, each written as the RFC writes it and read back; and those of
-// them that the RFC writes otherwise than is done here, read.
-void checks_cbor() {
+// The examples of RFC 8949, appendix A.
+void check_cbor() {
     using record::Value;
-    // A value, as text, and its bytes in hexadecimal.
+    // A value as text, and its bytes in hexadecimal.
     using Example = std::pair<const char*, const char*>;
     const std::vector<Example> written = {
         {"0", "00"},
@@ -129,16 +120,16 @@ void checks_cbor() {
     bool writes = true;
     bool reads = true;
     for (const auto& [text, hex] : written) {
-        const std::string bytes = from_hex(hex);
-        const Value value = parsed(text);
+        const std::string bytes = read_hex(hex);
+        const Value value = parse_value(text);
         writes = writes && record::write_cbor(value) == bytes;
         reads = reads && record::read_cbor(bytes) == value;
     }
     expect(writes, "values are written as RFC 8949's examples are");
     expect(reads, "and read back from them");
 
-    // Real numbers of two bytes, which are read and never written; numbers
-    // in more bytes than they need; a map with its names out of order.
+    // Read but never written: two-byte reals, numbers in more bytes than they
+    // need, and a map with its names out of order.
     const std::vector<Example> read_only = {
         {"0.0", "f90000"},
         {"-0.0", "f98000"},
@@ -156,16 +147,15 @@ void checks_cbor() {
     };
     bool lenient = true;
     for (const auto& [text, hex] : read_only) {
-        lenient = lenient && record::read_cbor(from_hex(hex)) == parsed(text);
+        lenient = lenient && record::read_cbor(read_hex(hex)) == parse_value(text);
     }
-    const std::optional<Value> not_a_number = record::read_cbor(from_hex("f97e00"));
+    const std::optional<Value> not_a_number = record::read_cbor(read_hex("f97e00"));
     expect(lenient && not_a_number && not_a_number->get_if<float>() != nullptr &&
                std::isnan(*not_a_number->get_if<float>()),
            "CBOR that another program might write otherwise is read all the same");
 
-    // Not values: a tag, undefined, a map with a number for a name or a name
-    // twice, a number too far below nought, lengths not given, bytes left
-    // over, and anything cut short.
+    // Bytes that are not a value here, such as tags and repeated names, and
+    // values cut short.
     bool refused = true;
     const std::vector<const char*> not_values = {
         "c074323031332d30332d32315432303a30343a30305a",
@@ -185,15 +175,14 @@ void checks_cbor() {
         "fa47c3",
     };
     for (const char* hex : not_values) {
-        refused = refused && !record::read_cbor(from_hex(hex));
+        refused = refused && !record::read_cbor(read_hex(hex));
     }
     expect(refused, "and what is no value here is not read as one");
 }
 
-// Values as text.
-void checks_text() {
+void check_text() {
     using record::Value;
-    const Value value = map_of({
+    const Value value = make_map({
         {"number", Value(std::uint64_t{18446744073709551615U})},
         {"below", Value(std::int64_t{INT64_MIN})},
         {"real", Value(100.5F)},
@@ -204,8 +193,8 @@ void checks_text() {
         {"far", Value(std::numeric_limits<float>::infinity())},
         {"text", Value("a \"quoted\" \\ line\n\ttab \x01 \xc3\xbc")},
         {"bytes", Value(record::Bytes{std::string("\x00\xff\x10", 3)})},
-        {"list", list_of({Value(true), Value(false), Value(record::Null{}), list_of({})})},
-        {"map", map_of({{"within", map_of({})}})},
+        {"list", make_list({Value(true), Value(false), Value(record::Null{}), make_list({})})},
+        {"map", make_map({{"within", make_map({})}})},
     });
     const std::string text = record::write_text(value);
     expect(text == "{\n"
@@ -223,11 +212,11 @@ void checks_text() {
                    "  \"number\": 18446744073709551615\n"
                    "}",
            "a value is shown as text, one too long for a line over several");
-    if (check::failures() > 0) {
+    if (check::count_failures() > 0) {
         std::printf("%s\n", text.c_str());
     }
     expect(record::read_text(text) == value, "and reads back from it the same, bit for bit");
-    expect(record::write_text(list_of({Value(std::uint64_t{1}), Value("two")})) == "[1, \"two\"]",
+    expect(record::write_text(make_list({Value(std::uint64_t{1}), Value("two")})) == "[1, \"two\"]",
            "one short enough is on one line");
     expect(record::read_text(" { \"a\" :1 ,\n\"b\":[ -2 , 3e2, 1.5_3, NaN ] , } ") &&
                record::read_text("-Infinity_3") == Value(-std::numeric_limits<double>::infinity()),
@@ -260,14 +249,14 @@ void checks_text() {
            "a value is taken from the front of text, and the rest left");
 }
 
-// A cell of a grid, kept as a list of its three numbers, not as a map.
+// A cell of a grid, saved as a list of three numbers.
 struct Spot {
     std::int32_t x = 0;
     std::int32_t z = 0;
 };
 
 record::Value encode(const Spot& spot) {
-    return list_of({record::make_value(spot.x), record::make_value(spot.z)});
+    return make_list({record::make_value(spot.x), record::make_value(spot.z)});
 }
 
 bool decode(const record::Value& value, Spot& spot) {
@@ -276,7 +265,7 @@ bool decode(const record::Value& value, Spot& spot) {
            record::read_value(list->items[0], spot.x) && record::read_value(list->items[1], spot.z);
 }
 
-// A struct with a field of each type.
+// Has a field of each type.
 struct Sample {
     std::uint64_t number = 0;
     std::int16_t small = -3;
@@ -301,7 +290,7 @@ template <typename Fields> void describe(Fields& fields, Sample& sample) {
     fields("whole_numbers", sample.whole_numbers);
 }
 
-void checks_fields() {
+void check_fields() {
     Sample sample;
     sample.number = 7;
     sample.small = -300;
@@ -310,7 +299,7 @@ void checks_fields() {
     sample.name = "seven";
     sample.spots = {{.x = 1, .z = -2}, {.x = 3, .z = 4}};
     sample.home = Spot{.x = 5, .z = 6};
-    sample.anything = map_of({{"a script's own", list_of({record::Value(1.5)})}});
+    sample.anything = make_map({{"a script's own", make_list({record::Value(1.5)})}});
     sample.whole_numbers = {1, 2};
     const record::Value value = record::make_value(sample);
     expect(record::write_text(value) == "{\n"
@@ -333,12 +322,12 @@ void checks_fields() {
            "and reads back from it");
 
     Sample partial;
-    expect(record::read_value(parsed(R"({"number": 8, "unknown": 1})"), partial) &&
+    expect(record::read_value(parse_value(R"({"number": 8, "unknown": 1})"), partial) &&
                partial.number == 8 && partial.small == -3 && !partial.home,
            "a missing field keeps its default, and an unknown one is ignored");
 
     Sample by_hand;
-    expect(record::read_value(parsed(R"({"real": 2, "home": null, "small": 5})"), by_hand) &&
+    expect(record::read_value(parse_value(R"({"real": 2, "home": null, "small": 5})"), by_hand) &&
                by_hand.real == 2.0F && by_hand.small == 5,
            "a real number may be written whole, and an optional as nothing");
     bool refused = true;
@@ -354,19 +343,19 @@ void checks_fields() {
     };
     for (const char* wrong : not_sample) {
         Sample into;
-        refused = refused && !record::read_value(parsed(wrong), into);
+        refused = refused && !record::read_value(parse_value(wrong), into);
     }
     expect(refused, "a value that is not what a struct is kept as is not read as one");
 }
 
-void checks_records() {
-    checks_cbor();
-    checks_text();
-    checks_fields();
+void check_records() {
+    check_cbor();
+    check_text();
+    check_fields();
 }
 
-std::vector<std::pair<std::string, std::string>> scanned(store::Store& store,
-                                                         std::string_view prefix) {
+std::vector<std::pair<std::string, std::string>> scan_all(store::Store& store,
+                                                          std::string_view prefix) {
     std::vector<std::pair<std::string, std::string>> found;
     store.scan(prefix, [&](std::string_view key, std::string_view value) {
         found.emplace_back(key, value);
@@ -375,7 +364,7 @@ std::vector<std::pair<std::string, std::string>> scanned(store::Store& store,
     return found;
 }
 
-void checks_store(const std::filesystem::path& folder) {
+void check_store(const std::filesystem::path& folder) {
     using Pairs = std::vector<std::pair<std::string, std::string>>;
     {
         std::string why;
@@ -385,7 +374,7 @@ void checks_store(const std::filesystem::path& folder) {
             std::printf("  %s\n", why.c_str());
             return;
         }
-        expect(!store->get("site/1") && scanned(*store, "").empty(), "and is empty");
+        expect(!store->get("site/1") && scan_all(*store, "").empty(), "and is empty");
         store::Batch batch;
         batch.put("site/2", "two");
         batch.put("site/10", "ten");
@@ -396,7 +385,7 @@ void checks_store(const std::filesystem::path& folder) {
         expect(store->get("site/10") == "ten" && store->get("player/1") == std::string("p\0q", 3) &&
                    store->get("sit") == "" && !store->get("site/3"),
                "what is given to be written is read back at once");
-        expect(scanned(*store, "site/") ==
+        expect(scan_all(*store, "site/") ==
                    Pairs{{"site/1", "one"}, {"site/10", "ten"}, {"site/2", "two"}},
                "keys that begin alike are gone through in order, and no others");
         std::size_t seen = 0;
@@ -411,7 +400,7 @@ void checks_store(const std::filesystem::path& folder) {
         more.put("site/3", "three");
         store->write(std::move(more));
         expect(store->flush() &&
-                   scanned(*store, "site/") ==
+                   scan_all(*store, "site/") ==
                        Pairs{{"site/1", "one"}, {"site/2", "deux"}, {"site/3", "three"}},
                "keys are taken out and put again, batch after batch in the order given");
         store::Batch bad;
@@ -429,11 +418,10 @@ void checks_store(const std::filesystem::path& folder) {
         expect(store->get("site/5") == "five", "and a batch given with it is written all the same");
     }
     const std::unique_ptr<store::Store> again = store::Store::open(folder);
-    expect(again && again->get("site/3") == "three" && scanned(*again, "").size() == 6,
+    expect(again && again->get("site/3") == "three" && scan_all(*again, "").size() == 6,
            "what was written is there when the store is opened again");
-    // As text, and back into another store.
     store::Batch kept;
-    kept.put("player/0000000001", record::write_cbor(map_of({{"keys", list_of({})}})));
+    kept.put("player/0000000001", record::write_cbor(make_map({{"keys", make_list({})}})));
     kept.put("odd \"key\"", "\xff not CBOR");
     again->write(std::move(kept));
     const std::string dumped = store::make_dump(*again);
@@ -457,11 +445,10 @@ void checks_store(const std::filesystem::path& folder) {
            "a store that cannot be opened is not, and why is said");
 }
 
-// What the program that is stopped writes: batch after batch, each putting
-// the same number under every one of these keys.
+// Every batch puts one number under all of these keys.
 constexpr std::array<const char*, 4> kCrashKeys = {"crash/a", "crash/b", "crash/c", "crash/d"};
 
-int writes_until_stopped(const std::filesystem::path& folder) {
+int write_until_stopped(const std::filesystem::path& folder) {
     const std::unique_ptr<store::Store> store = store::Store::open(folder);
     if (!store) {
         return 1;
@@ -469,7 +456,7 @@ int writes_until_stopped(const std::filesystem::path& folder) {
     for (std::uint64_t round = 1;; ++round) {
         store::Batch batch;
         for (const char* key : kCrashKeys) {
-            // Long enough that a batch is more than a page or two.
+            // Long enough that a batch fills more than a page or two.
             batch.put(key, std::to_string(round) + std::string(3000, '.'));
         }
         store->write(std::move(batch));
@@ -480,18 +467,16 @@ int writes_until_stopped(const std::filesystem::path& folder) {
 }
 
 #ifndef _WIN32
-// Starts a copy of this program writing to a store, stops it dead a little
-// later, and looks at what it left: several times, a little later each
-// time. No store is open here when the copy is made, so there is only the
-// one thread to copy.
-void checks_stopping(const std::filesystem::path& folder) {
+// Kills a forked copy that is writing, a little later each round. No store may
+// be open here, as fork copies only one thread.
+void check_stopping(const std::filesystem::path& folder) {
     bool whole = true;
     bool wrote = false;
     std::uint64_t last = 0;
     for (int round = 0; round < 6; ++round) {
         const pid_t child = fork();
         if (child == 0) {
-            _exit(writes_until_stopped(folder));
+            _exit(write_until_stopped(folder));
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(60 + (round * 25)));
         kill(child, SIGKILL);
@@ -507,7 +492,7 @@ void checks_stopping(const std::filesystem::path& folder) {
             whole = whole && store->get(key) == first;
         }
         const std::uint64_t now = first ? std::stoull(*first) : 0;
-        // Each run starts its count again, so only that it wrote is looked for.
+        // Each run starts counting again, so this only checks that it wrote.
         wrote = wrote || now > 0;
         last = now;
     }
@@ -519,13 +504,13 @@ void checks_stopping(const std::filesystem::path& folder) {
 } // namespace
 
 int main() {
-    return check::guarded([] {
+    return check::run_checks([] {
         const check::Folder folder("storecheck");
-        checks_records();
-        checks_store(folder / "store");
+        check_records();
+        check_store(folder / "store");
 #ifndef _WIN32
-        checks_stopping(folder / "stopped");
+        check_stopping(folder / "stopped");
 #endif
-        return check::summary("ersatsz-storecheck");
+        return check::print_summary("ersatsz-storecheck");
     });
 }

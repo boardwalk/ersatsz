@@ -1,9 +1,4 @@
-// Checks reading and writing files whole (src/files): that what is written is
-// read back byte for byte; that writing again puts the new in place of the
-// old; that a file that cannot be written leaves what was there, and nothing
-// beside it; that one kept from others can be read by its owner alone; and
-// that what is added goes on the end. Works in a folder of its own under the
-// system's temporary folder, and takes it away after.
+// Checks reading and writing whole files (src/files).
 
 #include "common/check.h"
 #include "files/files.h"
@@ -66,11 +61,11 @@ int run() {
     expect(files::FileLock::acquire(claimed, taken) && !taken, "until that is given up");
     expect(!files::FileLock::acquire(folder / "a-folder", taken) && !taken,
            "what cannot be claimed at all is not said to be taken");
-    return check::summary("ersatsz-filescheck");
+    return check::print_summary("ersatsz-filescheck");
 }
 
 } // namespace
 
 int main() {
-    return check::guarded(run);
+    return check::run_checks(run);
 }
