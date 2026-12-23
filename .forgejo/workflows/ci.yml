@@ -1,11 +1,10 @@
-# Checks every push and pull request on x86-64 Linux, the main build, and
-# publishes each good build of main as the release tagged "latest". Windows
-# and the Mac are built on request: see windows.yml and macos.yml.
+# Checks every push and pull request on x86-64 Linux, and publishes each good
+# build of main as the release "latest". The builds for Windows and the Mac are
+# started by hand: see windows.yml and macos.yml.
 #
-# The job runs in the Steam Runtime 4 SDK image, so the programs run
-# wherever that runtime does, the Steam Deck included. The image has no
-# Node.js, which most ready-made actions need, so every step here is a plain
-# command.
+# The job runs in the Steam Runtime 4 SDK image, so the programs work wherever
+# that runtime does, including the Steam Deck. The image does not have Node.js,
+# which most ready-made actions need, so every step is a plain command.
 
 name: CI
 
@@ -20,19 +19,19 @@ jobs:
     # Must match a label of the runner; see Settings > Actions > Runners.
     runs-on: docker
     container:
-      # The build Steam currently ships to players, pinned by date. The tag
-      # "latest" in the same repository names the newest such build.
+      # The version that Steam currently ships to players, pinned by date. The
+      # tag "latest" in the same repository is the newest one.
       image: registry.gitlab.steamos.cloud/steamrt/steamrt4/sdk:4.0.20261110.268882
-      # Kept from one run to the next: see ERSATSZ_CACHE in build.py. The
-      # runner's configuration has to list it under valid_volumes; if it does
-      # not, everything is built from nothing, and nothing else is different.
+      # A cache that is shared between runs (see ERSATSZ_CACHE in build.py).
+      # The runner's configuration must list it under valid_volumes. Without it,
+      # every run builds everything again.
       volumes:
         - ersatsz-ci-cache:/cache
     env:
-      # Fail instead of quietly changing uv.lock if it is out of date.
+      # Fail if uv.lock is out of date, instead of changing it.
       UV_LOCKED: "1"
-      # uv's cache and the workspace are on different filesystems here, so it
-      # cannot hard-link packages into place; say so instead of being warned.
+      # uv's cache is on another filesystem than the workspace, so uv cannot
+      # use hard links. This turns off its warning about that.
       UV_LINK_MODE: copy
       ERSATSZ_CACHE: /cache
     steps:
@@ -52,7 +51,7 @@ jobs:
       - name: Formatting
         run: uv run build.py format --check
 
-      - name: Build (debug), including the libraries it fetches
+      - name: Build (debug), including the downloaded libraries
         run: uv run build.py
 
       - name: Lint

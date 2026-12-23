@@ -1,14 +1,13 @@
-"""Publish files as a rolling release on the Forgejo instance running this job.
+"""Publish files as a rolling release on the Forgejo server that runs this job.
 
     uv run tools/publish_release.py TAG FILE...
     uv run tools/publish_release.py --add TAG FILE...
 
-Any existing release and tag called TAG are replaced by new ones at the commit
-being built, so TAG always points at the newest build. With --add, the files
-are put in the release that is there, for a build made apart from the one that
-published it; it fails if TAG is not at the commit being built. The server, repository
-and commit come from the variables Forgejo Actions sets for every job, and the
-access token from RELEASE_TOKEN.
+This replaces the release and the tag called TAG with new ones at the commit being
+built, so TAG always has the newest build. With --add, the files are added to the
+existing release instead, for builds from another job. That fails if TAG is not at the
+commit being built. The server, repository and commit come from the variables that
+Forgejo Actions sets for every job, and the access token from RELEASE_TOKEN.
 """
 
 from __future__ import annotations
@@ -28,9 +27,9 @@ TOKEN = os.environ["RELEASE_TOKEN"]
 API = f"{SERVER}/api/v1/repos/{REPOSITORY}"
 
 
-def call(method: str, path: str, *, payload: dict | None = None, body: bytes | None = None,
+def send_request(method: str, path: str, *, payload: dict | None = None, body: bytes | None = None,
          content_type: str = "application/json", missing_ok: bool = False) -> dict:
-    """One API request. Stops the script on any error, except a 404 when missing_ok."""
+    """Send one API request. Any error stops the script, except a 404 with missing_ok."""
     if payload is not None:
         body = json.dumps(payload).encode()
     request = urllib.request.Request(API + path, data=body, method=method)
@@ -56,22 +55,22 @@ def upload(release_id: int, file: Path) -> None:
         f'Content-Disposition: form-data; name="attachment"; filename="{file.name}"\r\n'
         f"Content-Type: application/octet-stream\r\n\r\n"
     ).encode() + file.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
-    call("POST", f"/releases/{release_id}/assets?name={file.name}", body=body,
+    send_request("POST", f"/releases/{release_id}/assets?name={file.name}", body=body,
          content_type=f"multipart/form-data; boundary={boundary}")
 
 
-def add(tag: str, files: list[Path]) -> None:
-    """Put files in the release called tag, if it is of the commit being built."""
-    at = call("GET", f"/tags/{tag}", missing_ok=True).get("commit", {}).get("sha")
+def add_to_release(tag: str, files: list[Path]) -> None:
+    """Add files to the release called tag, if it is for the commit being built."""
+    at = send_request("GET", f"/tags/{tag}", missing_ok=True).get("commit", {}).get("sha")
     if at != COMMIT:
-        sys.exit(f"publish_release: {tag} is of {at or 'no commit'}, not {COMMIT}, so nothing was "
-                 "added: run this again once the Linux build of this commit is published")
-    release = call("GET", f"/releases/tags/{tag}")
+        sys.exit(f"publish_release: {tag} is at {at or 'no commit'}, not {COMMIT}, so nothing was "
+                 "added. Run this again after the Linux build of this commit is published.")
+    release = send_request("GET", f"/releases/tags/{tag}")
     for file in files:
-        # There already, if the job is run again.
+        # The file already exists if the job is run again.
         for asset in release["assets"]:
             if asset["name"] == file.name:
-                call("DELETE", f"/releases/{release['id']}/assets/{asset['id']}")
+                send_request("DELETE", f"/releases/{release['id']}/assets/{asset['id']}")
         upload(release["id"], file)
         print(f"added {file.name} ({file.stat().st_size} bytes)")
 
@@ -89,16 +88,17 @@ def main() -> None:
         if not file.is_file():
             sys.exit(f"publish_release: {file} is not a file")
     if adding:
-        add(tag, files)
+        add_to_release(tag, files)
         return
 
-    # Remove the previous build. The release goes first: a tag with a release cannot be deleted.
-    call("DELETE", f"/releases/tags/{tag}", missing_ok=True)
-    call("DELETE", f"/tags/{tag}", missing_ok=True)
+    # Remove the previous build. Delete the release first, because a tag with a release
+    # cannot be deleted.
+    send_request("DELETE", f"/releases/tags/{tag}", missing_ok=True)
+    send_request("DELETE", f"/tags/{tag}", missing_ok=True)
 
-    # Publish as a draft, so nobody sees the release before its files are attached.
-    call("POST", "/tags", payload={"tag_name": tag, "target": COMMIT})
-    release = call("POST", "/releases", payload={
+    # Publish as a draft, so that nobody sees the release before its files are attached.
+    send_request("POST", "/tags", payload={"tag_name": tag, "target": COMMIT})
+    release = send_request("POST", "/releases", payload={
         "tag_name": tag,
         "name": f"Latest build ({COMMIT[:10]})",
         "body": f"Built automatically from commit {COMMIT}. Replaced by every push to main.",
@@ -107,7 +107,7 @@ def main() -> None:
     for file in files:
         upload(release["id"], file)
         print(f"uploaded {file.name} ({file.stat().st_size} bytes)")
-    call("PATCH", f"/releases/{release['id']}", payload={"draft": False})
+    send_request("PATCH", f"/releases/{release['id']}", payload={"draft": False})
     print(f"published {SERVER}/{REPOSITORY}/releases/tag/{tag}")
 
 

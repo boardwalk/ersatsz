@@ -2,12 +2,12 @@
 
     python tools/check_function_names.py FILE...
 
-Run by `build.py lint`, which checks C++ with clang-tidy instead. The verbs
-are in function_verbs.txt for all three. Left out are:
+Run by `build.py lint`, which checks C++ with clang-tidy instead. All three use the
+verbs in function_verbs.txt. These functions are not checked:
 
-- functions in a Luau table, such as `step = function`, and `on_...`, which
-  are named after the event that calls them
-- a shader's entry points, which are named after their stage
+- functions in a Luau table, such as `step = function`, and `on_...`, which are named
+  after the event that calls them
+- the entry points of shaders, which are named after their stage
 - shader functions that start with a capital, which AMD's headers call
 """
 
@@ -17,21 +17,21 @@ from pathlib import Path
 
 VERBS = Path(__file__).with_name("function_verbs.txt")
 PREFIXES = ("is", "has", "can", "should")
-# The interface toolkit's widgets are named after what they put on the screen.
+# The widgets of the interface toolkit are named after what they show.
 WIDGETS = {
     f"ui.{name}"
     for name in ("row", "column", "stack", "list", "text", "space", "button",
                  "checkbox", "slider", "menu", "field", "window")
 }  # fmt: skip
 
-# `function NAME(`, `local function NAME(`, `local NAME = function(`, and
-# `NAME = function(` outside any table, for one declared before.
+# `function NAME(`, `local function NAME(`, `local NAME = function(`, and `NAME =
+# function(` outside a table, for a name that was declared earlier.
 LUAU = re.compile(
     r"^\s*(?:local\s+)?function\s+(?P<a>[\w.:]+)|^\s*local\s+(?P<b>\w+)[^=\n]*=\s*function\b"
     r"|^(?P<c>\w+)\s*=\s*function\b",
     re.MULTILINE,
 )
-# `TYPE NAME(...) {`, with a semantic before the brace or none.
+# `TYPE NAME(...) {`, with or without a semantic before the brace.
 SLANG = re.compile(
     r"^[ \t]*(?:static[ \t]+|inline[ \t]+)*(?!else\b|return\b)[A-Za-z_][\w<>, ]*[ \t]+"
     r"(?P<a>[a-z_]\w*)\s*\([^;{}]*\)\s*(?::\s*\w+\s*)?\{",
@@ -41,7 +41,7 @@ ENTRY_POINT = re.compile(r'\[shader\("\w+"\)\]\]?\s*(\[[^\]]*\]\s*)*$')
 
 
 def find_functions(source: str, luau: bool) -> list[tuple[int, str]]:
-    """The line and name of each function that has to start with a verb."""
+    """Find the line and name of each function that must start with a verb."""
     functions = []
     for found in (LUAU if luau else SLANG).finditer(source):
         group = next(name for name, text in found.groupdict().items() if text)

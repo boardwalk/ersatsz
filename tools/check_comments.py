@@ -12,13 +12,13 @@ from pathlib import Path
 MAX_LINES = 2
 # The comment that introduces a file may be longer.
 MAX_INTRODUCTION_LINES = 8
-# Comment lines as a share of all lines but blank ones and the introduction.
-# Shorter files are left out: two comments in a small header would exceed it.
+# The largest share of comment lines, leaving out blank lines and the introduction.
+# Shorter files are not checked: two comments in a small header would exceed it.
 MAX_SHARE = 0.20
 MIN_LINES_FOR_SHARE = 50
 
-# Sentences that start like this describe a thing ("What is pressed") where a
-# verb or a name would do ("Get the pressed key").
+# Sentences that start like this describe a thing ("What is pressed"), where a verb or a
+# name is clearer ("Get the pressed key").
 OPENERS = ("What", "Whether", "How", "Where", "Which")
 WORDS = ("begun", "nought", "but for", "let go")
 
@@ -29,9 +29,8 @@ IGNORED = re.compile(r"//\s*(NOLINT|clang-format )|--!")
 
 
 def find_comments(lines: list[str], marker: str) -> list[tuple[int, list[str], bool]]:
-    """The comments of a file, which start with a marker: the line each starts
-    on, its text, and whether it has lines of its own rather than following
-    code."""
+    """Find the comments of a file: the line that each starts on, its text, and whether
+    it has lines of its own instead of following code."""
     comments: list[tuple[int, list[str], bool]] = []
     continues = False
     for number, line in enumerate(lines, start=1):

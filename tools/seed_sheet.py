@@ -1,17 +1,16 @@
-"""Makes a sheet of worlds to choose from: one small picture and a few numbers
-for each of a run of seeds, on one page.
+"""Make a page of worlds to choose from, with a small picture and a few numbers for each
+seed.
 
     uv run tools/seed_sheet.py                  seeds 1 to 30
     uv run tools/seed_sheet.py --seeds 40-99    other seeds
     uv run tools/seed_sheet.py --across 2048    finer worlds, four times as slow
 
-Build the release generator first (uv run build.py --config release build).
-Each world is made on a coarse grid, which is quick and shows the same
-continents, ranges and seas a fine grid would; what differs is the small:
-lakes, inlets and how sharp the ranges are. The page is written to
-build/seeds/seeds.html with its pictures inside it, so it can be sent
-somewhere as one file. The full-size pictures and the maps are left beside
-it, a folder for each seed.
+Build the release generator first (uv run build.py --config release build). Each world
+is made on a coarse grid, which is quick and has the same continents, mountain ranges
+and seas as a fine grid. Only small things differ, such as lakes, inlets and the
+sharpness of mountains. The page is build/seeds/seeds.html. It contains its pictures, so
+it can be sent as one file. The full-size pictures and the maps are next to it, in a
+folder for each seed.
 """
 
 import argparse
@@ -26,18 +25,18 @@ from pathlib import Path
 
 from PIL import Image
 
-# Python is not to leave its compiled copy of the tool below in the repository.
+# Keep Python from writing a compiled copy of measure_map into the repository.
 sys.dont_write_bytecode = True
 
 import measure_map  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# What is shown for each world: the key, what it is called, how many decimal
-# places, and Earth's number where there is one to set beside it.
+# The numbers for each world: key, description, number of decimal places, and Earth's
+# number if there is one to compare.
 NUMBERS = [
     ("largest", "Largest land, % of all land", 0, "59"),
-    # No number of Earth's here: this world has well over twice Earth's land.
+    # Earth has no number here, because this world has more than twice Earth's land.
     ("continents", "Lands over 1M sq km", 0, ""),
     ("to_sea", "Median km to the sea", 0, "384"),
     ("above_2000", "Land above 2,000 m, %", 1, "6.4"),
@@ -68,9 +67,9 @@ PAGE = """<!doctype html>
   td.e {{ text-align: right; color: var(--dim); width: 4.5em; font-variant-numeric: tabular-nums; }}
 </style>
 <h1>Worlds to choose from</h1>
-<p>Seeds {first} to {last}, each made on squares of {square:.0f} km. North is up; each world goes round and meets
-itself at its edges, east to west and north to south. Green is wet land, tan is dry, white is high.
-The grey number in each row is Earth's, where there is one.</p>
+<p>Seeds {first} to {last}, each made on squares of {square:.0f} km. North is up; each world continues
+across its edges, from east to west and from north to south. Green is wet land, tan is dry, white is high.
+The grey numbers are Earth's.</p>
 <label>Order by
   <select id="order">
     <option value="seed">seed</option>
@@ -96,17 +95,17 @@ The grey number in each row is Earth's, where there is one.</p>
 """
 
 
-def generator() -> Path:
+def find_generator() -> Path:
     found = sorted(ROOT.glob("build/*-release/bin/ersatsz-mapgen"))
     if not found:
-        sys.exit("seed_sheet.py: no generator; run: uv run build.py --config release build")
+        sys.exit("seed_sheet.py: ersatsz-mapgen is not built; run: uv run build.py --config release build")
     return found[0]
 
 
 def make_world(seed: int, across: int, folder: Path) -> dict[str, float]:
-    """Makes one world, and gives its numbers."""
+    """Make one world, and return its numbers."""
     made = subprocess.run(
-        [generator(), "--seed", str(seed), "--across", str(across), "--pixels", "1024",
+        [find_generator(), "--seed", str(seed), "--across", str(across), "--pixels", "1024",
          "--out", str(folder)],
         capture_output=True,
         text=True,
@@ -121,15 +120,15 @@ def make_world(seed: int, across: int, folder: Path) -> dict[str, float]:
     return numbers
 
 
-def small_picture(path: Path) -> str:
-    """The picture, smaller and as text that can sit inside a page."""
+def shrink_picture(path: Path) -> str:
+    """Return a smaller picture as text for embedding in the page."""
     picture = Image.open(path).convert("RGB").resize((512, 512), Image.LANCZOS)
     packed = io.BytesIO()
     picture.save(packed, format="JPEG", quality=82)
     return "data:image/jpeg;base64," + base64.b64encode(packed.getvalue()).decode()
 
 
-def card(seed: int, numbers: dict[str, float], picture: str) -> str:
+def make_card(seed: int, numbers: dict[str, float], picture: str) -> str:
     rows = "\n".join(
         f'    <tr><td>{html.escape(what)}</td><td class="n">{numbers[key]:,.{places}f}</td>'
         f'<td class="e">{earth}</td></tr>'
@@ -145,8 +144,8 @@ def card(seed: int, numbers: dict[str, float], picture: str) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Make a sheet of worlds to choose from.")
-    parser.add_argument("--seeds", default="1-30", help="first and last seed, as 1-30")
-    parser.add_argument("--across", type=int, default=1024, help="squares in the grid each way")
+    parser.add_argument("--seeds", default="1-30", help="the first and last seed, such as 1-30")
+    parser.add_argument("--across", type=int, default=1024, help="the number of squares along each side of the map")
     parser.add_argument("--out", type=Path, default=ROOT / "build" / "seeds")
     args = parser.parse_args()
     first, _, last = args.seeds.partition("-")
@@ -157,7 +156,7 @@ def main() -> None:
         folder = args.out / str(seed)
         folder.mkdir(parents=True, exist_ok=True)
         numbers = make_world(seed, args.across, folder)
-        cards.append(card(seed, numbers, small_picture(folder / "relief.png")))
+        cards.append(make_card(seed, numbers, shrink_picture(folder / "relief.png")))
         print(f"seed {seed}: largest land {numbers['largest']:.0f}%, "
               f"highest {numbers['peak']:.0f} m, {numbers['lakes']:.0f} lakes", flush=True)
 

@@ -1,10 +1,10 @@
 # Builds and packages the game for Windows, on Linux with llvm-mingw, which the
-# build downloads. Nothing here can run it, so it is not checked.
+# build downloads. It is not checked, because Linux cannot run it.
 #
-# Run by hand, from the Actions page. A build of main is added to the release
-# tagged "latest", which must be of the same commit: the Linux build of it
-# (ci.yml) makes that release, so that has to finish first. A push to main
-# replaces the release, and this is then to be run again.
+# Start this by hand on the Actions page. A build of main is added to the
+# release "latest", which the Linux build (ci.yml) makes, so wait until that
+# has finished for the same commit. Every push to main replaces the release, so
+# run this again after a push.
 
 name: Windows
 
@@ -16,19 +16,19 @@ jobs:
     # Must match a label of the runner; see Settings > Actions > Runners.
     runs-on: docker
     container:
-      # The build Steam currently ships to players, pinned by date. The tag
-      # "latest" in the same repository names the newest such build.
+      # The version that Steam currently ships to players, pinned by date. The
+      # tag "latest" in the same repository is the newest one.
       image: registry.gitlab.steamos.cloud/steamrt/steamrt4/sdk:4.0.20261110.268882
-      # Kept from one run to the next: see ERSATSZ_CACHE in build.py. The
-      # runner's configuration has to list it under valid_volumes; if it does
-      # not, everything is built from nothing, and nothing else is different.
+      # A cache that is shared between runs (see ERSATSZ_CACHE in build.py).
+      # The runner's configuration must list it under valid_volumes. Without it,
+      # every run builds everything again.
       volumes:
         - ersatsz-ci-cache:/cache
     env:
-      # Fail instead of quietly changing uv.lock if it is out of date.
+      # Fail if uv.lock is out of date, instead of changing it.
       UV_LOCKED: "1"
-      # uv's cache and the workspace are on different filesystems here, so it
-      # cannot hard-link packages into place; say so instead of being warned.
+      # uv's cache is on another filesystem than the workspace, so uv cannot
+      # use hard links. This turns off its warning about that.
       UV_LINK_MODE: copy
       ERSATSZ_CACHE: /cache
     steps:

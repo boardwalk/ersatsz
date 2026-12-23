@@ -1,9 +1,9 @@
-# Checks the game on an arm64 Mac and packages it there.
+# Checks the game on an arm64 Mac and packages it.
 #
-# Run by hand, from the Actions page. A build of main is added to the release
-# tagged "latest", which must be of the same commit: the Linux build of it
-# (ci.yml) makes that release, so that has to finish first. A push to main
-# replaces the release, and this is then to be run again.
+# Start this by hand on the Actions page. A build of main is added to the
+# release "latest", which the Linux build (ci.yml) makes, so wait until that
+# has finished for the same commit. Every push to main replaces the release, so
+# run this again after a push.
 
 name: macOS
 
@@ -12,11 +12,11 @@ on:
 
 jobs:
   macos:
-    # A Mac whose runner runs jobs on it directly, with no container, and
-    # Homebrew's git-lfs, llvm@23, cmake, ninja, uv, vulkan-loader,
-    # vulkan-validationlayers and mesa installed. Mesa's KosmicKrisp draws the
-    # checks' frames on the Mac's own graphics card. Formatting and lint are
-    # left to the Linux job, where they come out the same.
+    # A Mac whose runner works without a container. It needs git-lfs, llvm@23,
+    # cmake, ninja, uv, vulkan-loader, vulkan-validationlayers and mesa from
+    # Homebrew. Mesa's KosmicKrisp draws the checks' frames on the Mac's graphics
+    # card. Formatting and lint give the same results on every system, so only
+    # the Linux job checks them.
     runs-on: macos
     env:
       UV_LOCKED: "1"
@@ -31,7 +31,7 @@ jobs:
           git checkout --quiet FETCH_HEAD
           git config --unset http.extraheader
 
-      - name: Build (debug), including the libraries it fetches
+      - name: Build (debug), including the downloaded libraries
         run: uv run build.py
 
       - name: Checksums and rendering (debug)
@@ -40,8 +40,8 @@ jobs:
       - name: Checksums and rendering (release)
         run: uv run build.py --config release check
 
-      # Builds the app's Vulkan from source, for which Homebrew's mesa has
-      # brought spirv-llvm-translator and spirv-tools.
+      # This builds Vulkan for the app from source. It needs
+      # spirv-llvm-translator and spirv-tools, which Homebrew installs with mesa.
       - name: Package
         run: uv run build.py package
 

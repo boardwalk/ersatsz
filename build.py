@@ -1,37 +1,37 @@
-"""Build glue for ersatsz.
+"""Build script for ersatsz.
 
     uv run build.py                      build everything (debug)
-    uv run build.py --config release     debug, release, asan or tsan
+    uv run build.py --config release     debug, release, asan, tsan or profile
     uv run build.py run client           build, then run a program
     uv run build.py run simcheck -- 600  arguments after "--" go to the program
-    uv run build.py check                build, then run the self-checks, check the Luau
-                                         scripts' types, verify the recorded checksums
-                                         and compare rendered frames with their references
-    uv run build.py package              build release and archive it into build/dist/
+    uv run build.py check                build, then run the checks: the programs in
+                                         checks/, the types of the Luau scripts, the
+                                         recorded checksums and the reference pictures
+    uv run build.py package              build release and archive it in build/dist/
+                                         (on a Mac this makes an app, and builds Vulkan
+                                         from source the first time, for some minutes)
     uv run build.py --target windows-x86_64 package
                                          the same for Windows, built on Linux with
-                                         llvm-mingw: build and package only, as nothing
-                                         here can run it
-    uv run build.py package              on a Mac, an app bundle with its own Vulkan,
-                                         built from source the first time: some minutes
-    uv run build.py lint                 clang-tidy over our C++, then Luau's type checker
-                                         and linter over assets/interface
-    uv run build.py format               clang-format our C++ in place (--check only reports)
+                                         llvm-mingw; Linux cannot run or check it
+    uv run build.py publish              prepare the files that the game downloads
+    uv run build.py lint                 check the C++ with clang-tidy, the scripts with
+                                         Luau's type checker, and names and comments
+    uv run build.py format               format the C++ with clang-format (--check only
+                                         reports)
     uv run build.py clean                delete build/
 
-Each build finds the pinned LLVM, builds SDL and curl from vendor/SDL and
-vendor/curl through their own CMake builds, writes a Ninja file covering our code (src/ for the game,
-checks/ and tools/ for the programs that check it and work on it) and the
-libraries we compile ourselves (under vendor/; see LIBRARIES), and runs Ninja.
-Shaders under src/ are compiled by a pinned Slang compiler that the build
-downloads into build/tools.
-uv supplies Python, Ninja and CMake at the versions in uv.lock; LLVM is the one
-tool that has to be installed on the machine.
+Each build finds the pinned LLVM, builds SDL and curl in vendor/ with their own CMake
+files, writes a Ninja file for our code and the other libraries in vendor/ (see
+LIBRARIES), and runs Ninja. The game is in src/, and the programs for checking it and
+working on it are in checks/ and tools/. A pinned Slang compiler, downloaded into
+build/tools, compiles the shaders.
 
-With ERSATSZ_CACHE naming a folder, what is slow to make and seldom changes is
-kept there from one checkout to the next, for CI: what is downloaded, SDL and
-curl as built, and what ccache keeps of every compile. Any of it can be
-deleted at any time.
+uv supplies Python, Ninja and CMake at the versions in uv.lock. Only LLVM has to be
+installed on the machine.
+
+ERSATSZ_CACHE can name a folder that is shared between checkouts, for CI. It keeps the
+downloads, the built SDL and curl, and ccache's files. Everything in it can be deleted
+at any time.
 """
 
 from __future__ import annotations
@@ -64,43 +64,42 @@ CACHE = Path(os.environ["ERSATSZ_CACHE"]) if os.environ.get("ERSATSZ_CACHE") els
 
 # --- Pins ---------------------------------------------------------------------
 
-# Every machine builds with this major version of Clang, so that warnings,
-# code generation and anything else that could make two builds disagree match.
+# Every machine builds with this major version of Clang, so that warnings and generated
+# code are the same everywhere.
 LLVM_MAJOR = 23
 
-# Windows programs are built on Linux with llvm-mingw: Clang at LLVM_MAJOR for
-# x86_64-w64-mingw32, with mingw-w64's headers and import libraries, the
-# UCRT and libc++, in one release. Downloaded into build/tools.
+# Windows programs are built on Linux with llvm-mingw. One release has Clang at
+# LLVM_MAJOR for x86_64-w64-mingw32, mingw-w64's headers and import libraries, the UCRT
+# and libc++. It is downloaded into build/tools.
 LLVM_MINGW_VERSION = "20261215"
 LLVM_MINGW_BUILD = "ucrt-ubuntu-22.04-x86_64"
 LLVM_MINGW_SHA256 = "7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be"
 
-# Fetched into vendor/SDL when that directory is missing. Once it exists it is
-# used as it is, so it can be patched in place. To move to another release,
-# delete vendor/SDL and change these two lines.
+# Downloaded into vendor/SDL if that folder is missing. An existing folder is used as it
+# is, so it can be patched. To change the version, delete vendor/SDL and change these
+# two lines.
 SDL_VERSION = "3.4.22"
 SDL_SHA256 = "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
 SDL_DIR = ROOT / "vendor" / "SDL"
 
-# Fetched into vendor/curl under the same rules as SDL.
+# Downloaded into vendor/curl in the same way.
 CURL_VERSION = "8.24.0"
 CURL_SHA256 = "879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4"
 CURL_DIR = ROOT / "vendor" / "curl"
 
-# The oldest macOS the game runs on: KosmicKrisp, the Vulkan it carries there,
-# needs Metal 4.
+# The oldest macOS that the game runs on. Its Vulkan driver, KosmicKrisp, needs Metal 4.
 MACOS_OLDEST = "26.0"
 
-# The Vulkan the Mac package carries (build_mac_vulkan): the loader, of the
-# same release as the Vulkan-Headers in LIBRARIES, and Mesa for KosmicKrisp.
-# Move Mesa along with Homebrew's, which is what the checks draw with.
+# The Vulkan in the Mac package (build_mac_vulkan): the loader, from the same release as
+# the Vulkan-Headers in LIBRARIES, and Mesa for KosmicKrisp. Update Mesa together with
+# Homebrew's, which the checks use.
 VULKAN_LOADER_VERSION = "1.4.363.0"
 VULKAN_LOADER_SHA256 = "941eff558fc74f248745fb7df367640cf89a8457f216dae498a74ae14b6ba6f7"
 MESA_VERSION = "26.3.2"
 MESA_SHA256 = "a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d"
 
-# The shader compiler. The Slang project's own builds are downloaded into
-# build/tools; one entry for each machine we can build on.
+# The shader compiler, from the Slang project's own builds, downloaded into build/tools.
+# There is one entry for each machine that we can build on.
 SLANG_VERSION = "2026.24"
 SLANG_BUILDS = {
     "linux-x86_64": (
@@ -124,41 +123,41 @@ SLANG_BUILDS = {
 
 @dataclass(frozen=True)
 class Library:
-    """Third-party source that our own Ninja file compiles, instead of the
-    library's build system, so that it gets the same determinism flags as our
-    code. Fetched into vendor/<name> under the same rules as SDL."""
+    """A third-party library that our own Ninja file compiles, so that it gets the same
+    determinism flags as our code. It is downloaded into vendor/<name> in the same way
+    as SDL."""
 
     name: str
     version: str
     sha256: str
     url: str
-    # The archive's top-level directory, and a file that shows vendor/<name> is populated.
+    # The archive's top-level folder, and a file that exists if vendor/<name> is
+    # complete.
     archive_dir: str
     marker: str
-    # Its licence, relative to vendor/<name>, which goes with the programs it
-    # is compiled into.
+    # The licence file, relative to vendor/<name>. It is shipped with the programs.
     licence: str
-    # Which files to compile (none, if the library is only headers) and where
-    # the library finds its own headers, relative to vendor/<name>.
+    # The files to compile (none for a header-only library), and the include folders for
+    # them, relative to vendor/<name>.
     sources: tuple[str, ...]
     include_dirs: tuple[str, ...]
-    # Where a module that uses the library finds its headers.
+    # The include folders for modules that use the library.
     public_include_dirs: tuple[str, ...]
-    # Defined both for the library and for every module that uses it, because
-    # they change what its headers declare.
+    # Defined for the library and for every module that uses it, because these change
+    # its headers.
     defines: tuple[str, ...] = ()
-    # The same, in configurations that keep assertions on (no NDEBUG), and in
-    # configurations with a sanitizer.
+    # The same, but only in configurations with assertions (no NDEBUG), or with a
+    # sanitizer.
     assert_defines: tuple[str, ...] = ()
     sanitizer_defines: tuple[str, ...] = ()
     # Only for compiling the library itself.
     flags: tuple[str, ...] = ()
     std: str = "c++17"
-    # Other libraries whose headers this one needs. A module that uses this
-    # library gets those too.
+    # Other libraries whose headers this one needs. Modules that use this library get
+    # them too.
     uses: tuple[str, ...] = ()
-    # The folder under vendor it is fetched into, if not its name: another
-    # part of a library fetched once.
+    # The folder in vendor/, if it is not the name. Used for a second part of a library
+    # that is downloaded once.
     vendor: str = ""
 
     @property
@@ -169,13 +168,13 @@ class Library:
 LUAU_PARTS = ("Common", "Ast", "Bytecode", "Compiler", "VM")
 
 LIBRARIES = [
-    # The scripting language. Only the parts that compile and run scripts: its
-    # type checker, native code generator and command-line tools are left out.
+    # The scripting language. Only the parts that compile and run scripts are built,
+    # without the type checker, the native code generator and the command-line tools.
     Library(
         name="Luau",
         version="0.749",
         sha256="ba0305786382ea428a79cf6db3a89fef7ae56e129e188cd7d0d791949c21f031",
-        # GitHub makes this archive from the tag on request; Luau publishes no other.
+        # GitHub generates this archive from the tag. Luau does not publish another one.
         url="https://github.com/luau-lang/luau/archive/refs/tags/{version}.tar.gz",
         archive_dir="luau-{version}",
         marker="Sources.cmake",
@@ -185,8 +184,8 @@ LIBRARIES = [
         public_include_dirs=("VM/include", "Compiler/include"),
         flags=("-fno-math-errno",),
     ),
-    # Luau's type checker and linter, from the same sources, for
-    # ersatsz-luaucheck alone: the game never checks its scripts' types.
+    # Luau's type checker and linter, from the same source. Only ersatsz-luaucheck uses
+    # them.
     Library(
         name="LuauAnalysis",
         version="0.749",
@@ -202,9 +201,9 @@ LIBRARIES = [
         uses=("Luau",),
         vendor="Luau",
     ),
-    # Physics. JPH_CROSS_PLATFORM_DETERMINISTIC makes it give the same results
-    # on every compiler and processor, at a small cost in speed. No processor
-    # extensions are switched on, so it runs on any x86-64 or ARM64 machine.
+    # Physics. JPH_CROSS_PLATFORM_DETERMINISTIC gives the same results with every
+    # compiler and processor, and makes it slightly slower. No processor extensions are
+    # enabled, so it runs on any x86-64 or ARM64 machine.
     Library(
         name="Jolt",
         version="5.7.0",
@@ -221,10 +220,9 @@ LIBRARIES = [
         # Jolt's own allocators would hide its memory from the sanitizers.
         sanitizer_defines=("JPH_DISABLE_TEMP_ALLOCATOR", "JPH_DISABLE_CUSTOM_ALLOCATOR"),
     ),
-    # What the store keeps its keys and values in: a file mapped into memory,
-    # in which nothing that a reader or a stopped machine could still need is
-    # ever written over. Two C files; its tools, tests and the encryption it
-    # can be given are left out.
+    # The database of the store: a memory-mapped file that is never left half-written.
+    # Only its two C files are used, without the tools, the tests and the optional
+    # encryption.
     Library(
         name="lmdb",
         version="1.0.2",
@@ -237,9 +235,8 @@ LIBRARIES = [
         include_dirs=("libraries/liblmdb",),
         public_include_dirs=("libraries/liblmdb",),
     ),
-    # What the transport is sealed with: one C file of X25519, ChaCha20,
-    # Poly1305 and BLAKE2b, in the public domain. Its tests and the parts
-    # kept apart from the one file are left out.
+    # Encryption for the network: one C file with X25519, ChaCha20, Poly1305 and
+    # BLAKE2b, in the public domain. Its tests and optional parts are left out.
     Library(
         name="monocypher",
         version="4.0.3",
@@ -252,11 +249,10 @@ LIBRARIES = [
         include_dirs=("src",),
         public_include_dirs=("src",),
     ),
-    # What the transport makes its packets smaller with: Zstandard, which
-    # can be given a dictionary of what is likely to be said, so that even a
-    # packet of a hundred bytes is worth compressing. The parts that write
-    # and read it; its old formats, its dictionary maker, its tools and the
-    # assembly it can use on one processor are left out.
+    # Compression for the network: Zstandard. With a dictionary of typical messages,
+    # even a packet of a hundred bytes gets smaller. Only the compressor and
+    # decompressor are built, without the old formats, the dictionary builder, the tools
+    # and the x86-64 assembly.
     Library(
         name="zstd",
         version="1.6.0",
@@ -270,10 +266,9 @@ LIBRARIES = [
         public_include_dirs=("lib",),
         defines=("ZSTD_DISABLE_ASM", "ZSTD_LEGACY_SUPPORT=0"),
     ),
-    # Vulkan. The headers, volk and vk-bootstrap are released together and
-    # share a version number. VK_NO_PROTOTYPES because every call goes through
-    # volk, which finds the machine's Vulkan library when the program starts;
-    # nothing is linked against it.
+    # Vulkan. The headers, volk and vk-bootstrap are released together with one version
+    # number. VK_NO_PROTOTYPES is set because every call goes through volk, which loads
+    # the machine's Vulkan library when the program starts.
     Library(
         name="Vulkan-Headers",
         version="1.4.363.0",
@@ -300,7 +295,7 @@ LIBRARIES = [
         public_include_dirs=(".",),
         uses=("Vulkan-Headers",),
     ),
-    # Picks a device and builds the instance, device and swapchain.
+    # Chooses a graphics device, and creates the instance, device and swapchain.
     Library(
         name="vk-bootstrap",
         version="1.4.363",
@@ -315,9 +310,8 @@ LIBRARIES = [
         std="c++20",
         uses=("Vulkan-Headers",),
     ),
-    # Reads TrueType fonts: the outlines text is drawn from, their advances
-    # and their kerning. One header; src/text compiles its implementation.
-    # stb publishes no releases, so this is a commit.
+    # Reads the outlines, widths and kerning of TrueType fonts. This is one header, and
+    # src/text compiles its implementation. stb has no releases, so this is a commit.
     Library(
         name="stb",
         version="21866938dc8288aec83f31bb02e655a0d3847cd7",
@@ -330,7 +324,8 @@ LIBRARIES = [
         include_dirs=(),
         public_include_dirs=(".",),
     ),
-    # Vulkan Memory Allocator: one header. src/render compiles its implementation.
+    # Vulkan Memory Allocator. This is one header, and src/render compiles its
+    # implementation.
     Library(
         name="VulkanMemoryAllocator",
         version="3.5.0",
@@ -344,12 +339,10 @@ LIBRARIES = [
         public_include_dirs=("include",),
         uses=("Vulkan-Headers",),
     ),
-    # Tracy, the profiler: what the program gives it, which its viewer,
-    # tracy-capture and tracy-csvexport read. Its version is the AUR's
-    # package of the viewer, since the two must speak the same protocol. It
-    # is on only in the profile configuration: elsewhere its zones are
-    # nothing and its one file compiles to nothing. It finds Vulkan's
-    # functions as the renderer does, through vkGetInstanceProcAddr.
+    # Tracy, the profiler. Its version must match the viewer in the AUR, because the two
+    # have to use the same protocol. It is only active in the profile configuration, and
+    # compiles to nothing in the others. It loads Vulkan's functions through
+    # vkGetInstanceProcAddr, like the renderer.
     Library(
         name="tracy",
         version="0.15.0",
@@ -370,9 +363,9 @@ LIBRARIES = [
 
 @dataclass(frozen=True)
 class Font:
-    """A typeface built into the client, fetched as one file into
-    vendor/fonts/ with its licence beside it. The compiler is given that
-    folder to #embed from (see src/text/noto_sans.h)."""
+    """A font that is built into the client. The font and its licence are downloaded
+    into vendor/fonts/, which the compiler gets as an #embed folder (see
+    src/text/noto_sans.h)."""
 
     file: str
     url: str
@@ -392,10 +385,9 @@ class Font:
 
 FONTS_DIR = ROOT / "vendor" / "fonts"
 
-# Noto Sans 2.015, as the Noto project builds it, without hinting: the
-# interface's text. The project's own releases are archives of every weight
-# and width; its site keeps each font as one file, which is pinned here by
-# the commit that last changed it.
+# Noto Sans 2.015 without hinting, for the text of the interface. The project's releases
+# are archives of every weight and width, but its website has each font as one file. The
+# commit that last changed that file is pinned here.
 NOTO = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/28b15b4b43b7bed62b5cf6e6b0b5ff5846270535/fonts"
 FONTS = [
     Font(
@@ -408,13 +400,12 @@ FONTS = [
     ),
 ]
 
-# AMD's FidelityFX SDK 2.4.0: the GPU half of FSR 3.1's upscaler and FSR 1's
-# RCAS, which src/render/fsr3.slang and src/render/present.slang include.
-# Fetched one file at a time, from the release's commit, into
-# vendor/FidelityFX as the SDK's Kits/FidelityFX lays them out, since their
-# own includes reach each other by relative paths. The SDK's archive is some
-# 200 MB of prebuilt libraries and samples. Each file is under the MIT
-# licence, which it carries at its top.
+# AMD's FidelityFX SDK 2.4.0: the shaders of the FSR 3.1 upscaler and of RCAS from FSR
+# 1, which src/render/fsr3.slang and src/render/present.slang include. The files are
+# downloaded one by one from the release's commit, because the SDK's archive has about
+# 200 MB of libraries and samples. They keep their places from the SDK's
+# Kits/FidelityFX, because they include each other by relative path. Each file has the
+# MIT licence at its top.
 FIDELITYFX_DIR = ROOT / "vendor" / "FidelityFX"
 FIDELITYFX = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX"
 FIDELITYFX_UPSCALER = "upscalers/fsr3/include/gpu"
@@ -441,63 +432,55 @@ FIDELITYFX_FILES = {
     f"{FIDELITYFX_UPSCALER}/fsr3upscaler/ffx_fsr3upscaler_accumulate.h": "d3d47fbf9c83bddbeb6f0d0f05f648b739a7edfaee287ea38fb18bf53ed478a3",
 }  # fmt: skip
 
-# What checks/sim prints after CHECK_TICKS ticks, as `build.py check` expects
-# it: a checksum of every tick of runs whose inputs are fixed in advance,
-# along a course made in checks/sim, about the first dungeon and across the
-# made-up land. Every machine and every configuration has to print this
-# value. It was recorded on x86-64 Linux. When the simulation, the course, the
-# first dungeon, the land or those inputs are changed on purpose, run the
-# check and copy the new value here.
+# The checksum that checks/sim must print after CHECK_TICKS ticks. It covers every tick
+# of several runs with fixed inputs: along a course made in checks/sim, through the
+# first dungeon and across the trial land. Every machine and configuration must print
+# the same value. After an intended change to the simulation, the course, the dungeon,
+# the land or the inputs, run the check and copy the new value here.
 CHECK_TICKS = 3600
 CHECK_CHECKSUM = "5524281a31e6f431"
 
-# What checks/script prints: a checksum of the results of number arithmetic
-# done by a Luau script. The same rule applies: one value for every machine and
-# configuration. It was recorded on x86-64 Linux.
+# The checksum that checks/script must print, for the results of number arithmetic in a
+# Luau script. It must also be the same on every machine.
 SCRIPT_CHECKSUM = "c3095fc16ff337c7"
 
-# The frames `build.py check` draws and the pictures they have to match: for
-# each, the client's arguments and the picture's name under checks/pictures. A
-# check that fails says which folder it left its frames in. After an intended
-# change, replace a picture with the frame left there:
-#   uv run tools/compare_images.py --update FOLDER/render-check-NAME.png checks/pictures/NAME.png
+# The frames that `build.py check` draws: the picture's name in checks/pictures, and the
+# client's arguments. A failed check prints the folder with its frames. After an
+# intended change, replace a picture with
+#   uv run tools/compare_images.py --update FRAME.png checks/pictures/NAME.png
 RENDER_CHECK_SIZE = "640x360"
 
-# The check whose session is also recorded, and then played again from the
-# recording up to the same frame: the world has to come out as it went,
-# which the client says, and the picture has to match one of its own, which
-# is the session's but for the camera, a tick behind and not as fine. So a
-# recording that no longer plays as its session went is found out.
+# The check that is also recorded, and then replayed up to the same frame. The client
+# reports if the replayed world differs. The replay has its own picture, because its
+# camera is one tick behind and less precise.
 REPLAYED_CHECK = "dungeon"
 
 RENDER_CHECKS = {
     "dungeon": ["--scene", "dungeon", "--frames", "520"],
-    # The map of the dungeon's places, looked at from the first room.
+    # The map of the dungeon, opened in the first room.
     "map": ["--scene", "dungeon", "--frames", "300", "--open-map"],
     "land": ["--scene", "land", "--frames", "30"],
-    # Text over the world, light on dark and dark on light, at the sizes
-    # the interface draws it, drawn by an interface script.
+    # Light and dark text over the world, at the interface's sizes, drawn by a script.
     "text": ["--scene", "land", "--frames", "30", "--interface", "text_sample"],
-    # Display text, and text drawn with an outline, a shadow and a glow.
+    # Large text, and text with an outline, a shadow and a glow.
     "display": ["--scene", "land", "--frames", "30", "--interface", "display_sample"],
-    # Every widget of the interface's toolkit, in a window over the world.
+    # Every widget of the interface toolkit, in a window over the world.
     "widgets": ["--scene", "land", "--frames", "30", "--interface", "gallery"],
-    # The menu the game begins with.
+    # The main menu.
     "menu": ["--scene", "menu", "--frames", "30", "--interface", "main"],
-    # The way out of a made dungeon, with what is seen through its doorway.
+    # The exit of a generated dungeon, with the view through its doorway.
     "doorway": [
         "--scene", "made", "--frames", "3850", "--camera", "-0.7,0.15,6",
     ],  # fmt: skip
 }
 RENDER_CHECK_REFERENCES = ROOT / "checks" / "pictures"
-# What a package carries of the game's own files, as patterns under assets/,
-# put in the same places beside the program (src/assets). The big ones are
-# not carried but fetched by the game: the manifest says which, and from
-# where (build.py publish).
+# The game's own files in a package, as patterns under assets/. They get the same places
+# next to the program (src/assets). Large files are not included: the game downloads
+# them, as listed in the manifest (see build.py publish).
 SHIPPED_ASSETS = ("interface/*.luau", "kinds/*.luau", "planner.luau", "fetched.txt")
-# What the game fetches rather than carries, under assets/; where publish
-# puts them, sealed, and where the game fetches them from; and for how long
-# one no longer fetched is kept there, for the releases that still do.
+# The files under assets/ that the game downloads, the folder where publish puts them in
+# sealed form, the address where the game gets them, and the number of days that an
+# unused file stays there for older releases.
 FETCHED_ASSETS = ("world.map",)
 FETCHED_MANIFEST = ROOT / "assets" / "fetched.txt"
 PUBLISHED_TO = Path.home() / "public_html" / "ersatsz"
@@ -509,23 +492,22 @@ PUBLISHED_FOR_DAYS = 30
 
 @dataclass(frozen=True)
 class Module:
-    """One folder of our code. Its .cpp files are found by globbing."""
+    """One folder of our code. All .cpp files in it are compiled."""
 
     name: str
-    # Name of the executable to link, or None if the module is only linked into others.
+    # The name of the program, or None if the module is only linked into others.
     program: str | None = None
-    # Modules whose object files are linked into this program.
+    # The modules that are linked into this program.
     uses: tuple[str, ...] = ()
-    # Libraries built by their own CMake whose headers the module can see:
-    # "SDL" and "curl". Only modules that ask for SDL can see its headers;
-    # the simulation must never ask.
+    # The libraries built with CMake whose headers the module can include: "SDL" and
+    # "curl". The simulation must not use SDL.
     built: tuple[str, ...] = ()
-    # Names of the LIBRARIES whose headers the module can see. A program is
-    # linked with the libraries that it and the modules it uses ask for.
+    # The libraries from LIBRARIES whose headers the module can include. A program is
+    # linked with its own libraries and those of its modules.
     libraries: tuple[str, ...] = ()
-    # Whether `build.py package` puts the program in the archive players get.
+    # Whether `build.py package` puts the program into the archive for players.
     shipped: bool = True
-    # Where it is, from the root: src/<name> if not said.
+    # The folder, if it is not src/<name>.
     folder: str = ""
 
     @property
@@ -533,71 +515,70 @@ class Module:
         return ROOT / (self.folder or f"src/{self.name}")
 
 
-def check(name: str, uses: tuple[str, ...] = (), **options) -> Module:
-    """A program that checks the game, in checks/<name>: ersatsz-<name>check.
-    Every one has what the checks share, in checks/common, and what that uses."""
+def define_check(name: str, uses: tuple[str, ...] = (), **options) -> Module:
+    """A program that checks the game: ersatsz-<name>check, in checks/<name>. Every
+    check also gets checks/common and the modules that it needs."""
     shared = ("checks", "files", "fault", "logging")
     return Module(f"{name}check", program=f"ersatsz-{name}check", shipped=False,
                   folder=f"checks/{name}", uses=tuple(dict.fromkeys((*shared, *uses))), **options)  # fmt: skip
 
 
-def tool(folder: str, program: str, name: str = "", **options) -> Module:
-    """A program that works on the game's files, in tools/<folder>."""
+def define_tool(folder: str, program: str, name: str = "", **options) -> Module:
+    """A program for working on the game's files, in tools/<folder>."""
     options["uses"] = ("files", *options.get("uses", ()))
     return Module(name or folder, program=program, shipped=False, folder=f"tools/{folder}",
                   **options)  # fmt: skip
 
 
 MODULES = [
-    # What the program says of itself as it runs. Anything may use it.
+    # The log. Every module may use it.
     Module("logging"),
-    # Work kept from holding a frame up: done aside, or a little a frame.
+    # Work in the background, and work spread over frames.
     Module("work", libraries=("tracy",)),
     Module("ease"),
-    # Numbers that look random, the same from a seed everywhere.
+    # Pseudorandom numbers from a seed, the same on every machine.
     Module("chance"),
-    # Reading a file whole, and writing one whole or not at all.
+    # Reads whole files, and writes them completely or not at all.
     Module("files"),
-    # When the program fails: the log written out, and where it was.
+    # Reports crashes in the log.
     Module("fault", uses=("logging",)),
-    # Where the game's own files are: carried beside it, or fetched.
+    # Finds the game's own files, shipped or downloaded.
     Module("assets", uses=("files",)),
-    # Files made fit to be fetched by anyone and opened only by the game.
+    # Seals downloadable files, so that only the game can open them.
     Module("seal", libraries=("monocypher", "zstd")),
-    # Fetching what the game does not carry, into the user's cache.
+    # Downloads files into the user's cache.
     Module("fetch", uses=("assets", "seal", "files", "logging"), built=("curl",)),
     Module("settings", libraries=("Luau",)),
-    # Which button, stick or key does what, and what a player does with them.
+    # Bindings of actions to buttons, sticks and keys.
     Module("bindings", built=("SDL",)),
     Module("image", libraries=("stb",)),
-    # Where things are, what the world is built from, and a level of it.
+    # Positions, pieces and levels.
     Module("world"),
     # The land, made from the map of the world.
     Module("land"),
-    # Dungeons, made by rule or by hand.
+    # Dungeons, generated or made by hand.
     Module("dungeon"),
-    # What is placed in the world as players come to it.
+    # The sites that are placed in the world near players.
     Module("places"),
     Module("physics", libraries=("Jolt",)),
     Module("sim", libraries=("Jolt", "Luau")),
     Module("bot"),
-    # What is kept and sent, as values, as bytes and as text; and the store
-    # it is kept in.
+    # Values as bytes and text, for saving and sending, and the store.
     Module("record"),
     Module("store", libraries=("lmdb",)),
-    # Who a player is to a host: names, passwords and what is kept of them.
+    # Accounts: names, passwords and their saved data.
     Module("account", libraries=("monocypher",)),
-    # The game's own side of a session: what it says, what it does to its
-    # simulation, and how one that follows makes its world.
+    # The game's part of a session: its messages, their effects on the simulation, and
+    # the worlds of clients.
     Module("game", libraries=("Luau",)),
-    # Sessions: links, following, predicting and the network.
+    # Sessions: hosting, following, predicting and connections.
     Module("session"),
-    # The transport: how bytes get between machines.
+    # The network transport, which sends bytes between machines.
     Module("net", libraries=("monocypher", "zstd")),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator", "tracy")),
     Module("text", libraries=("stb",)),
     Module("interface", libraries=("Luau",)),
-    # What the world is drawn as: its meshes, and what is shown of it.
+    # The visible world: its meshes, and the parts that are shown.
     Module("view"),
     Module(
         "client",
@@ -632,28 +613,27 @@ MODULES = [
         libraries=("tracy",),
         built=("SDL",),
     ),
-    # --- The checks: `build.py check` runs all but land.
-    # What they share, included as "common/check.h".
+    # --- The checks. `build.py check` runs all of them except land.
     Module("checks", folder="checks/common"),
-    check("sim", uses=("logging", "assets", "record", "world", "land", "dungeon", "places", "physics", "sim", "bot")),
-    check("script", libraries=("Luau",)),
-    check("world", uses=("record", "world", "land", "dungeon", "places")),
-    check("net", uses=("net",)),
-    check("logging", uses=("logging",)),
-    check("files"),
-    check("fault", uses=("settings",)),
-    check("fetch", uses=("assets", "seal", "fetch")),
-    check("work", uses=("logging", "work")),
-    check("settings", uses=("logging", "settings")),
-    check("bindings", uses=("logging", "settings", "bindings"), built=("SDL",)),
-    check("store", uses=("logging", "record", "store")),
-    check("text", uses=("logging", "text"), libraries=("stb",)),
-    check(
+    define_check("sim", uses=("logging", "assets", "record", "world", "land", "dungeon", "places", "physics", "sim", "bot")),
+    define_check("script", libraries=("Luau",)),
+    define_check("world", uses=("record", "world", "land", "dungeon", "places")),
+    define_check("net", uses=("net",)),
+    define_check("logging", uses=("logging",)),
+    define_check("files"),
+    define_check("fault", uses=("settings",)),
+    define_check("fetch", uses=("assets", "seal", "fetch")),
+    define_check("work", uses=("logging", "work")),
+    define_check("settings", uses=("logging", "settings")),
+    define_check("bindings", uses=("logging", "settings", "bindings"), built=("SDL",)),
+    define_check("store", uses=("logging", "record", "store")),
+    define_check("text", uses=("logging", "text"), libraries=("stb",)),
+    define_check(
         "interface",
         uses=("logging", "assets", "interface", "text", "settings", "record"),
         libraries=("Luau",),
     ),
-    check(
+    define_check(
         "host",
         uses=(
             "logging", "work", "assets",
@@ -661,8 +641,8 @@ MODULES = [
             "net",
         ),  # fmt: skip
     ),
-    # Run by hand: it takes long.
-    check(
+    # Run this one by hand, because it takes long.
+    define_check(
         "land",
         uses=(
             "logging", "work", "assets",
@@ -672,13 +652,13 @@ MODULES = [
     ),
     # --- The tools.
     # Makes the map of the world.
-    tool("mapgen", "ersatsz-mapgen", uses=("record", "world", "land", "dungeon", "places", "image")),
-    # Looks into a store and changes it, as text.
-    tool("store", "ersatsz-store", name="storetool", uses=("logging", "record", "store", "account", "net")),
-    # Seals a file the game fetches: `build.py publish`.
-    tool("seal", "ersatsz-seal", name="sealtool", uses=("seal",)),
-    # Luau's type checker and linter over the game's scripts: `build.py lint`.
-    tool(
+    define_tool("mapgen", "ersatsz-mapgen", uses=("record", "world", "land", "dungeon", "places", "image")),
+    # Shows and changes the contents of a store as text.
+    define_tool("store", "ersatsz-store", name="storetool", uses=("logging", "record", "store", "account", "net")),
+    # Seals a file that the game downloads, for `build.py publish`.
+    define_tool("seal", "ersatsz-seal", name="sealtool", uses=("seal",)),
+    # Runs Luau's type checker and linter on the scripts, for `build.py lint`.
+    define_tool(
         "luaucheck",
         "ersatsz-luaucheck",
         uses=(
@@ -716,15 +696,15 @@ WARNINGS = [
 DETERMINISM = ["-ffp-contract=off", "-fno-fast-math"]
 
 CONFIGS = {
-    # Lightly optimised, with assertions on: unoptimised, the game takes many
-    # times as long to read the map of the world and to make its ground.
+    # Slightly optimised, with assertions. Without optimisation, reading the map and
+    # making the land take many times as long.
     "debug": ["-Og", "-g"],
     "release": ["-O2", "-g", "-DNDEBUG"],
     "asan": ["-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
              "-fno-sanitize-recover=all"],
     "tsan": ["-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=thread"],
-    # Release, measured by Tracy: never shipped, since it listens for the
-    # profiler. Only on this machine, and it announces itself to nobody.
+    # Release with Tracy. Never ship it, because it listens for the profiler. It only
+    # accepts connections from this machine and does not announce itself.
     "profile": ["-O2", "-g", "-DNDEBUG", "-DTRACY_ENABLE", "-DTRACY_ONLY_LOCALHOST",
                 "-DTRACY_NO_BROADCAST"],
 }
@@ -735,9 +715,8 @@ SANITIZER_PREFIX = "-fsanitize="
 
 @dataclass(frozen=True)
 class Target:
-    """The machine the output runs on. Everything below takes one of these
-    instead of asking what it is running on: the host, or Windows built on
-    Linux (chosen_target)."""
+    """The machine that the programs run on: this one, or Windows when building on
+    Linux. The code below uses this instead of checking the current machine."""
 
     os: str  # "macos", "linux" or "windows"
     arch: str  # "arm64" or "x86_64"
@@ -751,7 +730,7 @@ class Target:
         return ".exe" if self.os == "windows" else ""
 
 
-def host_target() -> Target:
+def get_host_target() -> Target:
     systems = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}
     machines = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86_64", "AMD64": "x86_64"}
     try:
@@ -760,9 +739,9 @@ def host_target() -> Target:
         fail(f"unsupported host: {platform.system()} {platform.machine()}")
 
 
-def chosen_target(name: str | None) -> Target:
-    """The target named on the command line: the host, or Windows from Linux."""
-    host = host_target()
+def choose_target(name: str | None) -> Target:
+    """Return the target from the command line, which is this machine by default."""
+    host = get_host_target()
     if name is None or name == host.name:
         return host
     if name == "windows-x86_64" and host.name == "linux-x86_64":
@@ -772,19 +751,19 @@ def chosen_target(name: str | None) -> Target:
 
 @dataclass(frozen=True)
 class Toolchain:
-    root: Path  # the LLVM installation; tools are in root/bin
-    # The target's prefix on the compiler's name when cross-compiling, as in
+    root: Path  # The LLVM installation, with its tools in root/bin.
+    # The prefix of the compiler's name when building for another system, as in
     # x86_64-w64-mingw32-clang++.
     triple: str = ""
 
-    def tool(self, name: str) -> Path:
+    def find_tool(self, name: str) -> Path:
         return self.root / "bin" / (name + (".exe" if os.name == "nt" else ""))
 
-    def compiler(self, name: str) -> Path:
-        return self.tool(f"{self.triple}-{name}" if self.triple else name)
+    def find_compiler(self, name: str) -> Path:
+        return self.find_tool(f"{self.triple}-{name}" if self.triple else name)
 
 
-def clang_major(clangxx: Path) -> int | None:
+def read_clang_major(clangxx: Path) -> int | None:
     try:
         out = subprocess.run([clangxx, "--version"], capture_output=True, text=True).stdout
     except OSError:
@@ -793,15 +772,15 @@ def clang_major(clangxx: Path) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def compiler_version(toolchain: Toolchain) -> str:
-    """The compiler's whole version, down to the commit it was built from."""
+def read_compiler_version(toolchain: Toolchain) -> str:
+    """Return the compiler's full version, with the commit it was built from."""
     return subprocess.run(
-        [toolchain.compiler("clang++"), "--version"], capture_output=True, text=True, check=True
+        [toolchain.find_compiler("clang++"), "--version"], capture_output=True, text=True, check=True
     ).stdout
 
 
 def find_toolchain() -> Toolchain:
-    """Locate LLVM at the pinned major version, or stop with instructions."""
+    """Find LLVM at the pinned major version, or stop with instructions."""
     candidates: list[Path] = []
     if override := os.environ.get("ERSATSZ_LLVM"):
         candidates.append(Path(override))
@@ -818,7 +797,7 @@ def find_toolchain() -> Toolchain:
     seen = []
     for root in candidates:
         toolchain = Toolchain(root)
-        major = clang_major(toolchain.tool("clang++"))
+        major = read_clang_major(toolchain.find_tool("clang++"))
         if major == LLVM_MAJOR:
             return toolchain
         if major is not None:
@@ -830,35 +809,34 @@ def find_toolchain() -> Toolchain:
     )
 
 
-def cross_toolchain(target: Target) -> Toolchain:
-    """llvm-mingw, for Windows programs built on Linux."""
+def fetch_cross_toolchain(target: Target) -> Toolchain:
+    """Download llvm-mingw, which builds Windows programs on Linux."""
     name = f"llvm-mingw-{LLVM_MINGW_VERSION}-{LLVM_MINGW_BUILD}"
     url = f"https://github.com/mstorsjo/llvm-mingw/releases/download/{LLVM_MINGW_VERSION}/{name}.tar.xz"
     dest = BUILD / "tools" / name
     triple = f"{target.arch}-w64-mingw32"
     fetch(name, url, LLVM_MINGW_SHA256, dest, f"bin/{triple}-clang++")
     toolchain = Toolchain(dest, triple)
-    major = clang_major(toolchain.compiler("clang++"))
+    major = read_clang_major(toolchain.find_compiler("clang++"))
     if major != LLVM_MAJOR:
         fail(f"{name} has Clang {major}, not {LLVM_MAJOR}; see LLVM_MINGW_VERSION in build.py")
     return toolchain
 
 
-def standard_library_link_args(toolchain: Toolchain, target: Target) -> list[str]:
-    """How programs get the C++ standard library."""
+def get_standard_library_args(toolchain: Toolchain, target: Target) -> list[str]:
+    """Return the arguments that link the C++ standard library."""
     if target.os == "windows":
-        # libc++, its unwinder and the threads library all linked in, so that
-        # a program needs only what Windows has.
+        # Link libc++, its unwinder and the threads library statically, so that a
+        # program needs only what Windows has.
         return ["-static"]
-    # Link LLVM's own libc++ statically. Left alone, Clang on macOS pairs LLVM's
-    # headers with the system's older libc++, and on Linux it produces programs
-    # that need a libc++ players do not have. This way a program depends only
-    # on the system's C library.
+    # Link LLVM's own libc++ statically, so that a program only depends on the system's
+    # C library. By default, Clang on macOS combines LLVM's headers with the system's
+    # older libc++, and on Linux its programs need a libc++ that players do not have.
     for lib_dir in (toolchain.root / "lib" / "c++", toolchain.root / "lib"):
         if (lib_dir / "libc++.a").exists():
             args = ["-nostdlib++", str(lib_dir / "libc++.a"), str(lib_dir / "libc++abi.a")]
             if target.os == "linux":
-                # -nostdlib++ also drops the maths library, which libc++ needs.
+                # -nostdlib++ also removes the maths library, which libc++ needs.
                 args += ["-lm", "-fuse-ld=lld"]
             return args
     fail(f"libc++.a not found under {toolchain.root / 'lib'}")
@@ -869,27 +847,26 @@ def standard_library_link_args(toolchain: Toolchain, target: Target) -> list[str
 
 @dataclass(frozen=True)
 class Built:
-    """A static library built by its own CMake (build_with_cmake)."""
+    """A static library that was built with its own CMake files (build_with_cmake)."""
 
     include_dir: Path
     library: Path
     licence: Path
-    # What a file that includes its headers is compiled with, besides them.
+    # Extra compiler arguments for files that include its headers.
     flags: list[str]
-    # What a program it is linked into is linked with: it and what it needs.
+    # Linker arguments for programs that use it: the library and what it needs.
     link_args: list[str]
 
 
 def download(url: str, sha256: str, name: str) -> Path:
-    """The file at url, downloaded as name unless it has been already."""
+    """Return the file at url, and download it as name if that has not been done yet."""
     downloads = (CACHE or BUILD) / "downloads"
     downloads.mkdir(parents=True, exist_ok=True)
-    # By its hash too in the cache, where every version ever used may be.
+    # The cache also has the hash in the name, because it may have several versions.
     file = downloads / (f"{sha256[:16]}-{name}" if CACHE else name)
     if not file.exists():
         print(f"Fetching {url}")
-        # Under a name of this run's own until it is whole, since another job
-        # may be using the cache.
+        # Download under a temporary name, because another job may use the cache.
         partial = file.with_name(f"{file.name}.{os.getpid()}.part")
         urllib.request.urlretrieve(url, partial)
         partial.replace(file)
@@ -901,11 +878,12 @@ def download(url: str, sha256: str, name: str) -> Path:
 
 
 def fetch(name: str, url: str, sha256: str, dest: Path, marker: str, bare: bool = False) -> None:
-    """Download and unpack an archive into dest, unless dest is already there.
+    """Download and unpack an archive into dest, if it is not there yet.
 
-    name is the archive's top-level directory, or with bare just a name for the
-    download, the archive's files having no directory around them. marker is a
-    file that shows dest is populated."""
+    name is the archive's top-level folder. If bare is set, the archive has no such
+    folder, and name is only used for the download. marker is a file that exists if dest
+    is complete.
+    """
     if (dest / marker).exists():
         return
     archive = download(url, sha256, name + (".tar.xz" if url.endswith(".tar.xz") else ".tar.gz"))
@@ -919,7 +897,7 @@ def fetch(name: str, url: str, sha256: str, dest: Path, marker: str, bare: bool 
 
 
 def fetch_file(url: str, sha256: str, dest: Path) -> None:
-    """Download one file to dest, unless it is already there."""
+    """Download one file to dest, if it is not there yet."""
     if dest.exists():
         return
     file = download(url, sha256, dest.name)
@@ -939,8 +917,8 @@ def fetch_fidelityfx() -> None:
         fetch_file(f"{FIDELITYFX}/{path}", sha256, FIDELITYFX_DIR / path)
 
 
-def fidelityfx_licence() -> bytes:
-    """The MIT licence AMD's files carry at their tops, as text."""
+def read_fidelityfx_licence() -> bytes:
+    """Return the MIT licence at the top of AMD's files as text."""
     first = FIDELITYFX_DIR / next(iter(FIDELITYFX_FILES))
     lines = []
     for line in first.read_text().splitlines():
@@ -967,7 +945,7 @@ def fetch_library(library: Library) -> None:
 
 
 def fetch_slang(host: Target) -> Path:
-    """The Slang compiler for the machine running the build."""
+    """Download the Slang compiler for this machine."""
     if host.name not in SLANG_BUILDS:
         fail(f"no Slang compiler is listed for {host.name}; see SLANG_BUILDS in build.py")
     build, sha256 = SLANG_BUILDS[host.name]
@@ -989,12 +967,12 @@ def build_with_cmake(
     licence: str,
     sha256: str,
 ) -> Built:
-    """Build a library as a static library with its own CMake, and install it
-    under build/deps. Its own Ninja build decides what is out of date, so an
-    edit anywhere in its source is picked up by the next build. pc is the
-    name of the pkg-config file it installs, which says how to use it,
-    licence its licence's file in source, and sha256 the source's hash as it
-    was downloaded."""
+    """Build a static library with its own CMake files, and install it under build/deps.
+
+    The library's own Ninja file decides what is out of date, so changes to its source
+    are noticed. pc is the name of its pkg-config file, licence is its licence file in
+    source, and sha256 is the hash of the downloaded source.
+    """
     work = BUILD / "deps" / target.name / name
     build_dir = work / "build"
     prefix = work / "install"
@@ -1004,8 +982,8 @@ def build_with_cmake(
     configure = [
         cmake, "-S", str(source), "-B", str(build_dir), "-G", "Ninja",
         f"-DCMAKE_MAKE_PROGRAM={ninja}",
-        f"-DCMAKE_C_COMPILER={toolchain.compiler('clang')}",
-        f"-DCMAKE_CXX_COMPILER={toolchain.compiler('clang++')}",
+        f"-DCMAKE_C_COMPILER={toolchain.find_compiler('clang')}",
+        f"-DCMAKE_CXX_COMPILER={toolchain.find_compiler('clang++')}",
         "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
         f"-DCMAKE_INSTALL_PREFIX={prefix}",
         "-DCMAKE_INSTALL_LIBDIR=lib",
@@ -1013,29 +991,29 @@ def build_with_cmake(
         *options,
     ]  # fmt: skip
     if target.os == "macos":
-        configure.append(f"-DCMAKE_OBJC_COMPILER={toolchain.tool('clang')}")
+        configure.append(f"-DCMAKE_OBJC_COMPILER={toolchain.find_tool('clang')}")
         configure.append(f"-DCMAKE_OSX_DEPLOYMENT_TARGET={MACOS_OLDEST}")
-    if target != host_target():
+    if target != get_host_target():
         configure += [
             "-DCMAKE_SYSTEM_NAME=Windows",
             f"-DCMAKE_SYSTEM_PROCESSOR={target.arch}",
-            f"-DCMAKE_RC_COMPILER={toolchain.compiler('windres')}",
+            f"-DCMAKE_RC_COMPILER={toolchain.find_compiler('windres')}",
         ]
     configured_with = work / "configure-args.txt"
     wanted = "\n".join(configure)
     kept = None
     if CACHE:
-        # All that decides what comes of building it. A checkout with the
-        # cache has the source as it was downloaded, so its hash stands for
-        # it; the system is there for the libraries CMake looks for in it.
+        # Everything that affects the result. With a cache, the source is unchanged, so
+        # its hash is enough. The system matters because CMake looks for libraries in
+        # it.
         system = Path("/etc/os-release")
-        made_of = "\n".join([
-            wanted, sha256, compiler_version(toolchain),
+        inputs = "\n".join([
+            wanted, sha256, read_compiler_version(toolchain),
             system.read_text() if system.exists() else platform.platform(),
         ])  # fmt: skip
-        kept = CACHE / "built" / f"{name}-{hashlib.sha256(made_of.encode()).hexdigest()[:32]}"
+        kept = CACHE / "built" / f"{name}-{hashlib.sha256(inputs.encode()).hexdigest()[:32]}"
         if kept.exists():
-            return built_library(name, kept, pc, source / licence)
+            return find_built_library(name, kept, pc, source / licence)
     if (
         not (build_dir / "build.ninja").exists()
         or not configured_with.exists()
@@ -1051,7 +1029,8 @@ def build_with_cmake(
         print(f"Building {name}")
         run([ninja, "-C", str(build_dir)])
     else:
-        # Usually there is nothing to do, so stay quiet unless it really compiled something.
+        # Usually there is nothing to do, so print nothing unless something was
+        # compiled.
         result = subprocess.run([ninja, "-C", str(build_dir)], capture_output=True, text=True)
         steps = [line for line in result.stdout.splitlines()
                  if line.startswith("[") and "Re-checking globbed directories" not in line]
@@ -1069,17 +1048,17 @@ def build_with_cmake(
         try:
             partial.rename(kept)
         except OSError:
-            # Another job has just kept the same.
+            # Another job has just added the same library.
             shutil.rmtree(partial)
         prefix = kept
-    return built_library(name, prefix, pc, source / licence)
+    return find_built_library(name, prefix, pc, source / licence)
 
 
-def built_library(name: str, prefix: Path, pc: str, licence: Path) -> Built:
-    """What build_with_cmake has installed under prefix."""
-    # The library is static, so the system libraries and frameworks it needs
-    # are ours to link. Its pkg-config file lists them, and what its headers
-    # must be compiled with; the library itself is linked by path instead.
+def find_built_library(name: str, prefix: Path, pc: str, licence: Path) -> Built:
+    """Return the library that build_with_cmake installed under prefix."""
+    # A static library does not bring its own dependencies. Its pkg-config file lists
+    # them, together with the compiler arguments for its headers. The library itself is
+    # linked by its path.
     fields = read_pkgconfig(prefix / "lib" / "pkgconfig" / pc)
     listed = shlex.split(fields.get("Libs", "") + " " + fields.get("Libs.private", ""))
     own = next((arg for arg in listed if arg.startswith("-l")), None)
@@ -1107,9 +1086,8 @@ def build_sdl(toolchain: Toolchain, target: Target) -> Built:
 
 
 def build_curl(toolchain: Toolchain, target: Target) -> Built:
-    """libcurl, for downloading over HTTP and reading file:// addresses in the
-    checks: no TLS, no other protocol and nothing it would need another
-    library for, so it is small and the same on every system."""
+    """Build libcurl for HTTP, and for file:// addresses in the checks. TLS and all
+    other protocols are left out, so it is small and needs no other libraries."""
     fetch(f"curl-{CURL_VERSION}", f"https://curl.se/download/curl-{CURL_VERSION}.tar.gz",
           CURL_SHA256, CURL_DIR, "CMakeLists.txt")  # fmt: skip
     off = [
@@ -1132,25 +1110,26 @@ def build_curl(toolchain: Toolchain, target: Target) -> Built:
 
 @dataclass(frozen=True)
 class MacVulkan:
-    """The Vulkan the Mac package carries."""
+    """The Vulkan libraries in the Mac package."""
 
     loader: Path
     driver: Path
-    manifest: Path  # tells the loader of the driver
+    manifest: Path  # The file that tells the loader about the driver.
     licences: dict[str, Path]
 
 
 def build_mac_vulkan(toolchain: Toolchain, target: Target) -> MacVulkan:
-    """The Vulkan loader and Mesa's KosmicKrisp, which draws with Metal.
+    """Build the Vulkan loader and Mesa's KosmicKrisp, a driver that uses Metal.
 
-    A Mac has neither. Homebrew's do for building and checking, but its
-    KosmicKrisp needs other libraries of Homebrew's; built here with nothing
-    optional, both need only the system's.
+    macOS has neither. Homebrew's versions are good enough for building and checking,
+    but its KosmicKrisp needs other Homebrew libraries. The ones built here only need
+    the system.
 
-    Mesa is built twice. The driver has shaders of its own in OpenCL C, which
-    three of Mesa's programs compile while it is built, and those need LLVM
-    and the SPIR-V libraries. The first build makes the three programs, and
-    the second the driver, with them and without what they need."""
+    Mesa is built twice. The driver has shaders in OpenCL C, which three of Mesa's
+    programs compile during the build, and these need LLVM and the SPIR-V libraries. The
+    first build makes the three programs. The second one uses them to build the driver,
+    which then does not need those libraries.
+    """
     source = BUILD / "deps" / target.name / "vulkan-source"
     done = BUILD / "deps" / target.name / f"vulkan-{VULKAN_LOADER_VERSION}-mesa-{MESA_VERSION}"
     made = MacVulkan(
@@ -1162,8 +1141,8 @@ def build_mac_vulkan(toolchain: Toolchain, target: Target) -> MacVulkan:
     if done.exists():
         return made
 
-    # Built in one folder, and what is wanted put in another that is given
-    # its name last, so that one half made is never taken for finished.
+    # Build in one folder, and collect the results in another. That one gets its final
+    # name last, so that an interrupted build is not used.
     work = BUILD / "deps" / target.name / "vulkan-build"
     shutil.rmtree(work, ignore_errors=True)
     keep = work / "keep"
@@ -1197,7 +1176,7 @@ def build_mac_vulkan(toolchain: Toolchain, target: Target) -> MacVulkan:
     ]  # fmt: skip
     environment = dict(os.environ, MACOSX_DEPLOYMENT_TARGET=MACOS_OLDEST)
 
-    def with_path(first: Path) -> dict[str, str]:
+    def put_on_path(first: Path) -> dict[str, str]:
         return dict(environment, PATH=f"{first}{os.pathsep}{environment['PATH']}")
 
     print("Building the programs that compile KosmicKrisp's shaders")
@@ -1207,7 +1186,7 @@ def build_mac_vulkan(toolchain: Toolchain, target: Target) -> MacVulkan:
         "src/kosmickrisp/clc/kk_clc",
     ]
     first = work / "mesa-compilers"
-    with_llvm = with_path(toolchain.root / "bin")
+    with_llvm = put_on_path(toolchain.root / "bin")
     with_llvm["PKG_CONFIG_PATH"] = "/opt/homebrew/lib/pkgconfig"
     run([meson, "setup", str(first), str(mesa), *options, "-Dllvm=enabled",
          "-Dmesa-clc=enabled", "-Dprecomp-compiler=enabled"], quiet=True, env=with_llvm)  # fmt: skip
@@ -1219,7 +1198,7 @@ def build_mac_vulkan(toolchain: Toolchain, target: Target) -> MacVulkan:
 
     print("Building KosmicKrisp")
     second = work / "mesa-driver"
-    with_programs = with_path(programs)
+    with_programs = put_on_path(programs)
     run([meson, "setup", str(second), str(mesa), *options, "-Dllvm=disabled",
          "-Dspirv-tools=disabled", "-Dmesa-clc=system", "-Dprecomp-compiler=system"],
         quiet=True, env=with_programs)  # fmt: skip
@@ -1235,7 +1214,7 @@ def build_mac_vulkan(toolchain: Toolchain, target: Target) -> MacVulkan:
 
 
 def read_pkgconfig(path: Path) -> dict[str, str]:
-    """The fields of a pkg-config file, with its ${variables} expanded."""
+    """Read the fields of a pkg-config file, and expand its ${variables}."""
     variables = {"pcfiledir": str(path.parent)}
     fields: dict[str, str] = {}
 
@@ -1253,26 +1232,25 @@ def read_pkgconfig(path: Path) -> dict[str, str]:
 # --- Ninja --------------------------------------------------------------------
 
 
-def ninja_path(path: Path) -> str:
-    """A path as Ninja wants it in a build line: relative to the repository, escaped."""
+def format_ninja_path(path: Path) -> str:
+    """Return a path for a Ninja build line: relative to the repository, and escaped."""
     text = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.as_posix()
     return text.replace("$", "$$").replace(" ", "$ ").replace(":", "$:")
 
 
-def shell_join(args: list[str]) -> str:
+def join_for_shell(args: list[str]) -> str:
     joined = subprocess.list2cmdline(args) if os.name == "nt" else shlex.join(args)
     return joined.replace("$", "$$")
 
 
 @dataclass(frozen=True)
 class Plan:
-    """Where one configuration is built and what it produces."""
+    """The output folder of one configuration, and the programs in it."""
 
     out_dir: Path
     ninja_file: Path
-    programs: dict[str, Path]  # module name -> executable
-    # The licences of what is compiled into the programs players get, by
-    # the library's name.
+    programs: dict[str, Path]  # Module name -> program.
+    # The licences of the libraries in the shipped programs, by library name.
     licences: dict[str, Path]
 
 
@@ -1285,35 +1263,32 @@ def write_ninja(
     compile_flags += WARNINGS + DETERMINISM + config_flags
     if target.os == "linux":
         compile_flags.append("-stdlib=libc++")
-    # What everything is compiled and linked with for the target's system.
+    # Compiler and linker arguments for the target's system.
     system_flags = [f"-mmacosx-version-min={MACOS_OLDEST}"] if target.os == "macos" else []
     compile_flags += system_flags
     link_flags = system_flags + [flag for flag in config_flags if flag.startswith(SANITIZER_PREFIX)]
     if target.os == "macos":
-        # A program exports nothing. Otherwise the libc++ linked into it is
-        # exported too, partly as weak symbols, which the system's loader joins
-        # with the system's own libc++: then half of a stream is one library's
-        # and half the other's, and freeing it crashes.
+        # Export nothing. Otherwise the program also exports its own libc++, partly as
+        # weak symbols, and the loader combines those with the system's libc++. Streams
+        # then use both, and freeing them crashes.
         link_flags += ["-Wl,-dead_strip", "-Wl,-no_exported_symbols"]
-        # No warnings, of which there is one for each file of Homebrew's
-        # libc++, built for the macOS of the machine rather than MACOS_OLDEST.
-        # It uses nothing the older one lacks: a program links against the
-        # SDK of macOS 26 too.
+        # Hide the linker's warnings, one for each file of Homebrew's libc++, that it
+        # was built for a newer macOS than MACOS_OLDEST. It uses nothing that the older
+        # one does not have: programs also link with the SDK of macOS 26.
         link_flags.append("-Wl,-w")
-    link_flags += standard_library_link_args(toolchain, target)
+    link_flags += get_standard_library_args(toolchain, target)
     if target.os != "windows":
         link_flags.append("-pthread")
     else:
-        # Windows' own libraries that our code and the libraries we compile
-        # call: its sockets (src/net), and the user's name (Tracy's client).
+        # Windows' own libraries: sockets for src/net, and the user's name for Tracy.
         link_flags += ["-lws2_32", "-lsecur32"]
 
-    # Libraries are optimised even in debug builds, where their assertions stay
-    # on, because an unoptimised interpreter or physics step is too slow to play with.
+    # Libraries are optimised even in debug builds, but keep their assertions. Without
+    # optimisation, the interpreter and the physics are too slow to play with.
     library_config_flags = ["-O2", "-g"] if config == "debug" else config_flags
     sanitized = any(flag.startswith(SANITIZER_PREFIX) for flag in config_flags)
 
-    def library_defines(library: Library) -> list[str]:
+    def get_library_defines(library: Library) -> list[str]:
         defines = list(library.defines)
         if "-DNDEBUG" not in config_flags:
             defines += library.assert_defines
@@ -1321,14 +1296,14 @@ def write_ninja(
             defines += library.sanitizer_defines
         return [f"-D{define}" for define in defines]
 
-    # What goes before the compiler, for ccache to answer in its place.
+    # Runs ccache in front of the compiler.
     launcher = [require_tool("ccache")] if CACHE else []
 
     lines = [
         "# Generated by build.py. Do not edit; run `uv run build.py` instead.",
         "ninja_required_version = 1.11",
-        f"builddir = {ninja_path(out_dir)}",
-        f"cxx = {shell_join([str(toolchain.compiler('clang++'))])}",
+        f"builddir = {format_ninja_path(out_dir)}",
+        f"cxx = {join_for_shell([str(toolchain.find_compiler('clang++'))])}",
         "",
         "rule cxx",
         f"  command = {' '.join([*launcher, '$cxx'])} $flags -MD -MF $out.d -c $in -o $out",
@@ -1337,7 +1312,7 @@ def write_ninja(
         "  description = CXX $in",
         "",
         "rule cc",
-        f"  command = {shell_join([*launcher, str(toolchain.compiler('clang'))])} $flags -MD -MF $out.d -c $in -o $out",
+        f"  command = {join_for_shell([*launcher, str(toolchain.find_compiler('clang'))])} $flags -MD -MF $out.d -c $in -o $out",
         "  depfile = $out.d",
         "  deps = gcc",
         "  description = CC $in",
@@ -1346,15 +1321,14 @@ def write_ninja(
         "  command = $cxx $in $libs -o $out",
         "  description = LINK $out",
         "",
-        # A .slang file becomes one SPIR-V module holding all of its entry
-        # points under their own names. Matrices are laid out column by column,
-        # as our C++ code stores them. AMD's headers are found as the SDK's own
-        # shaders find them.
+        # Each .slang file becomes one SPIR-V module with all of its entry points, under
+        # their own names. Matrices are stored by column, as in our C++ code. AMD's
+        # headers get the same include folders as in the SDK.
         "rule slang",
-        f"  command = {shell_join([str(fetch_slang(host_target()))])} $in -target spirv "
+        f"  command = {join_for_shell([str(fetch_slang(get_host_target()))])} $in -target spirv "
         "-fvk-use-entrypoint-name -matrix-layout-column-major -warnings-as-errors all "
-        f"-I {ninja_path(FIDELITYFX_DIR / FIDELITYFX_UPSCALER)} "
-        f"-I {ninja_path(FIDELITYFX_DIR / FIDELITYFX_CORE)} "
+        f"-I {format_ninja_path(FIDELITYFX_DIR / FIDELITYFX_UPSCALER)} "
+        f"-I {format_ninja_path(FIDELITYFX_DIR / FIDELITYFX_CORE)} "
         "-depfile $out.d -o $out",
         "  depfile = $out.d",
         "  deps = gcc",
@@ -1362,19 +1336,19 @@ def write_ninja(
         "",
     ]
 
-    def compile_line(source: Path, base: Path, flags: list[str], after: str = "") -> Path:
+    def add_compile_line(source: Path, base: Path, flags: list[str], after: str = "") -> Path:
         obj = (out_dir / "obj" / source.relative_to(base)).with_suffix(".o")
         rule = "cc" if source.suffix == ".c" else "cxx"
         lines.extend([
-            f"build {ninja_path(obj)}: {rule} {ninja_path(source)}{after}",
-            f"  flags = {shell_join(flags)}",
+            f"build {format_ninja_path(obj)}: {rule} {format_ninja_path(source)}{after}",
+            f"  flags = {join_for_shell(flags)}",
         ])  # fmt: skip
         return obj
 
     libraries = {library.name: library for library in LIBRARIES}
 
-    def with_dependencies(names: tuple[str, ...]) -> list[Library]:
-        """The named libraries and the ones they use, in LIBRARIES order."""
+    def add_dependencies(names: tuple[str, ...]) -> list[Library]:
+        """Return the named libraries and the ones they need, in the order of LIBRARIES."""
         wanted: set[str] = set()
         pending = list(names)
         while pending:
@@ -1384,13 +1358,13 @@ def write_ninja(
                 pending += libraries[name].uses
         return [library for library in LIBRARIES if library.name in wanted]
 
-    def use_flags(names: tuple[str, ...]) -> list[str]:
-        """What a file needs on its command line to include these libraries."""
+    def get_use_flags(names: tuple[str, ...]) -> list[str]:
+        """Return the compiler arguments for including these libraries."""
         flags = []
-        for library in with_dependencies(names):
+        for library in add_dependencies(names):
             for d in library.public_include_dirs:
                 flags += ["-isystem", str((library.dir / d).relative_to(ROOT))]
-            flags += library_defines(library)
+            flags += get_library_defines(library)
         return flags
 
     library_objects: dict[str, list[Path]] = {}
@@ -1401,25 +1375,25 @@ def write_ninja(
             fail(f"vendor/{library.name} has no source files")
         flags = ["-fdiagnostics-color=always", "-w", *library.flags]
         flags += [f"-I{(library.dir / d).relative_to(ROOT)}" for d in library.include_dirs]
-        flags += library_defines(library) + use_flags(library.uses)
+        flags += get_library_defines(library) + get_use_flags(library.uses)
         flags += DETERMINISM + library_config_flags + system_flags
         cxx_flags = [f"-std={library.std}", *flags]
         if target.os == "linux":
             cxx_flags.append("-stdlib=libc++")
         library_objects[library.name] = [
-            compile_line(source, ROOT, flags if source.suffix == ".c" else cxx_flags)
+            add_compile_line(source, ROOT, flags if source.suffix == ".c" else cxx_flags)
             for source in sources
         ]
 
-    # Shaders: src/<module>/<name>.slang becomes <module>/<name>.spv under
-    # obj, and fonts are fetched into vendor/fonts; the C++ #embeds both (see
-    # src/render/shaders.h and src/text/noto_sans.h). Every compile waits for
-    # the shaders, which its depfile names once it has embedded them.
+    # Shaders and fonts. src/<module>/<name>.slang becomes <module>/<name>.spv in the
+    # obj folder, and fonts are downloaded into vendor/fonts. The C++ code embeds both
+    # (see src/render/shaders.h and src/text/noto_sans.h). Every compilation waits for
+    # the shaders, because a depfile only lists them after the first time.
     obj_dir = out_dir / "obj"
     shaders = []
     for source in sorted(SRC.rglob("*.slang")):
         spirv = (obj_dir / source.relative_to(SRC)).with_suffix(".spv")
-        lines.append(f"build {ninja_path(spirv)}: slang {ninja_path(source)}")
+        lines.append(f"build {format_ninja_path(spirv)}: slang {format_ninja_path(source)}")
         shaders.append(spirv)
     for font in FONTS:
         fetch_font(font)
@@ -1428,22 +1402,22 @@ def write_ninja(
         f"--embed-dir={obj_dir.relative_to(ROOT)}",
         f"--embed-dir={FONTS_DIR.relative_to(ROOT)}",
     ]
-    after_shaders = " || " + " ".join(map(ninja_path, shaders)) if shaders else ""
+    after_shaders = " || " + " ".join(map(format_ninja_path, shaders)) if shaders else ""
 
     objects: dict[str, list[Path]] = {}
     for module in MODULES:
         if not module.dir.is_dir():
-            fail(f"{module.dir.relative_to(ROOT)} is not there")
-        # A module of headers alone has nothing to compile.
+            fail(f"{module.dir.relative_to(ROOT)} does not exist")
+        # A header-only module has nothing to compile.
         sources = sorted(module.dir.rglob("*.cpp"))
         flags = list(compile_flags)
         if module.folder.startswith("checks/"):
             flags.append("-Ichecks")
         for name in module.built:
             flags += ["-isystem", str(built[name].include_dir), *built[name].flags]
-        flags += use_flags(module.libraries)
+        flags += get_use_flags(module.libraries)
         objects[module.name] = [
-            compile_line(source, ROOT, flags, after_shaders) for source in sources
+            add_compile_line(source, ROOT, flags, after_shaders) for source in sources
         ]
     lines.append("")
 
@@ -1452,9 +1426,9 @@ def write_ninja(
     for module in MODULES:
         if module.program is None:
             continue
-        # Built for another machine, nothing here can run the checks and
-        # tools, so only what players get is built.
-        if target != host_target() and not module.shipped:
+        # For another system, build only the programs for players, because the checks
+        # and tools cannot run here.
+        if target != get_host_target() and not module.shipped:
             continue
         exe = out_dir / "bin" / (module.program + target.exe_suffix)
         programs[module.name] = exe
@@ -1463,34 +1437,34 @@ def write_ninja(
         wanted = tuple(
             lib for name in (module.name, *module.uses) for lib in by_name[name].libraries
         )
-        for library in with_dependencies(wanted):
+        for library in add_dependencies(wanted):
             inputs += library_objects[library.name]
         libs = list(link_flags)
-        line = f"build {ninja_path(exe)}: link {' '.join(map(ninja_path, inputs))}"
+        line = f"build {format_ninja_path(exe)}: link {' '.join(map(format_ninja_path, inputs))}"
         linked = dict.fromkeys(name for m in (module.name, *module.uses) for name in by_name[m].built)
         if linked:
-            line += " | " + " ".join(ninja_path(built[name].library) for name in linked)
+            line += " | " + " ".join(format_ninja_path(built[name].library) for name in linked)
         for name in linked:
             libs = built[name].link_args + libs
-        lines += [line, f"  libs = {shell_join(libs)}"]
+        lines += [line, f"  libs = {join_for_shell(libs)}"]
         if module.shipped:
-            for library in with_dependencies(wanted):
+            for library in add_dependencies(wanted):
                 licences[library.vendor or library.name] = library.dir / library.licence
             for name in linked:
                 licences[name] = built[name].licence
-    lines += ["", "default " + " ".join(ninja_path(exe) for exe in programs.values()), ""]
+    lines += ["", "default " + " ".join(format_ninja_path(exe) for exe in programs.values()), ""]
 
     ninja_file = out_dir / "build.ninja"
     write_if_changed(ninja_file, "\n".join(lines))
 
-    # The compilation database is what clangd and clang-tidy read.
+    # The compilation database, for clangd and clang-tidy.
     database = subprocess.run(
         [require_tool("ninja"), "-f", str(ninja_file), "-t", "compdb", "cxx", "cc"],
         cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     write_if_changed(out_dir / "compile_commands.json", database)
-    # The one at the root, which editors read, is the machine's own.
-    if target == host_target():
+    # Editors read the one in the root folder, which is for this machine.
+    if target == get_host_target():
         write_if_changed(ROOT / "compile_commands.json", database)
     return Plan(out_dir, ninja_file, programs, licences)
 
@@ -1499,56 +1473,55 @@ def write_ninja(
 
 
 def prepare(config: str, target: Target) -> tuple[Toolchain, Plan]:
-    toolchain = find_toolchain() if target == host_target() else cross_toolchain(target)
+    toolchain = find_toolchain() if target == get_host_target() else fetch_cross_toolchain(target)
     built = {"SDL": build_sdl(toolchain, target), "curl": build_curl(toolchain, target)}
     return toolchain, write_ninja(toolchain, target, config, built)
 
 
-def command_build(args: argparse.Namespace) -> Plan:
-    _, plan = prepare(args.config, chosen_target(args.target))
+def run_build_command(args: argparse.Namespace) -> Plan:
+    _, plan = prepare(args.config, choose_target(args.target))
     run([require_tool("ninja"), "-f", str(plan.ninja_file)])
     return plan
 
 
 def require_host(args: argparse.Namespace) -> None:
-    """Stop if the command would run programs built for another machine."""
-    if chosen_target(args.target) != host_target():
-        fail(f"{args.command} runs what it builds, so only for {host_target().name}")
+    """Stop if a command that runs programs is used with another target."""
+    if choose_target(args.target) != get_host_target():
+        fail(f"{args.command} only works for this machine, {get_host_target().name}")
 
 
-def command_run(args: argparse.Namespace) -> None:
+def run_program(args: argparse.Namespace) -> None:
     require_host(args)
-    plan = command_build(args)
+    plan = run_build_command(args)
     program_args = args.args[1:] if args.args[:1] == ["--"] else args.args
     sys.exit(subprocess.run([plan.programs[args.program], *program_args]).returncode)
 
 
-def command_check(args: argparse.Namespace) -> None:
+def run_check_command(args: argparse.Namespace) -> None:
     require_host(args)
-    plan = command_build(args)
-    # What the check writes goes in a folder of the system's for temporary
-    # files, never in the repository. It goes away when the check passes, and
-    # is left to be looked at when it does not.
-    wrote = Path(tempfile.mkdtemp(prefix="ersatsz-check-"))
+    plan = run_build_command(args)
+    # The check writes into a temporary folder outside the repository. The folder is
+    # deleted if the check passes.
+    output = Path(tempfile.mkdtemp(prefix="ersatsz-check-"))
     try:
-        check(plan, args.config, wrote)
+        run_checks(plan, args.config, output)
     except BaseException:
-        print(f"build.py: what the check wrote is left in {wrote}")
+        print(f"build.py: the files of the check are in {output}")
         raise
-    shutil.rmtree(wrote, ignore_errors=True)
+    shutil.rmtree(output, ignore_errors=True)
 
 
-def check(plan: Plan, config: str, wrote: Path) -> None:
-    """Run every check of a build, writing what they write under `wrote`."""
-    # Every program the check runs is started at once, since none depends on
-    # another, and what each says is shown, and judged, in this order.
+def run_checks(plan: Plan, config: str, output: Path) -> None:
+    """Run every check of a build. Their files go into `output`."""
+    # Start all programs at once, because they are independent. Show and judge their
+    # output in the order below.
     with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
 
         def start(command: list[str | Path], **options) -> concurrent.futures.Future:
             return pool.submit(subprocess.run, command, capture_output=True, text=True, **options)
 
-        # Programs that check themselves and only have to succeed.
-        selves = {
+        # Programs that only have to succeed.
+        programs = {
             name: start([plan.programs[name]])
             for name in (
                 "worldcheck", "settingscheck", "bindingscheck", "storecheck", "netcheck", "textcheck",
@@ -1561,19 +1534,19 @@ def check(plan: Plan, config: str, wrote: Path) -> None:
                 "workcheck",
             )  # fmt: skip
         }
-        # The map generator checks the map it makes: a small one is enough here.
+        # The map generator checks the map that it makes. A small one is enough here.
         made = start(
             [plan.programs["mapgen"], "--across", "128", "--steps", "40", "--pixels", "64",
-             "--out", str(wrote / "map")]
+             "--out", str(output / "map")]
         )  # fmt: skip
         checks = [
             ("simulation", "CHECK_CHECKSUM", CHECK_CHECKSUM, [plan.programs["simcheck"], str(CHECK_TICKS)]),
             ("script", "SCRIPT_CHECKSUM", SCRIPT_CHECKSUM, [plan.programs["scriptcheck"]]),
         ]  # fmt: skip
         sums = [start(command) for _, _, _, command in checks]
-        frames = start_rendering(plan, start, wrote)
+        frames = start_rendering(plan, start, output)
 
-        for name, future in selves.items():
+        for name, future in programs.items():
             result = future.result()
             print(result.stdout + result.stderr, end="")
             if result.returncode != 0:
@@ -1582,9 +1555,9 @@ def check(plan: Plan, config: str, wrote: Path) -> None:
         print("".join(result.stdout.splitlines(keepends=True)[-2:]) + result.stderr, end="")
         if result.returncode != 0:
             fail(f"ersatsz-mapgen failed (exit code {result.returncode})")
-        # The host is checked on the land of the map that has just been made.
+        # The host is checked on the map that was just made.
         result = start(
-            [plan.programs["hostcheck"], str(wrote / "map" / "world.map")]
+            [plan.programs["hostcheck"], str(output / "map" / "world.map")]
         ).result()
         print(result.stdout + result.stderr, end="")
         if result.returncode != 0:
@@ -1605,28 +1578,31 @@ def check(plan: Plan, config: str, wrote: Path) -> None:
         if wrong:
             sys.exit(1)
         print(f"checksums match ({config})")
-        check_rendering(plan, frames, config, wrote)
+        check_rendering(plan, frames, config, output)
 
 
-def replayed_recording(wrote: Path) -> Path:
-    """Where the recording of the check that is played again goes."""
-    return wrote / f"render-check-{REPLAYED_CHECK}.rec"
+def get_recording_path(output: Path) -> Path:
+    """Return the path of the recording that is replayed."""
+    return output / f"render-check-{REPLAYED_CHECK}.rec"
 
 
 def start_rendering(
-    plan: Plan, start, wrote: Path
+    plan: Plan, start, output: Path
 ) -> dict[str, tuple[Path, concurrent.futures.Future]] | None:
-    """Start drawing a frame of each scene off screen, with Vulkan's validation
-    layers watching: for each, where the frame goes and the run drawing it.
-    Nothing if rendering is not to be checked: see check_rendering."""
+    """Start drawing a frame of each scene without a window, with Vulkan's validation
+    layers.
+
+    Returns the frame's path and the running program for each scene, or None if
+    rendering is not checked (see check_rendering).
+    """
     if os.environ.get("ERSATSZ_SKIP_RENDER_CHECK"):
         return None
-    environment = drawing_environment()
+    environment = make_drawing_environment()
     frames = {}
     for name, arguments in RENDER_CHECKS.items():
-        frame = wrote / f"render-check-{name}.png"
+        frame = output / f"render-check-{name}.png"
         if name == REPLAYED_CHECK:
-            arguments = [*arguments, "--record", str(replayed_recording(wrote))]
+            arguments = [*arguments, "--record", str(get_recording_path(output))]
         command = [
             plan.programs["client"], "--headless", "--validate", *arguments,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
@@ -1635,19 +1611,18 @@ def start_rendering(
     return frames
 
 
-def drawing_environment() -> dict[str, str]:
-    """The environment the client draws a check's frames in."""
+def make_drawing_environment() -> dict[str, str]:
+    """Return the environment variables for drawing the check's frames."""
     environment = dict(os.environ)
-    # Graphics drivers and the Vulkan loader keep memory they allocate once
-    # until the process ends, and unload themselves before the sanitizer looks,
-    # so it reports leaks it cannot attribute. Leak checking is off for this
-    # one program; every other sanitizer check stays on.
+    # Turn off the leak check for this program. Graphics drivers and the Vulkan loader
+    # keep some memory until the process ends, and are unloaded before the sanitizer
+    # looks, so it reports leaks without a source. The other sanitizer checks stay on.
     environment["ASAN_OPTIONS"] = ":".join(
         filter(None, [environment.get("ASAN_OPTIONS"), "detect_leaks=0"])
     )
-    if host_target().os == "macos" and "DYLD_FALLBACK_LIBRARY_PATH" not in environment:
-        # Homebrew's validation layer names its library without a folder,
-        # and macOS does not look in Homebrew's.
+    if get_host_target().os == "macos" and "DYLD_FALLBACK_LIBRARY_PATH" not in environment:
+        # Homebrew's validation layer gives its library without a folder, and macOS does
+        # not look in Homebrew's folder.
         environment["DYLD_FALLBACK_LIBRARY_PATH"] = "/opt/homebrew/lib:/usr/local/lib:/usr/lib"
     return environment
 
@@ -1656,13 +1631,14 @@ def check_rendering(
     plan: Plan,
     frames: dict[str, tuple[Path, concurrent.futures.Future]] | None,
     config: str,
-    wrote: Path,
+    output: Path,
 ) -> None:
-    """Compare the frames start_rendering drew with their reference pictures.
+    """Compare the frames from start_rendering with their reference pictures.
 
-    Drawing needs a Vulkan 1.3 device, which may be a software one such as
-    Mesa's lavapipe, and the validation layers. A machine without them can set
-    ERSATSZ_SKIP_RENDER_CHECK to say so; the check never skips itself."""
+    Drawing needs the validation layers and a Vulkan 1.3 device, which can be a software
+    one such as Mesa's lavapipe. A machine without them can set
+    ERSATSZ_SKIP_RENDER_CHECK. The check is never skipped automatically.
+    """
     if frames is None:
         print("rendering not checked: ERSATSZ_SKIP_RENDER_CHECK is set")
         return
@@ -1677,23 +1653,24 @@ def check_rendering(
         reference = RENDER_CHECK_REFERENCES / f"{name}.png"
         compare_images(frame, reference)
         if name == REPLAYED_CHECK:
-            check_replay(plan, RENDER_CHECKS[name], RENDER_CHECK_REFERENCES / "replay.png", wrote)
+            check_replay(plan, RENDER_CHECKS[name], RENDER_CHECK_REFERENCES / "replay.png", output)
     print(f"rendering matches ({config})")
 
 
-def check_replay(plan: Plan, arguments: list[str], reference: Path, wrote: Path) -> None:
-    """Play the recording a check made of its session up to the frame the
-    check drew, which fails if the world does not come out as it went, and
-    compare what that shows with its picture."""
-    frame = wrote / "render-check-replay.png"
+def check_replay(plan: Plan, arguments: list[str], reference: Path, output: Path) -> None:
+    """Replay a check's recording up to its last frame, and compare the picture.
+
+    The client fails if the replayed world differs from the recorded one.
+    """
+    frame = output / "render-check-replay.png"
     frames = arguments[arguments.index("--frames") + 1]
     run(
         [
             plan.programs["client"], "--headless", "--validate", "--settings", "-", "--bindings", "-",
-            "--replay", str(replayed_recording(wrote)), "--frames", frames,
+            "--replay", str(get_recording_path(output)), "--frames", frames,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
         ],
-        env=drawing_environment(),
+        env=make_drawing_environment(),
     )  # fmt: skip
     compare_images(frame, reference)
 
@@ -1703,29 +1680,29 @@ def compare_images(frame: Path, reference: Path) -> None:
     run([sys.executable, "tools/compare_images.py", str(frame), str(reference)])
 
 
-def command_package(args: argparse.Namespace) -> None:
-    """Archive the release programs as build/dist/ersatsz-<target>.tar.gz, or
-    .zip for Windows and the Mac, where that is what people open."""
+def run_package_command(args: argparse.Namespace) -> None:
+    """Archive the release programs as build/dist/ersatsz-<target>.tar.gz, or .zip for
+    Windows and the Mac."""
     args.config = "release"
-    plan = command_build(args)
-    target = chosen_target(args.target)
+    plan = run_build_command(args)
+    target = choose_target(args.target)
     name = f"ersatsz-{target.name}"
-    # What goes in, by where it goes: a file's path, or its bytes.
+    # The files in the archive, each as a path or as bytes.
     files: dict[str, Path | bytes] = {}
     for module in MODULES:
         if module.program and module.shipped:
             program = plan.programs[module.name]
             files[program.name] = program
-    # The client carries these fonts inside it, and their licences ask to
-    # travel with them; and so do those of the libraries compiled into it.
+    # The client contains these fonts and libraries, whose licences must be shipped with
+    # it.
     for font in FONTS:
         files[f"licences/{font.licence_file}"] = font.licence
     for library, licence in sorted(plan.licences.items()):
         files[f"licences/{library}-{licence.name}"] = licence
-    # And the shaders AMD's FidelityFX code is compiled into.
-    files["licences/FidelityFX-MIT.txt"] = fidelityfx_licence()
-    # The game's own files, read from beside it, and so can be changed while
-    # it runs.
+    # The shaders contain AMD's FidelityFX code.
+    files["licences/FidelityFX-MIT.txt"] = read_fidelityfx_licence()
+    # The game reads its own files from the folder next to it, so they can be changed
+    # while it runs.
     for pattern in SHIPPED_ASSETS:
         for asset in sorted((ROOT / "assets").glob(pattern)):
             files[asset.relative_to(ROOT).as_posix()] = asset
@@ -1733,7 +1710,7 @@ def command_package(args: argparse.Namespace) -> None:
     archive = BUILD / "dist" / (name + (".tar.gz" if target.os == "linux" else ".zip"))
     archive.parent.mkdir(parents=True, exist_ok=True)
     if target.os == "macos":
-        bundle(files, archive)
+        make_mac_app(files, archive)
     elif target.os == "windows":
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipped:
             for inside, what in files.items():
@@ -1753,16 +1730,16 @@ def command_package(args: argparse.Namespace) -> None:
     print(f"wrote {archive.relative_to(ROOT)}")
 
 
-def bundle(files: dict[str, Path | bytes], archive: Path) -> None:
-    """Make the Mac's app of what a package holds and the Vulkan it needs,
-    beside the archive, and archive it.
+def make_mac_app(files: dict[str, Path | bytes], archive: Path) -> None:
+    """Make and archive a Mac app from the package's files and the Vulkan libraries.
 
     ersatsz.app/Contents/
       MacOS/       the program
       Frameworks/  the Vulkan loader and KosmicKrisp
-      Resources/   assets/, licences/, and vulkan/icd.d/, which tells the
-                   loader of KosmicKrisp"""
-    vulkan = build_mac_vulkan(find_toolchain(), host_target())
+      Resources/   assets/, licences/ and vulkan/icd.d/, which tells the loader
+                   about KosmicKrisp
+    """
+    vulkan = build_mac_vulkan(find_toolchain(), get_host_target())
     app = archive.parent / "ersatsz.app"
     shutil.rmtree(app, ignore_errors=True)
     contents = app / "Contents"
@@ -1781,8 +1758,8 @@ def bundle(files: dict[str, Path | bytes], archive: Path) -> None:
         "LSApplicationCategoryType": "public.app-category.adventure-games",
         "LSMinimumSystemVersion": MACOS_OLDEST,
         "NSHighResolutionCapable": True,
-        # Shown when macOS asks the player whether the game may reach the
-        # local network, as it does the first time it would.
+        # macOS shows this when it asks the player for access to the local network,
+        # which it does the first time the game needs it.
         "NSLocalNetworkUsageDescription": "For playing with others on your network.",
     }
     held: dict[str, Path | bytes] = {
@@ -1803,8 +1780,7 @@ def bundle(files: dict[str, Path | bytes], archive: Path) -> None:
         else:
             path.write_bytes(what)
 
-    # A library found on the machine that builds it would be missing on the
-    # player's.
+    # A library from the build machine would be missing on the player's Mac.
     code = [*sorted((contents / "Frameworks").iterdir()), contents / "MacOS" / "ersatsz"]
     for binary in code:
         listed = subprocess.run(["otool", "-L", binary], capture_output=True, text=True, check=True)
@@ -1813,8 +1789,8 @@ def bundle(files: dict[str, Path | bytes], archive: Path) -> None:
             if not needs.startswith(("/usr/lib/", "/System/", "@rpath/" + binary.name)):
                 fail(f"{binary.name} needs {needs}, which a player's Mac does not have")
 
-    # Signed by nobody in particular, which an arm64 Mac needs to run it at
-    # all; the libraries first, since the app's signature covers theirs.
+    # Sign without an identity, which an arm64 Mac needs to run the app at all. The
+    # libraries go first, because the app's signature covers theirs.
     for signed in [*code[:-1], app]:
         run(["codesign", "--force", "--sign", "-", str(signed)], quiet=True)
     run(["codesign", "--verify", "--strict", "--deep", str(app)])
@@ -1822,8 +1798,8 @@ def bundle(files: dict[str, Path | bytes], archive: Path) -> None:
     run(["ditto", "-c", "-k", "--keepParent", str(app), str(archive)])
 
 
-def manifest_hashes(text: str) -> dict[str, str]:
-    """The files a manifest (assets/fetched.txt) names, and their hashes."""
+def read_manifest_hashes(text: str) -> dict[str, str]:
+    """Return the names and hashes of the files in a manifest (assets/fetched.txt)."""
     named = {}
     for line in text.splitlines():
         words = line.split("#", 1)[0].split()
@@ -1832,24 +1808,26 @@ def manifest_hashes(text: str) -> dict[str, str]:
     return named
 
 
-def command_publish(args: argparse.Namespace) -> None:
-    """Seal the files the game fetches into the folder it fetches them from,
-    those not there already, and write the manifest the game carries. A file
-    the manifest no longer names is kept for PUBLISHED_FOR_DAYS after, for
-    the releases that still fetch it, and then taken away."""
+def run_publish_command(args: argparse.Namespace) -> None:
+    """Prepare the files that the game downloads, and write their manifest.
+
+    New files are sealed into the folder that they are downloaded from. A file that the
+    manifest no longer has stays for PUBLISHED_FOR_DAYS, for older releases, and is then
+    deleted.
+    """
     require_host(args)
     args.config = "release"
-    plan = command_build(args)
+    plan = run_build_command(args)
     PUBLISHED_TO.mkdir(parents=True, exist_ok=True)
     lines = [
-        "# What the game fetches rather than carries (src/assets, src/fetch):",
-        "# written by build.py publish.",
+        "# The files that the game downloads (see src/assets and src/fetch).",
+        "# `build.py publish` writes this file.",
         f"from {PUBLISHED_AT}",
     ]
     for name in FETCHED_ASSETS:
         source = ROOT / "assets" / name
         if source.read_bytes()[:40].startswith(b"version https://git-lfs"):
-            fail(f"{source.relative_to(ROOT)} is Git LFS's pointer to it: git lfs pull first")
+            fail(f"{source.relative_to(ROOT)} is only a Git LFS pointer; run: git lfs pull")
         print(f"sealing {name} (the first time takes a minute or two)")
         result = subprocess.run(
             [plan.programs["sealtool"], source, PUBLISHED_TO],
@@ -1861,11 +1839,11 @@ def command_publish(args: argparse.Namespace) -> None:
         print(f"  {name}: {file_hash[:16]}, {how}")
         lines.append(f"{name} {size} {file_hash}")
 
-    before = manifest_hashes(FETCHED_MANIFEST.read_text()) if FETCHED_MANIFEST.exists() else {}
+    before = read_manifest_hashes(FETCHED_MANIFEST.read_text()) if FETCHED_MANIFEST.exists() else {}
     FETCHED_MANIFEST.write_text("\n".join(lines) + "\n")
-    now = manifest_hashes(FETCHED_MANIFEST.read_text())
-    # A file no longer named is dated from now, so that it is kept as long
-    # after it stopped being fetched by the newest release.
+    now = read_manifest_hashes(FETCHED_MANIFEST.read_text())
+    # Set the date of a file that is no longer in the manifest, so that its days start
+    # now.
     for file_hash in set(before.values()) - set(now.values()):
         if (PUBLISHED_TO / file_hash).exists():
             os.utime(PUBLISHED_TO / file_hash)
@@ -1874,17 +1852,17 @@ def command_publish(args: argparse.Namespace) -> None:
         sealed = re.fullmatch(r"[0-9a-f]{64}", path.name)
         if sealed and path.name not in now.values() and path.stat().st_mtime < oldest:
             path.unlink()
-            print(f"  taken away: {path.name[:16]}, not fetched for {PUBLISHED_FOR_DAYS} days")
+            print(f"  deleted {path.name[:16]}, which was unused for {PUBLISHED_FOR_DAYS} days")
     if before != now:
-        print(f"{FETCHED_MANIFEST.relative_to(ROOT)} changed: commit it, so packages fetch these")
+        print(f"{FETCHED_MANIFEST.relative_to(ROOT)} changed. Commit it, so that packages use the new files.")
 
 
-def source_files(*suffixes: str) -> list[Path]:
-    """Our own code: every module's folder."""
+def list_source_files(*suffixes: str) -> list[Path]:
+    """Return the files of every module."""
     return sorted(p for m in MODULES for p in m.dir.rglob("*") if p.suffix in suffixes)
 
 
-# Keeps the session code apart from the game: it may use only SEAM_NAMES, from
+# Keeps the session code separate from the game. It may use only SEAM_NAMES from
 # SEAM_HEADERS, and nothing from GAME_NAMESPACES. See src/game/seam.h.
 SESSION_FILES = ["src/session/*.h", "src/session/*.cpp", "src/client/host_connection.*", "src/client/tape.*"]
 SEAM_HEADERS = {"game/seam.h", "game/simulation_types.h", "game/encoding.h"}
@@ -1897,7 +1875,7 @@ GAME_NAMESPACES = ("sim", "world", "land", "dungeon", "places", "account", "stor
 
 
 def check_seam() -> None:
-    """Fail if the session code uses more of the game than the seam."""
+    """Fail if the session code uses more of the game than SEAM_NAMES."""
     wrong = []
     files = sorted({path for pattern in SESSION_FILES for path in ROOT.glob(pattern)})
     for path in files:
@@ -1921,14 +1899,14 @@ def check_seam() -> None:
     if wrong:
         print("\n".join(wrong))
         fail(
-            f"the session code uses more of the game than it may in {len(wrong)} places: "
+            f"the session code uses parts of the game that it must not, in {len(wrong)} places; "
             "see src/game/seam.h"
         )
-    print(f"session code: {len(files)} files use only the seam")
+    print(f"session code: {len(files)} files, no problems")
 
 
-# Yes-or-no functions may start with one of PREFIXES instead of a verb. Names
-# that a library or a base class chose are left alone.
+# Functions that return a boolean may also start with one of PREFIXES. Names from
+# libraries and base classes are allowed.
 NAMING_CHECK = """
 CustomChecks:
   - Name: function-starts-with-verb
@@ -1963,7 +1941,7 @@ def write_tidy_config(folder: Path) -> Path:
 
 
 def list_scripts() -> list[str]:
-    """All of our scripts, without the type files, which are generated."""
+    """Return all of our scripts except the generated type files."""
     found = (path for folder in ("assets", "checks", "tools") for path in (ROOT / folder).rglob("*.luau"))
     scripts = (path.relative_to(ROOT) for path in found)
     return sorted(path.as_posix() for path in scripts if "types" not in path.parts)
@@ -1974,7 +1952,7 @@ def list_shaders() -> list[str]:
 
 
 def check_comments() -> None:
-    files = [path.relative_to(ROOT).as_posix() for path in source_files(".cpp", ".h")]
+    files = [path.relative_to(ROOT).as_posix() for path in list_source_files(".cpp", ".h")]
     run([sys.executable, "tools/check_comments.py", *files, *list_scripts(), *list_shaders()])
 
 
@@ -1984,22 +1962,22 @@ def check_function_names() -> None:
 
 
 def check_saved_names() -> None:
-    files = [path.relative_to(ROOT).as_posix() for path in source_files(".cpp", ".h")]
+    files = [path.relative_to(ROOT).as_posix() for path in list_source_files(".cpp", ".h")]
     in_src = [file for file in files if file.startswith("src/")]
     run([sys.executable, "tools/check_saved_names.py", *in_src])
 
 
-def command_lint(args: argparse.Namespace) -> None:
+def run_lint_command(args: argparse.Namespace) -> None:
     require_host(args)
     check_seam()
     check_comments()
     check_function_names()
     check_saved_names()
-    toolchain, plan = prepare(args.config, host_target())
-    tidy = str(toolchain.tool("clang-tidy"))
+    toolchain, plan = prepare(args.config, get_host_target())
+    tidy = str(toolchain.find_tool("clang-tidy"))
     config = write_tidy_config(plan.out_dir)
 
-    def check(source: Path) -> subprocess.CompletedProcess[str]:
+    def run_clang_tidy(source: Path) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [tidy, "--quiet", "--experimental-custom-checks", f"--config-file={config}",
              "--checks=custom-*", "-p", str(plan.out_dir), str(source)],
@@ -2008,29 +1986,29 @@ def command_lint(args: argparse.Namespace) -> None:
 
     failed = 0
     with concurrent.futures.ThreadPoolExecutor() as pool:
-        for source, result in zip(sources := source_files(".cpp"), pool.map(check, sources)):
+        for source, result in zip(sources := list_source_files(".cpp"), pool.map(run_clang_tidy, sources)):
             if result.returncode != 0 or result.stdout.strip():
                 failed += 1
                 print(result.stdout + result.stderr, end="")
     if failed:
         fail(f"clang-tidy: problems in {failed} of {len(sources)} files")
-    print(f"clang-tidy: {len(sources)} files clean")
-    # The scripts, by Luau's own checker and linter: see tools/luaucheck.
+    print(f"clang-tidy: {len(sources)} files, no problems")
+    # Check the scripts with Luau's own type checker and linter (tools/luaucheck).
     luaucheck = plan.programs["luaucheck"]
-    # Ninja names its targets by their paths from the root, where it runs.
+    # Ninja names its targets by their path from the root folder, where it runs.
     target = luaucheck.relative_to(ROOT).as_posix()
     run([require_tool("ninja"), "-f", str(plan.ninja_file), target], quiet=True)
     run([str(luaucheck)])
 
 
-def command_format(args: argparse.Namespace) -> None:
+def run_format_command(args: argparse.Namespace) -> None:
     toolchain = find_toolchain()
     mode = ["--dry-run", "--Werror"] if args.check else ["-i"]
-    files = [str(path) for path in source_files(".cpp", ".h")]
-    run([str(toolchain.tool("clang-format")), *mode, *files])
+    files = [str(path) for path in list_source_files(".cpp", ".h")]
+    run([str(toolchain.find_tool("clang-format")), *mode, *files])
 
 
-def command_clean(_: argparse.Namespace) -> None:
+def run_clean_command(_: argparse.Namespace) -> None:
     shutil.rmtree(BUILD, ignore_errors=True)
     (ROOT / "compile_commands.json").unlink(missing_ok=True)
 
@@ -2049,7 +2027,7 @@ def require_tool(name: str) -> str:
 
 
 def run(command: list[str], quiet: bool = False, env: dict[str, str] | None = None) -> None:
-    """Run a command from the repository root; stop the build if it fails."""
+    """Run a command in the repository's root folder, and stop if it fails."""
     result = subprocess.run(command, cwd=ROOT, capture_output=quiet, text=True, env=env)
     if result.returncode != 0:
         if quiet:
@@ -2069,46 +2047,44 @@ def main() -> None:
         os.environ.update(
             CCACHE_DIR=str(CACHE / "ccache"),
             CCACHE_MAXSIZE="4G",
-            # A file's inputs are those the compiler lists in its depfile.
-            # Left to look for them itself, ccache sees what is included but
-            # may not see what is embedded, and so could answer with an old
-            # shader.
+            # Take a file's inputs from the depfile. On its own, ccache may miss
+            # embedded files, and then return an object with an old shader.
             CCACHE_DEPEND="1",
-            # The compiler is told by its version, not by when it was installed.
+            # Recognise the compiler by its version, not by its file date.
             CCACHE_COMPILERCHECK="%compiler% --version",
         )
-    # When output goes to a file or a CI log, keep our messages in order with
-    # those of the tools we run instead of holding them back until exit.
+    # Print our messages in order with those of the tools when the output is a file or a
+    # CI log.
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description="Build ersatsz.")
     parser.add_argument("--config", choices=list(CONFIGS), default="debug")
     parser.add_argument(
-        "--target", help=f"what to build for: by default this machine, {host_target().name}"
+        "--target", help=f"the system to build for (default: this machine, {get_host_target().name})"
     )
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("build", help="build everything (the default)")
     run_parser = commands.add_parser("run", help="build, then run a program")
     run_parser.add_argument("program", choices=[m.name for m in MODULES if m.program])
     run_parser.add_argument("args", nargs=argparse.REMAINDER)
-    commands.add_parser("check", help="build, then verify the recorded checksums")
-    commands.add_parser("package", help="build release and archive it into build/dist/")
-    commands.add_parser("publish", help="seal what the game fetches where it fetches it from")
-    commands.add_parser("lint", help="run clang-tidy over our C++ and check the Luau scripts")
-    format_parser = commands.add_parser("format", help="run clang-format over our C++")
-    format_parser.add_argument("--check", action="store_true", help="report, do not rewrite")
+    commands.add_parser("check", help="build, then run the checks")
+    commands.add_parser("package", help="build release and archive it in build/dist/")
+    commands.add_parser("publish", help="prepare the files that the game downloads")
+    commands.add_parser("lint", help="check the C++, scripts and shaders")
+    format_parser = commands.add_parser("format", help="format the C++ with clang-format")
+    format_parser.add_argument("--check", action="store_true", help="only report, without changing files")
     commands.add_parser("clean", help="delete build/")
     args = parser.parse_args()
 
     handlers = {
-        None: command_build,
-        "build": command_build,
-        "run": command_run,
-        "check": command_check,
-        "package": command_package,
-        "publish": command_publish,
-        "lint": command_lint,
-        "format": command_format,
-        "clean": command_clean,
+        None: run_build_command,
+        "build": run_build_command,
+        "run": run_program,
+        "check": run_check_command,
+        "package": run_package_command,
+        "publish": run_publish_command,
+        "lint": run_lint_command,
+        "format": run_format_command,
+        "clean": run_clean_command,
     }
     handlers[args.command](args)
 

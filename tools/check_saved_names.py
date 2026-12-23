@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Checks that saved and sent names match the names in the code.
+"""Check that saved and sent names match the names in the code.
 
     uv run python tools/check_saved_names.py FILE...
 
-A field's name in describe() must be that of the member it stands for, and a
-kName must be its type's name in snake_case. Then renaming one without the
-other is an error.
+The name of a field in describe() must be the name of its member, and kName must be the
+name of its type in snake_case. This finds names that were only changed in one place.
 """
 
 import re
