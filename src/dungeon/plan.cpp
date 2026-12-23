@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -480,12 +481,10 @@ bool is_solvable(const Plan& plan) {
     }
     const std::vector<std::size_t> moves = count_moves_to_states(plan);
     const std::vector<bool> leads_to_goal = find_states_leading_to_goal(plan);
-    for (std::size_t index = 0; index < moves.size(); ++index) {
-        if (moves.at(index) != kNowhere && !leads_to_goal.at(index)) {
-            return false;
-        }
-    }
-    return true;
+    return std::ranges::none_of(std::views::zip(moves, leads_to_goal), [](const auto& state) {
+        const auto& [count, leads] = state;
+        return count != kNowhere && !leads;
+    });
 }
 
 std::vector<Step> find_tour(const Plan& plan) {

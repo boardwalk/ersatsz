@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <exception>
 #include <new>
+#include <ranges>
 #include <string_view>
 #include <utility>
 
@@ -232,9 +233,9 @@ struct Planner::ScriptApi {
         }
         std::ranges::sort(found);
         lua_createtable(L, static_cast<int>(found.size()), 0);
-        for (std::size_t i = 0; i < found.size(); ++i) {
-            push(L, kPlaceTag, found[i].second);
-            lua_rawseti(L, -2, static_cast<int>(i) + 1);
+        for (const auto& [index, place] : std::views::enumerate(found)) {
+            push(L, kPlaceTag, place.second);
+            lua_rawseti(L, -2, static_cast<int>(index) + 1);
         }
         return 1;
     }
@@ -287,7 +288,7 @@ struct Planner::ScriptApi {
         planner.turn_->pending =
             work::start_task([land = planner.access_.get_land(), from, room = spot->spot.room,
                               obstacles = planner.access_.get_placed_sites().get_obstacles(
-                                  area.low, area.high)]() -> std::optional<places::Site> {
+                                  area.low, area.high)] -> std::optional<places::Site> {
                 std::optional<places::Site> site = places::make_site(land, room);
                 return site && places::find_way_to_site(land, from, *site, obstacles)
                            ? site
@@ -603,9 +604,9 @@ void Planner::continue_turn() {
     if (auto* found = std::get_if<Spots>(&waits)) {
         const std::vector<places::Spot> spots = found->take();
         lua_createtable(L, static_cast<int>(spots.size()), 0);
-        for (std::size_t i = 0; i < spots.size(); ++i) {
-            push(L, kSpotTag, std::make_shared<SpotState>(SpotState{.spot = spots[i], .site = {}}));
-            lua_rawseti(L, -2, static_cast<int>(i) + 1);
+        for (const auto& [index, spot] : std::views::enumerate(spots)) {
+            push(L, kSpotTag, std::make_shared<SpotState>(SpotState{.spot = spot, .site = {}}));
+            lua_rawseti(L, -2, static_cast<int>(index) + 1);
         }
     } else if (auto* way = std::get_if<Way>(&waits)) {
         const std::shared_ptr<SpotState> to = std::exchange(turn_->way_target, nullptr);

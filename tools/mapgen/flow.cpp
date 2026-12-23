@@ -195,7 +195,7 @@ struct HollowGroups {
     std::vector<Index> leader;
 
     explicit HollowGroups(std::size_t count) : leader(count) {
-        std::iota(leader.begin(), leader.end(), Index{0});
+        std::ranges::iota(leader, Index{0});
     }
     Index find_leader(Index hollow) {
         while (leader[hollow] != hollow) {
@@ -271,7 +271,7 @@ std::vector<float> fill_hollows(std::span<const Pass> used, Flow& flow) {
     std::vector<float> brim(hollows, kUnreached);
     brim[kSea] = 0;
     flow.lake.resize(hollows);
-    std::iota(flow.lake.begin(), flow.lake.end(), Index{0});
+    std::ranges::iota(flow.lake, Index{0});
     std::vector<Index> reached = {kSea};
     reached.reserve(hollows);
     for (std::size_t next = 0; next < reached.size(); ++next) {

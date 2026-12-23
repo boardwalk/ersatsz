@@ -9,6 +9,7 @@
 #include <exception>
 #include <filesystem>
 #include <optional>
+#include <print>
 #include <string>
 #include <system_error>
 
@@ -16,35 +17,33 @@ namespace {
 
 int run(int argc, char** argv) {
     if (argc != 3) {
-        std::fprintf(stderr, "usage: ersatsz-seal FILE FOLDER\n");
+        std::println(stderr, "usage: ersatsz-seal FILE FOLDER");
         return 2;
     }
     const std::filesystem::path file = argv[1];
     const std::filesystem::path folder = argv[2];
     const std::optional<std::string> plain = files::read(file);
     if (!plain) {
-        std::fprintf(stderr, "ersatsz-seal: could not read %s\n", file.string().c_str());
+        std::println(stderr, "ersatsz-seal: could not read {}", file.string());
         return 1;
     }
     const std::string hash = seal::compute_hash(*plain);
     std::error_code error;
     if (std::filesystem::exists(folder / hash, error)) {
-        std::printf("%s %zu already there\n", hash.c_str(), plain->size());
+        std::println("{} {} already there", hash, plain->size());
         return 0;
     }
     const std::string sealed = seal::seal(*plain);
     // Makes sure that it opens again.
     if (sealed.empty() || seal::unseal(sealed) != plain) {
-        std::fprintf(stderr, "ersatsz-seal: %s does not open again after sealing\n",
-                     file.string().c_str());
+        std::println(stderr, "ersatsz-seal: {} does not open again after sealing", file.string());
         return 1;
     }
     if (!files::write(folder / hash, sealed)) {
-        std::fprintf(stderr, "ersatsz-seal: could not write %s\n",
-                     (folder / hash).string().c_str());
+        std::println(stderr, "ersatsz-seal: could not write {}", (folder / hash).string());
         return 1;
     }
-    std::printf("%s %zu sealed\n", hash.c_str(), plain->size());
+    std::println("{} {} sealed", hash, plain->size());
     return 0;
 }
 
@@ -54,7 +53,10 @@ int main(int argc, char** argv) {
     try {
         return run(argc, argv);
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "ersatsz-seal: %s\n", error.what());
+        // std::println could throw.
+        std::fputs("ersatsz-seal: ", stderr);
+        std::fputs(error.what(), stderr);
+        std::fputc('\n', stderr);
         return 1;
     }
 }

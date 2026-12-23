@@ -18,8 +18,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <expected>
 #include <format>
-#include <iterator>
 #include <map>
 #include <set>
 #include <string_view>
@@ -86,22 +86,21 @@ bool open_store(const std::filesystem::path& save_folder, WorldState& state, boo
                                         : "cannot be opened, because its folder is not writable");
         return false;
     }
-    std::string error;
-    std::unique_ptr<store::Store> store = store::Store::open(folder, &error);
+    std::expected<std::unique_ptr<store::Store>, std::string> store = store::Store::open(folder);
     std::uint64_t format = kFormat;
     if (store) {
         bool empty = true;
-        store->scan("", [&](std::string_view, std::string_view) {
+        (*store)->scan("", [&](std::string_view, std::string_view) {
             empty = false;
             return false;
         });
-        const std::optional<std::string> saved_format = store->get(kFormatKey);
+        const std::optional<std::string> saved_format = (*store)->get(kFormatKey);
         if (!empty && !(saved_format && read_record(*saved_format, format))) {
             format = 0;
         }
     }
     if (store && format != kFormat) {
-        store.reset();
+        store->reset();
         // Some systems cannot move a folder with an open file in it.
         state.claim.reset();
         const std::filesystem::path old_folder =
@@ -113,13 +112,21 @@ bool open_store(const std::filesystem::path& save_folder, WorldState& state, boo
             kLog, "the world in {} has another format, and was moved to {}; making a new world",
             folder.string(), old_folder.string());
         state.claim = files::FileLock::acquire(claim_file, already_open);
-        store = code || !state.claim ? nullptr : store::Store::open(folder, &error);
+        if (code) {
+            store = std::unexpected(code.message());
+        } else if (!state.claim) {
+            store = std::unexpected("its folder is not writable");
+        } else {
+            store = store::Store::open(folder);
+        }
     }
     if (!store) {
-        logging::log_error(kLog, "could not open the world in {}: {}", folder.string(), error);
+        logging::log_error(kLog, "could not open the world in {}: {}", folder.string(),
+                           store.error());
+        return false;
     }
-    state.store = std::move(store);
-    return state.store != nullptr;
+    state.store = std::move(*store);
+    return true;
 }
 
 // The first form is the prefix of all the keys of a column.
@@ -633,7 +640,7 @@ Host::find_parts_in_reach(const std::vector<std::vector<Entity>>& players) const
         }
         std::vector<PartId>& parts = result.emplace_back();
         for (const std::size_t group : player_groups) {
-            std::ranges::copy(groups.columns[group], std::back_inserter(parts));
+            parts.append_range(groups.columns[group]);
         }
         std::ranges::sort(parts);
     }

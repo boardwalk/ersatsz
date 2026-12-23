@@ -1,6 +1,7 @@
 #include "common/check.h"
 
 #include <chrono>
+#include <print>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -25,8 +26,7 @@ void expect(bool ok, std::string_view what, std::source_location where) {
     get_tally().checked += 1;
     if (!ok) {
         get_tally().failed += 1;
-        std::printf("%s:%u: FAILED: %.*s\n", where.file_name(), static_cast<unsigned>(where.line()),
-                    static_cast<int>(what.size()), what.data());
+        std::println("{}:{}: FAILED: {}", where.file_name(), where.line(), what);
     }
 }
 
@@ -35,8 +35,8 @@ int count_failures() {
 }
 
 int print_summary(std::string_view program) {
-    std::printf("%.*s: %d of %d checks passed\n", static_cast<int>(program.size()), program.data(),
-                get_tally().checked - get_tally().failed, get_tally().checked);
+    std::println("{}: {} of {} checks passed", program, get_tally().checked - get_tally().failed,
+                 get_tally().checked);
     return get_tally().failed == 0 ? 0 : 1;
 }
 

@@ -3,6 +3,7 @@
 #include "net/datagrams.h"
 
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <string>
@@ -15,8 +16,8 @@ public:
 };
 
 // Address 0 listens on all addresses, and port 0 picks a free port. On
-// failure, returns null and sets `error`.
-[[nodiscard]] std::unique_ptr<Udp> open_udp(const Address& on, std::string* error = nullptr);
+// failure, returns the reason.
+[[nodiscard]] std::expected<std::unique_ptr<Udp>, std::string> open_udp(const Address& on);
 
 // Looks up a name, or reads an address.
 [[nodiscard]] std::optional<Address> find_address(const std::string& machine, std::uint16_t port);

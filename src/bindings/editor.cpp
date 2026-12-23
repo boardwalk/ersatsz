@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <iterator>
 #include <ranges>
 #include <string_view>
 #include <utility>
@@ -108,11 +107,10 @@ std::vector<std::size_t> Editor::find_shown(const std::vector<Binding>& bound) c
 }
 
 std::vector<Binding> Editor::filter_shown(const std::vector<Binding>& bound) const {
-    std::vector<Binding> list;
-    std::ranges::copy_if(bound, std::back_inserter(list), [&](const Binding& binding) {
-        return get_device_kind(binding) == shown_;
-    });
-    return list;
+    return bound | std::views::filter([&](const Binding& binding) {
+               return get_device_kind(binding) == shown_;
+           }) |
+           std::ranges::to<std::vector>();
 }
 
 bool Editor::is_changed(const Action& action) const {
@@ -323,9 +321,9 @@ void Editor::reset(const Action& action) {
     }
     const std::vector<Binding> defaults = get_default_bindings(action);
     std::vector<Binding> to = filter_shown(defaults);
-    std::ranges::copy_if(
-        action.get_bindings(), std::back_inserter(to),
-        [&](const Binding& binding) { return get_device_kind(binding) != shown_; });
+    to.append_range(action.get_bindings() | std::views::filter([&](const Binding& binding) {
+                        return get_device_kind(binding) != shown_;
+                    }));
     // Uses the default order if possible, so that the file shows it as
     // unchanged.
     bind(action, std::ranges::is_permutation(to, defaults) ? defaults : to);

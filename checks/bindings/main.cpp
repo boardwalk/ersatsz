@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <optional>
+#include <print>
 #include <string>
 #include <variant>
 #include <vector>
@@ -321,7 +322,7 @@ std::string read_file(const std::filesystem::path& path) {
 }
 
 bool has_text(const std::string& text, const char* part) {
-    return text.find(part) != std::string::npos;
+    return text.contains(part);
 }
 
 void check_file(const std::filesystem::path& file) {
@@ -372,7 +373,7 @@ void check_file(const std::filesystem::path& file) {
 int run() {
     // The refused bindings are reported on stderr, which is expected here.
     if (std::freopen("/dev/null", "w", stderr) == nullptr) {
-        std::printf("ersatsz-bindingscheck: the errors about the file above are expected\n");
+        std::println("ersatsz-bindingscheck: the errors about the file above are expected");
     }
     check_names();
     check_devices();

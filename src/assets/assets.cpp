@@ -10,7 +10,7 @@
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
-#elif defined(_WIN32)
+#elifdef _WIN32
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -40,7 +40,7 @@ std::filesystem::path get_program_folder() {
             return in_app ? resources : folder;
         }
     }
-#elif defined(_WIN32)
+#elifdef _WIN32
     std::array<wchar_t, 32768> path{};
     const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
     if (length > 0 && length < path.size()) {
@@ -133,7 +133,7 @@ std::filesystem::path get_cache_folder() {
     if (const char* home = std::getenv("HOME"); home != nullptr) {
         base = std::filesystem::path(home) / "Library" / "Caches";
     }
-#elif defined(_WIN32)
+#elifdef _WIN32
     if (const char* local = std::getenv("LOCALAPPDATA"); local != nullptr) {
         base = local;
     }

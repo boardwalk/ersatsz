@@ -16,7 +16,6 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
-#include <iterator>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -67,7 +66,7 @@ void check_tasks() {
     expect(!squares.front().is_started() && !squares.front().is_ready(),
            "a task has no result after it is taken");
 
-    work::Task<int> thrower = work::start_task([]() -> int { throw std::runtime_error("no"); });
+    work::Task<int> thrower = work::start_task([] -> int { throw std::runtime_error("no"); });
     bool thrown = false;
     try {
         static_cast<void>(thrower.take());
@@ -245,10 +244,8 @@ void check_long_frame_log(const std::filesystem::path& file) {
     expect(at != std::string::npos, "the longest frame is logged if it was long");
     const std::string rest =
         at == std::string::npos ? "" : text.substr(at, text.find('\n', at) - at);
-    expect(rest.find("other work on the main thread 156.5") != std::string::npos &&
-               rest.find("took 140.0") != std::string::npos &&
-               rest.find("check.light 2.5") != std::string::npos &&
-               rest.find("waiting 1.0") != std::string::npos,
+    expect(rest.contains("other work on the main thread 156.5") && rest.contains("took 140.0") &&
+               rest.contains("check.light 2.5") && rest.contains("waiting 1.0"),
            "the log lists each kind of work, other work on the main thread, the waiting and the "
            "ticks");
     const std::size_t lines = static_cast<std::size_t>(std::ranges::count(text, '\n'));

@@ -19,12 +19,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <expected>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <numeric>
 #include <optional>
 #include <queue>
+#include <ranges>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -1729,13 +1731,14 @@ private:
             },
         };
         std::array<VkWriteDescriptorSet, 2> writes{};
-        for (std::uint32_t binding = 0; binding < writes.size(); ++binding) {
-            writes.at(binding).sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes.at(binding).dstSet = pane.present_set;
-            writes.at(binding).dstBinding = binding;
-            writes.at(binding).descriptorCount = 1;
-            writes.at(binding).descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-            writes.at(binding).pImageInfo = &images.at(binding);
+        for (auto&& [binding, write, image] :
+             std::views::zip(std::views::iota(0U), writes, images)) {
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = pane.present_set;
+            write.dstBinding = binding;
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            write.pImageInfo = &image;
         }
         vkUpdateDescriptorSets(device_.device, static_cast<std::uint32_t>(writes.size()),
                                writes.data(), 0, nullptr);
@@ -1936,14 +1939,14 @@ private:
             },
         };
         std::array<VkWriteDescriptorSet, infos.size()> writes{};
-        for (std::size_t i = 0; i < infos.size(); ++i) {
-            writes.at(i).sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            writes.at(i).dstSet = frame.cull_set;
-            writes.at(i).dstBinding = static_cast<std::uint32_t>(i);
-            writes.at(i).descriptorCount = 1;
-            writes.at(i).descriptorType =
-                i == 0 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            writes.at(i).pBufferInfo = &infos.at(i);
+        for (auto&& [binding, write, info] : std::views::zip(std::views::iota(0U), writes, infos)) {
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = frame.cull_set;
+            write.dstBinding = binding;
+            write.descriptorCount = 1;
+            write.descriptorType = binding == 0 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                                                : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            write.pBufferInfo = &info;
         }
         vkUpdateDescriptorSets(device_.device, static_cast<std::uint32_t>(writes.size()),
                                writes.data(), 0, nullptr);
@@ -2531,13 +2534,14 @@ private:
             for (std::size_t view = 0; view < kViewsPerPane; ++view) {
                 VkDescriptorSet set = frame.sets.at((pane_index * kViewsPerPane) + view);
                 std::array<VkWriteDescriptorSet, 2> writes{};
-                for (std::uint32_t i = 0; i < writes.size(); ++i) {
-                    writes.at(i).sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-                    writes.at(i).dstSet = set;
-                    writes.at(i).dstBinding = 2 + i;
-                    writes.at(i).descriptorCount = 1;
-                    writes.at(i).descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-                    writes.at(i).pImageInfo = &images.at(i);
+                for (auto&& [binding, write, image] :
+                     std::views::zip(std::views::iota(2U), writes, images)) {
+                    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                    write.dstSet = set;
+                    write.dstBinding = binding;
+                    write.descriptorCount = 1;
+                    write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+                    write.pImageInfo = &image;
                 }
                 vkUpdateDescriptorSets(device_.device, static_cast<std::uint32_t>(writes.size()),
                                        writes.data(), 0, nullptr);
@@ -2685,16 +2689,22 @@ private:
         PaneState& pane = panes_.at(pane_index);
         has_frame_ = false;
         if (!pane.is_started) {
-            if (!pane.fsr3.start(device_.device, device_.physical_device, allocator_, error_)) {
-                return false;
+            if (const auto started =
+                    pane.fsr3.start(device_.device, device_.physical_device, allocator_);
+                !started) {
+                return fail(started.error());
             }
             pane.is_started = true;
         }
         destroy_world_targets(pane);
         pane.rect.extent = {.width = size.width, .height = size.height};
         pane.world = world;
-        if ((is_resized && !pane.fsr3.make_images(size, error_)) ||
-            !create_targets(pane.screen, world) || !create_targets(pane.doorway, world)) {
+        if (is_resized) {
+            if (const auto made = pane.fsr3.make_images(size); !made) {
+                return fail(made.error());
+            }
+        }
+        if (!create_targets(pane.screen, world) || !create_targets(pane.doorway, world)) {
             return false;
         }
         bind_doorway_view(pane_index);
@@ -3593,11 +3603,10 @@ private:
 Renderer::Renderer(std::unique_ptr<Vulkan> vulkan) : vulkan_(std::move(vulkan)) {}
 Renderer::~Renderer() = default;
 
-std::unique_ptr<Renderer> Renderer::create(Options options, std::string& error) {
+std::expected<std::unique_ptr<Renderer>, std::string> Renderer::create(Options options) {
     auto vulkan = std::make_unique<Vulkan>(std::move(options));
     if (!vulkan->start()) {
-        error = vulkan->get_error();
-        return nullptr;
+        return std::unexpected(vulkan->get_error());
     }
     return std::unique_ptr<Renderer>(new Renderer(std::move(vulkan)));
 }

@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
-#include <iterator>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -289,7 +288,7 @@ public:
             return;
         }
         existing.column = contents.column;
-        std::ranges::move(contents.objects, std::back_inserter(existing.objects));
+        existing.objects.append_range(std::views::as_rvalue(contents.objects));
         std::ranges::sort(existing.objects, {}, &Object::id);
     }
 
@@ -345,7 +344,7 @@ ColumnContents Objects::copy_contents(world::Sector column) const {
     contents.values = found->second.values;
     for (const Object& object : found->second.objects) {
         contents.objects.push_back(object);
-        std::ranges::move(copy_held_objects(object.id), std::back_inserter(contents.objects));
+        contents.objects.append_range(std::views::as_rvalue(copy_held_objects(object.id)));
     }
     std::ranges::sort(contents.objects, {}, &Object::id);
     return contents;
@@ -458,11 +457,11 @@ ColumnObjects Objects::save_column(world::Sector column,
         saved.ids = found->second.ids.get_ranges();
         for (const Object& object : found->second.objects) {
             saved.objects.push_back(object);
-            std::ranges::move(copy_held_objects(object.id), std::back_inserter(saved.objects));
+            saved.objects.append_range(std::views::as_rvalue(copy_held_objects(object.id)));
         }
     }
     for (const ObjectId character : characters) {
-        std::ranges::move(copy_held_objects(character), std::back_inserter(saved.objects));
+        saved.objects.append_range(std::views::as_rvalue(copy_held_objects(character)));
     }
     std::ranges::sort(saved.objects, {}, &Object::id);
     for (const ObjectMessage& message : object_messages_) {
@@ -519,7 +518,7 @@ void Objects::restore_column(ColumnObjects saved, const std::vector<ObjectId>& c
         insert(std::move(each));
     }
     remove_cycles();
-    std::ranges::move(saved.object_messages, std::back_inserter(object_messages_));
+    object_messages_.append_range(std::views::as_rvalue(saved.object_messages));
     for (Message& message : saved.column_messages) {
         column_messages_.push_back({.column = saved.column, .message = std::move(message)});
     }
@@ -1126,21 +1125,21 @@ ObjectInfo make_info(const Object& object) {
 std::vector<ObjectInfo> Objects::get_objects() const {
     std::vector<ObjectInfo> infos;
     for (const auto& [column, contents] : columns_) {
-        std::ranges::transform(contents.objects, std::back_inserter(infos), make_info);
+        infos.append_range(contents.objects | std::views::transform(make_info));
     }
     for (const auto& [holder, objects] : held_) {
-        std::ranges::transform(objects, std::back_inserter(infos), make_info);
+        infos.append_range(objects | std::views::transform(make_info));
     }
     std::ranges::sort(infos, {}, &ObjectInfo::id);
     return infos;
 }
 
 std::vector<ObjectInfo> Objects::get_held_objects(ObjectId holder) const {
-    std::vector<ObjectInfo> infos;
-    if (const auto found = held_.find(holder); found != held_.end()) {
-        std::ranges::transform(found->second, std::back_inserter(infos), make_info);
+    const auto found = held_.find(holder);
+    if (found == held_.end()) {
+        return {};
     }
-    return infos;
+    return found->second | std::views::transform(make_info) | std::ranges::to<std::vector>();
 }
 
 const Value* Objects::get_value(ObjectId id, std::string_view name) const {

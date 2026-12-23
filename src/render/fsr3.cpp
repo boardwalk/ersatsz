@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <span>
 #include <string>
 #include <vector>
@@ -268,8 +269,8 @@ std::span<const Slot> get_slots() {
 
 } // namespace
 
-bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator allocator,
-                 std::string& error) {
+std::expected<void, std::string> Fsr3::start(VkDevice device, VkPhysicalDevice physical,
+                                             VmaAllocator allocator) {
     device_ = device;
     physical_ = physical;
     allocator_ = allocator;
@@ -287,9 +288,8 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
             needed &= ~VkFormatFeatureFlags{VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT};
         }
         if ((properties.optimalTilingFeatures & needed) != needed) {
-            error = "this graphics device cannot write FSR 3's images in format " +
-                    std::to_string(kSpecs.at(kind).format);
-            return false;
+            return std::unexpected("this graphics device cannot write FSR 3's images in format " +
+                                   std::to_string(kSpecs.at(kind).format));
         }
     }
 
@@ -304,8 +304,7 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
     sampler_info.maxLod = VK_LOD_CLAMP_NONE;
     if (const VkResult result = vkCreateSampler(device_, &sampler_info, nullptr, &sampler_);
         result != VK_SUCCESS) {
-        error = "vkCreateSampler failed for FSR 3";
-        return false;
+        return std::unexpected("vkCreateSampler failed for FSR 3");
     }
 
     std::vector<VkDescriptorSetLayoutBinding> bindings;
@@ -346,16 +345,14 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
     set_info.bindingCount = static_cast<std::uint32_t>(bindings.size());
     set_info.pBindings = bindings.data();
     if (vkCreateDescriptorSetLayout(device_, &set_info, nullptr, &set_layout_) != VK_SUCCESS) {
-        error = "vkCreateDescriptorSetLayout failed for FSR 3";
-        return false;
+        return std::unexpected("vkCreateDescriptorSetLayout failed for FSR 3");
     }
     VkPipelineLayoutCreateInfo layout_info{};
     layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     layout_info.setLayoutCount = 1;
     layout_info.pSetLayouts = &set_layout_;
     if (vkCreatePipelineLayout(device_, &layout_info, nullptr, &layout_) != VK_SUCCESS) {
-        error = "vkCreatePipelineLayout failed for FSR 3";
-        return false;
+        return std::unexpected("vkCreatePipelineLayout failed for FSR 3");
     }
 
     std::vector<VkDescriptorPoolSize> pool_sizes;
@@ -374,8 +371,7 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
     pool_info.poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size());
     pool_info.pPoolSizes = pool_sizes.data();
     if (vkCreateDescriptorPool(device_, &pool_info, nullptr, &pool_) != VK_SUCCESS) {
-        error = "vkCreateDescriptorPool failed for FSR 3";
-        return false;
+        return std::unexpected("vkCreateDescriptorPool failed for FSR 3");
     }
     const std::array layouts = {set_layout_, set_layout_};
     VkDescriptorSetAllocateInfo allocate{};
@@ -384,8 +380,7 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
     allocate.descriptorSetCount = static_cast<std::uint32_t>(sets_.size());
     allocate.pSetLayouts = layouts.data();
     if (vkAllocateDescriptorSets(device_, &allocate, sets_.data()) != VK_SUCCESS) {
-        error = "vkAllocateDescriptorSets failed for FSR 3";
-        return false;
+        return std::unexpected("vkAllocateDescriptorSets failed for FSR 3");
     }
 
     VkShaderModuleCreateInfo module_info{};
@@ -394,8 +389,7 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
     module_info.pCode = shaders::kFsr3.data();
     VkShaderModule shader = VK_NULL_HANDLE;
     if (vkCreateShaderModule(device_, &module_info, nullptr, &shader) != VK_SUCCESS) {
-        error = "vkCreateShaderModule failed for FSR 3";
-        return false;
+        return std::unexpected("vkCreateShaderModule failed for FSR 3");
     }
     bool made = true;
     for (std::size_t pass = 0; pass < kPasses.size() && made; ++pass) {
@@ -422,8 +416,7 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
     }
     vkDestroyShaderModule(device_, shader, nullptr);
     if (!made) {
-        error = "vkCreateComputePipelines failed for FSR 3";
-        return false;
+        return std::unexpected("vkCreateComputePipelines failed for FSR 3");
     }
 
     const auto buffer = [this](Buffer& made_buffer, VkDeviceSize size, VkBufferUsageFlags usage) {
@@ -438,10 +431,9 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
     };
     if (!buffer(constants_, sizeof(Constants), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) ||
         !buffer(state_, 32, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) {
-        error = "vmaCreateBuffer failed for FSR 3";
-        return false;
+        return std::unexpected("vmaCreateBuffer failed for FSR 3");
     }
-    return true;
+    return {};
 }
 
 void Fsr3::stop() {
@@ -470,22 +462,22 @@ void Fsr3::stop() {
     device_ = VK_NULL_HANDLE;
 }
 
-bool Fsr3::make_images(Extent size, std::string& error) {
+std::expected<void, std::string> Fsr3::make_images(Extent size) {
     destroy_images();
     size_ = size;
     for (std::size_t kind = 0; kind < Kinds; ++kind) {
-        if (!make_image(kind, size, error)) {
-            return false;
+        if (const auto made = make_image(kind, size); !made) {
+            return made;
         }
     }
     history_ = History{};
     color_ = VK_NULL_HANDLE;
     depth_ = VK_NULL_HANDLE;
     motion_ = VK_NULL_HANDLE;
-    return true;
+    return {};
 }
 
-bool Fsr3::make_image(std::size_t kind, Extent size, std::string& error) {
+std::expected<void, std::string> Fsr3::make_image(std::size_t kind, Extent size) {
     const Spec& spec = kSpecs.at(kind);
     const std::uint32_t width =
         spec.size == Size::Half ? std::max(size.width / 2, 1U) : std::max(size.width, 1U);
@@ -518,8 +510,7 @@ bool Fsr3::make_image(std::size_t kind, Extent size, std::string& error) {
     allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
     if (vmaCreateImage(allocator_, &image_info, &allocation_info, &image.image, &image.allocation,
                        nullptr) != VK_SUCCESS) {
-        error = "vmaCreateImage failed for FSR 3";
-        return false;
+        return std::unexpected("vmaCreateImage failed for FSR 3");
     }
     const auto view = [&](std::uint32_t level, std::uint32_t count, VkImageView& made) {
         VkImageViewCreateInfo view_info{};
@@ -537,19 +528,17 @@ bool Fsr3::make_image(std::size_t kind, Extent size, std::string& error) {
         return vkCreateImageView(device_, &view_info, nullptr, &made) == VK_SUCCESS;
     };
     if (!view(0, image.levels, image.view)) {
-        error = "vkCreateImageView failed for FSR 3";
-        return false;
+        return std::unexpected("vkCreateImageView failed for FSR 3");
     }
     if (spec.has_levels) {
         // Small images have fewer levels, so the last one is repeated.
         for (std::uint32_t level = 0; level < kSpdLevels; ++level) {
             if (!view(std::min(level, image.levels - 1), 1, image.level_views.at(level))) {
-                error = "vkCreateImageView failed for FSR 3";
-                return false;
+                return std::unexpected("vkCreateImageView failed for FSR 3");
             }
         }
     }
-    return true;
+    return {};
 }
 
 void Fsr3::destroy_images() {

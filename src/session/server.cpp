@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <ranges>
 #include <utility>
 #include <variant>
 
@@ -267,8 +268,9 @@ TickUpdate Server::begin_update(const Client& client, const std::vector<game::Pa
     const game::Simulation& simulation = game_->get_simulation();
     const std::vector<game::PartId>& parts = client.held_parts;
     TickUpdate update;
-    std::ranges::copy_if(old_parts, std::back_inserter(update.dropped_parts),
-                         [&](game::PartId part) { return !has_part(parts, part); });
+    update.dropped_parts =
+        old_parts | std::views::filter([&](game::PartId part) { return !has_part(parts, part); }) |
+        std::ranges::to<std::vector>();
     std::vector<game::PartId> full_parts;
     for (std::size_t index = client.known_changes; index < changes_.size(); ++index) {
         const RecordedChange& each = changes_[index];
@@ -302,8 +304,8 @@ TickUpdate Server::begin_update(const Client& client, const std::vector<game::Pa
     for (const game::PartId part : full_parts) {
         update.full_parts.push_back(simulation.save_column(part));
     }
-    std::ranges::move(game_->collect_follower_changes(client.id, parts, false),
-                      std::back_inserter(update.changes));
+    update.changes.append_range(
+        std::views::as_rvalue(game_->collect_follower_changes(client.id, parts, false)));
     return update;
 }
 
@@ -319,15 +321,13 @@ std::vector<TickUpdate> Server::begin_updates(const game::Inputs& inputs) {
     std::vector<std::vector<game::PartId>> held_parts = find_held_parts();
     std::vector<TickUpdate> updates(clients_.size());
     std::size_t next_held = 0;
-    for (std::size_t index = 0; index < clients_.size(); ++index) {
-        Client& client = clients_[index];
+    for (auto&& [client, update] : std::views::zip(clients_, updates)) {
         if (!client.following) {
             continue;
         }
         const std::vector<game::PartId> old_parts =
             std::exchange(client.held_parts, std::move(held_parts[next_held]));
         next_held += 1;
-        TickUpdate& update = updates[index];
         update = begin_update(client, old_parts, occupied);
         for (const auto& [entity, part] : character_parts) {
             if (has_part(client.held_parts, part)) {
@@ -437,12 +437,10 @@ void Server::send_updates(std::vector<TickUpdate> updates, const game::Rules& ru
     const std::uint64_t tick = simulation.get_tick();
     // Clients whose players are together hold the same parts.
     std::map<std::vector<game::PartId>, std::uint64_t> hashes;
-    for (std::size_t index = 0; index < clients_.size(); ++index) {
-        Client& client = clients_[index];
+    for (auto&& [client, update] : std::views::zip(clients_, updates)) {
         if (!client.following) {
             continue;
         }
-        TickUpdate& update = updates.at(index);
         update.tick = tick;
         update.rules = rules;
         finish_update(client, update);

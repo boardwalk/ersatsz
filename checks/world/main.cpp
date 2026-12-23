@@ -38,6 +38,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <source_location>
 #include <stdexcept>
@@ -939,7 +940,7 @@ void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) 
         }
     }
     std::vector<double> locks(made.plan.keys.size());
-    std::ranges::generate(locks, [next = 0.0]() mutable { return next++; });
+    std::ranges::generate(locks, [next = 0.0] mutable { return next++; });
     found.locks =
         found.locks && keys == locks && doors == locks && made.doors.size() == locks.size();
 }
@@ -1373,8 +1374,8 @@ land::Map make_sound_map(std::int32_t first, std::int32_t across = 16) {
 
 bool has_fault(const land::Map& map, std::string_view fault) {
     const std::vector<std::string> faults = land::find_map_faults(map);
-    return std::ranges::any_of(
-        faults, [&](const std::string& found) { return found.find(fault) != std::string::npos; });
+    return std::ranges::any_of(faults,
+                               [&](const std::string& found) { return found.contains(fault); });
 }
 
 void check_map() {
@@ -2511,12 +2512,12 @@ bool is_sound_site(const world::Land& land, const places::Site& site) {
         good =
             good && cutting.ramp_top * world::kStepsPerCell >= get_ground_steps(land, air.low.x, z);
     }
-    for (std::size_t length = 0; length < cutting.wall_tops.size(); ++length) {
+    for (const auto [length, top] : std::views::enumerate(cutting.wall_tops)) {
         const std::int32_t from =
             air.low.x + (static_cast<std::int32_t>(length) * dungeon::kCuttingStep);
         for (std::int32_t x = from; x <= from + dungeon::kCuttingStep; x += 2) {
             for (std::int32_t z = air.low.z - 4; z <= air.low.z + air.size.z + 4; z += 2) {
-                good = good && cutting.wall_tops.at(length) > cells_over(x, z);
+                good = good && top > cells_over(x, z);
             }
         }
     }

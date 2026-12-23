@@ -9,9 +9,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <utility>
@@ -135,8 +135,7 @@ std::vector<LevelMeshes::FinishedTile>
 wait_for_tiles(std::vector<work::Task<std::vector<LevelMeshes::FinishedTile>>>& parts) {
     std::vector<LevelMeshes::FinishedTile> finished;
     for (work::Task<std::vector<LevelMeshes::FinishedTile>>& part : parts) {
-        std::vector<LevelMeshes::FinishedTile> some = part.take();
-        std::ranges::move(some, std::back_inserter(finished));
+        finished.append_range(std::views::as_rvalue(part.take()));
     }
     return finished;
 }
@@ -151,7 +150,7 @@ std::vector<LevelMeshes::FinishedTile> make_tiles(const world::Land& land,
                            std::make_shared<const std::vector<TileKey>>(wanted), own_count);
     std::vector<LevelMeshes::FinishedTile> finished =
         make_tiles_here(land, std::span(wanted).first(own_count));
-    std::ranges::move(wait_for_tiles(parts), std::back_inserter(finished));
+    finished.append_range(std::views::as_rvalue(wait_for_tiles(parts)));
     return finished;
 }
 

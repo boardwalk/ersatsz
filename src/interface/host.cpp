@@ -19,8 +19,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <iterator>
 #include <optional>
+#include <ranges>
 #include <string_view>
 #include <system_error>
 #include <tuple>
@@ -184,9 +184,9 @@ void push_value(lua_State* L, const record::Value& value) {
         lua_pushlstring(L, bytes->bytes.data(), bytes->bytes.size());
     } else if (const auto* list = value.get_if<record::List>()) {
         lua_createtable(L, static_cast<int>(list->items.size()), 0);
-        for (std::size_t i = 0; i < list->items.size(); ++i) {
-            push_value(L, list->items[i]);
-            lua_rawseti(L, -2, static_cast<int>(i) + 1);
+        for (const auto& [index, item] : std::views::enumerate(list->items)) {
+            push_value(L, item);
+            lua_rawseti(L, -2, static_cast<int>(index) + 1);
         }
     } else if (const auto* map = value.get_if<record::Map>()) {
         lua_createtable(L, 0, static_cast<int>(map->get_fields().size()));

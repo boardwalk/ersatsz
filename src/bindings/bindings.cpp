@@ -474,7 +474,7 @@ void Player::use_modifiers(const std::vector<ActiveBinding>& bindings) {
 std::vector<Press> Player::handle(const SDL_Event& event) {
     // Holds that ended before this event come first.
     std::vector<Press> presses = update_holds(event.common.timestamp);
-    std::ranges::copy(process(event), std::back_inserter(presses));
+    presses.append_range(process(event));
     return presses;
 }
 

@@ -5,17 +5,18 @@
 // standard are here. That leaves out sin, cos, exp, log, pow and ^, the sign
 // and payload of a NaN, and converting a number that does not fit an integer.
 
+#include "common/check.h"
 #include "lua.h"
 #include "luacode.h"
 #include "lualib.h"
 #include "sim/hash.h"
 
 #include <bit>
-#include <cinttypes>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <print>
 #include <string_view>
 
 namespace {
@@ -162,7 +163,7 @@ int add_value(lua_State* state) {
             add_byte(*report, static_cast<unsigned char>((bits >> (8U * i)) & 0xffU));
         }
         if (report->dump) {
-            std::printf("n %016" PRIx64 " %.17g\n", bits, number);
+            std::println("n {:016x} {:.17g}", bits, number);
         }
     } else {
         std::size_t length = 0;
@@ -173,18 +174,16 @@ int add_value(lua_State* state) {
         }
         add_byte(*report, 0);
         if (report->dump) {
-            std::printf("s %s\n", text);
+            std::println("s {}", text);
         }
     }
     report->count += 1;
     return 0;
 }
 
-} // namespace
-
-int main(int argc, char** argv) {
+int run(bool dump) {
     Report report;
-    report.dump = argc > 1 && std::string_view(argv[1]) == "--dump";
+    report.dump = dump;
 
     lua_State* state = luaL_newstate();
     luaL_openlibs(state);
@@ -200,13 +199,19 @@ int main(int argc, char** argv) {
     const bool loaded = luau_load(state, "=scriptcheck", bytecode, bytecode_size, 0) == 0;
     std::free(bytecode);
     if (!loaded || lua_pcall(state, 0, 0, 0) != 0) {
-        std::fprintf(stderr, "ersatsz-scriptcheck: %s\n", lua_tostring(state, -1));
+        std::println(stderr, "ersatsz-scriptcheck: {}", lua_tostring(state, -1));
         lua_close(state);
         return 1;
     }
     lua_close(state);
 
-    std::printf("ersatsz-scriptcheck: %" PRIu64 " values, checksum %016" PRIx64 "\n", report.count,
-                report.hash);
+    std::println("ersatsz-scriptcheck: {} values, checksum {:016x}", report.count, report.hash);
     return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    return check::run_checks(
+        [&] { return run(argc > 1 && std::string_view(argv[1]) == "--dump"); });
 }

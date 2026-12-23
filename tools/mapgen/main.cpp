@@ -23,6 +23,8 @@
 #include <filesystem>
 #include <iterator>
 #include <optional>
+#include <print>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -225,11 +227,11 @@ void report(int step, std::span<const float> ground, const mapgen::Flow& flow, d
     }
     const auto squares = static_cast<double>(ground.size());
     const auto land_squares = static_cast<double>(std::max<std::size_t>(land, 1));
-    std::printf("step %3d: land %4.1f%%, highest %5.0f m, mean %4.0f m, hollows %7zu, "
-                "under lakes %4.1f%% of land, %5.1f s\n",
-                step, 100.0 * static_cast<double>(land) / squares, double{highest},
-                sum / land_squares, flow.bottoms.size() - 1,
-                100.0 * static_cast<double>(lake) / land_squares, seconds);
+    std::println("step {:3}: land {:4.1f}%, highest {:5.0f} m, mean {:4.0f} m, hollows {:7}, under "
+                 "lakes {:4.1f}% of land, {:5.1f} s",
+                 step, 100.0 * static_cast<double>(land) / squares, double{highest},
+                 sum / land_squares, flow.bottoms.size() - 1,
+                 100.0 * static_cast<double>(lake) / land_squares, seconds);
     std::fflush(stdout);
 }
 
@@ -253,9 +255,9 @@ void report_shapes(const land::Map& map) {
     const auto ridges = [&](std::size_t part) {
         return reliefs[(reliefs.size() - 1) * part / 100];
     };
-    std::printf(
-        "shaped by water %.0f%%, by ice %.0f%%, by sediment %.0f%% of land; ridges are %d m above "
-        "the water in the median square, %d m at the 90th percentile, %d m at most\n",
+    std::println(
+        "shaped by water {:.0f}%, by ice {:.0f}%, by sediment {:.0f}% of land; ridges are {} m "
+        "above the water in the median square, {} m at the 90th percentile, {} m at most",
         share(land::Map::ShapedBy::Water), share(land::Map::ShapedBy::Ice),
         share(land::Map::ShapedBy::Sediment), ridges(50), ridges(90), ridges(100));
 }
@@ -270,10 +272,10 @@ bool write_pictures(const Options& options, const mapgen::Grid& grid, const mapg
         mapgen::save(mapgen::draw_relief(grid, ground, flow, rain, whole),
                      path("relief").c_str()) &&
         mapgen::save(mapgen::draw_drainage(grid, ground, flow, whole), path("drainage").c_str());
-    for (std::size_t part = 0; part < options.closer.size(); ++part) {
-        mapgen::Frame frame = options.closer[part];
+    for (const auto& [index, closer] : std::views::enumerate(options.closer)) {
+        mapgen::Frame frame = closer;
         frame.pixels = options.pixels;
-        const std::string name = "closer-" + std::to_string(part + 1);
+        const std::string name = "closer-" + std::to_string(index + 1);
         saved = saved && mapgen::save(mapgen::draw_relief(grid, ground, flow, rain, frame),
                                       path(name).c_str());
     }
@@ -284,20 +286,20 @@ bool write_pictures(const Options& options, const mapgen::Grid& grid, const mapg
 bool write_map(const Options& options, const land::Map& map) {
     const std::string path = options.out + "/world.map";
     if (!land::save_map(map, path.c_str())) {
-        std::fprintf(stderr, "ersatsz-mapgen: could not write %s\n", path.c_str());
+        std::println(stderr, "ersatsz-mapgen: could not write {}", path);
         return false;
     }
     const std::optional<land::Map> back = land::load_map(path.c_str());
     if (!back || !(*back == map)) {
-        std::fprintf(stderr, "ersatsz-mapgen: %s reads back differently\n", path.c_str());
+        std::println(stderr, "ersatsz-mapgen: {} reads back differently", path);
         return false;
     }
     const std::vector<std::string> faults = land::find_map_faults(*back);
     for (const std::string& fault : faults) {
-        std::fprintf(stderr, "ersatsz-mapgen: fault in the map: %s\n", fault.c_str());
+        std::println(stderr, "ersatsz-mapgen: fault in the map: {}", fault);
     }
-    std::printf("map: %zu river nodes, %zu lakes, %s\n", map.rivers.size(), map.lakes.size(),
-                faults.empty() ? "sound" : "WRONG");
+    std::println("map: {} river nodes, {} lakes, {}", map.rivers.size(), map.lakes.size(),
+                 faults.empty() ? "sound" : "WRONG");
     return faults.empty();
 }
 
@@ -305,20 +307,19 @@ bool write_map(const Options& options, const land::Map& map) {
 int draw_existing_map(const Options& options) {
     std::optional<land::Map> map = land::load_map(options.look.c_str());
     if (!map || !land::can_make_land(*map)) {
-        std::fprintf(stderr, "ersatsz-mapgen: %s is not a map that can make land\n",
-                     options.look.c_str());
+        std::println(stderr, "ersatsz-mapgen: {} is not a map that can make land", options.look);
         return 1;
     }
     const land::MapLand land(std::move(*map));
     bool drawn = true;
-    for (std::size_t part = 0; part < options.closer.size(); ++part) {
-        mapgen::Frame frame = options.closer[part];
+    for (const auto& [index, closer] : std::views::enumerate(options.closer)) {
+        mapgen::Frame frame = closer;
         frame.pixels = options.pixels;
-        const std::string path = options.out + "/ground-" + std::to_string(part + 1) + ".png";
+        const std::string path = options.out + "/ground-" + std::to_string(index + 1) + ".png";
         drawn = drawn && mapgen::save(mapgen::draw_ground(land, frame), path.c_str());
     }
     if (!drawn) {
-        std::fprintf(stderr, "ersatsz-mapgen: could not write the pictures\n");
+        std::println(stderr, "ersatsz-mapgen: could not write the pictures");
     }
     return drawn ? 0 : 1;
 }
@@ -331,19 +332,18 @@ int run(const Options& options) {
     }
 
     const mapgen::Grid grid(options.across, options.sketch.seed);
-    std::printf("seed %llu, %d squares each way, %.1f km a square\n",
-                static_cast<unsigned long long>(options.sketch.seed), options.across,
-                double{grid.get_square_size()} / 1000.0);
+    std::println("seed {}, {} squares each way, {:.1f} km a square",
+                 static_cast<unsigned long long>(options.sketch.seed), options.across,
+                 double{grid.get_square_size()} / 1000.0);
     const mapgen::Sketch sketch = mapgen::make_sketch(grid, options.sketch);
-    std::printf("sketch finished in %.1f s\n", get_seconds_since(start));
+    std::println("sketch finished in {:.1f} s", get_seconds_since(start));
 
     std::vector<float> ground = sketch.ground;
     // The late lift is spread over the last steps.
     const std::int32_t late_steps = std::clamp(options.erode.late, 1, options.erode.steps);
     std::vector<float> late_uplift = sketch.uplift;
-    for (std::size_t square = 0; square < late_uplift.size(); ++square) {
-        late_uplift[square] +=
-            sketch.late[square] / (static_cast<float>(late_steps) * options.erode.years);
+    for (auto&& [uplift, late] : std::views::zip(late_uplift, sketch.late)) {
+        uplift += late / (static_cast<float>(late_steps) * options.erode.years);
     }
     mapgen::IceSettings ice = options.ice;
     ice.seed = options.sketch.seed;
@@ -379,31 +379,31 @@ int run(const Options& options) {
             .seed = options.sketch.seed,
         };
         mapgen::erode(grid, flow, land, options.erode, ground, rock);
-        for (std::size_t square = 0; square < top.size(); ++square) {
-            top[square] += uplift[square] * options.erode.years;
+        for (auto&& [height, lift] : std::views::zip(top, uplift)) {
+            height += lift * options.erode.years;
         }
     }
     // Depths in the rock are scaled with the land.
     const float scale = mapgen::compute_height_scale(options.erode, ground);
-    for (std::size_t square = 0; square < ground.size(); ++square) {
-        top[square] = (top[square] - ground[square]) * scale;
-        rock[square] = (ground[square] - rock[square]) * scale;
+    for (auto&& [height, top_height, rock_height] : std::views::zip(ground, top, rock)) {
+        top_height = (top_height - height) * scale;
+        rock_height = (height - rock_height) * scale;
     }
     mapgen::apply_height_scale(options.erode, ground);
-    for (std::size_t square = 0; square < ground.size(); ++square) {
-        top[square] = ground[square] + top[square];
-        rock[square] = ground[square] - rock[square];
+    for (auto&& [height, top_height, rock_height] : std::views::zip(ground, top, rock)) {
+        top_height = height + top_height;
+        rock_height = height - rock_height;
     }
     {
         // Ice digs into rock and sediment alike.
         mapgen::apply_ice(grid, mapgen::compute_flow(grid, ground, rain), ice, ground);
         const float rise = mapgen::raise_sea(ice, ground);
-        for (std::size_t square = 0; square < ground.size(); ++square) {
-            top[square] -= rise;
-            rock[square] = std::min(rock[square] - rise, ground[square]);
+        for (auto&& [height, top_height, rock_height] : std::views::zip(ground, top, rock)) {
+            top_height -= rise;
+            rock_height = std::min(rock_height - rise, height);
         }
         mapgen::fill_inlets(grid, ice, ground);
-        std::printf("the sea rose %.0f m\n", double{rise});
+        std::println("the sea rose {:.0f} m", double{rise});
     }
     rain = mapgen::compute_rain(grid, ground);
     mapgen::fill_puddles(grid, mapgen::compute_flow(grid, ground, rain), options.erode, ground);
@@ -436,9 +436,9 @@ int run(const Options& options) {
                        mapgen::save(mapgen::draw_rocks(grid, map, {.pixels = options.pixels}),
                                     (options.out + "/rocks.png").c_str());
     if (!drawn) {
-        std::fprintf(stderr, "ersatsz-mapgen: could not write the pictures\n");
+        std::println(stderr, "ersatsz-mapgen: could not write the pictures");
     }
-    std::printf("wrote %s in %.1f s\n", options.out.c_str(), get_seconds_since(start));
+    std::println("wrote {} in {:.1f} s", options.out, get_seconds_since(start));
     return sound && drawn ? 0 : 1;
 }
 
@@ -453,7 +453,10 @@ int main(int argc, char** argv) {
         }
         return run(*options);
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "ersatsz-mapgen: %s\n", error.what());
+        // std::println could throw.
+        std::fputs("ersatsz-mapgen: ", stderr);
+        std::fputs(error.what(), stderr);
+        std::fputc('\n', stderr);
         return 1;
     }
 }

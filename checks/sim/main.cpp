@@ -6,6 +6,7 @@
 // generated dungeons. Usage: ersatsz-simcheck [TICKS]
 
 #include "bot/walker.h"
+#include "common/check.h"
 #include "dungeon/first.h"
 #include "dungeon/generator.h"
 #include "dungeon/room_designs.h"
@@ -21,13 +22,13 @@
 
 #include <algorithm>
 #include <array>
-#include <cinttypes>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <exception>
+#include <print>
+#include <ranges>
 #include <set>
 #include <string>
 #include <utility>
@@ -355,10 +356,10 @@ bool report(const char* what, const Mismatches& mismatches) {
     if (mismatches.count == 0) {
         return true;
     }
-    std::fprintf(stderr,
-                 "ersatsz-simcheck: %s: %" PRIu64 " ticks differ from the reference run, the "
-                 "first at tick %zu\n",
-                 what, mismatches.count, mismatches.first_tick);
+    std::println(
+        stderr,
+        "ersatsz-simcheck: {}: {} ticks differ from the reference run, the first at tick {}", what,
+        mismatches.count, mismatches.first_tick);
     return false;
 }
 
@@ -482,9 +483,9 @@ bool check_standing_on_turned() {
             world::is_inside(slab, world::add_offset(stood.feet, {0.0F, -0.1F, 0.0F})) &&
             !world::is_inside(slab, world::add_offset(stood.feet, {0.0F, 0.05F, 0.0F}));
         if (!on_top) {
-            std::fprintf(
+            std::println(
                 stderr,
-                "ersatsz-simcheck: the character did not stop on a slab turned (%d, %d, %d, %d)\n",
+                "ersatsz-simcheck: the character did not stop on a slab turned ({}, {}, {}, {})",
                 turn.x, turn.y, turn.z, turn.w);
             good = false;
         }
@@ -533,28 +534,26 @@ bool check_playing(const dungeon::GeneratedDungeon& made, const char* what, std:
     const world::Level& dungeon = made.level;
     const Walked round = walk(dungeon, dungeon.start, dungeon.circuit, kMadeTicks);
     if (!round.round || round.portals != 1 || round.doors != count_of(dungeon, "door")) {
-        std::fprintf(stderr,
-                     "ersatsz-simcheck: the bot did not finish the %s generated from seed "
-                     "%" PRIu64 "\n",
-                     what, seed);
+        std::println(stderr,
+                     "ersatsz-simcheck: the bot did not finish the {} generated from seed {}", what,
+                     seed);
         good = false;
     }
     for (const std::array<world::Position, 2>& drop : made.drops) {
         drops += 1;
         if (walk(dungeon, drop.at(1), {drop.at(1), drop.at(0)}, kClimbTicks).round) {
-            std::fprintf(stderr,
-                         "ersatsz-simcheck: the bot climbed a drop in the %s generated from seed "
-                         "%" PRIu64 "\n",
-                         what, seed);
+            std::println(
+                stderr, "ersatsz-simcheck: the bot climbed a drop in the {} generated from seed {}",
+                what, seed);
             good = false;
         }
     }
     for (const std::array<world::Position, 2>& door : made.doors) {
         doors += 1;
         if (walk(dungeon, door.at(0), {door.at(0), door.at(1)}, kClimbTicks).round) {
-            std::fprintf(stderr,
-                         "ersatsz-simcheck: the bot got through a door without its key in the %s "
-                         "generated from seed %" PRIu64 "\n",
+            std::println(stderr,
+                         "ersatsz-simcheck: the bot got through a door without its key in the {} "
+                         "generated from seed {}",
                          what, seed);
             good = false;
         }
@@ -567,12 +566,10 @@ bool check_room_designs() {
     bool good = true;
     const std::vector<world::Level> trials =
         dungeon::make_design_test_levels(dungeon::kFirstDungeonBase);
-    for (std::size_t piece = 0; piece < trials.size(); ++piece) {
-        const world::Level& trial = trials.at(piece);
+    for (const auto& [trial, design] : std::views::zip(trials, dungeon::get_room_designs())) {
         if (!walk(trial, trial.start, trial.circuit, kMadeTicks).round) {
-            const std::string name(dungeon::get_room_designs().at(piece).name);
-            std::fprintf(stderr, "ersatsz-simcheck: the bot did not finish the room design %s\n",
-                         name.c_str());
+            std::println(stderr, "ersatsz-simcheck: the bot did not finish the room design {}",
+                         design.name);
             good = false;
         }
     }
@@ -604,10 +601,10 @@ bool check_made_dungeons() {
                              doors) &&
                good;
     }
-    std::printf("ersatsz-simcheck: %zu room designs, %" PRIu64
-                " generated dungeons with %zu drops and %zu locked doors\n",
-                dungeon::get_room_designs().size(), kMadeDungeons + (2 * kOtherShapes), drops,
-                doors);
+    std::println("ersatsz-simcheck: {} room designs, {} generated dungeons with {} drops and {} "
+                 "locked doors",
+                 dungeon::get_room_designs().size(), kMadeDungeons + (2 * kOtherShapes), drops,
+                 doors);
     return good;
 }
 
@@ -624,8 +621,8 @@ bool check_placed_course(const Site& given, std::size_t ticks, std::size_t event
                   compare_across_events(placed, near, near_events)) &&
            good;
     if (near.falls != 0 || near_events.size() != events) {
-        std::fprintf(stderr, "ersatsz-simcheck: the walk along the placed course differs from the "
-                             "walk along the course given at the start\n");
+        std::println(stderr, "ersatsz-simcheck: the walk along the placed course differs from the "
+                             "walk along the course given at the start");
         good = false;
     }
     return good;
@@ -654,9 +651,9 @@ bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together
     for (std::size_t tick = 0; tick < ticks; ++tick) {
         if (together.snapshots.at(tick).characters.at(0) !=
             alone.snapshots.at(tick).characters.at(0)) {
-            std::fprintf(stderr,
+            std::println(stderr,
                          "ersatsz-simcheck: the character moves differently with another beside "
-                         "it, from tick %zu\n",
+                         "it, from tick {}",
                          tick);
             good = false;
             break;
@@ -673,8 +670,8 @@ bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together
     if (count_of(end, "door") != 0 || count_on_ground(end, "key") != 0 ||
         count_held_by(end, second.id) != 0 || second.controller.portals_used != 0 ||
         past_door < 20.0F) {
-        std::fprintf(stderr, "ersatsz-simcheck: a door that one character opened is still closed "
-                             "to another without the key\n");
+        std::println(stderr, "ersatsz-simcheck: a door that one character opened is still closed "
+                             "to another without the key");
         good = false;
     }
     return good;
@@ -713,9 +710,9 @@ bool check_blocked_walk(const Journal& met) {
     const world::Vec3 shoved = world::get_offset(here.others.starts.front(), stander.feet);
     if (walker.feet.sector == stander.feet.sector || apart < 2.0F * sim::kCharacterRadius ||
         apart > (2.0F * sim::kCharacterRadius) + 0.1F || std::hypot(shoved.x, shoved.z) > 0.01F) {
-        std::fprintf(stderr,
-                     "ersatsz-simcheck: a character in the next sector did not block another: %.3f "
-                     "m between them, and it was pushed %.3f m\n",
+        std::println(stderr,
+                     "ersatsz-simcheck: a character in the next sector did not block another: "
+                     "{:.3f} m between them, and it was pushed {:.3f} m",
                      static_cast<double>(apart),
                      static_cast<double>(std::hypot(shoved.x, shoved.z)));
         good = false;
@@ -724,9 +721,9 @@ bool check_blocked_walk(const Journal& met) {
         simulation.step({{kWho, get_course_input(0)}});
     }
     if (world::get_offset(simulation.get_character(kWho).feet, stander.feet).x > -1.0F) {
-        std::fprintf(
+        std::println(
             stderr,
-            "ersatsz-simcheck: a character did not walk through another with collisions off\n");
+            "ersatsz-simcheck: a character did not walk through another with collisions off");
         good = false;
     }
     return good;
@@ -771,7 +768,7 @@ bool check_ids() {
            all.get_free() == std::vector<sim::IdRange>{{.first = first + 2000, .end = second}} &&
            all.get_next() == second + 1000 && good;
     if (!good) {
-        std::fprintf(stderr, "ersatsz-simcheck: object ids are given out wrongly\n");
+        std::println(stderr, "ersatsz-simcheck: object ids are given out wrongly");
     }
     return good;
 }
@@ -808,7 +805,7 @@ bool check_baddie() {
     }
     const std::vector<sim::ObjectInfo> came = find_baddies(simulation);
     if (came.size() != 1) {
-        std::fprintf(stderr, "ersatsz-simcheck: the placed baddie does not exist\n");
+        std::println(stderr, "ersatsz-simcheck: the placed baddie does not exist");
         return false;
     }
     const world::Vec3 off =
@@ -817,9 +814,9 @@ bool check_baddie() {
     bool good = true;
     if (std::hypot(off.x, off.z) > 1.5F || std::hypot(off.x, off.z) < 0.6F ||
         std::hypot(shoved.x, shoved.z) > 0.01F) {
-        std::fprintf(stderr,
+        std::println(stderr,
                      "ersatsz-simcheck: a baddie did not walk up to a character and stop: it is "
-                     "%.2f m away, and the character moved %.2f m\n",
+                     "{:.2f} m away, and the character moved {:.2f} m",
                      static_cast<double>(std::hypot(off.x, off.z)),
                      static_cast<double>(std::hypot(shoved.x, shoved.z)));
         good = false;
@@ -832,8 +829,8 @@ bool check_baddie() {
         again.step({}, rules);
     }
     if (again.hash() != simulation.hash()) {
-        std::fprintf(stderr,
-                     "ersatsz-simcheck: a baddie moves differently after loading a snapshot\n");
+        std::println(stderr,
+                     "ersatsz-simcheck: a baddie moves differently after loading a snapshot");
         good = false;
     }
     static_cast<void>(simulation.remove_character(kWho));
@@ -844,8 +841,8 @@ bool check_baddie() {
         simulation.step({}, rules);
     }
     if (!there_yet || !find_baddies(simulation).empty()) {
-        std::fprintf(stderr, "ersatsz-simcheck: a baddie must disappear when a character lands on "
-                             "it, and only then\n");
+        std::println(stderr, "ersatsz-simcheck: a baddie must disappear when a character lands on "
+                             "it, and only then");
         good = false;
     }
     return good;
@@ -913,9 +910,9 @@ bool check_competing_turns(const std::vector<world::Piece>& floor, const world::
         piles += object.kind == "pile" ? 1 : 0;
     }
     if (piles != 0 || coins != 5.0) {
-        std::fprintf(stderr,
+        std::println(stderr,
                      "ersatsz-simcheck: two characters took one pile of 5 coins in the same tick, "
-                     "which left %zu piles and %.0f coins\n",
+                     "which left {} piles and {:.0f} coins",
                      piles, coins);
         return false;
     }
@@ -964,10 +961,10 @@ bool check_resting_columns(const std::vector<world::Piece>& floor, const world::
     if (near.size() != 1 || columns.size() != 1 || !rests || back.size() != 1 ||
         back.front().id != near.front().id || back.front().kind != "key" || !followed || !without ||
         !given) {
-        std::fprintf(
+        std::println(
             stderr,
             "ersatsz-simcheck: a column does not go to rest with nobody near, or does not wake up "
-            "the same: %zu near, at rest %d, %zu back, followed %d, without %d, given %d\n",
+            "the same: {} near, at rest {}, {} back, followed {}, without {}, given {}",
             near.size(), rests ? 1 : 0, back.size(), followed ? 1 : 0, without ? 1 : 0,
             given ? 1 : 0);
         return false;
@@ -998,7 +995,7 @@ bool check_ownership() {
     bool good = true;
     const auto expect = [&](bool held, const char* what) {
         if (!held) {
-            std::fprintf(stderr, "ersatsz-simcheck: %s\n", what);
+            std::println(stderr, "ersatsz-simcheck: {}", what);
             good = false;
         }
     };
@@ -1067,7 +1064,7 @@ bool check_putting_down() {
     bool good = true;
     const auto expect = [&](bool held, const char* what) {
         if (!held) {
-            std::fprintf(stderr, "ersatsz-simcheck: %s\n", what);
+            std::println(stderr, "ersatsz-simcheck: {}", what);
             good = false;
         }
     };
@@ -1158,7 +1155,7 @@ bool check_using() {
     bool good = true;
     const auto expect = [&](bool held, const char* what) {
         if (!held) {
-            std::fprintf(stderr, "ersatsz-simcheck: %s\n", what);
+            std::println(stderr, "ersatsz-simcheck: {}", what);
             good = false;
         }
     };
@@ -1243,7 +1240,7 @@ bool check_site_objects() {
     bool good = true;
     const auto expect = [&](bool held, const char* what) {
         if (!held) {
-            std::fprintf(stderr, "ersatsz-simcheck: %s\n", what);
+            std::println(stderr, "ersatsz-simcheck: {}", what);
             good = false;
         }
     };
@@ -1330,20 +1327,19 @@ int run(std::size_t ticks) {
     }
     const double across =
         std::hypot(static_cast<double>(walk.walked.x), static_cast<double>(walk.walked.z));
-    std::printf("ersatsz-simcheck: %zu ticks along the course, into another sector %" PRIu32
-                " times, %zu keys, doors and portals, %" PRIu32 " falls; %zu ticks in the first "
-                "dungeon; %.0f m across the land, into another sector %" PRIu32 " times, %" PRIu32
-                " falls; checksum %016" PRIx64 "\n",
-                ticks, journal.sectors_entered, events.size(), journal.falls, kWanderTicks, across,
-                walk.sectors_entered, walk.falls, sum);
+    std::println("ersatsz-simcheck: {} ticks along the course, into another sector {} times, {} "
+                 "keys, doors and portals, {} falls; {} ticks in the first dungeon; {:.0f} m "
+                 "across the land, into another sector {} times, {} falls; checksum {:016x}",
+                 ticks, journal.sectors_entered, events.size(), journal.falls, kWanderTicks, across,
+                 walk.sectors_entered, walk.falls, sum);
     // The walk must cross sectors and use the key, the door and a portal, or it
     // checks too little.
     if (journal.sectors_entered == 0 || events.size() < 3 || journal.falls != 0) {
-        std::fprintf(stderr, "ersatsz-simcheck: the walk along the course failed\n");
+        std::println(stderr, "ersatsz-simcheck: the walk along the course failed");
         good = false;
     }
     if (walk.sectors_entered == 0 || walk.falls != 0 || across < 60.0) {
-        std::fprintf(stderr, "ersatsz-simcheck: the walk across the land failed\n");
+        std::println(stderr, "ersatsz-simcheck: the walk across the land failed");
         good = false;
     }
     good = check_ids() && good;
@@ -1359,10 +1355,6 @@ int run(std::size_t ticks) {
 } // namespace
 
 int main(int argc, char** argv) {
-    try {
-        return run(argc > 1 ? std::strtoull(argv[1], nullptr, 10) : 3600);
-    } catch (const std::exception& error) {
-        std::fprintf(stderr, "ersatsz-simcheck: %s\n", error.what());
-        return 1;
-    }
+    return check::run_checks(
+        [&] { return run(argc > 1 ? std::strtoull(argv[1], nullptr, 10) : 3600); });
 }

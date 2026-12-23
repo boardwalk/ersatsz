@@ -268,8 +268,7 @@ void check_editor(const std::filesystem::path& file) {
     check_other_devices();
     Editing pad("gamepad", "field", "leap");
     pad.ask(interface::Unbind{.which = 1});
-    expect(files::read(file).value_or("").find(R"(leap = { "key:space" }, -- default)") !=
-               std::string::npos,
+    expect(files::read(file).value_or("").contains(R"(leap = { "key:space" }, -- default)"),
            "a change is written to the file");
     settings::load(std::nullopt, bindings::kBindings);
 }

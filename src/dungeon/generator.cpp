@@ -11,6 +11,7 @@
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <ranges>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -181,7 +182,7 @@ private:
 
     std::vector<std::size_t> shuffle_indices(std::size_t count) {
         std::vector<std::size_t> order(count);
-        std::iota(order.begin(), order.end(), std::size_t{0});
+        std::ranges::iota(order, std::size_t{0});
         for (std::size_t last = count; last > 1; --last) {
             std::swap(order.at(last - 1),
                       order.at(chance_.choose_below(static_cast<std::uint32_t>(last))));
@@ -812,9 +813,9 @@ void add_cutting(LevelBuilder& builder, const world::Box& envelope, const Cuttin
               {0, ramp_top, entrance.z + kTrenchHalfWidth}, world::Shape::Ramp);
     add_stone({west, bottom, entrance.z - kTrenchHalfWidth},
               {0, entrance.y, entrance.z + kTrenchHalfWidth});
-    for (std::size_t length = 0; length < cutting.wall_tops.size(); ++length) {
+    for (const auto [length, top] : std::views::enumerate(cutting.wall_tops)) {
         const std::int32_t length_west = west + (static_cast<std::int32_t>(length) * kCuttingStep);
-        const std::int32_t wall_top = cutting.wall_tops.at(length) - origin.y;
+        const std::int32_t wall_top = top - origin.y;
         add_stone({length_west, bottom, entrance.z - kTrenchHalfWidth - kCuttingWall},
                   {length_west + kCuttingStep, wall_top, entrance.z - kTrenchHalfWidth});
         add_stone(

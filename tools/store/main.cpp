@@ -15,12 +15,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <iostream>
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <print>
 #include <span>
 #include <sstream>
 #include <string>
@@ -32,30 +34,28 @@ namespace {
 
 // Returns the exit code, like the other commands.
 int print_usage() {
-    std::fprintf(stderr, "usage: ersatsz-store dump FOLDER [PREFIX]\n"
-                         "       ersatsz-store load FOLDER [FILE]\n"
-                         "       ersatsz-store get FOLDER KEY\n"
-                         "       ersatsz-store put FOLDER KEY VALUE\n"
-                         "       ersatsz-store erase FOLDER KEY\n"
-                         "       ersatsz-store account FOLDER [NAME]\n"
-                         "       ersatsz-store account FOLDER NAME flag|unflag WORD\n"
-                         "       ersatsz-store account FOLDER NAME password\n");
+    std::println(stderr,
+                 "usage: ersatsz-store dump FOLDER [PREFIX]\n       ersatsz-store load FOLDER "
+                 "[FILE]\n       ersatsz-store get FOLDER KEY\n       ersatsz-store put FOLDER KEY "
+                 "VALUE\n       ersatsz-store erase FOLDER KEY\n       ersatsz-store account "
+                 "FOLDER [NAME]\n       ersatsz-store account FOLDER NAME flag|unflag WORD\n       "
+                 "ersatsz-store account FOLDER NAME password");
     return 2;
 }
 
 // `make` creates the store if there is none.
 std::unique_ptr<store::Store> open_store(const std::filesystem::path& folder, bool make) {
     if (!make && !std::filesystem::exists(folder / "data.mdb")) {
-        std::fprintf(stderr, "ersatsz-store: no store in %s\n", folder.string().c_str());
+        std::println(stderr, "ersatsz-store: no store in {}", folder.string());
         return nullptr;
     }
-    std::string why;
-    std::unique_ptr<store::Store> store = store::Store::open(folder, &why);
+    std::expected<std::unique_ptr<store::Store>, std::string> store = store::Store::open(folder);
     if (!store) {
-        std::fprintf(stderr, "ersatsz-store: could not open the store in %s: %s\n",
-                     folder.string().c_str(), why.c_str());
+        std::println(stderr, "ersatsz-store: could not open the store in {}: {}", folder.string(),
+                     store.error());
+        return nullptr;
     }
-    return store;
+    return std::move(*store);
 }
 
 int flush_store(store::Store& store) {
@@ -78,7 +78,7 @@ int load(const std::filesystem::path& folder, std::optional<std::string_view> fr
     if (from) {
         std::optional<std::string> read = files::read(std::filesystem::path(*from));
         if (!read) {
-            std::fprintf(stderr, "ersatsz-store: could not read %s\n", std::string(*from).c_str());
+            std::println(stderr, "ersatsz-store: could not read {}", *from);
             return 1;
         }
         text = std::move(*read);
@@ -89,9 +89,8 @@ int load(const std::filesystem::path& folder, std::optional<std::string_view> fr
     if (!store) {
         return 1;
     }
-    std::string why;
-    if (!store::load_dump(*store, text, &why)) {
-        std::fprintf(stderr, "ersatsz-store: not a valid dump: %s\n", why.c_str());
+    if (const auto loaded = store::load_dump(*store, text); !loaded) {
+        std::println(stderr, "ersatsz-store: not a valid dump: {}", loaded.error());
         return 1;
     }
     return flush_store(*store);
@@ -104,17 +103,17 @@ int get(const std::filesystem::path& folder, std::string_view key) {
     }
     const std::optional<std::string> value = store->get(key);
     if (!value) {
-        std::fprintf(stderr, "ersatsz-store: no such key\n");
+        std::println(stderr, "ersatsz-store: no such key");
         return 1;
     }
-    std::printf("%s\n", store::format_value(*value).c_str());
+    std::println("{}", store::format_value(*value));
     return 0;
 }
 
 int put(const std::filesystem::path& folder, std::string_view key, std::string_view text) {
     const std::optional<record::Value> value = record::read_text(text);
     if (!value || key.empty() || key.size() > store::kMaxKeySize) {
-        std::fprintf(stderr, "ersatsz-store: invalid key or value\n");
+        std::println(stderr, "ersatsz-store: invalid key or value");
         return 1;
     }
     const std::unique_ptr<store::Store> store = open_store(folder, true);
@@ -164,10 +163,10 @@ void print_account(store::Store& store, const account::Account& account) {
     for (const std::uint64_t number : account.characters) {
         characters += (characters.empty() ? " " : ", ") + get_character_label(store, number);
     }
-    std::printf("%s: flags:%s; characters:%s%s\n", account.name.c_str(),
-                flags.empty() ? " none" : flags.c_str(),
-                characters.empty() ? " none" : characters.c_str(),
-                account.proof_hash.bytes.empty() ? "; no password" : "");
+    std::println("{}: flags:{}; characters:{}{}", account.name,
+                 flags.empty() ? " none" : flags.c_str(),
+                 characters.empty() ? " none" : characters.c_str(),
+                 account.proof_hash.bytes.empty() ? "; no password" : "");
 }
 
 void print_accounts(store::Store& store) {
@@ -213,7 +212,7 @@ int run_account_command(const std::filesystem::path& folder,
     const std::optional<std::string> name = account::normalize_name(rest[0]);
     account::Account account;
     if (!name || !read_stored(*store, account::make_key(*name), account)) {
-        std::fprintf(stderr, "ersatsz-store: no such account\n");
+        std::println(stderr, "ersatsz-store: no such account");
         return 1;
     }
     if (rest.size() == 1) {
@@ -233,7 +232,7 @@ int run_account_command(const std::filesystem::path& folder,
                                                                 : std::nullopt;
         const std::optional<account::HostKey> host = read_host_key(folder);
         if (!realm || !host) {
-            std::fprintf(stderr, "ersatsz-store: %s\n",
+            std::println(stderr, "ersatsz-store: {}",
                          realm ? "could not read identity.key, which must be next to the store's "
                                  "folder, so the password cannot be set"
                                : "the store has no realm, so it is not a world's store");
@@ -241,7 +240,7 @@ int run_account_command(const std::filesystem::path& folder,
         }
         const std::optional<std::string> password = read_password();
         if (!password) {
-            std::fprintf(stderr, "ersatsz-store: no password was given on standard input\n");
+            std::println(stderr, "ersatsz-store: no password was given on standard input");
             return 1;
         }
         const account::ProofHash kept = account::hash_proof(account::make_proof(
@@ -295,7 +294,10 @@ int main(int argc, char** argv) {
         }
         return run(arguments);
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "ersatsz-store: %s\n", error.what());
+        // std::println could throw.
+        std::fputs("ersatsz-store: ", stderr);
+        std::fputs(error.what(), stderr);
+        std::fputc('\n', stderr);
         return 1;
     }
 }

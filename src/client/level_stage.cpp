@@ -39,11 +39,11 @@
 #include <exception>
 #include <filesystem>
 #include <format>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -474,18 +474,16 @@ public:
             if (is_in_doorway(portal, world::add_offset(world::get_entry_position(
                                                             portal, interpolate_character().feet),
                                                         kMiddle))) {
-                std::ranges::move(
-                    create_moving_instances([&](const sim::CharacterView& real) {
-                        return create_body_instances(
-                            view, world::get_entry_position(portal, real.feet),
-                            world::rotate_quarters(real.facing, get_reverse_turn(portal)));
-                    }),
-                    std::back_inserter(character));
+                character.append_range(create_moving_instances([&](const sim::CharacterView& real) {
+                    return create_body_instances(
+                        view, world::get_entry_position(portal, real.feet),
+                        world::rotate_quarters(real.facing, get_reverse_turn(portal)));
+                }));
             }
         }
         crossing_copy_.update(set_origin(std::move(character), scene.origin));
         std::vector<render::Instance> others = create_lock_instances(view);
-        std::ranges::move(create_other_characters(view), std::back_inserter(others));
+        others.append_range(create_other_characters(view));
         others_.update(set_origin(std::move(others), scene.origin));
         doorways_.update(set_origin(create_portal_instances(view), scene.origin));
         // In a roofed place the map replaces the world, which would hide it
@@ -592,12 +590,11 @@ public:
         std::vector<render::Instance> things;
         if (!crossed_portal_ &&
             is_in_doorway(portal, world::add_offset(interpolate_character().feet, kMiddle))) {
-            std::ranges::move(create_moving_instances([&](const sim::CharacterView& real) {
-                                  return create_body_instances(
-                                      view, world::get_exit_position(portal, real.feet),
-                                      world::rotate_quarters(real.facing, portal.quarter_turns));
-                              }),
-                              std::back_inserter(things));
+            things.append_range(create_moving_instances([&](const sim::CharacterView& real) {
+                return create_body_instances(
+                    view, world::get_exit_position(portal, real.feet),
+                    world::rotate_quarters(real.facing, portal.quarter_turns));
+            }));
         }
         emerging_copy_.update(set_origin(std::move(things), through.origin));
         through.view = view::make_view(meshes_, far_target, view, through_bit_, plane);
@@ -747,8 +744,7 @@ private:
         std::vector<render::Instance> instances;
         for (const Seat* other : shared_.seats) {
             if (other != this) {
-                std::ranges::move(other->create_instances_for_others(view),
-                                  std::back_inserter(instances));
+                instances.append_range(other->create_instances_for_others(view));
             }
         }
         // Characters without a seat move in straight lines between ticks.
@@ -759,8 +755,8 @@ private:
                 jumped
                     ? other.latest.feet
                     : world::add_offset(other.previous.feet, step * std::min(tick_fraction_, 1.0F));
-            std::ranges::move(create_body_instances(view, feet, other.latest.facing, other.color),
-                              std::back_inserter(instances));
+            instances.append_range(
+                create_body_instances(view, feet, other.latest.facing, other.color));
         }
         return instances;
     }
@@ -1193,9 +1189,9 @@ private:
         std::vector<render::Instance> current = parts(drawn_);
         const std::vector<render::Instance> previous = parts(previously_drawn_);
         if (previous.size() == current.size()) {
-            for (std::size_t i = 0; i < current.size(); ++i) {
-                if (previous[i].mesh.value == current[i].mesh.value) {
-                    current[i].previous_transform = previous[i].transform;
+            for (auto&& [now, before] : std::views::zip(current, previous)) {
+                if (before.mesh.value == now.mesh.value) {
+                    now.previous_transform = before.transform;
                 }
             }
         }
@@ -1538,7 +1534,7 @@ public:
                 }
             }
         }
-        std::ranges::copy(shared_.connection->get_status(), std::back_inserter(facts.status));
+        facts.status.append_range(shared_.connection->get_status());
         facts.may_add_player = can_add_player();
         if (const Seat* seat = get_inventory_seat()) {
             facts.inventory = seat->get_inventory();
@@ -1684,8 +1680,8 @@ public:
 
     [[nodiscard]] std::vector<render::Pane> get_panes() const override {
         std::vector<render::Pane> panes = create_panes(seats_.size());
-        for (std::size_t seat = 0; seat < seats_.size(); ++seat) {
-            panes.at(seat).scene = seats_.at(seat)->build_scene();
+        for (auto&& [pane, seat] : std::views::zip(panes, seats_)) {
+            pane.scene = seat->build_scene();
         }
         return panes;
     }
@@ -2403,7 +2399,7 @@ private:
                 level.land->holes.push_back(shown.site.hole);
             }
             places::add_spaces(level, shown.site.dungeon);
-            std::ranges::copy(shown.site.dungeon.portals, std::back_inserter(shared_.portals));
+            shared_.portals.append_range(shown.site.dungeon.portals);
             shared_.level_meshes.pieces.push_back({
                 .meshes = shown.pieces,
                 .place_meshes = shown.places,
@@ -2416,7 +2412,7 @@ private:
 
     [[nodiscard]] std::vector<session::HostMessage> take_messages() {
         std::vector<session::HostMessage> messages = std::exchange(messages_, {});
-        std::ranges::move(shared_.connection->take_messages(), std::back_inserter(messages));
+        messages.append_range(std::views::as_rvalue(shared_.connection->take_messages()));
         return messages;
     }
 

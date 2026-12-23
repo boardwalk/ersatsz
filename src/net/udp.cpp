@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstring>
+#include <expected>
 #include <system_error>
 #include <utility>
 
@@ -137,15 +138,13 @@ private:
 
 } // namespace
 
-std::unique_ptr<Udp> open_udp(const Address& on, std::string* error) {
-    const auto fail = [&](Handle socket) -> std::unique_ptr<Udp> {
-        if (error != nullptr) {
-            *error = get_last_error();
-        }
+std::expected<std::unique_ptr<Udp>, std::string> open_udp(const Address& on) {
+    const auto fail = [](Handle socket) {
+        std::unexpected error(get_last_error());
         if (socket != kNoSocket) {
             close_socket(socket);
         }
-        return nullptr;
+        return error;
     };
     if (!initialize_sockets()) {
         return fail(kNoSocket);

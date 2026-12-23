@@ -4,6 +4,7 @@
 // text::weight_at and the adjustment for the text's colour, which change the
 // shape on purpose.
 
+#include "common/check.h"
 #include "text/face.h"
 #include "text/field.h"
 #include "text/noto_sans.h"
@@ -17,6 +18,7 @@
 #include <cstdio>
 #include <memory>
 #include <optional>
+#include <print>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -139,7 +141,7 @@ int run() {
     const std::unique_ptr<text::Face> face = text::Face::read(file);
     stbtt_fontinfo info{};
     if (face == nullptr || stbtt_InitFont(&info, file.data(), 0) == 0) {
-        std::fprintf(stderr, "textcheck: Noto Sans could not be read\n");
+        std::println(stderr, "textcheck: Noto Sans could not be read");
         return 1;
     }
     bool right = true;
@@ -159,31 +161,25 @@ int run() {
             }
         }
         const double mean = glyphs > 0 ? sum / glyphs : 1.0;
-        std::printf(
-            "textcheck: %4.1f px to the em: mean difference %.3f over %d glyphs, worst pixel "
-            "%.2f in '%c'\n",
-            static_cast<double>(per_em), mean, glyphs, static_cast<double>(worst.worst),
-            worst.worst_in);
+        std::println("textcheck: {:4.1f} px to the em: mean difference {:.3f} over {} glyphs, "
+                     "worst pixel {:.2f} in '{}'",
+                     static_cast<double>(per_em), mean, glyphs, static_cast<double>(worst.worst),
+                     worst.worst_in);
         if (std::cmp_not_equal(glyphs, kCharacters.size()) || mean > kMostMean ||
             worst.worst > kMostWorst) {
             right = false;
         }
     }
     if (!right) {
-        std::fprintf(stderr, "textcheck: the distance fields do not match the outlines\n");
+        std::println(stderr, "textcheck: the distance fields do not match the outlines");
         return 1;
     }
-    std::printf("textcheck: the distance fields match the outlines\n");
+    std::println("textcheck: the distance fields match the outlines");
     return 0;
 }
 
 } // namespace
 
 int main() {
-    try {
-        return run();
-    } catch (const std::exception& failure) {
-        std::fprintf(stderr, "textcheck: %s\n", failure.what());
-        return 1;
-    }
+    return check::run_checks(run);
 }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <ranges>
 
 namespace world {
 
@@ -168,10 +169,9 @@ std::vector<Face> get_faces(const Piece& piece) {
         Vec3(0.0F, 0.0F, -1.0F),
         Vec3(0.0F, 0.0F, 1.0F),
     };
-    for (std::size_t side = 0; side < sides.size(); ++side) {
-        const std::size_t first = sides.at(side)[0];
-        const std::size_t second = sides.at(side)[1];
-        Face face{.corners = {bottom.at(first), bottom.at(second)}, .normal = normals.at(side)};
+    for (const auto& [side, normal] : std::views::zip(sides, normals)) {
+        const auto [first, second] = side;
+        Face face{.corners = {bottom.at(first), bottom.at(second)}, .normal = normal};
         if (top.at(second).y > 0.0F) {
             face.corners.push_back(top.at(second));
         }

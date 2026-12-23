@@ -16,8 +16,8 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
-#include <iterator>
 #include <optional>
+#include <print>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -43,7 +43,7 @@ void write(const std::filesystem::path& path, const std::string& text) {
 }
 
 bool has_text(const std::string& text, const char* part) {
-    return text.find(part) != std::string::npos;
+    return text.contains(part);
 }
 
 std::size_t count(const std::vector<render::Quad>& drawn, render::Quad::Kind kind) {
@@ -731,7 +731,7 @@ return { frame = function() end }
     interface::Host host(folder, "main", fonts, face);
     draw_frame(host);
     if (!host.get_error().empty()) {
-        std::printf("FAILED: %s\n", host.get_error().c_str());
+        std::println("FAILED: {}", host.get_error());
     }
     const std::string text = files::read(file).value_or("");
     expect(host.get_error().empty() && kSize.get() == 4.0F && kShape.get() == Shape::Square &&
@@ -753,7 +753,7 @@ void check_toolkit(const std::filesystem::path& folder, text::Fonts& fonts, text
     interface::Host host(folder, "ui_check", fonts, face);
     const std::vector<render::Quad> drawn = draw_frame(host);
     if (!host.get_error().empty()) {
-        std::printf("FAILED: %s\n", host.get_error().c_str());
+        std::println("FAILED: {}", host.get_error());
     }
     expect(host.get_error().empty(), "the toolkit's checks in ui_check.luau pass");
     expect(drawn.size() == 2 && drawn[0].color.g == 1.0F && drawn[1].color.r == 1.0F,
@@ -763,12 +763,12 @@ void check_toolkit(const std::filesystem::path& folder, text::Fonts& fonts, text
 int run() {
     // The host reports the errors made here on stderr, which is expected.
     if (std::freopen("/dev/null", "w", stderr) == nullptr) {
-        std::printf("ersatsz-interfacecheck: the errors about scripts above are expected\n");
+        std::println("ersatsz-interfacecheck: the errors about scripts above are expected");
     }
     text::Fonts fonts;
     const std::optional<text::FaceId> face = fonts.add(fonts::kNotoSans);
     if (!face) {
-        std::printf("FAILED: Noto Sans could not be read\n");
+        std::println("FAILED: Noto Sans could not be read");
         return 1;
     }
     check::Folder folder("interfacecheck");

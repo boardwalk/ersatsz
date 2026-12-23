@@ -34,10 +34,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -702,8 +702,8 @@ public:
                            input == inputs.end() ? Input{} : input->second, fall_limit_);
         }
         physics_.Update(kTickSeconds, 1, &shared_.temp_allocator, &shared_.jobs);
-        for (std::size_t i = 0; i < characters_.size(); ++i) {
-            use_portals(characters_[i], before[i]);
+        for (auto&& [character, start] : std::views::zip(characters_, before)) {
+            use_portals(character, start);
         }
     }
 
@@ -1121,7 +1121,7 @@ public:
                 crossings_.emplace_back(transfer.from_column, column);
             }
         }
-        std::ranges::copy(objects_.get_crossings(), std::back_inserter(crossings_));
+        crossings_.append_range(objects_.get_crossings());
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->get_characters()) {
                 if (is_walking_object(character.id)) {

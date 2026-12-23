@@ -155,9 +155,9 @@ private:
         }
         JoinSetup setup = join_;
         parse_join_address(address_, session::kPort, setup);
-        std::string error;
-        attempt_ = start_connecting(setup, error);
-        message_ = attempt_ ? std::string() : format_sentence(error);
+        auto started = start_connecting(setup);
+        message_ = started ? std::string() : format_sentence(started.error());
+        attempt_ = std::move(started).value_or(nullptr);
     }
 
     render::Renderer& renderer_;

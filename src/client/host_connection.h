@@ -5,6 +5,7 @@
 #include "session/link.h"
 #include "session/server.h"
 
+#include <expected>
 #include <map>
 #include <memory>
 #include <optional>
@@ -89,9 +90,9 @@ public:
     [[nodiscard]] virtual const std::string& get_error() const = 0;
 };
 
-// Returns nothing and sets `error` if the address cannot be resolved.
-[[nodiscard]] std::unique_ptr<ConnectionAttempt> start_connecting(const JoinSetup& setup,
-                                                                  std::string& error);
+// On failure, returns the reason.
+[[nodiscard]] std::expected<std::unique_ptr<ConnectionAttempt>, std::string>
+start_connecting(const JoinSetup& setup);
 
 // Blocks until connected.
 [[nodiscard]] std::unique_ptr<HostConnection> connect_to_remote_host(const JoinSetup& setup);

@@ -12,8 +12,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
-#include <iterator>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string>
 #include <system_error>
@@ -231,9 +231,9 @@ int find_near(lua_State* L) {
     check_self(L, turn, 2);
     const std::vector<ObjectId> ids = turn.find_near(static_cast<float>(luaL_checknumber(L, 3)));
     lua_createtable(L, static_cast<int>(ids.size()), 0);
-    for (std::size_t i = 0; i < ids.size(); ++i) {
-        push_object(L, ids[i]);
-        lua_rawseti(L, -2, static_cast<int>(i) + 1);
+    for (const auto [index, id] : std::views::enumerate(ids)) {
+        push_object(L, id);
+        lua_rawseti(L, -2, static_cast<int>(index) + 1);
     }
     return 1;
 }
@@ -251,9 +251,9 @@ int get_offset_to(lua_State* L) {
 int get_held_objects(lua_State* L) {
     const std::vector<ObjectId> ids = get_turn(L).get_held_objects(get_object(L, 2));
     lua_createtable(L, static_cast<int>(ids.size()), 0);
-    for (std::size_t i = 0; i < ids.size(); ++i) {
-        push_object(L, ids[i]);
-        lua_rawseti(L, -2, static_cast<int>(i) + 1);
+    for (const auto [index, id] : std::views::enumerate(ids)) {
+        push_object(L, id);
+        lua_rawseti(L, -2, static_cast<int>(index) + 1);
     }
     return 1;
 }
@@ -264,8 +264,7 @@ int get_messages(lua_State* L) {
     check_self(L, turn, 2);
     const std::vector<Message>& messages = turn.get_messages();
     lua_createtable(L, static_cast<int>(messages.size()), 0);
-    for (std::size_t i = 0; i < messages.size(); ++i) {
-        const Message& message = messages[i];
+    for (const auto& [index, message] : std::views::enumerate(messages)) {
         lua_createtable(L, 0, static_cast<int>(message.values.size()) + 2);
         for (const auto& [name, value] : message.values) {
             push_value(L, value);
@@ -277,7 +276,7 @@ int get_messages(lua_State* L) {
             push_object(L, message.from);
             lua_setfield(L, -2, "from");
         }
-        lua_rawseti(L, -2, static_cast<int>(i) + 1);
+        lua_rawseti(L, -2, static_cast<int>(index) + 1);
     }
     return 1;
 }

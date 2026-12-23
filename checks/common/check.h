@@ -28,7 +28,9 @@ template <typename Body> int run_checks(Body&& body) {
     try {
         return body();
     } catch (const std::exception& failure) {
-        std::printf("FAILED: %s\n", failure.what());
+        // std::println could throw.
+        std::fputs("FAILED: ", stdout);
+        std::puts(failure.what());
         return 1;
     }
 }

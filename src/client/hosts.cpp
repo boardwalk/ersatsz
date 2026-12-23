@@ -11,6 +11,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <expected>
 #include <optional>
 #include <random>
 #include <sstream>
@@ -98,18 +99,17 @@ std::unique_ptr<net::Udp> listen_on(const ListenAddress& address) {
         }
         on = *found;
     }
-    std::string error;
-    std::unique_ptr<net::Udp> socket = net::open_udp(on, &error);
+    std::expected<std::unique_ptr<net::Udp>, std::string> socket = net::open_udp(on);
     if (!socket) {
         logging::log_error(kLog, "could not listen on {}{}port {}: {}", address.address,
-                           address.address.empty() ? "" : ", ", address.port, error);
+                           address.address.empty() ? "" : ", ", address.port, socket.error());
         return nullptr;
     }
     logging::log_info(kLog, "listening on {}, port {}",
                       address.address.empty() ? "every address of this machine"
                                               : address.address.c_str(),
-                      socket->get_port());
-    return socket;
+                      (*socket)->get_port());
+    return std::move(*socket);
 }
 
 int run_server(std::unique_ptr<session::Server> host, const ListenAddress& address,

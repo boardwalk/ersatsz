@@ -307,7 +307,7 @@ LIBRARIES = [
         sources=("src/VkBootstrap.cpp",),
         include_dirs=("src",),
         public_include_dirs=("src",),
-        std="c++20",
+        std="c++23",
         uses=("Vulkan-Headers",),
     ),
     # Reads the outlines, widths and kerning of TrueType fonts. This is one header, and
@@ -1259,7 +1259,7 @@ def write_ninja(
 ) -> Plan:
     out_dir = BUILD / f"{target.name}-{config}"
     config_flags = CONFIGS[config]
-    compile_flags = ["-std=c++20", "-fdiagnostics-color=always", f"-I{SRC.relative_to(ROOT)}"]
+    compile_flags = ["-std=c++23", "-fdiagnostics-color=always", f"-I{SRC.relative_to(ROOT)}"]
     compile_flags += WARNINGS + DETERMINISM + config_flags
     if target.os == "linux":
         compile_flags.append("-stdlib=libc++")

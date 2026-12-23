@@ -6,6 +6,8 @@
 #include "record/value.h"
 
 #include <algorithm>
+#include <expected>
+#include <format>
 #include <optional>
 #include <utility>
 
@@ -44,15 +46,12 @@ std::string make_dump(Store& store, std::string_view prefix) {
     return out;
 }
 
-bool load_dump(Store& store, std::string_view text, std::string* error) {
+std::expected<void, std::string> load_dump(Store& store, std::string_view text) {
     const std::string_view start = text;
     const auto fail = [&](const char* problem) {
-        if (error != nullptr) {
-            const std::string_view done = start.substr(0, start.size() - text.size());
-            *error = std::string(problem) + " at line " +
-                     std::to_string(1 + std::ranges::count(done, '\n'));
-        }
-        return false;
+        const std::string_view done = start.substr(0, start.size() - text.size());
+        return std::unexpected(
+            std::format("{} at line {}", problem, 1 + std::ranges::count(done, '\n')));
     };
     Batch batch;
     skip_space(text);
@@ -81,7 +80,7 @@ bool load_dump(Store& store, std::string_view text, std::string* error) {
         skip_space(text);
     }
     store.write(std::move(batch));
-    return true;
+    return {};
 }
 
 } // namespace store

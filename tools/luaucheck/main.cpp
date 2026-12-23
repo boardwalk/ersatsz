@@ -26,8 +26,8 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
-#include <iterator>
 #include <optional>
+#include <print>
 #include <set>
 #include <string>
 #include <string_view>
@@ -119,8 +119,7 @@ private:
 
 void print_problem(const std::string& name, const Luau::Location& at, const char* what,
                    const std::string& message) {
-    std::printf("%s:%u:%u: %s: %s\n", name.c_str(), at.begin.line + 1, at.begin.column + 1, what,
-                message.c_str());
+    std::println("{}:{}:{}: {}: {}", name, at.begin.line + 1, at.begin.column + 1, what, message);
 }
 
 bool report(const Luau::Frontend& frontend, const std::string& name,
@@ -281,14 +280,13 @@ bool check_marks(const Luau::Frontend& frontend, const std::string& name,
     for (const auto& [at, field] : marked) {
         if (!reported.contains({at, field})) {
             same = false;
-            std::printf("%s:%u: '%s' was not reported\n", name.c_str(), at + 1, field.c_str());
+            std::println("{}:{}: '{}' was not reported", name, at + 1, field);
         }
     }
     for (const auto& [at, field] : reported) {
         if (!marked.contains({at, field})) {
             same = false;
-            std::printf("%s:%u: '%s' was reported, but is not marked\n", name.c_str(), at + 1,
-                        field.c_str());
+            std::println("{}:{}: '{}' was reported, but is not marked", name, at + 1, field);
         }
     }
     return same;
@@ -339,7 +337,7 @@ PartResult check_part(const std::string& folder) {
     const std::string rc_name = rc.generic_string();
     const std::optional<std::string> rc_text = files::read(rc);
     if (!rc_text) {
-        std::printf("FAILED: %s does not exist\n", rc_name.c_str());
+        std::println("FAILED: {} does not exist", rc_name);
         return {.scripts = 0, .failures = 1};
     }
     Luau::Config config;
@@ -347,7 +345,7 @@ PartResult check_part(const std::string& folder) {
     options.aliasOptions =
         Luau::ConfigOptions::AliasOptions{.configLocation = rc_name, .overwriteAliases = true};
     if (const std::optional<std::string> wrong = Luau::parseConfig(*rc_text, config, options)) {
-        std::printf("%s: %s\n", rc_name.c_str(), wrong->c_str());
+        std::println("{}: {}", rc_name, *wrong);
         return {.scripts = 0, .failures = 1};
     }
 
@@ -391,13 +389,13 @@ int run(bool write) {
     for (const auto& [path, text] : make_type_files()) {
         if (write && files::read(path) != text) {
             if (files::write(path, text)) {
-                std::printf("ersatsz-luaucheck: wrote %s\n", path.generic_string().c_str());
+                std::println("ersatsz-luaucheck: wrote {}", path.generic_string());
             }
         }
         if (files::read(path) != text) {
             ++failures;
-            std::printf("%s: out of date with the C++; run ersatsz-luaucheck --write\n",
-                        path.generic_string().c_str());
+            std::println("{}: out of date with the C++; run ersatsz-luaucheck --write",
+                         path.generic_string());
         }
     }
 
@@ -408,11 +406,11 @@ int run(bool write) {
         failures += checked.failures;
     }
     if (failures != 0) {
-        std::printf("ersatsz-luaucheck: problems in %d of %zu scripts\n", failures, scripts);
+        std::println("ersatsz-luaucheck: problems in {} of {} scripts", failures, scripts);
         return 1;
     }
-    std::printf(
-        "ersatsz-luaucheck: %zu scripts without problems, including the checker's own samples\n",
+    std::println(
+        "ersatsz-luaucheck: {} scripts without problems, including the checker's own samples",
         scripts);
     return 0;
 }
@@ -423,12 +421,14 @@ int main(int argc, char** argv) {
     try {
         const bool write = argc > 1 && std::string_view(argv[1]) == "--write";
         if (argc > 2 || (argc == 2 && !write)) {
-            std::printf("usage: ersatsz-luaucheck [--write]\n");
+            std::println("usage: ersatsz-luaucheck [--write]");
             return 2;
         }
         return run(write);
     } catch (const std::exception& failure) {
-        std::printf("FAILED: %s\n", failure.what());
+        // std::println could throw.
+        std::fputs("FAILED: ", stdout);
+        std::puts(failure.what());
         return 1;
     }
 }

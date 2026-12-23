@@ -62,7 +62,7 @@ int run_in_child(const std::filesystem::path& log, const std::function<void()>& 
 }
 
 bool has_text(const std::string& text, std::string_view part) {
-    return text.find(part) != std::string::npos;
+    return text.contains(part);
 }
 
 void expect_told(const std::filesystem::path& log, int status, int signal, std::string_view said,

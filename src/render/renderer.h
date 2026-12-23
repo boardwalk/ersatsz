@@ -3,6 +3,7 @@
 #include "render/scene.h"
 
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -71,8 +72,9 @@ struct PackedMesh {
 
 class Renderer {
 public:
-    // Returns null and sets `error` on failure.
-    static std::unique_ptr<Renderer> create(Options options, std::string& error);
+    // On failure, returns the reason.
+    [[nodiscard]] static std::expected<std::unique_ptr<Renderer>, std::string>
+    create(Options options);
 
     ~Renderer();
     Renderer(const Renderer&) = delete;

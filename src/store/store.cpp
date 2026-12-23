@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdio>
+#include <expected>
 #include <mutex>
 #include <system_error>
 #include <thread>
@@ -187,22 +188,17 @@ private:
 Store::Store(std::unique_ptr<State> state) : state_(std::move(state)) {}
 Store::~Store() = default;
 
-std::unique_ptr<Store> Store::open(const std::filesystem::path& folder, std::string* error) {
-    const auto fail = [&](const std::string& message) {
-        if (error != nullptr) {
-            *error = message;
-        }
-        return nullptr;
-    };
+std::expected<std::unique_ptr<Store>, std::string>
+Store::open(const std::filesystem::path& folder) {
     std::error_code file_error;
     std::filesystem::create_directories(folder, file_error);
     if (file_error) {
-        return fail(file_error.message());
+        return std::unexpected(file_error.message());
     }
     MDB_env* env = nullptr;
     int result = mdb_env_create(&env);
     if (result != MDB_SUCCESS) {
-        return fail(mdb_strerror(result));
+        return std::unexpected(mdb_strerror(result));
     }
     // With MDB_NOMETASYNC, the last write can be undone if the machine stops.
     // MDB_NOTLS lets any thread read.
@@ -227,7 +223,7 @@ std::unique_ptr<Store> Store::open(const std::filesystem::path& folder, std::str
     }
     if (result != MDB_SUCCESS) {
         mdb_env_close(env);
-        return fail(mdb_strerror(result));
+        return std::unexpected(mdb_strerror(result));
     }
     return std::unique_ptr<Store>(new Store(std::make_unique<State>(env, dbi)));
 }

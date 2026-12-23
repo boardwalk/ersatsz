@@ -2,6 +2,7 @@
 
 #include "store/store.h"
 
+#include <expected>
 #include <string>
 #include <string_view>
 
@@ -15,7 +16,7 @@ namespace store {
 [[nodiscard]] std::string make_dump(Store& store, std::string_view prefix = "");
 
 // Replaces the values of the keys in the dump, and leaves other keys alone. On
-// failure, changes nothing and sets `error`.
-[[nodiscard]] bool load_dump(Store& store, std::string_view text, std::string* error = nullptr);
+// failure, changes nothing and returns the reason.
+[[nodiscard]] std::expected<void, std::string> load_dump(Store& store, std::string_view text);
 
 } // namespace store

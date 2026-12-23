@@ -20,6 +20,8 @@
 #include <future>
 #include <map>
 #include <optional>
+#include <print>
+#include <ranges>
 #include <vector>
 
 namespace landcheck {
@@ -345,10 +347,10 @@ double measure_gap(const std::vector<Edge>& far_sides, const std::vector<Edge>& 
     for (std::size_t side = 0; side < 4; ++side) {
         const std::vector<std::optional<double>> far = find_top_along(far_sides, square, side);
         const std::vector<std::optional<double>> next = find_top_along(next_sides, square, side);
-        for (std::size_t look = 0; look < far.size(); ++look) {
+        for (const auto& [far_top, next_top] : std::views::zip(far, next)) {
             // A sample with nothing on one side is not compared.
-            const double here = far[look].value_or(next[look].value_or(0.0));
-            if (std::abs(here - next[look].value_or(here)) > kAgree) {
+            const double here = far_top.value_or(next_top.value_or(0.0));
+            if (std::abs(here - next_top.value_or(here)) > kAgree) {
                 metres += 1.0 / kLooks;
             }
         }
@@ -389,20 +391,20 @@ bool check_land_surface(const world::Land& land) {
         const double to_next = level + 1 < found.size()
                                    ? measure_gap(here.sides[1], found[level + 1].sides[0], outside)
                                    : 0.0;
-        std::printf("blocks of %g m: %zu tiles, %zu triangles; open edges inside a tile: %zu near, "
-                    "%zu far; open edges between tiles: %zu near, %zu far; mismatch with the next "
-                    "size along %.2f m of %.0f m; around holes: %zu\n",
-                    static_cast<double>(drawn.block_size) * kCell, here.tiles, here.triangles,
-                    here.open[0], here.open[1], between_near, between_far, to_next,
-                    4.0 * outside.across, here.holed);
+        std::println("blocks of {:g} m: {} tiles, {} triangles; open edges inside a tile: {} near, "
+                     "{} far; open edges between tiles: {} near, {} far; mismatch with the next "
+                     "size along {:.2f} m of {:.0f} m; around holes: {}",
+                     static_cast<double>(drawn.block_size) * kCell, here.tiles, here.triangles,
+                     here.open[0], here.open[1], between_near, between_far, to_next,
+                     4.0 * outside.across, here.holed);
         right = right && here.open[0] == 0 && here.open[1] == 0 && between_near == 0 &&
                 between_far == 0 && to_next <= 0.0;
     }
-    std::printf("ersatsz: the land is drawn %s\n", right ? "without gaps" : "with gaps");
+    std::println("ersatsz: the land is drawn {}", right ? "without gaps" : "with gaps");
     if (land.map != nullptr) {
-        std::printf("ersatsz: of the %zu triangles of the nearest blocks, %zu do not match the "
-                    "ground that characters stand on\n",
-                    found.front().triangles, found.front().unlike);
+        std::println("ersatsz: of the {} triangles of the nearest blocks, {} do not match the "
+                     "ground that characters stand on",
+                     found.front().triangles, found.front().unlike);
         right = right && found.front().unlike == 0;
     }
     return right;
@@ -458,10 +460,10 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     // to 0.7 m above the ground (seventy degrees).
     const bool stands =
         simulation.count_falls(kWho) == 0 && height - top > -0.1F && height - top < 0.7F;
-    std::printf("ersatsz: a character at the start %s, %.2f m above the ground%s\n",
-                stands ? "stands on the ground" : "does not stand on the ground",
-                static_cast<double>(height - top),
-                simulation.get_character(kWho).on_ground ? "" : ", and is still moving");
+    std::println("ersatsz: a character at the start {}, {:.2f} m above the ground{}",
+                 stands ? "stands on the ground" : "does not stand on the ground",
+                 static_cast<double>(height - top),
+                 simulation.get_character(kWho).on_ground ? "" : ", and is still moving");
     return stands;
 }
 

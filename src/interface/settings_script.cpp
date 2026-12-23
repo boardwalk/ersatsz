@@ -8,6 +8,7 @@
 #include <array>
 #include <cstring>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 
@@ -63,9 +64,9 @@ void push_setting(lua_State* L, const settings::Setting& setting) {
         lua_setfield(L, -2, "max");
     } else if (description.kind == settings::Description::Kind::Choice) {
         lua_createtable(L, static_cast<int>(description.names.size()), 0);
-        for (std::size_t i = 0; i < description.names.size(); ++i) {
-            lua_pushstring(L, description.names[i].c_str());
-            lua_rawseti(L, -2, static_cast<int>(i) + 1);
+        for (const auto& [index, name] : std::views::enumerate(description.names)) {
+            lua_pushstring(L, name.c_str());
+            lua_rawseti(L, -2, static_cast<int>(index) + 1);
         }
         lua_setfield(L, -2, "names");
     }
@@ -74,20 +75,20 @@ void push_setting(lua_State* L, const settings::Setting& setting) {
 int push_sections(lua_State* L) {
     const auto sections = settings::collect_settings();
     lua_createtable(L, static_cast<int>(sections.size()), 0);
-    for (std::size_t i = 0; i < sections.size(); ++i) {
-        const auto& [section, members] = sections[i];
+    for (const auto& [index, each] : std::views::enumerate(sections)) {
+        const auto& [section, members] = each;
         lua_createtable(L, 0, 3);
         lua_pushstring(L, section->get_name());
         lua_setfield(L, -2, "name");
         lua_pushstring(L, section->get_help());
         lua_setfield(L, -2, "help");
         lua_createtable(L, static_cast<int>(members.size()), 0);
-        for (std::size_t j = 0; j < members.size(); ++j) {
-            push_setting(L, *members[j]);
-            lua_rawseti(L, -2, static_cast<int>(j) + 1);
+        for (const auto& [place, member] : std::views::enumerate(members)) {
+            push_setting(L, *member);
+            lua_rawseti(L, -2, static_cast<int>(place) + 1);
         }
         lua_setfield(L, -2, "settings");
-        lua_rawseti(L, -2, static_cast<int>(i) + 1);
+        lua_rawseti(L, -2, static_cast<int>(index) + 1);
     }
     return 1;
 }

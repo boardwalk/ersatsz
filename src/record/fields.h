@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -154,8 +155,8 @@ template <typename T> bool read_value(const Value& value, T& object) {
         object.clear();
         object.resize(list->items.size());
         bool valid = true;
-        for (std::size_t index = 0; index < object.size(); ++index) {
-            valid = read_value(list->items[index], object[index]) && valid;
+        for (auto&& [item, each] : std::views::zip(list->items, object)) {
+            valid = read_value(item, each) && valid;
         }
         return valid;
     } else if constexpr (detail::IsOptional<T>::value) {

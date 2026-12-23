@@ -16,10 +16,11 @@
 #include <cstdio>
 #include <deque>
 #include <exception>
+#include <expected>
 #include <filesystem>
-#include <iterator>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <system_error>
@@ -252,8 +253,7 @@ public:
             tape_->begin_tick();
         }
         append_to_tape(tape_, *lag_.get_link());
-        std::vector<session::HostMessage> messages = ahead_.receive_messages();
-        std::ranges::move(messages, std::back_inserter(messages_));
+        messages_.append_range(std::views::as_rvalue(ahead_.receive_messages()));
         send_looks(*lag_.get_link(), looks);
         ahead_.run_tick(asked);
         lag_.advance();
@@ -411,8 +411,7 @@ public:
         }
         joining_.receive();
         append_to_tape(tape_, *joining_.get_link());
-        std::vector<session::HostMessage> messages = ahead_.receive_messages();
-        std::ranges::move(messages, std::back_inserter(messages_));
+        messages_.append_range(std::views::as_rvalue(ahead_.receive_messages()));
         send_looks(*joining_.get_link(), looks);
         ahead_.run_tick(asked);
         joining_.send();
@@ -556,7 +555,7 @@ private:
                 seats_[seated->entity] = seated->seat;
             }
         }
-        std::ranges::move(messages, std::back_inserter(messages_));
+        messages_.append_range(std::views::as_rvalue(messages));
         link_->to_host.clear();
     }
 
@@ -684,29 +683,28 @@ private:
 
 } // namespace
 
-std::unique_ptr<ConnectionAttempt> start_connecting(const JoinSetup& setup, std::string& error) {
+std::expected<std::unique_ptr<ConnectionAttempt>, std::string>
+start_connecting(const JoinSetup& setup) {
     const std::optional<net::Address> host = net::find_address(setup.host, setup.port);
     if (!host) {
-        error = "could not find a machine called " + setup.host;
-        return nullptr;
+        return std::unexpected("could not find a machine called " + setup.host);
     }
-    std::string socket_why;
-    std::unique_ptr<net::Udp> socket = net::open_udp({.ip = 0, .port = 0}, &socket_why);
+    std::expected<std::unique_ptr<net::Udp>, std::string> socket =
+        net::open_udp({.ip = 0, .port = 0});
     if (!socket) {
-        error = "could not open a socket: " + socket_why;
-        return nullptr;
+        return std::unexpected("could not open a socket: " + socket.error());
     }
     return std::make_unique<RemoteAttempt>(
-        std::make_unique<RemoteConnection>(std::move(socket), *host, setup), setup);
+        std::make_unique<RemoteConnection>(std::move(*socket), *host, setup), setup);
 }
 
 std::unique_ptr<HostConnection> connect_to_remote_host(const JoinSetup& setup) {
-    std::string error;
-    const std::unique_ptr<ConnectionAttempt> finding = start_connecting(setup, error);
-    if (!finding) {
-        logging::log_error(kLog, "{}", error);
+    const auto started = start_connecting(setup);
+    if (!started) {
+        logging::log_error(kLog, "{}", started.error());
         return nullptr;
     }
+    const std::unique_ptr<ConnectionAttempt>& finding = *started;
     logging::log_info(kLog, "connecting to {}, port {}", setup.host, setup.port);
     while (finding->step()) {
         if (!setup.keep_time) {

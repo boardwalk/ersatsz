@@ -9,7 +9,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
-#include <iterator>
+#include <print>
 #include <string>
 #include <system_error>
 
@@ -46,7 +46,7 @@ std::string read_file(const std::filesystem::path& path) {
 }
 
 bool has_text(const std::string& text, const char* part) {
-    return text.find(part) != std::string::npos;
+    return text.contains(part);
 }
 
 void check_written_lines(const std::filesystem::path& file) {
@@ -75,7 +75,7 @@ void check_written_lines(const std::filesystem::path& file) {
 int run() {
     // The filter is read once, when the first tag is made.
     if (setenv("ERSATSZ_LOG", "warn,check.loud=trace", 1) != 0) {
-        std::printf("FAILED: could not set ERSATSZ_LOG\n");
+        std::println("FAILED: could not set ERSATSZ_LOG");
         return 1;
     }
     check_filter();

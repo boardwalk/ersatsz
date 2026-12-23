@@ -48,7 +48,9 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <print>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -251,12 +253,12 @@ Options parse_options(int argc, char** argv) {
         } else if (value != nullptr && parse_option_with_value(name, value, options)) {
             ++i;
         } else {
-            std::fprintf(stderr, "ersatsz: unknown option %s\n", argv[i]);
+            std::println(stderr, "ersatsz: unknown option {}", argv[i]);
             std::exit(2);
         }
     }
     if (options.bot && options.scene != "dungeon" && options.scene != "made") {
-        std::fprintf(stderr, "ersatsz: a bot only plays the scenes dungeon and made\n");
+        std::println(stderr, "ersatsz: a bot only plays the scenes dungeon and made");
         std::exit(2);
     }
     return options;
@@ -277,7 +279,7 @@ render::Window describe_window(SDL_Window* window) {
         }
         return surface;
     };
-    described.get_size = [window]() -> render::Extent {
+    described.get_size = [window] -> render::Extent {
         int width = 0;
         int height = 0;
         SDL_GetWindowSizeInPixels(window, &width, &height);
@@ -286,7 +288,7 @@ render::Window describe_window(SDL_Window* window) {
             .height = static_cast<std::uint32_t>(height),
         };
     };
-    described.get_hdr = [window]() -> render::Hdr {
+    described.get_hdr = [window] -> render::Hdr {
         const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
         if (!kHdr.get() ||
             !SDL_GetBooleanProperty(properties, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false)) {
@@ -869,9 +871,9 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
         return false;
     }
     std::string marks;
-    for (std::size_t i = 0; i < replay->frames.size(); ++i) {
-        if (replay->frames[i].marked) {
-            marks += (marks.empty() ? "; marked at frame " : ", ") + std::to_string(i + 1);
+    for (const auto& [index, frame] : std::views::enumerate(replay->frames)) {
+        if (frame.marked) {
+            marks += (marks.empty() ? "; marked at frame " : ", ") + std::to_string(index + 1);
         }
     }
     logging::log_info(kLog, "playing {} frames of {}{}", replay->frames.size(), *options.replay,
@@ -1416,13 +1418,12 @@ int run(const Options& options) {
         render_options.window = describe_window(window);
     }
 
-    std::string error;
-    const std::unique_ptr<render::Renderer> renderer =
-        render::Renderer::create(render_options, error);
-    if (renderer == nullptr) {
-        logging::log_error(kLog, "{}", error);
+    const auto created = render::Renderer::create(render_options);
+    if (!created) {
+        logging::log_error(kLog, "{}", created.error());
         return 1;
     }
+    const std::unique_ptr<render::Renderer>& renderer = *created;
     const std::optional<std::filesystem::path> save_folder = get_save_folder(options);
     client::Recorder recorder;
     Session session;

@@ -133,9 +133,9 @@ std::uintptr_t get_crash_address(const void* context) {
     const auto* stopped = static_cast<const ucontext_t*>(context);
 #if defined(__APPLE__) && defined(__aarch64__)
     return stopped->uc_mcontext->__ss.__pc;
-#elif defined(__APPLE__)
+#elifdef __APPLE__
     return stopped->uc_mcontext->__ss.__rip;
-#elif defined(__aarch64__)
+#elifdef __aarch64__
     return stopped->uc_mcontext.pc;
 #else
     return static_cast<std::uintptr_t>(stopped->uc_mcontext.gregs[REG_RIP]);

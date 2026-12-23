@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <string>
 
 // The upscaler of AMD's FidelityFX Super Resolution 3.1. fsr3.slang has its
@@ -36,13 +37,14 @@ public:
     Fsr3(const Fsr3&) = delete;
     Fsr3& operator=(const Fsr3&) = delete;
 
-    bool start(VkDevice device, VkPhysicalDevice physical, VmaAllocator allocator,
-               std::string& error);
+    // This and make_images return the reason on failure.
+    [[nodiscard]] std::expected<void, std::string> start(VkDevice device, VkPhysicalDevice physical,
+                                                         VmaAllocator allocator);
     // The device must be idle, as for the next two functions.
     void stop();
 
     // Call set_inputs() after this. The scene is never larger than `size`.
-    bool make_images(Extent size, std::string& error);
+    [[nodiscard]] std::expected<void, std::string> make_images(Extent size);
     void set_inputs(VkImageView color, VkImageView depth, VkImageView motion);
 
     // Moves each frame by less than a pixel, so that several frames together
@@ -87,7 +89,7 @@ private:
         std::array<std::int32_t, 2> upscale{};
     };
 
-    bool make_image(std::size_t kind, Extent size, std::string& error);
+    [[nodiscard]] std::expected<void, std::string> make_image(std::size_t kind, Extent size);
     void destroy_images();
     void write_sets();
     void clear_image(VkCommandBuffer commands, std::size_t kind) const;

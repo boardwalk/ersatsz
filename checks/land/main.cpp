@@ -3,6 +3,7 @@
 // nothing. See land_check.h, and docs/running.md for the options.
 
 #include "assets/assets.h"
+#include "common/check.h"
 #include "land/land.h"
 #include "land_check.h"
 #include "world/position.h"
@@ -12,8 +13,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <exception>
 #include <optional>
+#include <print>
 #include <string>
 #include <string_view>
 
@@ -50,7 +51,7 @@ std::optional<Options> parse_options(int argc, char** argv) {
     for (int i = 1; i < argc; i += 2) {
         const std::string_view name = argv[i];
         if (i + 1 == argc) {
-            std::fprintf(stderr, "ersatsz-landcheck: %s needs a value\n", argv[i]);
+            std::println(stderr, "ersatsz-landcheck: {} needs a value", argv[i]);
             return std::nullopt;
         }
         const char* value = argv[i + 1];
@@ -59,13 +60,13 @@ std::optional<Options> parse_options(int argc, char** argv) {
         } else if (name == "--start") {
             options.start = parse_start(value);
             if (!options.start) {
-                std::fprintf(stderr, "ersatsz-landcheck: --start takes E,S in km\n");
+                std::println(stderr, "ersatsz-landcheck: --start takes E,S in km");
                 return std::nullopt;
             }
         } else if (name == "--block") {
             const long cells = std::strtol(value, nullptr, 10);
             if (cells != 2 && cells != 4 && cells != 8) {
-                std::fprintf(stderr, "ersatsz-landcheck: --block takes 2, 4 or 8\n");
+                std::println(stderr, "ersatsz-landcheck: --block takes 2, 4 or 8");
                 return std::nullopt;
             }
             options.block = static_cast<int>(cells);
@@ -73,7 +74,7 @@ std::optional<Options> parse_options(int argc, char** argv) {
             options.levels = static_cast<int>(
                 std::clamp(std::strtol(value, nullptr, 10), 1L, long{land::kMaxLandLevels}));
         } else {
-            std::fprintf(stderr, "ersatsz-landcheck: unknown option %s\n", argv[i]);
+            std::println(stderr, "ersatsz-landcheck: unknown option {}", argv[i]);
             return std::nullopt;
         }
     }
@@ -83,7 +84,7 @@ std::optional<Options> parse_options(int argc, char** argv) {
 } // namespace
 
 int main(int argc, char** argv) {
-    try {
+    return check::run_checks([&] {
         const std::optional<Options> options = parse_options(argc, argv);
         if (!options) {
             return 2;
@@ -91,8 +92,5 @@ int main(int argc, char** argv) {
         const bool right = landcheck::check_world_land(options->map.c_str(), options->start,
                                                        options->block, options->levels);
         return right ? 0 : 1;
-    } catch (const std::exception& error) {
-        std::fprintf(stderr, "ersatsz-landcheck: %s\n", error.what());
-        return 1;
-    }
+    });
 }

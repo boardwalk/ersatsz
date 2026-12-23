@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
+#include <ranges>
 #include <string>
 #include <utility>
 
@@ -148,8 +149,7 @@ const Cell& Fonts::add_field(std::uint64_t key, const std::optional<Field>& fiel
 std::vector<PageChange> Fonts::take_changes() {
     add_finished_fields();
     std::vector<PageChange> changes;
-    for (std::size_t index = 0; index < pages_.size(); ++index) {
-        Page& page = pages_[index];
+    for (auto&& [index, page] : std::views::enumerate(pages_)) {
         if (page.low_x >= page.high_x || page.low_y >= page.high_y) {
             continue;
         }

@@ -16,10 +16,11 @@
 #include <cstdio>
 #include <deque>
 #include <exception>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
+#include <print>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -176,8 +177,8 @@ void check_sending() {
             loose_sent += 1;
         }
         tick();
-        std::ranges::move(down.take_messages(), std::back_inserter(got_up));
-        std::ranges::move(up.take_messages(), std::back_inserter(got_down));
+        got_up.append_range(std::views::as_rvalue(down.take_messages()));
+        got_down.append_range(std::views::as_rvalue(up.take_messages()));
         for (const std::string& loose : down.take_loose_messages()) {
             loose_got[loose] += 1;
         }
@@ -204,7 +205,7 @@ void check_sending() {
     std::vector<std::string> flood;
     for (int ticks = 0; ticks < 30; ++ticks) {
         tick();
-        std::ranges::move(down.take_loose_messages(), std::back_inserter(flood));
+        flood.append_range(std::views::as_rvalue(down.take_loose_messages()));
     }
     expect(up.get_stats().messages_dropped > 900 && flood.size() <= 80 &&
                std::ranges::find(flood, make_message(9999, 100)) != flood.end() &&
@@ -383,8 +384,8 @@ std::pair<bool, std::uint64_t> send_repeatedly(const std::string& message,
         for (const std::string& packet : to.make_packets(now)) {
             from.receive(packet, now);
         }
-        std::ranges::move(to.take_messages(), std::back_inserter(came));
-        std::ranges::move(to.take_loose_messages(), std::back_inserter(came));
+        came.append_range(std::views::as_rvalue(to.take_messages()));
+        came.append_range(std::views::as_rvalue(to.take_loose_messages()));
     }
     const bool all = came.size() == 80 && std::ranges::all_of(came, [&](const std::string& each) {
                          return each == message;
@@ -492,14 +493,14 @@ void check_forged_hello() {
         wires.now += 1;
         client->run_tick();
         server.run_tick();
-        std::ranges::move(server.take_connected(), std::back_inserter(came));
+        came.append_range(server.take_connected());
     }
     client.reset();
     std::vector<std::uint64_t> went;
     for (int ticks = 0; ticks < 5; ++ticks) {
         wires.now += 1;
         server.run_tick();
-        std::ranges::move(server.take_disconnected(), std::back_inserter(went));
+        went.append_range(server.take_disconnected());
     }
     expect(came.size() == 1 && went == came && server.find_connection(came.front()) == nullptr,
            "a client that says goodbye is gone at once");
@@ -542,7 +543,7 @@ void check_sealing() {
         wires.now += 1;
         client.run_tick();
         server.run_tick();
-        std::ranges::move(server.find_connection(id)->take_messages(), std::back_inserter(got));
+        got.append_range(std::views::as_rvalue(server.find_connection(id)->take_messages()));
     }
     expect(got == sent && wires.spoiled > 20 && !server.find_connection(id)->is_broken(),
            "a packet changed on the way is refused, and its contents are sent again");
@@ -576,7 +577,7 @@ void check_slow_and_moved_host() {
             }
         }
         if (net::Connection* connection = server.find_connection(id)) {
-            std::ranges::move(connection->take_messages(), std::back_inserter(got));
+            got.append_range(std::views::as_rvalue(connection->take_messages()));
         }
         if (ticks > 200 && client.get_connection() == nullptr) {
             break;
@@ -689,23 +690,22 @@ void check_key_exchange() {
 }
 
 void check_sockets() {
-    std::string why;
     const net::Address here{.ip = net::kLocalhost, .port = 0};
-    std::unique_ptr<net::Udp> listening = net::open_udp(here, &why);
-    std::unique_ptr<net::Udp> calling = net::open_udp(here, &why);
+    auto listening = net::open_udp(here);
+    auto calling = net::open_udp(here);
     expect(listening && calling, "sockets are opened on this machine");
     if (!listening || !calling) {
-        std::printf("  %s\n", why.c_str());
+        std::println("  {}", (listening ? calling : listening).error());
         return;
     }
-    const std::optional<net::Address> at = net::find_address("127.0.0.1", listening->get_port());
-    expect(at && at->ip == net::kLocalhost && at->port == listening->get_port(),
+    const std::optional<net::Address> at = net::find_address("127.0.0.1", (*listening)->get_port());
+    expect(at && at->ip == net::kLocalhost && at->port == (*listening)->get_port(),
            "a written address is resolved");
     if (!at) {
         return;
     }
-    net::Server server(std::move(listening), kBuild, 1, make_own_keys(1));
-    net::Client client(std::move(calling), *at, kBuild, 2, make_own_keys(2));
+    net::Server server(std::move(*listening), kBuild, 1, make_own_keys(1));
+    net::Client client(std::move(*calling), *at, kBuild, 2, make_own_keys(2));
     std::vector<std::string> got;
     std::uint64_t id = 0;
     bool sent = false;
@@ -722,7 +722,7 @@ void check_sockets() {
             }
         }
         if (net::Connection* connection = server.find_connection(id)) {
-            std::ranges::move(connection->take_messages(), std::back_inserter(got));
+            got.append_range(std::views::as_rvalue(connection->take_messages()));
         }
     }
     bool same = got.size() == 20;

@@ -46,6 +46,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <print>
 #include <set>
 #include <string>
 #include <string_view>
@@ -1612,7 +1613,7 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
     world::Position left_at;
     const auto count_of = [](const std::vector<std::string>& objects, std::string_view kind) {
         return std::ranges::count_if(objects, [&](const std::string& object) {
-            return object.find(std::format(" {} ", kind)) != std::string::npos;
+            return object.contains(std::format(" {} ", kind));
         });
     };
     {
@@ -2006,7 +2007,7 @@ void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
     const auto count_of = [&](std::string_view kind) {
         return static_cast<std::size_t>(
             std::ranges::count_if(objects, [&](const std::string& object) {
-                return object.find(std::format(" {} ", kind)) != std::string::npos;
+                return object.contains(std::format(" {} ", kind));
             }));
     };
     std::size_t locks = 0;
@@ -2287,7 +2288,7 @@ int run(const char* map_path) {
     check_transport();
     std::optional<land::Map> read = land::load_map(map_path);
     if (!read || !land::can_make_land(*read)) {
-        std::printf("FAILED: %s is not a map that can make land\n", map_path);
+        std::println("FAILED: {} is not a map that can make land", map_path);
         return 1;
     }
     // Level, as in the game for now.
@@ -2312,9 +2313,11 @@ int run(const char* map_path) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::fprintf(stderr, "usage: ersatsz-hostcheck MAP\n");
-        return 2;
-    }
-    return check::run_checks([&] { return run(argv[1]); });
+    return check::run_checks([&] {
+        if (argc != 2) {
+            std::println(stderr, "usage: ersatsz-hostcheck MAP");
+            return 2;
+        }
+        return run(argv[1]);
+    });
 }

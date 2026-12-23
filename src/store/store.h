@@ -1,5 +1,6 @@
 #pragma once
 
+#include <expected>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -38,10 +39,9 @@ private:
 
 class Store {
 public:
-    // Creates the store if there is none. On failure, returns null and sets
-    // `error`.
-    [[nodiscard]] static std::unique_ptr<Store> open(const std::filesystem::path& folder,
-                                                     std::string* error = nullptr);
+    // Creates the store if there is none. On failure, returns the reason.
+    [[nodiscard]] static std::expected<std::unique_ptr<Store>, std::string>
+    open(const std::filesystem::path& folder);
     ~Store();
     Store(const Store&) = delete;
     Store& operator=(const Store&) = delete;

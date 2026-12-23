@@ -9,8 +9,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <format>
-#include <iterator>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 
@@ -72,7 +72,7 @@ void ColumnStore::save(sim::ColumnContents contents, bool replace) {
     if (!replace) {
         // New objects over a sleeping column, to add to what is there.
         sim::ColumnContents combined = load_column(column);
-        std::ranges::move(contents.objects, std::back_inserter(combined.objects));
+        combined.objects.append_range(std::views::as_rvalue(contents.objects));
         std::ranges::sort(combined.objects, {}, &sim::Object::id);
         sleeping_[column] = std::move(combined);
         unsaved_.insert(column);
@@ -115,7 +115,7 @@ void ColumnStore::save(store::Batch& batch, const std::vector<sim::ColumnContent
         // These objects are not handed over yet. Store them with the rest of the column,
         // and again once they are.
         sim::ColumnContents column_data = load_column(each.column);
-        std::ranges::copy(each.objects, std::back_inserter(column_data.objects));
+        column_data.objects.append_range(each.objects);
         std::ranges::sort(column_data.objects, {}, &sim::Object::id);
         write(column_data);
         merged.insert(each.column);

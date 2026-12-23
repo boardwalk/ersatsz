@@ -9,7 +9,7 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
-#include <iterator>
+#include <print>
 #include <string>
 #include <system_error>
 
@@ -40,7 +40,7 @@ void write(const std::filesystem::path& path, const std::string& text) {
 }
 
 bool has_text(const std::string& text, const char* part) {
-    return text.find(part) != std::string::npos;
+    return text.contains(part);
 }
 
 bool has_defaults() {
@@ -152,7 +152,7 @@ void check_file(const std::filesystem::path& folder) {
 int run() {
     // The refused values are reported on stderr, which is expected here.
     if (std::freopen("/dev/null", "w", stderr) == nullptr) {
-        std::printf("ersatsz-settingscheck: the errors about settings above are expected\n");
+        std::println("ersatsz-settingscheck: the errors about settings above are expected");
     }
     const check::Folder folder("settingscheck");
     check_file(folder.get_path());

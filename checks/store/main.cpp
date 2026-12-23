@@ -23,6 +23,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <print>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -213,7 +214,7 @@ void check_text() {
                    "}",
            "a value is shown as text, on several lines if it is too long for one");
     if (check::count_failures() > 0) {
-        std::printf("%s\n", text.c_str());
+        std::println("{}", text);
     }
     expect(record::read_text(text) == value, "a value is read back from text exactly");
     expect(record::write_text(make_list({Value(std::uint64_t{1}), Value("two")})) == "[1, \"two\"]",
@@ -367,13 +368,13 @@ std::vector<std::pair<std::string, std::string>> scan_all(store::Store& store,
 void check_store(const std::filesystem::path& folder) {
     using Pairs = std::vector<std::pair<std::string, std::string>>;
     {
-        std::string why;
-        const std::unique_ptr<store::Store> store = store::Store::open(folder, &why);
-        expect(store != nullptr, "a missing store is created");
-        if (!store) {
-            std::printf("  %s\n", why.c_str());
+        const auto opened = store::Store::open(folder);
+        expect(opened.has_value(), "a missing store is created");
+        if (!opened) {
+            std::println("  {}", opened.error());
             return;
         }
+        const std::unique_ptr<store::Store>& store = *opened;
         expect(!store->get("site/1") && scan_all(*store, "").empty(), "a new store is empty");
         store::Batch batch;
         batch.put("site/2", "two");
@@ -417,7 +418,7 @@ void check_store(const std::filesystem::path& folder) {
                "a caller that does not wait is told about the failure once");
         expect(store->get("site/5") == "five", "a good batch is written even if another one fails");
     }
-    const std::unique_ptr<store::Store> again = store::Store::open(folder);
+    const std::unique_ptr<store::Store> again = store::Store::open(folder).value_or(nullptr);
     expect(again && again->get("site/3") == "three" && scan_all(*again, "").size() == 6,
            "the store has its values when it is opened again");
     store::Batch kept;
@@ -429,19 +430,23 @@ void check_store(const std::filesystem::path& folder) {
                               "\"player/0000000001\": {\"keys\": []}\n") &&
                store::make_dump(*again, "player/0") == "\"player/0000000001\": {\"keys\": []}\n",
            "a store is shown as text, a key and its value on each line, in order");
-    const std::unique_ptr<store::Store> copy = store::Store::open(folder.parent_path() / "copy");
-    std::string where;
+    const std::unique_ptr<store::Store> copy =
+        store::Store::open(folder.parent_path() / "copy").value_or(nullptr);
     expect(copy && store::load_dump(*copy, dumped) && store::make_dump(*copy) == dumped &&
                copy->get("odd \"key\"") == "\xff not CBOR",
            "a store loaded from that text has the same contents");
-    expect(copy && !store::load_dump(*copy, "\"a\": 1\n\"b\" 2\n", &where) && !copy->get("a") &&
-               where == "missing colon after a key at line 2" && !store::load_dump(*copy, "1: 2") &&
+    if (!copy) {
+        return;
+    }
+    const auto refused = store::load_dump(*copy, "\"a\": 1\n\"b\" 2\n");
+    expect(!refused && refused.error() == "missing colon after a key at line 2" &&
+               !copy->get("a") && !store::load_dump(*copy, "1: 2") &&
                !store::load_dump(*copy, "\"a\": raw 1"),
            "text that is not a store's is refused as a whole, and the error says where");
     const std::filesystem::path file = folder / "not-a-folder";
     expect(files::write(file, "in the way"), "a file is written");
-    std::string why;
-    expect(!store::Store::open(file, &why) && !why.empty(),
+    const auto blocked = store::Store::open(file);
+    expect(!blocked && !blocked.error().empty(),
            "a store that cannot be opened is refused, and the error says why");
 }
 
@@ -449,7 +454,7 @@ void check_store(const std::filesystem::path& folder) {
 constexpr std::array<const char*, 4> kCrashKeys = {"crash/a", "crash/b", "crash/c", "crash/d"};
 
 int write_until_stopped(const std::filesystem::path& folder) {
-    const std::unique_ptr<store::Store> store = store::Store::open(folder);
+    const std::unique_ptr<store::Store> store = store::Store::open(folder).value_or(nullptr);
     if (!store) {
         return 1;
     }
@@ -482,7 +487,7 @@ void check_stopping(const std::filesystem::path& folder) {
         kill(child, SIGKILL);
         int status = 0;
         waitpid(child, &status, 0);
-        const std::unique_ptr<store::Store> store = store::Store::open(folder);
+        const std::unique_ptr<store::Store> store = store::Store::open(folder).value_or(nullptr);
         if (!store) {
             whole = false;
             break;
