@@ -1,0 +1,87 @@
+# Running the game
+
+```
+ersatsz [options]
+```
+
+With no options it opens a window and starts at the menu. "The user's folder" below is the game's own folder for the user: `~/.local/share/ersatsz` on Linux, and the usual place on other systems.
+
+## What to play
+
+- `--scene NAME`: `world` is the game (the default). `dungeon` is a single dungeon, `made` is a generated one (`made:SEED` picks the seed, otherwise 1), and `land` is a stretch of ground for trying out terrain. `menu` shows the menu.
+- `--start E,S`: in the world, new players start E km east and S km south of the middle. Saved characters return to where they were.
+- `--map-land`: use the hills, cliffs and sea of the map in the world. Without this the land is flat.
+- `--bot`: let a bot play `dungeon` or `made`.
+
+## Playing with others
+
+- `--serve WHERE`: run a server without a window, until it is stopped. WHERE is a port (24642 is the usual one) or ADDRESS:PORT. With only a port, it listens on every address of the machine; `127.0.0.1:24642` lets in only programs on the same machine. It serves the same saved world that you play alone, unless `--keep` says otherwise.
+- `--open WHERE`: play as usual and let others join. WHERE is as for `--serve`.
+- `--join HOST`: join a server, given as HOST or HOST:PORT.
+- `--login NAME`: log the first player in as NAME instead of asking. This is enough if the login was saved on this machine. Without a window, the password is read as a line from standard input.
+- `--character NAME`: with `--login`, the character to play. A new one is created if the account has none of that name. The default is the account's first character, or a new one named after the account.
+- `--away D,J,L`: simulate a remote host. Messages take D milliseconds each way, plus up to J more at random, and L percent of those that may be lost are lost. The readout shows how far ahead the client is predicting.
+
+A saved world has accounts. An account is created the first time a name logs in, and each account can only play its own characters. Passwords never leave the machine: the server gets a proof derived from the password, which is saved in `logins.txt` if the player asks for that.
+
+When joining a server, the user's folder (or the one given with `--keep`) holds this machine's key (`identity.key`) and the keys of the servers it has met (`hosts.txt`). A server whose key has changed is refused.
+
+## Files
+
+- `--keep DIR`: save the world and its players in DIR. The default is the user's folder, or nowhere with `--headless`. `--keep -` saves nothing. Only one program can have a world open at a time.
+- `--settings FILE`: read settings from FILE, which is reloaded when it changes. The default is `settings.luau` in the user's folder, or none with `--headless`. `--settings -` uses the defaults.
+- `--bindings FILE`: the same for key bindings, with `bindings.luau`.
+- `--log FILE`: write the log to FILE. `--log -` writes it to the terminal.
+
+Logs go to `logs` in the user's folder, one file per run, and the newest 20 are kept. Without a window the log goes to the terminal, except for a server. The environment variable `ERSATSZ_LOG` chooses which lines are written, as in `ERSATSZ_LOG=warn,net=debug`.
+
+## Recordings
+
+Every session in a window is recorded to `recordings` in the user's folder, and the newest 20 are kept. A recording holds the messages from the host and the timing of each frame, but no input, interface, options or settings. It needs the same build to play back.
+
+- `--replay FILE`: play a recording. With `--headless` it runs as fast as it can, using the same settings as a window would.
+- `--record FILE`: record to FILE, with or without a window.
+
+F12 marks the frame in the recording and logs its number, which the readout also shows. To draw that frame again:
+
+```
+ersatsz --replay FILE --frames N --headless --screenshot FRAME.png
+```
+
+## Pictures and checks
+
+- `--headless`: no window. It runs one tick per frame as fast as it can, so the same frame number always shows the same thing, and draws only the last few. A bot plays.
+- `--frames N`: exit after N frames.
+- `--screenshot FILE.png`: save the last frame.
+- `--size WxH`: the size of the picture without a window.
+- `--camera Y,P,D`: place the camera at yaw Y and pitch P, in radians, and D metres away. It stays there until it is turned.
+- `--open-map`: start with the map open.
+- `--interface S`: use the interface script `assets/interface/S.luau` instead of `main.luau`. With `--headless`, this is needed for any interface to be drawn. `text_sample` draws a sheet of text.
+- `--validate`: turn on Vulkan's validation layers, and fail if they report anything.
+
+`ersatsz-landcheck` is a separate program that checks the land of the world.
+
+## Default controls
+
+All of these can be changed under Controls in the menu, or in `bindings.luau`.
+
+| | Keyboard and mouse | Gamepad |
+|---|---|---|
+| Move | WASD or arrow keys | left stick |
+| Jump, or fly up | Space | bottom face button |
+| Fly down | C | right face button |
+| Turn the camera | drag with the right button | right stick |
+| Zoom | wheel | |
+| Look behind the character | click the right button | click the right stick |
+| Use what is in front | E | left face button |
+| Inventory | I | d-pad down |
+| Map | M | d-pad up |
+| Fly, or stop flying | F | top face button |
+| Return to the start | R | back button |
+| Leave, with several players | hold Backspace | hold the back button |
+| Full screen | F11 or Alt+Return | |
+| Screenshot | F12 | |
+
+Screenshots are saved to `screenshots` in the user's folder.
+
+Several people can play on one screen. The first can use the keyboard and every gamepad. To add another, choose Add a player in the menu and press something on the device they will use. Unplugging a player's gamepad makes them leave.

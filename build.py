@@ -1933,21 +1933,7 @@ def check_seam() -> None:
 
 # The code converted to plain names and short comments, as the start of each
 # path. The rest is linted without those two rules until it is converted.
-CONVERTED = (
-    "src/client/camera.",
-    "src/client/client_fonts.",
-    "src/client/controls.",
-    "src/client/dated.",
-    "src/client/host_connection.",
-    "src/client/hosts.",
-    "src/client/interface_events.",
-    "src/client/logins.",
-    "src/client/menu_stage.",
-    "src/client/recording.",
-    "src/client/stage.",
-    "src/client/tape.",
-    "src/fetch/",
-)
+CONVERTED = ("src/client/", "src/fetch/")
 
 # Yes-or-no functions may start with one of PREFIXES instead of a verb. Names
 # that a library or a base class chose are left alone.

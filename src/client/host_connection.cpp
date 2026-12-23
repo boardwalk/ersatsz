@@ -31,7 +31,7 @@ namespace client {
 
 namespace {
 
-const logging::Tag kLog("client.reach");
+const logging::Tag kLog("client.host_connection");
 
 class Pacer {
 public:

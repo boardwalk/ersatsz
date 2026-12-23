@@ -2,6 +2,7 @@
 # Add a verb when one is missing. Leave out words that read as nouns
 # (place, record, state): they are why the list exists.
 add
+advance
 align
 allocate
 append
@@ -9,6 +10,7 @@ apply
 ask
 begin
 bind
+brighten
 build
 calculate
 cancel
@@ -27,6 +29,7 @@ copy
 count
 create
 decode
+describe
 destroy
 disconnect
 download
@@ -55,6 +58,7 @@ handle
 hide
 initialize
 insert
+interpolate
 join
 keep
 leave
@@ -81,7 +85,9 @@ push
 put
 raise
 read
+rebuild
 receive
+release
 reload
 remove
 rename
