@@ -1489,13 +1489,13 @@ void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
     // Let to fly, as the store tool would have it.
     account::Account kept;
     const std::optional<std::string> bytes = again->state.store->get(account::key_of("ann"));
-    const std::optional<record::Value> value = bytes ? record::value_of_cbor(*bytes) : std::nullopt;
-    expect(value && record::read(*value, kept) && kept.characters == std::vector{anns} &&
+    const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
+    expect(value && record::read_value(*value, kept) && kept.characters == std::vector{anns} &&
                again->state.realm == realm,
            "an account is kept with the world, with its characters, and the world's realm is");
     kept.flags.emplace_back(account::kAdmin);
     store::Batch batch;
-    batch.put(account::key_of("ann"), record::cbor_of(record::value_of(kept)));
+    batch.put(account::key_of("ann"), record::write_cbor(record::make_value(kept)));
     again->state.store->write(std::move(batch));
     session::Server host(
         game::create_host(std::move(again->level), std::move(again->state), map, false));
@@ -1557,8 +1557,8 @@ std::vector<std::string> kept_objects(store::Store& store) {
     std::vector<std::string> objects;
     store.scan("column/", [&](std::string_view, std::string_view bytes) {
         sim::ColumnContents column;
-        const std::optional<record::Value> value = record::value_of_cbor(bytes);
-        if (value && record::read(*value, column)) {
+        const std::optional<record::Value> value = record::read_cbor(bytes);
+        if (value && record::read_value(*value, column)) {
             for (const sim::Object& object : column.objects) {
                 objects.push_back(std::format("{} {} ", object.id, object.kind));
             }
@@ -1582,7 +1582,7 @@ void keep_held(store::Store& store, sim::CharacterId holder) {
     };
     store::Batch batch;
     batch.put(std::format("holding/{:010}", holder),
-              record::cbor_of(record::value_of(std::vector<sim::Object>{key})));
+              record::write_cbor(record::make_value(std::vector<sim::Object>{key})));
     store.write(std::move(batch));
 }
 

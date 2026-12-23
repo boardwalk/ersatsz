@@ -105,7 +105,7 @@ int dump(const std::filesystem::path& folder, std::string_view prefix) {
     if (!store) {
         return 1;
     }
-    const std::string text = store::dump(*store, prefix);
+    const std::string text = store::make_dump(*store, prefix);
     std::fwrite(text.data(), 1, text.size(), stdout);
     return 0;
 }
@@ -128,7 +128,7 @@ int load(const std::filesystem::path& folder, std::optional<std::string_view> fr
         return 1;
     }
     std::string why;
-    if (!store::load(*store, text, &why)) {
+    if (!store::load_dump(*store, text, &why)) {
         std::fprintf(stderr, "ersatsz-store: that is not a dump: %s\n", why.c_str());
         return 1;
     }
@@ -145,13 +145,13 @@ int get(const std::filesystem::path& folder, std::string_view key) {
         std::fprintf(stderr, "ersatsz-store: there is no such key\n");
         return 1;
     }
-    std::printf("%s\n", store::shown(*value).c_str());
+    std::printf("%s\n", store::format_value(*value).c_str());
     return 0;
 }
 
 int put(const std::filesystem::path& folder, std::string_view key, std::string_view text) {
-    const std::optional<record::Value> value = record::value_of_text(text);
-    if (!value || key.empty() || key.size() > store::kLongestKey) {
+    const std::optional<record::Value> value = record::read_text(text);
+    if (!value || key.empty() || key.size() > store::kMaxKeySize) {
         std::fprintf(stderr, "ersatsz-store: that is not a key and a value\n");
         return 1;
     }
@@ -160,7 +160,7 @@ int put(const std::filesystem::path& folder, std::string_view key, std::string_v
         return 1;
     }
     store::Batch batch;
-    batch.put(std::string(key), record::cbor_of(*value));
+    batch.put(std::string(key), record::write_cbor(*value));
     store->write(std::move(batch));
     return written(*store);
 }
@@ -178,17 +178,17 @@ int erase(const std::filesystem::path& folder, std::string_view key) {
 
 template <typename T> bool read_kept(store::Store& store, std::string_view key, T& thing) {
     const std::optional<std::string> bytes = store.get(key);
-    const std::optional<record::Value> value = bytes ? record::value_of_cbor(*bytes) : std::nullopt;
-    return value && record::read(*value, thing);
+    const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
+    return value && record::read_value(*value, thing);
 }
 
 // What the character kept under a number is called, with the number.
 std::string called(store::Store& store, std::uint64_t number) {
     const std::optional<std::string> bytes = store.get(std::format("player/{:010}", number));
-    const std::optional<record::Value> value = bytes ? record::value_of_cbor(*bytes) : std::nullopt;
-    const record::Map* kept = value ? value->as<record::Map>() : nullptr;
+    const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
+    const record::Map* kept = value ? value->get_if<record::Map>() : nullptr;
     const record::Value* name = kept != nullptr ? kept->find("name") : nullptr;
-    const std::string* text = name != nullptr ? name->as<std::string>() : nullptr;
+    const std::string* text = name != nullptr ? name->get_if<std::string>() : nullptr;
     const std::string numbered = "(" + std::to_string(number) + ")";
     return text != nullptr && !text->empty() ? *text + " " + numbered : numbered;
 }
@@ -213,8 +213,8 @@ void show_all(store::Store& store) {
     std::vector<account::Account> all;
     store.scan(account::kAccounts, [&](std::string_view, std::string_view bytes) {
         account::Account each;
-        const std::optional<record::Value> value = record::value_of_cbor(bytes);
-        if (value && record::read(*value, each)) {
+        const std::optional<record::Value> value = record::read_cbor(bytes);
+        if (value && record::read_value(*value, each)) {
             all.push_back(std::move(each));
         }
         return true;
@@ -291,7 +291,7 @@ int accounts(const std::filesystem::path& folder, std::span<const std::string_vi
         return usage();
     }
     store::Batch batch;
-    batch.put(account::key_of(account.name), record::cbor_of(record::value_of(account)));
+    batch.put(account::key_of(account.name), record::write_cbor(record::make_value(account)));
     store->write(std::move(batch));
     show(*store, account);
     return written(*store);

@@ -184,30 +184,30 @@ const EventKind* event_kind(std::string_view kind) {
 // NOLINTNEXTLINE(misc-no-recursion): a value is made of values.
 void push_value(lua_State* L, const record::Value& value) {
     luaL_checkstack(L, 4, "a value too deep to give the scripts");
-    if (const bool* truth = value.as<bool>()) {
+    if (const bool* truth = value.get_if<bool>()) {
         lua_pushboolean(L, *truth ? 1 : 0);
-    } else if (const auto* whole = value.as<std::uint64_t>()) {
+    } else if (const auto* whole = value.get_if<std::uint64_t>()) {
         lua_pushnumber(L, static_cast<double>(*whole));
-    } else if (const auto* below = value.as<std::int64_t>()) {
+    } else if (const auto* below = value.get_if<std::int64_t>()) {
         lua_pushnumber(L, static_cast<double>(*below));
-    } else if (const auto* real = value.as<float>()) {
+    } else if (const auto* real = value.get_if<float>()) {
         lua_pushnumber(L, static_cast<double>(*real));
-    } else if (const auto* wide = value.as<double>()) {
+    } else if (const auto* wide = value.get_if<double>()) {
         lua_pushnumber(L, *wide);
-    } else if (const auto* text = value.as<std::string>()) {
+    } else if (const auto* text = value.get_if<std::string>()) {
         lua_pushlstring(L, text->data(), text->size());
-    } else if (const auto* bytes = value.as<record::Bytes>()) {
+    } else if (const auto* bytes = value.get_if<record::Bytes>()) {
         lua_pushlstring(L, bytes->bytes.data(), bytes->bytes.size());
-    } else if (const auto* list = value.as<record::List>()) {
+    } else if (const auto* list = value.get_if<record::List>()) {
         lua_createtable(L, static_cast<int>(list->items.size()), 0);
         for (std::size_t i = 0; i < list->items.size(); ++i) {
             push_value(L, list->items[i]);
             lua_rawseti(L, -2, static_cast<int>(i) + 1);
         }
-    } else if (const auto* map = value.as<record::Map>()) {
-        lua_createtable(L, 0, static_cast<int>(map->fields().size()));
-        for (const auto& [name, field] : map->fields()) {
-            if (field.as<record::Nothing>() == nullptr) {
+    } else if (const auto* map = value.get_if<record::Map>()) {
+        lua_createtable(L, 0, static_cast<int>(map->get_fields().size()));
+        for (const auto& [name, field] : map->get_fields()) {
+            if (field.get_if<record::Null>() == nullptr) {
                 push_value(L, field);
                 lua_setfield(L, -2, name.c_str());
             }
@@ -276,7 +276,7 @@ record::Value value_at(lua_State* L, int index, int deep = 0) {
 template <typename One>
 void ask_one(std::string_view what, const record::Value& with, std::optional<Request>& asked) {
     One one;
-    if (!asked && what == One::kWhat && record::read(with, one)) {
+    if (!asked && what == One::kWhat && record::read_value(with, one)) {
         asked = std::move(one);
     }
 }
@@ -505,7 +505,7 @@ struct Host::Running {
             lua_getref(L, entry_ref);
             lua_getfield(L, -1, "frame");
             lua_remove(L, -2);
-            push_value(L, record::value_of(facts));
+            push_value(L, record::make_value(facts));
             lua_pushnumber(L, static_cast<double>(width / scale));
             lua_pushnumber(L, static_cast<double>(height / scale));
             deadline = Clock::now() + kFrameFor;
@@ -858,9 +858,9 @@ struct Host::Running {
     static int request(lua_State* L) {
         luaL_checktype(L, 1, LUA_TTABLE);
         const record::Value with = value_at(L, 1);
-        const auto* map = with.as<record::Map>();
+        const auto* map = with.get_if<record::Map>();
         const record::Value* named = map != nullptr ? map->find("what") : nullptr;
-        const std::string* what = named != nullptr ? named->as<std::string>() : nullptr;
+        const std::string* what = named != nullptr ? named->get_if<std::string>() : nullptr;
         std::optional<Request> asked =
             what != nullptr ? asked_of(static_cast<const Request*>(nullptr), *what, with)
                             : std::nullopt;

@@ -10,14 +10,14 @@ namespace {
 
 template <typename Part> record::Value three(Part x, Part y, Part z) {
     record::List list;
-    list.items = {record::value_of(x), record::value_of(y), record::value_of(z)};
+    list.items = {record::make_value(x), record::make_value(y), record::make_value(z)};
     return record::Value(std::move(list));
 }
 
 template <typename Part> bool three_of(const record::Value& value, Part& x, Part& y, Part& z) {
-    const auto* list = value.as<record::List>();
-    return list != nullptr && list->items.size() == 3 && record::read(list->items[0], x) &&
-           record::read(list->items[1], y) && record::read(list->items[2], z);
+    const auto* list = value.get_if<record::List>();
+    return list != nullptr && list->items.size() == 3 && record::read_value(list->items[0], x) &&
+           record::read_value(list->items[1], y) && record::read_value(list->items[2], z);
 }
 
 } // namespace

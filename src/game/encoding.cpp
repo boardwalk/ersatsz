@@ -15,13 +15,13 @@ record::Value encode(const AccountsInfo& accounts) {
 }
 
 bool decode(const record::Value& value, AccountsInfo& accounts) {
-    const auto* map = value.as<record::Map>();
+    const auto* map = value.get_if<record::Map>();
     const record::Value* enabled = map != nullptr ? map->find("enabled") : nullptr;
     const record::Value* realm = map != nullptr ? map->find("realm") : nullptr;
-    const auto* bytes = realm != nullptr ? realm->as<record::Bytes>() : nullptr;
+    const auto* bytes = realm != nullptr ? realm->get_if<record::Bytes>() : nullptr;
     const std::optional<account::Realm> read =
         bytes != nullptr ? account::realm_of(*bytes) : std::nullopt;
-    if (enabled == nullptr || !read || !record::read(*enabled, accounts.enabled)) {
+    if (enabled == nullptr || !read || !record::read_value(*enabled, accounts.enabled)) {
         return false;
     }
     accounts.realm = *read;
@@ -37,15 +37,15 @@ record::Value encode(const Login& login) {
 }
 
 bool decode(const record::Value& value, Login& login) {
-    const auto* map = value.as<record::Map>();
+    const auto* map = value.get_if<record::Map>();
     const record::Value* seat = map != nullptr ? map->find("seat") : nullptr;
     const record::Value* name = map != nullptr ? map->find("name") : nullptr;
     const record::Value* proof = map != nullptr ? map->find("proof") : nullptr;
-    const auto* bytes = proof != nullptr ? proof->as<record::Bytes>() : nullptr;
+    const auto* bytes = proof != nullptr ? proof->get_if<record::Bytes>() : nullptr;
     const std::optional<account::Proof> read =
         bytes != nullptr ? account::proof_from(*bytes) : std::nullopt;
-    if (seat == nullptr || name == nullptr || !read || !record::read(*seat, login.seat) ||
-        !record::read(*name, login.name)) {
+    if (seat == nullptr || name == nullptr || !read || !record::read_value(*seat, login.seat) ||
+        !record::read_value(*name, login.name)) {
         return false;
     }
     login.proof = *read;
@@ -54,7 +54,7 @@ bool decode(const record::Value& value, Login& login) {
 
 record::Value encode(const Look& look) {
     record::List list;
-    const auto put = [&](std::int64_t whole) { list.items.push_back(record::value_of(whole)); };
+    const auto put = [&](std::int64_t whole) { list.items.push_back(record::make_value(whole)); };
     for (const Spot* spot : {&look.eye, &look.aim}) {
         put(spot->sector.x);
         put(spot->sector.y);
@@ -70,13 +70,15 @@ record::Value encode(const Look& look) {
 
 bool decode(const record::Value& value, Look& look) {
     constexpr std::size_t kNumbers = 14;
-    const auto* list = value.as<record::List>();
+    const auto* list = value.get_if<record::List>();
     if (list == nullptr || list->items.size() != kNumbers) {
         return false;
     }
     std::size_t at = 0;
     bool good = true;
-    const auto take = [&](auto& whole) { good = record::read(list->items[at++], whole) && good; };
+    const auto take = [&](auto& whole) {
+        good = record::read_value(list->items[at++], whole) && good;
+    };
     for (Spot* spot : {&look.eye, &look.aim}) {
         take(spot->sector.x);
         take(spot->sector.y);

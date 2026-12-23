@@ -1,4 +1,3 @@
-// See cbor.h.
 
 #include "record/cbor.h"
 
@@ -12,21 +11,20 @@ namespace record {
 
 namespace {
 
-// The kinds CBOR has, in the top three bits of an item's first byte.
-enum Major : std::uint8_t {
-    kWhole = 0,
-    kBelowNought = 1,
+// The top three bits of an item's first byte.
+enum MajorType : std::uint8_t {
+    kUnsigned = 0,
+    kNegative = 1,
     kBytes = 2,
     kText = 3,
     kList = 4,
     kMap = 5,
     kTag = 6,
-    kOther = 7,
+    kSimple = 7,
 };
 
-// What the low five bits of the first byte say when they do not hold the
-// number themselves: how many bytes after it do. And, of kOther, which
-// simple value or width of real number it is.
+// The low five bits of the first byte: the number itself, the size of the
+// number that follows, or a simple value.
 constexpr unsigned kOneByte = 24;
 constexpr unsigned kTwoBytes = 25;
 constexpr unsigned kFourBytes = 26;
@@ -35,100 +33,95 @@ constexpr unsigned kFalse = 20;
 constexpr unsigned kTrue = 21;
 constexpr unsigned kNull = 22;
 
-// The first byte of one of CBOR's other kinds: a simple value, or the width
-// of a real number.
-constexpr char other_first(unsigned low) {
-    return static_cast<char>((unsigned{kOther} << 5U) | low);
+constexpr char make_simple_byte(unsigned low) {
+    return static_cast<char>((unsigned{kSimple} << 5U) | low);
 }
 
-// How deep lists and maps may be within each other when they are read.
-constexpr int kDeepest = 64;
+constexpr int kMaxDepth = 64;
 
-void put_bytes(std::string& out, std::uint64_t value, unsigned count) {
+void append_bytes(std::string& out, std::uint64_t value, unsigned count) {
     for (unsigned byte = count; byte > 0; --byte) {
         out.push_back(static_cast<char>((value >> (8U * (byte - 1U))) & 0xffU));
     }
 }
 
-// An item's first byte and the number that goes with it, in as few bytes
-// as hold it.
-void put_head(std::string& out, Major major, std::uint64_t number) {
-    const auto first = [&](unsigned low) {
+void append_header(std::string& out, MajorType major, std::uint64_t number) {
+    const auto append_first_byte = [&](unsigned low) {
         out.push_back(static_cast<char>((unsigned{major} << 5U) | low));
     };
     if (number < kOneByte) {
-        first(static_cast<unsigned>(number));
+        append_first_byte(static_cast<unsigned>(number));
     } else if (number <= 0xffU) {
-        first(kOneByte);
-        put_bytes(out, number, 1);
+        append_first_byte(kOneByte);
+        append_bytes(out, number, 1);
     } else if (number <= 0xffffU) {
-        first(kTwoBytes);
-        put_bytes(out, number, 2);
+        append_first_byte(kTwoBytes);
+        append_bytes(out, number, 2);
     } else if (number <= 0xffffffffU) {
-        first(kFourBytes);
-        put_bytes(out, number, 4);
+        append_first_byte(kFourBytes);
+        append_bytes(out, number, 4);
     } else {
-        first(kEightBytes);
-        put_bytes(out, number, 8);
+        append_first_byte(kEightBytes);
+        append_bytes(out, number, 8);
     }
 }
 
-void put(std::string& out, const Value& value);
+void append_value(std::string& out, const Value& value);
 
-struct Putting {
+struct CborWriter {
     std::string& out;
 
-    void operator()(Nothing /*nothing*/) const {
-        out.push_back(other_first(kNull));
+    void operator()(Null /*null*/) const {
+        out.push_back(make_simple_byte(kNull));
     }
-    void operator()(bool truth) const {
-        out.push_back(other_first(truth ? kTrue : kFalse));
+    void operator()(bool boolean) const {
+        out.push_back(make_simple_byte(boolean ? kTrue : kFalse));
     }
-    void operator()(std::uint64_t whole) const {
-        put_head(out, kWhole, whole);
+    void operator()(std::uint64_t integer) const {
+        append_header(out, kUnsigned, integer);
     }
-    // A number below nought is written as how far below minus one it is.
-    void operator()(std::int64_t whole) const {
-        put_head(out, kBelowNought, ~static_cast<std::uint64_t>(whole));
+    void operator()(std::int64_t integer) const {
+        // CBOR stores -1 - n.
+        append_header(out, kNegative, ~static_cast<std::uint64_t>(integer));
     }
-    void operator()(float real) const {
-        out.push_back(other_first(kFourBytes));
-        put_bytes(out, std::bit_cast<std::uint32_t>(real), 4);
+    void operator()(float number) const {
+        out.push_back(make_simple_byte(kFourBytes));
+        append_bytes(out, std::bit_cast<std::uint32_t>(number), 4);
     }
-    void operator()(double real) const {
-        out.push_back(other_first(kEightBytes));
-        put_bytes(out, std::bit_cast<std::uint64_t>(real), 8);
+    void operator()(double number) const {
+        out.push_back(make_simple_byte(kEightBytes));
+        append_bytes(out, std::bit_cast<std::uint64_t>(number), 8);
     }
     void operator()(const std::string& text) const {
-        put_head(out, kText, text.size());
+        append_header(out, kText, text.size());
         out.append(text);
     }
     void operator()(const Bytes& bytes) const {
-        put_head(out, kBytes, bytes.bytes.size());
+        append_header(out, kBytes, bytes.bytes.size());
         out.append(bytes.bytes);
     }
     void operator()(const List& list) const {
-        put_head(out, kList, list.items.size());
+        append_header(out, kList, list.items.size());
         for (const Value& item : list.items) {
-            put(out, item);
+            append_value(out, item);
         }
     }
     void operator()(const Map& map) const {
-        put_head(out, kMap, map.fields().size());
-        for (const auto& [name, value] : map.fields()) {
-            put_head(out, kText, name.size());
+        append_header(out, kMap, map.get_fields().size());
+        for (const auto& [name, value] : map.get_fields()) {
+            append_header(out, kText, name.size());
             out.append(name);
-            put(out, value);
+            append_value(out, value);
         }
     }
 };
 
-void put(std::string& out, const Value& value) {
-    std::visit(Putting{out}, value.held());
+void append_value(std::string& out, const Value& value) {
+    std::visit(CborWriter{out}, value.get_content());
 }
 
-// A real number of two bytes, as one of four: exactly.
-float from_half(std::uint64_t bits) {
+// Converts a float of two bytes, without loss.
+float convert_half(std::uint64_t bits) {
     const auto exponent = static_cast<int>((bits >> 10U) & 0x1fU);
     const auto fraction = static_cast<float>(bits & 0x3ffU);
     float value = 0.0F;
@@ -142,116 +135,111 @@ float from_half(std::uint64_t bits) {
     return (bits & 0x8000U) != 0 ? -value : value;
 }
 
-// Lists and maps are read as they are made: within each other, no deeper
-// than kDeepest.
 // NOLINTBEGIN(misc-no-recursion)
-class Taking {
+class CborReader {
 public:
-    explicit Taking(std::string_view bytes) : rest_(bytes) {}
+    explicit CborReader(std::string_view bytes) : rest_(bytes) {}
 
-    [[nodiscard]] bool done() const {
+    [[nodiscard]] bool is_done() const {
         return rest_.empty();
     }
 
-    std::optional<Value> value(int depth) {
+    std::optional<Value> read_item(int depth) {
         unsigned low = 0;
-        const std::optional<Major> major = first(low);
-        if (!major || depth > kDeepest) {
+        const std::optional<MajorType> major = read_first_byte(low);
+        if (!major || depth > kMaxDepth) {
             return std::nullopt;
         }
-        if (*major == kOther) {
-            return other(low);
+        if (*major == kSimple) {
+            return read_simple(low);
         }
-        const std::optional<std::uint64_t> number = this->number(low);
+        const std::optional<std::uint64_t> number = this->read_number(low);
         if (!number) {
             return std::nullopt;
         }
         switch (*major) {
-        case kWhole:
+        case kUnsigned:
             return Value(*number);
-        case kBelowNought:
-            // Down to the least that sixty-four bits with a sign hold.
+        case kNegative:
             if (*number > 0x7fffffffffffffffU) {
                 return std::nullopt;
             }
             return Value(static_cast<std::int64_t>(~*number));
         case kBytes:
         case kText: {
-            const std::optional<std::string_view> run = take(*number);
-            if (!run) {
+            const std::optional<std::string_view> bytes = take_bytes(*number);
+            if (!bytes) {
                 return std::nullopt;
             }
-            return *major == kText ? Value(std::string(*run)) : Value(Bytes{std::string(*run)});
+            return *major == kText ? Value(std::string(*bytes)) : Value(Bytes{std::string(*bytes)});
         }
         case kList:
-            return list(*number, depth);
+            return read_list(*number, depth);
         case kMap:
-            return map(*number, depth);
+            return read_map(*number, depth);
         default:
             return std::nullopt;
         }
     }
 
 private:
-    // The first byte of an item: its kind, and its low five bits.
-    std::optional<Major> first(unsigned& low) {
+    std::optional<MajorType> read_first_byte(unsigned& low) {
         if (rest_.empty()) {
             return std::nullopt;
         }
         const auto byte = static_cast<unsigned char>(rest_.front());
         rest_.remove_prefix(1);
         low = byte & 0x1fU;
-        return static_cast<Major>(byte >> 5U);
+        return static_cast<MajorType>(byte >> 5U);
     }
 
-    std::optional<std::string_view> take(std::uint64_t count) {
+    std::optional<std::string_view> take_bytes(std::uint64_t count) {
         if (count > rest_.size()) {
             return std::nullopt;
         }
-        const std::string_view run = rest_.substr(0, static_cast<std::size_t>(count));
+        const std::string_view bytes = rest_.substr(0, static_cast<std::size_t>(count));
         rest_.remove_prefix(static_cast<std::size_t>(count));
-        return run;
+        return bytes;
     }
 
-    std::optional<std::uint64_t> following(unsigned count) {
-        const std::optional<std::string_view> run = take(count);
-        if (!run) {
+    std::optional<std::uint64_t> read_big_endian(unsigned count) {
+        const std::optional<std::string_view> bytes = take_bytes(count);
+        if (!bytes) {
             return std::nullopt;
         }
         std::uint64_t value = 0;
-        for (const char byte : *run) {
+        for (const char byte : *bytes) {
             value = (value << 8U) | static_cast<unsigned char>(byte);
         }
         return value;
     }
 
-    // The number that goes with a first byte whose low bits are `low`.
-    std::optional<std::uint64_t> number(unsigned low) {
+    std::optional<std::uint64_t> read_number(unsigned low) {
         if (low < kOneByte) {
             return low;
         }
         if (low > kEightBytes) {
             return std::nullopt;
         }
-        return following(1U << (low - kOneByte));
+        return read_big_endian(1U << (low - kOneByte));
     }
 
-    std::optional<Value> other(unsigned low) {
+    std::optional<Value> read_simple(unsigned low) {
         if (low == kFalse || low == kTrue) {
             return Value(low == kTrue);
         }
         if (low == kNull) {
-            return Value(Nothing{});
+            return Value(Null{});
         }
         if (low < kTwoBytes || low > kEightBytes) {
             return std::nullopt;
         }
-        const std::optional<std::uint64_t> bits = following(1U << (low - kOneByte));
+        const std::optional<std::uint64_t> bits = read_big_endian(1U << (low - kOneByte));
         if (!bits) {
             return std::nullopt;
         }
         if (low == kTwoBytes) {
-            return Value(from_half(*bits));
+            return Value(convert_half(*bits));
         }
         if (low == kFourBytes) {
             return Value(std::bit_cast<float>(static_cast<std::uint32_t>(*bits)));
@@ -259,33 +247,35 @@ private:
         return Value(std::bit_cast<double>(*bits));
     }
 
-    std::optional<Value> list(std::uint64_t count, int depth) {
+    std::optional<Value> read_list(std::uint64_t count, int depth) {
         List list;
-        for (std::uint64_t item = 0; item < count; ++item) {
-            std::optional<Value> read = value(depth + 1);
-            if (!read) {
+        for (std::uint64_t index = 0; index < count; ++index) {
+            std::optional<Value> item = read_item(depth + 1);
+            if (!item) {
                 return std::nullopt;
             }
-            list.items.push_back(std::move(*read));
+            list.items.push_back(std::move(*item));
         }
         return Value(std::move(list));
     }
 
-    std::optional<Value> map(std::uint64_t count, int depth) {
+    std::optional<Value> read_map(std::uint64_t count, int depth) {
         Map map;
-        for (std::uint64_t field = 0; field < count; ++field) {
+        for (std::uint64_t index = 0; index < count; ++index) {
             unsigned low = 0;
-            const std::optional<Major> major = first(low);
-            const std::optional<std::uint64_t> length = major == kText ? number(low) : std::nullopt;
-            const std::optional<std::string_view> name = length ? take(*length) : std::nullopt;
+            const std::optional<MajorType> major = read_first_byte(low);
+            const std::optional<std::uint64_t> length =
+                major == kText ? read_number(low) : std::nullopt;
+            const std::optional<std::string_view> name =
+                length ? take_bytes(*length) : std::nullopt;
             if (!name || map.find(*name) != nullptr) {
                 return std::nullopt;
             }
-            std::optional<Value> read = value(depth + 1);
-            if (!read) {
+            std::optional<Value> value = read_item(depth + 1);
+            if (!value) {
                 return std::nullopt;
             }
-            map.set(std::string(*name), std::move(*read));
+            map.set(std::string(*name), std::move(*value));
         }
         return Value(std::move(map));
     }
@@ -296,16 +286,16 @@ private:
 
 } // namespace
 
-std::string cbor_of(const Value& value) {
+std::string write_cbor(const Value& value) {
     std::string out;
-    put(out, value);
+    append_value(out, value);
     return out;
 }
 
-std::optional<Value> value_of_cbor(std::string_view bytes) {
-    Taking taking(bytes);
-    std::optional<Value> value = taking.value(0);
-    if (!value || !taking.done()) {
+std::optional<Value> read_cbor(std::string_view bytes) {
+    CborReader taking(bytes);
+    std::optional<Value> value = taking.read_item(0);
+    if (!value || !taking.is_done()) {
         return std::nullopt;
     }
     return value;

@@ -5,31 +5,17 @@
 #include <string>
 #include <string_view>
 
-// A store as text, and back: for people to look at what is kept, to change
-// it by hand, and to carry a store from one place to another.
-//
-// A dump is the store's keys in order, each with its value after a colon,
-// both written as record/text.h writes values, the key as text:
-//
-//   "player/0000000001": {"name": "ann", "number": 1}
-//   "world/format": 14
-//
-// A value that is not CBOR is shown as its bytes, after the word raw:
-//
-//   "odd": raw h'00ff'
+// A store as text, to look at, edit or copy. docs/saved-world.md explains the
+// format.
 namespace store {
 
-// A value as a dump shows it: as text if it is CBOR, and as its bytes after
-// the word raw if it is not.
-[[nodiscard]] std::string shown(std::string_view value);
+// Shows bytes after the word "raw" if the value is not CBOR.
+[[nodiscard]] std::string format_value(std::string_view value);
 
-// Every key of a store that begins with `prefix`, with its value, as text.
-[[nodiscard]] std::string dump(Store& store, std::string_view prefix = "");
+[[nodiscard]] std::string make_dump(Store& store, std::string_view prefix = "");
 
-// Gives a store, as one batch, every key and value of a dump, in place of
-// any value a key had; keys the dump has not got are left as they are.
-// False, and `why` says where if it is given, if the text is not a dump:
-// then nothing is given.
-[[nodiscard]] bool load(Store& store, std::string_view text, std::string* why = nullptr);
+// Replaces the values of the keys in the dump, and leaves other keys alone. On
+// failure, changes nothing and sets `error`.
+[[nodiscard]] bool load_dump(Store& store, std::string_view text, std::string* error = nullptr);
 
 } // namespace store

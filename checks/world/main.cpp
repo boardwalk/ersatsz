@@ -3066,9 +3066,9 @@ void check_places() {
 // A thing kept as a record, as bytes, and read back from them.
 template <typename T> std::optional<T> kept_and_read(const T& thing) {
     const std::optional<record::Value> value =
-        record::value_of_cbor(record::cbor_of(record::value_of(thing)));
+        record::read_cbor(record::write_cbor(record::make_value(thing)));
     T back;
-    if (!value || !record::read(*value, back)) {
+    if (!value || !record::read_value(*value, back)) {
         return std::nullopt;
     }
     return back;
@@ -3092,15 +3092,15 @@ void check_kept(const places::Places& places, places::Player player) {
                    is.placement.site.cutting.approach.offset &&
                was.placement.site.tower.size() == is.placement.site.tower.size() &&
                same_pieces(was.dungeon.pieces, is.dungeon.pieces) &&
-               record::value_of(is.placement) == record::value_of(was.placement);
+               record::make_value(is.placement) == record::make_value(was.placement);
     }
     expect(same && !places.sites().empty(),
            "a site that has been placed reads back as it was kept, and makes the same dungeon");
     places::Placement not_a_site;
     const std::optional<record::Value> wrong_tower =
-        record::value_of_text(R"({"site": {"tower": [1]}})");
-    expect(!record::read(record::Value(std::uint64_t{1}), not_a_site) && wrong_tower &&
-               !record::read(*wrong_tower, not_a_site),
+        record::read_text(R"({"site": {"tower": [1]}})");
+    expect(!record::read_value(record::Value(std::uint64_t{1}), not_a_site) && wrong_tower &&
+               !record::read_value(*wrong_tower, not_a_site),
            "and what is not a site as kept does not read as one");
     player.feet = world::moved(player.start, {0.25F, 0.0F, -0.125F});
     const std::optional<places::Player> again = kept_and_read(player);
@@ -3112,7 +3112,7 @@ void check_kept(const places::Places& places, places::Player player) {
                !player.trail.stays.empty() &&
                again->trail.stays.back().at == player.trail.stays.back().at &&
                again->trail.stays.back().seconds == player.trail.stays.back().seconds &&
-               places::sound(*again) && record::value_of(*again) == record::value_of(player),
+               places::sound(*again) && record::make_value(*again) == record::make_value(player),
            "a player reads back as they were kept, trail and all");
     places::Player unsound = player;
     unsound.sites_finished.push_back(3);

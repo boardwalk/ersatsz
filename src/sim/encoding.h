@@ -20,53 +20,53 @@ namespace sim {
 [[nodiscard]] inline record::Value encode(const Input& input) {
     record::List list;
     list.items = {
-        record::value_of(input.move_x),
-        record::value_of(input.move_z),
-        record::value_of(input.buttons),
+        record::make_value(input.move_x),
+        record::make_value(input.move_z),
+        record::make_value(input.buttons),
     };
     if (input.use != 0 || input.drop != 0) {
-        list.items.push_back(record::value_of(input.use));
-        list.items.push_back(record::value_of(input.use_with));
-        list.items.push_back(record::value_of(input.drop));
+        list.items.push_back(record::make_value(input.use));
+        list.items.push_back(record::make_value(input.use_with));
+        list.items.push_back(record::make_value(input.drop));
     }
     return record::Value(std::move(list));
 }
 
 [[nodiscard]] inline bool decode(const record::Value& value, Input& input) {
-    const auto* list = value.as<record::List>();
+    const auto* list = value.get_if<record::List>();
     input.use = 0;
     input.use_with = 0;
     input.drop = 0;
     return list != nullptr && (list->items.size() == 3 || list->items.size() == 6) &&
-           record::read(list->items[0], input.move_x) &&
-           record::read(list->items[1], input.move_z) &&
-           record::read(list->items[2], input.buttons) &&
-           (list->items.size() == 3 || (record::read(list->items[3], input.use) &&
-                                        record::read(list->items[4], input.use_with) &&
-                                        record::read(list->items[5], input.drop)));
+           record::read_value(list->items[0], input.move_x) &&
+           record::read_value(list->items[1], input.move_z) &&
+           record::read_value(list->items[2], input.buttons) &&
+           (list->items.size() == 3 || (record::read_value(list->items[3], input.use) &&
+                                        record::read_value(list->items[4], input.use_with) &&
+                                        record::read_value(list->items[5], input.drop)));
 }
 
 [[nodiscard]] inline record::Value encode(const Inputs& inputs) {
     record::List list;
     for (const auto& [id, input] : inputs) {
         record::List pair;
-        pair.items = {record::value_of(id), encode(input)};
+        pair.items = {record::make_value(id), encode(input)};
         list.items.emplace_back(std::move(pair));
     }
     return record::Value(std::move(list));
 }
 
 [[nodiscard]] inline bool decode(const record::Value& value, Inputs& inputs) {
-    const auto* list = value.as<record::List>();
+    const auto* list = value.get_if<record::List>();
     if (list == nullptr) {
         return false;
     }
     inputs.clear();
     for (const record::Value& each : list->items) {
-        const auto* pair = each.as<record::List>();
+        const auto* pair = each.get_if<record::List>();
         CharacterId id = 0;
         Input input;
-        if (pair == nullptr || pair->items.size() != 2 || !record::read(pair->items[0], id) ||
+        if (pair == nullptr || pair->items.size() != 2 || !record::read_value(pair->items[0], id) ||
             !decode(pair->items[1], input)) {
             return false;
         }
@@ -94,15 +94,15 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
 
 [[nodiscard]] inline record::Value encode(const Snapshot::Character& character) {
     record::Map map;
-    map.set("id", record::value_of(character.id));
-    map.set("column", record::value_of(character.column));
-    map.set("controller", record::value_of(character.controller));
+    map.set("id", record::make_value(character.id));
+    map.set("column", record::make_value(character.column));
+    map.set("controller", record::make_value(character.controller));
     map.set("body", record::Value(record::Bytes{.bytes = character.body}));
     return record::Value(std::move(map));
 }
 
 [[nodiscard]] inline bool decode(const record::Value& value, Snapshot::Character& character) {
-    const auto* map = value.as<record::Map>();
+    const auto* map = value.get_if<record::Map>();
     if (map == nullptr) {
         return false;
     }
@@ -110,10 +110,10 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
     const record::Value* column = map->find("column");
     const record::Value* controller = map->find("controller");
     const record::Value* body = map->find("body");
-    const record::Bytes* bytes = body != nullptr ? body->as<record::Bytes>() : nullptr;
+    const record::Bytes* bytes = body != nullptr ? body->get_if<record::Bytes>() : nullptr;
     if (id == nullptr || column == nullptr || controller == nullptr || bytes == nullptr ||
-        !record::read(*id, character.id) || !record::read(*column, character.column) ||
-        !record::read(*controller, character.controller)) {
+        !record::read_value(*id, character.id) || !record::read_value(*column, character.column) ||
+        !record::read_value(*controller, character.controller)) {
         return false;
     }
     character.body = bytes->bytes;
@@ -125,13 +125,13 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
         [](const auto& each) {
             using Kind = std::decay_t<decltype(each)>;
             if constexpr (std::same_as<Kind, std::monostate>) {
-                return record::Value(record::Nothing{});
+                return record::Value(record::Null{});
             } else if constexpr (std::same_as<Kind, ObjectRef>) {
                 record::Map map;
-                map.set("object", record::value_of(each.id));
+                map.set("object", record::make_value(each.id));
                 return record::Value(std::move(map));
             } else {
-                return record::value_of(each);
+                return record::make_value(each);
             }
         },
         value);
@@ -139,27 +139,27 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
 
 [[nodiscard]] inline bool decode(const record::Value& value, Value& result) {
     const auto read = [&]<typename Kind>(Kind decoded) {
-        const bool ok = record::read(value, decoded);
+        const bool ok = record::read_value(value, decoded);
         result = std::move(decoded);
         return ok;
     };
-    if (value.as<record::Nothing>() != nullptr) {
+    if (value.get_if<record::Null>() != nullptr) {
         result = {};
         return true;
     }
-    if (value.as<bool>() != nullptr) {
+    if (value.get_if<bool>() != nullptr) {
         return read(false);
     }
-    if (value.as<std::string>() != nullptr) {
+    if (value.get_if<std::string>() != nullptr) {
         return read(std::string());
     }
-    if (value.as<record::List>() != nullptr) {
+    if (value.get_if<record::List>() != nullptr) {
         return read(world::Vec3());
     }
-    if (const auto* map = value.as<record::Map>()) {
+    if (const auto* map = value.get_if<record::Map>()) {
         if (const record::Value* object = map->find("object")) {
             ObjectRef ref;
-            const bool ok = record::read(*object, ref.id);
+            const bool ok = record::read_value(*object, ref.id);
             result = ref;
             return ok;
         }
@@ -177,13 +177,13 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
 }
 
 [[nodiscard]] inline bool decode(const record::Value& value, Values& values) {
-    const auto* map = value.as<record::Map>();
+    const auto* map = value.get_if<record::Map>();
     if (map == nullptr) {
         return false;
     }
     values.clear();
     bool ok = true;
-    for (const auto& [name, each] : map->fields()) {
+    for (const auto& [name, each] : map->get_fields()) {
         Value read;
         ok = decode(each, read) && ok;
         set_value(values, name, std::move(read));

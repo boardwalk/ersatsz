@@ -5,8 +5,8 @@
 #include "game/simulation_types.h"
 #include "places/kept.h"
 #include "record/fields.h"
-#include "record/named.h"
 #include "record/value.h"
+#include "record/variant.h"
 #include "sim/encoding.h"
 
 // The encoding of the game's messages, for sending and storing
@@ -150,10 +150,10 @@ template <typename Fields> void describe(Fields& fields, SiteAdded& added) {
 }
 
 [[nodiscard]] inline record::Value encode(const Change& change) {
-    return record::named_of(change);
+    return record::make_variant_value(change);
 }
 [[nodiscard]] inline bool decode(const record::Value& value, Change& change) {
-    return record::read_named(value, change);
+    return record::read_variant_value(value, change);
 }
 
 } // namespace game

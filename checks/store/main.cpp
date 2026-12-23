@@ -58,7 +58,7 @@ std::string from_hex(std::string_view hex) {
 
 // The value some text is: the checks write their own values so.
 record::Value parsed(std::string_view text) {
-    std::optional<record::Value> value = record::value_of_text(text);
+    std::optional<record::Value> value = record::read_text(text);
     if (!value) {
         throw std::runtime_error("a check's own text is no value: " + std::string(text));
     }
@@ -131,8 +131,8 @@ void checks_cbor() {
     for (const auto& [text, hex] : written) {
         const std::string bytes = from_hex(hex);
         const Value value = parsed(text);
-        writes = writes && record::cbor_of(value) == bytes;
-        reads = reads && record::value_of_cbor(bytes) == value;
+        writes = writes && record::write_cbor(value) == bytes;
+        reads = reads && record::read_cbor(bytes) == value;
     }
     expect(writes, "values are written as RFC 8949's examples are");
     expect(reads, "and read back from them");
@@ -156,11 +156,11 @@ void checks_cbor() {
     };
     bool lenient = true;
     for (const auto& [text, hex] : read_only) {
-        lenient = lenient && record::value_of_cbor(from_hex(hex)) == parsed(text);
+        lenient = lenient && record::read_cbor(from_hex(hex)) == parsed(text);
     }
-    const std::optional<Value> not_a_number = record::value_of_cbor(from_hex("f97e00"));
-    expect(lenient && not_a_number && not_a_number->as<float>() != nullptr &&
-               std::isnan(*not_a_number->as<float>()),
+    const std::optional<Value> not_a_number = record::read_cbor(from_hex("f97e00"));
+    expect(lenient && not_a_number && not_a_number->get_if<float>() != nullptr &&
+               std::isnan(*not_a_number->get_if<float>()),
            "CBOR that another program might write otherwise is read all the same");
 
     // Not values: a tag, undefined, a map with a number for a name or a name
@@ -185,7 +185,7 @@ void checks_cbor() {
         "fa47c3",
     };
     for (const char* hex : not_values) {
-        refused = refused && !record::value_of_cbor(from_hex(hex));
+        refused = refused && !record::read_cbor(from_hex(hex));
     }
     expect(refused, "and what is no value here is not read as one");
 }
@@ -204,10 +204,10 @@ void checks_text() {
         {"far", Value(std::numeric_limits<float>::infinity())},
         {"text", Value("a \"quoted\" \\ line\n\ttab \x01 \xc3\xbc")},
         {"bytes", Value(record::Bytes{std::string("\x00\xff\x10", 3)})},
-        {"list", list_of({Value(true), Value(false), Value(record::Nothing{}), list_of({})})},
+        {"list", list_of({Value(true), Value(false), Value(record::Null{}), list_of({})})},
         {"map", map_of({{"within", map_of({})}})},
     });
-    const std::string text = record::text_of(value);
+    const std::string text = record::write_text(value);
     expect(text == "{\n"
                    "  \"far\": Infinity,\n"
                    "  \"map\": {\"within\": {}},\n"
@@ -226,12 +226,11 @@ void checks_text() {
     if (check::failures() > 0) {
         std::printf("%s\n", text.c_str());
     }
-    expect(record::value_of_text(text) == value, "and reads back from it the same, bit for bit");
-    expect(record::text_of(list_of({Value(std::uint64_t{1}), Value("two")})) == "[1, \"two\"]",
+    expect(record::read_text(text) == value, "and reads back from it the same, bit for bit");
+    expect(record::write_text(list_of({Value(std::uint64_t{1}), Value("two")})) == "[1, \"two\"]",
            "one short enough is on one line");
-    expect(record::value_of_text(" { \"a\" :1 ,\n\"b\":[ -2 , 3e2, 1.5_3, NaN ] , } ") &&
-               record::value_of_text("-Infinity_3") ==
-                   Value(-std::numeric_limits<double>::infinity()),
+    expect(record::read_text(" { \"a\" :1 ,\n\"b\":[ -2 , 3e2, 1.5_3, NaN ] , } ") &&
+               record::read_text("-Infinity_3") == Value(-std::numeric_limits<double>::infinity()),
            "text written by hand is read, spaced as it likes");
     bool refused = true;
     const std::vector<const char*> not_text = {
@@ -253,7 +252,7 @@ void checks_text() {
         "-9223372036854775809",
     };
     for (const char* wrong : not_text) {
-        refused = refused && !record::value_of_text(wrong);
+        refused = refused && !record::read_text(wrong);
     }
     expect(refused, "and text that is no value is not read as one");
     std::string_view two = " 1 \"next\"";
@@ -268,13 +267,13 @@ struct Spot {
 };
 
 record::Value encode(const Spot& spot) {
-    return list_of({record::value_of(spot.x), record::value_of(spot.z)});
+    return list_of({record::make_value(spot.x), record::make_value(spot.z)});
 }
 
 bool decode(const record::Value& value, Spot& spot) {
-    const auto* list = value.as<record::List>();
-    return list != nullptr && list->items.size() == 2 && record::read(list->items[0], spot.x) &&
-           record::read(list->items[1], spot.z);
+    const auto* list = value.get_if<record::List>();
+    return list != nullptr && list->items.size() == 2 &&
+           record::read_value(list->items[0], spot.x) && record::read_value(list->items[1], spot.z);
 }
 
 // A struct with a field of each type.
@@ -313,32 +312,33 @@ void checks_fields() {
     sample.home = Spot{.x = 5, .z = 6};
     sample.anything = map_of({{"a script's own", list_of({record::Value(1.5)})}});
     sample.whole_numbers = {1, 2};
-    const record::Value value = record::value_of(sample);
-    expect(record::text_of(value) == "{\n"
-                                     "  \"lit\": true,\n"
-                                     "  \"home\": [5, 6],\n"
-                                     "  \"name\": \"seven\",\n"
-                                     "  \"real\": 0.1,\n"
-                                     "  \"small\": -300,\n"
-                                     "  \"spots\": [[1, -2], [3, 4]],\n"
-                                     "  \"number\": 7,\n"
-                                     "  \"anything\": {\"a script's own\": [1.5_3]},\n"
-                                     "  \"whole_numbers\": [1, 2]\n"
-                                     "}",
+    const record::Value value = record::make_value(sample);
+    expect(record::write_text(value) == "{\n"
+                                        "  \"lit\": true,\n"
+                                        "  \"home\": [5, 6],\n"
+                                        "  \"name\": \"seven\",\n"
+                                        "  \"real\": 0.1,\n"
+                                        "  \"small\": -300,\n"
+                                        "  \"spots\": [[1, -2], [3, 4]],\n"
+                                        "  \"number\": 7,\n"
+                                        "  \"anything\": {\"a script's own\": [1.5_3]},\n"
+                                        "  \"whole_numbers\": [1, 2]\n"
+                                        "}",
            "a struct is kept as a map of the fields it says it has");
     Sample back;
-    const std::optional<record::Value> from_bytes = record::value_of_cbor(record::cbor_of(value));
-    expect(from_bytes && record::read(*from_bytes, back) && record::value_of(back) == value &&
-               back.spots.size() == 2 && back.home && back.home->z == 6 && back.small == -300,
+    const std::optional<record::Value> from_bytes = record::read_cbor(record::write_cbor(value));
+    expect(from_bytes && record::read_value(*from_bytes, back) &&
+               record::make_value(back) == value && back.spots.size() == 2 && back.home &&
+               back.home->z == 6 && back.small == -300,
            "and reads back from it");
 
     Sample partial;
-    expect(record::read(parsed(R"({"number": 8, "unknown": 1})"), partial) && partial.number == 8 &&
-               partial.small == -3 && !partial.home,
+    expect(record::read_value(parsed(R"({"number": 8, "unknown": 1})"), partial) &&
+               partial.number == 8 && partial.small == -3 && !partial.home,
            "a missing field keeps its default, and an unknown one is ignored");
 
     Sample by_hand;
-    expect(record::read(parsed(R"({"real": 2, "home": null, "small": 5})"), by_hand) &&
+    expect(record::read_value(parsed(R"({"real": 2, "home": null, "small": 5})"), by_hand) &&
                by_hand.real == 2.0F && by_hand.small == 5,
            "a real number may be written whole, and an optional as nothing");
     bool refused = true;
@@ -354,7 +354,7 @@ void checks_fields() {
     };
     for (const char* wrong : not_sample) {
         Sample into;
-        refused = refused && !record::read(parsed(wrong), into);
+        refused = refused && !record::read_value(parsed(wrong), into);
     }
     expect(refused, "a value that is not what a struct is kept as is not read as one");
 }
@@ -416,15 +416,15 @@ void checks_store(const std::filesystem::path& folder) {
                "keys are taken out and put again, batch after batch in the order given");
         store::Batch bad;
         bad.put("site/4", "four");
-        bad.put(std::string(store::kLongestKey + 1, 'k'), "too long a key");
+        bad.put(std::string(store::kMaxKeySize + 1, 'k'), "too long a key");
         store::Batch good;
         good.put("site/5", "five");
-        const bool lost_before = store->lost();
+        const bool lost_before = store->take_write_error();
         store->write(std::move(bad));
         store->write(std::move(good));
         expect(!store->flush() && !store->get("site/4") && store->flush(),
                "a batch that cannot be written is not written in part, and that is told once");
-        expect(!lost_before && store->lost() && !store->lost(),
+        expect(!lost_before && store->take_write_error() && !store->take_write_error(),
                "and told once more to whoever asks without waiting");
         expect(store->get("site/5") == "five", "and a batch given with it is written all the same");
     }
@@ -433,22 +433,22 @@ void checks_store(const std::filesystem::path& folder) {
            "what was written is there when the store is opened again");
     // As text, and back into another store.
     store::Batch kept;
-    kept.put("player/0000000001", record::cbor_of(map_of({{"keys", list_of({})}})));
+    kept.put("player/0000000001", record::write_cbor(map_of({{"keys", list_of({})}})));
     kept.put("odd \"key\"", "\xff not CBOR");
     again->write(std::move(kept));
-    const std::string dumped = store::dump(*again);
+    const std::string dumped = store::make_dump(*again);
     expect(dumped.starts_with("\"odd \\\"key\\\"\": raw h'ff206e6f742043424f52'\n"
                               "\"player/0000000001\": {\"keys\": []}\n") &&
-               store::dump(*again, "player/0") == "\"player/0000000001\": {\"keys\": []}\n",
+               store::make_dump(*again, "player/0") == "\"player/0000000001\": {\"keys\": []}\n",
            "a store is shown as text, a key and its value to a line, in order");
     const std::unique_ptr<store::Store> copy = store::Store::open(folder.parent_path() / "copy");
     std::string where;
-    expect(copy && store::load(*copy, dumped) && store::dump(*copy) == dumped &&
+    expect(copy && store::load_dump(*copy, dumped) && store::make_dump(*copy) == dumped &&
                copy->get("odd \"key\"") == "\xff not CBOR",
            "and a store given that text holds the same");
-    expect(copy && !store::load(*copy, "\"a\": 1\n\"b\" 2\n", &where) && !copy->get("a") &&
-               where == "no colon after a key at line 2" && !store::load(*copy, "1: 2") &&
-               !store::load(*copy, "\"a\": raw 1"),
+    expect(copy && !store::load_dump(*copy, "\"a\": 1\n\"b\" 2\n", &where) && !copy->get("a") &&
+               where == "no colon after a key at line 2" && !store::load_dump(*copy, "1: 2") &&
+               !store::load_dump(*copy, "\"a\": raw 1"),
            "text that is not a store's is not taken, in part or at all, and where is said");
     const std::filesystem::path file = folder / "not-a-folder";
     expect(files::write(file, "in the way"), "a file is written");

@@ -1,4 +1,3 @@
-// See text.h.
 
 #include "record/text.h"
 
@@ -14,11 +13,11 @@ namespace record {
 
 namespace {
 
-// How long a line may be before a list or a map is spread over several.
+// Longer lists and maps are split over several lines.
 constexpr std::size_t kLineLength = 100;
 constexpr std::string_view kHex = "0123456789abcdef";
 
-void put_text(std::string& out, std::string_view text) {
+void append_text(std::string& out, std::string_view text) {
     out.push_back('"');
     for (const char c : text) {
         const auto byte = static_cast<unsigned char>(c);
@@ -42,56 +41,54 @@ void put_text(std::string& out, std::string_view text) {
     out.push_back('"');
 }
 
-// A real number as the shortest decimal that reads back as it, made to
-// look like a real number and not a whole one.
-template <typename Real> void put_real(std::string& out, Real real) {
-    if (std::isnan(real)) {
+// Uses the shortest digits that read back exactly, and always looks like a
+// float.
+template <typename Real> void append_number(std::string& out, Real number) {
+    if (std::isnan(number)) {
         out += "NaN";
         return;
     }
-    if (std::isinf(real)) {
-        out += real < 0 ? "-Infinity" : "Infinity";
+    if (std::isinf(number)) {
+        out += number < 0 ? "-Infinity" : "Infinity";
         return;
     }
     std::array<char, 40> digits{};
     const std::to_chars_result result =
-        std::to_chars(digits.data(), digits.data() + digits.size(), real);
-    const std::string_view written(digits.data(),
-                                   static_cast<std::size_t>(result.ptr - digits.data()));
-    out += written;
-    if (written.find_first_of(".e") == std::string_view::npos) {
+        std::to_chars(digits.data(), digits.data() + digits.size(), number);
+    const std::string_view shortest(digits.data(),
+                                    static_cast<std::size_t>(result.ptr - digits.data()));
+    out += shortest;
+    if (shortest.find_first_of(".e") == std::string_view::npos) {
         out += ".0";
     }
 }
 
-struct Putting {
+struct TextWriter {
     std::string& out;
-    // How far in a line begins, and whether lists and maps may be spread
-    // over several.
     std::size_t indent;
-    bool spread;
+    bool multiline;
 
-    void operator()(Nothing /*nothing*/) const {
+    void operator()(Null /*null*/) const {
         out += "null";
     }
-    void operator()(bool truth) const {
-        out += truth ? "true" : "false";
+    void operator()(bool boolean) const {
+        out += boolean ? "true" : "false";
     }
-    void operator()(std::uint64_t whole) const {
-        out += std::to_string(whole);
+    void operator()(std::uint64_t integer) const {
+        out += std::to_string(integer);
     }
-    void operator()(std::int64_t whole) const {
-        out += std::to_string(whole);
+    void operator()(std::int64_t integer) const {
+        out += std::to_string(integer);
     }
-    void operator()(float real) const {
-        put_real(out, real);
+    void operator()(float number) const {
+        append_number(out, number);
     }
-    void operator()(double real) const {
-        put_real(out, real);
+    void operator()(double number) const {
+        append_number(out, number);
         out += "_3";
     }
     void operator()(const std::string& text) const {
-        put_text(out, text);
+        append_text(out, text);
     }
     void operator()(const Bytes& bytes) const {
         out += "h'";
@@ -103,38 +100,38 @@ struct Putting {
         out.push_back('\'');
     }
     void operator()(const List& list) const {
-        group('[', ']', list.items.size(), [&](std::size_t at, const Putting& inner) {
-            std::visit(inner, list.items[at].held());
+        append_group('[', ']', list.items.size(), [&](std::size_t index, const TextWriter& writer) {
+            std::visit(writer, list.items[index].get_content());
         });
     }
     void operator()(const Map& map) const {
-        group('{', '}', map.fields().size(), [&](std::size_t at, const Putting& inner) {
-            put_text(out, map.fields()[at].first);
-            out += ": ";
-            std::visit(inner, map.fields()[at].second.held());
-        });
+        append_group('{', '}', map.get_fields().size(),
+                     [&](std::size_t index, const TextWriter& writer) {
+                         append_text(out, map.get_fields()[index].first);
+                         out += ": ";
+                         std::visit(writer, map.get_fields()[index].second.get_content());
+                     });
     }
 
-    // A list or a map: on one line if that is short enough, or else each
-    // part on a line of its own.
+    // Tries one line first.
     template <typename Part>
-    void group(char open, char close, std::size_t count, const Part& part) const {
-        const std::size_t from = out.size();
+    void append_group(char open, char close, std::size_t count, const Part& write_item) const {
+        const std::size_t start = out.size();
         out.push_back(open);
-        for (std::size_t at = 0; at < count; ++at) {
-            out += at == 0 ? "" : ", ";
-            part(at, Putting{.out = out, .indent = indent, .spread = false});
+        for (std::size_t index = 0; index < count; ++index) {
+            out += index == 0 ? "" : ", ";
+            write_item(index, TextWriter{.out = out, .indent = indent, .multiline = false});
         }
         out.push_back(close);
-        if (!spread || count == 0 || indent + (out.size() - from) <= kLineLength) {
+        if (!multiline || count == 0 || indent + (out.size() - start) <= kLineLength) {
             return;
         }
-        out.resize(from);
+        out.resize(start);
         out.push_back(open);
-        for (std::size_t at = 0; at < count; ++at) {
-            out += at == 0 ? "\n" : ",\n";
+        for (std::size_t index = 0; index < count; ++index) {
+            out += index == 0 ? "\n" : ",\n";
             out.append(indent + 2, ' ');
-            part(at, Putting{.out = out, .indent = indent + 2, .spread = true});
+            write_item(index, TextWriter{.out = out, .indent = indent + 2, .multiline = true});
         }
         out.push_back('\n');
         out.append(indent, ' ');
@@ -160,14 +157,15 @@ bool take(std::string_view& text, std::string_view word) {
     return true;
 }
 
-std::optional<unsigned> hex_digit(char c) {
-    const std::size_t at = kHex.find(static_cast<char>(c >= 'A' && c <= 'F' ? c - 'A' + 'a' : c));
-    return at == std::string_view::npos ? std::nullopt : std::optional(static_cast<unsigned>(at));
+std::optional<unsigned> parse_hex_digit(char c) {
+    const std::size_t digit =
+        kHex.find(static_cast<char>(c >= 'A' && c <= 'F' ? c - 'A' + 'a' : c));
+    return digit == std::string_view::npos ? std::nullopt
+                                           : std::optional(static_cast<unsigned>(digit));
 }
 
-// What is between the quotation marks of some text, the first of which has
-// been taken.
-std::optional<std::string> take_text(std::string_view& text) {
+// Starts after the opening quote.
+std::optional<std::string> take_quoted_text(std::string_view& text) {
     std::string out;
     while (!text.empty() && text.front() != '"') {
         char c = text.front();
@@ -190,10 +188,9 @@ std::optional<std::string> take_text(std::string_view& text) {
         } else if (c == '"' || c == '\\' || c == '/') {
             out.push_back(c);
         } else if (c == 'u' && text.size() >= 4 && take(text, "00")) {
-            // Only the characters that are written so here: those below a
-            // space. Any other is written as itself.
-            const std::optional<unsigned> high = hex_digit(text[0]);
-            const std::optional<unsigned> low = hex_digit(text[1]);
+            // Only control characters are written this way.
+            const std::optional<unsigned> high = parse_hex_digit(text[0]);
+            const std::optional<unsigned> low = parse_hex_digit(text[1]);
             if (!high || !low || *high >= 8) {
                 return std::nullopt;
             }
@@ -212,8 +209,8 @@ std::optional<std::string> take_text(std::string_view& text) {
 std::optional<Value> take_bytes(std::string_view& text) {
     Bytes bytes;
     while (text.size() >= 2 && text.front() != '\'') {
-        const std::optional<unsigned> high = hex_digit(text[0]);
-        const std::optional<unsigned> low = hex_digit(text[1]);
+        const std::optional<unsigned> high = parse_hex_digit(text[0]);
+        const std::optional<unsigned> low = parse_hex_digit(text[1]);
         if (!high || !low) {
             return std::nullopt;
         }
@@ -226,9 +223,9 @@ std::optional<Value> take_bytes(std::string_view& text) {
     return Value(std::move(bytes));
 }
 
-// A real number's width, if it is said after it: eight bytes for _3, and
-// four for the two narrower.
-bool takes_eight_bytes(std::string_view& text) {
+// The suffixes _1 and _2 are for narrower floats, which are read as four
+// bytes.
+bool take_double_suffix(std::string_view& text) {
     if (take(text, "_3")) {
         return true;
     }
@@ -236,34 +233,31 @@ bool takes_eight_bytes(std::string_view& text) {
     return false;
 }
 
-Value real_of(double real, bool eight_bytes) {
-    return eight_bytes ? Value(real) : Value(static_cast<float>(real));
+Value make_number_value(double number, bool is_double) {
+    return is_double ? Value(number) : Value(static_cast<float>(number));
 }
 
-// A number of one kind read from all of some digits, if they are one.
-template <typename Number> std::optional<Value> number_of(std::string_view digits) {
-    Number read = 0;
-    const char* last = digits.data() + digits.size();
-    // It is told where the digits end, and does not look for an end itself.
+template <typename Number> std::optional<Value> parse_number(std::string_view digits) {
+    Number number = 0;
+    const char* end = digits.data() + digits.size();
     // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
-    const std::from_chars_result result = std::from_chars(digits.data(), last, read);
-    if (result.ec != std::errc() || result.ptr != last) {
+    const std::from_chars_result result = std::from_chars(digits.data(), end, number);
+    if (result.ec != std::errc() || result.ptr != end) {
         return std::nullopt;
     }
-    return Value(read);
+    return Value(number);
 }
 
-// How much of the front of some text is the digits of a number, and
-// whether it is a real one.
-std::size_t digits_of(std::string_view text, bool& real) {
+// `is_float` is set to true if the number has a point or an exponent.
+std::size_t count_digits(std::string_view text, bool& is_float) {
     std::size_t length = 0;
     while (length < text.size()) {
         const char c = text[length];
-        const bool sign = (c == '-' || c == '+') &&
-                          (length == 0 || text[length - 1] == 'e' || text[length - 1] == 'E');
+        const bool is_sign = (c == '-' || c == '+') &&
+                             (length == 0 || text[length - 1] == 'e' || text[length - 1] == 'E');
         if (c == '.' || c == 'e' || c == 'E') {
-            real = true;
-        } else if ((c < '0' || c > '9') && !sign) {
+            is_float = true;
+        } else if ((c < '0' || c > '9') && !is_sign) {
             break;
         }
         length += 1;
@@ -272,37 +266,35 @@ std::size_t digits_of(std::string_view text, bool& real) {
 }
 
 std::optional<Value> take_number(std::string_view& text) {
-    const bool below = text.starts_with('-');
-    std::string_view named = text.substr(below ? 1 : 0);
-    const bool infinite = take(named, "Infinity");
-    if (infinite || take(named, "NaN")) {
-        text = named;
-        const double real = infinite ? std::numeric_limits<double>::infinity()
-                                     : std::numeric_limits<double>::quiet_NaN();
-        return real_of(below ? -real : real, takes_eight_bytes(text));
+    const bool negative = text.starts_with('-');
+    std::string_view word = text.substr(negative ? 1 : 0);
+    const bool infinite = take(word, "Infinity");
+    if (infinite || take(word, "NaN")) {
+        text = word;
+        const double is_float = infinite ? std::numeric_limits<double>::infinity()
+                                         : std::numeric_limits<double>::quiet_NaN();
+        return make_number_value(negative ? -is_float : is_float, take_double_suffix(text));
     }
-    bool real = false;
-    const std::string_view digits = text.substr(0, digits_of(text, real));
+    bool is_float = false;
+    const std::string_view digits = text.substr(0, count_digits(text, is_float));
     text.remove_prefix(digits.size());
-    if (real) {
-        // Read at the width it is to have: read wider and then narrowed, it
-        // could be rounded twice.
-        return takes_eight_bytes(text) ? number_of<double>(digits) : number_of<float>(digits);
+    if (is_float) {
+        // Reading a wider float and converting it could round twice.
+        return take_double_suffix(text) ? parse_number<double>(digits)
+                                        : parse_number<float>(digits);
     }
-    return below ? number_of<std::int64_t>(digits) : number_of<std::uint64_t>(digits);
+    return negative ? parse_number<std::int64_t>(digits) : parse_number<std::uint64_t>(digits);
 }
 
-// Lists and maps are read as they are written: within each other, no
-// deeper than kDeepest.
 // NOLINTBEGIN(misc-no-recursion)
 std::optional<Value> take_any(std::string_view& text, int depth);
 
-// The parts of a list or a map, whose opening has been taken, up to its
-// `close`: each read by `part`, with a comma between.
-template <typename Part> bool take_parts(std::string_view& text, char close, const Part& part) {
+// These start after the opening bracket.
+template <typename Part>
+bool take_items(std::string_view& text, char close, const Part& take_item) {
     skip_space(text);
     while (!text.empty() && text.front() != close) {
-        if (!part()) {
+        if (!take_item()) {
             return false;
         }
         skip_space(text);
@@ -314,24 +306,22 @@ template <typename Part> bool take_parts(std::string_view& text, char close, con
     return take(text, std::string_view(&close, 1));
 }
 
-// A list, whose opening has been taken.
 std::optional<Value> take_list(std::string_view& text, int depth) {
     List list;
-    const bool good = take_parts(text, ']', [&] {
+    const bool valid = take_items(text, ']', [&] {
         std::optional<Value> item = take_any(text, depth + 1);
         if (item) {
             list.items.push_back(std::move(*item));
         }
         return item.has_value();
     });
-    return good ? std::optional(Value(std::move(list))) : std::nullopt;
+    return valid ? std::optional(Value(std::move(list))) : std::nullopt;
 }
 
-// A map, whose opening has been taken.
 std::optional<Value> take_map(std::string_view& text, int depth) {
     Map map;
-    const bool good = take_parts(text, '}', [&] {
-        std::optional<std::string> name = take(text, "\"") ? take_text(text) : std::nullopt;
+    const bool valid = take_items(text, '}', [&] {
+        std::optional<std::string> name = take(text, "\"") ? take_quoted_text(text) : std::nullopt;
         skip_space(text);
         if (!name || map.find(*name) != nullptr || !take(text, ":")) {
             return false;
@@ -342,17 +332,17 @@ std::optional<Value> take_map(std::string_view& text, int depth) {
         }
         return value.has_value();
     });
-    return good ? std::optional(Value(std::move(map))) : std::nullopt;
+    return valid ? std::optional(Value(std::move(map))) : std::nullopt;
 }
 
 std::optional<Value> take_any(std::string_view& text, int depth) {
-    constexpr int kDeepest = 64;
+    constexpr int kMaxDepth = 64;
     skip_space(text);
-    if (text.empty() || depth > kDeepest) {
+    if (text.empty() || depth > kMaxDepth) {
         return std::nullopt;
     }
     if (take(text, "null")) {
-        return Value(Nothing{});
+        return Value(Null{});
     }
     if (take(text, "true")) {
         return Value(true);
@@ -361,7 +351,7 @@ std::optional<Value> take_any(std::string_view& text, int depth) {
         return Value(false);
     }
     if (take(text, "\"")) {
-        std::optional<std::string> read = take_text(text);
+        std::optional<std::string> read = take_quoted_text(text);
         return read ? std::optional(Value(std::move(*read))) : std::nullopt;
     }
     if (take(text, "h'")) {
@@ -379,9 +369,9 @@ std::optional<Value> take_any(std::string_view& text, int depth) {
 
 } // namespace
 
-std::string text_of(const Value& value, std::size_t indent) {
+std::string write_text(const Value& value, std::size_t indent) {
     std::string out;
-    std::visit(Putting{.out = out, .indent = indent, .spread = true}, value.held());
+    std::visit(TextWriter{.out = out, .indent = indent, .multiline = true}, value.get_content());
     return out;
 }
 
@@ -389,7 +379,7 @@ std::optional<Value> take_value(std::string_view& text) {
     return take_any(text, 0);
 }
 
-std::optional<Value> value_of_text(std::string_view text) {
+std::optional<Value> read_text(std::string_view text) {
     std::optional<Value> value = take_value(text);
     skip_space(text);
     if (!text.empty()) {

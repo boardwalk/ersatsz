@@ -12,70 +12,46 @@
 #include <utility>
 #include <vector>
 
-// What a kind of thing is kept as.
-//
-// A struct says once what its fields are, each by a name, in a function
-// beside it in its own namespace:
-//
-//   template <typename Fields> void describe(Fields& fields, Player& player) {
-//       fields("number", player.number);
-//       fields("start", player.start);
-//   }
-//
-// and from that it is written as a map of its fields, and read back from
-// one. A field that is missing from the map keeps its default, and
-// names in the map that match no field are ignored, so scripts may leave
-// fields out. This is not for reading old data: any change to what is
-// saved or sent raises its format number instead.
-//
-// Something better kept otherwise than as a map says how itself, with two
-// functions in its own namespace:
-//
-//   record::Value encode(const Cell& cell);
-//   bool decode(const record::Value& value, Cell& cell);
-//
-// Whole numbers, real numbers, truths, text, bytes and values themselves
-// are kept as they are; a vector as a list; an optional as what it holds,
-// or nothing.
+// Converts structs and other types to values and back. Types provide a
+// describe() function, or encode() and decode(). docs/saved-world.md has
+// examples.
 namespace record {
 
-// A thing as a value, to be kept.
-template <typename T> [[nodiscard]] Value value_of(const T& thing);
+template <typename T> [[nodiscard]] Value make_value(const T& object);
 
-// Makes a thing what a value says it is. False if the value is not what
-// such a thing is kept as; the thing may then be changed in part.
-template <typename T> [[nodiscard]] bool read(const Value& value, T& thing);
+// Returns false if the value does not fit. Then `object` may be partly
+// changed.
+template <typename T> [[nodiscard]] bool read_value(const Value& value, T& object);
 
 namespace detail {
 
-// What describe is given to write a struct's fields into a map.
-struct Putting {
+// These two are the `fields` that describe() gets.
+struct FieldWriter {
     Map map;
 
     template <typename T> void operator()(std::string_view name, const T& field) {
-        map.set(std::string(name), value_of(field));
+        map.set(std::string(name), make_value(field));
     }
 };
 
-// What describe is given to read a struct's fields out of a map.
-struct Taking {
+struct FieldReader {
     const Map& map;
-    bool good = true;
+    bool valid = true;
 
     template <typename T> void operator()(std::string_view name, T& field) {
         if (const Value* found = map.find(name)) {
-            good = read(*found, field) && good;
+            valid = read_value(*found, field) && valid;
         }
     }
 };
 
 template <typename T>
-concept Described = requires(Putting& putting, T& thing) { describe(putting, thing); };
+concept HasDescribe = requires(FieldWriter& writer, T& object) { describe(writer, object); };
 
 template <typename T>
-concept KeptItself = requires(const T& thing, const Value& value, T& read_into) {
-    { encode(thing) } -> std::convertible_to<Value>;
-    { decode(value, read_into) } -> std::convertible_to<bool>;
+concept HasEncode = requires(const T& object, const Value& value, T& target) {
+    { encode(object) } -> std::convertible_to<Value>;
+    { decode(value, target) } -> std::convertible_to<bool>;
 };
 
 template <typename T> struct IsVector : std::false_type {};
@@ -83,125 +59,121 @@ template <typename T> struct IsVector<std::vector<T>> : std::true_type {};
 template <typename T> struct IsOptional : std::false_type {};
 template <typename T> struct IsOptional<std::optional<T>> : std::true_type {};
 
-// A whole number out of a value, if it is one that a T holds.
-template <typename T> bool read_whole(const Value& value, T& whole) {
-    if (const auto* held = value.as<std::uint64_t>()) {
-        if (*held > static_cast<std::uint64_t>(std::numeric_limits<T>::max())) {
+template <typename T> bool read_integer(const Value& value, T& integer) {
+    if (const auto* stored = value.get_if<std::uint64_t>()) {
+        if (*stored > static_cast<std::uint64_t>(std::numeric_limits<T>::max())) {
             return false;
         }
-        whole = static_cast<T>(*held);
+        integer = static_cast<T>(*stored);
         return true;
     }
-    const auto* held = value.as<std::int64_t>();
-    if (held == nullptr || std::is_unsigned_v<T> ||
-        *held < static_cast<std::int64_t>(std::numeric_limits<T>::min())) {
+    const auto* stored = value.get_if<std::int64_t>();
+    if (stored == nullptr || std::is_unsigned_v<T> ||
+        *stored < static_cast<std::int64_t>(std::numeric_limits<T>::min())) {
         return false;
     }
-    whole = static_cast<T>(*held);
+    integer = static_cast<T>(*stored);
     return true;
 }
 
-// A real number out of a value: one of either width, or a whole number,
-// as someone writing by hand might put it.
-template <typename T> bool read_real(const Value& value, T& real) {
-    if (const auto* held = value.as<float>()) {
-        real = static_cast<T>(*held);
-    } else if (const auto* wide = value.as<double>()) {
-        real = static_cast<T>(*wide);
-    } else if (const auto* whole = value.as<std::uint64_t>()) {
-        real = static_cast<T>(*whole);
-    } else if (const auto* below = value.as<std::int64_t>()) {
-        real = static_cast<T>(*below);
+// Also accepts integers, which people may write by hand.
+template <typename T> bool read_float(const Value& value, T& number) {
+    if (const auto* stored = value.get_if<float>()) {
+        number = static_cast<T>(*stored);
+    } else if (const auto* wide = value.get_if<double>()) {
+        number = static_cast<T>(*wide);
+    } else if (const auto* integer = value.get_if<std::uint64_t>()) {
+        number = static_cast<T>(*integer);
+    } else if (const auto* negative = value.get_if<std::int64_t>()) {
+        number = static_cast<T>(*negative);
     } else {
         return false;
     }
     return true;
 }
 
-template <typename T> bool read_same(const Value& value, T& thing) {
-    const auto* held = value.as<T>();
-    if (held != nullptr) {
-        thing = *held;
+template <typename T> bool read_exact(const Value& value, T& object) {
+    const auto* stored = value.get_if<T>();
+    if (stored != nullptr) {
+        object = *stored;
     }
-    return held != nullptr;
+    return stored != nullptr;
 }
 
 } // namespace detail
 
-template <typename T> Value value_of(const T& thing) {
+template <typename T> Value make_value(const T& object) {
     if constexpr (std::same_as<T, Value>) {
-        return thing;
+        return object;
     } else if constexpr (std::same_as<T, bool> || std::floating_point<T> ||
                          std::same_as<T, std::string> || std::same_as<T, Bytes>) {
-        return Value(thing);
+        return Value(object);
     } else if constexpr (std::unsigned_integral<T>) {
-        return Value(std::uint64_t{thing});
+        return Value(std::uint64_t{object});
     } else if constexpr (std::signed_integral<T>) {
-        return Value(std::int64_t{thing});
-    } else if constexpr (detail::KeptItself<T>) {
-        // Before a list of whatever it holds: what says how it is kept is
-        // kept that way.
-        return encode(thing);
+        return Value(std::int64_t{object});
+    } else if constexpr (detail::HasEncode<T>) {
+        return encode(object);
     } else if constexpr (detail::IsVector<T>::value) {
         List list;
-        list.items.reserve(thing.size());
-        for (const auto& item : thing) {
-            list.items.push_back(value_of(item));
+        list.items.reserve(object.size());
+        for (const auto& item : object) {
+            list.items.push_back(make_value(item));
         }
         return Value(std::move(list));
     } else if constexpr (detail::IsOptional<T>::value) {
-        return thing ? value_of(*thing) : Value(Nothing{});
+        return object ? make_value(*object) : Value(Null{});
     } else {
-        static_assert(detail::Described<T>, "nothing says what this is kept as");
-        detail::Putting putting;
-        // What describes a thing is given it to read from here and to
-        // write to when it is read back: here it only reads.
-        describe(putting, const_cast<T&>(thing)); // NOLINT(cppcoreguidelines-pro-type-const-cast)
-        return Value(std::move(putting.map));
+        static_assert(detail::HasDescribe<T>, "this type has no describe() or encode()");
+        detail::FieldWriter writer;
+        // describe() also serves for reading, so it takes an object that can
+        // be changed. It does not change it here.
+        describe(writer, const_cast<T&>(object)); // NOLINT(cppcoreguidelines-pro-type-const-cast)
+        return Value(std::move(writer.map));
     }
 }
 
-template <typename T> bool read(const Value& value, T& thing) {
+template <typename T> bool read_value(const Value& value, T& object) {
     if constexpr (std::same_as<T, Value>) {
-        thing = value;
+        object = value;
         return true;
     } else if constexpr (std::same_as<T, bool> || std::same_as<T, std::string> ||
                          std::same_as<T, Bytes>) {
-        return detail::read_same(value, thing);
+        return detail::read_exact(value, object);
     } else if constexpr (std::integral<T>) {
-        return detail::read_whole(value, thing);
+        return detail::read_integer(value, object);
     } else if constexpr (std::floating_point<T>) {
-        return detail::read_real(value, thing);
-    } else if constexpr (detail::KeptItself<T>) {
-        return decode(value, thing);
+        return detail::read_float(value, object);
+    } else if constexpr (detail::HasEncode<T>) {
+        return decode(value, object);
     } else if constexpr (detail::IsVector<T>::value) {
-        const auto* list = value.as<List>();
+        const auto* list = value.get_if<List>();
         if (list == nullptr) {
             return false;
         }
-        thing.clear();
-        thing.resize(list->items.size());
-        bool good = true;
-        for (std::size_t at = 0; at < thing.size(); ++at) {
-            good = read(list->items[at], thing[at]) && good;
+        object.clear();
+        object.resize(list->items.size());
+        bool valid = true;
+        for (std::size_t index = 0; index < object.size(); ++index) {
+            valid = read_value(list->items[index], object[index]) && valid;
         }
-        return good;
+        return valid;
     } else if constexpr (detail::IsOptional<T>::value) {
-        if (value.as<Nothing>() != nullptr) {
-            thing.reset();
+        if (value.get_if<Null>() != nullptr) {
+            object.reset();
             return true;
         }
-        thing.emplace();
-        return read(value, *thing);
+        object.emplace();
+        return read_value(value, *object);
     } else {
-        static_assert(detail::Described<T>, "nothing says what this is kept as");
-        const auto* map = value.as<Map>();
+        static_assert(detail::HasDescribe<T>, "this type has no describe() or encode()");
+        const auto* map = value.get_if<Map>();
         if (map == nullptr) {
             return false;
         }
-        detail::Taking taking{.map = *map};
-        describe(taking, thing);
-        return taking.good;
+        detail::FieldReader reader{.map = *map};
+        describe(reader, object);
+        return reader.valid;
     }
 }
 

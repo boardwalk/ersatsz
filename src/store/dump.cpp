@@ -1,4 +1,3 @@
-// See dump.h.
 
 #include "store/dump.h"
 
@@ -25,33 +24,33 @@ void skip_space(std::string_view& text) {
 
 } // namespace
 
-std::string shown(std::string_view value) {
-    if (const std::optional<record::Value> read = record::value_of_cbor(value)) {
-        return record::text_of(*read);
+std::string format_value(std::string_view value) {
+    if (const std::optional<record::Value> decoded = record::read_cbor(value)) {
+        return record::write_text(*decoded);
     }
     return std::string(kRaw) + " " +
-           record::text_of(record::Value(record::Bytes{std::string(value)}));
+           record::write_text(record::Value(record::Bytes{std::string(value)}));
 }
 
-std::string dump(Store& store, std::string_view prefix) {
+std::string make_dump(Store& store, std::string_view prefix) {
     std::string out;
     store.scan(prefix, [&](std::string_view key, std::string_view value) {
-        out += record::text_of(record::Value(std::string(key)));
+        out += record::write_text(record::Value(std::string(key)));
         out += ": ";
-        out += shown(value);
+        out += format_value(value);
         out += '\n';
         return true;
     });
     return out;
 }
 
-bool load(Store& store, std::string_view text, std::string* why) {
-    const std::string_view all = text;
-    const auto failed = [&](const char* what) {
-        if (why != nullptr) {
-            const std::string_view before = all.substr(0, all.size() - text.size());
-            *why = std::string(what) + " at line " +
-                   std::to_string(1 + std::ranges::count(before, '\n'));
+bool load_dump(Store& store, std::string_view text, std::string* error) {
+    const std::string_view start = text;
+    const auto fail = [&](const char* problem) {
+        if (error != nullptr) {
+            const std::string_view done = start.substr(0, start.size() - text.size());
+            *error = std::string(problem) + " at line " +
+                     std::to_string(1 + std::ranges::count(done, '\n'));
         }
         return false;
     };
@@ -59,26 +58,26 @@ bool load(Store& store, std::string_view text, std::string* why) {
     skip_space(text);
     while (!text.empty()) {
         const std::optional<record::Value> key = record::take_value(text);
-        const std::string* name = key ? key->as<std::string>() : nullptr;
-        if (name == nullptr || name->empty() || name->size() > kLongestKey) {
-            return failed("no key");
+        const std::string* key_text = key ? key->get_if<std::string>() : nullptr;
+        if (key_text == nullptr || key_text->empty() || key_text->size() > kMaxKeySize) {
+            return fail("no key");
         }
         skip_space(text);
         if (!text.starts_with(':')) {
-            return failed("no colon after a key");
+            return fail("no colon after a key");
         }
         text.remove_prefix(1);
         skip_space(text);
-        const bool raw = text.starts_with(kRaw);
-        if (raw) {
+        const bool is_raw = text.starts_with(kRaw);
+        if (is_raw) {
             text.remove_prefix(kRaw.size());
         }
         const std::optional<record::Value> value = record::take_value(text);
-        const record::Bytes* bytes = value ? value->as<record::Bytes>() : nullptr;
-        if (!value || (raw && bytes == nullptr)) {
-            return failed("no value for a key");
+        const record::Bytes* bytes = value ? value->get_if<record::Bytes>() : nullptr;
+        if (!value || (is_raw && bytes == nullptr)) {
+            return fail("no value for a key");
         }
-        batch.put(*name, raw ? bytes->bytes : record::cbor_of(*value));
+        batch.put(*key_text, is_raw ? bytes->bytes : record::write_cbor(*value));
         skip_space(text);
     }
     store.write(std::move(batch));

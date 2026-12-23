@@ -66,12 +66,12 @@ std::string make_key(std::string_view kind, std::uint64_t number) {
 }
 
 template <typename T> std::string encode_record(const T& thing) {
-    return record::cbor_of(record::value_of(thing));
+    return record::write_cbor(record::make_value(thing));
 }
 
 template <typename T> bool read_record(std::string_view bytes, T& thing) {
-    const std::optional<record::Value> value = record::value_of_cbor(bytes);
-    return value && record::read(*value, thing);
+    const std::optional<record::Value> value = record::read_cbor(bytes);
+    return value && record::read_value(*value, thing);
 }
 
 // Returns false on failure, and sets `already_open` if another process has the
@@ -1164,7 +1164,7 @@ void Host::save() {
     }
     // Everything is written in one batch, so that a save is complete or not
     // there at all.
-    const bool lost = world_->store->lost();
+    const bool lost = world_->store->take_write_error();
     if (lost) {
         for (const auto& [number, was_over] : world_->changed_sites) {
             world_->unsaved_sites.try_emplace(number, was_over);

@@ -45,8 +45,8 @@ sim::ColumnContents ColumnStore::load_column(world::Sector column) {
         return loaded;
     }
     stored_.insert(column);
-    const std::optional<record::Value> value = record::value_of_cbor(*bytes);
-    if (!value || !record::read(*value, loaded)) {
+    const std::optional<record::Value> value = record::read_cbor(*bytes);
+    if (!value || !record::read_value(*value, loaded)) {
         logging::error(kLog, "could not read the saved column {} east, {} south", column.x,
                        column.z);
         return {.column = column, .values = {}, .objects = {}};
@@ -91,7 +91,8 @@ void ColumnStore::save(store::Batch& batch, const std::vector<sim::ColumnContent
                        bool lost) {
     const auto write = [&](const sim::ColumnContents& column_data) {
         if (!is_empty(column_data)) {
-            batch.put(make_key(column_data.column), record::cbor_of(record::value_of(column_data)));
+            batch.put(make_key(column_data.column),
+                      record::write_cbor(record::make_value(column_data)));
             stored_.insert(column_data.column);
         } else if (stored_.erase(column_data.column) > 0) {
             batch.erase(make_key(column_data.column));
