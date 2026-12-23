@@ -449,7 +449,7 @@ FIDELITYFX_FILES = {
 # first dungeon, the land or those inputs are changed on purpose, run the
 # check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "a292bb54dae4ffdf"
+CHECK_CHECKSUM = "0cdb150774ff540c"
 
 # What checks/script prints: a checksum of the results of number arithmetic
 # done by a Luau script. The same rule applies: one value for every machine and
@@ -1890,7 +1890,7 @@ SEAM_HEADERS = {"game/seam.h", "game/carried.h", "game/kept.h"}
 SEAM_NAMES = {
     "Input", "Inputs", "Rules", "Snapshot", "Entity", "Simulation", "Runtime", "kTicksPerSecond",
     "Where", "Part", "where",
-    "merged", "Change", "Look", "Following", "begins", "goes_as_bytes", "Arrival", "kept",
+    "merged", "going_on", "Change", "Look", "Following", "begins", "goes_as_bytes", "Arrival", "kept",
     "kept_as",
 }  # fmt: skip
 NOT_THE_MACHINERYS = ("sim", "world", "land", "dungeon", "places", "account", "store", "bot", "physics", "view", "render")

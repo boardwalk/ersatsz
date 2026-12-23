@@ -10,7 +10,8 @@
 // Plays the game for tests and demonstrations: walks a list of places, round
 // and round, jumping when the ground ahead ends or steps up. A place with a
 // portal on it counts as reached when the portal has taken the character
-// away, since it never gets to stand there.
+// away, since it never gets to stand there. It uses whatever it comes to
+// that can be used: keys, and the doors they open.
 //
 // It reads a character and asks the simulation where the ground is, and
 // gives back the input a player would. It proves that a route can be travelled. It says nothing

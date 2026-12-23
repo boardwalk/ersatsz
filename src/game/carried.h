@@ -56,6 +56,12 @@ constexpr std::uint32_t kTicksPerSecond = sim::kTicksPerSecond;
     return sim::merged(earlier, later);
 }
 
+// What to take it to be in a tick for which nothing has been heard, by what
+// was asked last: the same, but for what is done once each time it is asked.
+[[nodiscard]] constexpr Input going_on(Input input) {
+    return sim::going_on(input);
+}
+
 // A point in the world to within a 256th of a metre: its sector, and how
 // far into the sector it is along each axis, in 256ths of a metre.
 struct Spot {

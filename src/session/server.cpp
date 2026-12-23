@@ -383,7 +383,7 @@ game::Input Server::asked_of(Sitting& sitting, std::uint64_t tick) {
         sitting.ahead.erase(sitting.ahead.begin());
     }
     if (any) {
-        sitting.held = asked;
+        sitting.held = game::going_on(asked);
         sitting.held_for = 0;
         return asked;
     }

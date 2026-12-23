@@ -30,6 +30,8 @@ inline const bindings::Action kZoomOut(kWorldLayer, "zoom_out", bindings::Kind::
                                        {"mouse:wheel_down"}, "take the camera farther out");
 inline const bindings::Action kJump(kWorldLayer, "jump", bindings::Kind::Button,
                                     {"pad:south", "key:space"}, "jump; fly up");
+inline const bindings::Action kUse(kWorldLayer, "use", bindings::Kind::Button,
+                                   {"pad:west", "key:e"}, "use what is in front of you");
 inline const bindings::Action kDown(kWorldLayer, "down", bindings::Kind::Button,
                                     {"pad:east", "key:c"}, "fly down");
 inline const bindings::Action kFly(kWorldLayer, "fly", bindings::Kind::Button,

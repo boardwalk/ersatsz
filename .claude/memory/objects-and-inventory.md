@@ -22,6 +22,8 @@ Said by the user on 2026-12-23, after the planner was committed. Agreed the same
 - Two verbs: give (to a character, an object or the ground; dropping needs no script) and use (with another, or not).
 - Using a door finds the key if you hold it; opening uses the key up (one key, one door). A key is picked up by using it, not by walking over it.
 - Use is E or the pad's west button, on the nearest usable object in reach in front, which is brightened. The inventory is I or d-pad down: kind, id and every attribute, with Use and Drop; the game goes on while it is open; one player at a time at first.
-- Order: rename (done 2026-12-23), use and doors, then the inventory with drop.
+- Order: rename (done 2026-12-23), use and doors (built 2026-12-23), then the inventory with drop.
+
+**Using, as built:** `sim::Input` has `use` and `with`, ids and not a button, asked once (`merged` keeps one, `going_on` drops it where the last input is repeated). `Objects::take_turns(uses)` gives the used objects their turns first, refusing what is out of reach (`kUseReach`, 1.75 m from 0.8 m over the feet to the nearest of its box), in another's hands, or used with what the character does not hold. `Simulation::to_use(who)` is what they would use: the client brightens it and asks for it, and the bot uses it. A script needs `step`, `used` or both; `key.luau` and `door.luau` have only `used`. `sim::Kind::usable` and `used` for C++ kinds. `kBuild` and recordings 17, `CHECK_CHECKSUM` `0cdb150774ff540c`, world format still 12.
 
 **The rename:** `sim::Object`, `Objects`, `ObjectId`, `sim/object.h`, `sim/objects.*`; a script's variable for one is `object`. "Thing" in the code is now only plain English. World format 12, `session::kBuild` and recordings 16, since names in what is kept and sent changed. Memory notes from before say "thing".

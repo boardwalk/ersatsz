@@ -11,7 +11,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <string>
 #include <system_error>
@@ -331,18 +333,51 @@ int sim_destroy(lua_State* L) {
     return 0;
 }
 
-// A kind whose rule is a script's step function.
+// The functions a script gives, each held in its Lua state, or none.
+struct Functions {
+    std::optional<int> step;
+    std::optional<int> used;
+};
+
+// A kind whose rules are a script's functions.
 class Scripted final : public Kind {
 public:
-    Scripted(std::shared_ptr<Vm> vm, int step) : vm_(std::move(vm)), step_(step) {}
+    Scripted(std::shared_ptr<Vm> vm, Functions functions)
+        : vm_(std::move(vm)), functions_(functions) {}
 
     void step(Turn& turn) const override {
+        if (functions_.step) {
+            call(turn, *functions_.step, {});
+        }
+    }
+
+    [[nodiscard]] bool usable() const override {
+        return functions_.used.has_value();
+    }
+
+    void used(Turn& turn, ObjectId who, ObjectId with) const override {
+        if (functions_.used) {
+            call(turn, *functions_.used, {who, with});
+        }
+    }
+
+private:
+    // Calls one of the script's functions, with the object whose turn it
+    // is, the simulation, and some objects more: nil for nought.
+    void call(Turn& turn, int function, std::initializer_list<ObjectId> more) const {
         lua_State* L = vm_->state;
         vm_->turn = &turn;
-        lua_getref(L, step_);
+        lua_getref(L, function);
         push_object(L, turn.self());
         lua_getref(L, vm_->sim_ref);
-        if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
+        for (const ObjectId each : more) {
+            if (each != 0) {
+                push_object(L, each);
+            } else {
+                lua_pushnil(L);
+            }
+        }
+        if (lua_pcall(L, 2 + static_cast<int>(more.size()), 0, 0) != LUA_OK) {
             const char* said = lua_tostring(L, -1);
             vm_->report(said != nullptr ? said : "failed, and did not say how");
             lua_pop(L, 1);
@@ -350,9 +385,8 @@ public:
         vm_->turn = nullptr;
     }
 
-private:
     std::shared_ptr<Vm> vm_;
-    int step_;
+    Functions functions_;
 };
 
 // What the scripts are given of Luau: its libraries, without what reaches
@@ -408,9 +442,9 @@ void open(Vm& vm) {
     luaL_sandbox(L);
 }
 
-// Runs a script, and gives back the step function of the table it gives:
-// nothing, having said why, if it does not.
-std::optional<int> step_of(Vm& vm, const std::filesystem::path& file) {
+// Runs a script, and gives back the functions of the table it gives:
+// nothing, having said why, if it gives none.
+std::optional<Functions> functions_of(Vm& vm, const std::filesystem::path& file) {
     const std::string source = files::read(file).value_or("");
     const std::string name = "=" + file.filename().string();
     lua_State* L = vm.state;
@@ -429,15 +463,20 @@ std::optional<int> step_of(Vm& vm, const std::filesystem::path& file) {
         lua_pop(L, 1);
         return std::nullopt;
     }
-    lua_getfield(L, -1, "step");
-    if (!lua_isfunction(L, -1)) {
-        vm.report(file.filename().string() + " has no step function");
-        lua_pop(L, 2);
+    const auto function = [&](const char* called) {
+        lua_getfield(L, -1, called);
+        const std::optional<int> held =
+            lua_isfunction(L, -1) ? std::optional(lua_ref(L, -1)) : std::nullopt;
+        lua_pop(L, 1);
+        return held;
+    };
+    const Functions functions{.step = function("step"), .used = function("used")};
+    lua_pop(L, 1);
+    if (!functions.step && !functions.used) {
+        vm.report(file.filename().string() + " has neither a step nor a used function");
         return std::nullopt;
     }
-    const int step = lua_ref(L, -1);
-    lua_pop(L, 2);
-    return step;
+    return functions;
 }
 
 } // namespace
@@ -462,8 +501,8 @@ Kinds scripted_kinds(const std::filesystem::path& folder) {
     const std::shared_ptr<Vm> vm = std::make_shared<Vm>();
     open(*vm);
     for (const std::filesystem::path& file : files) {
-        if (const std::optional<int> step = step_of(*vm, file)) {
-            kinds.emplace(file.stem().string(), std::make_unique<Scripted>(vm, *step));
+        if (const std::optional<Functions> functions = functions_of(*vm, file)) {
+            kinds.emplace(file.stem().string(), std::make_unique<Scripted>(vm, *functions));
         }
     }
     return kinds;

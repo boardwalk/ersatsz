@@ -1,41 +1,30 @@
--- A door, shut and solid: it is gone when one who holds its key comes up
--- to it.
+-- A door, shut and solid. Used by one who holds its key, or with its key, it
+-- is gone, and the key with it.
 --
 --   box    how big it is, in metres, from where this lies
 --   lock   which lock it has, of those of its site
 --   site   the site's number, if it is of one
 
-local REACH = 0.7 -- metres, from any side of it
-
-local function holds_key(self, sim, who)
-    for _, object in sim:held(who) do
-        if object.kind == "key" and object.lock == self.lock and object.site == self.site then
-            return true
-        end
-    end
-    return false
+local function fits(self, object)
+    return object.kind == "key" and object.lock == self.lock and object.site == self.site
 end
 
--- Whether a character is up to it: `to` is where they are from its lowest
--- corner.
-local function up_to(to, box)
-    return to.x > -REACH
-        and to.x < box.x + REACH
-        and to.z > -REACH
-        and to.z < box.z + REACH
-        and to.y > -1
-        and to.y < box.y
+-- Its key, if a character holds it.
+local function key_of(self, sim, who)
+    for _, object in sim:held(who) do
+        if fits(self, object) then
+            return object
+        end
+    end
+    return nil
 end
 
 return {
-    step = function(self, sim)
-        local box = self.box
-        -- Far enough to see anyone who is up to any side of it.
-        for _, other in sim:near(self, vector.magnitude(box) + 1.5) do
-            if other.kind == "character" and up_to(sim:toward(self, other), box) and holds_key(self, sim, other) then
-                sim:destroy(self)
-                return
-            end
+    used = function(self, sim, who, with)
+        local key = with or key_of(self, sim, who)
+        if key and fits(self, key) then
+            sim:destroy(key)
+            sim:destroy(self)
         end
     end,
 }

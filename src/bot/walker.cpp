@@ -63,6 +63,7 @@ sim::Input Walker::input(const sim::Simulation& simulation, sim::CharacterId who
     input.move_x = static_cast<std::int8_t>(std::lround(x * speed * 127.0F));
     input.move_z = static_cast<std::int8_t>(std::lround(z * speed * 127.0F));
     input.buttons = holding_jump_ ? sim::kJump : 0;
+    input.use = simulation.to_use(who).value_or(0);
     return input;
 }
 

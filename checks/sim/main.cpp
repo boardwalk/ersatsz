@@ -164,6 +164,15 @@ sim::Simulation simulation_of(const Site& site) {
 
 // What is asked of the first character of a site, and the same of every
 // other unless they stand.
+// Each character using what it would, of what is before it.
+sim::Inputs using_all(const sim::Simulation& simulation) {
+    sim::Inputs inputs;
+    for (const sim::CharacterId who : simulation.characters()) {
+        inputs[who] = {.use = simulation.to_use(who).value_or(0)};
+    }
+    return inputs;
+}
+
 sim::Inputs asked_of_all(const Site& site, sim::Input input) {
     sim::Inputs inputs;
     inputs[kWho] = input;
@@ -375,13 +384,17 @@ void count_sector(Journal& journal, world::Sector& in, const sim::Simulation& si
     }
 }
 
-// The run that the rest are held to, with these inputs.
+// The run that the rest are held to, with these inputs; and now and then,
+// what the first character comes to is used.
 Journal walked_run(const Site& site, std::size_t ticks, sim::Input (*inputs)(std::size_t)) {
     Journal journal;
     sim::Simulation simulation = simulation_of(site);
     world::Sector in = simulation.character(kWho).feet.sector;
     for (std::size_t tick = 0; tick < ticks; ++tick) {
-        const sim::Input input = inputs(tick);
+        sim::Input input = inputs(tick);
+        if (tick % 5 == 0) {
+            input.use = simulation.to_use(kWho).value_or(0);
+        }
         journal.inputs.push_back(input);
         journal.snapshots.push_back(simulation.save());
         simulation.step(asked_of_all(site, input), site.rules);
@@ -1059,7 +1072,7 @@ bool columns_rest(const std::vector<world::Piece>& floor, const world::Position&
     return true;
 }
 
-// Objects are owned, and are not lost: of two characters that come to a key
+// Objects are owned, and are not lost: of two characters that use a key
 // in one tick, one holds it; it goes out of the simulation with that
 // character, and is held again when the character is back with it; laid
 // down, it is there for another to take; and it is gone with whoever
@@ -1091,8 +1104,10 @@ bool objects_are_owned() {
         }
     };
     steps(4);
+    expect(lying(simulation.save(), "key") == 1, "a key was taken by one who did not use it");
+    simulation.step(using_all(simulation));
     expect(keys() == 1 && simulation.held(kWho).size() == 1 && simulation.held(kOther).empty(),
-           "a key two characters came to in one tick is not held by just the first");
+           "a key two characters used in one tick is not held by just the first");
     // Away, the first has taken it out with it: it is nowhere in the
     // simulation, a snapshot of which stands the same, and it is held
     // again when the character is back with it.
@@ -1121,8 +1136,9 @@ bool objects_are_owned() {
     static_cast<void>(simulation.remove(kOther));
     simulation.add(kOther, world::moved(at, {12.0F, 0.0F, 0.0F}));
     steps(2);
+    simulation.step(using_all(simulation));
     expect(keys() == 1 && simulation.held(kOther).size() == 1 && simulation.held(kWho).empty(),
-           "a key laid down is not taken by one who comes to it");
+           "a key laid down is not taken by one who uses it");
     // Taken out and not kept, a character is destroyed, and what it held.
     expect(simulation.remove(kWho).empty() && keys() == 1,
            "a character that held nothing took something with it");
@@ -1130,6 +1146,96 @@ bool objects_are_owned() {
     expect(keys() == 0 && !simulation.has(kOther),
            "what a character held is still there when the character is gone");
     return turns_are_whole(floor, at) && columns_rest(floor, at) && good;
+}
+
+// What can be used, and by whom: the nearest that is within reach and not
+// behind; not what is far off or in another's hands, whoever asks; with
+// nothing but what they hold; and what is used once is used once, whatever
+// is asked while it is.
+bool objects_are_used() {
+    const world::Cell base(600, 40, -1800);
+    const std::vector<world::Piece> floor = {
+        world::on_grid(world::Shape::Box,
+                       {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
+                       world::Surface::Stone, world::Side::East),
+    };
+    const world::Position at = world::position_of(base + world::Cell(10, 0, 10));
+    constexpr sim::CharacterId kOther = kWho + 1;
+    sim::Simulation simulation(floor, {}, {}, {}, game::kinds());
+    const auto lay = [&](std::string_view kind, double lock, float east) {
+        sim::Values carrying = {{"lock", lock}};
+        if (kind == "door") {
+            sim::set_value(carrying, "box", world::Vec3(1.0F, 3.0F, 1.0F));
+        }
+        tell(simulation, game::laid(std::string(kind), world::moved(at, {east, 0.0F, 0.0F}),
+                                    std::move(carrying)));
+    };
+    const auto lock_of = [&](std::optional<sim::ObjectId> id) {
+        const sim::Value* lock = id ? simulation.carried(*id, "lock") : nullptr;
+        const double* number = lock != nullptr ? std::get_if<double>(lock) : nullptr;
+        return number != nullptr ? *number : -1.0;
+    };
+    const auto put = [&](float east) {
+        std::vector<sim::Object> holding = simulation.remove(kWho);
+        simulation.add(kWho, world::moved(at, {east, 0.0F, 0.0F}), std::move(holding));
+        simulation.step({});
+        simulation.step({});
+    };
+    const auto doors = [&] { return count_of(simulation.save(), "door"); };
+    bool good = true;
+    const auto expect = [&](bool held, const char* what) {
+        if (!held) {
+            std::fprintf(stderr, "ersatsz-simcheck: %s\n", what);
+            good = false;
+        }
+    };
+    // Two keys, a metre either side; one nearer, and one too far; and two
+    // doors further east. The character faces along one of them.
+    lay("key", 1.0, -1.0F);
+    lay("key", 2.0, 1.2F);
+    lay("key", 3.0, 6.0F);
+    lay("door", 1.0, 9.0F);
+    lay("door", 2.0, 12.0F);
+    simulation.add(kWho, at);
+    simulation.add(kOther, world::moved(at, {9.0F, 0.0F, -1.0F}));
+    simulation.step({{kWho, {.move_x = 1}}});
+    simulation.step({});
+    const float facing = simulation.character(kWho).facing.x;
+    expect(facing != 0.0F && lock_of(simulation.to_use(kWho)) == (facing > 0.0F ? 2.0 : 1.0),
+           "what is before a character is not what it would use");
+    // What is asked for is not taken on trust.
+    std::map<double, sim::ObjectId> keys;
+    std::map<double, sim::ObjectId> shut;
+    for (const sim::Seen& object : simulation.objects()) {
+        (object.kind == "key" ? keys : shut)[lock_of(object.id)] = object.id;
+    }
+    simulation.step({{kWho, {.use = keys[3.0]}}});
+    expect(simulation.held(kWho).empty(), "a character used what is out of its reach");
+    simulation.step({{kWho, {.use = keys[1.0]}}, {kOther, {.use = keys[3.0]}}});
+    simulation.step({{kWho, {.use = keys[2.0]}}});
+    expect(simulation.held(kWho).size() == 2, "a character did not take two keys it used");
+    simulation.step({{kOther, {.use = keys[2.0]}}});
+    simulation.step({{kOther, {.use = shut[1.0], .with = keys[1.0]}}});
+    expect(simulation.held(kWho).size() == 2 && simulation.held(kOther).empty() && doors() == 2,
+           "a character used what is in another's hands");
+    // With the wrong key a door stays shut, and with the right one, or
+    // none said, it opens, and has used the key up.
+    put(8.5F);
+    simulation.step({{kWho, {.use = shut[1.0], .with = keys[2.0]}}});
+    expect(simulation.held(kWho).size() == 2 && doors() == 2, "a door opened with another's key");
+    simulation.step({{kWho, {.use = shut[1.0], .with = keys[1.0]}}});
+    expect(simulation.held(kWho).size() == 1 && doors() == 1,
+           "a door used with its key is not gone, and the key with it");
+    put(11.5F);
+    simulation.step({{kWho, {.use = shut[2.0]}}});
+    expect(simulation.held(kWho).empty() && doors() == 0,
+           "a door used by one who holds its key is not gone, and the key with it");
+    // Asked for in two ticks and taken in one, or not heard of again.
+    const sim::Input both = sim::merged({.use = 5, .with = 6}, {.move_x = 1});
+    expect(both.use == 5 && both.with == 6 && both.move_x == 1 &&
+               sim::going_on(both) == sim::Input{.move_x = 1},
+           "what is asked once is lost, or asked again");
+    return good;
 }
 
 // What is laid is its site's: of two sites with a door of the same number, a
@@ -1168,12 +1274,15 @@ bool objects_are_a_sites() {
             good = false;
         }
     };
-    // The key of the first site is where the character is, and the door of
-    // the second within its reach.
+    // The character takes the key of the first site, and then uses the door
+    // of the second.
     lay("key", 1.0, 0.0, 0.0F);
-    lay("door", 2.0, 1.0, 0.5F);
     simulation.add(kWho, at);
     steps(4);
+    simulation.step(using_all(simulation));
+    lay("door", 2.0, 1.0, 0.5F);
+    steps(2);
+    simulation.step(using_all(simulation));
     expect(simulation.held(kWho).size() == 1 && count("door") == 1,
            "a site's key opened another site's door");
     lay("door", 1.0, 1.0, 10.0F);
@@ -1191,9 +1300,12 @@ bool objects_are_a_sites() {
     steps(2);
     expect(count("door") == 1 && simulation.held(kWho).size() == 1,
            "a site that is gone did not take just what lay there of it");
+    // The other's is out of the way, for it to be its own that is before it.
+    simulation.tell(at, "gone", {{"site", 2.0}});
     lay("door", 1.0, 1.0, 0.5F);
     steps(4);
-    expect(count("door") == 1, "a site's key did not open its own door");
+    simulation.step(using_all(simulation));
+    expect(count("door") == 0, "a site's key did not open its own door");
     return good;
 }
 
@@ -1263,6 +1375,7 @@ int run(std::size_t ticks) {
     good = ids_hold() && good;
     good = baddie_chases() && good;
     good = objects_are_owned() && good;
+    good = objects_are_used() && good;
     good = objects_are_a_sites() && good;
     good = stands_on_turned() && good;
     good = plays_made_dungeons() && good;

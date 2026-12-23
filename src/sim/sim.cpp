@@ -1120,6 +1120,17 @@ public:
         objects_.granting(std::move(granted));
     }
 
+    // What the players' characters are asked to use, lowest id first.
+    [[nodiscard]] static std::vector<Use> uses_of(const Inputs& inputs) {
+        std::vector<Use> uses;
+        for (const auto& [id, input] : inputs) {
+            if (input.use != 0) {
+                uses.push_back({.who = id, .object = input.use, .with = input.with});
+            }
+        }
+        return uses;
+    }
+
     void step(const Inputs& inputs, const Rules& rules) {
         // Where every character stands as the tick begins, lowest id first.
         std::vector<Standing> standing;
@@ -1136,7 +1147,7 @@ public:
         // for them to see; then the characters are moved.
         crossed_.clear();
         objects_.begin(standing_players());
-        objects_.take_turns();
+        objects_.take_turns(uses_of(inputs));
         for (const auto& [column, partition] : partitions_) {
             partition->step(inputs, objects_);
         }
@@ -1540,6 +1551,11 @@ std::uint32_t Simulation::portals(CharacterId id) const {
 
 std::vector<Seen> Simulation::held(ObjectId by) const {
     return state_->objects().held(by);
+}
+
+std::optional<ObjectId> Simulation::to_use(CharacterId id) const {
+    const CharacterView view = character(id);
+    return state_->objects().to_use(view.feet, view.facing);
 }
 
 std::vector<Object> Simulation::holding(ObjectId by) const {

@@ -7,14 +7,23 @@
 namespace sim {
 
 // The kinds that are scripts: every NAME.luau in a folder is the rule of
-// the kind NAME. A script gives back a table with a step function, which
-// has a turn for each object of the kind each tick:
+// the kind NAME. A script gives back a table with either or both of a step
+// function, which has a turn for each object of the kind each tick, and a
+// used function, which has one when a player's character uses the object:
 //
 //     return {
 //         step = function(self, sim)
 //             ...
 //         end,
+//         used = function(self, sim, who, with)
+//             ...
+//         end,
 //     }
+//
+// Only an object whose kind has a used function can be used: from where it
+// lies, by a character within reach of it, or by the one that holds it.
+// `who` is that character, and `with` another object it holds, to use this
+// one with, or nil.
 //
 // `self` is the object whose turn it is, and `sim` is the simulation. Both
 // are handles: nothing of the simulation is kept in the script, and every

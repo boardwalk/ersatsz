@@ -113,6 +113,9 @@
 // camera; the wheel moves it in and out. A click of the right mouse button, or
 // the right stick clicked in, swings it back behind the character.
 //
+// E, or a gamepad's left face button, uses what is in front of the character
+// and is brighter for it: a key, which they then hold, or the door it opens.
+//
 // M, or up on a gamepad's d-pad, looks at the map, from far off and high up
 // over the character, and the same again looks back: the character stands
 // still meanwhile, and the camera turns and goes in and out as the one that

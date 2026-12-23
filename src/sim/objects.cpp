@@ -975,7 +975,82 @@ void Objects::begin(std::vector<Seen> characters) {
     }
 }
 
-void Objects::take_turns() {
+namespace {
+
+// The way from where a character reaches from, its feet being at a place,
+// to the nearest of an object that lies.
+world::Vec3 reached(const world::Position& feet, const Object& object) {
+    world::Vec3 to = world::from_to(world::moved(feet, {0.0F, kUseFrom, 0.0F}), object.place);
+    const Value* box = value_of(object.carrying, kBox);
+    if (const auto* size = box != nullptr ? std::get_if<world::Vec3>(box) : nullptr) {
+        // From the lowest corner to the point of the box that is nearest.
+        const auto nearest = [](float low, float along) {
+            return std::clamp(0.0F, low, low + std::max(along, 0.0F));
+        };
+        to = {nearest(to.x, size->x), nearest(to.y, size->y), nearest(to.z, size->z)};
+    }
+    return to;
+}
+
+} // namespace
+
+std::optional<ObjectId> Objects::to_use(const world::Position& feet, world::Vec3 facing) const {
+    // This near, seen from above, it is at the feet, whichever way they
+    // face.
+    constexpr float kAtFeet = 0.5F;
+    std::optional<ObjectId> found;
+    float nearest = kUseReach;
+    const world::Sector over = column_of(world::normalized(feet));
+    for (const auto& [column, each] : columns_) {
+        if (!beside(over, column)) {
+            continue;
+        }
+        for (const Object& object : each.objects) {
+            const world::Vec3 to = reached(feet, object);
+            const float off = length(to);
+            const bool behind =
+                std::hypot(to.x, to.z) > kAtFeet && (to.x * facing.x) + (to.z * facing.z) < 0.0F;
+            if (behind || off > nearest || (found && off == nearest)) {
+                continue;
+            }
+            const auto kind = kinds_.find(object.kind);
+            if (kind != kinds_.end() && kind->second->usable()) {
+                found = object.id;
+                nearest = off;
+            }
+        }
+    }
+    return found;
+}
+
+// The turn of an object that is used: none, if it is not there to be, or
+// what it is used with is not in the character's hands.
+void Objects::take_use(const Use& use) {
+    const Seen* who = character(use.who);
+    const Object* used = object(use.object);
+    const Object* with = object(use.with);
+    if (who == nullptr || used == nullptr ||
+        (use.with != 0 && (with == nullptr || with->owner != use.who || with == used))) {
+        return;
+    }
+    const bool lies = used->owner == 0;
+    if (lies ? !beside(column_of(who->place), column_of(used->place)) ||
+                   length(reached(who->place, *used)) > kUseReach
+             : used->owner != use.who) {
+        return;
+    }
+    const auto kind = kinds_.find(used->kind);
+    if (kind != kinds_.end() && kind->second->usable()) {
+        const world::Position& place = lies ? used->place : who->place;
+        Taking turn(*this, column_of(place), used->id, &place);
+        kind->second->used(turn, use.who, use.with);
+    }
+}
+
+void Objects::take_turns(const std::vector<Use>& uses) {
+    for (const Use& use : uses) {
+        take_use(use);
+    }
     const auto partition = kinds_.find(kPartitionKind);
     for (const world::Sector column : awake_) {
         if (partition != kinds_.end()) {

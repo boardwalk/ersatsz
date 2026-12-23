@@ -72,6 +72,14 @@ constexpr std::array kLockColours = {
     render::Color{0.70F, 0.25F, 0.75F},
 };
 constexpr float kKeySize = 0.2F;
+
+// The colour of something the player would use if they pressed the button for
+// it: most of the way to white, so that it shows on any colour.
+render::Color brighter(const render::Color& color) {
+    constexpr float kToWhite = 0.55F;
+    const auto toward = [](float part) { return part + ((1.0F - part) * kToWhite); };
+    return {toward(color.r), toward(color.g), toward(color.b)};
+}
 constexpr float kKeyHeight = 0.8F;
 
 // A portal's doorway: a panel this thick, showing what is seen through it.
@@ -1162,10 +1170,12 @@ private:
     // The doors that are shut and the keys that lie where they were put,
     // which are objects of the simulation: a slab for a door and a small
     // block for a key, off the floor, each lock in a colour of its own so
-    // that a key can be told for its door.
+    // that a key can be told for its door. The one the player would use
+    // is brighter.
     [[nodiscard]] std::vector<render::Instance> lock_instances(const world::Position& view) const {
         std::vector<render::Instance> instances;
         const sim::Simulation& simulation = reach_->simulation();
+        const sim::ObjectId before = to_use().value_or(0);
         for (const sim::Seen& object : simulation.objects()) {
             // One that is held lies nowhere.
             const bool door = object.kind == "door";
@@ -1180,8 +1190,9 @@ private:
                 continue;
             }
             // Coloured by which of its dungeon's locks it is.
-            const render::Color color =
+            const render::Color plain =
                 kLockColours.at(static_cast<std::uint64_t>(*number) % kLockColours.size());
+            const render::Color color = object.id == before ? brighter(plain) : plain;
             const world::Vec3 half =
                 door ? *size * 0.5F : world::Vec3(kKeySize, kKeySize, kKeySize);
             const world::Position middle =
@@ -1356,6 +1367,8 @@ private:
         } else if (action == &kGoBack && !bot_ && may_fly_) {
             // Being put somewhere is, like flying, for those who are let.
             go_back();
+        } else if (action == &kUse) {
+            using_ = !mapped_;
         } else if (action == &kLeave) {
             leaving_ = true;
         }
@@ -1371,10 +1384,18 @@ private:
         return behind_ ? world::quarter_turned(way, behind_->turn) : way;
     }
 
+    // What the character would use, if its player pressed the button for it:
+    // nothing while they look at the map.
+    [[nodiscard]] std::optional<sim::ObjectId> to_use() const {
+        const sim::Simulation& simulation = reach_->simulation();
+        return !mapped_ && simulation.has(who_) ? simulation.to_use(who_) : std::nullopt;
+    }
+
     // What the player's devices ask of the character: nothing while
     // the player looks at the map.
     [[nodiscard]] sim::Input player_input() {
         if (mapped_) {
+            using_ = false;
             return {};
         }
         const world::Vec3 move = heading(controls_.pushed(kMove));
@@ -1386,6 +1407,9 @@ private:
         const bool down = controls_.held(kDown);
         input.buttons =
             static_cast<std::uint8_t>((jump ? sim::kJump : 0U) | (down ? sim::kDown : 0U));
+        if (std::exchange(using_, false)) {
+            input.use = to_use().value_or(0);
+        }
         return input;
     }
 
@@ -1418,6 +1442,8 @@ private:
     std::uint32_t portals_before_ = 0;
     bool steady_;
     bool bot_;
+    // Whether the player has pressed to use something, since the last tick.
+    bool using_ = false;
     world::Position start_;
     world::Position feet_before_;
     // The pieces coming into view, by the first of their meshes, and how far

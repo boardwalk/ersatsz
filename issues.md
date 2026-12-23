@@ -284,13 +284,9 @@ worth building, which are in `ideas.md`.
   waits for the planner then, a few ms on level land and well under a
   second on the map's own.
 - **A site's rule looks at everything near it every tick** to find the
-  characters among them, and so does each key and each shut door. For two
-  sites that is about a microsecond a simulated tick, too little to show in
-  a local run
-  (0.015 ms a tick with the rule or without). It shows on a client some
-  way from its host, which simulates about nine ticks for each one it
-  is told: 0.125 to 0.133 ms at 80 ms. Every rule that wants only the
-  characters pays the same.
+  characters among them. It shows on a client some way from its host,
+  which simulates about nine ticks for each one it is told. Every rule
+  that wants only the characters pays the same.
 - **A site remembers who was in it only while it is awake.** A character
   taken out of a dungeon and put straight at its way out some time
   later, as only an admin can be, counts as having come through.
@@ -519,12 +515,21 @@ clean.
   it.** An object is changed by one turn in a tick, the first in the order
   they are taken (`sim/object.h`), and a turn that comes after and would
   change it comes to nothing, all of it. That is what keeps two from
-  having the same coins. But an object whose own rule sets something on it
-  each tick is then never changed by a character, whose turn is after the
-  objects'. Knowing what each turn read, and failing it only if that has
+  having the same coins. What a player uses has its turn before
+  all the others, so it is not shut out; but an object whose own rule sets
+  something on it each tick is then never changed by an object that comes
+  after. Knowing what each turn read, and failing it only if that has
   changed, would put it right.
+- **A press to use something can be lost on a bad connection:** 2 in 40
+  where a tenth of all that is sent is lost and it comes out of order.
+  The client shows it done and then not. It is never done twice.
+- **Only one thing can be used in a tick,** and of two pressed for in
+  ticks that the host takes together, the later is.
+- **What is nearest is what is used,** so a door that cannot be opened
+  keeps a key a little further off from being taken until the player
+  turns or steps away.
 - **An object that is held has no turn and hears nothing.** What is said to
-  it goes unheard. Nothing held has anything to do yet.
+  it goes unheard. It can be used by the character that holds it.
 - **A key held by a character that is away is out of the world.** In a
   kept world the door it opens stays shut for everyone until its holder is
   back. A level on its own gives a leaver's keys back; a kept world does

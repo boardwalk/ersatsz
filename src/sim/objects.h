@@ -131,6 +131,20 @@ struct Still {
     }
 };
 
+// A player's character uses an object: one that lies within its reach, or
+// that it holds; with another that it holds, or with nought.
+struct Use {
+    ObjectId who = 0;
+    ObjectId object = 0;
+    ObjectId with = 0;
+};
+
+// How far a character reaches to use what lies, in metres, from this high
+// over its feet to the nearest of the object's box, or to its place if it
+// has none.
+inline constexpr float kUseReach = 1.75F;
+inline constexpr float kUseFrom = 0.8F;
+
 // The name of the kind a player's character is, which is seen like any
 // other object and has no rule here.
 inline constexpr std::string_view kCharacterKind = "character";
@@ -243,9 +257,10 @@ public:
     // to see. The columns no longer near one go to rest, and those newly
     // near one wake. What was said in the tick before is to be heard.
     void begin(std::vector<Seen> characters);
-    // The turns of the partitions that are awake and of the objects in
-    // them, lowest column and lowest id first.
-    void take_turns();
+    // The turns of the objects that are used, in the order given, but for
+    // those that cannot be; and then of the partitions that are awake and
+    // of the objects in them, lowest column and lowest id first.
+    void take_turns(const std::vector<Use>& uses);
     // The tick ends: what each turn asked for is done, in the order the
     // turns were taken, or none of it is; and what was said is on its way.
     void end();
@@ -267,6 +282,11 @@ public:
     [[nodiscard]] std::vector<Seen> all() const;
     [[nodiscard]] std::vector<Seen> held(ObjectId by) const;
     [[nodiscard]] const Value* carried(ObjectId id, std::string_view name) const;
+    // What a character whose feet are at a place would use of what lies
+    // there: the nearest that can be used and is within its reach, and is
+    // not behind it unless it is at its feet.
+    [[nodiscard]] std::optional<ObjectId> to_use(const world::Position& feet,
+                                                 world::Vec3 facing) const;
 
     [[nodiscard]] ObjectsKept save() const;
     void restore(const ObjectsKept& kept);
@@ -317,6 +337,7 @@ private:
     [[nodiscard]] bool beside(world::Sector column, world::Sector other) const;
     [[nodiscard]] bool can(const Asked& asked) const;
     void done(Asked asked);
+    void take_use(const Use& use);
     void put(Object made);
     [[nodiscard]] Object take(ObjectId id);
     void destroy(ObjectId id);

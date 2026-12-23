@@ -52,10 +52,16 @@ constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
 // the things they ask to do in it, a bit for each. Whole numbers, so that
 // an input is the same on every machine and small to record or send. What
 // comes of it is for the rules the character is under (see the modes).
+//
+// And an object to use, if any (Kind::used), with another that they hold,
+// if any: which ones, and not the button that was pressed, so that what is
+// used is what the player saw they would use.
 struct Input {
     std::int8_t move_x = 0; // east; 127 is full speed, -127 full speed west
     std::int8_t move_z = 0; // south
     std::uint8_t buttons = 0;
+    ObjectId use = 0;
+    ObjectId with = 0;
 
     bool operator==(const Input&) const = default;
 };
@@ -75,9 +81,22 @@ constexpr std::uint8_t kFlying = 1;
 // What to ask of a character on one tick when what was asked on two, one
 // after the other, has to be taken at once: it goes where the later one
 // said, with every button that either held, so that a press is not lost.
+// It uses one thing in a tick: the later, if there are two.
 [[nodiscard]] constexpr Input merged(Input earlier, Input later) {
     later.buttons |= earlier.buttons;
+    if (later.use == 0) {
+        later.use = earlier.use;
+        later.with = earlier.with;
+    }
     return later;
+}
+
+// What is asked in the ticks after one, for as long as nothing more has been
+// heard: the same, but for what is done once each time it is asked.
+[[nodiscard]] constexpr Input going_on(Input input) {
+    input.use = 0;
+    input.with = 0;
+    return input;
 }
 
 // Which character: a player's character is an object, and has an object's id,
@@ -363,6 +382,9 @@ public:
     // keeping those that are awake.
     [[nodiscard]] std::vector<Rested> columns() const;
     [[nodiscard]] const Value* carried(ObjectId id, std::string_view name) const;
+    // What a player's character would use if it used what is before it
+    // (Objects::to_use), for its player to be shown and to ask for.
+    [[nodiscard]] std::optional<ObjectId> to_use(CharacterId id) const;
 
     // How far straight down the ground is from a point near a character,
     // in the ground gathered round it, if it is within `reach`. Zero if the

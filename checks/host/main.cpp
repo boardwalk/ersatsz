@@ -431,6 +431,11 @@ bool holds(const sim::Simulation& simulation, sim::CharacterId who, std::uint64_
            keys_of(simulation, simulation.held(who), lock) == 1;
 }
 
+// What is asked of a character that goes west and uses what it comes to.
+sim::Input west_using(const sim::Simulation& simulation, sim::CharacterId who) {
+    return {.move_x = -127, .use = simulation.to_use(who).value_or(0)};
+}
+
 // A client some way off that only follows: a telling takes `kAway` ticks
 // to reach it, and its word of how far it has got as long to come back.
 struct Followed {
@@ -532,6 +537,7 @@ void checks_telling_again() {
 void checks_key_kept() {
     constexpr std::uint64_t kLock = 7;
     int lost = 0;
+    int taken = 0;
     for (int leaves = 0; leaves < 30; ++leaves) {
         world::Level level = floor_level();
         put_lock(level, kLock);
@@ -540,8 +546,11 @@ void checks_key_kept() {
         static_cast<void>(
             asked(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
         for (int tick = 0; tick < leaves; ++tick) {
-            host.link()->asked.emplace_back(session::Input{.seat = 1, .input = {.move_x = -127}});
+            const sim::CharacterId who = host.simulation().characters().front();
+            host.link()->asked.emplace_back(
+                session::Input{.seat = 1, .input = west_using(host.simulation(), who)});
             host.tick();
+            taken += holds(host.simulation(), who, kLock) ? 1 : 0;
         }
         static_cast<void>(asked(host, game::Leave{.seat = 1}));
         host.tick();
@@ -554,8 +563,9 @@ void checks_key_kept() {
         host.tick();
         lost += lies(host.simulation(), kLock) ? 0 : 1;
     }
-    expect(lost == 0, "a key lies where it lay whenever the one who was taking it leaves, at "
-                      "rest while nobody is in and there again for the next who comes");
+    expect(lost == 0 && taken > 0,
+           "a key lies where it lay whenever the one who was taking it leaves, at "
+           "rest while nobody is in and there again for the next who comes");
 }
 
 // What players do to a level on its own is left alone by those who come,
@@ -581,7 +591,8 @@ void checks_level_shared() {
     expect(apart(simulation.character(taker).feet, simulation.character(stander).feet) > 1.0F,
            "a player who joins when another has left is put clear of those who are in");
     for (int tick = 0; tick < 40 && !holds(simulation, taker, kLock); ++tick) {
-        host.link()->asked.emplace_back(session::Input{.seat = 1, .input = {.move_x = -127}});
+        host.link()->asked.emplace_back(
+            session::Input{.seat = 1, .input = west_using(simulation, taker)});
         host.tick();
     }
     static_cast<void>(
@@ -592,9 +603,99 @@ void checks_level_shared() {
            "one player put down again leaves what another holds alone");
     static_cast<void>(asked(host, game::Leave{.seat = 1}));
     expect(lies(simulation, kLock), "and a key lies where it lay once its holder has left");
-    host.tick();
+    for (int tick = 0; tick < 10; ++tick) {
+        host.tick();
+    }
     expect(follower.in_step(host) && follower.ticks > 5,
            "and through keys taken and put back, the simulation that follows stands as the host's");
+}
+
+// A kind for these checks, which counts how many times it has been used.
+class Bell final : public sim::Kind {
+public:
+    void step(sim::Turn& /*turn*/) const override {}
+    [[nodiscard]] bool usable() const override {
+        return true;
+    }
+    void used(sim::Turn& turn, sim::ObjectId /*who*/, sim::ObjectId /*with*/) const override {
+        const sim::Value* rung = turn.carried(turn.self(), "rung");
+        const double* times = rung != nullptr ? std::get_if<double>(rung) : nullptr;
+        turn.carry(turn.self(), "rung", (times != nullptr ? *times : 0.0) + 1.0);
+    }
+};
+
+// How a player who uses things some way off gets on: whether what they use
+// is used at once for them, and then by the host; and how many times the
+// host had something used that they asked to use `kTimes` times.
+struct Rung {
+    static constexpr int kTimes = 40;
+    bool at_once = false;
+    bool then = false;
+    double times = 0.0;
+};
+
+Rung ring(const session::LagSetup& setup) {
+    world::Level level = floor_level();
+    constexpr std::uint64_t kLock = 7;
+    put_lock(level, kLock);
+    level.contents.push_back({
+        .kind = "bell",
+        .at = world::moved(level.start, {0.0F, 0.0F, 1.0F}),
+        .carrying = {},
+    });
+    sim::Kinds kinds = game::kinds();
+    kinds.emplace("bell", std::make_unique<Bell>());
+    session::Server host(
+        game::host(std::move(level), std::nullopt, nullptr, false, {}, std::move(kinds)));
+    static_cast<void>(heard(host));
+    Far far(host, setup);
+    far.lag.link()->asked.emplace_back(
+        game::Join{.seat = 1, .character = std::nullopt, .name = {}});
+    const auto turns = [&](int count) {
+        for (int tick = 0; tick < count; ++tick) {
+            far.turn(host);
+        }
+    };
+    turns(150);
+    const auto found = [&](std::string_view kind) {
+        const std::vector<sim::Seen> all = host.simulation().objects();
+        const auto at = std::ranges::find(all, kind, &sim::Seen::kind);
+        return at != all.end() ? at->id : 0;
+    };
+    const sim::ObjectId bell = found("bell");
+    if (far.welcomes.size() != 1 || bell == 0 || far.ahead.simulation() == nullptr) {
+        return {};
+    }
+    const sim::CharacterId who = far.welcomes.front().character;
+    // The key first, while the client's rules are all the host's: it knows
+    // no bell.
+    Rung rung;
+    far.turn(host, {{1, sim::Input{.use = found("key")}}});
+    rung.at_once = holds(*far.ahead.simulation(), who, kLock) && lies(host.simulation(), kLock);
+    turns(30);
+    rung.then = holds(host.simulation(), who, kLock);
+    for (int tick = 0; tick < Rung::kTimes * 7; ++tick) {
+        far.turn(host, {{1, sim::Input{.use = tick % 7 == 0 ? bell : 0}}});
+    }
+    turns(60);
+    const sim::Value* value = host.simulation().carried(bell, "rung");
+    const double* times = value != nullptr ? std::get_if<double>(value) : nullptr;
+    rung.times = times != nullptr ? *times : 0.0;
+    return rung;
+}
+
+// What a player asks to use is used once for each time they ask, however far
+// off they are: not again when what they ask is sent again, or when the
+// host hears nothing and has them go on as they were. Where much is lost,
+// what they ask may be too, and is never had twice.
+void checks_used_once() {
+    const Rung far = ring({.delay = 4, .jitter = 0, .loss = 0.0F, .seed = 5});
+    expect(far.at_once && far.then,
+           "what a player uses is used at once for them, and then by the host");
+    expect(far.times == Rung::kTimes, "and is used once for each time they ask");
+    const Rung lossy = ring({.delay = 4, .jitter = 2, .loss = 0.1F, .seed = 5});
+    expect(lossy.times <= Rung::kTimes && lossy.times >= Rung::kTimes * 0.9,
+           "and never more than once, over a way that loses and mixes up what is sent");
 }
 
 // A client three ticks from the host each way, by itself: what its player
@@ -2241,6 +2342,7 @@ int run(const char* map_path) {
     checks_telling_again();
     checks_key_kept();
     checks_level_shared();
+    checks_used_once();
     checks_flying();
     checks_ahead_alone();
     checks_ahead_together();

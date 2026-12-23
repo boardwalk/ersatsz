@@ -166,7 +166,8 @@ Ahead::Guess Ahead::guess(std::uint64_t tick) const {
     const auto sent = sent_.find(tick);
     for (const game::Entity id : ahead_->simulation().characters()) {
         const auto last = last_.inputs.find(id);
-        game::Input input = last == last_.inputs.end() ? game::Input{} : last->second;
+        game::Input input =
+            last == last_.inputs.end() ? game::Input{} : game::going_on(last->second);
         const auto seat = seats_.find(id);
         if (sent != sent_.end() && seat != seats_.end()) {
             const auto asked = sent->second.find(seat->second);
@@ -239,7 +240,9 @@ void Ahead::tick(const std::map<Seat, game::Input>& asked) {
         std::map<Seat, game::Input>& sending = sent_[tick];
         for (const auto& [seat, input] : asked) {
             const auto kept = kept_.find(seat);
-            sending[seat] = kept == kept_.end() ? input : game::merged(kept->second, input);
+            // What is asked once is asked in the first of them.
+            const game::Input now = taken == 0 ? input : game::going_on(input);
+            sending[seat] = kept == kept_.end() ? now : game::merged(kept->second, now);
         }
         kept_.clear();
         look_ahead(tick);

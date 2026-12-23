@@ -41,6 +41,12 @@
 // always takes a tick, and two that would change the same object in one
 // tick cannot both.
 //
+// An object of some kinds can be used by a player's character: its kind has
+// a rule for that too, which is a turn of the object's like any other,
+// taken in the tick in which it is used. Those turns come before all the
+// others, so that what a player does is not shut out by what an object
+// does to itself.
+//
 // Each partition has a rule of its own, with the same shape: it has a turn
 // each tick before the objects in it, and is what the world speaks to.
 namespace sim {
@@ -165,6 +171,15 @@ public:
     Kind& operator=(Kind&&) = delete;
 
     virtual void step(Turn& turn) const = 0;
+
+    // Whether an object of the kind can be used, and what comes of it: a
+    // turn of the object that is used, by a player's character, `who`,
+    // that is by it or holds it; and with another object that `who`
+    // holds, or with nought. What is used says what that does to either.
+    [[nodiscard]] virtual bool usable() const {
+        return false;
+    }
+    virtual void used(Turn& /*turn*/, ObjectId /*who*/, ObjectId /*with*/) const {}
 };
 
 // The kinds there are, by name: what whoever makes a simulation gives it.
