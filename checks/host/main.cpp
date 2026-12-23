@@ -925,11 +925,11 @@ public:
     End(Wires& wires, const net::Address& at) : wires_(wires), at_(at) {}
 
     void send(const net::Address& to, std::string_view bytes) override {
-        if (wires_.chance.next() % 1000 < wires_.loss) {
+        if (wires_.chance.get_next() % 1000 < wires_.loss) {
             return;
         }
         const std::uint64_t more =
-            wires_.jitter > 0 ? wires_.chance.next() % (wires_.jitter + 1) : 0;
+            wires_.jitter > 0 ? wires_.chance.get_next() % (wires_.jitter + 1) : 0;
         wires_.crossing[to].push_back(
             {.due = wires_.now + 1 + more, .from = at_, .bytes = std::string(bytes)});
     }
@@ -1383,11 +1383,12 @@ void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
         // one that says the same realm and shows another key is another.
         const account::HostKey here{1};
         const account::HostKey there{2};
-        expect(account::realm_at(realm, here) == account::realm_at(realm, here) &&
-                   account::realm_at(realm, here) != account::realm_at(realm, there) &&
-                   account::realm_at(realm, here) != realm,
+        expect(account::make_client_realm(realm, here) == account::make_client_realm(realm, here) &&
+                   account::make_client_realm(realm, here) !=
+                       account::make_client_realm(realm, there) &&
+                   account::make_client_realm(realm, here) != realm,
                "a realm is another to a client for each key a host shows");
-        ann = account::proof_of(realm, "ann", "a password of ann's");
+        ann = account::make_proof(realm, "ann", "a password of ann's");
         // The host makes nothing of a proof but to know it again.
         const account::Proof bob{7, 7, 7};
         const Answered made =
@@ -1489,19 +1490,19 @@ void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
     }
     // Let to fly, as the store tool would have it.
     account::Account kept;
-    const std::optional<std::string> bytes = again->state.store->get(account::key_of("ann"));
+    const std::optional<std::string> bytes = again->state.store->get(account::make_key("ann"));
     const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
     expect(value && record::read_value(*value, kept) && kept.characters == std::vector{anns} &&
                again->state.realm == realm,
            "an account is kept with the world, with its characters, and the world's realm is");
     kept.flags.emplace_back(account::kAdmin);
     store::Batch batch;
-    batch.put(account::key_of("ann"), record::write_cbor(record::make_value(kept)));
+    batch.put(account::make_key("ann"), record::write_cbor(record::make_value(kept)));
     again->state.store->write(std::move(batch));
     session::Server host(
         game::create_host(std::move(again->level), std::move(again->state), map, false));
     const std::shared_ptr<session::Link> link = host.connect();
-    const account::Proof wrong = account::proof_of(realm, "ann", "not the password");
+    const account::Proof wrong = account::make_proof(realm, "ann", "not the password");
     const Answered denied =
         ask(host, *link, {game::Login{.seat = 1, .name = "ann", .proof = wrong}});
     const Answered back =

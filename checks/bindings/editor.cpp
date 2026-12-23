@@ -82,16 +82,16 @@ public:
     }
 
     void ask(const interface::Request& asked) {
-        expect(editor_.request(asked, 0), "what is the editor's to do is done by it");
+        expect(editor_.handle_request(asked, 0), "what is the editor's to do is done by it");
     }
     bool hear(const SDL_Event& event) {
-        return editor_.takes(event);
+        return editor_.handle(event);
     }
     void wait(Uint64 now) {
-        editor_.waited(now);
+        editor_.update(now);
     }
     [[nodiscard]] interface::Controls told() const {
-        return editor_.tell(0).value_or(interface::Controls{});
+        return editor_.describe_controls(0).value_or(interface::Controls{});
     }
     [[nodiscard]] interface::EditedControl edited() const {
         return told().editing.value_or(interface::EditedControl{});
@@ -103,17 +103,18 @@ private:
 
 std::string texts_of(const bindings::Action& action) {
     std::string all;
-    for (const bindings::Binding& binding : action.bound()) {
-        all += (all.empty() ? "" : " | ") + bindings::text_of(binding);
+    for (const bindings::Binding& binding : action.get_bindings()) {
+        all += (all.empty() ? "" : " | ") + bindings::write_binding(binding);
     }
     return all;
 }
 
 void checks_labels() {
     const auto label = [](const char* text, SDL_GamepadType type) {
-        const std::optional<bindings::Binding> binding = bindings::binding_of(text);
-        return binding && bindings::text_of(*binding) == text ? bindings::label_of(*binding, type)
-                                                              : std::string("wrong");
+        const std::optional<bindings::Binding> binding = bindings::parse_binding(text);
+        return binding && bindings::write_binding(*binding) == text
+                   ? bindings::make_label(*binding, type)
+                   : std::string("wrong");
     };
     expect(label("pad:l1+south", SDL_GAMEPAD_TYPE_PS5) == "L1 + Cross" &&
                label("pad:l1+south", SDL_GAMEPAD_TYPE_XBOXONE) == "LB + A" &&

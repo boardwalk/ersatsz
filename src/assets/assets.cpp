@@ -25,7 +25,7 @@ bool is_hash(std::string_view text) {
 
 } // namespace
 
-std::filesystem::path program_folder() {
+std::filesystem::path get_program_folder() {
     std::error_code error;
 #ifdef __APPLE__
     std::array<char, 4096> path{};
@@ -55,9 +55,9 @@ std::filesystem::path program_folder() {
     return std::filesystem::current_path(error);
 }
 
-std::optional<std::filesystem::path> carried(std::string_view name) {
+std::optional<std::filesystem::path> find_bundled(std::string_view name) {
     std::error_code error;
-    for (std::filesystem::path folder = program_folder();; folder = folder.parent_path()) {
+    for (std::filesystem::path folder = get_program_folder();; folder = folder.parent_path()) {
         std::filesystem::path there = folder / "assets" / name;
         if (std::filesystem::exists(there, error)) {
             return there;
@@ -69,20 +69,20 @@ std::optional<std::filesystem::path> carried(std::string_view name) {
 }
 
 std::filesystem::path find(std::string_view name) {
-    if (std::optional<std::filesystem::path> there = carried(name)) {
+    if (std::optional<std::filesystem::path> there = find_bundled(name)) {
         return *there;
     }
-    if (const std::optional<Manifest> fetched = manifest()) {
-        for (const Fetched& file : fetched->files) {
+    if (const std::optional<Manifest> fetched = load_manifest()) {
+        for (const FetchedFile& file : fetched->files) {
             if (file.name == name) {
-                return cache() / file.hash;
+                return get_cache_folder() / file.hash;
             }
         }
     }
-    return program_folder() / "assets" / name;
+    return get_program_folder() / "assets" / name;
 }
 
-std::optional<Manifest> manifest_of(std::string_view text) {
+std::optional<Manifest> parse_manifest(std::string_view text) {
     Manifest manifest;
     std::istringstream lines{std::string(text)};
     std::string line;
@@ -97,45 +97,43 @@ std::optional<Manifest> manifest_of(std::string_view text) {
         }
         std::string more;
         if (first == "from") {
-            if (!(words >> manifest.from) || (words >> more)) {
+            if (!(words >> manifest.base_url) || (words >> more)) {
                 return std::nullopt;
             }
-            if (!manifest.from.ends_with('/')) {
-                manifest.from += '/';
+            if (!manifest.base_url.ends_with('/')) {
+                manifest.base_url += '/';
             }
             continue;
         }
-        Fetched file;
+        FetchedFile file;
         file.name = first;
         if (!(words >> file.size >> file.hash) || (words >> more) || !is_hash(file.hash)) {
             return std::nullopt;
         }
         manifest.files.push_back(std::move(file));
     }
-    if (manifest.from.empty() && !manifest.files.empty()) {
+    if (manifest.base_url.empty() && !manifest.files.empty()) {
         return std::nullopt;
     }
     return manifest;
 }
 
-std::optional<Manifest> manifest() {
-    const std::optional<std::filesystem::path> file = carried("fetched.txt");
+std::optional<Manifest> load_manifest() {
+    const std::optional<std::filesystem::path> file = find_bundled("fetched.txt");
     if (!file) {
         return std::nullopt;
     }
     const std::optional<std::string> text = files::read(*file);
-    return text ? manifest_of(*text) : std::nullopt;
+    return text ? parse_manifest(*text) : std::nullopt;
 }
 
-std::filesystem::path cache() {
+std::filesystem::path get_cache_folder() {
     std::filesystem::path base;
 #ifdef __APPLE__
     if (const char* home = std::getenv("HOME"); home != nullptr) {
         base = std::filesystem::path(home) / "Library" / "Caches";
     }
 #elif defined(_WIN32)
-    // The user's own folder on this machine, kept apart from what follows
-    // them from one machine to another.
     if (const char* local = std::getenv("LOCALAPPDATA"); local != nullptr) {
         base = local;
     }

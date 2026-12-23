@@ -23,7 +23,7 @@ enum class Shape : std::uint8_t { Round, Square };
 
 const settings::Section kShapes("shapes", "Settings to check with.");
 const settings::Number kSize(kShapes, "size", 2.5F, 0.0F, 10.0F, "how big");
-const settings::Truth kShown(kShapes, "shown", true, "whether it is shown");
+const settings::Boolean kShown(kShapes, "shown", true, "whether it is shown");
 const settings::Choice<Shape> kShape(kShapes, "shape", Shape::Round,
                                      {{"round", Shape::Round}, {"square", Shape::Square}},
                                      "what it looks like");
@@ -102,8 +102,8 @@ void checks_file(const std::filesystem::path& folder) {
     settings::load(file);
     expect(at_defaults() && text_of(file) == broken,
            "a file that cannot be run is not used, and is left as it is");
-    settings::Given four;
-    four.value = 4.0;
+    settings::Value four;
+    four.content = 4.0;
     expect(settings::set(kSize, four, true).has_value() && kSize.get() == 4.0F &&
                text_of(file) == broken,
            "a setting kept while the file cannot be run is in force, and the file is left as it "
@@ -119,8 +119,8 @@ void checks_file(const std::filesystem::path& folder) {
     settings::load(file);
     expect(kSize.get() == 6.0F && has(text_of(file), "        size = 6, -- default 2.5\n"),
            "what the script works out is used, and written as the value it came to");
-    settings::Given square;
-    square.value = std::string("square");
+    settings::Value square;
+    square.content = std::string("square");
     expect(!settings::set(kShape, square, true).has_value() &&
                has(text_of(file), "        size = 6, -- default 2.5\n") &&
                has(text_of(file), R"(        shape = "square", -- default "round")"),
@@ -135,23 +135,23 @@ void checks_file(const std::filesystem::path& folder) {
     // a setting that waits for the next start waits.
     write(file, "return { shapes = { size = 1, count = 2 } }\n");
     settings::load(file);
-    const std::uint32_t before = kShapes.changes();
-    const std::uint32_t other = kMore.changes();
+    const std::uint32_t before = kShapes.count_changes();
+    const std::uint32_t other = kMore.count_changes();
     write(file, "return { shapes = { size = 7, count = 8 }, more = { speed = 0.15 } }\n");
-    settings::reread();
-    expect(kSize.get() == 7.0F && kCount.get() == 2.0F && kShapes.changes() == before + 1 &&
-               kMore.changes() == other,
+    settings::reload();
+    expect(kSize.get() == 7.0F && kCount.get() == 2.0F && kShapes.count_changes() == before + 1 &&
+               kMore.count_changes() == other,
            "a change while running is taken, but not by a setting that waits for the next start");
     write(file, "return { shapes = { size = 7, count = 2 }, more = { speed = 2 } }\n");
-    settings::reread();
-    expect(kSize.get() == 7.0F && kSpeed.get() == 0.15F && kMore.changes() == other,
+    settings::reload();
+    expect(kSize.get() == 7.0F && kSpeed.get() == 0.15F && kMore.count_changes() == other,
            "a wrong value while running keeps the one in force");
     write(file, "return {\n");
-    settings::reread();
+    settings::reload();
     expect(kSize.get() == 7.0F, "a file that cannot be run while running changes nothing");
     write(file, "return { shapes = { count = 2 } }\n");
-    settings::reread();
-    expect(kSize.get() == 2.5F && kShapes.changes() == before + 2,
+    settings::reload();
+    expect(kSize.get() == 2.5F && kShapes.count_changes() == before + 2,
            "a setting taken out of the file while running goes back to its default");
 }
 

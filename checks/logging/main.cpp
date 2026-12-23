@@ -21,28 +21,29 @@
 
 namespace {
 
+using logging::find_level;
 using logging::Level;
-using logging::level_of;
 
 using check::expect;
 
 void checks_filter() {
-    expect(level_of("", "net") == Level::Info, "with nothing said, a tag is at info");
-    expect(level_of("warn", "net") == Level::Warn && level_of("off", "sim.objects") == Level::Off,
+    expect(find_level("", "net") == Level::Info, "with nothing said, a tag is at info");
+    expect(find_level("warn", "net") == Level::Warn &&
+               find_level("off", "sim.objects") == Level::Off,
            "a level alone is for every tag");
     const char* some = "warn,net=debug,net.pack=error";
-    expect(level_of(some, "net") == Level::Debug && level_of(some, "net.udp") == Level::Debug,
+    expect(find_level(some, "net") == Level::Debug && find_level(some, "net.udp") == Level::Debug,
            "a name's level is for its tag and those under it");
-    expect(level_of(some, "network") == Level::Warn && level_of(some, "sim") == Level::Warn,
+    expect(find_level(some, "network") == Level::Warn && find_level(some, "sim") == Level::Warn,
            "and not for a tag that only begins as it does, or another");
-    expect(level_of(some, "net.pack") == Level::Error &&
-               level_of(some, "net.pack.deep") == Level::Error &&
-               level_of("net.pack=error,net=debug,warn", "net.pack") == Level::Error,
+    expect(find_level(some, "net.pack") == Level::Error &&
+               find_level(some, "net.pack.deep") == Level::Error &&
+               find_level("net.pack=error,net=debug,warn", "net.pack") == Level::Error,
            "the longest name that fits is the one that counts, in whatever order");
     std::string wrong;
     const char* garbled = "loud,net=trace,=warn,sim=,,debug=info";
-    expect(level_of(garbled, "net", &wrong) == Level::Trace &&
-               level_of(garbled, "sim") == Level::Info && wrong == "loud, =warn, sim=",
+    expect(find_level(garbled, "net", &wrong) == Level::Trace &&
+               find_level(garbled, "sim") == Level::Info && wrong == "loud, =warn, sim=",
            "what is not understood in a filter is left out of it and named");
 }
 
@@ -57,14 +58,15 @@ bool has(const std::string& text, const char* part) {
 void checks_written(const std::filesystem::path& file) {
     const logging::Tag quiet("check");
     const logging::Tag loud("check.loud");
-    expect(quiet.on(Level::Warn) && !quiet.on(Level::Info) && loud.on(Level::Trace),
+    expect(quiet.is_enabled(Level::Warn) && !quiet.is_enabled(Level::Info) &&
+               loud.is_enabled(Level::Trace),
            "a tag has the level the environment's filter gives it");
-    expect(logging::to(file), "the log is sent to a file");
-    logging::info(quiet, "not wanted");
-    logging::warn(quiet, "{} of {}", 3, "four");
-    logging::trace(loud, "step {:.2f}", 0.5);
+    expect(logging::write_to_file(file), "the log is sent to a file");
+    logging::log_info(quiet, "not wanted");
+    logging::log_warning(quiet, "{} of {}", 3, "four");
+    logging::log_trace(loud, "step {:.2f}", 0.5);
     // An error is in the file at once; the lines before it with it.
-    logging::error(quiet, "the last");
+    logging::log_error(quiet, "the last");
     const std::string text = text_of(file);
     expect(has(text, " warn  check: 3 of four\n") && has(text, " trace check.loud: step 0.50\n") &&
                has(text, " error check: the last\n"),

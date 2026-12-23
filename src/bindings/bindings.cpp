@@ -56,17 +56,13 @@ namespace {
 
 const logging::Tag kLog("bindings");
 
-// A tap is shorter than this, in seconds; and holding is this long unless the
-// binding says, from the least to the most it can.
-constexpr float kTapLongest = 0.3F;
-constexpr float kHoldLeast = 0.1F;
-constexpr float kHoldMost = 5.0F;
-// A button held while the mouse moves this many pixels, if it is the mouse's
-// or is held for moving it, was held for that.
-constexpr float kDragged = 4.0F;
+constexpr float kMaxTapSeconds = 0.3F;
+constexpr float kMinHoldSeconds = 0.1F;
+constexpr float kMaxHoldSeconds = 5.0F;
+// Moving the mouse this far with a button held counts as using the button.
+constexpr float kDragPixels = 4.0F;
 
-// The buttons of a gamepad in the order of SDL_GamepadButton, and after them
-// the triggers, those of the mouse from SDL_BUTTON_LEFT, and the wheel.
+// In the order of SDL_GamepadButton, and then the triggers.
 constexpr std::array<std::string_view, SDL_GAMEPAD_BUTTON_COUNT + 2> kPadNames = {
     "south",
     "east",
@@ -101,9 +97,8 @@ constexpr std::array<std::string_view, 7> kMouseNames = {
     "left", "middle", "right", "x1", "x2", "wheel_up", "wheel_down",
 };
 
-// A key as the file names it: as SDL does by where it is, in lower case with
-// '_' for ' ', and with words for the two signs the file has another use for.
-std::string key_name(SDL_Scancode code) {
+// SDL's name in lower case. Commas and pluses have a meaning in the file.
+std::string make_key_name(SDL_Scancode code) {
     std::string name;
     for (const char c : std::string_view(SDL_GetScancodeName(code))) {
         if (c == ',') {
@@ -117,9 +112,9 @@ std::string key_name(SDL_Scancode code) {
     return name;
 }
 
-std::optional<Button> key_of(std::string_view name) {
+std::optional<Button> find_key(std::string_view name) {
     for (int code = SDL_SCANCODE_UNKNOWN + 1; !name.empty() && code < SDL_SCANCODE_COUNT; ++code) {
-        if (key_name(static_cast<SDL_Scancode>(code)) == name) {
+        if (make_key_name(static_cast<SDL_Scancode>(code)) == name) {
             return static_cast<Button>(code);
         }
     }
@@ -127,8 +122,8 @@ std::optional<Button> key_of(std::string_view name) {
 }
 
 template <std::size_t N>
-std::optional<Button> named(const std::array<std::string_view, N>& names, Button first,
-                            std::string_view name) {
+std::optional<Button> find_button(const std::array<std::string_view, N>& names, Button first,
+                                  std::string_view name) {
     const auto found = std::ranges::find(names, name);
     if (found == names.end()) {
         return std::nullopt;
@@ -138,7 +133,7 @@ std::optional<Button> named(const std::array<std::string_view, N>& names, Button
 
 using Input = decltype(Binding::input);
 
-std::optional<Input> pad_input(std::string_view name) {
+std::optional<Input> parse_pad_input(std::string_view name) {
     if (name == "left_stick") {
         return Stick::Left;
     }
@@ -146,21 +141,21 @@ std::optional<Input> pad_input(std::string_view name) {
         return Stick::Right;
     }
     if (name == "dpad") {
-        return Four{
-            pad(SDL_GAMEPAD_BUTTON_DPAD_UP),
-            pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT),
-            pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN),
-            pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT),
+        return FourButtons{
+            get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_UP),
+            get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_LEFT),
+            get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_DOWN),
+            get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT),
         };
     }
-    return named(kPadNames, kFirstPad, name);
+    return find_button(kPadNames, kFirstPad, name);
 }
 
-std::optional<Input> four_keys(std::string_view names) {
-    Four four{};
+std::optional<Input> parse_four_keys(std::string_view names) {
+    FourButtons four{};
     std::size_t count = 0;
     for (const auto part : std::views::split(names, ',')) {
-        const std::optional<Button> key = key_of(std::string_view(part.begin(), part.end()));
+        const std::optional<Button> key = find_key(std::string_view(part.begin(), part.end()));
         if (!key || count == four.size()) {
             return std::nullopt;
         }
@@ -170,7 +165,7 @@ std::optional<Input> four_keys(std::string_view names) {
     return count == four.size() ? std::optional<Input>(four) : std::nullopt;
 }
 
-template <typename List, typename One> bool contains(const List& list, const One& one) {
+template <typename List, typename One> bool has_item(const List& list, const One& one) {
     return std::ranges::find(list, one) != std::ranges::end(list);
 }
 
@@ -178,27 +173,25 @@ bool is_wheel(Button button) {
     return button == kWheelUp || button == kWheelDown;
 }
 
-// What is named after a device's name and a colon.
-std::optional<Input> input_of(std::string_view device, std::string_view name) {
+std::optional<Input> parse_input(std::string_view device, std::string_view name) {
     if (device == "key") {
-        return key_of(name);
+        return find_key(name);
     }
     if (device == "keys") {
-        return four_keys(name);
+        return parse_four_keys(name);
     }
     if (device == "pad") {
-        return pad_input(name);
+        return parse_pad_input(name);
     }
     if (device == "mouse") {
         return name == "motion" ? std::optional<Input>(Motion{})
-                                : named(kMouseNames, kFirstMouse + SDL_BUTTON_LEFT, name);
+                                : find_button(kMouseNames, kFirstMouse + SDL_BUTTON_LEFT, name);
     }
     return std::nullopt;
 }
 
-// Takes the way of pressing off the end of a binding's text, if it has one,
-// and puts it in the binding. Whether what was there was one.
-bool take_way(std::string_view& text, Binding& binding) {
+// Removes "(tap)" or "(hold 1)" from the end. Returns false if it is invalid.
+bool take_press_kind(std::string_view& text, Binding& binding) {
     if (!text.ends_with(')')) {
         return true;
     }
@@ -206,30 +199,29 @@ bool take_way(std::string_view& text, Binding& binding) {
     if (open == std::string_view::npos) {
         return false;
     }
-    const std::string_view way = text.substr(open + 2, text.size() - open - 3);
+    const std::string_view kind = text.substr(open + 2, text.size() - open - 3);
     text = text.substr(0, open);
-    if (way == "tap") {
-        binding.way = Way::Tap;
+    if (kind == "tap") {
+        binding.press_kind = PressKind::Tap;
         return true;
     }
-    binding.way = Way::Hold;
-    binding.hold = kHold;
-    if (way == "hold") {
+    binding.press_kind = PressKind::Hold;
+    binding.hold_seconds = kDefaultHoldSeconds;
+    if (kind == "hold") {
         return true;
     }
     constexpr std::string_view kFor = "hold ";
-    if (!way.starts_with(kFor)) {
+    if (!kind.starts_with(kFor)) {
         return false;
     }
-    const std::string number(way.substr(kFor.size()));
+    const std::string number(kind.substr(kFor.size()));
     const char* const end = number.data() + number.size();
-    const auto [read, failed] = std::from_chars(number.data(), end, binding.hold);
-    return failed == std::errc() && read == end && binding.hold >= kHoldLeast &&
-           binding.hold <= kHoldMost;
+    const auto [read, failed] = std::from_chars(number.data(), end, binding.hold_seconds);
+    return failed == std::errc() && read == end && binding.hold_seconds >= kMinHoldSeconds &&
+           binding.hold_seconds <= kMaxHoldSeconds;
 }
 
-// Whether an input is one of a kind of action's.
-bool suits(const Binding& binding, Kind kind) {
+bool is_suitable(const Binding& binding, Kind kind) {
     if (std::holds_alternative<Button>(binding.input)) {
         return kind == Kind::Button;
     }
@@ -239,26 +231,26 @@ bool suits(const Binding& binding, Kind kind) {
     return kind != Kind::Button;
 }
 
-// Whether a button is one of a binding's own, with or without the rest.
-bool is_for(const Binding& binding, const Input& input) {
+// Also true for one of the four buttons of a direction.
+bool has_input(const Binding& binding, const Input& input) {
     const Button* button = std::get_if<Button>(&input);
-    const Four* four = std::get_if<Four>(&binding.input);
+    const FourButtons* four = std::get_if<FourButtons>(&binding.input);
     return binding.input == input ||
-           (button != nullptr && four != nullptr && contains(*four, *button));
+           (button != nullptr && four != nullptr && has_item(*four, *button));
 }
 
-float seconds_between(Uint64 from, Uint64 to) {
+float get_seconds_between(Uint64 from, Uint64 to) {
     return to > from ? static_cast<float>(static_cast<double>(to - from) * 1.0e-9) : 0.0F;
 }
 
 } // namespace
 
-std::optional<Binding> binding_of(std::string_view text) {
+std::optional<Binding> parse_binding(std::string_view text) {
     Binding binding;
-    if (!take_way(text, binding)) {
+    if (!take_press_kind(text, binding)) {
         return std::nullopt;
     }
-    // Each part is of the device named before it, if it names none.
+    // Later parts use the last device that was named.
     std::string_view device;
     std::vector<Input> inputs;
     for (const auto split : std::views::split(text, '+')) {
@@ -267,8 +259,8 @@ std::optional<Binding> binding_of(std::string_view text) {
             device = part.substr(0, colon);
             part = part.substr(colon + 1);
         }
-        const std::optional<Input> input = input_of(device, part);
-        if (!input || contains(inputs, *input)) {
+        const std::optional<Input> input = parse_input(device, part);
+        if (!input || has_item(inputs, *input)) {
             return std::nullopt;
         }
         inputs.push_back(*input);
@@ -283,21 +275,20 @@ std::optional<Binding> binding_of(std::string_view text) {
         if (button == nullptr || is_wheel(*button)) {
             return std::nullopt;
         }
-        binding.with.push_back(*button);
+        binding.modifiers.push_back(*button);
     }
-    // Only a button that can be held is tapped or held; and the mouse is left
-    // to point with unless something is held.
     const Button* button = std::get_if<Button>(&binding.input);
-    if ((binding.way != Way::Press && (button == nullptr || is_wheel(*button))) ||
-        (std::holds_alternative<Motion>(binding.input) && binding.with.empty())) {
+    // The mouse needs a modifier, because it also moves the pointer.
+    if ((binding.press_kind != PressKind::Press && (button == nullptr || is_wheel(*button))) ||
+        (std::holds_alternative<Motion>(binding.input) && binding.modifiers.empty())) {
         return std::nullopt;
     }
     return binding;
 }
 
-std::string name_of(Button button) {
+std::string get_button_name(Button button) {
     if (button < kFirstPad) {
-        return "key:" + key_name(static_cast<SDL_Scancode>(button));
+        return "key:" + make_key_name(static_cast<SDL_Scancode>(button));
     }
     if (button < kFirstMouse) {
         return "pad:" + std::string(kPadNames.at(static_cast<std::size_t>(button) - kFirstPad));
@@ -308,15 +299,14 @@ std::string name_of(Button button) {
 
 namespace {
 
-// What an input is called, with its device's name and a colon before it.
-std::string input_name(const Input& input) {
+std::string write_input(const Input& input) {
     if (const Button* button = std::get_if<Button>(&input)) {
-        return name_of(*button);
+        return get_button_name(*button);
     }
     if (const Stick* stick = std::get_if<Stick>(&input)) {
         return *stick == Stick::Left ? "pad:left_stick" : "pad:right_stick";
     }
-    const Four* four = std::get_if<Four>(&input);
+    const FourButtons* four = std::get_if<FourButtons>(&input);
     if (four == nullptr) {
         return "mouse:motion";
     }
@@ -325,16 +315,15 @@ std::string input_name(const Input& input) {
     }
     std::string name = "keys:";
     for (const Button button : *four) {
-        name += (name.back() == ':' ? "" : ",") + key_name(static_cast<SDL_Scancode>(button));
+        name += (name.back() == ':' ? "" : ",") + make_key_name(static_cast<SDL_Scancode>(button));
     }
     return name;
 }
 
 } // namespace
 
-std::string text_of(const Binding& binding) {
+std::string write_binding(const Binding& binding) {
     std::string text;
-    // A part is of the device named before it, if it names none.
     std::string device;
     const auto add = [&](const std::string& name) {
         const std::size_t past = name.find(':') + 1;
@@ -342,21 +331,22 @@ std::string text_of(const Binding& binding) {
         text += name.substr(0, past) == device ? name.substr(past) : name;
         device = name.substr(0, past);
     };
-    for (const Button button : binding.with) {
-        add(name_of(button));
+    for (const Button button : binding.modifiers) {
+        add(get_button_name(button));
     }
-    add(input_name(binding.input));
-    if (binding.way == Way::Tap) {
+    add(write_input(binding.input));
+    if (binding.press_kind == PressKind::Tap) {
         text += " (tap)";
-    } else if (binding.way == Way::Hold) {
+    } else if (binding.press_kind == PressKind::Hold) {
         std::array<char, 32> hold{};
-        std::snprintf(hold.data(), hold.size(), " (hold %g)", static_cast<double>(binding.hold));
-        text += binding.hold == kHold ? " (hold)" : hold.data();
+        std::snprintf(hold.data(), hold.size(), " (hold %g)",
+                      static_cast<double>(binding.hold_seconds));
+        text += binding.hold_seconds == kDefaultHoldSeconds ? " (hold)" : hold.data();
     }
     return text;
 }
 
-std::optional<Device> device_of(const SDL_Event& event) {
+std::optional<Device> get_device(const SDL_Event& event) {
     switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
@@ -378,334 +368,344 @@ std::optional<Device> device_of(const SDL_Event& event) {
     }
 }
 
-// It is declared before the program begins, when running out of memory can
-// only end it.
+// Actions are globals, so running out of memory here ends the program anyway.
 // NOLINTNEXTLINE(bugprone-exception-escape)
 Action::Action(const Layer& layer, const char* name, Kind kind,
-               std::initializer_list<const char*> fallback, const char* help) noexcept
+               std::initializer_list<const char*> default_value, const char* help) noexcept
     : Setting(layer, name, help, settings::Reload::Live), layer_(layer), kind_(kind) {
-    std::optional<Bound> bound = understood({fallback.begin(), fallback.end()});
+    std::optional<BoundTexts> bound = parse_texts({default_value.begin(), default_value.end()});
     if (!bound) {
-        logging::error(kLog, "the action \"{}\" is declared bound to what it cannot be", name);
+        logging::log_error(kLog, "the action \"{}\" is declared bound to what it cannot be", name);
         std::abort();
     }
-    fallback_ = *std::move(bound);
-    value_ = fallback_;
-    staged_ = fallback_;
+    default_ = *std::move(bound);
+    value_ = default_;
+    prepared_ = default_;
     layer.actions_.push_back(this);
 }
 
-std::string Action::expected() const {
+std::string Action::describe_expected() const {
     return kind_ == Kind::Button
                ? R"(a list of buttons, as { "pad:south", "key:space" })"
                : R"(a list of directions, as { "pad:left_stick", "keys:w,a,s,d" })";
 }
 
-std::optional<Action::Bound> Action::understood(std::vector<std::string> texts) const {
-    Bound bound{.texts = std::move(texts), .to = {}};
+std::optional<Action::BoundTexts> Action::parse_texts(std::vector<std::string> texts) const {
+    BoundTexts bound{.texts = std::move(texts), .bindings = {}};
     for (const std::string& text : bound.texts) {
-        std::optional<Binding> binding = binding_of(text);
-        if (!binding || !suits(*binding, kind_)) {
+        std::optional<Binding> binding = parse_binding(text);
+        if (!binding || !is_suitable(*binding, kind_)) {
             return std::nullopt;
         }
-        bound.to.push_back(*std::move(binding));
+        bound.bindings.push_back(*std::move(binding));
     }
     return bound;
 }
 
-bool Action::stage(const settings::Given& given) const {
+bool Action::prepare(const settings::Value& value) const {
     std::vector<std::string> texts;
-    if (const std::string* one = std::get_if<std::string>(&given.value)) {
-        texts.push_back(*one);
-    } else if (const auto* list = std::get_if<settings::Given::Texts>(&given.value)) {
-        texts = *list;
+    if (const std::string* text = std::get_if<std::string>(&value.content)) {
+        texts.push_back(*text);
+    } else if (const auto* text_list = std::get_if<settings::Value::Texts>(&value.content)) {
+        texts = *text_list;
     } else {
         return false;
     }
-    std::optional<Bound> bound = understood(std::move(texts));
+    std::optional<BoundTexts> bound = parse_texts(std::move(texts));
     if (!bound) {
         return false;
     }
-    staged_ = *std::move(bound);
+    prepared_ = *std::move(bound);
     return true;
 }
 
-bool Player::all_down(const std::vector<Button>& buttons) const {
+bool Player::has_buttons_down(const std::vector<Button>& buttons) const {
     return std::ranges::all_of(buttons, [&](Button button) {
-        return std::ranges::any_of(
-            downs_, [&](const Down& down) { return down.down && down.button == button; });
+        return std::ranges::any_of(held_buttons_, [&](const HeldButton& held) {
+            return held.is_down && held.button == button;
+        });
     });
 }
 
-// What an input now does: of the highest layer that has it bound with what is
-// held, the bindings with the most held.
-std::vector<Player::Chosen> Player::chosen(const Input& input) const {
-    std::vector<Chosen> chosen;
+// Finds the highest layer with a match, and in it the bindings with the most
+// modifiers.
+std::vector<Player::ActiveBinding> Player::find_active_bindings(const Input& input) const {
+    std::vector<ActiveBinding> active;
     for (const Layer* layer : std::views::reverse(layers_)) {
         std::size_t most = 0;
-        for (const Action* action : layer->actions()) {
-            for (const Binding& binding : action->bound()) {
-                if (!is_for(binding, input) || !all_down(binding.with) ||
-                    binding.with.size() < most) {
+        for (const Action* action : layer->get_actions()) {
+            for (const Binding& binding : action->get_bindings()) {
+                if (!has_input(binding, input) || !has_buttons_down(binding.modifiers) ||
+                    binding.modifiers.size() < most) {
                     continue;
                 }
-                if (binding.with.size() > most) {
-                    most = binding.with.size();
-                    chosen.clear();
+                if (binding.modifiers.size() > most) {
+                    most = binding.modifiers.size();
+                    active.clear();
                 }
-                chosen.push_back({.action = action, .binding = &binding});
+                active.push_back({.action = action, .binding = &binding});
             }
         }
-        if (!chosen.empty()) {
+        if (!active.empty()) {
             break;
         }
     }
-    return chosen;
+    return active;
 }
 
-// Whether a button is held along with something in a layer in force.
-bool Player::goes_with_others(Button button) const {
+bool Player::is_modifier(Button button) const {
     return std::ranges::any_of(layers_, [&](const Layer* layer) {
-        return std::ranges::any_of(layer->actions(), [&](const Action* action) {
-            return std::ranges::any_of(action->bound(), [&](const Binding& binding) {
-                return contains(binding.with, button);
+        return std::ranges::any_of(layer->get_actions(), [&](const Action* action) {
+            return std::ranges::any_of(action->get_bindings(), [&](const Binding& binding) {
+                return has_item(binding.modifiers, button);
             });
         });
     });
 }
 
-// What was held along with something has been used for it.
-void Player::use(const std::vector<Chosen>& chosen) {
-    for (const Chosen& each : chosen) {
-        for (Down& down : downs_) {
-            down.used = down.used || contains(each.binding->with, down.button);
+// A modifier that was used does not do its own action on release.
+void Player::use_modifiers(const std::vector<ActiveBinding>& bindings) {
+    for (const ActiveBinding& active : bindings) {
+        for (HeldButton& held : held_buttons_) {
+            held.was_used = held.was_used || has_item(active.binding->modifiers, held.button);
         }
     }
 }
 
 std::vector<Press> Player::handle(const SDL_Event& event) {
-    // What was held for long enough before the event was done before it.
-    std::vector<Press> presses = waited(event.common.timestamp);
-    std::ranges::copy(happened(event), std::back_inserter(presses));
+    // Holds that ended before this event come first.
+    std::vector<Press> presses = update_holds(event.common.timestamp);
+    std::ranges::copy(process(event), std::back_inserter(presses));
     return presses;
 }
 
-std::vector<Press> Player::happened(const SDL_Event& event) {
+std::vector<Press> Player::process(const SDL_Event& event) {
     const Uint64 when = event.common.timestamp;
     switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
         if (event.key.scancode < SDL_SCANCODE_COUNT) {
-            return change(static_cast<Button>(event.key.scancode), event.key.down, event.key.repeat,
-                          when);
+            return handle_button(static_cast<Button>(event.key.scancode), event.key.down,
+                                 event.key.repeat, when);
         }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (event.button.button <= SDL_BUTTON_X2) {
-            return change(static_cast<Button>(kFirstMouse + event.button.button), event.button.down,
-                          false, when);
+            return handle_button(static_cast<Button>(kFirstMouse + event.button.button),
+                                 event.button.down, false, when);
         }
         break;
     case SDL_EVENT_MOUSE_MOTION:
-        move(event.motion);
+        handle_mouse_motion(event.motion);
         break;
     case SDL_EVENT_MOUSE_WHEEL:
         if (event.wheel.y != 0.0F) {
             std::vector<Press> presses;
-            const std::vector<Chosen> turned = chosen(event.wheel.y > 0.0F ? kWheelUp : kWheelDown);
-            use(turned);
+            const std::vector<ActiveBinding> turned =
+                find_active_bindings(event.wheel.y > 0.0F ? kWheelUp : kWheelDown);
+            use_modifiers(turned);
             presses.reserve(turned.size());
-            for (const Chosen& each : turned) {
+            for (const ActiveBinding& active : turned) {
                 presses.push_back({
-                    .action = each.action,
-                    .times = std::abs(event.wheel.integer_y),
-                    .far = std::abs(event.wheel.y),
+                    .action = active.action,
+                    .count = std::abs(event.wheel.integer_y),
+                    .amount = std::abs(event.wheel.y),
                 });
             }
             return presses;
         }
         break;
     case SDL_EVENT_GAMEPAD_REMOVED:
-        std::erase_if(downs_, [](const Down& down) {
-            return down.button >= kFirstPad && down.button < kFirstMouse;
+        std::erase_if(held_buttons_, [](const HeldButton& held) {
+            return held.button >= kFirstPad && held.button < kFirstMouse;
         });
         axes_ = {};
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
         if (event.gbutton.button < SDL_GAMEPAD_BUTTON_COUNT) {
-            return change(static_cast<Button>(kFirstPad + event.gbutton.button), event.gbutton.down,
-                          false, when);
+            return handle_button(static_cast<Button>(kFirstPad + event.gbutton.button),
+                                 event.gbutton.down, false, when);
         }
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        return move(event.gaxis);
+        return handle_axis(event.gaxis);
     default:
         break;
     }
     return {};
 }
 
-// A stick pushed uses what is held along with it. A trigger is a button.
-std::vector<Press> Player::move(const SDL_GamepadAxisEvent& moved) {
-    if (moved.axis >= SDL_GAMEPAD_AXIS_COUNT) {
+std::vector<Press> Player::handle_axis(const SDL_GamepadAxisEvent& event) {
+    if (event.axis >= SDL_GAMEPAD_AXIS_COUNT) {
         return {};
     }
-    const float at = static_cast<float>(moved.value) / 32767.0F;
-    axes_.at(moved.axis) = at;
-    if (moved.axis < SDL_GAMEPAD_AXIS_LEFT_TRIGGER) {
-        if (std::abs(at) >= kStickDeadZone) {
-            use(chosen(moved.axis <= SDL_GAMEPAD_AXIS_LEFTY ? Stick::Left : Stick::Right));
+    const float position = static_cast<float>(event.value) / 32767.0F;
+    axes_.at(event.axis) = position;
+    if (event.axis < SDL_GAMEPAD_AXIS_LEFT_TRIGGER) {
+        if (std::abs(position) >= kStickDeadZone) {
+            use_modifiers(find_active_bindings(
+                event.axis <= SDL_GAMEPAD_AXIS_LEFTY ? Stick::Left : Stick::Right));
         }
         return {};
     }
     const auto trigger =
-        static_cast<Button>(kFirstTrigger + moved.axis - SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
-    const bool was = all_down({trigger});
-    const bool down = at > (was ? kTriggerUp : kTriggerDown);
-    return down != was ? change(trigger, down, false, moved.timestamp) : std::vector<Press>();
+        static_cast<Button>(kFirstTrigger + event.axis - SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+    const bool was_down = has_buttons_down({trigger});
+    const bool is_down = position > (was_down ? kTriggerUp : kTriggerDown);
+    return is_down != was_down ? handle_button(trigger, is_down, false, event.timestamp)
+                               : std::vector<Press>();
 }
 
-// The mouse moved is for what it is bound to, and spends the buttons held for
-// it, and its own, once it has gone far enough not to have only shaken.
-void Player::move(const SDL_MouseMotionEvent& moved) {
-    const std::vector<Chosen> moving = chosen(Motion{});
-    for (const Chosen& each : moving) {
-        auto found =
-            std::ranges::find(moved_, each.action, &std::pair<const Action*, Moved>::first);
-        if (found == moved_.end()) {
-            found = moved_.insert(found, {each.action, Moved{}});
+void Player::handle_mouse_motion(const SDL_MouseMotionEvent& event) {
+    const std::vector<ActiveBinding> moving = find_active_bindings(Motion{});
+    for (const ActiveBinding& active : moving) {
+        auto found = std::ranges::find(mouse_movements_, active.action,
+                                       &std::pair<const Action*, MouseMovement>::first);
+        if (found == mouse_movements_.end()) {
+            found = mouse_movements_.insert(found, {active.action, MouseMovement{}});
         }
-        found->second.x += moved.xrel;
-        found->second.y += moved.yrel;
+        found->second.x += event.xrel;
+        found->second.y += event.yrel;
     }
-    for (Down& down : downs_) {
-        if (down.button >= kFirstMouse || std::ranges::any_of(moving, [&](const Chosen& each) {
-                return contains(each.binding->with, down.button);
+    for (HeldButton& held : held_buttons_) {
+        if (held.button >= kFirstMouse ||
+            std::ranges::any_of(moving, [&](const ActiveBinding& active) {
+                return has_item(active.binding->modifiers, held.button);
             })) {
-            down.moved += std::abs(moved.xrel) + std::abs(moved.yrel);
-            down.used = down.used || down.moved >= kDragged;
+            held.mouse_pixels += std::abs(event.xrel) + std::abs(event.yrel);
+            held.was_used = held.was_used || held.mouse_pixels >= kDragPixels;
         }
     }
 }
 
-std::vector<Press> Player::change(Button button, bool down, bool repeated, Uint64 when) {
-    return down ? press(button, repeated, when) : let_go(button, when);
+std::vector<Press> Player::handle_button(Button button, bool is_down, bool repeated, Uint64 when) {
+    return is_down ? begin_press(button, repeated, when) : end_press(button, when);
 }
 
-// A held key that repeats is not pressed again; but the first that is heard
-// of one can be a repeat, if something else had it when it was pressed: it is
-// held from then on, and nothing more.
-std::vector<Press> Player::press(Button button, bool repeated, Uint64 when) {
-    if (repeated && all_down({button})) {
+// The first event of a key can be a repeat if it was pressed elsewhere. Then
+// the key is held, but does nothing.
+std::vector<Press> Player::begin_press(Button button, bool repeated, Uint64 when) {
+    if (repeated && has_buttons_down({button})) {
         return {};
     }
-    const std::vector<Chosen> pressed = chosen(button);
-    use(pressed);
-    std::erase_if(downs_, [&](const Down& down) { return down.button == button; });
-    Down& down = downs_.emplace_back(Down{.button = button, .since = when, .doing = {}});
-    down.used = repeated;
-    down.waits = !repeated &&
-                 (goes_with_others(button) || std::ranges::any_of(pressed, [](const Chosen& each) {
-                      return each.binding->way == Way::Hold;
-                  }));
+    const std::vector<ActiveBinding> active_bindings = find_active_bindings(button);
+    use_modifiers(active_bindings);
+    std::erase_if(held_buttons_, [&](const HeldButton& held) { return held.button == button; });
+    HeldButton& held =
+        held_buttons_.emplace_back(HeldButton{.button = button, .since = when, .actions = {}});
+    held.was_used = repeated;
+    held.should_wait =
+        !repeated && (is_modifier(button) ||
+                      std::ranges::any_of(active_bindings, [](const ActiveBinding& active) {
+                          return active.binding->press_kind == PressKind::Hold;
+                      }));
     std::vector<Press> presses;
-    presses.reserve(pressed.size());
-    down.doing.reserve(pressed.size());
-    for (const auto& [action, binding] : pressed) {
-        Doing doing{
+    presses.reserve(active_bindings.size());
+    held.actions.reserve(active_bindings.size());
+    for (const auto& [action, binding] : active_bindings) {
+        HeldAction held_action{
             .action = action,
-            .way = binding->way,
-            .hold = binding->hold,
-            .directs = std::holds_alternative<Four>(binding->input),
+            .press_kind = binding->press_kind,
+            .hold_seconds = binding->hold_seconds,
+            .is_direction = std::holds_alternative<FourButtons>(binding->input),
         };
-        if (doing.directs || (doing.way == Way::Press && !down.waits)) {
-            doing.on = true;
-            doing.fresh = true;
-            doing.done = true;
-            if (!doing.directs && !repeated) {
+        if (held_action.is_direction ||
+            (held_action.press_kind == PressKind::Press && !held.should_wait)) {
+            held_action.is_on = true;
+            held_action.is_new = true;
+            held_action.is_done = true;
+            if (!held_action.is_direction && !repeated) {
                 presses.push_back({.action = action});
             }
         }
-        down.doing.push_back(doing);
+        held.actions.push_back(held_action);
     }
     return presses;
 }
 
-std::vector<Press> Player::waited(Uint64 now) {
+std::vector<Press> Player::update_holds(Uint64 now) {
     std::vector<Press> presses;
-    for (Down& down : downs_) {
-        if (!down.down || down.used) {
+    for (HeldButton& held : held_buttons_) {
+        if (!held.is_down || held.was_used) {
             continue;
         }
-        const float held = seconds_between(down.since, now);
-        for (Doing& doing : down.doing) {
-            if (doing.way == Way::Hold && !doing.done && held >= doing.hold) {
-                doing.on = true;
-                doing.fresh = true;
-                doing.done = true;
-                presses.push_back({.action = doing.action});
+        const float seconds = get_seconds_between(held.since, now);
+        for (HeldAction& held_action : held.actions) {
+            if (held_action.press_kind == PressKind::Hold && !held_action.is_done &&
+                seconds >= held_action.hold_seconds) {
+                held_action.is_on = true;
+                held_action.is_new = true;
+                held_action.is_done = true;
+                presses.push_back({.action = held_action.action});
             }
         }
     }
     return presses;
 }
 
-std::vector<Press> Player::let_go(Button button, Uint64 when) {
-    const auto down = std::ranges::find(downs_, button, &Down::button);
-    if (down == downs_.end() || !down->down) {
+std::vector<Press> Player::end_press(Button button, Uint64 when) {
+    const auto held = std::ranges::find(held_buttons_, button, &HeldButton::button);
+    if (held == held_buttons_.end() || !held->is_down) {
         return {};
     }
-    down->down = false;
-    const bool held_for = std::ranges::any_of(
-        down->doing, [](const Doing& doing) { return doing.way == Way::Hold && doing.done; });
-    const bool soon = seconds_between(down->since, when) < kTapLongest;
+    held->is_down = false;
+    const bool was_held = std::ranges::any_of(held->actions, [](const HeldAction& held_action) {
+        return held_action.press_kind == PressKind::Hold && held_action.is_done;
+    });
+    const bool is_tap = get_seconds_between(held->since, when) < kMaxTapSeconds;
     std::vector<Press> presses;
-    for (Doing& doing : down->doing) {
-        doing.on = false;
-        const bool meant = doing.way == Way::Tap ? soon : doing.way == Way::Press;
-        if (meant && !doing.done && !down->used && !held_for) {
-            doing.fresh = true;
-            doing.done = true;
-            presses.push_back({.action = doing.action});
+    for (HeldAction& held_action : held->actions) {
+        held_action.is_on = false;
+        const bool should_press = held_action.press_kind == PressKind::Tap
+                                      ? is_tap
+                                      : held_action.press_kind == PressKind::Press;
+        if (should_press && !held_action.is_done && !held->was_used && !was_held) {
+            held_action.is_new = true;
+            held_action.is_done = true;
+            presses.push_back({.action = held_action.action});
         }
     }
     return presses;
 }
 
-void Player::ticked() {
-    std::erase_if(downs_, [](const Down& down) { return !down.down; });
-    for (Down& down : downs_) {
-        for (Doing& doing : down.doing) {
-            doing.fresh = false;
+void Player::finish_tick() {
+    std::erase_if(held_buttons_, [](const HeldButton& held) { return !held.is_down; });
+    for (HeldButton& held : held_buttons_) {
+        for (HeldAction& held_action : held.actions) {
+            held_action.is_new = false;
         }
     }
 }
 
-bool Player::held(const Action& action) const {
-    return std::ranges::any_of(downs_, [&](const Down& down) {
-        return std::ranges::any_of(down.doing, [&](const Doing& doing) {
-            return doing.action == &action && !doing.directs && (doing.on || doing.fresh);
+bool Player::is_held(const Action& action) const {
+    return std::ranges::any_of(held_buttons_, [&](const HeldButton& held) {
+        return std::ranges::any_of(held.actions, [&](const HeldAction& held_action) {
+            return held_action.action == &action && !held_action.is_direction &&
+                   (held_action.is_on || held_action.is_new);
         });
     });
 }
 
-// Whether a button is pushing one of the ways of a direction.
-bool Player::four_held(Button button, const Action& action) const {
-    return std::ranges::any_of(downs_, [&](const Down& down) {
-        return down.button == button && std::ranges::any_of(down.doing, [&](const Doing& doing) {
-                   return doing.action == &action && doing.directs && (doing.on || doing.fresh);
+bool Player::is_direction_held(Button button, const Action& action) const {
+    return std::ranges::any_of(held_buttons_, [&](const HeldButton& held) {
+        return held.button == button &&
+               std::ranges::any_of(held.actions, [&](const HeldAction& held_action) {
+                   return held_action.action == &action && held_action.is_direction &&
+                          (held_action.is_on || held_action.is_new);
                });
     });
 }
 
-Moved Player::moved(const Action& action) {
-    const auto found = std::ranges::find(moved_, &action, &std::pair<const Action*, Moved>::first);
-    return found == moved_.end() ? Moved{} : std::exchange(found->second, Moved{});
+MouseMovement Player::take_mouse_movement(const Action& action) {
+    const auto found = std::ranges::find(mouse_movements_, &action,
+                                         &std::pair<const Action*, MouseMovement>::first);
+    return found == mouse_movements_.end() ? MouseMovement{}
+                                           : std::exchange(found->second, MouseMovement{});
 }
 
-Push Player::pushed(const Action& action) const {
+Push Player::get_push(const Action& action) const {
     Push push;
     for (const Stick stick : {Stick::Left, Stick::Right}) {
         const bool left = stick == Stick::Left;
@@ -713,20 +713,20 @@ Push Player::pushed(const Action& action) const {
             .x = axes_.at(left ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX),
             .y = -axes_.at(left ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY),
         };
-        // Nothing inside the dead zone.
         if (std::hypot(by.x, by.y) >= kStickDeadZone &&
-            std::ranges::any_of(chosen(stick),
-                                [&](const Chosen& each) { return each.action == &action; })) {
+            std::ranges::any_of(find_active_bindings(stick), [&](const ActiveBinding& active) {
+                return active.action == &action;
+            })) {
             push.x += by.x;
             push.y += by.y;
         }
     }
-    // Each way is pushed once, however many of its buttons are held.
+    // Several keys for the same direction count once.
     std::array<bool, 4> ways{};
-    for (const Binding& binding : action.bound()) {
-        if (const Four* four = std::get_if<Four>(&binding.input)) {
+    for (const Binding& binding : action.get_bindings()) {
+        if (const FourButtons* four = std::get_if<FourButtons>(&binding.input)) {
             for (std::size_t way = 0; way < ways.size(); ++way) {
-                ways.at(way) = ways.at(way) || four_held(four->at(way), action);
+                ways.at(way) = ways.at(way) || is_direction_held(four->at(way), action);
             }
         }
     }

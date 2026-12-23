@@ -15,18 +15,14 @@
 
 namespace text {
 
-// The fields are packed into square pages of this many texels a side, one
-// byte a texel, as many pages as it takes up to the most.
+// Fields are packed into square pages.
 constexpr std::uint32_t kPageTexels = 2048;
-constexpr std::uint32_t kMostPages = 8;
+constexpr std::uint32_t kMaxPages = 8;
 
-// Names a face that Fonts::add has read.
 using FaceId = std::uint32_t;
 
-// Where a glyph's field is: on which page, its corner and size there in
-// texels, and where that corner is from the pen on the baseline, in texels
-// of its field (texels_per_em). A glyph with no outline, such as a space,
-// has no field: a width of 0.
+// The place of a field on a page, in texels. The width is 0 for empty glyphs.
+// `left` and `top` are relative to the pen on the baseline.
 struct Cell {
     std::uint32_t page = 0;
     std::uint32_t x = 0;
@@ -37,8 +33,7 @@ struct Cell {
     int top = 0;
 };
 
-// Texels of a page that have changed: `width` by `height` of them, a row at a
-// time, to go at `x` and `y`.
+// Texels to copy to the page at x and y.
 struct PageChange {
     std::uint32_t page = 0;
     std::uint32_t x = 0;
@@ -48,10 +43,7 @@ struct PageChange {
     std::vector<std::uint8_t> texels;
 };
 
-// The faces text is drawn in, and the fields of their glyphs, made the first
-// time each is asked for and kept. Making one takes a fraction of a
-// millisecond, so the glyphs that most text is made of can be made ahead, on
-// another thread.
+// Makes the fields of glyphs when they are first needed, and keeps them.
 class Fonts {
 public:
     Fonts();
@@ -59,58 +51,48 @@ public:
     Fonts(const Fonts&) = delete;
     Fonts& operator=(const Fonts&) = delete;
 
-    // Reads a face from a font, which must outlast these fonts. Nothing if it
-    // is not a font that can be read.
+    // `file` must outlive this. Returns nothing if it is not a font.
     std::optional<FaceId> add(std::span<const std::uint8_t> file);
-    [[nodiscard]] const Face& face(FaceId id) const;
+    [[nodiscard]] const Face& get_face(FaceId id) const;
 
-    // Starts making the fields of these characters in a face, on a thread of
-    // its own, so that they are ready before they are first drawn.
-    void make_ahead(FaceId id, std::u32string_view characters);
+    // Makes the fields on another thread, before they are needed.
+    void prepare_glyphs(FaceId id, std::u32string_view characters);
 
-    // Where a glyph's field at a detail is: made now, if it has not been
-    // yet. If every page is full, the glyph has no field, and is not drawn.
-    const Cell& cell(FaceId id, std::uint32_t glyph, Detail detail = Detail::Text);
+    // Returns an empty cell if all pages are full.
+    const Cell& get_cell(FaceId id, std::uint32_t glyph, Detail detail = Detail::Text);
 
-    // What has changed in the pages since this was last asked: the whole of
-    // a page that is new, and what has been added to one since.
-    std::vector<PageChange> changes();
+    // Returns the changes since the last call.
+    std::vector<PageChange> take_changes();
 
 private:
     struct Page {
         std::vector<std::uint8_t> texels;
-        // Fields are put in rows, left to right: where the next goes, and how
-        // tall the row it goes in is so far.
+        // The next free place, and the height of the row so far.
         std::uint32_t row_x = 1;
         std::uint32_t row_y = 1;
         std::uint32_t row_height = 0;
-        // The part changed since last asked: from the low corner up to, but
-        // not including, the high one. Empty when they meet.
+        // The box of texels that have changed.
         std::uint32_t low_x = 0;
         std::uint32_t low_y = 0;
         std::uint32_t high_x = 0;
         std::uint32_t high_y = 0;
     };
-    // A glyph's field that has been made, and its key: see key_of.
-    struct Made {
+    struct FinishedField {
         std::uint64_t key = 0;
         std::optional<Field> field;
     };
 
-    static std::uint64_t key_of(FaceId id, std::uint32_t glyph, Detail detail);
-    // Puts a field in a page, and keeps where.
-    const Cell& place(std::uint64_t key, const std::optional<Field>& field);
-    // Places what the threads have made since this was last done.
-    void take_made();
+    static std::uint64_t make_key(FaceId id, std::uint32_t glyph, Detail detail);
+    const Cell& add_field(std::uint64_t key, const std::optional<Field>& field);
+    void add_finished_fields();
 
     std::vector<std::unique_ptr<Face>> faces_;
     std::unordered_map<std::uint64_t, Cell> cells_;
     std::vector<Page> pages_;
-    bool said_full_ = false;
-    // What the threads making fields ahead have made and not yet had placed.
-    std::mutex made_lock_;
-    std::vector<Made> made_;
-    std::vector<std::jthread> makers_;
+    bool was_full_logged_ = false;
+    std::mutex finished_mutex_;
+    std::vector<FinishedField> finished_;
+    std::vector<std::jthread> threads_;
 };
 
 } // namespace text

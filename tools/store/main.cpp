@@ -211,7 +211,7 @@ void show(store::Store& store, const account::Account& account) {
 // Shows every account a store keeps.
 void show_all(store::Store& store) {
     std::vector<account::Account> all;
-    store.scan(account::kAccounts, [&](std::string_view, std::string_view bytes) {
+    store.scan(account::kAccountPrefix, [&](std::string_view, std::string_view bytes) {
         account::Account each;
         const std::optional<record::Value> value = record::read_cbor(bytes);
         if (value && record::read_value(*value, each)) {
@@ -250,9 +250,9 @@ int accounts(const std::filesystem::path& folder, std::span<const std::string_vi
         show_all(*store);
         return 0;
     }
-    const std::optional<std::string> name = account::name_of(rest[0]);
+    const std::optional<std::string> name = account::normalize_name(rest[0]);
     account::Account account;
-    if (!name || !read_kept(*store, account::key_of(*name), account)) {
+    if (!name || !read_kept(*store, account::make_key(*name), account)) {
         std::fprintf(stderr, "ersatsz-store: there is no such account\n");
         return 1;
     }
@@ -269,7 +269,7 @@ int accounts(const std::filesystem::path& folder, std::span<const std::string_vi
     } else if (what == "password" && rest.size() == 2) {
         record::Bytes kept_realm;
         const std::optional<account::Realm> realm =
-            read_kept(*store, account::kRealmKey, kept_realm) ? account::realm_of(kept_realm)
+            read_kept(*store, account::kRealmKey, kept_realm) ? account::read_realm(kept_realm)
                                                               : std::nullopt;
         const std::optional<account::HostKey> host = host_key(folder);
         if (!realm || !host) {
@@ -284,14 +284,14 @@ int accounts(const std::filesystem::path& folder, std::span<const std::string_vi
             std::fprintf(stderr, "ersatsz-store: there is no password to give it\n");
             return 1;
         }
-        const account::Kept kept = account::kept_of(
-            account::proof_of(account::realm_at(*realm, *host), account.name, *password));
+        const account::ProofHash kept = account::hash_proof(account::make_proof(
+            account::make_client_realm(*realm, *host), account.name, *password));
         account.proof_hash.bytes.assign(kept.begin(), kept.end());
     } else {
         return usage();
     }
     store::Batch batch;
-    batch.put(account::key_of(account.name), record::write_cbor(record::make_value(account)));
+    batch.put(account::make_key(account.name), record::write_cbor(record::make_value(account)));
     store->write(std::move(batch));
     show(*store, account);
     return written(*store);

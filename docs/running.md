@@ -33,7 +33,12 @@ When joining a server, the user's folder (or the one given with `--keep`) holds 
 - `--bindings FILE`: the same for key bindings, with `bindings.luau`.
 - `--log FILE`: write the log to FILE. `--log -` writes it to the terminal.
 
-Logs go to `logs` in the user's folder, one file per run, and the newest 20 are kept. Without a window the log goes to the terminal, except for a server. The environment variable `ERSATSZ_LOG` chooses which lines are written, as in `ERSATSZ_LOG=warn,net=debug`.
+Logs go to `logs` in the user's folder, one file per run, and the newest 20 are kept. Without a window the log goes to the terminal, except for a server. The environment variable `ERSATSZ_LOG` chooses which lines are written, as in `ERSATSZ_LOG=warn,net=debug`:
+
+- A level alone is for everything. `NAME=LEVEL` is for one part of the program and the parts under it: `net` includes `net.pack`. The longest matching name counts.
+- The levels are `off`, `error`, `warn`, `info`, `debug` and `trace`. Each includes the ones before it. The default is `info`.
+
+Lines reach the file a little later, except errors, which are written at once. After a crash, the log ends with what failed and a stack trace, which `tools/symbolize.py` turns into functions and lines.
 
 ## Recordings
 

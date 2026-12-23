@@ -165,7 +165,7 @@ private:
             mdb_txn_abort(txn);
         }
         if (result != MDB_SUCCESS && batches.size() == 1) {
-            logging::error(kLog, "could not write to the store: {}", mdb_strerror(result));
+            logging::log_error(kLog, "could not write to the store: {}", mdb_strerror(result));
         }
         return result == MDB_SUCCESS;
     }

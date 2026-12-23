@@ -12,90 +12,80 @@
 #include <string>
 #include <vector>
 
-// The editor of the bindings: what the player sees of what each action is
-// bound to, and changes. The interface draws what it tells (tell) and asks of
-// it (request); but what is pressed to be bound to something the editor hears
-// itself, before the interface (takes).
-//
-// It shows one kind of device at a time, the one that was being used when it
-// was opened unless told otherwise, and changes only what is bound on that.
-// Every change is in force at once, and written to the file.
-//
-// Escape and F1 cannot be bound: they get the player out of here, and in.
+// The controls screen. The interface draws it and sends requests, but while a
+// new button is being chosen, the editor gets the events first. Escape and F1
+// cannot be bound, because they open and close the screen.
 namespace bindings {
 
 class Editor {
 public:
-    // The layers, in the order they are shown; the one of them that lies over
-    // all the others, whatever is going on; and an action that something on a
-    // gamepad always has to do, or whoever has only that would be locked out.
-    Editor(std::vector<const Layer*> layers, const Layer& over, const Action& needed)
-        : layers_(std::move(layers)), over_(over), needed_(needed) {}
+    // `top_layer` covers all the others. A gamepad must always keep a binding
+    // for `required`, or its player could not get out of the menus.
+    Editor(std::vector<const Layer*> layers, const Layer& top_layer, const Action& required)
+        : layers_(std::move(layers)), top_layer_(top_layer), required_(required) {}
 
-    // Hears every event, and whether it is taken: it is while something is
-    // to be pressed to be bound, if it is of the kind of device shown.
-    bool takes(const SDL_Event& event);
-    // At `now`, as SDL tells the time of events: nothing pressed for some
-    // seconds, it is no longer waited for.
-    void waited(Uint64 now);
+    // Returns true if the interface should not see the event.
+    bool handle(const SDL_Event& event);
+    // Stops waiting for a button after a few seconds. `now` is SDL's time.
+    void update(Uint64 now);
 
-    // Does what the interface asks, if that is the editor's to do.
-    bool request(const interface::Request& asked, Uint64 now);
-    // What there is to show, while it is open.
-    [[nodiscard]] std::optional<interface::Controls> tell(Uint64 now) const;
+    // Returns false if the request is not for the editor.
+    bool handle_request(const interface::Request& asked, Uint64 now);
+    [[nodiscard]] std::optional<interface::Controls> describe_controls(Uint64 now) const;
 
 private:
-    enum class Shown : std::uint8_t { Keyboard, Gamepad };
+    enum class DeviceKind : std::uint8_t { Keyboard, Gamepad };
 
-    // Waiting for something to be pressed: which of what the action is bound
-    // to it is to replace, or nothing for one more; since when; what is held,
-    // in the order it was pressed; the keys there are of the four of a
-    // direction; and how far the mouse has moved with something held.
+    // Waiting for a button.
     struct Listening {
-        std::optional<std::size_t> which;
+        // Nothing if a binding is added.
+        std::optional<std::size_t> replaced;
         Uint64 since = 0;
         std::vector<Button> down;
-        std::vector<Button> four;
-        float moved = 0.0F;
+        // The keys so far for a direction, which needs four.
+        std::vector<Button> direction_keys;
+        float mouse_pixels = 0.0F;
     };
 
-    [[nodiscard]] static Shown shown_of(const Binding& binding);
-    // Which of what an action is bound to is on the device shown.
-    [[nodiscard]] std::vector<std::size_t> places(const std::vector<Binding>& bound) const;
-    [[nodiscard]] std::vector<Binding> on_shown(const std::vector<Binding>& bound) const;
-    [[nodiscard]] bool changed(const Action& action) const;
-    [[nodiscard]] std::string shared_with(const Action& action, const Binding& binding) const;
-    [[nodiscard]] interface::EditedControl edited(const Action& action, Uint64 now) const;
-    [[nodiscard]] std::string asked_for(const Action& action, const Listening& listening) const;
+    [[nodiscard]] static DeviceKind get_device_kind(const Binding& binding);
+    // Returns the indices of the bindings for the device on the screen.
+    [[nodiscard]] std::vector<std::size_t> find_shown(const std::vector<Binding>& bound) const;
+    [[nodiscard]] std::vector<Binding> filter_shown(const std::vector<Binding>& bound) const;
+    [[nodiscard]] bool is_changed(const Action& action) const;
+    // Returns the names of actions that use the same input.
+    [[nodiscard]] std::string find_conflicts(const Action& action, const Binding& binding) const;
+    [[nodiscard]] interface::EditedControl describe_edited_control(const Action& action,
+                                                                   Uint64 now) const;
+    [[nodiscard]] std::string make_prompt(const Action& action, const Listening& listening) const;
 
-    void edit(const std::string& layer, const std::string& name);
+    void begin_editing(const std::string& layer, const std::string& name);
     void bind(const Action& action, const std::vector<Binding>& to);
     void reset(const Action& action);
     void swap_sticks();
-    void set_way(std::uint64_t which, const std::string& way);
+    void set_press_kind(std::uint64_t which, const std::string& way);
     void unbind(std::uint64_t which);
-    bool change_one(const interface::Request& asked, Uint64 now);
+    bool handle_control_request(const interface::Request& asked, Uint64 now);
 
-    void heard(const SDL_Event& event);
+    void update_last_device(const SDL_Event& event);
     void find_gamepad();
-    bool pressed(Listening& listening, Button button, Uint64 when);
-    bool let_go(Listening& listening, Button button);
-    bool pushed(Listening& listening, const SDL_GamepadAxisEvent& moved);
-    bool dragged(Listening& listening, const SDL_MouseMotionEvent& moved);
-    void four_key(Listening& listening, Button button);
-    void chosen(Binding binding, std::optional<std::size_t> which);
+    bool handle_press(Listening& listening, Button button, Uint64 when);
+    bool handle_release(Listening& listening, Button button);
+    bool handle_axis(Listening& listening, const SDL_GamepadAxisEvent& moved);
+    bool handle_mouse_motion(Listening& listening, const SDL_MouseMotionEvent& moved);
+    void add_direction_key(Listening& listening, Button button);
+    void finish_listening(Binding binding, std::optional<std::size_t> which);
 
     std::vector<const Layer*> layers_;
-    const Layer& over_;
-    const Action& needed_;
-    bool open_ = false;
-    Shown shown_ = Shown::Keyboard;
-    // The kind of device last pressed, and the last gamepad's type.
-    Shown used_ = Shown::Keyboard;
-    SDL_GamepadType type_ = SDL_GAMEPAD_TYPE_UNKNOWN;
+    const Layer& top_layer_;
+    const Action& required_;
+    bool is_open_ = false;
+    DeviceKind shown_ = DeviceKind::Keyboard;
+    // The device that was last used, and the type of the last gamepad.
+    DeviceKind last_device_ = DeviceKind::Keyboard;
+    SDL_GamepadType gamepad_type_ = SDL_GAMEPAD_TYPE_UNKNOWN;
     const Action* editing_ = nullptr;
     std::optional<Listening> listening_;
-    std::string told_;
+    std::string message_;
 };
 
 } // namespace bindings

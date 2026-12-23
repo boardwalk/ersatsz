@@ -25,8 +25,8 @@ const settings::Number
                 "how the right stick's speed grows with how far it is pushed: 1\n"
                 "in proportion, higher slower near the middle for fine aim and as\n"
                 "fast all the way");
-const settings::Truth kStickInvert(kSection, "stick_invert", false,
-                                   "true: pushing the right stick up looks down");
+const settings::Boolean kStickInvert(kSection, "stick_invert", false,
+                                     "true: pushing the right stick up looks down");
 const settings::Number kWheelStep(kSection, "wheel_step", 0.15F, 0.01F, 0.9F,
                                   "how much nearer or farther a notch of the wheel takes the\n"
                                   "camera, as a share of how far out it is");
@@ -257,7 +257,7 @@ float get_running_blend(float speed) {
     if (full <= from) {
         return speed >= full ? 1.0F : 0.0F;
     }
-    return ease::slow_ends((speed - from) / (full - from));
+    return ease::ease_in_out((speed - from) / (full - from));
 }
 
 float get_ground_speed(const FollowCamera::Subject& subject) {
@@ -282,7 +282,7 @@ float get_yaw_behind(world::Vec3 facing) {
 
 } // namespace
 
-Rotation convert_drag(bindings::Moved by) {
+Rotation convert_drag(bindings::MouseMovement by) {
     const float radians = kMouseTurn.get() * kDegree;
     return {.yaw = -by.x * radians, .pitch = by.y * radians};
 }
@@ -328,7 +328,7 @@ void MapCamera::rotate_by_stick(float right, float up, float seconds) {
     rotate(convert_push(right, up, seconds));
 }
 
-void MapCamera::rotate_by_mouse(bindings::Moved by) {
+void MapCamera::rotate_by_mouse(bindings::MouseMovement by) {
     rotate(convert_drag(by));
 }
 
@@ -444,7 +444,7 @@ void FollowCamera::keep_out_of_walls(const world::Position& from, float free, fl
     const world::Vec3 out = world::get_offset(from, get_unobstructed_shot().eye);
     const float wanted = std::sqrt((out.x * out.x) + (out.y * out.y) + (out.z * out.z));
     const float reach =
-        walls_.step(wanted, free, ahead, seconds, kWallEase.get(), kWallRelease.get());
+        walls_.update(wanted, free, ahead, seconds, kWallEase.get(), kWallRelease.get());
     wall_origin_ = from;
     wall_scale_ = wanted > 1.0e-3F ? std::clamp(reach / wanted, 0.0F, 1.0F) : 1.0F;
 }
@@ -502,7 +502,7 @@ FollowCamera::Shot FollowCamera::get_raised_shot(float raised) const {
     };
 }
 
-void FollowCamera::rotate_by_mouse(bindings::Moved by) {
+void FollowCamera::rotate_by_mouse(bindings::MouseMovement by) {
     if (by.x != 0.0F || by.y != 0.0F) {
         rotate(convert_drag(by));
     }
@@ -622,7 +622,7 @@ bool FollowCamera::align_with_doorway(const Subject& subject, float seconds) {
     doorway_foot_ = subject.doorway->foot;
     const world::Vec3 way = subject.doorway->way;
     const float off = wrap_angle(std::atan2(-way.x, -way.z) - yaw_);
-    yaw_ = wrap_angle(yaw_ + off - ease::settle(off, 0.0F, kAlignHalfLife, seconds));
+    yaw_ = wrap_angle(yaw_ + off - ease::ease_toward(off, 0.0F, kAlignHalfLife, seconds));
     rotated_ = false;
     settle_started_ = false;
     return true;

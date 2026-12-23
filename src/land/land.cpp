@@ -42,7 +42,7 @@ constexpr std::int64_t kMoundHeight = std::int64_t{10} * world::kStepsPerMetre;
 // A number that looks random for each crossing of a lattice, and is the same
 // every time: at least 0 and less than 65,536.
 std::int64_t scrambled(std::uint32_t x, std::uint32_t z, std::uint32_t which) {
-    return chance::scrambled32(x, z, which) & 0xFFFFU;
+    return chance::hash_cell(x, z, which) & 0xFFFFU;
 }
 
 // How far a change has got when it is `at` of `whole` of the way through,

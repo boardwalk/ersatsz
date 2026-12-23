@@ -34,7 +34,7 @@ int print(lua_State* L) {
         line.append(i > 1 ? "\t" : "").append(text, size);
         lua_pop(L, 1);
     }
-    logging::info(kLog, "{}", line);
+    logging::log_info(kLog, "{}", line);
     return 0;
 }
 
@@ -53,7 +53,7 @@ struct ScriptState {
 
     void report(const std::string& what) {
         if (reported.insert(what).second) {
-            logging::error(kLog, "{}", what);
+            logging::log_error(kLog, "{}", what);
         }
     }
 
@@ -623,8 +623,8 @@ Kinds load_kinds(const std::filesystem::path& folder) {
         }
     }
     if (files.empty()) {
-        logging::warn(kLog, "found no kinds of object in {}, so objects will do nothing",
-                      folder.string());
+        logging::log_warning(kLog, "found no kinds of object in {}, so objects will do nothing",
+                             folder.string());
         return kinds;
     }
     std::ranges::sort(files);

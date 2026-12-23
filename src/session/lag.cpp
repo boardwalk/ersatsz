@@ -39,7 +39,7 @@ std::optional<HostMessage> LaggedLink::encode_and_decode(HostMessage message) {
 
 std::uint64_t LaggedLink::choose_arrival() {
     const auto extra = options_.jitter > 0
-                           ? chance_.next() % (static_cast<std::uint64_t>(options_.jitter) + 1)
+                           ? chance_.get_next() % (static_cast<std::uint64_t>(options_.jitter) + 1)
                            : std::uint64_t{0};
     return now_ + static_cast<std::uint64_t>(std::max(options_.delay, 0)) + extra;
 }
@@ -50,7 +50,7 @@ bool LaggedLink::choose_loss() {
     constexpr std::uint64_t kParts = 1U << 20U;
     const auto share = static_cast<std::uint64_t>(static_cast<double>(options_.loss) *
                                                   static_cast<double>(kParts));
-    return options_.loss > 0.0F && chance_.next() % kParts < share;
+    return options_.loss > 0.0F && chance_.get_next() % kParts < share;
 }
 
 void LaggedLink::advance() {

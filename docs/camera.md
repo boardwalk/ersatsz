@@ -204,7 +204,7 @@ up. Measured once, by hand: walking straight in, on the middle and 0.6 and
 
 Taken on 2026-12-21, to take the cut view out: with nothing cut away from
 the view, the camera has to stay out of walls. As bzr does it,
-and as built here (`FollowCamera::hold`, `ease::Shortfall`,
+and as built here (`FollowCamera::hold`, `ease::ReachLimiter`,
 `sim::Simulation::clear_along`, the stage's `keep_camera_out`), with the
 settings `wall_room`, `wall_ease`, `wall_release` and `wall_ahead` in the
 camera section. The sweep goes straight from the point on the character

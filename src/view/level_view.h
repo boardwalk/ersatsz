@@ -103,7 +103,7 @@ struct LevelMeshes {
     struct Making {
         world::Cell round;
         std::vector<world::Box> holes;
-        std::vector<work::Aside<std::vector<Made>>> parts;
+        std::vector<work::Task<std::vector<Made>>> parts;
     };
     std::optional<Making> making;
 

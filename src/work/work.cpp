@@ -28,11 +28,10 @@ namespace {
 
 const logging::Tag kLog("work");
 
-// The threads for work aside, begun when the first job is given and ended
-// with the program: what has not been begun by then is dropped.
 class Pool {
 public:
     Pool() {
+        // Leaves one processor for the main thread.
         const std::size_t count = std::max<std::size_t>(std::thread::hardware_concurrency(), 2) - 1;
         threads_.reserve(count);
         for (std::size_t i = 0; i < count; ++i) {
@@ -54,7 +53,7 @@ public:
     Pool(Pool&&) = delete;
     Pool& operator=(Pool&&) = delete;
 
-    void give(std::function<void()> job) {
+    void add(std::function<void()> job) {
         {
             const std::scoped_lock lock(mutex_);
             waiting_.push_back(std::move(job));
@@ -62,7 +61,7 @@ public:
         wake_.notify_one();
     }
 
-    [[nodiscard]] std::size_t threads() const {
+    [[nodiscard]] std::size_t count_threads() const {
         return threads_.size();
     }
 
@@ -94,174 +93,160 @@ private:
     std::vector<std::thread> threads_;
 };
 
-Pool& pool() {
+Pool& get_pool() {
     static Pool all;
     return all;
 }
 
-// The allowance is held between these, in milliseconds, and is this much
-// short of what the frames leave spare.
-constexpr double kFloor = 0.5;
-constexpr double kCeiling = 8.0;
+// All times are in milliseconds.
+constexpr double kMinAllowance = 0.5;
+constexpr double kMaxAllowance = 8.0;
 constexpr double kMargin = 1.0;
 
-// The main thread's own work is taken to be the most of this many frames'.
-constexpr std::size_t kOwnFrames = 8;
-// Until a frame has been measured, more than any frame has: so the
-// allowance begins at its floor.
+constexpr std::size_t kFramesRemembered = 8;
+// Keeps the allowance at its minimum until frames have been measured.
 constexpr double kUnmeasured = 1e9;
 
-// A kind turned away this many frames running has one item begun whatever
-// it costs.
-constexpr int kStarved = 4;
+constexpr int kMaxFramesTurnedAway = 4;
 
-// How the frames went is said this often, in milliseconds of frames; and a
-// frame is long when it is this many times what a frame should be.
-constexpr double kSaidEvery = 5000.0;
-constexpr double kLong = 1.5;
+constexpr double kLogInterval = 5000.0;
+constexpr double kLongFrameRatio = 1.5;
 
-struct Sort {
+struct KindTimes {
     const char* name = "";
-    // This frame: what its items took, whether one was turned away and
-    // whether one began.
-    double now = 0.0;
-    bool asked = false;
-    bool began = false;
-    // What an item of it costs, going by those there have been; and how
-    // many frames running all it asked was turned away.
-    double cost = 0.0;
-    std::uint64_t items = 0;
-    int turned_away = 0;
-    // Since the log was last told: what it took in all, and the most in a
-    // frame.
-    double sum = 0.0;
-    double most = 0.0;
+    double this_frame = 0.0;
+    bool was_turned_away = false;
+    bool has_begun = false;
+    double item_cost = 0.0;
+    std::uint64_t item_count = 0;
+    int frames_turned_away = 0;
+    // Since the last log message.
+    double total = 0.0;
+    double max = 0.0;
 };
 
-// How the frames have gone since the log was last told.
-struct Told {
+struct FrameTotals {
     std::uint64_t frames = 0;
     double length = 0.0;
-    double own = 0.0;
-    double waited = 0.0;
-    double spread = 0.0;
-    double spread_most = 0.0;
-    double allowed = 0.0;
-    std::uint64_t over = 0;
-    // The longest frame, and what it was made of.
-    Frame longest;
-    double longest_own = 0.0;
-    double longest_spread = 0.0;
+    double own_work = 0.0;
+    double waiting = 0.0;
+    double spread_work = 0.0;
+    double max_spread_work = 0.0;
+    double allowance = 0.0;
+    std::uint64_t frames_over_allowance = 0;
+    FrameTimes longest;
+    double longest_own_work = 0.0;
+    double longest_spread_work = 0.0;
     std::string longest_kinds;
 };
 
 struct State {
-    std::vector<Sort> sorts;
+    std::vector<KindTimes> kinds;
     bool paced = false;
-    double allowance = kFloor;
-    std::array<double, kOwnFrames> own{};
-    std::size_t own_at = 0;
-    Told told;
+    double allowance = kMinAllowance;
+    std::array<double, kFramesRemembered> own_work{};
+    std::size_t next_own_work = 0;
+    FrameTotals totals;
 
     State() {
-        own.fill(kUnmeasured);
+        own_work.fill(kUnmeasured);
     }
 };
 
-State& state() {
-    ERSATSZ_ASSERT(fault::on_main_thread(),
+State& get_state() {
+    ERSATSZ_ASSERT(fault::is_on_main_thread(),
                    "the allowance and the kinds are the main thread's alone");
     static State all;
     return all;
 }
 
-double spent(const State& all) {
+double get_time_spent(const State& all) {
     double sum = 0.0;
-    for (const Sort& sort : all.sorts) {
-        sum += sort.now;
+    for (const KindTimes& kind : all.kinds) {
+        sum += kind.this_frame;
     }
     return sum;
 }
 
-// What each kind took in the frame that is going on, as words.
-std::string kinds_now(const State& all) {
+std::string describe_kinds(const State& all) {
     std::string words;
-    for (const Sort& sort : all.sorts) {
-        if (sort.now > 0.0) {
-            words += std::format("{}{} {:.1f}", words.empty() ? "" : ", ", sort.name, sort.now);
+    for (const KindTimes& kind : all.kinds) {
+        if (kind.this_frame > 0.0) {
+            words +=
+                std::format("{}{} {:.1f}", words.empty() ? "" : ", ", kind.name, kind.this_frame);
         }
     }
     return words;
 }
 
-// Tells the log how the frames went, and begins counting again.
-void tell(State& all) {
-    Told& told = all.told;
-    const auto each = [&told](double sum) { return sum / static_cast<double>(told.frames); };
-    if (kLog.on(logging::Level::Debug)) {
+void log_totals(State& all) {
+    FrameTotals& totals = all.totals;
+    const auto get_average = [&totals](double sum) {
+        return sum / static_cast<double>(totals.frames);
+    };
+    if (kLog.is_enabled(logging::Level::Debug)) {
         std::string kinds;
-        for (const Sort& sort : all.sorts) {
-            if (sort.sum > 0.0) {
-                kinds += std::format("; {} {:.2f}, at most {:.1f}", sort.name, each(sort.sum),
-                                     sort.most);
+        for (const KindTimes& kind : all.kinds) {
+            if (kind.total > 0.0) {
+                kinds += std::format("; {} {:.2f}, at most {:.1f}", kind.name,
+                                     get_average(kind.total), kind.max);
             }
         }
-        logging::debug(kLog,
-                       "{} frames of {:.1f} ms: the main thread's own work {:.1f}, waiting {:.1f}, "
-                       "work spread over frames {:.2f}, at most {:.1f}, of {:.1f} allowed, and "
-                       "over that {} times{}",
-                       told.frames, each(told.length), each(told.own), each(told.waited),
-                       each(told.spread), told.spread_most, each(told.allowed), told.over, kinds);
+        logging::log_debug(
+            kLog,
+            "{} frames of {:.1f} ms: the main thread's own work {:.1f}, waiting {:.1f}, "
+            "work spread over frames {:.2f}, at most {:.1f}, of {:.1f} allowed, and "
+            "over that {} times{}",
+            totals.frames, get_average(totals.length), get_average(totals.own_work),
+            get_average(totals.waiting), get_average(totals.spread_work), totals.max_spread_work,
+            get_average(totals.allowance), totals.frames_over_allowance, kinds);
     }
-    // Long by what a frame should be, and by how the frames have been
-    // going: a window that is not being shown is drawn seldom, every frame
-    // of it alike.
-    const Frame& longest = told.longest;
+    // Compares with the average too, because a hidden window is drawn rarely.
+    const FrameTimes& longest = totals.longest;
     if (longest.period > 0.0 &&
-        longest.length > kLong * std::max(longest.period, each(told.length))) {
-        logging::info(kLog,
-                      "frame {} took {:.1f} ms: work spread over frames {:.1f}{}{}{}, the main "
-                      "thread's other work {:.1f}, waiting {:.1f}; the ticks in it took {:.1f}",
-                      longest.number, longest.length, told.longest_spread,
-                      told.longest_kinds.empty() ? "" : " (", told.longest_kinds,
-                      told.longest_kinds.empty() ? "" : ")", told.longest_own, longest.waited,
-                      longest.ticks);
+        longest.length > kLongFrameRatio * std::max(longest.period, get_average(totals.length))) {
+        logging::log_info(kLog,
+                          "frame {} took {:.1f} ms: work spread over frames {:.1f}{}{}{}, the main "
+                          "thread's other work {:.1f}, waiting {:.1f}; the ticks in it took {:.1f}",
+                          longest.number, longest.length, totals.longest_spread_work,
+                          totals.longest_kinds.empty() ? "" : " (", totals.longest_kinds,
+                          totals.longest_kinds.empty() ? "" : ")", totals.longest_own_work,
+                          longest.waiting, longest.ticks);
     }
-    told = {};
-    for (Sort& sort : all.sorts) {
-        sort.sum = 0.0;
-        sort.most = 0.0;
+    totals = {};
+    for (KindTimes& kind : all.kinds) {
+        kind.total = 0.0;
+        kind.max = 0.0;
     }
 }
 
 } // namespace
 
-void run_aside(std::function<void()> job) {
-    pool().give(std::move(job));
+void run_in_background(std::function<void()> job) {
+    get_pool().add(std::move(job));
 }
 
-std::size_t threads() {
-    return pool().threads();
+std::size_t count_threads() {
+    return get_pool().count_threads();
 }
 
 Kind::Kind(const char* name) noexcept : name_(name) {
     try {
-        State& all = state();
-        index_ = all.sorts.size();
-        all.sorts.push_back({.name = name});
+        State& all = get_state();
+        index_ = all.kinds.size();
+        all.kinds.push_back({.name = name});
     } catch (const std::exception&) {
-        // With no room to count it apart, it is counted as the first.
         index_ = 0;
     }
 }
 
-std::uint64_t begun([[maybe_unused]] const Kind& kind) noexcept {
+std::uint64_t begin_zone([[maybe_unused]] const Kind& kind) noexcept {
 #ifdef TRACY_ENABLE
     constexpr std::string_view kFile = __FILE__;
-    constexpr std::string_view kFunction = "work::Item";
-    const std::uint64_t place =
-        ___tracy_alloc_srcloc_name(__LINE__, kFile.data(), kFile.size(), kFunction.data(),
-                                   kFunction.size(), kind.name(), std::strlen(kind.name()), 0);
+    constexpr std::string_view kFunction = "work::ItemTimer";
+    const std::uint64_t place = ___tracy_alloc_srcloc_name(
+        __LINE__, kFile.data(), kFile.size(), kFunction.data(), kFunction.size(), kind.get_name(),
+        std::strlen(kind.get_name()), 0);
     const TracyCZoneCtx zone = ___tracy_emit_zone_begin_alloc(place, 1);
     return (std::uint64_t{zone.id} << 1U) | (zone.active != 0 ? 1U : 0U);
 #else
@@ -269,103 +254,102 @@ std::uint64_t begun([[maybe_unused]] const Kind& kind) noexcept {
 #endif
 }
 
-void over([[maybe_unused]] std::uint64_t zone) noexcept {
+void end_zone([[maybe_unused]] std::uint64_t zone) noexcept {
 #ifdef TRACY_ENABLE
     ___tracy_emit_zone_end(TracyCZoneCtx{.id = static_cast<std::uint32_t>(zone >> 1U),
                                          .active = static_cast<std::int32_t>(zone & 1U)});
 #endif
 }
 
-bool may_begin(const Kind& kind) noexcept {
-    State& all = state();
-    if (kind.index() >= all.sorts.size()) {
+bool can_begin(const Kind& kind) noexcept {
+    State& all = get_state();
+    if (kind.get_index() >= all.kinds.size()) {
         return true;
     }
-    Sort& sort = all.sorts[kind.index()];
-    const double so_far = spent(all);
-    if (!all.paced || so_far <= 0.0 || so_far + sort.cost <= all.allowance ||
-        (sort.turned_away >= kStarved && !sort.began)) {
-        sort.began = true;
+    KindTimes& times = all.kinds[kind.get_index()];
+    const double so_far = get_time_spent(all);
+    if (!all.paced || so_far <= 0.0 || so_far + times.item_cost <= all.allowance ||
+        (times.frames_turned_away >= kMaxFramesTurnedAway && !times.has_begun)) {
+        times.has_begun = true;
         return true;
     }
-    sort.asked = true;
+    times.was_turned_away = true;
     return false;
 }
 
-void took(const Kind& kind, double milliseconds) noexcept {
-    State& all = state();
-    if (kind.index() >= all.sorts.size()) {
+void add_time(const Kind& kind, double milliseconds) noexcept {
+    State& all = get_state();
+    if (kind.get_index() >= all.kinds.size()) {
         return;
     }
-    Sort& sort = all.sorts[kind.index()];
-    sort.now += milliseconds;
-    sort.began = true;
-    // The cost of an item follows the last few, since what a kind makes
-    // changes as the game goes on.
-    sort.items += 1;
-    sort.cost += (milliseconds - sort.cost) /
-                 static_cast<double>(std::min<std::uint64_t>(sort.items, kOwnFrames));
+    KindTimes& times = all.kinds[kind.get_index()];
+    times.this_frame += milliseconds;
+    times.has_begun = true;
+    // An average that follows the last few items.
+    times.item_count += 1;
+    times.item_cost +=
+        (milliseconds - times.item_cost) /
+        static_cast<double>(std::min<std::uint64_t>(times.item_count, kFramesRemembered));
 }
 
-void paced(bool paced) noexcept {
-    State& all = state();
+void set_paced(bool paced) noexcept {
+    State& all = get_state();
     all.paced = paced;
-    all.allowance = kFloor;
-    all.own.fill(kUnmeasured);
-    all.own_at = 0;
-    // What was done before the frames began is no frame's.
-    for (Sort& sort : all.sorts) {
-        sort.now = 0.0;
-        sort.asked = false;
-        sort.began = false;
+    all.allowance = kMinAllowance;
+    all.own_work.fill(kUnmeasured);
+    all.next_own_work = 0;
+    for (KindTimes& kind : all.kinds) {
+        kind.this_frame = 0.0;
+        kind.was_turned_away = false;
+        kind.has_begun = false;
     }
 }
 
-double allowance() noexcept {
-    return state().allowance;
+double get_allowance() noexcept {
+    return get_state().allowance;
 }
 
-void frame_over(const Frame& frame) noexcept {
-    State& all = state();
-    const double spread = spent(all);
-    const double own = std::max(frame.length - frame.waited - spread, 0.0);
+void finish_frame(const FrameTimes& frame) noexcept {
+    State& all = get_state();
+    const double spread_work = get_time_spent(all);
+    const double own_work = std::max(frame.length - frame.waiting - spread_work, 0.0);
     try {
-        Told& told = all.told;
-        told.frames += 1;
-        told.length += frame.length;
-        told.own += own;
-        told.waited += frame.waited;
-        told.spread += spread;
-        told.spread_most = std::max(told.spread_most, spread);
-        told.allowed += all.allowance;
-        told.over += all.paced && spread > all.allowance + 0.5 ? 1 : 0;
-        if (frame.length > told.longest.length) {
-            told.longest = frame;
-            told.longest_own = own;
-            told.longest_spread = spread;
-            told.longest_kinds = kinds_now(all);
+        FrameTotals& totals = all.totals;
+        totals.frames += 1;
+        totals.length += frame.length;
+        totals.own_work += own_work;
+        totals.waiting += frame.waiting;
+        totals.spread_work += spread_work;
+        totals.max_spread_work = std::max(totals.max_spread_work, spread_work);
+        totals.allowance += all.allowance;
+        totals.frames_over_allowance += all.paced && spread_work > all.allowance + 0.5 ? 1 : 0;
+        if (frame.length > totals.longest.length) {
+            totals.longest = frame;
+            totals.longest_own_work = own_work;
+            totals.longest_spread_work = spread_work;
+            totals.longest_kinds = describe_kinds(all);
         }
-        for (Sort& sort : all.sorts) {
-            sort.sum += sort.now;
-            sort.most = std::max(sort.most, sort.now);
+        for (KindTimes& kind : all.kinds) {
+            kind.total += kind.this_frame;
+            kind.max = std::max(kind.max, kind.this_frame);
         }
-        if (told.length >= kSaidEvery) {
-            tell(all);
+        if (totals.length >= kLogInterval) {
+            log_totals(all);
         }
-        all.own.at(all.own_at) = own;
-        all.own_at = (all.own_at + 1) % kOwnFrames;
+        all.own_work.at(all.next_own_work) = own_work;
+        all.next_own_work = (all.next_own_work + 1) % kFramesRemembered;
     } catch (const std::exception&) {
-        // The measure is for reading: the game goes on without it.
-        all.told = {};
+        all.totals = {};
     }
-    for (Sort& sort : all.sorts) {
-        sort.turned_away = sort.asked && !sort.began ? sort.turned_away + 1 : 0;
-        sort.now = 0.0;
-        sort.asked = false;
-        sort.began = false;
+    for (KindTimes& kind : all.kinds) {
+        kind.frames_turned_away =
+            kind.was_turned_away && !kind.has_begun ? kind.frames_turned_away + 1 : 0;
+        kind.this_frame = 0.0;
+        kind.was_turned_away = false;
+        kind.has_begun = false;
     }
-    all.allowance =
-        std::clamp(frame.period - *std::ranges::max_element(all.own) - kMargin, kFloor, kCeiling);
+    all.allowance = std::clamp(frame.period - *std::ranges::max_element(all.own_work) - kMargin,
+                               kMinAllowance, kMaxAllowance);
 }
 
 } // namespace work

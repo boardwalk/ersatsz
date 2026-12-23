@@ -48,7 +48,7 @@ std::unique_ptr<session::Server> create_world_host(const WorldSetup& setup, bool
         setup.flat, setup.start.value_or(game::kWorldStart), land::kLandBlock, setup.levels);
     std::optional<game::Level> made = game::make_level(recipe, setup.map);
     if (!made) {
-        logging::error(kLog, "could not make a world from the map at {}", setup.map);
+        logging::log_error(kLog, "could not make a world from the map at {}", setup.map);
         return nullptr;
     }
     std::optional<game::OpenedWorld> opened = game::open_world(*made->map,
@@ -75,13 +75,14 @@ net::KeyPair load_or_create_keys(const std::optional<std::filesystem::path>& fil
             if (const std::optional<net::Key> secret = net::parse_key(kept)) {
                 return net::make_key_pair(*secret);
             }
-            logging::warn(kLog, "{} does not contain a key; making a new one", file->string());
+            logging::log_warning(kLog, "{} does not contain a key; making a new one",
+                                 file->string());
         }
     }
     const net::KeyPair made = net::make_key_pair(net::generate_random_key());
     if (file) {
         if (!files::write(*file, net::format_key(made.secret) + '\n', files::Readers::Owner)) {
-            logging::error(kLog, "could not save the keys to {}", file->string());
+            logging::log_error(kLog, "could not save the keys to {}", file->string());
         }
     }
     return made;
@@ -92,7 +93,7 @@ std::unique_ptr<net::Udp> listen_on(const ListenAddress& address) {
     if (!address.address.empty()) {
         const std::optional<net::Address> found = net::find_address(address.address, address.port);
         if (!found) {
-            logging::error(kLog, "could not resolve the address {}", address.address);
+            logging::log_error(kLog, "could not resolve the address {}", address.address);
             return nullptr;
         }
         on = *found;
@@ -100,14 +101,14 @@ std::unique_ptr<net::Udp> listen_on(const ListenAddress& address) {
     std::string error;
     std::unique_ptr<net::Udp> socket = net::open_udp(on, &error);
     if (!socket) {
-        logging::error(kLog, "could not listen on {}{}port {}: {}", address.address,
-                       address.address.empty() ? "" : ", ", address.port, error);
+        logging::log_error(kLog, "could not listen on {}{}port {}: {}", address.address,
+                           address.address.empty() ? "" : ", ", address.port, error);
         return nullptr;
     }
-    logging::info(kLog, "listening on {}, port {}",
-                  address.address.empty() ? "every address of this machine"
-                                          : address.address.c_str(),
-                  socket->get_port());
+    logging::log_info(kLog, "listening on {}, port {}",
+                      address.address.empty() ? "every address of this machine"
+                                              : address.address.c_str(),
+                      socket->get_port());
     return socket;
 }
 
@@ -117,9 +118,9 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
     if (!socket) {
         return 1;
     }
-    logging::info(kLog, "running a server without a window");
+    logging::log_info(kLog, "running a server without a window");
     const net::KeyPair key_pair = load_or_create_keys(keys);
-    logging::info(kLog, "the server's key is {}", net::format_key(key_pair.public_key));
+    logging::log_info(kLog, "the server's key is {}", net::format_key(key_pair.public_key));
     session::HostTransport hosting(*host, std::move(socket), std::random_device()(), key_pair);
     std::signal(SIGINT, request_stop);
     std::signal(SIGTERM, request_stop);
@@ -145,7 +146,7 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
         if (hosting.count_clients() != clients || host->count_players() != players) {
             clients = hosting.count_clients();
             players = host->count_players();
-            logging::info(kLog, "{} clients, {} players", clients, players);
+            logging::log_info(kLog, "{} clients, {} players", clients, players);
         }
         next += kTick;
         const Clock::time_point now = Clock::now();
@@ -155,16 +156,16 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
         std::this_thread::sleep_until(next);
         const Clock::time_point ended = Clock::now();
         turn += 1;
-        work::frame_over({
+        work::finish_frame({
             .number = turn,
             .length = milliseconds(ended - began),
-            .waited = milliseconds(ended - now),
+            .waiting = milliseconds(ended - now),
             .ticks = milliseconds(after - before),
             .period = milliseconds(kTick),
         });
         began = ended;
     }
-    logging::info(kLog, "stopping the server");
+    logging::log_info(kLog, "stopping the server");
     return 0;
 }
 

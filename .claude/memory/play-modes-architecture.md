@@ -532,10 +532,10 @@ believe, the encryption step"). My split: (a) sealing; (b) accounts.
   channel if the client hashes it first (it does not: the client sends
   a slow hash, which is what I then built).
 - (b) built 2026-12-18 (uncommitted when written). `src/account`
-  (uses Monocypher): `name_of` (3 to 24 of letters, digits, - and _;
-  kept in small letters), `proof_of(realm, name, password)` (Argon2id,
+  (uses Monocypher): `normalize_name` (3 to 24 of letters, digits, - and _;
+  kept in small letters), `make_proof(realm, name, password)` (Argon2id,
   32 MiB, 3 passes, salt = realm + name; done by the client),
-  `kept_of(proof)` (BLAKE2b; what the host keeps), `proves`,
+  `hash_proof(proof)` (BLAKE2b; what the host keeps), `is_correct_proof`,
   `Account{name, kept, characters, flags}` under `account/NAME`, the
   realm under `world/realm`; world format 2. Host: `connect(trusted)`
   (the first client and `--away`'s are trusted, the transport's are
@@ -618,7 +618,7 @@ believe, the encryption step"). My split: (a) sealing; (b) accounts.
     do everything and is not counted wrong tries. A host with no store
     has no accounts: `Join` with no number is a new unnamed character,
     one with a number is refused. `places::Player::name`;
-    `account::character_name_of`, `same_name`. World store format 3,
+    `account::normalize_character_name`, `is_same_name`. World store format 3,
     `remote::kBuild` 3. `host::kept_world` (what a recording holds)
     blanks accounts' `kept`, so played again any proof is taken.
   - Client: `client/logins.{h,cpp}`, logins.txt keyed by the host's

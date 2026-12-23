@@ -79,11 +79,11 @@ template <typename T> bool read_record(std::string_view bytes, T& thing) {
 bool open_store(const std::filesystem::path& save_folder, WorldState& state, bool& already_open) {
     const std::filesystem::path folder = save_folder / kWorldFolder;
     const std::filesystem::path claim_file = folder / kClaimFile;
-    state.claim = files::Claim::of(claim_file, already_open);
+    state.claim = files::FileLock::acquire(claim_file, already_open);
     if (!state.claim) {
-        logging::error(kLog, "the world in {} {}", folder.string(),
-                       already_open ? "is already open"
-                                    : "cannot be opened, because its folder is not writable");
+        logging::log_error(kLog, "the world in {} {}", folder.string(),
+                           already_open ? "is already open"
+                                        : "cannot be opened, because its folder is not writable");
         return false;
     }
     std::string error;
@@ -109,14 +109,14 @@ bool open_store(const std::filesystem::path& save_folder, WorldState& state, boo
         std::error_code code;
         std::filesystem::remove_all(old_folder, code);
         std::filesystem::rename(folder, old_folder, code);
-        logging::warn(kLog,
-                      "the world in {} has another format, and was moved to {}; making a new world",
-                      folder.string(), old_folder.string());
-        state.claim = files::Claim::of(claim_file, already_open);
+        logging::log_warning(
+            kLog, "the world in {} has another format, and was moved to {}; making a new world",
+            folder.string(), old_folder.string());
+        state.claim = files::FileLock::acquire(claim_file, already_open);
         store = code || !state.claim ? nullptr : store::Store::open(folder, &error);
     }
     if (!store) {
-        logging::error(kLog, "could not open the world in {}: {}", folder.string(), error);
+        logging::log_error(kLog, "could not open the world in {}: {}", folder.string(), error);
     }
     state.store = std::move(store);
     return state.store != nullptr;
@@ -175,20 +175,21 @@ bool read_world(WorldState& state) {
     const std::optional<std::string> realm = state.store->get(account::kRealmKey);
     record::Bytes kept_realm;
     const std::optional<account::Realm> read =
-        realm && read_record(*realm, kept_realm) ? account::realm_of(kept_realm) : std::nullopt;
+        realm && read_record(*realm, kept_realm) ? account::read_realm(kept_realm) : std::nullopt;
     if (read) {
         state.realm = *read;
     } else {
-        state.realm = account::new_realm();
+        state.realm = account::make_realm();
         store::Batch batch;
         // Written with the format, so that the store is valid even if nothing else is
         // saved.
         batch.put(std::string(kFormatKey), encode_record(kFormat));
-        batch.put(std::string(account::kRealmKey), encode_record(account::bytes_of(state.realm)));
+        batch.put(std::string(account::kRealmKey),
+                  encode_record(account::convert_to_bytes(state.realm)));
         state.store->write(std::move(batch));
     }
     if (!good) {
-        logging::error(kLog, "could not read the saved world");
+        logging::log_error(kLog, "could not read the saved world");
     }
     // Numbers are never reused, since objects refer to sites by number.
     std::uint32_t next = 0;
@@ -211,7 +212,7 @@ bool read_player(const WorldState& state, std::uint64_t number,
         std::ranges::any_of(player.sites_entered, [&](std::uint32_t site) {
             return site >= state.places->get_next_number();
         })) {
-        logging::error(kLog, "could not read the saved player {}", number);
+        logging::log_error(kLog, "could not read the saved player {}", number);
         return false;
     }
     player_out = std::move(player);
@@ -223,7 +224,7 @@ bool read_holding(const WorldState& state, std::uint64_t number,
                   std::vector<sim::Object>& holding) {
     const std::optional<std::string> bytes = state.store->get(make_key(kHeldObjectsPrefix, number));
     if (bytes && !read_record(*bytes, holding)) {
-        logging::error(kLog, "could not read the saved objects of player {}", number);
+        logging::log_error(kLog, "could not read the saved objects of player {}", number);
         return false;
     }
     return true;
@@ -251,9 +252,9 @@ world::Cell choose_start_cell(const land::MapLand& map, std::uint64_t number, in
     if (number == 1 && attempt == 0) {
         return kWorldStart;
     }
-    chance::Stream chance(chance::scrambled((number << 8U) + static_cast<std::uint64_t>(attempt)));
+    chance::Stream chance(chance::scramble((number << 8U) + static_cast<std::uint64_t>(attempt)));
     constexpr std::int32_t kHalfWorld = (world::kWorldSectors / 2) * world::kSectorCells;
-    const auto anywhere = [&chance] { return chance.between(-kHalfWorld, kHalfWorld - 1); };
+    const auto anywhere = [&chance] { return chance.choose_between(-kHalfWorld, kHalfWorld - 1); };
     // Ten metres above the sea.
     constexpr std::int32_t kDry = 10 * world::kStepsPerMetre;
     world::Cell cell(anywhere(), 0, anywhere());
@@ -510,7 +511,8 @@ std::vector<Change> Host::collect_follower_changes(session::ClientId client,
 void Host::add_inputs(Inputs& inputs) {
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         if (active->walker && !active->out_of_world) {
-            inputs[active->character] = active->walker->input(*simulation_, active->character);
+            inputs[active->character] =
+                active->walker->choose_input(*simulation_, active->character);
         }
     }
 }
@@ -643,7 +645,7 @@ std::optional<account::Account> Host::load_account(std::string_view name) const 
         return std::nullopt;
     }
     account::Account account;
-    const std::optional<std::string> bytes = world_->store->get(account::key_of(name));
+    const std::optional<std::string> bytes = world_->store->get(account::make_key(name));
     return bytes && read_record(*bytes, account) ? std::optional(std::move(account)) : std::nullopt;
 }
 
@@ -662,7 +664,7 @@ bool Host::has_permission(session::ClientId client, Seat seat, std::string_view 
         return true;
     }
     const std::optional<account::Account> account = get_account(client, seat);
-    return account && account->has(flag);
+    return account && account->has_flag(flag);
 }
 
 // Creates an account for an unknown name, or sets a password that was removed.
@@ -682,14 +684,14 @@ void Host::log_in(session::ClientId client, const Login& login) {
         return;
     }
     info.accounts.erase(login.seat);
-    const std::optional<std::string> name = account::name_of(login.name);
+    const std::optional<std::string> name = account::normalize_name(login.name);
     if (!has_accounts() || !name || info.failed_logins >= kMostDenied ||
         info.accounts.size() >= kMaxSeats) {
         deny();
         return;
     }
     account::Account account = load_account(*name).value_or(account::Account());
-    account::Kept saved_proof{};
+    account::ProofHash saved_proof{};
     if (account.proof_hash.bytes.size() == saved_proof.size()) {
         const bool limited = !server_->is_trusted(client);
         const std::uint64_t now = simulation_->get_tick();
@@ -699,7 +701,7 @@ void Host::log_in(session::ClientId client, const Login& login) {
             return;
         }
         std::ranges::copy(account.proof_hash.bytes, saved_proof.begin());
-        if (!account::proves(login.proof, saved_proof)) {
+        if (!account::is_correct_proof(login.proof, saved_proof)) {
             if (limited) {
                 LoginDelay& delay = login_delays_[*name];
                 delay.failures += 1;
@@ -713,7 +715,7 @@ void Host::log_in(session::ClientId client, const Login& login) {
         }
         login_delays_.erase(*name);
     } else {
-        const account::Kept proof_hash = account::kept_of(login.proof);
+        const account::ProofHash proof_hash = account::hash_proof(login.proof);
         account.name = *name;
         account.proof_hash.bytes.assign(proof_hash.begin(), proof_hash.end());
         save_account(account);
@@ -731,7 +733,7 @@ void Host::save_account(const account::Account& account) {
         return;
     }
     store::Batch batch;
-    batch.put(account::key_of(account.name), encode_record(account));
+    batch.put(account::make_key(account.name), encode_record(account));
     world_->store->write(std::move(batch));
 }
 
@@ -765,12 +767,12 @@ std::optional<std::string> Host::check_join(session::ClientId client, const Join
             std::ranges::find(account->characters, *request.character) != account->characters.end();
         return owned ? std::nullopt : std::optional(std::string());
     }
-    const std::optional<std::string> new_name = account::character_name_of(request.name);
+    const std::optional<std::string> new_name = account::normalize_character_name(request.name);
     if (!new_name) {
         return std::string(JoinRefused::kNoName);
     }
     if (std::ranges::any_of(all, [&](const CharacterInfo& each) {
-            return account::same_name(each.name, *new_name);
+            return account::is_same_name(each.name, *new_name);
         })) {
         return std::string(JoinRefused::kNameTaken);
     }
@@ -848,7 +850,7 @@ Host::~Host() {
             save();
         }
     } catch (const std::exception& error) {
-        logging::error(kLog, "could not save the world: {}", error.what());
+        logging::log_error(kLog, "could not save the world: {}", error.what());
     }
 }
 
@@ -1088,11 +1090,12 @@ void Host::choose_start(ActivePlayer& active) {
             !world_->places->get_areas(from - margin, from + margin).empty()) {
             break;
         }
-        logging::info(kLog,
-                      "nothing could be placed for player {} at {:.3f} km east, {:.3f} km south; "
-                      "trying somewhere else",
-                      player.number, from.x / (1000.0 * world::kCellsPerMetre),
-                      from.z / (1000.0 * world::kCellsPerMetre));
+        logging::log_info(
+            kLog,
+            "nothing could be placed for player {} at {:.3f} km east, {:.3f} km south; "
+            "trying somewhere else",
+            player.number, from.x / (1000.0 * world::kCellsPerMetre),
+            from.z / (1000.0 * world::kCellsPerMetre));
     }
     active.out_of_world = false;
 }
@@ -1409,8 +1412,8 @@ void Host::handle_rule_messages() {
             const bool leaving = message.name == "site_finished";
             if (leaving ? places::add_finished_site(active->player, number)
                         : places::add_entered_site(active->player, number)) {
-                logging::debug(kLog, "player {} has {} site {}", active->player.number,
-                               leaving ? "left" : "entered", number);
+                logging::log_debug(kLog, "player {} has {} site {}", active->player.number,
+                                   leaving ? "left" : "entered", number);
                 save();
             }
         } else if (message.name == "remove_site" && site) {

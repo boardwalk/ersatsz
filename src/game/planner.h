@@ -75,8 +75,8 @@ private:
         places::Spot spot;
         std::optional<places::Site> site;
     };
-    using Spots = work::Aside<std::vector<places::Spot>>;
-    using Way = work::Aside<std::optional<places::Site>>;
+    using Spots = work::Task<std::vector<places::Spot>>;
+    using Way = work::Task<std::optional<places::Site>>;
     // A turn in progress. `pending` is what it waits for, and `way_target` the
     // spot that a pending way leads to.
     struct Turn {

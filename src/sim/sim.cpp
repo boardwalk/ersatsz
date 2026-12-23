@@ -860,7 +860,7 @@ private:
         JPH::BodyInterface& bodies = physics_.GetBodyInterface();
         const JPH::BodyCreationSettings settings(shape, convert_to_jolt(at), JPH::Quat::sIdentity(),
                                                  JPH::EMotionType::Static, physics::kLayerStill);
-        const JPH::Body* body = bodies.CreateBodyWithID(physics::body_id(id), settings);
+        const JPH::Body* body = bodies.CreateBodyWithID(physics::make_body_id(id), settings);
         if (body == nullptr) {
             throw std::runtime_error("a partition has more ground than it can hold");
         }

@@ -35,14 +35,14 @@ enum class Shape : std::uint8_t { Round, Square };
 
 const settings::Section kShapes("shapes", "Settings to check the settings panel with.");
 const settings::Number kSize(kShapes, "size", 2.5F, 0.0F, 10.0F, "how big");
-const settings::Truth kShown(kShapes, "shown", true, "whether it is shown");
+const settings::Boolean kShown(kShapes, "shown", true, "whether it is shown");
 const settings::Choice<Shape> kShape(kShapes, "shape", Shape::Round,
                                      {{"round", Shape::Round}, {"square", Shape::Square}},
                                      "what it looks like");
 // The client's own setting for main.luau's readout, here on, so that the
 // readout is checked.
 const settings::Section kInterface("interface", "The interface drawn over the game.");
-const settings::Truth kReadout(kInterface, "readout", true, "show how things stand");
+const settings::Boolean kReadout(kInterface, "readout", true, "show how things stand");
 
 using check::expect;
 
@@ -212,7 +212,7 @@ return {
            "at twice the scale, the scripts' picture is half the size, its rectangles' edges on "
            "the picture's pixels");
     const text::Line expected =
-        text::lay_out(fonts, face, "key_down b true nil", 20.0F, 2.5F, 20.0F);
+        text::make_line(fonts, face, "key_down b true nil", 20.0F, 2.5F, 20.0F);
     expect(scaled.size() == 1 + expected.glyphs.size() &&
                scaled[1].left == expected.glyphs[0].left && scaled[1].top == expected.glyphs[0].top,
            "and its text is drawn at twice the size, in twice as far: the entry is given the "

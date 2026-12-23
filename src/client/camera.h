@@ -15,7 +15,7 @@ struct Rotation {
     float yaw = 0.0F;
     float pitch = 0.0F;
 };
-Rotation convert_drag(bindings::Moved by);
+Rotation convert_drag(bindings::MouseMovement by);
 Rotation convert_push(float right, float up, float seconds);
 
 // The map's camera: looks down at the character from high up
@@ -34,7 +34,7 @@ public:
     [[nodiscard]] Shot get_shot() const;
 
     void rotate_by_stick(float right, float up, float seconds);
-    void rotate_by_mouse(bindings::Moved by);
+    void rotate_by_mouse(bindings::MouseMovement by);
     // Positive notches move closer.
     void zoom(float notches);
 
@@ -115,7 +115,7 @@ public:
         return total_rotation_;
     }
 
-    void rotate_by_mouse(bindings::Moved by);
+    void rotate_by_mouse(bindings::MouseMovement by);
     void zoom(float notches);
     void start_swing_behind();
 
@@ -141,7 +141,7 @@ private:
 
     // The springs are relative to this nearby point, to keep the floats small.
     world::Position origin_;
-    ease::Shortfall walls_;
+    ease::ReachLimiter walls_;
     ease::Spring raised_;
     std::optional<world::Position> wall_origin_;
     float wall_scale_ = 1.0F;

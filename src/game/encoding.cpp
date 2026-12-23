@@ -10,7 +10,7 @@ namespace game {
 record::Value encode(const AccountsInfo& accounts) {
     record::Map map;
     map.set("enabled", record::Value(accounts.enabled));
-    map.set("realm", record::Value(account::bytes_of(accounts.realm)));
+    map.set("realm", record::Value(account::convert_to_bytes(accounts.realm)));
     return record::Value(std::move(map));
 }
 
@@ -20,7 +20,7 @@ bool decode(const record::Value& value, AccountsInfo& accounts) {
     const record::Value* realm = map != nullptr ? map->find("realm") : nullptr;
     const auto* bytes = realm != nullptr ? realm->get_if<record::Bytes>() : nullptr;
     const std::optional<account::Realm> read =
-        bytes != nullptr ? account::realm_of(*bytes) : std::nullopt;
+        bytes != nullptr ? account::read_realm(*bytes) : std::nullopt;
     if (enabled == nullptr || !read || !record::read_value(*enabled, accounts.enabled)) {
         return false;
     }
@@ -32,7 +32,7 @@ record::Value encode(const Login& login) {
     record::Map map;
     map.set("seat", record::Value(std::uint64_t{login.seat}));
     map.set("name", record::Value(login.name));
-    map.set("proof", record::Value(account::bytes_of(login.proof)));
+    map.set("proof", record::Value(account::convert_to_bytes(login.proof)));
     return record::Value(std::move(map));
 }
 
@@ -43,7 +43,7 @@ bool decode(const record::Value& value, Login& login) {
     const record::Value* proof = map != nullptr ? map->find("proof") : nullptr;
     const auto* bytes = proof != nullptr ? proof->get_if<record::Bytes>() : nullptr;
     const std::optional<account::Proof> read =
-        bytes != nullptr ? account::proof_from(*bytes) : std::nullopt;
+        bytes != nullptr ? account::read_proof(*bytes) : std::nullopt;
     if (seat == nullptr || name == nullptr || !read || !record::read_value(*seat, login.seat) ||
         !record::read_value(*name, login.name)) {
         return false;

@@ -1,11 +1,9 @@
 #pragma once
 
-// What every user of Jolt in this program shares. This header names no Jolt
-// type, so code that only needs a Runtime does not need Jolt's headers.
+// Does not need Jolt's headers.
 namespace physics {
 
-// Sets Jolt up for the process. Keep exactly one alive around everything that
-// uses Jolt.
+// Sets up Jolt. Keep exactly one while anything uses Jolt.
 class Runtime {
 public:
     Runtime();

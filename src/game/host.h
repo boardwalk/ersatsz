@@ -43,7 +43,7 @@ struct WorldState {
     std::optional<sim::ObjectsState> objects;
     // Keeps other processes out. Declared before the store, so that it is
     // released after the store closes.
-    std::optional<files::Claim> claim;
+    std::optional<files::FileLock> claim;
     std::unique_ptr<store::Store> store;
     std::unique_ptr<places::SiteStorage> stored_sites;
     // Maps each site to the columns it was last stored under. `unsaved` is

@@ -35,7 +35,7 @@ std::int64_t hollow_under(const BedStack& stack, std::int64_t thick, Hollows hol
 
 std::int64_t hard_bed(const BedStack& stack, std::uint64_t seed, std::int64_t period) {
     const std::uint64_t chances =
-        chance::scrambled((seed * 31) + stack.salt + (static_cast<std::uint64_t>(period) * 7919));
+        chance::scramble((seed * 31) + stack.salt + (static_cast<std::uint64_t>(period) * 7919));
     if ((chances & 0xffU) >= stack.often) {
         return 0;
     }
@@ -130,10 +130,10 @@ BedEdge edge_at(const Bedding& beds, std::int64_t at) {
     edge.great = edge.above.great != edge.below.great;
     const BedStack& stack = edge.great ? kGreatBeds : kSmallBeds;
     const std::int64_t period = edge.great ? edge.below.great : edge.below.small;
-    edge.chance = static_cast<std::uint32_t>(
-        chance::scrambled((beds.seed * 131) + (stack.salt * 17) +
-                          (static_cast<std::uint64_t>(period) * 104729)) &
-        0xffffU);
+    edge.chance =
+        static_cast<std::uint32_t>(chance::scramble((beds.seed * 131) + (stack.salt * 17) +
+                                                    (static_cast<std::uint64_t>(period) * 104729)) &
+                                   0xffffU);
     if (edge.great) {
         // The bottom of the great bed, as the small beds leave it.
         const std::int64_t bottom = (edge.above.great * kGreatBeds.period) -

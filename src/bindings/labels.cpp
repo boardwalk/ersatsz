@@ -9,26 +9,26 @@ namespace bindings {
 
 namespace {
 
-enum class Make : std::uint8_t { PlayStation, Nintendo, Other };
+enum class Maker : std::uint8_t { PlayStation, Nintendo, Other };
 
-Make make_of(SDL_GamepadType type) {
+Maker get_maker(SDL_GamepadType type) {
     switch (type) {
     case SDL_GAMEPAD_TYPE_PS3:
     case SDL_GAMEPAD_TYPE_PS4:
     case SDL_GAMEPAD_TYPE_PS5:
-        return Make::PlayStation;
+        return Maker::PlayStation;
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
     case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
-        return Make::Nintendo;
+        return Maker::Nintendo;
     default:
-        return Make::Other;
+        return Maker::Other;
     }
 }
 
-const char* face_label(SDL_GamepadButton button, SDL_GamepadType type) {
-    // One SDL cannot place has its buttons called as most are.
+const char* get_face_label(SDL_GamepadButton button, SDL_GamepadType type) {
+    // Unknown gamepads use the most common names.
     const SDL_GamepadType known =
         type == SDL_GAMEPAD_TYPE_UNKNOWN ? SDL_GAMEPAD_TYPE_STANDARD : type;
     switch (SDL_GetGamepadButtonLabelForType(known, button)) {
@@ -53,7 +53,6 @@ const char* face_label(SDL_GamepadButton button, SDL_GamepadType type) {
     }
 }
 
-// What a gamepad's other buttons are called by each make.
 struct PadLabel {
     Button button;
     const char* playstation;
@@ -62,13 +61,13 @@ struct PadLabel {
 };
 constexpr std::array kPadLabels = {
     PadLabel{
-        .button = pad(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER),
+        .button = get_pad_button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER),
         .playstation = "L1",
         .nintendo = "L",
         .other = "LB",
     },
     PadLabel{
-        .button = pad(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER),
+        .button = get_pad_button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER),
         .playstation = "R1",
         .nintendo = "R",
         .other = "RB",
@@ -86,126 +85,127 @@ constexpr std::array kPadLabels = {
         .other = "RT",
     },
     PadLabel{
-        .button = pad(SDL_GAMEPAD_BUTTON_LEFT_STICK),
+        .button = get_pad_button(SDL_GAMEPAD_BUTTON_LEFT_STICK),
         .playstation = "L3",
         .nintendo = "Left stick click",
         .other = "LS",
     },
     PadLabel{
-        .button = pad(SDL_GAMEPAD_BUTTON_RIGHT_STICK),
+        .button = get_pad_button(SDL_GAMEPAD_BUTTON_RIGHT_STICK),
         .playstation = "R3",
         .nintendo = "Right stick click",
         .other = "RS",
     },
     PadLabel{
-        .button = pad(SDL_GAMEPAD_BUTTON_BACK),
+        .button = get_pad_button(SDL_GAMEPAD_BUTTON_BACK),
         .playstation = "Create",
         .nintendo = "Minus",
         .other = "View",
     },
     PadLabel{
-        .button = pad(SDL_GAMEPAD_BUTTON_START),
+        .button = get_pad_button(SDL_GAMEPAD_BUTTON_START),
         .playstation = "Options",
         .nintendo = "Plus",
         .other = "Menu",
     },
     PadLabel{
-        .button = pad(SDL_GAMEPAD_BUTTON_GUIDE),
+        .button = get_pad_button(SDL_GAMEPAD_BUTTON_GUIDE),
         .playstation = "PS",
         .nintendo = "Home",
         .other = "Guide",
     },
     PadLabel{
-        .button = pad(SDL_GAMEPAD_BUTTON_DPAD_UP),
+        .button = get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_UP),
         .playstation = "D-pad up",
         .nintendo = "D-pad up",
         .other = "D-pad up",
     },
     PadLabel{
-        .button = pad(SDL_GAMEPAD_BUTTON_DPAD_DOWN),
+        .button = get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_DOWN),
         .playstation = "D-pad down",
         .nintendo = "D-pad down",
         .other = "D-pad down",
     },
     PadLabel{
-        .button = pad(SDL_GAMEPAD_BUTTON_DPAD_LEFT),
+        .button = get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_LEFT),
         .playstation = "D-pad left",
         .nintendo = "D-pad left",
         .other = "D-pad left",
     },
     PadLabel{
-        .button = pad(SDL_GAMEPAD_BUTTON_DPAD_RIGHT),
+        .button = get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT),
         .playstation = "D-pad right",
         .nintendo = "D-pad right",
         .other = "D-pad right",
     },
     PadLabel{
-        .button = pad(SDL_GAMEPAD_BUTTON_TOUCHPAD),
+        .button = get_pad_button(SDL_GAMEPAD_BUTTON_TOUCHPAD),
         .playstation = "Touchpad",
         .nintendo = "Touchpad",
         .other = "Touchpad",
     },
 };
 
-// PlayStation's Create was called something else on each before it.
-const char* back_label(SDL_GamepadType type) {
+// Older controllers have other names for this button.
+const char* get_back_label(SDL_GamepadType type) {
     if (type == SDL_GAMEPAD_TYPE_PS4) {
         return "Share";
     }
     return type == SDL_GAMEPAD_TYPE_PS3 || type == SDL_GAMEPAD_TYPE_XBOX360 ? "Select" : nullptr;
 }
 
-std::string pad_label(Button button, SDL_GamepadType type) {
+std::string make_pad_label(Button button, SDL_GamepadType type) {
     if (button < kFirstTrigger) {
         if (const char* face =
-                face_label(static_cast<SDL_GamepadButton>(button - kFirstPad), type)) {
+                get_face_label(static_cast<SDL_GamepadButton>(button - kFirstPad), type)) {
             return face;
         }
     }
-    if (button == pad(SDL_GAMEPAD_BUTTON_BACK)) {
-        if (const char* back = back_label(type)) {
+    if (button == get_pad_button(SDL_GAMEPAD_BUTTON_BACK)) {
+        if (const char* back = get_back_label(type)) {
             return back;
         }
     }
     for (const PadLabel& label : kPadLabels) {
         if (label.button == button) {
-            switch (make_of(type)) {
-            case Make::PlayStation:
+            switch (get_maker(type)) {
+            case Maker::PlayStation:
                 return label.playstation;
-            case Make::Nintendo:
+            case Maker::Nintendo:
                 return label.nintendo;
-            case Make::Other:
+            case Maker::Other:
                 return label.other;
             }
         }
     }
-    // A paddle or something else few have: as the file calls it.
-    return sentence_of(name_of(button).substr(std::string_view("pad:").size()));
+    // Rare buttons, such as paddles.
+    return make_sentence(get_button_name(button).substr(std::string_view("pad:").size()));
 }
 
-std::string key_label(Button button) {
+std::string make_key_label(Button button) {
     const auto code = static_cast<SDL_Scancode>(button);
     const std::string name = SDL_GetKeyName(SDL_GetKeyFromScancode(code, SDL_KMOD_NONE, false));
     return name.empty() ? std::string(SDL_GetScancodeName(code)) : name;
 }
 
-std::string four_label(const Four& four, SDL_GamepadType type) {
-    if (four.front() == pad(SDL_GAMEPAD_BUTTON_DPAD_UP)) {
+std::string make_four_label(const FourButtons& four, SDL_GamepadType type) {
+    if (four.front() == get_pad_button(SDL_GAMEPAD_BUTTON_DPAD_UP)) {
         return "D-pad";
     }
-    if (four == Four{SDL_SCANCODE_UP, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_RIGHT}) {
+    if (four ==
+        FourButtons{SDL_SCANCODE_UP, SDL_SCANCODE_LEFT, SDL_SCANCODE_DOWN, SDL_SCANCODE_RIGHT}) {
         return "Arrow keys";
     }
     std::string label;
     for (const Button button : four) {
-        label += (label.empty() ? "" : " ") + label_of(button, type);
+        label += (label.empty() ? "" : " ") + make_label(button, type);
     }
     return label;
 }
 
 } // namespace
 
-std::string sentence_of(std::string_view name) {
+std::string make_sentence(std::string_view name) {
     std::string words(name);
     for (char& c : words) {
         c = c == '_' ? ' ' : c;
@@ -216,12 +216,12 @@ std::string sentence_of(std::string_view name) {
     return words;
 }
 
-std::string label_of(Button button, SDL_GamepadType type) {
+std::string make_label(Button button, SDL_GamepadType type) {
     if (button < kFirstPad) {
-        return key_label(button);
+        return make_key_label(button);
     }
     if (button < kFirstMouse) {
-        return pad_label(button, type);
+        return make_pad_label(button, type);
     }
     constexpr std::array<const char*, 7> kMouse = {
         "Left click", "Middle click", "Right click", "Mouse 4", "Mouse 5", "Wheel up", "Wheel down",
@@ -229,26 +229,27 @@ std::string label_of(Button button, SDL_GamepadType type) {
     return kMouse.at(static_cast<std::size_t>(button) - kFirstMouse - SDL_BUTTON_LEFT);
 }
 
-std::string label_of(const Binding& binding, SDL_GamepadType type) {
+std::string make_label(const Binding& binding, SDL_GamepadType type) {
     std::string label;
-    for (const Button button : binding.with) {
-        label += label_of(button, type) + " + ";
+    for (const Button button : binding.modifiers) {
+        label += make_label(button, type) + " + ";
     }
     if (const Button* button = std::get_if<Button>(&binding.input)) {
-        label += label_of(*button, type);
+        label += make_label(*button, type);
     } else if (const Stick* stick = std::get_if<Stick>(&binding.input)) {
         label += *stick == Stick::Left ? "Left stick" : "Right stick";
-    } else if (const Four* four = std::get_if<Four>(&binding.input)) {
-        label += four_label(*four, type);
+    } else if (const FourButtons* four = std::get_if<FourButtons>(&binding.input)) {
+        label += make_four_label(*four, type);
     } else {
         label += "move mouse";
     }
-    if (binding.way == Way::Tap) {
+    if (binding.press_kind == PressKind::Tap) {
         label += " (tap)";
-    } else if (binding.way == Way::Hold) {
+    } else if (binding.press_kind == PressKind::Hold) {
         std::array<char, 32> hold{};
-        std::snprintf(hold.data(), hold.size(), " (hold %g s)", static_cast<double>(binding.hold));
-        label += binding.hold == kHold ? " (hold)" : hold.data();
+        std::snprintf(hold.data(), hold.size(), " (hold %g s)",
+                      static_cast<double>(binding.hold_seconds));
+        label += binding.hold_seconds == kDefaultHoldSeconds ? " (hold)" : hold.data();
     }
     return label;
 }

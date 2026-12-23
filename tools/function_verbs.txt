@@ -1,6 +1,7 @@
 # The words a function's name may start with, for `build.py lint`.
 # Add a verb when one is missing. Leave out words that read as nouns
 # (place, record, state): they are why the list exists.
+acquire
 add
 advance
 align
@@ -43,6 +44,7 @@ divide
 download
 draw
 drop
+ease
 encode
 end
 ensure
@@ -70,6 +72,7 @@ hash
 hide
 initialize
 insert
+install
 interpolate
 join
 keep
@@ -124,6 +127,7 @@ run
 save
 say
 scan
+scramble
 seal
 send
 set

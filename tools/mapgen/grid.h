@@ -69,7 +69,7 @@ public:
     // least nothing and less than one. `which` picks one of several.
     [[nodiscard]] float chance(Index square, std::uint64_t which) const {
         const std::uint64_t mixed =
-            chance::scrambled(seed_ ^ chance::scrambled((which << 32U) | square));
+            chance::scramble(seed_ ^ chance::scramble((which << 32U) | square));
         return static_cast<float>(mixed >> 40U) * (1.0F / 16777216.0F);
     }
 

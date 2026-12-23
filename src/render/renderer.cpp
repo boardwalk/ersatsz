@@ -474,9 +474,9 @@ VKAPI_ATTR VkBool32 VKAPI_CALL on_validation_message(
     const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
     static_cast<std::atomic<std::uint64_t>*>(user)->fetch_add(1);
     if (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
-        logging::error(kVulkanLog, "{}", data->pMessage);
+        logging::log_error(kVulkanLog, "{}", data->pMessage);
     } else {
-        logging::warn(kVulkanLog, "{}", data->pMessage);
+        logging::log_warning(kVulkanLog, "{}", data->pMessage);
     }
     return VK_FALSE;
 }
@@ -679,7 +679,8 @@ public:
             // Never without saying so: what is left out is missing from the
             // picture.
             if (!said_too_many_) {
-                logging::warn(kLog, "more to draw than there is room for: some of it is left out");
+                logging::log_warning(kLog,
+                                     "more to draw than there is room for: some of it is left out");
                 said_too_many_ = true;
             }
             return {kNoSlot};
@@ -1157,7 +1158,8 @@ private:
         edges.fillModeNonSolid = VK_TRUE;
         draws_edges_ = chosen->enable_features_if_present(edges);
         if (!draws_edges_) {
-            logging::info(kLog, "{} cannot draw edges alone, so wires are not shown", device_name_);
+            logging::log_info(kLog, "{} cannot draw edges alone, so wires are not shown",
+                              device_name_);
         }
 
 #ifdef TRACY_ENABLE
@@ -2446,8 +2448,8 @@ private:
         std::size_t count = overlay.size();
         if (count > kMaxQuads) {
             if (!said_too_many_quads_) {
-                logging::warn(kLog, "{} quads over the picture; only {} are drawn", count,
-                              kMaxQuads);
+                logging::log_warning(kLog, "{} quads over the picture; only {} are drawn", count,
+                                     kMaxQuads);
                 said_too_many_quads_ = true;
             }
             count = kMaxQuads;
@@ -2943,7 +2945,7 @@ private:
             now += ": HDR is on, but the screen's surface offers no HDR10";
         }
         if (now != said_hdr_) {
-            logging::info(kLog, "sending {}", now);
+            logging::log_info(kLog, "sending {}", now);
         }
         said_hdr_ = now;
     }
@@ -3039,7 +3041,7 @@ private:
         if (meshes_waiting_.empty()) {
             return true;
         }
-        const work::Item timed(kMeshWork);
+        const work::ItemTimer timed(kMeshWork);
         // Nothing may be drawing from the buffers while they change.
         vkDeviceWaitIdle(device_.device);
         if (!make_room(vertices_, vertex_bytes_, vertex_bytes_held_,
@@ -3144,7 +3146,8 @@ private:
                 std::uint32_t room = drawn ? held_.at(bit).at(group) : 0;
                 if (first + room > kMaxDraws) {
                     if (!said_too_many_draws_) {
-                        logging::warn(kLog, "more draws than there is room for: some are left out");
+                        logging::log_warning(
+                            kLog, "more draws than there is room for: some are left out");
                         said_too_many_draws_ = true;
                     }
                     room = kMaxDraws - first;
@@ -3920,7 +3923,7 @@ const char* vulkan_library() {
 #ifdef __APPLE__
     static const std::string chosen = []() -> std::string {
         // The app's own, or in a build Homebrew's.
-        const std::filesystem::path app = assets::program_folder();
+        const std::filesystem::path app = assets::get_program_folder();
         std::filesystem::path loader = app.parent_path() / "Frameworks/libvulkan.1.dylib";
         std::filesystem::path driver = app / "vulkan/icd.d/kosmickrisp.json";
         if (!std::filesystem::exists(loader)) {

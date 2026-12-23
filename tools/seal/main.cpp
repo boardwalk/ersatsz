@@ -29,15 +29,15 @@ int run(int argc, char** argv) {
         std::fprintf(stderr, "ersatsz-seal: %s cannot be read\n", file.string().c_str());
         return 1;
     }
-    const std::string hash = seal::hash_of(*plain);
+    const std::string hash = seal::compute_hash(*plain);
     std::error_code error;
     if (std::filesystem::exists(folder / hash, error)) {
         std::printf("%s %zu there\n", hash.c_str(), plain->size());
         return 0;
     }
-    const std::string sealed = seal::sealed(*plain);
+    const std::string sealed = seal::seal(*plain);
     // Opened again before it is put where it is fetched from.
-    if (sealed.empty() || seal::opened(sealed) != plain) {
+    if (sealed.empty() || seal::unseal(sealed) != plain) {
         std::fprintf(stderr, "ersatsz-seal: %s did not open as it was sealed\n",
                      file.string().c_str());
         return 1;

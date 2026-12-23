@@ -25,7 +25,7 @@ const logging::Tag& get_log_tag() {
 bool initialize_curl() {
     static const bool initialized = [] {
         if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
-            logging::error(get_log_tag(), "could not initialize libcurl");
+            logging::log_error(get_log_tag(), "could not initialize libcurl");
             return false;
         }
         return true;
@@ -46,16 +46,16 @@ std::size_t append_to_download(char* data, std::size_t size, std::size_t count, 
     constexpr std::uint64_t kLogEveryBytes = 10ULL << 20U;
     if (download.bytes.size() / kLogEveryBytes > download.logged_steps) {
         download.logged_steps = download.bytes.size() / kLogEveryBytes;
-        logging::info(get_log_tag(), "{}: {} MB downloaded", download.name,
-                      download.bytes.size() >> 20U);
+        logging::log_info(get_log_tag(), "{}: {} MB downloaded", download.name,
+                          download.bytes.size() >> 20U);
     }
     return size * count;
 }
 
-std::optional<std::string> download_file(const std::string& url, const assets::Fetched& file) {
+std::optional<std::string> download_file(const std::string& url, const assets::FetchedFile& file) {
     CURL* easy = curl_easy_init();
     if (easy == nullptr) {
-        logging::error(get_log_tag(), "could not create a libcurl handle");
+        logging::log_error(get_log_tag(), "could not create a libcurl handle");
         return std::nullopt;
     }
     Download download;
@@ -77,13 +77,13 @@ std::optional<std::string> download_file(const std::string& url, const assets::F
     curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status);
     curl_easy_cleanup(easy);
     if (result == CURLE_HTTP_RETURNED_ERROR) {
-        logging::error(get_log_tag(), "could not download {} from {}: HTTP status {}", file.name,
-                       url, status);
+        logging::log_error(get_log_tag(), "could not download {} from {}: HTTP status {}",
+                           file.name, url, status);
         return std::nullopt;
     }
     if (result != CURLE_OK) {
-        logging::error(get_log_tag(), "could not download {} from {}: {}", file.name, url,
-                       curl_easy_strerror(result));
+        logging::log_error(get_log_tag(), "could not download {} from {}: {}", file.name, url,
+                           curl_easy_strerror(result));
         return std::nullopt;
     }
     return std::move(download.bytes);
@@ -99,36 +99,37 @@ void remove_unlisted_files(const std::filesystem::path& cache,
         if (!listed.contains(path.filename().string())) {
             std::error_code ignored;
             std::filesystem::remove_all(path, ignored);
-            logging::info(get_log_tag(), "removed {} from the cache", path.filename().string());
+            logging::log_info(get_log_tag(), "removed {} from the cache", path.filename().string());
         }
     }
 }
 
 // Checks only the size: the hash was verified when the file was downloaded.
-bool is_cached(const std::filesystem::path& cache, const assets::Fetched& file) {
+bool is_cached(const std::filesystem::path& cache, const assets::FetchedFile& file) {
     std::error_code error;
     return std::filesystem::file_size(cache / file.hash, error) == file.size && !error;
 }
 
 bool download_to_cache(const std::string& url, const std::filesystem::path& cache,
-                       const assets::Fetched& file) {
+                       const assets::FetchedFile& file) {
     const auto started = std::chrono::steady_clock::now();
-    logging::info(get_log_tag(), "downloading {} ({} MB)", file.name, file.size >> 20U);
+    logging::log_info(get_log_tag(), "downloading {} ({} MB)", file.name, file.size >> 20U);
     const std::optional<std::string> sealed = download_file(url + file.hash, file);
     if (!sealed) {
         return false;
     }
-    const std::optional<std::string> opened = seal::opened(*sealed);
-    if (!opened || opened->size() != file.size || seal::hash_of(*opened) != file.hash) {
-        logging::error(get_log_tag(), "the downloaded {} does not match the manifest", file.name);
+    const std::optional<std::string> opened = seal::unseal(*sealed);
+    if (!opened || opened->size() != file.size || seal::compute_hash(*opened) != file.hash) {
+        logging::log_error(get_log_tag(), "the downloaded {} does not match the manifest",
+                           file.name);
         return false;
     }
     if (!files::write(cache / file.hash, *opened)) {
-        logging::error(get_log_tag(), "could not write {} to {}", file.name, cache.string());
+        logging::log_error(get_log_tag(), "could not write {} to {}", file.name, cache.string());
         return false;
     }
     const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - started;
-    logging::info(get_log_tag(), "downloaded {} in {:.1f} s", file.name, elapsed.count());
+    logging::log_info(get_log_tag(), "downloaded {} in {:.1f} s", file.name, elapsed.count());
     return true;
 }
 
@@ -138,7 +139,7 @@ bool update_cache(const assets::Manifest& manifest, const std::filesystem::path&
                   const IsShipped& is_shipped) {
     std::set<std::string> listed;
     bool all_shipped = true;
-    for (const assets::Fetched& file : manifest.files) {
+    for (const assets::FetchedFile& file : manifest.files) {
         listed.insert(file.hash);
         all_shipped = all_shipped && is_shipped(file.name);
     }
@@ -147,21 +148,22 @@ bool update_cache(const assets::Manifest& manifest, const std::filesystem::path&
         return true;
     }
     remove_unlisted_files(cache, listed);
-    return std::ranges::all_of(manifest.files, [&](const assets::Fetched& file) {
+    return std::ranges::all_of(manifest.files, [&](const assets::FetchedFile& file) {
         if (is_shipped(file.name) || is_cached(cache, file)) {
             return true;
         }
-        return initialize_curl() && download_to_cache(manifest.from, cache, file);
+        return initialize_curl() && download_to_cache(manifest.base_url, cache, file);
     });
 }
 
 bool update_cache() {
-    const std::optional<assets::Manifest> manifest = assets::manifest();
+    const std::optional<assets::Manifest> manifest = assets::load_manifest();
     if (!manifest) {
         return true;
     }
-    return update_cache(*manifest, assets::cache(),
-                        [](std::string_view name) { return assets::carried(name).has_value(); });
+    return update_cache(*manifest, assets::get_cache_folder(), [](std::string_view name) {
+        return assets::find_bundled(name).has_value();
+    });
 }
 
 } // namespace fetch

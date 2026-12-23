@@ -27,7 +27,7 @@ float corner(std::uint32_t x, std::uint32_t z, std::uint32_t period, std::uint64
              float dz) {
     const std::uint64_t where =
         (std::uint64_t{z & (period - 1)} << 32U) | std::uint64_t{x & (period - 1)};
-    const Lean lean = lean_of(chance::scrambled(where ^ seed));
+    const Lean lean = lean_of(chance::scramble(where ^ seed));
     return (lean.x * dx) + (lean.z * dz);
 }
 
@@ -64,7 +64,7 @@ float layered(float u, float v, std::uint32_t waves, int layers, std::uint64_t s
         // Each layer is slid a different way, so that the lines of their
         // lattices do not fall on top of each other: noise is quietest along
         // those lines, and it would show.
-        const std::uint64_t own = chance::scrambled(seed + static_cast<std::uint64_t>(layer));
+        const std::uint64_t own = chance::scramble(seed + static_cast<std::uint64_t>(layer));
         const float slid_east = static_cast<float>(own & 1023U) * (1.0F / 1024.0F);
         const float slid_south = static_cast<float>((own >> 10U) & 1023U) * (1.0F / 1024.0F);
         sum += strength * noise((u * scale) + slid_east, (v * scale) + slid_south, period, own);

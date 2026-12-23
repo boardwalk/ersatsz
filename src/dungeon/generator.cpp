@@ -184,7 +184,7 @@ private:
         std::iota(order.begin(), order.end(), std::size_t{0});
         for (std::size_t last = count; last > 1; --last) {
             std::swap(order.at(last - 1),
-                      order.at(chance_.below(static_cast<std::uint32_t>(last))));
+                      order.at(chance_.choose_below(static_cast<std::uint32_t>(last))));
         }
         return order;
     }
@@ -198,7 +198,7 @@ private:
         };
         for (std::size_t last = order.size() - 1; last > 0; --last) {
             std::swap(order.at(last),
-                      order.at(chance_.below(static_cast<std::uint32_t>(last + 1))));
+                      order.at(chance_.choose_below(static_cast<std::uint32_t>(last + 1))));
         }
         return order;
     }
@@ -372,7 +372,7 @@ private:
             const std::int32_t drop_floor = from_placed ? floor - 1 : floor + 1;
             return {drop_floor, drop_floor, drop_floor};
         }
-        const std::uint32_t roll = chance_.below(5);
+        const std::uint32_t roll = chance_.choose_below(5);
         if (roll < 2) {
             return {floor, floor - 1, floor + 1};
         }
@@ -578,7 +578,11 @@ private:
             std::size_t tried = 0;
         };
         const auto make_choice = [this] {
-            return Choice{.order = shuffle_sides(), .first_rise = chance_.below(3), .tried = 0};
+            return Choice{
+                .order = shuffle_sides(),
+                .first_rise = chance_.choose_below(3),
+                .tried = 0,
+            };
         };
         std::vector<Choice> choices = {make_choice()};
         while (!choices.empty() && search_steps < kMaxSearchSteps) {
@@ -1247,7 +1251,7 @@ GeneratedDungeon generate(std::uint64_t seed, const world::Box& envelope,
 
 // Gives each attempt its own seed.
 constexpr std::uint64_t make_seed(std::uint64_t seed, std::uint64_t index) {
-    return chance::Stream(chance::Stream(seed).next() + index).next();
+    return chance::Stream(chance::Stream(seed).get_next() + index).get_next();
 }
 
 // Allows one room for every five places, at two floors to a place.

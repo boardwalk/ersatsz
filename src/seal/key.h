@@ -1,13 +1,11 @@
-// The key the game's fetched files are locked with, which every copy of the
-// game has: so that they are of no use to whoever finds them on the server
-// without the game, and nothing more. It is in the repository because the
-// repository is not public; if it ever is, make a new one and publish again
-// (build.py publish), since every file sealed with this one is then open.
 #pragma once
 
 #include <array>
 #include <cstdint>
 
+// The key for the files the game downloads. Every copy of the game has it, so
+// it only keeps others from using the files. If this repository becomes
+// public, make a new key and run build.py publish.
 namespace seal {
 
 inline constexpr std::array<std::uint8_t, 32> kKey = {

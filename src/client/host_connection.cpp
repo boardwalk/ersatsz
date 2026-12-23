@@ -84,7 +84,7 @@ void save_known_key(const std::optional<std::filesystem::path>& user_folder,
         return;
     }
     if (!files::append(get_hosts_path(*user_folder), where + ' ' + net::format_key(key) + '\n')) {
-        logging::warn(kLog, "could not save the key of {}", where);
+        logging::log_warning(kLog, "could not save the key of {}", where);
     }
 }
 
@@ -359,7 +359,7 @@ public:
         try {
             joining_.send();
         } catch (const std::exception& error) {
-            logging::error(kLog, "could not send the last requests: {}", error.what());
+            logging::log_error(kLog, "could not send the last requests: {}", error.what());
         }
     }
     RemoteConnection(const RemoteConnection&) = delete;
@@ -544,7 +544,7 @@ public:
     void replay_frame(std::string_view tape) override {
         play_remaining();
         if (!read_tape(tape, reading_, queue_) && !std::exchange(unreadable_, true)) {
-            logging::error(kLog, "part of the recording could not be read");
+            logging::log_error(kLog, "part of the recording could not be read");
         }
     }
 
@@ -622,7 +622,7 @@ std::unique_ptr<HostConnection> create_replay_connection(std::string_view initia
                                                          const std::string& map) {
     auto replayed = std::make_unique<ReplayConnection>(initial_tape, map);
     if (!replayed->has_simulation()) {
-        logging::error(kLog, "the recording does not contain a world");
+        logging::log_error(kLog, "the recording does not contain a world");
         return nullptr;
     }
     return replayed;
@@ -643,7 +643,7 @@ std::unique_ptr<HostConnection> connect_to_local_host(std::unique_ptr<session::S
     auto far = std::make_unique<LaggedConnection>(std::move(host), *options.lag, std::move(socket),
                                                   options);
     if (!far->has_simulation()) {
-        logging::error(kLog, "the host did not send its world");
+        logging::log_error(kLog, "the host did not send its world");
         return nullptr;
     }
     return far;
@@ -704,10 +704,10 @@ std::unique_ptr<HostConnection> connect_to_remote_host(const JoinSetup& setup) {
     std::string error;
     const std::unique_ptr<ConnectionAttempt> finding = start_connecting(setup, error);
     if (!finding) {
-        logging::error(kLog, "{}", error);
+        logging::log_error(kLog, "{}", error);
         return nullptr;
     }
-    logging::info(kLog, "connecting to {}, port {}", setup.host, setup.port);
+    logging::log_info(kLog, "connecting to {}, port {}", setup.host, setup.port);
     while (finding->step()) {
         if (!setup.keep_time) {
             std::this_thread::sleep_for(Pacer::kTick);
@@ -715,7 +715,7 @@ std::unique_ptr<HostConnection> connect_to_remote_host(const JoinSetup& setup) {
     }
     std::unique_ptr<HostConnection> reach = finding->take_connection();
     if (!reach) {
-        logging::error(kLog, "{}", finding->get_error());
+        logging::log_error(kLog, "{}", finding->get_error());
     }
     return reach;
 }

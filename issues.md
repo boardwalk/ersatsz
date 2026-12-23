@@ -554,7 +554,7 @@ clean.
   seen to take long yet. The way out is to tell ahead which columns will
   be wanted: a column wakes a sector away from the nearest character, so
   the columns just beyond those that are awake, the way a character is
-  heading, can be read aside (`work::aside`) before they are needed. A
+  heading, can be read aside (`work::start_task`) before they are needed. A
   column then wakes on the same tick as it does now, with what was read
   ahead, and the tick reads the store itself, waiting, only for one that
   was not foreseen: through a portal, or as a player comes in.

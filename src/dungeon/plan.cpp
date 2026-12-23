@@ -251,16 +251,16 @@ std::size_t add_room(Plan& plan) {
 }
 
 std::size_t choose(const std::vector<std::size_t>& options, chance::Stream& chance) {
-    return options.at(chance.below(static_cast<std::uint32_t>(options.size())));
+    return options.at(chance.choose_below(static_cast<std::uint32_t>(options.size())));
 }
 
 // A drop stays a drop, before or after the new room. The door stays at the
 // first room.
 bool insert_room(Plan& plan, chance::Stream& chance) {
-    const std::size_t index = chance.below(static_cast<std::uint32_t>(plan.passages.size()));
+    const std::size_t index = chance.choose_below(static_cast<std::uint32_t>(plan.passages.size()));
     const Passage passage = plan.passages.at(index);
     const std::size_t room = add_room(plan);
-    const bool is_drop_first = passage.kind == PassageKind::Drop && chance.below(2) == 0;
+    const bool is_drop_first = passage.kind == PassageKind::Drop && chance.choose_below(2) == 0;
     const bool is_drop_last = passage.kind == PassageKind::Drop && !is_drop_first;
     plan.passages.at(index) = {
         .from = passage.from,
@@ -341,7 +341,7 @@ bool add_drop(Plan& plan, chance::Stream& chance) {
     if (pairs.empty()) {
         return false;
     }
-    const auto [from, to] = pairs.at(chance.below(static_cast<std::uint32_t>(pairs.size())));
+    const auto [from, to] = pairs.at(chance.choose_below(static_cast<std::uint32_t>(pairs.size())));
     plan.passages.push_back({.from = from, .to = to, .kind = PassageKind::Drop, .lock = kNoLock});
     return true;
 }
@@ -404,7 +404,7 @@ bool add_lock(Plan& plan, chance::Stream& chance, std::size_t max_rooms) {
             dead_ends.push_back(room);
         }
     }
-    if (!hosts.empty() && plan.rooms.size() < max_rooms && chance.below(2) == 0) {
+    if (!hosts.empty() && plan.rooms.size() < max_rooms && chance.choose_below(2) == 0) {
         const std::size_t from = choose(hosts, chance);
         const std::size_t room = add_room(plan);
         plan.passages.push_back(
@@ -418,7 +418,7 @@ bool add_lock(Plan& plan, chance::Stream& chance, std::size_t max_rooms) {
 
 // Returns false if the rule could not be applied.
 bool apply_random_rule(Plan& plan, chance::Stream& chance, std::size_t max_rooms) {
-    const std::uint32_t roll = chance.below(10);
+    const std::uint32_t roll = chance.choose_below(10);
     if (roll < 3) {
         return insert_room(plan, chance);
     }
@@ -460,7 +460,7 @@ Plan generate_plan(std::uint64_t seed, std::size_t max_rooms) {
     Plan plan = make_smallest_plan();
     chance::Stream chance(seed);
     const auto third = static_cast<std::uint32_t>(max_rooms / 3);
-    std::uint32_t rules_left = third + chance.below(third + 1);
+    std::uint32_t rules_left = third + chance.choose_below(third + 1);
     // This always ends, because insert_room() always works and keeps the plan
     // solvable.
     while (rules_left > 0 && plan.rooms.size() < max_rooms) {

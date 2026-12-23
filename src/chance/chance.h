@@ -1,35 +1,27 @@
-// Numbers that look random: the same every time for the same seed, on every
-// machine and with every compiler and library, so that what is made from a
-// seed is made the same everywhere. Nothing here is fit for keys or secrets.
-//
-// One number is scrambled into another by SplitMix64's mix; a stream of them
-// steps its state by the golden ratio and mixes each step.
+// Random numbers that are the same on every machine for the same seed. Not for
+// keys or secrets. The method is SplitMix64.
 #pragma once
 
 #include <cstdint>
 
 namespace chance {
 
-// How far a stream's state steps each time: 2^64 over the golden ratio.
+// 2^64 divided by the golden ratio.
 inline constexpr std::uint64_t kStep = 0x9e3779b97f4a7c15ULL;
 
-// SplitMix64's mix of a number: each bit of it changes about half of those
-// of the result.
-[[nodiscard]] constexpr std::uint64_t mixed(std::uint64_t value) {
+[[nodiscard]] constexpr std::uint64_t mix_bits(std::uint64_t value) {
     value = (value ^ (value >> 30U)) * 0xbf58476d1ce4e5b9ULL;
     value = (value ^ (value >> 27U)) * 0x94d049bb133111ebULL;
     return value ^ (value >> 31U);
 }
 
-// A number that looks random, from one that does not.
-[[nodiscard]] constexpr std::uint64_t scrambled(std::uint64_t value) {
-    return mixed(value + kStep);
+[[nodiscard]] constexpr std::uint64_t scramble(std::uint64_t value) {
+    return mix_bits(value + kStep);
 }
 
-// A smaller one, for each crossing of a lattice: 32 bits from three numbers,
-// by multiplying each by its own odd number and mixing.
-[[nodiscard]] constexpr std::uint32_t scrambled32(std::uint32_t x, std::uint32_t z,
-                                                  std::uint32_t which) {
+// Hashes a cell of a lattice, for generating land.
+[[nodiscard]] constexpr std::uint32_t hash_cell(std::uint32_t x, std::uint32_t z,
+                                                std::uint32_t which) {
     std::uint32_t bits = (x * 0x9E3779B1U) ^ (z * 0x85EBCA77U) ^ (which * 0xC2B2AE3DU);
     bits ^= bits >> 15U;
     bits *= 0x2C1B3C6DU;
@@ -39,30 +31,29 @@ inline constexpr std::uint64_t kStep = 0x9e3779b97f4a7c15ULL;
     return bits;
 }
 
-// Numbers that look random, one after another, from a seed.
 class Stream {
 public:
     explicit constexpr Stream(std::uint64_t seed) : state_(seed) {}
 
-    constexpr std::uint64_t next() {
+    constexpr std::uint64_t get_next() {
         state_ += kStep;
-        return mixed(state_);
+        return mix_bits(state_);
     }
 
-    // A whole number from nothing up to one less than `count`.
-    constexpr std::uint32_t below(std::uint32_t count) {
-        return static_cast<std::uint32_t>(((next() >> 32U) * count) >> 32U);
+    // From 0 to count - 1.
+    constexpr std::uint32_t choose_below(std::uint32_t count) {
+        return static_cast<std::uint32_t>(((get_next() >> 32U) * count) >> 32U);
     }
 
-    // A whole number from `low` to `high`, both of them included.
-    constexpr std::int32_t between(std::int32_t low, std::int32_t high) {
+    // Includes both ends.
+    constexpr std::int32_t choose_between(std::int32_t low, std::int32_t high) {
         const auto count = static_cast<std::uint32_t>(static_cast<std::int64_t>(high) - low + 1);
-        return static_cast<std::int32_t>(static_cast<std::int64_t>(low) + below(count));
+        return static_cast<std::int32_t>(static_cast<std::int64_t>(low) + choose_below(count));
     }
 
-    // At least nothing and less than one, in 24 bits.
-    constexpr float unit() {
-        return static_cast<float>(next() >> 40U) * (1.0F / 16777216.0F);
+    // At least 0 and less than 1.
+    constexpr float choose_fraction() {
+        return static_cast<float>(get_next() >> 40U) * (1.0F / 16777216.0F);
     }
 
 private:

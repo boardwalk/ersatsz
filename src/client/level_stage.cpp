@@ -146,7 +146,7 @@ std::uint8_t get_reverse_turn(const world::Portal& portal) {
 }
 
 using bindings::Device;
-using bindings::device_of;
+using bindings::get_device;
 using bindings::kKeyboard;
 
 constexpr float kFadeInSeconds = 2.0F;
@@ -244,7 +244,7 @@ public:
         try {
             view::release_land(renderer_, meshes_);
         } catch (const std::exception& error) {
-            logging::error(kLog, "could not release the land: {}", error.what());
+            logging::log_error(kLog, "could not release the land: {}", error.what());
         }
         shared_.used_view_bits &= ~(get_world_view_mask() | (1U << map_bit_));
     }
@@ -285,7 +285,7 @@ public:
         device_ = device;
     }
     void release_device(Device device) {
-        controls_.let_go_all();
+        controls_.release_all();
         if (device_ == device) {
             device_.reset();
         }
@@ -338,7 +338,7 @@ public:
         object_to_drop_ = object;
     }
     [[nodiscard]] bool is_capturing_mouse() const {
-        return controls_.holds_mouse();
+        return controls_.should_capture_mouse();
     }
     // The player stays until the host confirms.
     void set_leave_requested() {
@@ -348,9 +348,9 @@ public:
     void handle_event(const SDL_Event& event) {
         const std::vector<bindings::Press> presses = controls_.handle(event);
         if (map_open_) {
-            map_camera_.rotate_by_mouse(controls_.moved(kMapLook));
+            map_camera_.rotate_by_mouse(controls_.take_mouse_movement(kMapLook));
         } else {
-            camera_.rotate_by_mouse(controls_.moved(kLook));
+            camera_.rotate_by_mouse(controls_.take_mouse_movement(kLook));
         }
         for (const bindings::Press& press : presses) {
             handle_press(press);
@@ -396,17 +396,17 @@ public:
                 replay_jumped_ = replay_jumped_ || jumped;
             }
         }
-        controls_.ticked();
+        controls_.finish_tick();
     }
 
     void update_frame(float seconds, float tick_fraction) {
-        for (const bindings::Press& press : controls_.waited(SDL_GetTicksNS())) {
+        for (const bindings::Press& press : controls_.update_holds(SDL_GetTicksNS())) {
             handle_press(press);
         }
         previously_drawn_ = drawn_;
         tick_fraction_ = tick_fraction;
         update_fades(seconds);
-        const bindings::Push look = controls_.pushed(map_open_ ? kMapLook : kLook);
+        const bindings::Push look = controls_.get_push(map_open_ ? kMapLook : kLook);
         if (latest_look_) {
             // In a replay, use the recorded look.
             focus_ = get_view_point().aim;
@@ -854,9 +854,9 @@ private:
     // uses their keys.
     void update_control_layers() {
         if (map_open_) {
-            controls_.play({&kWorldLayer, &kMapLayer, &kWindowLayer});
+            controls_.set_layers({&kWorldLayer, &kMapLayer, &kWindowLayer});
         } else {
-            controls_.play({&kWorldLayer, &kWindowLayer});
+            controls_.set_layers({&kWorldLayer, &kWindowLayer});
         }
     }
 
@@ -1094,11 +1094,12 @@ private:
 
     void update_fades(float seconds) {
         for (FadingPiece& appearing : fading_pieces_) {
-            appearing.progress = ease::toward(appearing.progress, 1.0F, seconds / kFadeInSeconds);
+            appearing.progress =
+                ease::move_toward(appearing.progress, 1.0F, seconds / kFadeInSeconds);
             const auto piece =
                 std::ranges::find(meshes_.pieces, appearing.mesh.value, get_first_mesh);
             if (piece != meshes_.pieces.end()) {
-                piece->shown = ease::slow_ends(appearing.progress);
+                piece->shown = ease::ease_in_out(appearing.progress);
             }
         }
         std::erase_if(fading_pieces_,
@@ -1221,7 +1222,7 @@ private:
         const float away = std::sqrt((from_feet.x * from_feet.x) + (from_feet.z * from_feet.z) +
                                      ((from_feet.y - up) * (from_feet.y - up))) -
                            sim::kCharacterRadius;
-        return ease::slow_ends(std::clamp((away - kGone) / (kWhole - kGone), 0.0F, 1.0F));
+        return ease::ease_in_out(std::clamp((away - kGone) / (kWhole - kGone), 0.0F, 1.0F));
     }
 
     // The body, and a shadow straight below that shows where a jump will land.
@@ -1260,12 +1261,12 @@ private:
         const bindings::Action* action = press.action;
         if (action == &kZoomIn || action == &kZoomOut) {
             if (!map_open_) {
-                camera_.zoom(action == &kZoomIn ? press.far : -press.far);
+                camera_.zoom(action == &kZoomIn ? press.amount : -press.amount);
             }
             return true;
         }
         if (action == &kMapZoomIn || action == &kMapZoomOut) {
-            map_camera_.zoom(action == &kMapZoomIn ? press.far : -press.far);
+            map_camera_.zoom(action == &kMapZoomIn ? press.amount : -press.amount);
             return true;
         }
         return false;
@@ -1273,7 +1274,7 @@ private:
 
     void handle_press(const bindings::Press& press) {
         const bindings::Action* action = press.action;
-        if (handle_zoom(press) || press.times == 0) {
+        if (handle_zoom(press) || press.count == 0) {
             // The wheel has not turned a whole notch yet.
             return;
         }
@@ -1321,13 +1322,13 @@ private:
             use_requested_ = false;
             return {};
         }
-        const world::Vec3 move = get_heading(controls_.pushed(kMove));
+        const world::Vec3 move = get_heading(controls_.get_push(kMove));
 
         sim::Input input;
         input.move_x = static_cast<std::int8_t>(std::lround(move.x * 127.0F));
         input.move_z = static_cast<std::int8_t>(std::lround(move.z * 127.0F));
-        const bool jump = controls_.held(kJump);
-        const bool down = controls_.held(kDown);
+        const bool jump = controls_.is_held(kJump);
+        const bool down = controls_.is_held(kDown);
         input.buttons =
             static_cast<std::uint8_t>((jump ? sim::kJump : 0U) | (down ? sim::kDown : 0U));
         if (std::exchange(use_requested_, false)) {
@@ -1478,7 +1479,7 @@ public:
         // The world is always the first message.
         messages_ = shared_.connection->take_messages();
         if (messages_.empty() || !std::holds_alternative<game::WorldInfo>(messages_.front())) {
-            logging::error(kLog, "the host did not send its world");
+            logging::log_error(kLog, "the host did not send its world");
             return;
         }
         shared_.level = std::get<game::WorldInfo>(std::move(messages_.front())).level;
@@ -1503,7 +1504,7 @@ public:
     // Sends the event to the seat that uses the device. With one player that
     // is every device.
     void handle_event(const SDL_Event& event) override {
-        const std::optional<Device> device = device_of(event);
+        const std::optional<Device> device = get_device(event);
         if (!device) {
             return;
         }
@@ -1585,7 +1586,7 @@ public:
             // Only the player who opened the inventory controls it. The others play on.
             const Seat* seat = get_inventory_seat();
             return seat == nullptr || seats_.size() == 1 || !seat->get_device() ||
-                   device_of(event) == seat->get_device();
+                   get_device(event) == seat->get_device();
         }
         if (joiner_->page == Page::Device) {
             return !can_claim_device(event);
@@ -1595,7 +1596,7 @@ public:
         }
         // Typing uses the keyboard, whatever they play with.
         const bool typing = joiner_->page == Page::Login || joiner_->page == Page::Name;
-        const std::optional<Device> from = device_of(event);
+        const std::optional<Device> from = get_device(event);
         return from == joiner_->device || (typing && from == kKeyboard);
     }
 
@@ -1828,7 +1829,7 @@ private:
         std::string message;
         std::string account;
         std::string name;
-        work::Aside<account::Proof> pending_proof;
+        work::Task<account::Proof> pending_proof;
         std::string pending_name;
         bool remember = false;
         std::vector<SavedLogin> saved_logins;
@@ -1890,7 +1891,7 @@ private:
     // who they are.
     void start_first_player() {
         if (!run_ticks_until([&] { return accounts_received_; })) {
-            logging::error(kLog, "the host did not say whether it keeps accounts");
+            logging::log_error(kLog, "the host did not say whether it keeps accounts");
             return;
         }
         if (!accounts_.enabled) {
@@ -1898,15 +1899,16 @@ private:
             static_cast<void>(
                 run_ticks_until([&] { return !seats_.empty() || pending_joins_.empty(); }));
             if (seats_.empty()) {
-                logging::error(kLog, "the player could not join");
+                logging::log_error(kLog, "the player could not join");
             }
         } else if (player_setup_.first.account) {
             join_as_requested(*player_setup_.first.account);
         } else if (player_setup_.can_ask) {
             static_cast<void>(start_joiner(std::nullopt));
         } else {
-            logging::error(kLog, "this world has accounts: use --login NAME, and --character NAME "
-                                 "to choose a character");
+            logging::log_error(kLog,
+                               "this world has accounts: use --login NAME, and --character NAME "
+                               "to choose a character");
         }
     }
 
@@ -1941,7 +1943,7 @@ private:
                                                         ? player_setup_.first.password()
                                                         : std::nullopt;
         if (password) {
-            const account::Proof proof = account::proof_of(accounts_.realm, name, *password);
+            const account::Proof proof = account::make_proof(accounts_.realm, name, *password);
             known = {.succeeded = log_in_and_wait(seat, name, proof), .attempted = true};
         }
         return known;
@@ -1949,12 +1951,13 @@ private:
 
     // Falls back to asking the player if the login fails.
     void join_as_requested(const std::string& login) {
-        const std::optional<std::string> name = account::name_of(login);
+        const std::optional<std::string> name = account::normalize_name(login);
         if (!name) {
-            logging::error(kLog,
-                           "{} is not a valid account name: use 3 to 24 letters, digits, hyphens "
-                           "or underscores",
-                           login);
+            logging::log_error(
+                kLog,
+                "{} is not a valid account name: use 3 to 24 letters, digits, hyphens "
+                "or underscores",
+                login);
             return;
         }
         const session::Seat seat = find_free_seat();
@@ -1969,7 +1972,7 @@ private:
             joiner.name = *name;
             joiner.message = known.attempted ? "That's not the right password." : "";
         } else {
-            logging::error(
+            logging::log_error(
                 kLog, "{}",
                 known.attempted
                     ? "wrong password"
@@ -1988,7 +1991,7 @@ private:
         auto chosen = characters.begin();
         if (wanted_name) {
             chosen = std::ranges::find_if(characters, [&](const game::CharacterInfo& each) {
-                return account::same_name(each.name, *wanted_name);
+                return account::is_same_name(each.name, *wanted_name);
             });
         }
         std::string name = wanted_name.value_or(account_name);
@@ -2003,7 +2006,7 @@ private:
         static_cast<void>(
             run_ticks_until([&] { return !seats_.empty() || pending_joins_.empty(); }));
         if (seats_.empty()) {
-            logging::error(kLog, "the player could not join as {}: {}", name, refusal_message_);
+            logging::log_error(kLog, "the player could not join as {}: {}", name, refusal_message_);
         }
     }
 
@@ -2037,7 +2040,7 @@ private:
     }
 
     [[nodiscard]] bool is_waiting() const {
-        return joiner_ && (joiner_->pending_proof.valid() ||
+        return joiner_ && (joiner_->pending_proof.is_started() ||
                            (login_attempt_ && login_attempt_->seat == joiner_->seat) ||
                            pending_joins_.contains(joiner_->seat));
     }
@@ -2053,7 +2056,7 @@ private:
             joiner_.reset();
             return;
         }
-        if (joiner_->pending_proof.valid()) {
+        if (joiner_->pending_proof.is_started()) {
             abandoned_proofs_.push_back(std::move(joiner_->pending_proof));
         }
         pending_joins_.erase(joiner_->seat);
@@ -2111,7 +2114,7 @@ private:
     // itself is never sent.
     void start_login(Joiner& joiner, const interface::Login& login) const {
         joiner.name = login.name;
-        const std::optional<std::string> name = account::name_of(login.name);
+        const std::optional<std::string> name = account::normalize_name(login.name);
         if (!name) {
             joiner.message = "A name is 3 to 24 letters, digits, hyphens or underscores.";
         } else if (login.password.empty()) {
@@ -2120,21 +2123,21 @@ private:
             joiner.message.clear();
             joiner.remember = login.remember;
             joiner.pending_name = *name;
-            joiner.pending_proof =
-                work::aside([realm = accounts_.realm, name = *name, password = login.password] {
-                    return account::proof_of(realm, name, password);
+            joiner.pending_proof = work::start_task(
+                [realm = accounts_.realm, name = *name, password = login.password] {
+                    return account::make_proof(realm, name, password);
                 });
         }
     }
 
     void send_finished_proof() {
         std::erase_if(abandoned_proofs_,
-                      [](const work::Aside<account::Proof>& each) { return each.ready(); });
+                      [](const work::Task<account::Proof>& each) { return each.is_ready(); });
         if (!joiner_) {
             return;
         }
         Joiner& joiner = *joiner_;
-        if (joiner.pending_proof.ready()) {
+        if (joiner.pending_proof.is_ready()) {
             send_login(joiner.seat, joiner.pending_name, joiner.pending_proof.take(), false,
                        joiner.remember);
         }
@@ -2304,7 +2307,7 @@ private:
     // A placed site whose meshes are being built.
     struct PendingSite {
         game::SiteShown placed;
-        work::Aside<view::SiteMade> meshes;
+        work::Task<view::SiteMade> meshes;
     };
 
     void add_site(const game::SiteShown& site, std::vector<world::Box>& holes, bool aside) {
@@ -2316,7 +2319,8 @@ private:
         }
         pending_sites_.push_back({
             .placed = site,
-            .meshes = work::aside([made = site.site.dungeon] { return view::make_site(made); }),
+            .meshes =
+                work::start_task([made = site.site.dungeon] { return view::make_site(made); }),
         });
     }
 
@@ -2324,8 +2328,8 @@ private:
     // every one instead of stopping when the frame is out of time.
     void finish_pending_sites(std::vector<world::Box>& holes, bool all) {
         while (!pending_sites_.empty() &&
-               (all || (pending_sites_.front().meshes.ready() && work::may_begin(kSiteWork)))) {
-            const work::Item timed(kSiteWork);
+               (all || (pending_sites_.front().meshes.is_ready() && work::can_begin(kSiteWork)))) {
+            const work::ItemTimer timed(kSiteWork);
             insert_site(pending_sites_.front().placed, pending_sites_.front().meshes.take(), holes);
             pending_sites_.pop_front();
         }
@@ -2341,7 +2345,7 @@ private:
                 ++each;
             }
         }
-        std::erase_if(abandoned_sites_, [](const auto& made) { return made.ready(); });
+        std::erase_if(abandoned_sites_, [](const auto& made) { return made.is_ready(); });
     }
 
     // Reuses the mesh of a removed site if there is one.
@@ -2433,7 +2437,7 @@ private:
                 // Mix in the host's key, so that a login sent to an impostor is useless on
                 // the real host.
                 accounts_ = *accounts;
-                accounts_.realm = account::realm_at(
+                accounts_.realm = account::make_client_realm(
                     accounts->realm, shared_.connection->get_host_key().value_or(net::Key()));
                 accounts_received_ = true;
             } else if (const auto* in = std::get_if<game::LoginAccepted>(&each)) {
@@ -2477,9 +2481,9 @@ private:
     std::optional<Joiner> joiner_;
     std::optional<session::Seat> inventory_seat_;
     // Work that was cancelled but has not finished.
-    std::vector<work::Aside<account::Proof>> abandoned_proofs_;
+    std::vector<work::Task<account::Proof>> abandoned_proofs_;
     std::deque<PendingSite> pending_sites_;
-    std::vector<work::Aside<view::SiteMade>> abandoned_sites_;
+    std::vector<work::Task<view::SiteMade>> abandoned_sites_;
     // The level without any sites, and the number of meshes it has.
     struct ShownSite {
         places::PlacedSite site;

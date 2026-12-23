@@ -47,7 +47,7 @@ int print(lua_State* L) {
         line.append(i > 1 ? "\t" : "").append(text, size);
         lua_pop(L, 1);
     }
-    logging::info(kLog, "{}", line);
+    logging::log_info(kLog, "{}", line);
     return 0;
 }
 
@@ -269,7 +269,7 @@ struct Planner::ScriptApi {
                 planner.access_.find_remembered(from, furthest + places::kMaxNoticeDistance),
         };
         planner.turn_->pending =
-            work::aside([search = std::move(search)] { return search.find_spots(); });
+            work::start_task([search = std::move(search)] { return search.find_spots(); });
         return lua_yield(L, 0);
     }
 
@@ -285,9 +285,9 @@ struct Planner::ScriptApi {
             make_square(from, 2 * std::min(distance, convert_to_cells(kMaxSearchDistance)));
         planner.turn_->way_target = spot;
         planner.turn_->pending =
-            work::aside([land = planner.access_.get_land(), from, room = spot->spot.room,
-                         obstacles = planner.access_.get_placed_sites().get_obstacles(
-                             area.low, area.high)]() -> std::optional<places::Site> {
+            work::start_task([land = planner.access_.get_land(), from, room = spot->spot.room,
+                              obstacles = planner.access_.get_placed_sites().get_obstacles(
+                                  area.low, area.high)]() -> std::optional<places::Site> {
                 std::optional<places::Site> site = places::make_site(land, room);
                 return site && places::find_way_to_site(land, from, *site, obstacles)
                            ? site
@@ -437,7 +437,7 @@ Planner::~Planner() {
 
 void Planner::report_once(const std::string& what) {
     if (reported_[what]++ == 0) {
-        logging::error(kLog, "{}", what);
+        logging::log_error(kLog, "{}", what);
     }
 }
 
@@ -461,11 +461,11 @@ std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
                      .add({.site = *held.site, .seed = places::make_site_seed(*held.site)})
                      .number;
     } catch (const std::exception& error) {
-        logging::warn(kLog, "could not make a dungeon in a spot: {}", error.what());
+        logging::log_warning(kLog, "could not make a dungeon in a spot: {}", error.what());
         return std::nullopt;
     }
-    logging::info(kLog, "placed {} {}, on ground seen for {:.0f} s", held.spot.kind->name, number,
-                  held.spot.noticed_seconds);
+    logging::log_info(kLog, "placed {} {}, on ground seen for {:.0f} s", held.spot.kind->name,
+                      number, held.spot.noticed_seconds);
     if (turn_) {
         turn_->placed_count += 1;
     }
@@ -623,7 +623,7 @@ void Planner::run_tick() {
     std::erase_if(abandoned_, [](const auto& waits) {
         const auto* spots = std::get_if<Spots>(&waits);
         const auto* way = std::get_if<Way>(&waits);
-        return (spots == nullptr || spots->ready()) && (way == nullptr || way->ready());
+        return (spots == nullptr || spots->is_ready()) && (way == nullptr || way->is_ready());
     });
     if (step_ref_ == 0) {
         return;

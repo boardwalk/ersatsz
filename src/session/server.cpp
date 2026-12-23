@@ -37,7 +37,7 @@ Server::~Server() {
     try {
         receive_messages();
     } catch (const std::exception& error) {
-        logging::error(kLog, "could not handle the last messages: {}", error.what());
+        logging::log_error(kLog, "could not handle the last messages: {}", error.what());
     }
     game_.reset();
 }

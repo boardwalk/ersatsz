@@ -20,8 +20,7 @@ namespace files {
 
 namespace {
 
-// Makes the folder a file goes in, if it has one and it is not there.
-void make_folder_of(const std::filesystem::path& path) {
+void make_parent_folder(const std::filesystem::path& path) {
     if (path.has_parent_path()) {
         std::error_code error;
         std::filesystem::create_directories(path.parent_path(), error);
@@ -44,16 +43,16 @@ std::optional<std::string> read(const std::filesystem::path& path) {
 
 bool write(const std::filesystem::path& path, std::span<const std::string_view> parts,
            Readers readers) {
-    make_folder_of(path);
-    std::filesystem::path beside = path;
-    beside += ".new";
+    make_parent_folder(path);
+    std::filesystem::path temporary = path;
+    temporary += ".new";
     std::error_code error;
     bool written = false;
     {
-        std::ofstream out(beside, std::ios::binary | std::ios::trunc);
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
         if (out && readers == Readers::Owner) {
             std::filesystem::permissions(
-                beside, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                temporary, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
                 std::filesystem::perm_options::replace, error);
         }
         if (out && !error) {
@@ -65,11 +64,11 @@ bool write(const std::filesystem::path& path, std::span<const std::string_view> 
         }
     }
     if (written) {
-        std::filesystem::rename(beside, path, error);
+        std::filesystem::rename(temporary, path, error);
         written = !error;
     }
     if (!written) {
-        std::filesystem::remove(beside, error);
+        std::filesystem::remove(temporary, error);
     }
     return written;
 }
@@ -79,7 +78,7 @@ bool write(const std::filesystem::path& path, std::string_view bytes, Readers re
 }
 
 bool append(const std::filesystem::path& path, std::string_view bytes) {
-    make_folder_of(path);
+    make_parent_folder(path);
     std::ofstream out(path, std::ios::binary | std::ios::app);
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     out.flush();
@@ -88,45 +87,44 @@ bool append(const std::filesystem::path& path, std::string_view bytes) {
 
 #ifdef _WIN32
 
-std::optional<Claim> Claim::of(const std::filesystem::path& path, bool& taken) {
-    make_folder_of(path);
-    // Opened to be shared with nobody.
+std::optional<FileLock> FileLock::acquire(const std::filesystem::path& path, bool& already_locked) {
+    make_parent_folder(path);
     HANDLE const file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
                                     OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    taken = file == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
+    already_locked = file == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
     if (file == INVALID_HANDLE_VALUE) {
         return std::nullopt;
     }
-    return Claim(reinterpret_cast<std::intptr_t>(file));
+    return FileLock(reinterpret_cast<std::intptr_t>(file));
 }
 
-Claim::~Claim() {
-    if (held_ != kNone) {
-        CloseHandle(reinterpret_cast<HANDLE>(held_));
+FileLock::~FileLock() {
+    if (handle_ != kNone) {
+        CloseHandle(reinterpret_cast<HANDLE>(handle_));
     }
 }
 
 #else
 
-std::optional<Claim> Claim::of(const std::filesystem::path& path, bool& taken) {
-    make_folder_of(path);
-    taken = false;
+std::optional<FileLock> FileLock::acquire(const std::filesystem::path& path, bool& already_locked) {
+    make_parent_folder(path);
+    already_locked = false;
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): the system's own.
     const int file = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (file < 0) {
         return std::nullopt;
     }
     if (flock(file, LOCK_EX | LOCK_NB) != 0) {
-        taken = errno == EWOULDBLOCK;
+        already_locked = errno == EWOULDBLOCK;
         close(file);
         return std::nullopt;
     }
-    return Claim(file);
+    return FileLock(file);
 }
 
-Claim::~Claim() {
-    if (held_ != kNone) {
-        close(static_cast<int>(held_));
+FileLock::~FileLock() {
+    if (handle_ != kNone) {
+        close(static_cast<int>(handle_));
     }
 }
 

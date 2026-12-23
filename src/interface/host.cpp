@@ -45,7 +45,7 @@ int print(lua_State* L) {
         line.append(i > 1 ? "\t" : "").append(text, size);
         lua_pop(L, 1);
     }
-    logging::info(kScriptLog, "{}", line);
+    logging::log_info(kScriptLog, "{}", line);
     return 0;
 }
 
@@ -378,7 +378,7 @@ float linear(float encoded) {
 }
 
 void add_text(const text::Line& line, render::Rgba color, std::vector<render::Quad>& overlay) {
-    for (const text::Placed& glyph : line.glyphs) {
+    for (const text::PlacedGlyph& glyph : line.glyphs) {
         overlay.push_back({
             .kind = render::Quad::Kind::Glyph,
             .left = glyph.left,
@@ -438,7 +438,7 @@ struct Host::Running {
     void fail(std::string why) {
         error = std::move(why);
         if (error != reported) {
-            logging::error(kLog, "{}", error);
+            logging::log_error(kLog, "{}", error);
             reported = error;
         }
     }
@@ -493,7 +493,7 @@ struct Host::Running {
         entry_ref = lua_ref(L, -1);
         lua_pop(L, 1);
         reported.clear();
-        logging::info(kLog, "started from {}", (folder / (entry + ".luau")).string());
+        logging::log_info(kLog, "started from {}", (folder / (entry + ".luau")).string());
     }
 
     void frame(const Facts& facts, float width, float height, float scale_,
@@ -596,12 +596,12 @@ struct Host::Running {
             lines.resize(kErrorLines);
             lines.back() = "...";
         }
-        const text::Face& shape = fonts.face(face);
+        const text::Face& shape = fonts.get_face(face);
         const float size = kErrorSize * scale;
         const float spacing = std::round(size * 1.3F);
         float widest = 0.0F;
         for (const std::string& line : lines) {
-            widest = std::max(widest, text::width_of(shape, line, size));
+            widest = std::max(widest, text::measure_width(shape, line, size));
         }
         const float kMargin = std::round(6.0F * scale);
         overlay.push_back({
@@ -618,9 +618,9 @@ struct Host::Running {
             .v1 = 0.0F,
             .weight = 0.0F,
         });
-        float baseline = kMargin + (shape.ascent() * size);
+        float baseline = kMargin + (shape.get_ascent() * size);
         for (const std::string& line : lines) {
-            add_text(text::lay_out(fonts, face, line, size, kMargin, baseline),
+            add_text(text::make_line(fonts, face, line, size, kMargin, baseline),
                      {.r = 1.0F, .g = 0.35F, .b = 0.3F, .a = 1.0F}, overlay);
             baseline += spacing;
         }
@@ -965,8 +965,8 @@ struct Host::Running {
         Running& running = of(L);
         const float scale = running.scale;
         const text::Line line =
-            text::lay_out(running.fonts, running.face, words_at(L, 3), size_at(L, 4) * scale,
-                          number_at(L, 1) * scale, number_at(L, 2) * scale);
+            text::make_line(running.fonts, running.face, words_at(L, 3), size_at(L, 4) * scale,
+                            number_at(L, 1) * scale, number_at(L, 2) * scale);
         const render::Rgba color = color_at(L, 5);
         std::vector<render::Quad> glyphs;
         for (const Effect& effect : effects_at(L, 6, line, scale)) {
@@ -994,21 +994,21 @@ struct Host::Running {
     static int measure(lua_State* L) {
         const Running& running = of(L);
         const float scale = running.scale;
-        lua_pushnumber(L,
-                       static_cast<double>(text::width_of(running.fonts.face(running.face),
-                                                          words_at(L, 1), size_at(L, 2) * scale) /
-                                           scale));
+        lua_pushnumber(
+            L, static_cast<double>(text::measure_width(running.fonts.get_face(running.face),
+                                                       words_at(L, 1), size_at(L, 2) * scale) /
+                                   scale));
         return 1;
     }
 
     // host.metrics(size): ascent, descent and gap, in pixels, each a distance.
     static int metrics(lua_State* L) {
         const Running& running = of(L);
-        const text::Face& shape = running.fonts.face(running.face);
+        const text::Face& shape = running.fonts.get_face(running.face);
         const float size = size_at(L, 1);
-        lua_pushnumber(L, static_cast<double>(shape.ascent() * size));
-        lua_pushnumber(L, static_cast<double>(-shape.descent() * size));
-        lua_pushnumber(L, static_cast<double>(shape.line_gap() * size));
+        lua_pushnumber(L, static_cast<double>(shape.get_ascent() * size));
+        lua_pushnumber(L, static_cast<double>(-shape.get_descent() * size));
+        lua_pushnumber(L, static_cast<double>(shape.get_line_gap() * size));
         return 3;
     }
 

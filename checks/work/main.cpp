@@ -64,21 +64,21 @@ struct Gate {
 };
 
 void checks_aside() {
-    expect(work::threads() >= 1, "there is a thread for work aside");
-    std::vector<work::Aside<int>> squares;
+    expect(work::count_threads() >= 1, "there is a thread for work aside");
+    std::vector<work::Task<int>> squares;
     squares.reserve(200);
     for (int i = 0; i < 200; ++i) {
-        squares.push_back(work::aside([i] { return i * i; }));
+        squares.push_back(work::start_task([i] { return i * i; }));
     }
     bool right = true;
     for (int i = 0; i < 200; ++i) {
         right = right && squares.at(static_cast<std::size_t>(i)).take() == i * i;
     }
     expect(right, "each of many jobs done aside gives back what it made");
-    expect(!squares.front().valid() && !squares.front().ready(),
+    expect(!squares.front().is_started() && !squares.front().is_ready(),
            "and once taken there is nothing more of it");
 
-    work::Aside<int> thrower = work::aside([]() -> int { throw std::runtime_error("no"); });
+    work::Task<int> thrower = work::start_task([]() -> int { throw std::runtime_error("no"); });
     bool thrown = false;
     try {
         static_cast<void>(thrower.take());
@@ -90,31 +90,32 @@ void checks_aside() {
     // Every thread is held at a gate, so that one job more is not begun.
     Gate gate;
     std::atomic<std::size_t> finished{0};
-    std::vector<work::Aside<int>> held;
-    held.reserve(work::threads());
-    for (std::size_t i = 0; i < work::threads(); ++i) {
-        held.push_back(work::aside([&gate, &finished] {
+    std::vector<work::Task<int>> held;
+    held.reserve(work::count_threads());
+    for (std::size_t i = 0; i < work::count_threads(); ++i) {
+        held.push_back(work::start_task([&gate, &finished] {
             gate.wait();
             finished += 1;
             return 1;
         }));
     }
-    gate.until(work::threads());
+    gate.until(work::count_threads());
     std::atomic<bool> begun{false};
-    work::Aside<int> late = work::aside([&begun] {
+    work::Task<int> late = work::start_task([&begun] {
         begun = true;
         return 2;
     });
-    expect(late.valid() && !late.ready() && !held.front().ready(),
+    expect(late.is_started() && !late.is_ready() && !held.front().is_ready(),
            "a job is not ready while it waits or is being done");
-    late.drop();
-    expect(!late.valid(), "letting go of a job leaves nothing of it");
+    late.cancel();
+    expect(!late.is_started(), "letting go of a job leaves nothing of it");
     gate.let_through();
     held.clear();
-    expect(finished == work::threads(), "letting go of a job that is being done waits for it");
+    expect(finished == work::count_threads(),
+           "letting go of a job that is being done waits for it");
     // Whatever was waiting behind them has had its turn by the time this
     // one, asked for after, is made.
-    expect(work::aside([] { return 3; }).take() == 3 && !begun,
+    expect(work::start_task([] { return 3; }).take() == 3 && !begun,
            "and a job let go of before it began is never begun");
 }
 
@@ -132,10 +133,10 @@ std::uint64_t next_frame() {
 // A frame of the usual length in which the main thread's own work was
 // `own` and work done a little a frame took `spread`.
 void frame(double own, double spread = 0.0, double length = kPeriod) {
-    work::frame_over({
+    work::finish_frame({
         .number = next_frame(),
         .length = length,
-        .waited = length - own - spread,
+        .waiting = length - own - spread,
         .ticks = own / 2.0,
         .period = kPeriod,
     });
@@ -146,80 +147,81 @@ bool near(double a, double b) {
 }
 
 void checks_allowance() {
-    work::took(kHeavy, 50.0);
-    expect(work::may_begin(kLight) && work::may_begin(kHeavy),
+    work::add_time(kHeavy, 50.0);
+    expect(work::can_begin(kLight) && work::can_begin(kHeavy),
            "with no pacing every item may begin, whatever has been spent");
     frame(1.0, 50.0);
 
-    work::paced(true);
-    expect(near(work::allowance(), 0.5), "paced, the allowance begins at its floor");
+    work::set_paced(true);
+    expect(near(work::get_allowance(), 0.5), "paced, the allowance begins at its floor");
     for (int i = 0; i < 8; ++i) {
         frame(11.0);
     }
-    expect(near(work::allowance(), kPeriod - 11.0 - 1.0),
+    expect(near(work::get_allowance(), kPeriod - 11.0 - 1.0),
            "and is what the frames leave spare, less a margin");
     frame(13.0);
-    expect(near(work::allowance(), kPeriod - 13.0 - 1.0), "by the worst of the last few frames");
+    expect(near(work::get_allowance(), kPeriod - 13.0 - 1.0),
+           "by the worst of the last few frames");
     for (int i = 0; i < 7; ++i) {
         frame(11.0);
     }
-    expect(near(work::allowance(), 2.0), "for as long as that frame is among them");
+    expect(near(work::get_allowance(), 2.0), "for as long as that frame is among them");
     frame(11.0);
-    expect(near(work::allowance(), 4.0), "and no longer");
+    expect(near(work::get_allowance(), 4.0), "and no longer");
     for (int i = 0; i < 8; ++i) {
         frame(1.0);
     }
-    expect(near(work::allowance(), 8.0), "it is no more than its ceiling");
+    expect(near(work::get_allowance(), 8.0), "it is no more than its ceiling");
     for (int i = 0; i < 8; ++i) {
         frame(30.0, 0.0, 32.0);
     }
-    expect(near(work::allowance(), 0.5), "nor less than its floor");
+    expect(near(work::get_allowance(), 0.5), "nor less than its floor");
 }
 
 void checks_turns() {
     // An allowance of 4, and a light kind whose items cost 1.5.
-    work::paced(true);
+    work::set_paced(true);
     for (int i = 0; i < 8; ++i) {
         frame(11.0);
     }
     for (int i = 0; i < 8; ++i) {
-        expect(work::may_begin(kLight), "the first item of a frame may begin");
-        work::took(kLight, 1.5);
+        expect(work::can_begin(kLight), "the first item of a frame may begin");
+        work::add_time(kLight, 1.5);
         frame(11.0, 1.5);
     }
     int begun = 0;
-    while (begun < 10 && work::may_begin(kLight)) {
-        work::took(kLight, 1.5);
+    while (begun < 10 && work::can_begin(kLight)) {
+        work::add_time(kLight, 1.5);
         begun += 1;
     }
     expect(begun == 2, "items begin while their kind's cost fits in what is left of the allowance");
     frame(11.0, 3.0);
 
     // A heavy kind, whose one item so far cost more than the allowance.
-    expect(work::may_begin(kHeavy), "an item dearer than the allowance may begin a frame");
-    work::took(kHeavy, 20.0);
+    expect(work::can_begin(kHeavy), "an item dearer than the allowance may begin a frame");
+    work::add_time(kHeavy, 20.0);
     frame(11.0, 20.0);
     for (int i = 0; i < 8; ++i) {
         frame(11.0);
     }
     bool turned_away = true;
     for (int i = 0; i < 4; ++i) {
-        turned_away = turned_away && work::may_begin(kLight);
-        work::took(kLight, 1.5);
-        turned_away = turned_away && !work::may_begin(kHeavy);
+        turned_away = turned_away && work::can_begin(kLight);
+        work::add_time(kLight, 1.5);
+        turned_away = turned_away && !work::can_begin(kHeavy);
         frame(11.0, 1.5);
     }
     expect(turned_away, "but is turned away in a frame another kind has begun in");
-    expect(work::may_begin(kLight), "the light kind still goes first");
-    work::took(kLight, 1.5);
-    expect(work::may_begin(kHeavy),
+    expect(work::can_begin(kLight), "the light kind still goes first");
+    work::add_time(kLight, 1.5);
+    expect(work::can_begin(kHeavy),
            "and a kind turned away for four frames running has an item begun whatever it costs");
-    work::took(kHeavy, 20.0);
-    expect(!work::may_begin(kHeavy), "one item, and no more");
+    work::add_time(kHeavy, 20.0);
+    expect(!work::can_begin(kHeavy), "one item, and no more");
     frame(11.0, 21.5);
-    static_cast<void>(work::may_begin(kLight));
-    work::took(kLight, 1.5);
-    expect(!work::may_begin(kHeavy), "and it waits its turn again after");
+    static_cast<void>(work::can_begin(kLight));
+    work::add_time(kLight, 1.5);
+    expect(!work::can_begin(kHeavy), "and it waits its turn again after");
     frame(11.0, 1.5);
 }
 
@@ -229,20 +231,20 @@ std::string text_of(const std::filesystem::path& file) {
 
 void checks_told(const std::filesystem::path& file) {
     const logging::Tag log("check");
-    expect(logging::to(file), "the log is sent to a file");
+    expect(logging::write_to_file(file), "the log is sent to a file");
     // Five seconds of frames, one of them long: of ten frames' length,
     // most of it the world's ticks, with some light work in it.
-    work::paced(true);
+    work::set_paced(true);
     for (int i = 0; i < 150; ++i) {
         frame(5.0);
     }
-    static_cast<void>(work::may_begin(kLight));
-    work::took(kLight, 2.5);
+    static_cast<void>(work::can_begin(kLight));
+    work::add_time(kLight, 2.5);
     const std::uint64_t slow = next_frame();
-    work::frame_over({
+    work::finish_frame({
         .number = slow,
         .length = 160.0,
-        .waited = 1.0,
+        .waiting = 1.0,
         .ticks = 140.0,
         .period = kPeriod,
     });
@@ -250,7 +252,7 @@ void checks_told(const std::filesystem::path& file) {
         frame(5.0);
     }
     // An error is in the file at once; the lines before it with it.
-    logging::error(log, "the last");
+    logging::log_error(log, "the last");
     const std::string text = text_of(file);
     const std::string line = " info  work: frame " + std::to_string(slow) + " took 160.0 ms";
     const std::size_t at = text.find(line);
@@ -268,7 +270,7 @@ void checks_told(const std::filesystem::path& file) {
     for (int i = 0; i < 400; ++i) {
         frame(5.0);
     }
-    logging::error(log, "the very last");
+    logging::log_error(log, "the very last");
     const std::string after = text_of(file);
     expect(static_cast<std::size_t>(std::ranges::count(after, '\n')) == lines + 1,
            "and of nothing when no frame was long");

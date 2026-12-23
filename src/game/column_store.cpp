@@ -47,8 +47,8 @@ sim::ColumnContents ColumnStore::load_column(world::Sector column) {
     stored_.insert(column);
     const std::optional<record::Value> value = record::read_cbor(*bytes);
     if (!value || !record::read_value(*value, loaded)) {
-        logging::error(kLog, "could not read the saved column {} east, {} south", column.x,
-                       column.z);
+        logging::log_error(kLog, "could not read the saved column {} east, {} south", column.x,
+                           column.z);
         return {.column = column, .values = {}, .objects = {}};
     }
     loaded.column = column;

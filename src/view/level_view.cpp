@@ -118,18 +118,18 @@ std::vector<LevelMeshes::Made> make_some(const world::Land& land, std::span<cons
 // threads for it and no part of fewer than four, but for `kept` of them,
 // which are left for whoever asked to make. Which thread makes which makes
 // no difference to what is made.
-std::vector<work::Aside<std::vector<LevelMeshes::Made>>>
+std::vector<work::Task<std::vector<LevelMeshes::Made>>>
 start_tiles(const std::shared_ptr<const world::Land>& land,
             const std::shared_ptr<const std::vector<Wanted>>& wanted, std::size_t kept) {
     const std::size_t count = wanted->size() - kept;
     const std::size_t parts =
-        std::clamp<std::size_t>(count / 4, count == 0 ? 0 : 1, work::threads());
-    std::vector<work::Aside<std::vector<LevelMeshes::Made>>> making;
+        std::clamp<std::size_t>(count / 4, count == 0 ? 0 : 1, work::count_threads());
+    std::vector<work::Task<std::vector<LevelMeshes::Made>>> making;
     making.reserve(parts);
     for (std::size_t part = 0; part < parts; ++part) {
         const std::size_t first = kept + (count * part / parts);
         const std::size_t end = kept + (count * (part + 1) / parts);
-        making.push_back(work::aside([land, wanted, first, end] {
+        making.push_back(work::start_task([land, wanted, first, end] {
             return make_some(*land, std::span(*wanted).subspan(first, end - first));
         }));
     }
@@ -138,9 +138,9 @@ start_tiles(const std::shared_ptr<const world::Land>& land,
 
 // The tiles that were being made, all of them, waited for if need be.
 std::vector<LevelMeshes::Made>
-gathered(std::vector<work::Aside<std::vector<LevelMeshes::Made>>>& parts) {
+gathered(std::vector<work::Task<std::vector<LevelMeshes::Made>>>& parts) {
     std::vector<LevelMeshes::Made> made;
-    for (work::Aside<std::vector<LevelMeshes::Made>>& part : parts) {
+    for (work::Task<std::vector<LevelMeshes::Made>>& part : parts) {
         std::vector<LevelMeshes::Made> some = part.take();
         std::ranges::move(some, std::back_inserter(made));
     }
@@ -153,8 +153,8 @@ std::vector<LevelMeshes::Made> make_tiles(const world::Land& land,
                                           const std::vector<Wanted>& wanted) {
     // A few are sooner made here than handed out.
     const std::size_t here =
-        wanted.size() < 8 ? wanted.size() : wanted.size() / (work::threads() + 1);
-    std::vector<work::Aside<std::vector<LevelMeshes::Made>>> parts =
+        wanted.size() < 8 ? wanted.size() : wanted.size() / (work::count_threads() + 1);
+    std::vector<work::Task<std::vector<LevelMeshes::Made>>> parts =
         start_tiles(std::make_shared<const world::Land>(land),
                     std::make_shared<const std::vector<Wanted>>(wanted), here);
     std::vector<LevelMeshes::Made> made = make_some(land, std::span(wanted).first(here));
@@ -514,11 +514,11 @@ void follow_land(render::Renderer& renderer, const world::Level& level, LevelMes
     // was begun is then cut out of it.
     if (meshes.making) {
         if (!at_once && (!std::ranges::all_of(meshes.making->parts, [](const auto& part) {
-                return part.ready();
-            }) || !work::may_begin(kLandWork))) {
+                return part.is_ready();
+            }) || !work::can_begin(kLandWork))) {
             return;
         }
-        const work::Item timed(kLandWork);
+        const work::ItemTimer timed(kLandWork);
         put_in_place(renderer, land, meshes, meshes.making->round, gathered(meshes.making->parts));
         // Over every hole there is now and was not, or was and is not.
         const std::vector<world::Box>& then = meshes.making->holes;

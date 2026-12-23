@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-Built 2026-12-20: `src/logging` (`logging::Tag`, `logging::error/warn/info/debug/trace` with `std::format` strings), every print in the game's own modules turned into a line, `ersatsz-loggingcheck`.
+Built 2026-12-20: `src/logging` (`logging::Tag`, `logging::log_error/log_warning/log_info/log_debug/log_trace` with `std::format` strings), every print in the game's own modules turned into a line, `ersatsz-loggingcheck`.
 
 The user's steers, said 2026-12-20 after I listed a dozen things a log might need:
 

@@ -86,7 +86,7 @@ std::vector<Room> find_rooms(const world::Land& land, const RoomQuery& query,
     // Puts equally level rooms in a random order that is the same on every
     // machine.
     const auto get_hash = [](const Room& room) {
-        return chance::scrambled(
+        return chance::scramble(
             (std::uint64_t{static_cast<std::uint32_t>(room.area.low.x)} << 32U) |
             static_cast<std::uint32_t>(room.area.low.z));
     };

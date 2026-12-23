@@ -42,7 +42,7 @@ metadata:
 
 **The planner built 2026-12-22, after the user agreed to the calls, the draft script and what goes ("Yes, that sounds like the right way"):**
 - `assets/planner.luau`: `step(player, world)`, a turn about once a second for each player, one turn at a time for all; gives back seconds to wait. Its header says what it is given: `player.at/flying/inside`, `player:been(place)`, `world:near/find/way/place`. It keeps nothing; facts are kept with the player (`places::Player::been`, `through`).
-- `src/game/planner.*` runs it: a Lua thread per turn; `find` and `way` yield and are done with `work::aside`. `Planner::run_turns_for` waits, for a new character with nobody else in. The host gives it the world through `Planner::WorldAccess` (`Host::PlannerWorld`).
+- `src/game/planner.*` runs it: a Lua thread per turn; `find` and `way` yield and are done with `work::start_task`. `Planner::run_turns_for` waits, for a new character with nobody else in. The host gives it the world through `Planner::WorldAccess` (`Host::PlannerWorld`).
 - `src/places/spots.*`: `Kind` says what is needed (room, uneven, high), `Search::look` gives every spot for every kind with its costs apart. A second kind is a second entry in `kind_of`, but `Places`, `Placement` and `Site` still only know dungeons: `world:place` and `place.kind` take it for one.
 - Gone: `places::Journey`, the ordered list of sites, `game::Going` and the "going to site N" line, `--bot` in the world scene (it now refuses). `site.luau` says `inside` and `through`; what follows is not its business.
 - Agreed: any dungeon counts, in any order, whoever it was placed for, so players together share what is near. I said `AHEAD` might have to grow with the players near if a group runs out.

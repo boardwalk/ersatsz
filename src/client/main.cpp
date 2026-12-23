@@ -73,8 +73,8 @@ constexpr std::size_t kMaxLogs = 20;
 
 const settings::Section kScreen("screen", "How the game is shown.");
 // A borderless window at the desktop's size, or a separate space on a Mac.
-const settings::Truth kFullscreen(kScreen, "fullscreen", true,
-                                  "fill the screen; false for a window");
+const settings::Boolean kFullscreen(kScreen, "fullscreen", true,
+                                    "fill the screen; false for a window");
 const settings::Number kMaxFrameRate(kScreen, "max_frame_rate", 0.0F, 0.0F, 1000.0F,
                                      "the most frames a second drawn; 0 for as many as the "
                                      "screen shows");
@@ -86,27 +86,27 @@ const settings::Number kSharpening(kScreen, "sharpening", 0.8F, 0.0F, 1.0F,
                                    "how much the world is sharpened once it fills the window,\n"
                                    "as AMD's FSR 3 measures it: 1 the most, 0 the least,\n"
                                    "which is still a little");
-const settings::Truth kHdr(kScreen, "hdr", true,
-                           "send the screen HDR where the desktop has HDR on for it;\n"
-                           "false for 8-bit sRGB always");
+const settings::Boolean kHdr(kScreen, "hdr", true,
+                             "send the screen HDR where the desktop has HDR on for it;\n"
+                             "false for 8-bit sRGB always");
 const settings::Number kLandLevels(kScreen, "land_levels", static_cast<float>(land::kLandLevels),
                                    1.0F, static_cast<float>(land::kMostLandLevels),
                                    "how far the land is drawn, in sizes of block: the first\n"
                                    "reaches 384 m and each after it twice as far, so 11\n"
                                    "reaches 393 km and each one fewer half as far",
                                    settings::Reload::AtStart);
-const settings::Truth kWireframe(kScreen, "wires", false,
-                                 "draw the edges of every triangle over the picture, to show\n"
-                                 "how the world is made");
+const settings::Boolean kWireframe(kScreen, "wires", false,
+                                   "draw the edges of every triangle over the picture, to show\n"
+                                   "how the world is made");
 const settings::Section kInterfaceSection("interface", "The interface drawn over the game.");
 const settings::Number kInterfaceScale(kInterfaceSection, "scale", 1.0F, 0.5F, 3.0F,
                                        "how big the interface is drawn, beside the size the\n"
                                        "screen asks for");
 // Drawn by the interface's main.luau.
-const settings::Truth kReadout(kInterfaceSection, "readout", false,
-                               "show how things stand at the top left: frames a second, how\n"
-                               "long a frame takes to draw and a tick to run, and where the\n"
-                               "character is");
+const settings::Boolean kReadout(kInterfaceSection, "readout", false,
+                                 "show how things stand at the top left: frames a second, how\n"
+                                 "long a frame takes to draw and a tick to run, and where the\n"
+                                 "character is");
 
 struct Options {
     Uint64 max_frames = 0; // zero means run until the window is closed
@@ -343,7 +343,7 @@ public:
     // Returns whether the event was for the window.
     bool handle_event(interface::Host* host, const client::Stage& stage, const SDL_Event& event,
                       WindowRequests& requests) {
-        const std::optional<bindings::Device> from = bindings::device_of(event);
+        const std::optional<bindings::Device> from = bindings::get_device(event);
         if (!from) {
             return false;
         }
@@ -359,15 +359,16 @@ public:
     // Handles presses that need the button to be held for a while.
     void update(interface::Host* host, const client::Stage& stage, WindowRequests& requests) {
         for (auto& [number, device] : devices_) {
-            handle_presses(host, stage, device, device.player.waited(SDL_GetTicksNS()), requests);
-            device.player.ticked();
+            handle_presses(host, stage, device, device.player.update_holds(SDL_GetTicksNS()),
+                           requests);
+            device.player.finish_tick();
         }
     }
 
 private:
     struct DeviceState {
         DeviceState() {
-            player.play({
+            player.set_layers({
                 &client::kWorldLayer,
                 &client::kMapLayer,
                 &client::kInventoryLayer,
@@ -385,7 +386,7 @@ private:
                                WindowRequests& requests) {
         bool used = false;
         for (const bindings::Press& press : presses) {
-            if (press.times == 0 || is_typing(host, device.last_event)) {
+            if (press.count == 0 || is_typing(host, device.last_event)) {
                 continue;
             }
             if (press.action == &client::kTakeScreenshot) {
@@ -397,8 +398,9 @@ private:
             } else if ((press.action == &client::kShowMenu ||
                         press.action == &client::kCloseInventory) &&
                        host != nullptr && stage.can_interface_take(device.last_event)) {
-                used = host->event({.kind = "action", .name = press.action->key(), .text = ""}) ||
-                       used;
+                used =
+                    host->event({.kind = "action", .name = press.action->get_key(), .text = ""}) ||
+                    used;
             }
         }
         return used;
@@ -428,8 +430,8 @@ WindowRequests handle_events(interface::Host* host, const client::Stage& stage,
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         const bool used =
-            editor.takes(event) || (!controls.handle_event(host, stage, event, requests) &&
-                                    send_to_interface(host, stage, event));
+            editor.handle(event) || (!controls.handle_event(host, stage, event, requests) &&
+                                     send_to_interface(host, stage, event));
         if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
             event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
             requests.display_changed = true;
@@ -452,7 +454,7 @@ WindowRequests handle_events(interface::Host* host, const client::Stage& stage,
             stage_events->push_back(*kept);
         }
     }
-    editor.waited(SDL_GetTicksNS());
+    editor.update(SDL_GetTicksNS());
     controls.update(host, stage, requests);
     return requests;
 }
@@ -483,7 +485,7 @@ void save_screenshot(render::Renderer& renderer) {
     ZoneScopedN("screenshot");
     const std::optional<std::filesystem::path> user_folder = get_user_folder();
     if (!user_folder) {
-        logging::error(kLog, "could not find the user's folder to save in");
+        logging::log_error(kLog, "could not find the user's folder to save in");
         return;
     }
     const std::filesystem::path screenshots = *user_folder / "screenshots";
@@ -498,9 +500,9 @@ void save_screenshot(render::Renderer& renderer) {
         }
         const std::string path = std::filesystem::absolute(file, error).string();
         if (save_frame(renderer, path.c_str())) {
-            logging::info(kLog, "saved {}", path);
+            logging::log_info(kLog, "saved {}", path);
         } else {
-            logging::error(kLog, "could not save {}", path);
+            logging::log_error(kLog, "could not save {}", path);
         }
         return;
     }
@@ -757,9 +759,9 @@ create_configured_stage(const Options& options, render::Renderer& renderer,
     if (stage == nullptr && options.join) {
         // Already logged.
     } else if (stage == nullptr && options.scene == "world") {
-        logging::error(kLog, "could not start the world");
+        logging::log_error(kLog, "could not start the world");
     } else if (stage == nullptr) {
-        logging::error(kLog, "there is no scene called {}", options.scene);
+        logging::log_error(kLog, "there is no scene called {}", options.scene);
     } else {
         if (options.has_camera) {
             stage->set_camera(static_cast<float>(options.camera[0]),
@@ -869,7 +871,7 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
     }
     replay = client::read_recording(*options.replay);
     if (!replay) {
-        logging::error(kLog, "could not read the recording {}", *options.replay);
+        logging::log_error(kLog, "could not read the recording {}", *options.replay);
         return false;
     }
     std::string marks;
@@ -878,7 +880,8 @@ bool read_replay(const Options& options, std::optional<client::Recording>& repla
             marks += (marks.empty() ? "; marked at frame " : ", ") + std::to_string(i + 1);
         }
     }
-    logging::info(kLog, "playing {} frames of {}{}", replay->frames.size(), *options.replay, marks);
+    logging::log_info(kLog, "playing {} frames of {}{}", replay->frames.size(), *options.replay,
+                      marks);
     return true;
 }
 
@@ -899,7 +902,7 @@ bool draw_frame(render::Renderer& renderer, const client::Stage& stage, Interfac
     }
     client::upload_glyphs(renderer, interface.fonts.fonts);
     if (!renderer.draw(picture)) {
-        logging::error(kLog, "{}", renderer.error());
+        logging::log_error(kLog, "{}", renderer.error());
         return false;
     }
     return true;
@@ -965,7 +968,7 @@ struct FrameMeasure {
 };
 
 FrameMeasure start_measuring(SDL_Window* window) {
-    work::paced(window != nullptr);
+    work::set_paced(window != nullptr);
     return {
         .window = window,
         .display_period = get_display_period(window),
@@ -986,10 +989,10 @@ void measure_frame(FrameMeasure& measure, const render::Renderer& renderer,
     }
     const Uint64 ended = SDL_GetTicksNS();
     const render::Waited waited = renderer.waited();
-    work::frame_over({
+    work::finish_frame({
         .number = frame,
         .length = convert_to_milliseconds(ended - measure.frame_start),
-        .waited = convert_to_milliseconds(held + waited.gpu + waited.screen),
+        .waiting = convert_to_milliseconds(held + waited.gpu + waited.screen),
         .ticks = convert_to_milliseconds(ticked),
         .period = get_frame_period(measure.display_period),
     });
@@ -1024,7 +1027,7 @@ std::optional<Frame> play_next_frame(const Options& options, const Session& sess
     std::optional<Frame> now =
         prepare_frame(options, session, clock, frame, std::move(events), std::move(requests));
     if (!now) {
-        logging::info(kLog, "the recording ended at frame {}", frame);
+        logging::log_info(kLog, "the recording ended at frame {}", frame);
         over = true;
         return std::nullopt;
     }
@@ -1039,7 +1042,7 @@ void add_to_recording(const Session& session, const WindowRequests& requests, co
     ZoneScopedN("recording");
     if (session.recorder == nullptr) {
         if (requests.screenshot) {
-            logging::info(kLog, "this is frame {}", frame);
+            logging::log_info(kLog, "this is frame {}", frame);
         }
         return;
     }
@@ -1054,8 +1057,8 @@ void add_to_recording(const Session& session, const WindowRequests& requests, co
     // Counted from the start of the recording, so without any frames of the
     // menu.
     if (recorded.marked) {
-        logging::info(kLog, "marked frame {} of {}", session.recorder->get_frame_count(),
-                      session.recording_path.string());
+        logging::log_info(kLog, "marked frame {} of {}", session.recorder->get_frame_count(),
+                          session.recording_path.string());
     }
 }
 
@@ -1081,7 +1084,7 @@ std::vector<interface::Request> take_stage_requests(Interface& interface, bindin
     std::vector<interface::Request> requests = interface.host->take_requests();
     take_program_requests(requests, leaving);
     std::erase_if(requests, [&](const interface::Request& asked) {
-        return editor.request(asked, SDL_GetTicksNS());
+        return editor.handle_request(asked, SDL_GetTicksNS());
     });
     if (session.replay != nullptr) {
         requests.clear();
@@ -1092,7 +1095,7 @@ std::vector<interface::Request> take_stage_requests(Interface& interface, bindin
 // A headless run draws no interface unless one was asked for.
 bool start_interface(const Options& options, Interface& interface) {
     if (!client::load_fonts(interface.fonts)) {
-        logging::error(kLog, "could not read the interface's font");
+        logging::log_error(kLog, "could not read the interface's font");
         return false;
     }
     if (!options.headless || options.interface) {
@@ -1111,7 +1114,7 @@ void update_facts(const Options& options, const client::Stage& stage, const Tick
     }
     interface.facts = gather_facts(stage, timer, readout, frame);
     interface.facts.may_leave = session.from_menu;
-    interface.facts.controls = editor.tell(SDL_GetTicksNS());
+    interface.facts.controls = editor.describe_controls(SDL_GetTicksNS());
 }
 
 // Updates the pixel density, text input and mouse capture.
@@ -1144,7 +1147,7 @@ void set_fullscreen(bool on) {
         return;
     }
     if (const std::optional<std::string> error = settings::set(kFullscreen, {on}, true)) {
-        logging::warn(kLog, "could not save screen.fullscreen: {}", *error);
+        logging::log_warning(kLog, "could not save screen.fullscreen: {}", *error);
     }
 }
 
@@ -1164,8 +1167,8 @@ void update_fullscreen(SDL_Window* window, const WindowRequests& requests, bool&
     if (kFullscreen.get() != fullscreen) {
         fullscreen = kFullscreen.get();
         if (!SDL_SetWindowFullscreen(window, fullscreen)) {
-            logging::warn(kLog, "the window could not {} the screen: {}",
-                          fullscreen ? "fill" : "stop filling", SDL_GetError());
+            logging::log_warning(kLog, "the window could not {} the screen: {}",
+                                 fullscreen ? "fill" : "stop filling", SDL_GetError());
         }
     }
 }
@@ -1271,9 +1274,9 @@ void start_recording(const Options& options, client::Stage& stage, client::Recor
     if (recorder.start(path, *initial_tape)) {
         session.recorder = &recorder;
         session.recording_path = path;
-        logging::info(kLog, "recording to {}", path.string());
+        logging::log_info(kLog, "recording to {}", path.string());
     } else {
-        logging::error(kLog, "could not record to {}", path.string());
+        logging::log_error(kLog, "could not record to {}", path.string());
     }
 }
 
@@ -1295,7 +1298,7 @@ create_chosen_stage(const Options& options, render::Renderer& renderer, client::
 int run_server(const Options& options, const client::ListenAddress& address) {
     std::unique_ptr<session::Server> host = create_host(options, get_save_folder(options));
     if (!host) {
-        logging::error(kLog, "could not start the scene {}", options.scene);
+        logging::log_error(kLog, "could not start the scene {}", options.scene);
         return 1;
     }
     // The keys stay with the world, since saved passwords depend on them.
@@ -1376,16 +1379,17 @@ std::optional<std::filesystem::path> start_log(const Options& options) {
             file = client::prepare_dated_path(*user_folder / "logs", ".log", kMaxLogs);
         }
     }
-    if (file && !logging::to(*file)) {
-        logging::error(kLog, "could not write the log to {}", file->string());
+    if (file && !logging::write_to_file(*file)) {
+        logging::log_error(kLog, "could not write the log to {}", file->string());
         file.reset();
     }
     // Log lines are timed from the start, so record when that was.
     SDL_Time now = 0;
     SDL_DateTime when{};
     if (SDL_GetCurrentTime(&now) && SDL_TimeToDateTime(now, &when, true)) {
-        logging::info(kLog, "started {:04}-{:02}-{:02} at {:02}:{:02}:{:02}, build {}", when.year,
-                      when.month, when.day, when.hour, when.minute, when.second, session::kBuild);
+        logging::log_info(kLog, "started {:04}-{:02}-{:02} at {:02}:{:02}:{:02}, build {}",
+                          when.year, when.month, when.day, when.hour, when.minute, when.second,
+                          session::kBuild);
     }
     return file;
 }
@@ -1412,7 +1416,7 @@ int run(const Options& options) {
     if (!options.headless) {
         window = open_window();
         if (window == nullptr) {
-            logging::error(kLog, "could not open a window: {}", SDL_GetError());
+            logging::log_error(kLog, "could not open a window: {}", SDL_GetError());
             return 1;
         }
         render_options.window = describe_window(window);
@@ -1422,7 +1426,7 @@ int run(const Options& options) {
     const std::unique_ptr<render::Renderer> renderer =
         render::Renderer::create(render_options, error);
     if (renderer == nullptr) {
-        logging::error(kLog, "{}", error);
+        logging::log_error(kLog, "{}", error);
         return 1;
     }
     const std::optional<std::filesystem::path> save_folder = get_save_folder(options);
@@ -1455,8 +1459,9 @@ int run(const Options& options) {
         WindowRequests requests;
         good = play_stage(options, *renderer, *stage, window, timer, frame, session, requests);
         if (good && stage->has_diverged()) {
-            logging::error(kLog, "the replay differs from the recording: it was made by another "
-                                 "build, or is incomplete");
+            logging::log_error(kLog,
+                               "the replay differs from the recording: it was made by another "
+                               "build, or is incomplete");
             good = false;
         }
     }
@@ -1465,19 +1470,19 @@ int run(const Options& options) {
     }
 
     if (options.screenshot_path != nullptr && !save_frame(*renderer, options.screenshot_path)) {
-        logging::error(kLog, "could not save {}", options.screenshot_path);
+        logging::log_error(kLog, "could not save {}", options.screenshot_path);
         return 1;
     }
-    logging::info(kLog, "{} frames on {}; a tick took {:.3f} ms on average; {} validation messages",
-                  frame, renderer->device_name(), get_mean_milliseconds(timer),
-                  renderer->validation_messages());
+    logging::log_info(
+        kLog, "{} frames on {}; a tick took {:.3f} ms on average; {} validation messages", frame,
+        renderer->device_name(), get_mean_milliseconds(timer), renderer->validation_messages());
     return options.validate && renderer->validation_messages() != 0 ? 1 : 0;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    fault::watch();
+    fault::install_crash_handlers();
     int result = 1;
     std::string log;
     try {
@@ -1487,7 +1492,7 @@ int main(int argc, char** argv) {
         }
         result = run(options);
     } catch (const std::exception& error) {
-        logging::error(kLog, "{}", error.what());
+        logging::log_error(kLog, "{}", error.what());
     }
     if (result != 0 && !log.empty()) {
         // Tell anyone at a terminal where to look.

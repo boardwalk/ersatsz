@@ -7,17 +7,15 @@
 #include <string>
 #include <string_view>
 
-// What a player is told a button is called: what is printed on it. A
-// gamepad's goes by whose it is, so that the lowest face button is Cross on
-// one, A on another and B on a third; and a key by what the player's own
-// keyboard has in that place.
+// Names of buttons for the player. They depend on the brand of the gamepad and
+// the layout of the keyboard.
 namespace bindings {
 
-std::string label_of(Button button, SDL_GamepadType type);
-// A binding, as "L1 + Cross" or "Back (hold 1 s)".
-std::string label_of(const Binding& binding, SDL_GamepadType type);
+std::string make_label(Button button, SDL_GamepadType type);
+// For example "L1 + Cross" or "Back (hold 1 s)".
+std::string make_label(const Binding& binding, SDL_GamepadType type);
 
-// A name with '_' for ' ', as words to begin a sentence with: "Look behind".
-std::string sentence_of(std::string_view name);
+// Turns "look_behind" into "Look behind".
+std::string make_sentence(std::string_view name);
 
 } // namespace bindings

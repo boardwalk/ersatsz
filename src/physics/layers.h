@@ -1,9 +1,6 @@
 #pragma once
 
-// Jolt.h has to come before every other Jolt header.
-// clang-format off
 #include <Jolt/Jolt.h>
-// clang-format on
 
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
@@ -11,9 +8,8 @@
 
 #include <cstdint>
 
-// Jolt sorts bodies into layers to skip pairs that can never collide. Two are
-// enough so far: things that never move, and things that do. Only for code
-// that includes Jolt's headers itself.
+// The layers let Jolt skip pairs that never collide. Only for code that
+// includes Jolt's headers.
 namespace physics {
 
 constexpr JPH::ObjectLayer kLayerStill = 0;
@@ -50,9 +46,8 @@ public:
     }
 };
 
-// We give every body its ID ourselves, so that a body has the same one on
-// every machine and after every reload.
-inline JPH::BodyID body_id(std::uint32_t id) {
+// Chosen by us, so that a body has the same ID on every machine.
+inline JPH::BodyID make_body_id(std::uint32_t id) {
     return JPH::BodyID(id, 1);
 }
 

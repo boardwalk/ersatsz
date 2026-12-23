@@ -47,10 +47,10 @@ struct Wires {
         // A machine may be reached at one address and answer from another.
         const auto other = also.find(asked);
         const net::Address to = other == also.end() ? asked : other->second;
-        if (chance.next() % kParts < loss) {
+        if (chance.get_next() % kParts < loss) {
             return;
         }
-        const int times = chance.next() % kParts < twice ? 2 : 1;
+        const int times = chance.get_next() % kParts < twice ? 2 : 1;
         std::string carried(bytes);
         // A bit changed on the way, in every so many of the packets.
         if (spoil > 0 && !carried.empty() && carried.front() == '\x04' && ++packets % spoil == 0) {
@@ -59,7 +59,7 @@ struct Wires {
             spoiled += 1;
         }
         for (int time = 0; time < times; ++time) {
-            const std::uint64_t more = jitter > 0 ? chance.next() % (jitter + 1) : 0;
+            const std::uint64_t more = jitter > 0 ? chance.get_next() % (jitter + 1) : 0;
             crossing[to].push_back({.due = now + delay + more, .from = from, .bytes = carried});
         }
     }
@@ -128,7 +128,7 @@ std::string message(int number, std::size_t length) {
     std::string made = std::to_string(number) + ":";
     chance::Stream filler(static_cast<std::uint64_t>(number));
     while (made.size() < length) {
-        made.push_back(static_cast<char>(filler.next() & 0xFFU));
+        made.push_back(static_cast<char>(filler.get_next() & 0xFFU));
     }
     return made;
 }

@@ -593,11 +593,13 @@ Walked walk(const world::Level& dungeon, const world::Position& start,
     lay_out(simulation, dungeon);
     simulation.add_character(kWho, start);
     bot::Walker walker(places);
-    for (std::size_t tick = 0; tick < ticks && walker.places_reached() < places.size(); ++tick) {
-        simulation.step({{kWho, walker.input(simulation, kWho)}});
+    for (std::size_t tick = 0; tick < ticks && walker.count_places_reached() < places.size();
+         ++tick) {
+        simulation.step({{kWho, walker.choose_input(simulation, kWho)}});
     }
     return {
-        .round = walker.places_reached() >= places.size() && simulation.count_falls(kWho) == 0,
+        .round =
+            walker.count_places_reached() >= places.size() && simulation.count_falls(kWho) == 0,
         .portals = simulation.count_portals_used(kWho),
         .doors = count_of(dungeon, "door") - count_of(simulation.save(), "door"),
     };

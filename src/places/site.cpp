@@ -384,7 +384,7 @@ world::Level make_site_exterior(const Site& site) {
 std::uint64_t make_site_seed(const Site& site) {
     const auto x = static_cast<std::uint32_t>(site.envelope.low.x);
     const auto z = static_cast<std::uint32_t>(site.envelope.low.z);
-    return chance::scrambled((std::uint64_t{x} << 32U) | z);
+    return chance::scramble((std::uint64_t{x} << 32U) | z);
 }
 
 void add_spaces(world::Level& level, const world::Level& dungeon) {

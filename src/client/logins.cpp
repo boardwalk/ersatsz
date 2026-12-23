@@ -66,7 +66,7 @@ void write_logins(const std::filesystem::path& user_folder, const Logins& kept) 
         text += key.first + ' ' + key.second + ' ' + net::format_key(proof) + '\n';
     }
     if (!files::write(get_logins_path(user_folder), text, files::Readers::Owner)) {
-        logging::warn(kLog, "could not save the logins");
+        logging::log_warning(kLog, "could not save the logins");
     }
 }
 

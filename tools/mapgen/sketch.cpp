@@ -46,13 +46,13 @@ float between(const Plate& a, const Plate& b) {
 std::vector<Plate> drop_plates(const SketchSettings& settings) {
     // One step on from the seed scrambled, as it has always begun, so that a
     // seed still makes the world it made.
-    chance::Stream random(chance::scrambled(settings.seed) + chance::kStep);
+    chance::Stream random(chance::scramble(settings.seed) + chance::kStep);
     std::vector<Plate> plates;
     for (std::int32_t plate = 0; plate < settings.plates; ++plate) {
         Plate best;
         float best_room = -1;
         for (int attempt = 0; attempt < 5; ++attempt) {
-            const Plate tried = {.u = random.unit(), .v = random.unit()};
+            const Plate tried = {.u = random.choose_fraction(), .v = random.choose_fraction()};
             float room = 2;
             for (const Plate& other : plates) {
                 room = std::min(room, between(tried, other) / other.size);
@@ -62,23 +62,24 @@ std::vector<Plate> drop_plates(const SketchSettings& settings) {
                 best = tried;
             }
         }
-        const float turn = random.unit() * 6.2831853F;
-        const float speed = 0.3F + (0.7F * random.unit());
+        const float turn = random.choose_fraction() * 6.2831853F;
+        const float speed = 0.3F + (0.7F * random.choose_fraction());
         best.drift_u = std::cos(turn) * speed;
         best.drift_v = std::sin(turn) * speed;
         // A few plates are very big, and many small. The big ones are
         // mostly ocean floor, so that the land is in several pieces with
         // sea between and not all run together.
-        const float bell = random.unit() + random.unit() + random.unit() - 1.5F;
+        const float bell =
+            random.choose_fraction() + random.choose_fraction() + random.choose_fraction() - 1.5F;
         best.size = std::clamp(std::exp(1.1F * bell), 0.45F, 2.2F);
-        const float thick = 0.35F + (0.65F * random.unit());
+        const float thick = 0.35F + (0.65F * random.choose_fraction());
         float continent = 0.55F;
         if (best.size > 1.3F) {
             continent = 0.22F;
         } else if (best.size > 0.8F) {
             continent = 0.4F;
         }
-        best.crust = random.unit() < continent ? thick : -thick;
+        best.crust = random.choose_fraction() < continent ? thick : -thick;
         plates.push_back(best);
     }
     return plates;

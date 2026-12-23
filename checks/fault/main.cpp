@@ -55,10 +55,10 @@ int child_ends(const std::filesystem::path& log, const std::function<void()>& fa
 #endif
         // What it says on its standard error is in its log too.
         static_cast<void>(std::freopen("/dev/null", "w", stderr));
-        if (!logging::to(log)) {
+        if (!logging::write_to_file(log)) {
             _exit(100);
         }
-        logging::info(kLog, "a line waiting to be written");
+        logging::log_info(kLog, "a line waiting to be written");
         uncaught(fail);
         _exit(101);
     }
@@ -84,7 +84,7 @@ void expect_told(const std::filesystem::path& log, int status, int signal, std::
 }
 
 const settings::Section kSection("fault", "Settings to check with.");
-const settings::Truth kShown(kSection, "shown", true, "whether it is shown");
+const settings::Boolean kShown(kSection, "shown", true, "whether it is shown");
 
 int run() {
     const check::Folder folder("faultcheck");
@@ -100,8 +100,8 @@ int run() {
                 "a program that throws what nothing catches is stopped by abort");
 
     bool elsewhere = true;
-    std::thread([&] { elsewhere = fault::on_main_thread(); }).join();
-    expect(fault::on_main_thread() && !elsewhere, "the main thread is told from another");
+    std::thread([&] { elsewhere = fault::is_on_main_thread(); }).join();
+    expect(fault::is_on_main_thread() && !elsewhere, "the main thread is told from another");
 
 #ifdef NDEBUG
     bool looked = false;

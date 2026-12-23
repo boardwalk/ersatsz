@@ -3,14 +3,12 @@
 #include <cstdint>
 #include <span>
 
-// Noto Sans, the interface's typeface, as the file's bytes. build.py fetches
-// it into vendor/fonts (see FONTS there), which it gives the compiler as a
-// folder to #embed from.
+// Noto Sans, which build.py downloads.
 namespace fonts {
 
 namespace detail {
 
-// #embed is C23's, which Clang allows in C++ as an extension.
+// #embed is from C23. Clang allows it in C++.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
 // NOLINTBEGIN(modernize-avoid-c-arrays)

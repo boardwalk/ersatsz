@@ -8,16 +8,15 @@ namespace text {
 
 namespace {
 
-// The weight added to small text: this many pixels at this size and under,
-// and none from this size up, falling evenly between.
-constexpr float kMostWeight = 0.1F;
-constexpr float kMostWeightUnder = 10.0F;
-constexpr float kNoWeightFrom = 24.0F;
+// The largest weight at the first size, falling to none at the second.
+constexpr float kMaxWeight = 0.1F;
+constexpr float kMaxWeightSize = 10.0F;
+constexpr float kNoWeightSize = 24.0F;
 
 constexpr char32_t kReplacement = U'�';
 
-// How many bytes follow a lead byte, or -1 for a byte that leads nothing.
-int continuing(unsigned char lead) {
+// Returns -1 if the byte cannot start a character.
+int count_continuation_bytes(unsigned char lead) {
     if (lead < 0x80U) {
         return 0;
     }
@@ -35,13 +34,13 @@ int continuing(unsigned char lead) {
 
 } // namespace
 
-std::u32string characters_of(std::string_view utf8) {
+std::u32string decode_utf8(std::string_view utf8) {
     std::u32string characters;
     characters.reserve(utf8.size());
     std::size_t i = 0;
     while (i < utf8.size()) {
         const auto lead = static_cast<unsigned char>(utf8[i]);
-        const int more = continuing(lead);
+        const int more = count_continuation_bytes(lead);
         if (more < 0 || i + 1 + static_cast<std::size_t>(more) > utf8.size()) {
             characters.push_back(kReplacement);
             ++i;
@@ -68,29 +67,29 @@ std::u32string characters_of(std::string_view utf8) {
     return characters;
 }
 
-float weight_at(float per_em) {
-    const float along = (kNoWeightFrom - per_em) / (kNoWeightFrom - kMostWeightUnder);
-    return kMostWeight * std::clamp(along, 0.0F, 1.0F);
+float choose_weight(float per_em) {
+    const float along = (kNoWeightSize - per_em) / (kNoWeightSize - kMaxWeightSize);
+    return kMaxWeight * std::clamp(along, 0.0F, 1.0F);
 }
 
-Line lay_out(Fonts& fonts, FaceId face_id, std::string_view utf8, float per_em, float x, float y) {
-    const Face& face = fonts.face(face_id);
+Line make_line(Fonts& fonts, FaceId face_id, std::string_view utf8, float per_em, float x,
+               float y) {
+    const Face& face = fonts.get_face(face_id);
     const float baseline = std::round(y);
-    const Detail detail = detail_at(per_em);
-    // Pixels on the screen to texels of a field.
-    const float scale = per_em / texels_per_em(detail);
+    const Detail detail = choose_detail(per_em);
+    const float scale = per_em / get_texels_per_em(detail);
     Line line;
-    line.weight = weight_at(per_em);
+    line.weight = choose_weight(per_em);
     line.reach = static_cast<float>(kRange) * scale;
     float pen = 0.0F;
     std::uint32_t before = 0;
     bool first = true;
-    for (const char32_t character : characters_of(utf8)) {
-        const std::uint32_t glyph = face.glyph(character);
+    for (const char32_t character : decode_utf8(utf8)) {
+        const std::uint32_t glyph = face.find_glyph(character);
         if (!first) {
-            pen += face.kerning(before, glyph) * per_em;
+            pen += face.get_kerning(before, glyph) * per_em;
         }
-        const Cell& cell = fonts.cell(face_id, glyph, detail);
+        const Cell& cell = fonts.get_cell(face_id, glyph, detail);
         if (cell.width != 0) {
             const float left = x + pen + (static_cast<float>(cell.left) * scale);
             const float top = baseline + (static_cast<float>(cell.top) * scale);
@@ -106,7 +105,7 @@ Line lay_out(Fonts& fonts, FaceId face_id, std::string_view utf8, float per_em, 
                 .v1 = static_cast<float>(cell.y + cell.height),
             });
         }
-        pen += face.advance(glyph) * per_em;
+        pen += face.get_advance(glyph) * per_em;
         before = glyph;
         first = false;
     }
@@ -114,16 +113,16 @@ Line lay_out(Fonts& fonts, FaceId face_id, std::string_view utf8, float per_em, 
     return line;
 }
 
-float width_of(const Face& face, std::string_view utf8, float per_em) {
+float measure_width(const Face& face, std::string_view utf8, float per_em) {
     float pen = 0.0F;
     std::uint32_t before = 0;
     bool first = true;
-    for (const char32_t character : characters_of(utf8)) {
-        const std::uint32_t glyph = face.glyph(character);
+    for (const char32_t character : decode_utf8(utf8)) {
+        const std::uint32_t glyph = face.find_glyph(character);
         if (!first) {
-            pen += face.kerning(before, glyph) * per_em;
+            pen += face.get_kerning(before, glyph) * per_em;
         }
-        pen += face.advance(glyph) * per_em;
+        pen += face.get_advance(glyph) * per_em;
         before = glyph;
         first = false;
     }

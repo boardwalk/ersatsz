@@ -2,10 +2,7 @@
 
 #include "logging/logging.h"
 
-// Jolt.h has to come before every other Jolt header.
-// clang-format off
 #include <Jolt/Jolt.h>
-// clang-format on
 
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/IssueReporting.h>
@@ -20,21 +17,21 @@ namespace {
 
 const logging::Tag kLog("physics.jolt");
 
-// Jolt reports problems through a function of this shape.
 // NOLINTNEXTLINE(modernize-avoid-variadic-functions)
-void trace(const char* format, ...) {
-    std::array<char, 1024> said{};
+void log_message(const char* format, ...) {
+    std::array<char, 1024> message{};
     std::va_list arguments;
     va_start(arguments, format);
-    static_cast<void>(std::vsnprintf(said.data(), said.size(), format, arguments));
+    static_cast<void>(std::vsnprintf(message.data(), message.size(), format, arguments));
     va_end(arguments);
-    logging::warn(kLog, "{}", said.data());
+    logging::log_warning(kLog, "{}", message.data());
 }
 
 #ifdef JPH_ENABLE_ASSERTS
-bool assert_failed(const char* expression, const char* message, const char* file, JPH::uint line) {
-    logging::error(kLog, "{}:{}: assertion failed: {} {}", file, line, expression,
-                   message != nullptr ? message : "");
+bool log_failed_assertion(const char* expression, const char* message, const char* file,
+                          JPH::uint line) {
+    logging::log_error(kLog, "{}:{}: assertion failed: {} {}", file, line, expression,
+                       message != nullptr ? message : "");
     return true; // stop here
 }
 #endif
@@ -43,9 +40,9 @@ bool assert_failed(const char* expression, const char* message, const char* file
 
 Runtime::Runtime() {
     JPH::RegisterDefaultAllocator();
-    JPH::Trace = trace;
+    JPH::Trace = log_message;
 #ifdef JPH_ENABLE_ASSERTS
-    JPH::AssertFailed = assert_failed;
+    JPH::AssertFailed = log_failed_assertion;
 #endif
     JPH::Factory::sInstance = new JPH::Factory;
     JPH::RegisterTypes();

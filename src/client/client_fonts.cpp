@@ -10,7 +10,7 @@ namespace client {
 namespace {
 
 static_assert(text::kPageTexels == render::kFieldPageTexels);
-static_assert(text::kMostPages == render::kFieldPages);
+static_assert(text::kMaxPages == render::kFieldPages);
 
 // Printable ASCII and Latin-1.
 std::u32string get_common_characters() {
@@ -32,12 +32,12 @@ bool load_fonts(ClientFonts& type) {
         return false;
     }
     type.sans = *sans;
-    type.fonts.make_ahead(type.sans, get_common_characters());
+    type.fonts.prepare_glyphs(type.sans, get_common_characters());
     return true;
 }
 
 void upload_glyphs(render::Renderer& renderer, text::Fonts& fonts) {
-    for (const text::PageChange& change : fonts.changes()) {
+    for (const text::PageChange& change : fonts.take_changes()) {
         renderer.put_field_texels(change.page, change.x, change.y, change.width, change.height,
                                   change.texels);
     }

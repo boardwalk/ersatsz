@@ -77,14 +77,14 @@ float sample(const text::Field& field, float fx, float fy) {
 // pixel; nothing for a glyph with no outline.
 std::optional<Result> compare(const stbtt_fontinfo& info, const text::Face& face, char character,
                               float per_em) {
-    const std::uint32_t glyph = face.glyph(static_cast<char32_t>(character));
-    const text::Detail detail = text::detail_at(per_em);
+    const std::uint32_t glyph = face.find_glyph(static_cast<char32_t>(character));
+    const text::Detail detail = text::choose_detail(per_em);
     const std::optional<text::Field> field = text::make_field(face, glyph, detail);
     if (!field) {
         return std::nullopt;
     }
     const float scale = stbtt_ScaleForMappingEmToPixels(&info, per_em);
-    const float texels = text::texels_per_em(detail) / per_em; // texels a pixel spans
+    const float texels = text::get_texels_per_em(detail) / per_em; // texels a pixel spans
     const auto index = static_cast<int>(glyph);
     int x0 = 0;
     int y0 = 0;
@@ -127,8 +127,8 @@ std::optional<Result> compare(const stbtt_fontinfo& info, const text::Face& face
                 ((static_cast<float>(px) + 0.5F) * texels) - static_cast<float>(field->left) - 0.5F;
             const float fy =
                 ((static_cast<float>(py) + 0.5F) * texels) - static_cast<float>(field->top) - 0.5F;
-            const float distance =
-                (sample(*field, fx, fy) - static_cast<float>(text::kOnEdge)) / text::kStepsPerTexel;
+            const float distance = (sample(*field, fx, fy) - static_cast<float>(text::kEdgeValue)) /
+                                   text::kStepsPerTexel;
             const float cover = std::clamp((distance / texels) + 0.5F, 0.0F, 1.0F);
             if (covered <= 0.0 && cover <= 0.0F) {
                 continue;
