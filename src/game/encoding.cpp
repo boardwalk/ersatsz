@@ -9,19 +9,19 @@ namespace game {
 
 record::Value encode(const AccountsInfo& accounts) {
     record::Map map;
-    map.set("kept", record::Value(accounts.enabled));
+    map.set("enabled", record::Value(accounts.enabled));
     map.set("realm", record::Value(account::bytes_of(accounts.realm)));
     return record::Value(std::move(map));
 }
 
 bool decode(const record::Value& value, AccountsInfo& accounts) {
     const auto* map = value.as<record::Map>();
-    const record::Value* kept = map != nullptr ? map->find("kept") : nullptr;
+    const record::Value* enabled = map != nullptr ? map->find("enabled") : nullptr;
     const record::Value* realm = map != nullptr ? map->find("realm") : nullptr;
     const auto* bytes = realm != nullptr ? realm->as<record::Bytes>() : nullptr;
     const std::optional<account::Realm> read =
         bytes != nullptr ? account::realm_of(*bytes) : std::nullopt;
-    if (kept == nullptr || !read || !record::read(*kept, accounts.enabled)) {
+    if (enabled == nullptr || !read || !record::read(*enabled, accounts.enabled)) {
         return false;
     }
     accounts.realm = *read;

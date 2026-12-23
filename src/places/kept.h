@@ -25,12 +25,12 @@ template <typename Fields> void describe(Fields& fields, Placement& placement) {
 
 template <typename Fields> void describe(Fields& fields, Stay& stay) {
     fields("at", stay.at);
-    fields("since", stay.since);
+    fields("arrival_seconds", stay.arrival_seconds);
     fields("seconds", stay.seconds);
 }
 
 template <typename Fields> void describe(Fields& fields, Trail& trail) {
-    fields("played", trail.played);
+    fields("seconds_played", trail.seconds_played);
     fields("stays", trail.stays);
 }
 
@@ -38,8 +38,8 @@ template <typename Fields> void describe(Fields& fields, Player& player) {
     fields("number", player.number);
     fields("name", player.name);
     fields("start", player.start);
-    fields("been", player.been);
-    fields("through", player.through);
+    fields("sites_entered", player.sites_entered);
+    fields("sites_finished", player.sites_finished);
     fields("trail", player.trail);
     fields("feet", player.feet);
 }

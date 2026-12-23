@@ -74,7 +74,7 @@ using Kept = std::array<std::uint8_t, 32>;
 // is let do everything.
 struct Account {
     std::string name;
-    record::Bytes kept;
+    record::Bytes proof_hash;
     std::vector<std::uint64_t> characters;
     std::vector<std::string> flags;
 
@@ -83,7 +83,7 @@ struct Account {
 
 template <typename Fields> void describe(Fields& fields, Account& account) {
     fields("name", account.name);
-    fields("kept", account.kept);
+    fields("proof_hash", account.proof_hash);
     fields("characters", account.characters);
     fields("flags", account.flags);
 }

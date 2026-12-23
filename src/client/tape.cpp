@@ -67,7 +67,8 @@ std::optional<TapePrediction> take_prediction(std::string_view& bytes) {
         const std::optional<std::string_view> wire = take_bytes(bytes);
         const std::optional<session::ClientMessage> read =
             wire ? session::asked_of(*wire) : std::nullopt;
-        const session::Looked* looked = read ? std::get_if<session::Looked>(&*read) : nullptr;
+        const session::LookUpdate* looked =
+            read ? std::get_if<session::LookUpdate>(&*read) : nullptr;
         if (looked == nullptr) {
             return std::nullopt;
         }
@@ -105,8 +106,8 @@ void Tape::add_prediction(const std::map<session::Seat, game::Input>& asked,
     }
     put_count(bytes_, looks.size());
     for (const auto& [seat, look] : looks) {
-        put_bytes(bytes_, session::wire_of(
-                              session::ClientMessage(session::Looked{.seat = seat, .look = look})));
+        put_bytes(bytes_, session::wire_of(session::ClientMessage(
+                              session::LookUpdate{.seat = seat, .look = look})));
     }
 }
 

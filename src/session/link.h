@@ -23,11 +23,11 @@ struct Link {
 // soon out of date, and is said again or made up for. Everything else
 // comes, in the order it was sent.
 [[nodiscard]] inline bool may_be_lost(const ClientMessage& asked) {
-    return std::holds_alternative<Input>(asked) || std::holds_alternative<Looked>(asked) ||
-           std::holds_alternative<Reached>(asked);
+    return std::holds_alternative<Input>(asked) || std::holds_alternative<LookUpdate>(asked) ||
+           std::holds_alternative<FollowProgress>(asked);
 }
 [[nodiscard]] inline bool may_be_lost(const HostMessage& told) {
-    return std::holds_alternative<Ticked>(told);
+    return std::holds_alternative<TickUpdate>(told);
 }
 
 } // namespace session

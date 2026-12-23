@@ -1976,10 +1976,17 @@ def check_comments() -> None:
     run([sys.executable, "tools/check_comments.py", *converted])
 
 
+def check_saved_names() -> None:
+    files = [path.relative_to(ROOT).as_posix() for path in source_files(".cpp", ".h")]
+    in_src = [file for file in files if file.startswith("src/")]
+    run([sys.executable, "tools/check_saved_names.py", *in_src])
+
+
 def command_lint(args: argparse.Namespace) -> None:
     require_host(args)
     check_seam()
     check_comments()
+    check_saved_names()
     toolchain, plan = prepare(args.config, host_target())
     tidy = str(toolchain.tool("clang-tidy"))
     config = write_tidy_config(plan.out_dir)

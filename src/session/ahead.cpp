@@ -30,7 +30,7 @@ constexpr std::uint64_t kFurthest = 120;
 } // namespace
 
 Ahead::Ahead(std::shared_ptr<Link> link) : link_(std::move(link)) {
-    link_->asked.emplace_back(Follow{.again = true});
+    link_->asked.emplace_back(Follow{.resend = true});
 }
 
 const game::Simulation* Ahead::simulation() const {
@@ -61,7 +61,7 @@ std::vector<HostMessage> Ahead::hear() {
         } else if (told_ == nullptr) {
             // Nothing comes before the world.
             continue;
-        } else if (const auto* began = std::get_if<Began>(&each)) {
+        } else if (const auto* began = std::get_if<FollowStarted>(&each)) {
             if (!told_->began(*began) || !ahead_->match(*told_)) {
                 stats_.apart += 1;
             }
@@ -70,17 +70,17 @@ std::vector<HostMessage> Ahead::hear() {
             waiting_.clear();
             guessed_.clear();
             looks_.clear();
-            for (const Looking& looking : began->looks) {
+            for (const CharacterLook& looking : began->looks) {
                 looks_[looking.character] = looking.look;
             }
             continue;
-        } else if (std::holds_alternative<Dropped>(each)) {
+        } else if (std::holds_alternative<FollowStopped>(each)) {
             // The host gave up telling: asked again, it says how things
             // stand now, and goes on from there.
             waiting_.clear();
-            link_->asked.emplace_back(Follow{.again = true});
+            link_->asked.emplace_back(Follow{.resend = true});
             continue;
-        } else if (auto* ticked = std::get_if<Ticked>(&each)) {
+        } else if (auto* ticked = std::get_if<TickUpdate>(&each)) {
             seen_ = std::max(seen_, ticked->tick);
             // One that has been taken already was told again before the
             // host heard it had come.
@@ -88,10 +88,10 @@ std::vector<HostMessage> Ahead::hear() {
                 waiting_.emplace(ticked->tick, std::move(*ticked));
             }
             continue;
-        } else if (const auto* seated = std::get_if<Seated>(&each)) {
+        } else if (const auto* seated = std::get_if<SeatAssigned>(&each)) {
             std::erase_if(seats_, [&](const auto& seat) { return seat.second == seated->seat; });
             seats_[seated->entity] = seated->seat;
-        } else if (const auto* unseated = std::get_if<Unseated>(&each)) {
+        } else if (const auto* unseated = std::get_if<SeatCleared>(&each)) {
             std::erase_if(seats_, [&](const auto& seat) { return seat.second == unseated->seat; });
         }
         passed.push_back(std::move(each));
@@ -109,12 +109,12 @@ std::vector<HostMessage> Ahead::hear() {
 // came out as it was guessed.
 void Ahead::take_told() {
     while (!waiting_.empty() && told_->ready_for(waiting_.begin()->second)) {
-        const Ticked& ticked = waiting_.begin()->second;
+        const TickUpdate& ticked = waiting_.begin()->second;
         const auto guessed = guessed_.find(ticked.tick);
         // Anything done but the tick itself was not guessed.
-        const bool only_ticked = ticked.leaving.empty() && ticked.changes.empty() &&
-                                 ticked.given.empty() && ticked.coming.empty() &&
-                                 ticked.begins.empty() && ticked.after.empty();
+        const bool only_ticked = ticked.dropped_parts.empty() && ticked.changes.empty() &&
+                                 ticked.full_parts.empty() && ticked.empty_parts.empty() &&
+                                 ticked.start_changes.empty() && ticked.full_parts_after.empty();
         if (guessed == guessed_.end() || !only_ticked || guessed->second.inputs != ticked.inputs ||
             guessed->second.rules != ticked.rules) {
             wrong_ = true;
@@ -123,11 +123,12 @@ void Ahead::take_told() {
             stats_.apart += 1;
         }
         last_ = {.inputs = ticked.inputs, .rules = ticked.rules};
-        if (ticked.early) {
-            least_early_ = std::min(least_early_.value_or(*ticked.early), *ticked.early);
+        if (ticked.ticks_early) {
+            least_early_ =
+                std::min(least_early_.value_or(*ticked.ticks_early), *ticked.ticks_early);
             watched_ += 1;
         }
-        for (const Looking& looking : ticked.looks) {
+        for (const CharacterLook& looking : ticked.looks) {
             looks_[looking.character] = looking.look;
         }
         // What was asked and guessed for it is done with.
@@ -256,10 +257,10 @@ void Ahead::tick(const std::map<Seat, game::Input>& asked) {
             link_->asked.emplace_back(Input{.seat = seat, .input = input, .tick = each->first});
         }
     }
-    link_->asked.emplace_back(Reached{
-        .told = told_->simulation().tick(),
-        .ahead = ahead_->simulation().tick(),
-        .seen = std::max(seen_, told_->simulation().tick()),
+    link_->asked.emplace_back(FollowProgress{
+        .received = told_->simulation().tick(),
+        .predicted = ahead_->simulation().tick(),
+        .newest = std::max(seen_, told_->simulation().tick()),
     });
 }
 

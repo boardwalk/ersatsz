@@ -23,11 +23,10 @@
 //   }
 //
 // and from that it is written as a map of its fields, and read back from
-// one. Reading leaves a field the map has not got as it was, which is as
-// it is made, and passes by anything in the map there is no field for. So
-// a field can be added to a struct and everything kept before still reads;
-// and what a newer program kept, an older one reads what it knows of. A
-// name is never used again to mean something else.
+// one. A field that is missing from the map keeps its default, and
+// names in the map that match no field are ignored, so scripts may leave
+// fields out. This is not for reading old data: any change to what is
+// saved or sent raises its format number instead.
 //
 // Something better kept otherwise than as a map says how itself, with two
 // functions in its own namespace:

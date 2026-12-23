@@ -11,14 +11,14 @@
 
 namespace session {
 
-record::Value encode(const Looking& looking) {
+record::Value encode(const CharacterLook& looking) {
     record::List list;
     list.items.push_back(record::value_of(looking.character));
     list.items.push_back(game::encode(looking.look));
     return record::Value(std::move(list));
 }
 
-bool decode(const record::Value& value, Looking& looking) {
+bool decode(const record::Value& value, CharacterLook& looking) {
     const auto* list = value.as<record::List>();
     return list != nullptr && list->items.size() == 2 &&
            record::read(list->items[0], looking.character) &&
@@ -56,10 +56,10 @@ std::string wire_dictionary() {
     add_empty<HostMessage>(all, std::make_index_sequence<std::variant_size_v<HostMessage>>());
     add_empty<ClientMessage>(all, std::make_index_sequence<std::variant_size_v<ClientMessage>>());
     // What goes every tick comes last, where it is nearest to hand.
-    all += wire_of(HostMessage(Ticked{}));
+    all += wire_of(HostMessage(TickUpdate{}));
     all += wire_of(ClientMessage(Input{}));
-    all += wire_of(ClientMessage(Looked{}));
-    all += wire_of(ClientMessage(Reached{}));
+    all += wire_of(ClientMessage(LookUpdate{}));
+    all += wire_of(ClientMessage(FollowProgress{}));
     return all;
 }
 

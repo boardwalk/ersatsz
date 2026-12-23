@@ -12,8 +12,8 @@ namespace session {
 // A simulation kept in step with a host's by what the host tells a client
 // that follows it (Follow), and by nothing else. It has the game's world
 // as one that follows begins with it (game::FollowerWorld); it is begun from
-// how the host's simulation stood (Began), and then given each tick
-// (Ticked). After each it stands as the host's did after that tick.
+// how the host's simulation stood (FollowStarted), and then given each tick
+// (TickUpdate). After each it stands as the host's did after that tick.
 //
 // What is done between ticks, what is asked in one and what a snapshot
 // holds are the game's, handed on unopened.
@@ -22,18 +22,18 @@ public:
     explicit Replica(std::unique_ptr<game::FollowerWorld> world);
 
     // Begins as the host's simulation stood. False if that cannot be done.
-    [[nodiscard]] bool began(const Began& began);
+    [[nodiscard]] bool began(const FollowStarted& began);
     [[nodiscard]] bool begun() const {
         return begun_;
     }
 
     // Whether a tick can be taken yet: it is the one after the last.
-    [[nodiscard]] bool ready_for(const Ticked& ticked) const;
+    [[nodiscard]] bool ready_for(const TickUpdate& ticked) const;
 
     // One tick, as the host took it. False if the simulation does not come
     // out as the host's did, which nothing but a fault brings about: the
     // tick could not be taken yet, or the two have come apart.
-    [[nodiscard]] bool ticked(const Ticked& ticked);
+    [[nodiscard]] bool ticked(const TickUpdate& ticked);
 
     // The parts of a tick, for a simulation that looks ahead of the host:
     // one thing done between ticks, which is false if it cannot be done;

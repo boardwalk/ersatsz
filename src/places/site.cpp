@@ -239,9 +239,9 @@ bool sound(const Site& site) {
                           size.y <= (dungeon::kMostEnvelopeFloors + 1) * dungeon::kFloorCells;
     const bool cut =
         cutting.length > 0 && cutting.length <= kWidest &&
-        cutting.rims.size() <= static_cast<std::size_t>(kWidest / dungeon::kCuttingStep) &&
-        high(cutting.top) && high(cutting.back) && high(cutting.plinth_bottom) &&
-        in_world(cutting.out) && std::ranges::all_of(cutting.rims, high);
+        cutting.wall_tops.size() <= static_cast<std::size_t>(kWidest / dungeon::kCuttingStep) &&
+        high(cutting.ramp_top) && high(cutting.back_top) && high(cutting.plinth_bottom) &&
+        in_world(cutting.exit) && std::ranges::all_of(cutting.wall_tops, high);
     const bool tower = site.tower.size() <= kMostTower &&
                        std::ranges::all_of(site.tower, [&](const world::Box& box) {
                            return in_world(box.low) && box.size.x > 0 && box.size.y > 0 &&
@@ -275,7 +275,7 @@ world::Box site_extent(const Site& site) {
     for (const world::Box& mark : site_marks(site)) {
         extent = joined(extent, mark);
     }
-    const world::Cell out = site.cutting.out;
+    const world::Cell out = site.cutting.exit;
     const world::Box plinth = {
         .low = out - world::Cell(kCuttingReach, 0, kCuttingReach),
         .size = {2 * kCuttingReach, 0, 2 * kCuttingReach},
@@ -328,23 +328,23 @@ std::optional<Site> site_in(const world::Land& land, const Room& room) {
         return std::nullopt;
     }
     site.cutting.length = length;
-    site.cutting.top = top;
+    site.cutting.ramp_top = top;
     // Each length of the walls stands a kerb over the ground beside it, and
     // over the ramp.
     for (std::int32_t from = west; from < mouth.x; from += dungeon::kCuttingStep) {
         const Span ground =
             faces_over(land, {from, 0, north}, {from + dungeon::kCuttingStep, 0, south});
         const std::int32_t ramp = top - (((top - mouth.y) * (from - west)) / length);
-        site.cutting.rims.push_back(std::max(cell_over(ground.high), ramp) + kKerb);
+        site.cutting.wall_tops.push_back(std::max(cell_over(ground.high), ramp) + kKerb);
     }
     const Span back = faces_over(land, {mouth.x, 0, north}, {mouth.x + kCuttingWall, 0, south});
-    site.cutting.back = cell_over(back.high) + kKerb;
+    site.cutting.back_top = cell_over(back.high) + kKerb;
     // The block of stone the way out leads to, standing a little proud of
     // the ground.
     const world::Cell plinth = {west + kPlinthIn, 0, mouth.z + kPlinthAside};
     const Span about =
         ground_over(land, plinth - world::Cell(2, 0, 2), plinth + world::Cell(2, 0, 2), 2);
-    site.cutting.out = {plinth.x, cell_over(about.high) + 1, plinth.z};
+    site.cutting.exit = {plinth.x, cell_over(about.high) + 1, plinth.z};
     site.cutting.plinth_bottom = cell_under(about.low) - 2;
     const world::Cell approach = {west - kApproach, 0, mouth.z};
     const float ground = static_cast<float>(ground_at(land, approach.x, approach.z)) /

@@ -186,8 +186,8 @@ struct Player {
     // The numbers of the sites whose dungeons they have gone into, and of
     // those they have been through and out of, each once, in the order
     // they first did.
-    std::vector<std::uint32_t> been;
-    std::vector<std::uint32_t> through;
+    std::vector<std::uint32_t> sites_entered;
+    std::vector<std::uint32_t> sites_finished;
     // Where they have been.
     Trail trail;
     // Where they were when last kept.

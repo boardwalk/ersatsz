@@ -8,10 +8,10 @@ namespace dungeon {
 
 template <typename Fields> void describe(Fields& fields, Cutting& cutting) {
     fields("length", cutting.length);
-    fields("top", cutting.top);
-    fields("rims", cutting.rims);
-    fields("back", cutting.back);
-    fields("out", cutting.out);
+    fields("ramp_top", cutting.ramp_top);
+    fields("wall_tops", cutting.wall_tops);
+    fields("back_top", cutting.back_top);
+    fields("exit", cutting.exit);
     fields("plinth_bottom", cutting.plinth_bottom);
     fields("approach", cutting.approach);
 }

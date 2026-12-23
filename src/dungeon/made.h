@@ -116,14 +116,14 @@ struct Cutting {
     std::int32_t length = 0;
     // How high the top of its ramp is, at its west end: no lower than the
     // ground there, so that no gap is left under the edge of the ground.
-    std::int32_t top = 0;
+    std::int32_t ramp_top = 0;
     // How high the tops of its walls are, a length at a time from the west;
     // and the top of the stone at its east end, over the envelope.
-    std::vector<std::int32_t> rims;
-    std::int32_t back = 0;
+    std::vector<std::int32_t> wall_tops;
+    std::int32_t back_top = 0;
     // Where the way out leads: the middle of the top of a block of stone,
     // which goes down to `plinth_bottom`, into the ground.
-    world::Cell out;
+    world::Cell exit;
     std::int32_t plinth_bottom = 0;
     // Where to stand on the ground just west of it, for a test to begin at.
     world::Position approach;
@@ -131,8 +131,9 @@ struct Cutting {
     // Whether two are cut the same: where a test begins by one is no part
     // of that.
     bool operator==(const Cutting& other) const {
-        return length == other.length && top == other.top && rims == other.rims &&
-               back == other.back && out == other.out && plinth_bottom == other.plinth_bottom;
+        return length == other.length && ramp_top == other.ramp_top &&
+               wall_tops == other.wall_tops && back_top == other.back_top && exit == other.exit &&
+               plinth_bottom == other.plinth_bottom;
     }
 };
 

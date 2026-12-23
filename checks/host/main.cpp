@@ -83,7 +83,7 @@ struct Heard {
     std::map<std::uint32_t, bool> whole;
     std::size_t worlds = 0;
     int logged_in = 0;
-    std::vector<session::Unseated> left;
+    std::vector<session::SeatCleared> left;
 };
 
 // What has come down the host's own link, taken off it and sorted: what a
@@ -106,8 +106,8 @@ Sorted& sorted(const std::shared_ptr<session::Link>& link) {
     for (; !link->told.empty(); link->told.pop_front()) {
         session::HostMessage& each = link->told.front();
         if (std::holds_alternative<game::WorldInfo>(each) ||
-            std::holds_alternative<session::Began>(each) ||
-            std::holds_alternative<session::Ticked>(each)) {
+            std::holds_alternative<session::FollowStarted>(each) ||
+            std::holds_alternative<session::TickUpdate>(each)) {
             piles.following.push_back(each);
         }
         piles.said.push_back(std::move(each));
@@ -136,7 +136,7 @@ Heard heard(session::Server& host) {
             all.gone.push_back(unplaced->number);
         } else if (std::holds_alternative<game::WorldInfo>(each)) {
             all.worlds += 1;
-        } else if (const auto* gone = std::get_if<session::Unseated>(&each)) {
+        } else if (const auto* gone = std::get_if<session::SeatCleared>(&each)) {
             all.left.push_back(*gone);
         } else if (std::holds_alternative<game::LoginAccepted>(each)) {
             all.logged_in += 1;
@@ -200,15 +200,15 @@ struct Follower {
                 // Not how the simulation goes.
             } else if (replica == nullptr) {
                 good = false;
-            } else if (const auto* began = std::get_if<session::Began>(&each)) {
+            } else if (const auto* began = std::get_if<session::FollowStarted>(&each)) {
                 good = replica->began(*began) && good;
-            } else if (const auto* ticked = std::get_if<session::Ticked>(&each)) {
+            } else if (const auto* ticked = std::get_if<session::TickUpdate>(&each)) {
                 good = replica->ticked(*ticked) && good;
                 ticks += 1;
                 for (const auto& [character, input] : ticked->inputs) {
                     asked_of.insert(character);
                 }
-                for (const session::Looking& looking : ticked->looks) {
+                for (const session::CharacterLook& looking : ticked->looks) {
                     looks_of.insert(looking.character);
                 }
             }
@@ -453,7 +453,7 @@ struct Followed {
         host.tick();
         const std::uint64_t now = host.simulation().tick();
         for (const session::HostMessage& each : link->told) {
-            if (const auto* ticked = std::get_if<session::Ticked>(&each)) {
+            if (const auto* ticked = std::get_if<session::TickUpdate>(&each)) {
                 tellings += 1;
                 times[ticked->tick] += 1;
                 if (!dark && (ticked->tick != lost || times[ticked->tick] > 1)) {
@@ -470,7 +470,7 @@ struct Followed {
             told += 1;
         }
         if (!dark) {
-            saying[now + kAway] = {.told = told, .ahead = told, .seen = seen};
+            saying[now + kAway] = {.received = told, .predicted = told, .newest = seen};
         }
         if (const auto said = saying.find(now); said != saying.end()) {
             link->asked.emplace_back(said->second);
@@ -487,7 +487,7 @@ struct Followed {
     // host hears it; the ticks it has; how far it has them all; and the
     // newest. And how many tellings there have been, and of each tick.
     std::map<std::uint64_t, std::vector<std::uint64_t>> coming;
-    std::map<std::uint64_t, session::Reached> saying;
+    std::map<std::uint64_t, session::FollowProgress> saying;
     std::set<std::uint64_t> has;
     std::uint64_t told;
     std::uint64_t seen;
@@ -504,7 +504,7 @@ void checks_telling_again() {
     session::Server host(game::create_host(floor_level(), std::nullopt, nullptr, false));
     static_cast<void>(heard(host));
     const std::shared_ptr<session::Link> link = host.connect();
-    link->asked.emplace_back(session::Follow{.again = true});
+    link->asked.emplace_back(session::Follow{.resend = true});
     host.hear();
     Followed client(host, link);
     for (int tick = 0; tick < 200; ++tick) {
@@ -1096,9 +1096,9 @@ std::size_t looks_told(session::Link& link) {
     std::size_t looks = 0;
     for (; !link.told.empty(); link.told.pop_front()) {
         const session::HostMessage& each = link.told.front();
-        if (const auto* began = std::get_if<session::Began>(&each)) {
+        if (const auto* began = std::get_if<session::FollowStarted>(&each)) {
             looks += began->looks.size();
-        } else if (const auto* ticked = std::get_if<session::Ticked>(&each)) {
+        } else if (const auto* ticked = std::get_if<session::TickUpdate>(&each)) {
             looks += ticked->looks.size();
         }
     }
@@ -1128,35 +1128,35 @@ void checks_looks() {
         .behind_portal = false,
         .jumped = true,
     };
-    static_cast<void>(asked(host, session::Looked{.seat = 1, .look = look}));
+    static_cast<void>(asked(host, session::LookUpdate{.seat = 1, .look = look}));
     host.tick();
     // The player's own client begins to follow, and is told how its
     // player looks; then nothing more of it until it changes. Another
     // client, with a player of its own beside the first, is told as much
     // once its player is in.
-    host.link()->asked.emplace_back(session::Follow{.again = false});
+    host.link()->asked.emplace_back(session::Follow{.resend = false});
     const std::shared_ptr<session::Link> other = host.connect();
-    other->asked.emplace_back(session::Follow{.again = false});
+    other->asked.emplace_back(session::Follow{.resend = false});
     other->asked.emplace_back(game::Join{.seat = 1, .character = std::nullopt, .name = {}});
     host.tick();
-    std::vector<session::Looking> began;
+    std::vector<session::CharacterLook> began;
     std::size_t others = 0;
     session::Reading reading("");
     bool as_bytes = true;
     const auto take = [&] {
         others += looks_told(*other);
-        std::vector<session::Looking> looks;
+        std::vector<session::CharacterLook> looks;
         std::deque<session::HostMessage>& told = sorted(host.link()).following;
         for (; !told.empty(); told.pop_front()) {
             const session::HostMessage& each = told.front();
-            if (const auto* start = std::get_if<session::Began>(&each)) {
+            if (const auto* start = std::get_if<session::FollowStarted>(&each)) {
                 began = start->looks;
-            } else if (const auto* ticked = std::get_if<session::Ticked>(&each)) {
+            } else if (const auto* ticked = std::get_if<session::TickUpdate>(&each)) {
                 looks.insert(looks.end(), ticked->looks.begin(), ticked->looks.end());
                 // And it crosses as bytes whole.
                 const std::optional<session::HostMessage> back =
                     reading.told(session::wire_of(each));
-                const auto* read = back ? std::get_if<session::Ticked>(&*back) : nullptr;
+                const auto* read = back ? std::get_if<session::TickUpdate>(&*back) : nullptr;
                 as_bytes =
                     as_bytes && read != nullptr && read->looks.size() == ticked->looks.size();
                 for (std::size_t i = 0; as_bytes && i < read->looks.size(); ++i) {
@@ -1174,10 +1174,10 @@ void checks_looks() {
     look.aim = game::make_spot(world::moved(at, {0.5F, 0.0F, 0.0F}));
     look.jumped = false;
     const std::uint64_t hash = host.simulation().hash();
-    static_cast<void>(asked(host, session::Looked{.seat = 1, .look = look}));
+    static_cast<void>(asked(host, session::LookUpdate{.seat = 1, .look = look}));
     expect(host.simulation().hash() == hash, "how a player looks changes nothing in the world");
     host.tick();
-    const std::vector<session::Looking> changed = take();
+    const std::vector<session::CharacterLook> changed = take();
     host.tick();
     expect(changed.size() == 1 && changed.front().look == look && take().empty() && as_bytes,
            "a look that changes is passed on with the next tick, once, and crosses as bytes");
@@ -1673,7 +1673,7 @@ void checks_sites_sound(const places::Placement& placed) {
     far.site.envelope.low.x = 2'000'000'000;
     places::Placement long_cut = placed;
     long_cut.site.cutting.length = 1'000'000;
-    long_cut.site.cutting.rims.assign(125'000, long_cut.site.cutting.top + 1);
+    long_cut.site.cutting.wall_tops.assign(125'000, long_cut.site.cutting.ramp_top + 1);
     places::Placement towers = placed;
     // A copy of its first box: the tower is not read while it is filled.
     const world::Box storey = towers.site.tower.front();
@@ -1892,7 +1892,7 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
         .behind_portal = false,
         .jumped = false,
     };
-    static_cast<void>(asked(host, session::Looked{.seat = 1, .look = look}));
+    static_cast<void>(asked(host, session::LookUpdate{.seat = 1, .look = look}));
     ticks(60, {.move_z = 127});
     const bool apart_now = std::ranges::none_of(mine.replica->holds(), [&](game::PartId part) {
         return std::ranges::binary_search(theirs.replica->holds(), part);
@@ -2090,7 +2090,7 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
     // Nothing says the one that was taken away is over anything.
     std::size_t over_taken = 0;
     std::size_t over_any = 0;
-    again->state.store->scan("site_over/", [&](std::string_view key, std::string_view) {
+    again->state.store->scan("column_site/", [&](std::string_view key, std::string_view) {
         over_any += 1;
         over_taken += key.ends_with("/0000000002") ? 1 : 0;
         return true;
@@ -2264,7 +2264,7 @@ void checks_done(const std::shared_ptr<const land::MapLand>& map,
     const places::Site first = sites.at(1);
     const places::Site second = sites.at(2);
     const auto way_out = [](const places::Site& site) {
-        return world::moved(world::position_of(site.cutting.out), {0.5F, 0.5F, 0.0F});
+        return world::moved(world::position_of(site.cutting.exit), {0.5F, 0.5F, 0.0F});
     };
     // By the way out of each, without having been in either.
     put(way_out(first));
@@ -2362,7 +2362,7 @@ void checks_range(const std::shared_ptr<const land::MapLand>& map) {
     expect(shown.empty() && follower.in_step(host) && follower.holes() == 0,
            "far from every site, it is shown none and has none");
     // A kilometre west of the first; then just inside its way in.
-    const world::Position out = world::position_of(first.cutting.out);
+    const world::Position out = world::position_of(first.cutting.exit);
     put(world::moved(out, {-1000.0F, 0.5F, 0.0F}));
     expect(shown.contains(1) && !whole.at(1) && as_near() && follower.has_sites(shown),
            "a site come back to from far off is shown again, as it is seen from outside");

@@ -318,8 +318,8 @@ loss; (c) the stage draws from that, behind an option.
   that changes the host's simulation between ticks goes through
   `add_character`, `remove_character`, `carry_locks` and
   `hole_new_sites`, which put it down as a `Change` (`Added`, `Removed`,
-  `Carried`, `Sited`). A client that asks `Follow` is told `Began`
-  (snapshot, how many sites are in) and then `Ticked` each tick (tick,
+  `Carried`, `SiteAdded`). A client that asks `Follow` is told `FollowStarted`
+  (snapshot, how many sites are in) and then `TickUpdate` each tick (tick,
   changes, inputs, rules, hash). `host::Replica` (host/replica.h) is a
   simulation fed by that alone. `sim::Simulation::placed()` gathers the
   ground again when something is placed, so ground follows from what is
@@ -334,18 +334,18 @@ loss; (c) the stage draws from that, behind an option.
 - (b) built 2026-12-18 (uncommitted when written). New module
   `src/remote`: `Replica` (moved from host; also `ready_for`, `change`,
   `step`, `match`), `Lag` (a link with a made-up way between its ends:
-  delay and jitter in ticks, loss of `Input`, `Reached` and `Ticked`
+  delay and jitter in ticks, loss of `Input`, `FollowProgress` and `TickUpdate`
   only, seeded; everything else in order) and `Ahead` (two replicas: as
   told, and looked ahead; `hear()` takes ticks in order, compares each
   with its guess and goes back once if any was wrong; `tick(asked by
   seat)` stamps inputs with the tick they are for, sends the last three
-  again, sends `Reached{told, ahead}`; it gains or drops ticks from the
-  host's `Ticked::early` to stay two ticks ahead of need, and stops
+  again, sends `FollowProgress{received, predicted}`; it gains or drops ticks from the
+  host's `TickUpdate::ticks_early` to stay two ticks ahead of need, and stops
   looking ahead 120 ticks past what was told). Host: `Input::tick`
   (0 is the next tick, as a client in its own program asks), stamped
   inputs kept by tick, late ones merged (`sim::merged`), none means go
   on as last asked for half a second; `Follow{again}` keeps each
-  client's unacknowledged `Ticked` and tells them all each tick, and
+  client's unacknowledged `TickUpdate` and tells them all each tick, and
   drops a client that says nothing for ten seconds. Measured in the
   host check: alone at 3 ticks each way it keeps 5 ahead of the host
   and every one of 240 ticks comes out as looked ahead to, with no
@@ -428,7 +428,7 @@ joins one, drawing other clients' characters, noticing clients that go;
 - (c) built 2026-12-18 (uncommitted when written). `remote/carry.h`:
   `Hosting` (a host's end: a `net::Server`, a link from `host.connect()`
   for each connection, `receive()` before the host's tick and `send()`
-  after; `Ticked` goes loose, all else in order; a connection that goes
+  after; `TickUpdate` goes loose, all else in order; a connection that goes
   is `host.disconnect(link)`, which has its players leave) and `Joining`
   (a client's end: a `net::Client`, a link, a `host::Reading`); `kBuild`
   and `kPort` 24642. `net::Server` and `Client` have `receive()` and
@@ -467,7 +467,7 @@ joins one, drawing other clients' characters, noticing clients that go;
   asked before disconnecting; a client takes the welcome from any
   address by its greeting and holds the host to that; the host tells
   again 8 to 40 unsaid ticks a tick in rotation (`tell_again`) and tells
-  `Dropped` when it gives up, at which `Ahead` asks to follow again;
+  `FollowStopped` when it gives up, at which `Ahead` asks to follow again;
   `Join` numbers are 1 to 9,999,999,999 and a client has at most 8
   seats, `Place` must be somewhere (`somewhere()`), stamped inputs are
   for at most 600 ticks ahead and 256 waiting; `Reaching::pace` paces a

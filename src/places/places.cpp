@@ -250,29 +250,32 @@ bool has(const std::vector<std::uint32_t>& sites, std::uint32_t site) {
 } // namespace
 
 bool went_in(Player& player, std::uint32_t site) {
-    if (has(player.been, site)) {
+    if (has(player.sites_entered, site)) {
         return false;
     }
-    player.been.push_back(site);
+    player.sites_entered.push_back(site);
     return true;
 }
 
 bool came_out(Player& player, std::uint32_t site) {
     // Gone through it, so gone into it, whether or not that was seen.
     static_cast<void>(went_in(player, site));
-    if (has(player.through, site)) {
+    if (has(player.sites_finished, site)) {
         return false;
     }
-    player.through.push_back(site);
+    player.sites_finished.push_back(site);
     return true;
 }
 
 bool sound(const Player& player) {
-    return !has(player.been, 0) && std::ranges::all_of(player.through, [&](std::uint32_t site) {
-        return has(player.been, site);
-    }) && std::ranges::all_of(player.trail.stays, [&](const Stay& stay) {
-        return stay.since + std::uint64_t{stay.seconds} <= player.trail.played;
-    });
+    return !has(player.sites_entered, 0) &&
+           std::ranges::all_of(
+               player.sites_finished,
+               [&](std::uint32_t site) { return has(player.sites_entered, site); }) &&
+           std::ranges::all_of(player.trail.stays, [&](const Stay& stay) {
+               return stay.arrival_seconds + std::uint64_t{stay.seconds} <=
+                      player.trail.seconds_played;
+           });
 }
 
 } // namespace places

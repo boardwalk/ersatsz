@@ -52,7 +52,7 @@ float ground_metres(const world::Land& land, std::int32_t x, std::int32_t z) {
 
 void walked(Trail& trail, const world::Position& feet) {
     const world::Cell at = cell_of(feet);
-    trail.played += 1;
+    trail.seconds_played += 1;
     if (!trail.stays.empty()) {
         Stay& last = trail.stays.back();
         const std::int64_t x = at.x - last.at.x;
@@ -63,7 +63,7 @@ void walked(Trail& trail, const world::Position& feet) {
             return;
         }
     }
-    trail.stays.push_back({.at = at, .since = trail.played - 1, .seconds = 1});
+    trail.stays.push_back({.at = at, .arrival_seconds = trail.seconds_played - 1, .seconds = 1});
 }
 
 bool in_sight(const world::Land& land, world::Cell from, float eye, world::Cell to) {
@@ -87,7 +87,7 @@ bool in_sight(const world::Land& land, world::Cell from, float eye, world::Cell 
 void remember(Remembered& remembered, const Trail& trail, world::Cell near, std::int32_t reach) {
     std::map<std::array<std::int32_t, 3>, Seen> places;
     for (const Stay& stay : trail.stays) {
-        const std::uint32_t ago = trail.played - (stay.since + stay.seconds);
+        const std::uint32_t ago = trail.seconds_played - (stay.arrival_seconds + stay.seconds);
         if (ago <= kForgotten && std::abs(stay.at.x - near.x) <= reach &&
             std::abs(stay.at.z - near.z) <= reach) {
             const float worth = std::exp2(-static_cast<float>(ago) / kHalfLife);

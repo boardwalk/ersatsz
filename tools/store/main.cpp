@@ -205,7 +205,7 @@ void show(store::Store& store, const account::Account& account) {
     std::printf("%s: let do:%s; characters:%s%s\n", account.name.c_str(),
                 flags.empty() ? " nothing more" : flags.c_str(),
                 characters.empty() ? " none" : characters.c_str(),
-                account.kept.bytes.empty() ? "; no password" : "");
+                account.proof_hash.bytes.empty() ? "; no password" : "");
 }
 
 // Shows every account a store keeps.
@@ -286,7 +286,7 @@ int accounts(const std::filesystem::path& folder, std::span<const std::string_vi
         }
         const account::Kept kept = account::kept_of(
             account::proof_of(account::realm_at(*realm, *host), account.name, *password));
-        account.kept.bytes.assign(kept.begin(), kept.end());
+        account.proof_hash.bytes.assign(kept.begin(), kept.end());
     } else {
         return usage();
     }

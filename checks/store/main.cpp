@@ -1,7 +1,7 @@
 // Checks records and the store they are kept in: that values are written as
 // CBOR as RFC 8949's own examples are, and read back; that a value shown as
 // text reads back the same; that a struct is kept as the fields it says it
-// has, and that an older and a newer program read what the other kept;
+// has;
 // that what is given to the store is read back, in order, and is
 // there when the store is opened again; and that a program stopped dead
 // while it writes leaves every batch it gave whole or not there at all.
@@ -277,8 +277,8 @@ bool decode(const record::Value& value, Spot& spot) {
            record::read(list->items[1], spot.z);
 }
 
-// Something kept as a newer program has it, and as an older one had it.
-struct Newer {
+// A struct with a field of each type.
+struct Sample {
     std::uint64_t number = 0;
     std::int16_t small = -3;
     float real = 0.5F;
@@ -287,89 +287,73 @@ struct Newer {
     std::vector<Spot> spots;
     std::optional<Spot> home;
     record::Value anything;
-    // What the older one had not got.
-    std::vector<std::uint32_t> added = {9};
+    std::vector<std::uint32_t> whole_numbers = {9};
 };
 
-template <typename Fields> void describe(Fields& fields, Newer& newer) {
-    fields("number", newer.number);
-    fields("small", newer.small);
-    fields("real", newer.real);
-    fields("lit", newer.lit);
-    fields("name", newer.name);
-    fields("spots", newer.spots);
-    fields("home", newer.home);
-    fields("anything", newer.anything);
-    fields("added", newer.added);
-}
-
-struct Older {
-    std::uint64_t number = 0;
-    std::string name = "unnamed";
-};
-
-template <typename Fields> void describe(Fields& fields, Older& older) {
-    fields("number", older.number);
-    fields("name", older.name);
+template <typename Fields> void describe(Fields& fields, Sample& sample) {
+    fields("number", sample.number);
+    fields("small", sample.small);
+    fields("real", sample.real);
+    fields("lit", sample.lit);
+    fields("name", sample.name);
+    fields("spots", sample.spots);
+    fields("home", sample.home);
+    fields("anything", sample.anything);
+    fields("whole_numbers", sample.whole_numbers);
 }
 
 void checks_fields() {
-    Newer newer;
-    newer.number = 7;
-    newer.small = -300;
-    newer.real = 0.1F;
-    newer.lit = true;
-    newer.name = "seven";
-    newer.spots = {{.x = 1, .z = -2}, {.x = 3, .z = 4}};
-    newer.home = Spot{.x = 5, .z = 6};
-    newer.anything = map_of({{"a script's own", list_of({record::Value(1.5)})}});
-    newer.added = {1, 2};
-    const record::Value value = record::value_of(newer);
+    Sample sample;
+    sample.number = 7;
+    sample.small = -300;
+    sample.real = 0.1F;
+    sample.lit = true;
+    sample.name = "seven";
+    sample.spots = {{.x = 1, .z = -2}, {.x = 3, .z = 4}};
+    sample.home = Spot{.x = 5, .z = 6};
+    sample.anything = map_of({{"a script's own", list_of({record::Value(1.5)})}});
+    sample.whole_numbers = {1, 2};
+    const record::Value value = record::value_of(sample);
     expect(record::text_of(value) == "{\n"
                                      "  \"lit\": true,\n"
                                      "  \"home\": [5, 6],\n"
                                      "  \"name\": \"seven\",\n"
                                      "  \"real\": 0.1,\n"
-                                     "  \"added\": [1, 2],\n"
                                      "  \"small\": -300,\n"
                                      "  \"spots\": [[1, -2], [3, 4]],\n"
                                      "  \"number\": 7,\n"
-                                     "  \"anything\": {\"a script's own\": [1.5_3]}\n"
+                                     "  \"anything\": {\"a script's own\": [1.5_3]},\n"
+                                     "  \"whole_numbers\": [1, 2]\n"
                                      "}",
            "a struct is kept as a map of the fields it says it has");
-    Newer back;
+    Sample back;
     const std::optional<record::Value> from_bytes = record::value_of_cbor(record::cbor_of(value));
     expect(from_bytes && record::read(*from_bytes, back) && record::value_of(back) == value &&
                back.spots.size() == 2 && back.home && back.home->z == 6 && back.small == -300,
            "and reads back from it");
 
-    Older older;
-    expect(record::read(value, older) && older.number == 7 && older.name == "seven",
-           "an older program reads what it knows of what a newer one kept");
-    older.number = 8;
-    Newer from_older;
-    expect(record::read(record::value_of(older), from_older) && from_older.number == 8 &&
-               from_older.added == std::vector<std::uint32_t>{9} && from_older.small == -3 &&
-               !from_older.home,
-           "and a newer one what an older one kept, with what it had not as it is made");
+    Sample partial;
+    expect(record::read(parsed(R"({"number": 8, "unknown": 1})"), partial) && partial.number == 8 &&
+               partial.small == -3 && !partial.home,
+           "a missing field keeps its default, and an unknown one is ignored");
 
-    Newer by_hand;
+    Sample by_hand;
     expect(record::read(parsed(R"({"real": 2, "home": null, "small": 5})"), by_hand) &&
                by_hand.real == 2.0F && by_hand.small == 5,
            "a real number may be written whole, and an optional as nothing");
     bool refused = true;
-    const std::vector<const char*> not_newer = {
+    const std::vector<const char*> not_sample = {
         "[]",
         R"({"number": -1})",
         R"({"small": 40000})",
         R"({"name": 1})",
         R"({"lit": 1})",
         R"({"spots": [[1]]})",
-        R"({"added": [1, 4294967296]})",
+        R"({"whole_numbers": [1, 4294967296]})",
         R"({"real": "1"})",
     };
-    for (const char* wrong : not_newer) {
-        Newer into;
+    for (const char* wrong : not_sample) {
+        Sample into;
         refused = refused && !record::read(parsed(wrong), into);
     }
     expect(refused, "a value that is not what a struct is kept as is not read as one");

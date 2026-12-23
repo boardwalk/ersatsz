@@ -73,55 +73,55 @@ struct Look {
 // The changes made between ticks. A follower that applies them all, with the
 // same inputs, matches the host. kName is part of the format.
 struct CharacterAdded {
-    static constexpr std::string_view kName = "added";
+    static constexpr std::string_view kName = "character_added";
     sim::CharacterId character = 0;
     world::Position spawn;
     std::vector<sim::Object> holding;
 };
 // The host may keep the character and what it held, to add it again.
 struct CharacterRemoved {
-    static constexpr std::string_view kName = "removed";
+    static constexpr std::string_view kName = "character_removed";
     sim::CharacterId character = 0;
 };
 struct ObjectPlaced {
-    static constexpr std::string_view kName = "laid";
+    static constexpr std::string_view kName = "object_placed";
     sim::ObjectId object = 0;
     world::Position at;
 };
 // The contents of a column that wakes at the next tick.
 struct ColumnWoken {
-    static constexpr std::string_view kName = "woke";
+    static constexpr std::string_view kName = "column_woken";
     world::Sector column;
     sim::Values carrying;
     std::vector<sim::Object> objects;
 };
 // Handled by the script of the partition at `at`.
 struct PartitionMessage {
-    static constexpr std::string_view kName = "heard";
+    static constexpr std::string_view kName = "partition_message";
     world::Position at;
     std::string what;
     sim::Values with;
 };
 // Followers only have the sites over the parts they hold.
 struct SiteAdded {
-    static constexpr std::string_view kName = "sited";
+    static constexpr std::string_view kName = "site_added";
     std::uint32_t number = 0;
     places::Placement placement;
 };
 struct SiteRemoved {
-    static constexpr std::string_view kName = "unsited";
+    static constexpr std::string_view kName = "site_removed";
     std::uint32_t number = 0;
 };
 // More ids for the objects created over a column.
 struct IdsGranted {
-    static constexpr std::string_view kName = "granted";
+    static constexpr std::string_view kName = "ids_granted";
     world::Sector column;
     sim::IdRange range;
 };
 
 // Replaces all of the character's modes.
 struct ModesSet {
-    static constexpr std::string_view kName = "moded";
+    static constexpr std::string_view kName = "modes_set";
     sim::CharacterId character = 0;
     std::uint8_t modes = 0;
 };

@@ -45,7 +45,7 @@ Logins read_logins(const std::filesystem::path& user_folder) {
         std::string name;
         std::string proof;
         std::string more;
-        // Skip lines written by older builds.
+        // Skip damaged lines.
         if (!(words >> realm >> name >> proof) || (words >> more) ||
             realm.size() != 2 * account::Realm().size()) {
             continue;

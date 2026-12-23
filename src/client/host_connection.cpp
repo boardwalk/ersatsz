@@ -89,9 +89,9 @@ void save_known_key(const std::optional<std::filesystem::path>& user_folder,
 }
 
 bool is_simulation_message(const session::HostMessage& told) {
-    return std::holds_alternative<session::Began>(told) ||
-           std::holds_alternative<session::Ticked>(told) ||
-           std::holds_alternative<session::Dropped>(told);
+    return std::holds_alternative<session::FollowStarted>(told) ||
+           std::holds_alternative<session::TickUpdate>(told) ||
+           std::holds_alternative<session::FollowStopped>(told);
 }
 
 void append_to_tape(std::optional<Tape>& tape, const session::Link& link) {
@@ -104,7 +104,7 @@ void append_to_tape(std::optional<Tape>& tape, const session::Link& link) {
 
 void send_looks(session::Link& link, const std::map<session::Seat, game::Look>& looks) {
     for (const auto& [seat, look] : looks) {
-        link.asked.emplace_back(session::Looked{.seat = seat, .look = look});
+        link.asked.emplace_back(session::LookUpdate{.seat = seat, .look = look});
     }
 }
 
@@ -117,7 +117,7 @@ public:
         : host_(std::move(host)), keys_(load_host_keys(options)) {
         if (options.record) {
             tape_.emplace();
-            host_->link()->asked.emplace_back(session::Follow{.again = false});
+            host_->link()->asked.emplace_back(session::Follow{.resend = false});
             host_->hear();
         }
         const bool pace = options.keep_time;
@@ -549,7 +549,7 @@ private:
     void process_messages() {
         std::vector<session::HostMessage> messages = ahead_.hear();
         for (const session::HostMessage& each : messages) {
-            if (const auto* seated = std::get_if<session::Seated>(&each)) {
+            if (const auto* seated = std::get_if<session::SeatAssigned>(&each)) {
                 seats_[seated->entity] = seated->seat;
             }
         }

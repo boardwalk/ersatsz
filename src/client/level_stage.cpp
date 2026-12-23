@@ -2412,7 +2412,7 @@ private:
                 handle_welcome(*welcome);
             } else if (const auto* refusal = std::get_if<game::JoinRefused>(&each)) {
                 handle_refusal(*refusal);
-            } else if (const auto* left = std::get_if<session::Unseated>(&each)) {
+            } else if (const auto* left = std::get_if<session::SeatCleared>(&each)) {
                 remove_seat(left->seat);
             } else if (const auto* list = std::get_if<game::CharacterList>(&each)) {
                 received_characters_ = list->characters;

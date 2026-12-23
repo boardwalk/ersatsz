@@ -98,7 +98,7 @@ Square make_square(world::Cell middle, std::int32_t reach) {
 }
 
 world::Position get_middle(const places::PlacedSite& site) {
-    return get_middle(site.extent, site.placement.site.cutting.top);
+    return get_middle(site.extent, site.placement.site.cutting.ramp_top);
 }
 
 bool is_inside(const world::Box& box, world::Cell at) {
@@ -167,7 +167,7 @@ struct Planner::ScriptApi {
     static int check_been(lua_State* L) {
         const Player player = get_player(L, 1);
         const std::uint32_t place = get_value<std::uint32_t>(L, 2, kPlaceTag, "a place");
-        const std::vector<std::uint32_t>& been = player.saved->been;
+        const std::vector<std::uint32_t>& been = player.saved->sites_entered;
         lua_pushboolean(L, std::ranges::find(been, place) != been.end() ? 1 : 0);
         return 1;
     }
@@ -186,7 +186,7 @@ struct Planner::ScriptApi {
         } else if (name == "at") {
             push_position(L, get_middle(*site));
         } else if (name == "out") {
-            push_position(L, world::position_of(site->placement.site.cutting.out));
+            push_position(L, world::position_of(site->placement.site.cutting.exit));
         } else {
             luaL_error(L, "a place has no %s", lua_tostring(L, 2));
         }

@@ -28,13 +28,13 @@ namespace places {
 // they stayed within twenty metres of it.
 struct Stay {
     world::Cell at;
-    std::uint32_t since = 0;
+    std::uint32_t arrival_seconds = 0;
     std::uint32_t seconds = 0;
 };
 
 struct Trail {
     // How many seconds the player has played.
-    std::uint32_t played = 0;
+    std::uint32_t seconds_played = 0;
     std::vector<Stay> stays;
 };
 

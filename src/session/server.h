@@ -157,7 +157,7 @@ private:
     // A tick a client has been told and has not said it has: at which tick
     // it was last told, and how many times it has been.
     struct Unsaid {
-        Ticked ticked;
+        TickUpdate ticked;
         std::uint64_t told_at = 0;
         std::uint32_t times = 0;
     };
@@ -218,7 +218,7 @@ private:
     // What is asked of what a player plays in the tick that leaves the
     // simulation at `tick`.
     [[nodiscard]] static game::Input asked_of(Sitting& sitting, std::uint64_t tick);
-    static void tell_again(Client& client, Ticked ticked);
+    static void tell_again(Client& client, TickUpdate ticked);
     // The parts each client that follows holds in the tick about to be
     // taken, in the order of the clients.
     [[nodiscard]] std::vector<std::vector<game::PartId>> parts_held() const;
@@ -226,17 +226,17 @@ private:
     // is to, and begins what it is told of the tick with all that comes
     // before the tick itself. For each client, in order; nothing for one
     // that does not follow.
-    [[nodiscard]] std::vector<Ticked> before_tick(const game::Inputs& inputs);
-    [[nodiscard]] Ticked before_for(const Client& client, const std::vector<game::PartId>& was,
-                                    const std::vector<game::PartId>& occupied) const;
-    void after_for(const Client& client, Ticked& ticked) const;
+    [[nodiscard]] std::vector<TickUpdate> before_tick(const game::Inputs& inputs);
+    [[nodiscard]] TickUpdate before_for(const Client& client, const std::vector<game::PartId>& was,
+                                        const std::vector<game::PartId>& occupied) const;
+    void after_for(const Client& client, TickUpdate& ticked) const;
     // How the players of the characters in the parts a client holds look
     // at the world, where the client has not been told as much: which it
     // now has. Of one whose character it holds no longer, it is told
     // afresh when it does again.
-    [[nodiscard]] std::vector<Looking> looks_for(Client& client) const;
+    [[nodiscard]] std::vector<CharacterLook> looks_for(Client& client) const;
     // Tells the clients that follow of the tick just taken.
-    void tell_tick(std::vector<Ticked> begun, const game::Rules& rules);
+    void tell_tick(std::vector<TickUpdate> begun, const game::Rules& rules);
 
     std::unique_ptr<Game> game_;
     // The clients, the first in the server's own program.

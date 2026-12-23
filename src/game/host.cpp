@@ -33,16 +33,16 @@ namespace {
 
 const logging::Tag kLog("game");
 
-// The format of saved worlds (docs/saved-world.md). Raise it when old worlds
-// can no longer be read, and they are moved aside. New fields do not need it.
-constexpr std::uint64_t kFormat = 12;
+// The format of saved worlds (docs/saved-world.md). Raise it with
+// any change to what is saved. Worlds with another format are moved aside.
+constexpr std::uint64_t kFormat = 13;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
 constexpr std::string_view kSitePrefix = "site/";
-constexpr std::string_view kSiteColumnPrefix = "site_over/";
+constexpr std::string_view kSiteColumnPrefix = "column_site/";
 constexpr std::string_view kNextSiteKey = "world/next_site";
 constexpr std::string_view kPlayerPrefix = "player/";
 constexpr std::string_view kHeldObjectsPrefix = "holding/";
@@ -208,7 +208,7 @@ bool read_player(const WorldState& state, std::uint64_t number,
     }
     places::Player player;
     if (!read_record(*bytes, player) || !places::sound(player) ||
-        std::ranges::any_of(player.been,
+        std::ranges::any_of(player.sites_entered,
                             [&](std::uint32_t site) { return site >= state.places->next(); })) {
         logging::error(kLog, "could not read the saved player {}", number);
         return false;
@@ -688,7 +688,7 @@ void Host::log_in(session::ClientId client, const Login& login) {
     }
     account::Account account = load_account(*name).value_or(account::Account());
     account::Kept saved_proof{};
-    if (account.kept.bytes.size() == saved_proof.size()) {
+    if (account.proof_hash.bytes.size() == saved_proof.size()) {
         const bool limited = !server_->trusted(client);
         const std::uint64_t now = simulation_->tick();
         if (const auto delay = login_delays_.find(*name);
@@ -696,7 +696,7 @@ void Host::log_in(session::ClientId client, const Login& login) {
             server_->tell(client, LoginDenied{.seat = login.seat, .wait = true});
             return;
         }
-        std::ranges::copy(account.kept.bytes, saved_proof.begin());
+        std::ranges::copy(account.proof_hash.bytes, saved_proof.begin());
         if (!account::proves(login.proof, saved_proof)) {
             if (limited) {
                 LoginDelay& delay = login_delays_[*name];
@@ -713,7 +713,7 @@ void Host::log_in(session::ClientId client, const Login& login) {
     } else {
         const account::Kept proof_hash = account::kept_of(login.proof);
         account.name = *name;
-        account.kept.bytes.assign(proof_hash.begin(), proof_hash.end());
+        account.proof_hash.bytes.assign(proof_hash.begin(), proof_hash.end());
         save_account(account);
     }
     server_->tell(client, LoginAccepted{
@@ -880,8 +880,8 @@ std::vector<CharacterInfo> Host::load_characters() const {
                 all.push_back({
                     .number = saved.number,
                     .name = saved.name,
-                    .sites_finished = saved.through.size(),
-                    .seconds_played = saved.trail.played,
+                    .sites_finished = saved.sites_finished.size(),
+                    .seconds_played = saved.trail.seconds_played,
                     .in_use = false,
                 });
             }
@@ -896,8 +896,8 @@ std::vector<CharacterInfo> Host::load_characters() const {
             found->number = player.number;
         }
         found->name = player.name;
-        found->sites_finished = player.through.size();
-        found->seconds_played = player.trail.played;
+        found->sites_finished = player.sites_finished.size();
+        found->seconds_played = player.trail.seconds_played;
         found->in_use = true;
     }
     std::ranges::sort(all, {}, &CharacterInfo::number);

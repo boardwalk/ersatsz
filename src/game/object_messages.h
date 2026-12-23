@@ -60,7 +60,7 @@ make_object_messages(const places::PlacedSite& site) {
     const world::Box& envelope = site.placement.site.envelope;
     const world::Position low = world::position_of(envelope.low);
     const auto number = static_cast<double>(site.number);
-    const world::Position out = world::position_of(site.placement.site.cutting.out);
+    const world::Position out = world::position_of(site.placement.site.cutting.exit);
     std::vector<PartitionMessage> messages;
     messages.push_back(make_object_message("site", low,
                                            {

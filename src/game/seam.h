@@ -18,12 +18,14 @@
 // without touching it.
 namespace session {
 
-using ClientMessage = std::variant<Input, Looked, Follow, Reached, game::ListCharacters, game::Join,
-                                   game::Leave, game::SetMode, game::MoveCharacter, game::Login>;
+using ClientMessage =
+    std::variant<Input, LookUpdate, Follow, FollowProgress, game::ListCharacters, game::Join,
+                 game::Leave, game::SetMode, game::MoveCharacter, game::Login>;
 using HostMessage =
-    std::variant<Began, Ticked, Dropped, Seated, Unseated, game::WorldInfo, game::AccountsInfo,
-                 game::LoginAccepted, game::LoginDenied, game::CharacterList, game::Welcome,
-                 game::JoinRefused, game::SiteShown, game::SiteHidden>;
+    std::variant<FollowStarted, TickUpdate, FollowStopped, SeatAssigned, SeatCleared,
+                 game::WorldInfo, game::AccountsInfo, game::LoginAccepted, game::LoginDenied,
+                 game::CharacterList, game::Welcome, game::JoinRefused, game::SiteShown,
+                 game::SiteHidden>;
 
 } // namespace session
 

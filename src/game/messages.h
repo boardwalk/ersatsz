@@ -25,7 +25,7 @@ using session::Seat;
 // Messages from the client.
 
 struct ListCharacters {
-    static constexpr std::string_view kName = "list";
+    static constexpr std::string_view kName = "list_characters";
     Seat seat = 0;
 };
 
@@ -45,7 +45,7 @@ struct Leave {
 
 // Turns a mode such as sim::kFlying on or off. The host may ignore it.
 struct SetMode {
-    static constexpr std::string_view kName = "mode";
+    static constexpr std::string_view kName = "set_mode";
     Seat seat = 0;
     std::uint8_t mode = 0;
     bool on = false;
@@ -53,7 +53,7 @@ struct SetMode {
 
 // The host may ignore this too.
 struct MoveCharacter {
-    static constexpr std::string_view kName = "place";
+    static constexpr std::string_view kName = "move_character";
     Seat seat = 0;
     world::Position feet;
 };
@@ -70,27 +70,27 @@ struct Login {
 
 // Always the first message. Only the recipe is sent to other machines.
 struct WorldInfo {
-    static constexpr std::string_view kName = "world";
+    static constexpr std::string_view kName = "world_info";
     Recipe recipe;
     world::Level level;
 };
 
 // Always the second message.
 struct AccountsInfo {
-    static constexpr std::string_view kName = "accounts";
+    static constexpr std::string_view kName = "accounts_info";
     bool enabled = false;
     account::Realm realm{};
 };
 
 // `flags` are the account's special permissions.
 struct LoginAccepted {
-    static constexpr std::string_view kName = "logged_in";
+    static constexpr std::string_view kName = "login_accepted";
     Seat seat = 0;
     std::string name;
     std::vector<std::string> flags;
 };
 struct LoginDenied {
-    static constexpr std::string_view kName = "denied";
+    static constexpr std::string_view kName = "login_denied";
     Seat seat = 0;
     // The proof was not checked, because of too many wrong ones. Try later.
     bool wait = false;
@@ -105,7 +105,7 @@ struct CharacterInfo {
 };
 
 struct CharacterList {
-    static constexpr std::string_view kName = "characters";
+    static constexpr std::string_view kName = "character_list";
     Seat seat = 0;
     std::vector<CharacterInfo> characters;
 };
@@ -122,23 +122,23 @@ struct Welcome {
 
 // `reason` is one of the words below, or empty for anything else.
 struct JoinRefused {
-    static constexpr std::string_view kName = "refused";
+    static constexpr std::string_view kName = "join_refused";
     Seat seat = 0;
     std::string reason;
 
-    static constexpr std::string_view kPlaying = "playing";
-    static constexpr std::string_view kNoName = "name";
-    static constexpr std::string_view kNameTaken = "taken";
+    static constexpr std::string_view kPlaying = "in_use";
+    static constexpr std::string_view kNoName = "no_name";
+    static constexpr std::string_view kNameTaken = "name_taken";
 };
 
 // A site near one of the client's players. Far sites come without their
 // insides, and are sent again when a player gets closer.
 struct SiteShown {
-    static constexpr std::string_view kName = "placed";
+    static constexpr std::string_view kName = "site_shown";
     places::PlacedSite site;
 };
 struct SiteHidden {
-    static constexpr std::string_view kName = "unplaced";
+    static constexpr std::string_view kName = "site_hidden";
     std::uint32_t number = 0;
 };
 

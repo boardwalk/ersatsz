@@ -865,8 +865,8 @@ constexpr world::Box bend_box(Spot spot) {
 void cut(Carver& carver, const world::Box& envelope, const Cutting& cutting) {
     const world::Cell mouth = mouth_of(lattice_of(envelope));
     const world::Cell base = envelope.low;
-    const std::int32_t top = cutting.top - base.y;
-    const std::int32_t rim = *std::ranges::max_element(cutting.rims) - base.y;
+    const std::int32_t top = cutting.ramp_top - base.y;
+    const std::int32_t rim = *std::ranges::max_element(cutting.wall_tops) - base.y;
     const std::int32_t west = -cutting.length;
     const std::int32_t bottom = mouth.y - kFooting;
     const std::int32_t roof = lattice_of(envelope).floors * kStorey;
@@ -886,25 +886,25 @@ void cut(Carver& carver, const world::Box& envelope, const Cutting& cutting) {
     stone({west, mouth.y, mouth.z - kTrenchReach}, {0, top, mouth.z + kTrenchReach},
           world::Shape::Ramp);
     stone({west, bottom, mouth.z - kTrenchReach}, {0, mouth.y, mouth.z + kTrenchReach});
-    for (std::size_t length = 0; length < cutting.rims.size(); ++length) {
+    for (std::size_t length = 0; length < cutting.wall_tops.size(); ++length) {
         const std::int32_t from = west + (static_cast<std::int32_t>(length) * kCuttingStep);
-        const std::int32_t high = cutting.rims.at(length) - base.y;
+        const std::int32_t high = cutting.wall_tops.at(length) - base.y;
         stone({from, bottom, mouth.z - kTrenchReach - kCuttingWall},
               {from + kCuttingStep, high, mouth.z - kTrenchReach});
         stone({from, bottom, mouth.z + kTrenchReach},
               {from + kCuttingStep, high, mouth.z + kTrenchReach + kCuttingWall});
     }
-    if (cutting.back - base.y > roof) {
+    if (cutting.back_top - base.y > roof) {
         stone({0, roof, mouth.z - kTrenchReach - kCuttingWall},
-              {kCuttingWall, cutting.back - base.y, mouth.z + kTrenchReach + kCuttingWall});
+              {kCuttingWall, cutting.back_top - base.y, mouth.z + kTrenchReach + kCuttingWall});
     }
-    const world::Cell out = cutting.out - base;
+    const world::Cell out = cutting.exit - base;
     carver.thing({
         .shape = world::Shape::Box,
         .box =
             {
                 .low = {out.x - kGoldReach, cutting.plinth_bottom - base.y, out.z - kGoldReach},
-                .size = {2 * kGoldReach, cutting.out.y - cutting.plinth_bottom, 2 * kGoldReach},
+                .size = {2 * kGoldReach, cutting.exit.y - cutting.plinth_bottom, 2 * kGoldReach},
             },
         .high = world::Side::East,
         .surface = world::Surface::Stone,
@@ -914,11 +914,12 @@ void cut(Carver& carver, const world::Box& envelope, const Cutting& cutting) {
 // Refuses a cutting that a dungeon in an envelope cannot be come into by.
 void check_cutting(const world::Box& envelope, const Cutting& cutting) {
     const world::Cell mouth = envelope.low + mouth_of(lattice_of(envelope));
-    const std::int32_t fall = cutting.top - mouth.y;
+    const std::int32_t fall = cutting.ramp_top - mouth.y;
     const bool walled =
-        !cutting.rims.empty() &&
-        static_cast<std::int32_t>(cutting.rims.size()) * kCuttingStep == cutting.length &&
-        std::ranges::all_of(cutting.rims, [&mouth](std::int32_t rim) { return rim > mouth.y; });
+        !cutting.wall_tops.empty() &&
+        static_cast<std::int32_t>(cutting.wall_tops.size()) * kCuttingStep == cutting.length &&
+        std::ranges::all_of(cutting.wall_tops,
+                            [&mouth](std::int32_t rim) { return rim > mouth.y; });
     if (fall <= 0 || cutting.length < 2 * fall || !walled) {
         throw std::invalid_argument("a dungeon's cutting is too short or too steep, or unwalled");
     }
@@ -994,7 +995,7 @@ public:
     // that the way out leads to.
     void in_cutting(const Cutting& cutting) {
         cut(carver_, envelope_, cutting);
-        const world::Cell out = cutting.out - envelope_.low;
+        const world::Cell out = cutting.exit - envelope_.low;
         add_portal_out(out);
         carver_.rock({.low = {}, .size = envelope_.size},
                      world::Box{.low = {}, .size = envelope_.size}, false);
@@ -1389,7 +1390,7 @@ world::Position made_mouth(const world::Box& envelope) {
 world::Box cutting_air(const world::Box& envelope, const Cutting& cutting) {
     const world::Cell mouth = envelope.low + mouth_of(lattice_of(envelope));
     const std::int32_t rim =
-        cutting.rims.empty() ? mouth.y + 1 : *std::ranges::max_element(cutting.rims);
+        cutting.wall_tops.empty() ? mouth.y + 1 : *std::ranges::max_element(cutting.wall_tops);
     return {
         .low = {envelope.low.x - cutting.length, mouth.y, mouth.z - kTrenchReach},
         .size = {cutting.length, rim - mouth.y, 2 * kTrenchReach},
