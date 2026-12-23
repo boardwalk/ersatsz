@@ -9,24 +9,18 @@
 
 namespace net {
 
-// A UDP socket: datagrams to and from other machines, or this one.
 class Udp : public Datagrams {
 public:
-    // The port it is on.
-    [[nodiscard]] virtual std::uint16_t port() const = 0;
+    [[nodiscard]] virtual std::uint16_t get_port() const = 0;
 };
 
-// Opens a socket on this machine: on one of the addresses it has, or on
-// all of them if the address is nought; on a port, or on any free one if
-// the port is nought. Nothing, and `why` says why if it is given, if that
-// cannot be done.
-[[nodiscard]] std::unique_ptr<Udp> open_udp(const Address& on, std::string* why = nullptr);
+// Address 0 listens on all addresses, and port 0 picks a free port. On
+// failure, returns null and sets `error`.
+[[nodiscard]] std::unique_ptr<Udp> open_udp(const Address& on, std::string* error = nullptr);
 
-// Where a machine is reached, from its name or its address as written and
-// a port: nothing if there is no such machine to be found.
-[[nodiscard]] std::optional<Address> address_of(const std::string& machine, std::uint16_t port);
+// Looks up a name, or reads an address.
+[[nodiscard]] std::optional<Address> find_address(const std::string& machine, std::uint16_t port);
 
-// The address a machine reaches itself by.
-constexpr std::uint32_t kThisMachine = 0x7F000001;
+constexpr std::uint32_t kLocalhost = 0x7F000001;
 
 } // namespace net

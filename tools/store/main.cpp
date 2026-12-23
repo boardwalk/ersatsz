@@ -237,8 +237,8 @@ std::optional<account::HostKey> host_key(const std::filesystem::path& folder) {
     std::istringstream in(files::read(folder / ".." / "identity.key").value_or(""));
     std::string kept;
     const std::optional<net::Key> secret =
-        std::getline(in, kept) ? net::key_of(kept) : std::nullopt;
-    return secret ? std::optional(net::keys_of(*secret).shown) : std::nullopt;
+        std::getline(in, kept) ? net::parse_key(kept) : std::nullopt;
+    return secret ? std::optional(net::make_key_pair(*secret).public_key) : std::nullopt;
 }
 
 int accounts(const std::filesystem::path& folder, std::span<const std::string_view> rest) {

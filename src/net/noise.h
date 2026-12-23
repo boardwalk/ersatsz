@@ -7,115 +7,92 @@
 #include <string>
 #include <string_view>
 
-// How two ends of the transport come to share keys nobody else has, and
-// seal what they send with them: the Noise framework's XX pattern, with
-// X25519, ChaCha20-Poly1305 and BLAKE2b (noiseprotocol.org, revision 34;
-// "Noise_XX_25519_ChaChaPoly_BLAKE2b"). The arithmetic is Monocypher's.
-//
-// Each end has a pair of keys of its own that it keeps: one secret, and one
-// to give out, which is who it is. Neither need know the other's
-// beforehand. In three messages, one each way and a third, they give each
-// other their keys, sealed from anyone listening, and end with two keys to
-// seal with, one for each way, that only they could have made: someone in
-// between who is neither of them comes away with nothing, and an end that
-// has not the secret that goes with the key it gives cannot finish.
+// Keys, sealing and the handshake: Noise_XX_25519_ChaChaPoly_BLAKE2b, from the
+// Noise framework (noiseprotocol.org, revision 34). docs/network.md explains
+// what it is for.
 namespace net {
 
 using Key = std::array<std::uint8_t, 32>;
 
-// An end's own keys: the secret one, and the one it gives out.
 struct KeyPair {
     Key secret{};
-    Key shown{};
+    Key public_key{};
 };
 
-// The pair that a secret is of: thirty-two bytes nobody could guess.
-[[nodiscard]] KeyPair keys_of(const Key& secret);
+[[nodiscard]] KeyPair make_key_pair(const Key& secret);
 
-// Bytes nobody could guess, from the machine.
-[[nodiscard]] Key random_key();
+// From the system's secure random numbers.
+[[nodiscard]] Key generate_random_key();
 
-// A key written out, and read back: sixty-four letters. Nothing if it is
-// not one.
-[[nodiscard]] std::string written(const Key& key);
-[[nodiscard]] std::optional<Key> key_of(std::string_view written);
+// As 64 hexadecimal digits.
+[[nodiscard]] std::string format_key(const Key& key);
+[[nodiscard]] std::optional<Key> parse_key(std::string_view text);
 
-// Seals some bytes with a key and a number: nobody without the key can
-// read them, or change them or what goes `with` them, which is not sealed
-// but must be the same when they are opened. Sixteen bytes longer than
-// what was sealed. A number is used once with a key and never again.
-[[nodiscard]] std::string seal(const Key& key, std::uint64_t number, std::string_view with,
+// `associated` is not sealed, but must be the same to unseal. Never use a
+// number twice with the same key.
+[[nodiscard]] std::string seal(const Key& key, std::uint64_t number, std::string_view associated,
                                std::string_view plain);
-// What was sealed: nothing if it was not sealed with that key, that number
-// and that beside it, or has been changed.
-[[nodiscard]] std::optional<std::string> unseal(const Key& key, std::uint64_t number,
-                                                std::string_view with, std::string_view sealed);
+// Returns nothing if anything was changed, or the key is wrong.
+[[nodiscard]] std::optional<std::string>
+unseal(const Key& key, std::uint64_t number, std::string_view associated, std::string_view sealed);
 
-// One end of the three messages. The end that begins writes the first,
-// reads the second and writes the third; the other reads, writes and
-// reads. Each may carry some bytes of the end's own beside the keys: those
-// of the first are not sealed, and those after are.
+// One end of the handshake. The initiator writes, reads and writes. Payloads
+// are sealed, except in the first message.
 class Handshake {
 public:
-    // `own` is the end's own keys; `passing` is a secret made for this once
-    // and never used again; `before` is what both ends know beforehand and
-    // must agree on, or nothing comes of it.
-    Handshake(bool begins, const KeyPair& own, const Key& passing, std::string_view before);
-    // What it kept secret is wiped.
+    // Use a new `ephemeral` key every time. Both ends must have the same
+    // `prologue`.
+    Handshake(bool initiator, const KeyPair& own, const Key& ephemeral, std::string_view prologue);
+    // Wipes the secrets.
     ~Handshake();
     Handshake(const Handshake&) = default;
     Handshake& operator=(const Handshake&) = default;
     Handshake(Handshake&&) = default;
     Handshake& operator=(Handshake&&) = default;
 
-    // The end's next message, carrying `beside`.
-    [[nodiscard]] std::string write(std::string_view beside = {});
-    // Takes the other end's next message: what it carried, or nothing if
-    // the message is not right, and then nothing more comes of this.
+    [[nodiscard]] std::string write(std::string_view payload = {});
+    // Returns the payload. If the message is invalid, returns nothing, and the
+    // handshake has failed.
     [[nodiscard]] std::optional<std::string> read(std::string_view message);
 
-    // Whether all three have gone: then there are the other end's key, the
-    // two keys to seal with, and a number that only this exchange has.
-    [[nodiscard]] bool done() const {
+    [[nodiscard]] bool is_done() const {
         return step_ == 3 && !failed_;
     }
-    [[nodiscard]] const Key& theirs() const {
-        return their_own_;
+    // Use these three only when it is done.
+    [[nodiscard]] const Key& get_their_key() const {
+        return their_key_;
     }
     struct Keys {
         Key sending{};
         Key receiving{};
     };
-    [[nodiscard]] Keys keys() const;
-    [[nodiscard]] const std::array<std::uint8_t, 64>& hash() const {
+    [[nodiscard]] Keys make_keys() const;
+    [[nodiscard]] const std::array<std::uint8_t, 64>& get_hash() const {
         return hash_;
     }
 
-    // How long each message is with nothing beside the keys.
-    static constexpr std::size_t kFirst = 32;
-    static constexpr std::size_t kSecond = 32 + 48 + 16;
-    static constexpr std::size_t kThird = 48 + 16;
+    // Sizes of the messages without a payload.
+    static constexpr std::size_t kFirstSize = 32;
+    static constexpr std::size_t kSecondSize = 32 + 48 + 16;
+    static constexpr std::size_t kThirdSize = 48 + 16;
 
 private:
     using Hash = std::array<std::uint8_t, 64>;
 
     void mix_hash(std::string_view data);
-    void mix_key(const Key& secret, const Key& shown);
+    void mix_key(const Key& secret, const Key& public_key);
     [[nodiscard]] std::string seal_and_hash(std::string_view plain);
     [[nodiscard]] std::optional<std::string> unseal_and_hash(std::string_view sealed);
 
-    bool begins_;
+    bool initiator_;
     KeyPair own_;
-    KeyPair passing_;
-    Key their_own_{};
-    Key their_passing_{};
-    // What the exchange has come to: its hash, the key the next keys are
-    // made from, the key to seal with now if there is one yet, and how
-    // many times that has been used.
+    KeyPair ephemeral_;
+    Key their_key_{};
+    Key their_ephemeral_{};
     Hash hash_{};
-    Hash chain_{};
-    std::optional<Key> key_;
-    std::uint64_t used_ = 0;
+    Hash chaining_key_{};
+    std::optional<Key> cipher_key_;
+    std::uint64_t next_nonce_ = 0;
     int step_ = 0;
     bool failed_ = false;
 };

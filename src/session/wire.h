@@ -16,7 +16,7 @@ namespace session {
 // Returns an empty string if the game cannot send it.
 [[nodiscard]] std::string encode_message(const HostMessage& message);
 
-// For compressing packets (net/pack.h). It has every name that messages use,
+// For compressing packets (net/compression.h). It has every name that messages use,
 // and is the same in every copy of a build.
 [[nodiscard]] std::string build_wire_dictionary();
 

@@ -58,19 +58,19 @@ public:
     void send();
 
     [[nodiscard]] bool is_connected() {
-        return client_.connection() != nullptr;
+        return client_.get_connection() != nullptr;
     }
     [[nodiscard]] net::Refusal get_refusal() const {
-        return client_.refused();
+        return client_.get_refusal();
     }
     [[nodiscard]] bool has_timed_out() const {
-        return client_.gone();
+        return client_.is_gone();
     }
     [[nodiscard]] std::uint64_t count_unreadable() const {
         return unreadable_;
     }
     [[nodiscard]] const std::optional<net::Key>& get_host_key() const {
-        return client_.host_key();
+        return client_.get_host_key();
     }
 
 private:

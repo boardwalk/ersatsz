@@ -23,24 +23,24 @@ HostTransport::HostTransport(Server& host, std::unique_ptr<net::Datagrams> datag
 
 void HostTransport::receive() {
     server_.receive();
-    for (const std::uint64_t id : server_.came()) {
+    for (const std::uint64_t id : server_.take_connected()) {
         links_.emplace(id, host_.connect());
     }
     for (const auto& [id, link] : links_) {
-        net::Connection* connection = server_.connection(id);
+        net::Connection* connection = server_.find_connection(id);
         if (connection == nullptr) {
             continue;
         }
         for (const bool loose : {false, true}) {
             for (const std::string& wire :
-                 loose ? connection->received_loose() : connection->received()) {
+                 loose ? connection->take_loose_messages() : connection->take_messages()) {
                 if (const std::optional<ClientMessage> message = decode_client_message(wire)) {
                     link->to_host.push_back(*message);
                 }
             }
         }
     }
-    const std::vector<std::uint64_t> disconnected = server_.went();
+    const std::vector<std::uint64_t> disconnected = server_.take_disconnected();
     // Handle their last messages before they leave.
     if (!disconnected.empty()) {
         host_.receive_messages();
@@ -56,7 +56,7 @@ void HostTransport::receive() {
 
 void HostTransport::send() {
     for (const auto& [id, link] : links_) {
-        net::Connection* connection = server_.connection(id);
+        net::Connection* connection = server_.find_connection(id);
         if (connection == nullptr) {
             link->to_client.clear();
             continue;
@@ -85,14 +85,14 @@ ClientTransport::ClientTransport(std::unique_ptr<net::Datagrams> datagrams,
 
 void ClientTransport::receive() {
     client_.receive();
-    net::Connection* connection = client_.connection();
+    net::Connection* connection = client_.get_connection();
     if (connection == nullptr) {
         return;
     }
     // Ordered messages first, because a tick may need a site that came in one.
     for (const bool loose : {false, true}) {
         for (const std::string& wire :
-             loose ? connection->received_loose() : connection->received()) {
+             loose ? connection->take_loose_messages() : connection->take_messages()) {
             if (std::optional<HostMessage> message = reader_.decode(wire)) {
                 link_->to_client.push_back(std::move(*message));
             } else {
@@ -103,7 +103,7 @@ void ClientTransport::receive() {
 }
 
 void ClientTransport::send() {
-    if (net::Connection* connection = client_.connection()) {
+    if (net::Connection* connection = client_.get_connection()) {
         for (; !link_->to_host.empty(); link_->to_host.pop_front()) {
             const ClientMessage& message = link_->to_host.front();
             std::string wire = encode_message(message);

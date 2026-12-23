@@ -72,7 +72,7 @@ std::optional<net::Key> find_known_key(const std::optional<std::filesystem::path
     std::string key;
     while (in >> at >> key) {
         if (at == where) {
-            return net::key_of(key);
+            return net::parse_key(key);
         }
     }
     return std::nullopt;
@@ -83,7 +83,7 @@ void save_known_key(const std::optional<std::filesystem::path>& user_folder,
     if (!user_folder) {
         return;
     }
-    if (!files::append(get_hosts_path(*user_folder), where + ' ' + net::written(key) + '\n')) {
+    if (!files::append(get_hosts_path(*user_folder), where + ' ' + net::format_key(key) + '\n')) {
         logging::warn(kLog, "could not save the key of {}", where);
     }
 }
@@ -181,7 +181,7 @@ public:
     }
 
     [[nodiscard]] std::optional<net::Key> get_host_key() const override {
-        return keys_.shown;
+        return keys_.public_key;
     }
 
 private:
@@ -301,7 +301,7 @@ public:
     }
 
     [[nodiscard]] std::optional<net::Key> get_host_key() const override {
-        return keys_.shown;
+        return keys_.public_key;
     }
 
 private:
@@ -383,7 +383,7 @@ public:
             return "the server is running a different build of the game";
         case net::Refusal::Full:
             return "the server is full";
-        case net::Refusal::Stranger:
+        case net::Refusal::WrongKey:
             return "this is not the server you met before: its key has changed. If that is "
                    "expected, delete its line from hosts.txt in the game's own folder";
         case net::Refusal::None:
@@ -685,7 +685,7 @@ private:
 } // namespace
 
 std::unique_ptr<ConnectionAttempt> start_connecting(const JoinSetup& setup, std::string& error) {
-    const std::optional<net::Address> host = net::address_of(setup.host, setup.port);
+    const std::optional<net::Address> host = net::find_address(setup.host, setup.port);
     if (!host) {
         error = "could not find a machine called " + setup.host;
         return nullptr;

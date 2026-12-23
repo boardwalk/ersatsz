@@ -7,13 +7,10 @@
 #include <string_view>
 #include <utility>
 
-// The transport: how bytes get between a host and its clients on other
-// machines, over UDP. See net/connection.h for what it gives, and
-// net/peer.h for how two ends find each other.
+// Carries messages between machines, over UDP. docs/network.md explains how.
 namespace net {
 
-// Where a machine is reached: an IPv4 address, as one number with its
-// first part highest, and a port.
+// An IPv4 address, with its first part in the highest byte.
 struct Address {
     std::uint32_t ip = 0;
     std::uint16_t port = 0;
@@ -21,9 +18,7 @@ struct Address {
     auto operator<=>(const Address&) const = default;
 };
 
-// Something that sends and takes datagrams: bytes that go whole or not at
-// all, may be lost, may come twice and may come out of order. A UDP socket
-// is one (net/udp.h); so is anything made up to stand for a network.
+// Datagrams arrive whole or not at all, and maybe twice or out of order.
 class Datagrams {
 public:
     Datagrams() = default;
@@ -33,14 +28,12 @@ public:
     Datagrams(Datagrams&&) = delete;
     Datagrams& operator=(Datagrams&&) = delete;
 
-    // Sends one. Nothing is said of whether it gets there.
     virtual void send(const Address& to, std::string_view bytes) = 0;
-    // The next that has come, with where from, if one has. Never waits.
+    // Returns the next datagram and its sender, or nothing. Never waits.
     [[nodiscard]] virtual std::optional<std::pair<Address, std::string>> receive() = 0;
 };
 
-// The most bytes sent in one datagram: what gets through nearly any
-// network without being broken up.
-constexpr std::size_t kMostDatagram = 1200;
+// In bytes. Nearly every network carries this much in one piece.
+constexpr std::size_t kMaxDatagramSize = 1200;
 
 } // namespace net

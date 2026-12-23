@@ -25,7 +25,9 @@ close
 collect
 commit
 compare
+compress
 compute
+confirm
 connect
 continue
 convert
@@ -33,6 +35,7 @@ copy
 count
 create
 decode
+decompress
 describe
 destroy
 disconnect
@@ -107,6 +110,7 @@ replay
 report
 request
 require
+resend
 reserve
 reset
 resize

@@ -1,0 +1,64 @@
+# The network
+
+The code in `src/net` connects a host with clients on other machines, over UDP. It moves messages, which are just bytes to it. `src/session/transport.h` puts the session's messages on it.
+
+| File | What it has |
+|---|---|
+| `datagrams.h`, `udp.h` | Sending and receiving datagrams: the interface, and a UDP socket. |
+| `peer.h` | `Server` and `Client`, which find each other and keep connections. |
+| `connection.h` | One end of a connection: messages, acknowledgements and resending. |
+| `noise.h` | Keys, sealing and the handshake. |
+| `compression.h` | Compresses packets. |
+| `bytes.h` | Reads and writes integers and bytes. |
+
+Time is counted in ticks, and nothing here reads the clock.
+
+## Connecting
+
+It takes three datagrams, which carry the three messages of the handshake:
+
+1. **Hello**, from the client: the protocol, the build, a random hello id and the first message. It is sent again until there is an answer.
+2. **Welcome**, from the server: the hello id, the new connection's id and the second message. A server that will not accept the client sends **Refuse** with a reason instead. The same hello always gets the same answer.
+3. **Finish**, from the client: the connection's id and the third message. It is sent again until a packet arrives from the server.
+
+Only a client that finishes has shown that it receives datagrams at its address. Before that, the server reports no connection and sends nothing else. A hello is padded to be longer than any answer, so nobody can use a server to flood someone else by forging their address. Unfinished handshakes do not take a client's place, and only a limited number are kept.
+
+An end that leaves says so in a few packets. An end that is silent for ten seconds counts as gone.
+
+## Keys
+
+The handshake is the Noise framework's XX pattern (`Noise_XX_25519_ChaChaPoly_BLAKE2b`, revision 34, noiseprotocol.org), using Monocypher.
+
+Each end has a permanent key pair, and its public key is its identity. The ends learn each other's public keys during the handshake, and get two shared keys, one for each direction. Someone who listens in or changes the messages cannot get those keys.
+
+- The server recognizes a returning client by its public key.
+- A client that has met the server before expects the same public key, and refuses any other. On the first visit it has nothing to compare with, so someone in between could pose as the server.
+- Both ends must agree on the protocol and the build, or the handshake fails.
+
+After that, every packet is sealed: nobody else can read, change or forge it. A packet belongs to its connection because of its seal, not its address, so an end whose address changes stays connected.
+
+## Packets
+
+A packet is a type, the connection's id and the packet's number, followed by frames and a 16-byte seal. Numbers go up and are never used twice, which the seal depends on. A packet that arrives twice is used once.
+
+| Frame | Contents |
+|---|---|
+| 1, acknowledgement | The newest packet received, and a bit for each of the 64 before it. |
+| 2, stream | A piece of the stream: its start, length and bytes. |
+| 3, loose | One loose message. |
+| 4, goodbye | Nothing. The other end has left. |
+
+If compression makes the frames shorter, the packet is sent compressed. Packets are too small to compress well alone, so both ends start with the same dictionary of likely bytes. Each packet is compressed on its own, because any of them can be lost.
+
+## Messages
+
+- **In order:** all of these form one stream of bytes, with each message's length before it. Pieces are sent again until they are acknowledged, so every message arrives once and in order, at any length.
+- **Loose:** sent once in a single packet. It arrives once or not at all, in any order. If too many are waiting, the oldest are dropped.
+
+## Resending
+
+A packet counts as lost if it is not acknowledged within twice the average round trip and a few ticks. Later packets being acknowledged first does not count, because the packets of one tick often arrive out of order. Each loss doubles the wait, up to a limit, and an acknowledgement resets it.
+
+Lost packets are remembered for a while, because a late acknowledgement still confirms their pieces and corrects the average.
+
+A receiver keeps pieces that arrive early, within limits. A packet with a piece that it could not keep is not acknowledged, so the piece is sent again.

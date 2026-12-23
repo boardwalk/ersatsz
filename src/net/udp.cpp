@@ -1,6 +1,3 @@
-// See udp.h. Sockets as POSIX has them, on Linux and macOS, and as Windows
-// has them, which differ in how a socket is held, closed and told not to
-// wait, and in what went wrong.
 
 #include "net/udp.h"
 
@@ -12,7 +9,7 @@
 #ifdef _WIN32
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
-// First, as the others want it.
+// Must come before the other headers.
 #include <winsock2.h>
 
 #include <mswsock.h>
@@ -35,33 +32,30 @@ namespace {
 #ifdef _WIN32
 using Handle = SOCKET;
 constexpr Handle kNoSocket = INVALID_SOCKET;
-// How long a datagram is, to the calls that send and receive one.
 using Length = int;
 
 void close_socket(Handle socket) {
     ::closesocket(socket);
 }
 
-std::string last_error() {
+std::string get_last_error() {
     return std::system_category().message(::WSAGetLastError());
 }
 
-// Windows' sockets are begun once, before the first is wanted.
-bool sockets_begun() {
-    static const bool begun = [] {
+bool initialize_sockets() {
+    static const bool initialized = [] {
         WSADATA data{};
         return ::WSAStartup(MAKEWORD(2, 2), &data) == 0;
     }();
-    return begun;
+    return initialized;
 }
 
-// Asking for a datagram never waits for one; and a datagram that came back
-// undelivered is not told of as a failure to receive the next.
-bool keep_from_waiting(Handle socket) {
+// Without SIO_UDP_CONNRESET, an undelivered datagram would make the next
+// receive fail.
+bool set_nonblocking(Handle socket) {
     u_long yes = 1;
     BOOL no = FALSE;
     DWORD returned = 0;
-    // Windows' headers give the request as unsigned, and take it as signed.
     return ::ioctlsocket(socket, static_cast<long>(FIONBIO), &yes) == 0 &&
            ::WSAIoctl(socket, SIO_UDP_CONNRESET, &no, sizeof(no), nullptr, 0, &returned, nullptr,
                       nullptr) == 0;
@@ -75,56 +69,54 @@ void close_socket(Handle socket) {
     ::close(socket);
 }
 
-std::string last_error() {
+std::string get_last_error() {
     return std::generic_category().message(errno);
 }
 
-bool sockets_begun() {
+bool initialize_sockets() {
     return true;
 }
 
-// Asking for a datagram never waits for one.
-bool keep_from_waiting(Handle socket) {
+bool set_nonblocking(Handle socket) {
     const int flags = ::fcntl(socket, F_GETFL, 0);
-    // NOLINTNEXTLINE(bugprone-signed-bitwise): the flags are whole numbers as POSIX has them.
+    // NOLINTNEXTLINE(bugprone-signed-bitwise): POSIX flags are signed.
     return flags >= 0 && ::fcntl(socket, F_SETFL, flags | O_NONBLOCK) >= 0;
 }
 #endif
 
-sockaddr_in socket_address(const Address& address) {
-    sockaddr_in made{};
-    made.sin_family = AF_INET;
-    made.sin_addr.s_addr = htonl(address.ip);
-    made.sin_port = htons(address.port);
-    return made;
+sockaddr_in make_socket_address(const Address& address) {
+    sockaddr_in result{};
+    result.sin_family = AF_INET;
+    result.sin_addr.s_addr = htonl(address.ip);
+    result.sin_port = htons(address.port);
+    return result;
 }
 
-class Socket final : public Udp {
+class UdpSocket final : public Udp {
 public:
-    Socket(Handle socket, std::uint16_t port) : socket_(socket), port_(port) {}
-    ~Socket() override {
+    UdpSocket(Handle socket, std::uint16_t port) : socket_(socket), port_(port) {}
+    ~UdpSocket() override {
         close_socket(socket_);
     }
-    Socket(const Socket&) = delete;
-    Socket& operator=(const Socket&) = delete;
-    Socket(Socket&&) = delete;
-    Socket& operator=(Socket&&) = delete;
+    UdpSocket(const UdpSocket&) = delete;
+    UdpSocket& operator=(const UdpSocket&) = delete;
+    UdpSocket(UdpSocket&&) = delete;
+    UdpSocket& operator=(UdpSocket&&) = delete;
 
-    [[nodiscard]] std::uint16_t port() const override {
+    [[nodiscard]] std::uint16_t get_port() const override {
         return port_;
     }
 
     void send(const Address& to, std::string_view bytes) override {
-        const sockaddr_in address = socket_address(to);
-        // One that cannot go now is one that is lost.
+        const sockaddr_in address = make_socket_address(to);
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
         ::sendto(socket_, bytes.data(), static_cast<Length>(bytes.size()), 0,
                  reinterpret_cast<const sockaddr*>(&address), sizeof(address));
     }
 
     [[nodiscard]] std::optional<std::pair<Address, std::string>> receive() override {
-        // Longer than anything of ours: what is longer is not ours, and is
-        // cut short, and not read as ours.
+        // Larger than any packet of ours. Longer datagrams are cut off, and
+        // rejected later.
         std::array<char, 2048> bytes{};
         sockaddr_in from{};
         socklen_t length = sizeof(from);
@@ -145,36 +137,36 @@ private:
 
 } // namespace
 
-std::unique_ptr<Udp> open_udp(const Address& on, std::string* why) {
-    const auto failed = [&](Handle socket) -> std::unique_ptr<Udp> {
-        if (why != nullptr) {
-            *why = last_error();
+std::unique_ptr<Udp> open_udp(const Address& on, std::string* error) {
+    const auto fail = [&](Handle socket) -> std::unique_ptr<Udp> {
+        if (error != nullptr) {
+            *error = get_last_error();
         }
         if (socket != kNoSocket) {
             close_socket(socket);
         }
         return nullptr;
     };
-    if (!sockets_begun()) {
-        return failed(kNoSocket);
+    if (!initialize_sockets()) {
+        return fail(kNoSocket);
     }
     const Handle socket = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (socket == kNoSocket || !keep_from_waiting(socket)) {
-        return failed(socket);
+    if (socket == kNoSocket || !set_nonblocking(socket)) {
+        return fail(socket);
     }
-    sockaddr_in address = socket_address(on);
+    sockaddr_in address = make_socket_address(on);
     socklen_t length = sizeof(address);
     // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast)
     if (::bind(socket, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) < 0 ||
         ::getsockname(socket, reinterpret_cast<sockaddr*>(&address), &length) < 0) {
-        return failed(socket);
+        return fail(socket);
     }
     // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
-    return std::make_unique<Socket>(socket, ntohs(address.sin_port));
+    return std::make_unique<UdpSocket>(socket, ntohs(address.sin_port));
 }
 
-std::optional<Address> address_of(const std::string& machine, std::uint16_t port) {
-    if (!sockets_begun()) {
+std::optional<Address> find_address(const std::string& machine, std::uint16_t port) {
+    if (!initialize_sockets()) {
         return std::nullopt;
     }
     addrinfo hints{};

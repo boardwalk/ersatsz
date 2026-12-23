@@ -955,7 +955,7 @@ private:
 struct Elsewhere {
     Elsewhere(Wires& wires, const net::Address& at, const net::Address& host)
         : joining(std::make_unique<End>(wires, at), host, "", at.ip,
-                  net::keys_of(net::random_key())),
+                  net::make_key_pair(net::generate_random_key())),
           ahead(joining.get_link()) {}
 
     void tick(const std::map<session::Seat, sim::Input>& asked = {}) {
@@ -989,7 +989,7 @@ void checks_transport() {
     Wires wires;
     const net::Address host_at{.ip = 1, .port = session::kPort};
     session::HostTransport hosting(host, std::make_unique<End>(wires, host_at), 9,
-                                   net::keys_of(net::random_key()));
+                                   net::make_key_pair(net::generate_random_key()));
     Elsewhere one(wires, {.ip = 2, .port = 5}, host_at);
     Elsewhere two(wires, {.ip = 3, .port = 5}, host_at);
     bool two_there = true;

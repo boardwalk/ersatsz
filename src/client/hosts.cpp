@@ -72,15 +72,15 @@ net::KeyPair load_or_create_keys(const std::optional<std::filesystem::path>& fil
         std::string kept;
         std::istringstream in(files::read(*file).value_or(""));
         if (std::getline(in, kept)) {
-            if (const std::optional<net::Key> secret = net::key_of(kept)) {
-                return net::keys_of(*secret);
+            if (const std::optional<net::Key> secret = net::parse_key(kept)) {
+                return net::make_key_pair(*secret);
             }
             logging::warn(kLog, "{} does not contain a key; making a new one", file->string());
         }
     }
-    const net::KeyPair made = net::keys_of(net::random_key());
+    const net::KeyPair made = net::make_key_pair(net::generate_random_key());
     if (file) {
-        if (!files::write(*file, net::written(made.secret) + '\n', files::Readers::Owner)) {
+        if (!files::write(*file, net::format_key(made.secret) + '\n', files::Readers::Owner)) {
             logging::error(kLog, "could not save the keys to {}", file->string());
         }
     }
@@ -90,7 +90,7 @@ net::KeyPair load_or_create_keys(const std::optional<std::filesystem::path>& fil
 std::unique_ptr<net::Udp> listen_on(const ListenAddress& address) {
     net::Address on{.ip = 0, .port = address.port};
     if (!address.address.empty()) {
-        const std::optional<net::Address> found = net::address_of(address.address, address.port);
+        const std::optional<net::Address> found = net::find_address(address.address, address.port);
         if (!found) {
             logging::error(kLog, "could not resolve the address {}", address.address);
             return nullptr;
@@ -107,7 +107,7 @@ std::unique_ptr<net::Udp> listen_on(const ListenAddress& address) {
     logging::info(kLog, "listening on {}, port {}",
                   address.address.empty() ? "every address of this machine"
                                           : address.address.c_str(),
-                  socket->port());
+                  socket->get_port());
     return socket;
 }
 
@@ -119,7 +119,7 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
     }
     logging::info(kLog, "running a server without a window");
     const net::KeyPair key_pair = load_or_create_keys(keys);
-    logging::info(kLog, "the server's key is {}", net::written(key_pair.shown));
+    logging::info(kLog, "the server's key is {}", net::format_key(key_pair.public_key));
     session::HostTransport hosting(*host, std::move(socket), std::random_device()(), key_pair);
     std::signal(SIGINT, request_stop);
     std::signal(SIGTERM, request_stop);

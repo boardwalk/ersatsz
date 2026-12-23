@@ -50,7 +50,7 @@ Logins read_logins(const std::filesystem::path& user_folder) {
             realm.size() != 2 * account::Realm().size()) {
             continue;
         }
-        if (const std::optional<account::Proof> read = net::key_of(proof)) {
+        if (const std::optional<account::Proof> read = net::parse_key(proof)) {
             kept[{realm, name}] = *read;
         } else {
             kept.erase({realm, name});
@@ -63,7 +63,7 @@ Logins read_logins(const std::filesystem::path& user_folder) {
 void write_logins(const std::filesystem::path& user_folder, const Logins& kept) {
     std::string text;
     for (const auto& [key, proof] : kept) {
-        text += key.first + ' ' + key.second + ' ' + net::written(proof) + '\n';
+        text += key.first + ' ' + key.second + ' ' + net::format_key(proof) + '\n';
     }
     if (!files::write(get_logins_path(user_folder), text, files::Readers::Owner)) {
         logging::warn(kLog, "could not save the logins");
