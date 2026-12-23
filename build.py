@@ -438,7 +438,7 @@ FIDELITYFX_FILES = {
 # the same value. After an intended change to the simulation, the course, the dungeon,
 # the land or the inputs, run the check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "5524281a31e6f431"
+CHECK_CHECKSUM = "346684a52f943710"
 
 # The checksum that checks/script must print, for the results of number arithmetic in a
 # Luau script. It must also be the same on every machine.

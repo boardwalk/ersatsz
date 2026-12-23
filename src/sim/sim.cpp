@@ -201,8 +201,9 @@ struct SharedShapes {
                 .Get();
         // Only contacts with the rounded bottom hold it up.
         character_settings->mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -kCharacterRadius);
-        // Stops it from catching on the joins between pieces.
-        character_settings->mEnhancedInternalEdgeRemoval = true;
+        // Jolt's sweep ignores this, so with it on the character can stop dead
+        // where two slopes join.
+        character_settings->mEnhancedInternalEdgeRemoval = false;
     }
 
     [[nodiscard]] JPH::Ref<JPH::CharacterVirtualSettings>
