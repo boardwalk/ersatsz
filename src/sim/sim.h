@@ -213,7 +213,7 @@ public:
     void send_to_partition(const world::Position& position, std::string name, Values values = {});
 
     // Takes the object from whoever holds it.
-    void place_object(ObjectId object, const world::Position& position);
+    void put_object(ObjectId object, const world::Position& position);
 
     void add_character(CharacterId id, const world::Position& spawn,
                        std::vector<Object> held_objects = {});

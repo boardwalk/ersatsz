@@ -9,6 +9,7 @@ append
 apply
 approach
 ask
+assign
 begin
 bind
 brighten
@@ -81,7 +82,6 @@ pack
 parse
 pause
 pin
-place
 play
 poll
 pop
@@ -95,6 +95,7 @@ raise
 read
 rebuild
 receive
+redo
 refill
 release
 reload
@@ -129,7 +130,6 @@ steer
 step
 stick
 stop
-store
 submit
 swap
 take

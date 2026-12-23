@@ -6,9 +6,9 @@
 #include "logging/logging.h"
 
 #include "net/udp.h"
-#include "session/ahead.h"
-#include "session/carry.h"
 #include "session/lag.h"
+#include "session/predictor.h"
+#include "session/transport.h"
 
 #include <algorithm>
 #include <array>
@@ -96,7 +96,7 @@ bool is_simulation_message(const session::HostMessage& told) {
 
 void append_to_tape(std::optional<Tape>& tape, const session::Link& link) {
     if (tape) {
-        for (const session::HostMessage& each : link.told) {
+        for (const session::HostMessage& each : link.to_client) {
             tape->add_message(each);
         }
     }
@@ -104,7 +104,7 @@ void append_to_tape(std::optional<Tape>& tape, const session::Link& link) {
 
 void send_looks(session::Link& link, const std::map<session::Seat, game::Look>& looks) {
     for (const auto& [seat, look] : looks) {
-        link.asked.emplace_back(session::LookUpdate{.seat = seat, .look = look});
+        link.to_host.emplace_back(session::LookUpdate{.seat = seat, .look = look});
     }
 }
 
@@ -117,8 +117,8 @@ public:
         : host_(std::move(host)), keys_(load_host_keys(options)) {
         if (options.record) {
             tape_.emplace();
-            host_->link()->asked.emplace_back(session::Follow{.resend = false});
-            host_->hear();
+            host_->get_link()->to_host.emplace_back(session::Follow{.resend = false});
+            host_->receive_messages();
         }
         const bool pace = options.keep_time;
         if (socket) {
@@ -130,8 +130,8 @@ public:
     }
 
     void ask(const session::ClientMessage& asked) override {
-        host_->link()->asked.push_back(asked);
-        host_->hear();
+        host_->get_link()->to_host.push_back(asked);
+        host_->receive_messages();
     }
 
     [[nodiscard]] std::vector<session::HostMessage> take_messages() override {
@@ -145,17 +145,17 @@ public:
             tape_->begin_tick();
         }
         for (const auto& [seat, input] : asked) {
-            host_->link()->asked.emplace_back(
+            host_->get_link()->to_host.emplace_back(
                 session::Input{.seat = seat, .input = input, .tick = 0});
         }
-        send_looks(*host_->link(), looks);
+        send_looks(*host_->get_link(), looks);
         if (pacer_) {
             pacer_->wait();
         }
         if (remote_clients_) {
             remote_clients_->receive();
         }
-        host_->tick();
+        host_->run_tick();
         if (remote_clients_) {
             remote_clients_->send();
         }
@@ -170,14 +170,14 @@ public:
     }
 
     [[nodiscard]] const game::Simulation& get_simulation() const override {
-        return host_->simulation();
+        return host_->get_simulation();
     }
 
     [[nodiscard]] std::vector<std::string> get_status() const override {
         if (!remote_clients_) {
             return {};
         }
-        return {"host: " + std::to_string(remote_clients_->clients()) + " other clients"};
+        return {"host: " + std::to_string(remote_clients_->count_clients()) + " other clients"};
     }
 
     [[nodiscard]] std::optional<net::Key> get_host_key() const override {
@@ -187,8 +187,8 @@ public:
 private:
     // Records every message, and keeps those meant for the stage.
     void take_link_messages() {
-        std::deque<session::HostMessage>& from = host_->link()->told;
-        append_to_tape(tape_, *host_->link());
+        std::deque<session::HostMessage>& from = host_->get_link()->to_client;
+        append_to_tape(tape_, *host_->get_link());
         for (session::HostMessage& each : from) {
             if (!is_simulation_message(each)) {
                 messages_.push_back(std::move(each));
@@ -201,7 +201,7 @@ private:
     net::KeyPair keys_;
     std::optional<Tape> tape_;
     std::vector<session::HostMessage> messages_;
-    std::optional<session::Hosting> remote_clients_;
+    std::optional<session::HostTransport> remote_clients_;
     std::optional<Pacer> pacer_;
 };
 
@@ -219,8 +219,8 @@ public:
                    .loss = away.loss,
                    .seed = 1,
                },
-               std::make_unique<session::Reading>(away.map)),
-          ahead_(lag_.link()), keys_(load_host_keys(options)) {
+               std::make_unique<session::MessageReader>(away.map)),
+          ahead_(lag_.get_link()), keys_(load_host_keys(options)) {
         if (socket) {
             remote_clients_.emplace(*host_, std::move(socket), std::random_device()(), keys_);
             if (options.keep_time) {
@@ -229,17 +229,17 @@ public:
         }
         // Run until the host's first snapshot has made the round trip.
         constexpr int kMaxTicks = 600;
-        for (int tick = 0; tick < kMaxTicks && ahead_.simulation() == nullptr; ++tick) {
+        for (int tick = 0; tick < kMaxTicks && ahead_.get_simulation() == nullptr; ++tick) {
             this->run_tick({}, {});
         }
     }
 
     [[nodiscard]] bool has_simulation() const {
-        return ahead_.simulation() != nullptr;
+        return ahead_.get_simulation() != nullptr;
     }
 
     void ask(const session::ClientMessage& asked) override {
-        lag_.link()->asked.push_back(asked);
+        lag_.get_link()->to_host.push_back(asked);
     }
 
     [[nodiscard]] std::vector<session::HostMessage> take_messages() override {
@@ -251,11 +251,11 @@ public:
         if (tape_) {
             tape_->begin_tick();
         }
-        append_to_tape(tape_, *lag_.link());
-        std::vector<session::HostMessage> messages = ahead_.hear();
+        append_to_tape(tape_, *lag_.get_link());
+        std::vector<session::HostMessage> messages = ahead_.receive_messages();
         std::ranges::move(messages, std::back_inserter(messages_));
-        send_looks(*lag_.link(), looks);
-        ahead_.tick(asked);
+        send_looks(*lag_.get_link(), looks);
+        ahead_.run_tick(asked);
         lag_.advance();
         if (pacer_) {
             pacer_->wait();
@@ -263,7 +263,7 @@ public:
         if (remote_clients_) {
             remote_clients_->receive();
         }
-        host_->tick();
+        host_->run_tick();
         if (remote_clients_) {
             remote_clients_->send();
         }
@@ -278,21 +278,23 @@ public:
     }
 
     [[nodiscard]] const game::Simulation& get_simulation() const override {
-        return *ahead_.simulation();
+        return *ahead_.get_simulation();
     }
 
     [[nodiscard]] std::vector<std::string> get_status() const override {
-        const session::AheadStats stats = ahead_.stats();
+        const session::PredictionStats stats = ahead_.get_stats();
         std::array<char, 96> line{};
-        std::snprintf(line.data(), line.size(), "host: %llu ticks ahead, rolled back %llu times",
-                      static_cast<unsigned long long>(stats.ahead - host_->simulation().get_tick()),
-                      static_cast<unsigned long long>(stats.wrong));
+        std::snprintf(
+            line.data(), line.size(), "host: %llu ticks ahead, rolled back %llu times",
+            static_cast<unsigned long long>(stats.predicted - host_->get_simulation().get_tick()),
+            static_cast<unsigned long long>(stats.rollbacks));
         std::vector<std::string> status = {line.data()};
-        if (stats.apart > 0) {
-            status.push_back("host: " + std::to_string(stats.apart) + " ticks predicted wrongly");
+        if (stats.mismatches > 0) {
+            status.push_back("host: " + std::to_string(stats.mismatches) +
+                             " ticks predicted wrongly");
         }
-        if (lag_.crossed().garbled > 0) {
-            status.push_back("host: " + std::to_string(lag_.crossed().garbled) +
+        if (lag_.get_traffic().unreadable > 0) {
+            status.push_back("host: " + std::to_string(lag_.get_traffic().unreadable) +
                              " messages could not be sent");
         }
         return status;
@@ -305,10 +307,10 @@ public:
 private:
     std::unique_ptr<session::Server> host_;
     std::optional<Tape> tape_;
-    session::Lag lag_;
-    session::Ahead ahead_;
+    session::LaggedLink lag_;
+    session::Predictor ahead_;
     net::KeyPair keys_;
-    std::optional<session::Hosting> remote_clients_;
+    std::optional<session::HostTransport> remote_clients_;
     std::optional<Pacer> pacer_;
     std::vector<session::HostMessage> messages_;
 };
@@ -323,7 +325,7 @@ public:
           tape_(setup.record ? std::optional(Tape()) : std::nullopt),
           joining_(std::move(socket), host, setup.map, std::random_device()(),
                    load_keys(setup.user_folder), known_key_),
-          ahead_(joining_.link()), keep_time_(setup.keep_time) {}
+          ahead_(joining_.get_link()), keep_time_(setup.keep_time) {}
 
     // Returns false once connected, refused or timed out.
     [[nodiscard]] bool step(const JoinSetup& setup) {
@@ -335,8 +337,8 @@ public:
         waited_ticks_ += 1;
         if (has_simulation()) {
             // Trust the first key seen at an address.
-            if (!known_key_ && joining_.host_key()) {
-                save_known_key(setup.user_folder, address_, *joining_.host_key());
+            if (!known_key_ && joining_.get_host_key()) {
+                save_known_key(setup.user_folder, address_, *joining_.get_host_key());
             }
             phase_ = Phase::Found;
         } else if (is_lost() || waited_ticks_ > kMaxTicks) {
@@ -366,16 +368,16 @@ public:
     RemoteConnection& operator=(RemoteConnection&&) = delete;
 
     [[nodiscard]] bool has_simulation() const {
-        return ahead_.simulation() != nullptr;
+        return ahead_.get_simulation() != nullptr;
     }
     [[nodiscard]] bool is_host_local() const override {
         return false;
     }
     [[nodiscard]] std::optional<net::Key> get_host_key() const override {
-        return joining_.host_key();
+        return joining_.get_host_key();
     }
     [[nodiscard]] const char* get_failure_reason() const {
-        switch (joining_.refused()) {
+        switch (joining_.get_refusal()) {
         case net::Refusal::Protocol:
         case net::Refusal::Build:
             return "the server is running a different build of the game";
@@ -387,12 +389,12 @@ public:
         case net::Refusal::None:
             break;
         }
-        return joining_.gone() ? "the server is not answering"
-                               : "the server did not send its world";
+        return joining_.has_timed_out() ? "the server is not answering"
+                                        : "the server did not send its world";
     }
 
     void ask(const session::ClientMessage& asked) override {
-        joining_.link()->asked.push_back(asked);
+        joining_.get_link()->to_host.push_back(asked);
     }
 
     [[nodiscard]] std::vector<session::HostMessage> take_messages() override {
@@ -408,11 +410,11 @@ public:
             tape_->begin_tick();
         }
         joining_.receive();
-        append_to_tape(tape_, *joining_.link());
-        std::vector<session::HostMessage> messages = ahead_.hear();
+        append_to_tape(tape_, *joining_.get_link());
+        std::vector<session::HostMessage> messages = ahead_.receive_messages();
         std::ranges::move(messages, std::back_inserter(messages_));
-        send_looks(*joining_.link(), looks);
-        ahead_.tick(asked);
+        send_looks(*joining_.get_link(), looks);
+        ahead_.run_tick(asked);
         joining_.send();
         if (tape_) {
             tape_->add_prediction(asked, looks);
@@ -431,24 +433,25 @@ public:
     }
 
     [[nodiscard]] const game::Simulation& get_simulation() const override {
-        return *ahead_.simulation();
+        return *ahead_.get_simulation();
     }
 
     [[nodiscard]] std::vector<std::string> get_status() const override {
-        const session::AheadStats stats = ahead_.stats();
+        const session::PredictionStats stats = ahead_.get_stats();
         std::array<char, 96> line{};
         std::snprintf(line.data(), line.size(), "host: %llu ticks ahead, rolled back %llu times",
-                      static_cast<unsigned long long>(stats.ahead - stats.told),
-                      static_cast<unsigned long long>(stats.wrong));
+                      static_cast<unsigned long long>(stats.predicted - stats.confirmed),
+                      static_cast<unsigned long long>(stats.rollbacks));
         std::vector<std::string> status = {line.data()};
-        if (joining_.gone()) {
+        if (joining_.has_timed_out()) {
             status.emplace_back("host: not responding");
         }
-        if (stats.apart > 0) {
-            status.push_back("host: " + std::to_string(stats.apart) + " ticks predicted wrongly");
+        if (stats.mismatches > 0) {
+            status.push_back("host: " + std::to_string(stats.mismatches) +
+                             " ticks predicted wrongly");
         }
-        if (joining_.garbled() > 0) {
-            status.push_back("host: " + std::to_string(joining_.garbled()) +
+        if (joining_.count_unreadable() > 0) {
+            status.push_back("host: " + std::to_string(joining_.count_unreadable()) +
                              " messages could not be read");
         }
         return status;
@@ -456,7 +459,7 @@ public:
 
 private:
     [[nodiscard]] bool is_lost() const {
-        return joining_.refused() != net::Refusal::None || joining_.gone();
+        return joining_.get_refusal() != net::Refusal::None || joining_.has_timed_out();
     }
 
     enum class Phase : std::uint8_t { Finding, Found, Failed };
@@ -468,8 +471,8 @@ private:
     // Initializes the physics engine, which a local host would have done.
     game::Runtime runtime_;
     std::optional<Tape> tape_;
-    session::Joining joining_;
-    session::Ahead ahead_;
+    session::ClientTransport joining_;
+    session::Predictor ahead_;
     bool keep_time_;
     Pacer pacer_;
     std::vector<session::HostMessage> messages_;
@@ -486,7 +489,7 @@ public:
     }
 
     [[nodiscard]] bool has_simulation() const {
-        return ahead_.simulation() != nullptr;
+        return ahead_.get_simulation() != nullptr;
     }
 
     void ask(const session::ClientMessage& /*asked*/) override {}
@@ -505,7 +508,7 @@ public:
     }
 
     [[nodiscard]] const game::Simulation& get_simulation() const override {
-        return *ahead_.simulation();
+        return *ahead_.get_simulation();
     }
 
     // Prefer the look a local player predicted with: the host's copy arrived
@@ -517,13 +520,13 @@ public:
                 return said->second;
             }
         }
-        const auto told = ahead_.looks().find(character);
-        return told == ahead_.looks().end() ? std::nullopt : std::optional(told->second);
+        const auto told = ahead_.get_looks().find(character);
+        return told == ahead_.get_looks().end() ? std::nullopt : std::optional(told->second);
     }
 
     [[nodiscard]] std::vector<std::string> get_status() const override {
         std::vector<std::string> status;
-        if (const std::uint64_t apart = ahead_.stats().apart; apart > 0) {
+        if (const std::uint64_t apart = ahead_.get_stats().mismatches; apart > 0) {
             status.push_back("recording: " + std::to_string(apart) + " ticks came out differently");
         }
         if (unreadable_) {
@@ -533,7 +536,7 @@ public:
     }
 
     [[nodiscard]] bool has_diverged() const override {
-        return unreadable_ || ahead_.stats().apart > 0;
+        return unreadable_ || ahead_.get_stats().mismatches > 0;
     }
 
     // Finish the previous frame first, so that each starts where it was
@@ -547,21 +550,21 @@ public:
 
 private:
     void process_messages() {
-        std::vector<session::HostMessage> messages = ahead_.hear();
+        std::vector<session::HostMessage> messages = ahead_.receive_messages();
         for (const session::HostMessage& each : messages) {
             if (const auto* seated = std::get_if<session::SeatAssigned>(&each)) {
                 seats_[seated->entity] = seated->seat;
             }
         }
         std::ranges::move(messages, std::back_inserter(messages_));
-        link_->asked.clear();
+        link_->to_host.clear();
     }
 
     void play_between_ticks() {
         bool any = false;
         while (!queue_.empty() && !std::holds_alternative<TapeBegin>(queue_.front())) {
             if (TapeMessage* told = std::get_if<TapeMessage>(&queue_.front())) {
-                link_->told.push_back(std::move(told->message));
+                link_->to_client.push_back(std::move(told->message));
                 any = true;
             }
             queue_.pop_front();
@@ -577,10 +580,10 @@ private:
             TapeItem item = std::move(queue_.front());
             queue_.pop_front();
             if (TapeMessage* told = std::get_if<TapeMessage>(&item)) {
-                link_->told.push_back(std::move(told->message));
+                link_->to_client.push_back(std::move(told->message));
             } else if (const TapePrediction* ahead = std::get_if<TapePrediction>(&item)) {
                 process_messages();
-                ahead_.tick(ahead->inputs);
+                ahead_.run_tick(ahead->inputs);
                 for (const auto& [seat, look] : ahead->looks) {
                     predicted_looks_[seat] = look;
                 }
@@ -602,9 +605,9 @@ private:
 
     // Initializes the physics engine, as there is no host to do so.
     game::Runtime runtime_;
-    session::Reading reading_;
+    session::MessageReader reading_;
     std::shared_ptr<session::Link> link_;
-    session::Ahead ahead_;
+    session::Predictor ahead_;
     std::deque<TapeItem> queue_;
     std::vector<session::HostMessage> messages_;
     bool unreadable_ = false;

@@ -7,26 +7,26 @@ namespace session {
 
 Replica::Replica(std::unique_ptr<game::FollowerWorld> world) : world_(std::move(world)) {}
 
-bool Replica::began(const FollowStarted& began) {
-    bool good = true;
-    for (const game::Change& each : began.changes) {
-        good = world_->apply_change(each) && good;
+bool Replica::start(const FollowStarted& message) {
+    bool succeeded = true;
+    for (const game::Change& each : message.changes) {
+        succeeded = world_->apply_change(each) && succeeded;
     }
-    world_->reset_to_tick(began.tick);
-    for (const game::Part& each : began.parts) {
+    world_->reset_to_tick(message.tick);
+    for (const game::Part& each : message.parts) {
         world_->put_part(each);
     }
-    holds_ = began.held_parts;
-    std::ranges::sort(holds_);
-    begun_ = good;
-    return begun_;
+    held_parts_ = message.held_parts;
+    std::ranges::sort(held_parts_);
+    started_ = succeeded;
+    return started_;
 }
 
-bool Replica::ready_for(const TickUpdate& ticked) const {
-    return begun_ && ticked.tick == world_->get_simulation().get_tick() + 1;
+bool Replica::can_apply(const TickUpdate& update) const {
+    return started_ && update.tick == world_->get_simulation().get_tick() + 1;
 }
 
-bool Replica::change(const game::Change& change) {
+bool Replica::apply_change(const game::Change& change) {
     return world_->apply_change(change);
 }
 
@@ -34,48 +34,47 @@ void Replica::step(const game::Inputs& inputs, const game::Rules& rules) {
     world_->step(inputs, rules);
 }
 
-bool Replica::ticked(const TickUpdate& ticked) {
-    if (!ready_for(ticked)) {
+bool Replica::apply_tick(const TickUpdate& update) {
+    if (!can_apply(update)) {
         return false;
     }
-    // In the order the host did it: see TickUpdate.
-    const auto holds = [this](game::PartId part) {
-        const auto at = std::ranges::lower_bound(holds_, part);
-        if (at == holds_.end() || *at != part) {
-            holds_.insert(at, part);
+    const auto add_held_part = [this](game::PartId part) {
+        const auto at = std::ranges::lower_bound(held_parts_, part);
+        if (at == held_parts_.end() || *at != part) {
+            held_parts_.insert(at, part);
         }
     };
-    for (const game::PartId each : ticked.dropped_parts) {
-        std::erase(holds_, each);
+    for (const game::PartId each : update.dropped_parts) {
+        std::erase(held_parts_, each);
         world_->drop_part(each);
     }
-    bool good = true;
-    for (const game::Change& each : ticked.changes) {
-        good = change(each) && good;
+    bool succeeded = true;
+    for (const game::Change& each : update.changes) {
+        succeeded = apply_change(each) && succeeded;
     }
-    for (const game::Part& each : ticked.full_parts) {
-        holds(each.objects.column);
+    for (const game::Part& each : update.full_parts) {
+        add_held_part(each.objects.column);
         world_->put_part(each);
     }
-    for (const game::PartId each : ticked.empty_parts) {
-        holds(each);
+    for (const game::PartId each : update.empty_parts) {
+        add_held_part(each);
     }
-    // Whatever is in a part it does not hold is not its to keep.
-    world_->keep_only(holds_);
-    for (const game::Change& each : ticked.start_changes) {
-        good = change(each) && good;
+    // Ticks can move characters into parts that are not held.
+    world_->keep_only(held_parts_);
+    for (const game::Change& each : update.start_changes) {
+        succeeded = apply_change(each) && succeeded;
     }
-    step(ticked.inputs, ticked.rules);
-    for (const game::Part& each : ticked.full_parts_after) {
+    step(update.inputs, update.rules);
+    for (const game::Part& each : update.full_parts_after) {
         world_->put_part(each);
     }
-    return good && world_->get_simulation().hash(holds_) == ticked.hash;
+    return succeeded && world_->get_simulation().hash(held_parts_) == update.hash;
 }
 
-bool Replica::match(const Replica& other) {
-    begun_ = other.begun_ && world_->copy_from(*other.world_);
-    holds_ = other.holds_;
-    return begun_;
+bool Replica::copy_from(const Replica& other) {
+    started_ = other.started_ && world_->copy_from(*other.world_);
+    held_parts_ = other.held_parts_;
+    return started_;
 }
 
 } // namespace session

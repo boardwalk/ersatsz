@@ -5,7 +5,7 @@
 #include "game/simulation_types.h"
 #include "land/map_land.h"
 #include "places/places.h"
-#include "session/said.h"
+#include "session/messages.h"
 
 #include <memory>
 #include <string>
@@ -31,7 +31,7 @@ using HostMessage =
 
 namespace game {
 
-// Returns nothing unless `told` is a WorldInfo. `kinds` must match the host's,
+// Returns nothing unless `message` is a WorldInfo. `kinds` must match the host's,
 // and by default are loaded from assets.
 [[nodiscard]] std::unique_ptr<FollowerWorld>
 create_follower_world(const session::HostMessage& message);

@@ -4,7 +4,7 @@
 #include "game/level.h"
 #include "game/simulation_types.h"
 #include "places/places.h"
-#include "session/said.h"
+#include "session/messages.h"
 #include "world/level.h"
 #include "world/position.h"
 
@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-// The game's own messages between client and host (session/said.h has the
+// The game's own messages between client and host (session/messages.h has the
 // rest). kName is part of the format. A host with a saved world has accounts:
 // a seat logs in, then joins as one of its account's characters. On other
 // hosts, characters are new and have no names.

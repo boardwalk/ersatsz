@@ -20,7 +20,7 @@ public:
     ColumnStore(store::Store* store, std::function<void(const sim::ColumnContents&)> on_wake);
 
     [[nodiscard]] sim::ColumnContents load(world::Sector column) override;
-    void store(sim::ColumnContents contents, bool replace) override;
+    void save(sim::ColumnContents contents, bool replace) override;
 
     // Adds all changed columns to `batch`, or every column if `lost`: an
     // earlier write failed. `in_simulation` is what the simulation has now.

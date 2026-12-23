@@ -1134,8 +1134,8 @@ bool objects_are_owned() {
                simulation.get_held_objects(kOther).empty(),
            "a character that is back does not hold just what it held");
     // Laid down, it is the other's to take.
-    simulation.place_object(simulation.get_held_objects(kWho).front().id,
-                            world::moved(at, {12.0F, 0.0F, 0.0F}));
+    simulation.put_object(simulation.get_held_objects(kWho).front().id,
+                          world::moved(at, {12.0F, 0.0F, 0.0F}));
     steps(2);
     expect(lying(simulation.save(), "key") == 1, "an object laid down does not lie there");
     static_cast<void>(simulation.remove_character(kOther));

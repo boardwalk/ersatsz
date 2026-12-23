@@ -5,62 +5,47 @@
 #include <memory>
 #include <vector>
 
-// What a client has of a host that is somewhere else: nothing of the
-// host's own, only what it is told over a link (session/link.h).
 namespace session {
 
-// A simulation kept in step with a host's by what the host tells a client
-// that follows it (Follow), and by nothing else. It has the game's world
-// as one that follows begins with it (game::FollowerWorld); it is begun from
-// how the host's simulation stood (FollowStarted), and then given each tick
-// (TickUpdate). After each it stands as the host's did after that tick.
-//
-// What is done between ticks, what is asked in one and what a snapshot
-// holds are the game's, handed on unopened.
+// A client's simulation, changed only by what the host sends.
 class Replica {
 public:
     explicit Replica(std::unique_ptr<game::FollowerWorld> world);
 
-    // Begins as the host's simulation stood. False if that cannot be done.
-    [[nodiscard]] bool began(const FollowStarted& began);
-    [[nodiscard]] bool begun() const {
-        return begun_;
+    // Returns false if a change cannot be applied.
+    [[nodiscard]] bool start(const FollowStarted& message);
+    [[nodiscard]] bool is_started() const {
+        return started_;
     }
 
-    // Whether a tick can be taken yet: it is the one after the last.
-    [[nodiscard]] bool ready_for(const TickUpdate& ticked) const;
+    [[nodiscard]] bool can_apply(const TickUpdate& update) const;
 
-    // One tick, as the host took it. False if the simulation does not come
-    // out as the host's did, which nothing but a fault brings about: the
-    // tick could not be taken yet, or the two have come apart.
-    [[nodiscard]] bool ticked(const TickUpdate& ticked);
+    // Returns false if the result differs from the host's, which is always a
+    // bug.
+    [[nodiscard]] bool apply_tick(const TickUpdate& update);
 
-    // The parts of a tick, for a simulation that looks ahead of the host:
-    // one thing done between ticks, which is false if it cannot be done;
-    // and one tick taken with what is asked.
-    [[nodiscard]] bool change(const game::Change& change);
+    // These two are for predicting ticks.
+    [[nodiscard]] bool apply_change(const game::Change& change);
     void step(const game::Inputs& inputs, const game::Rules& rules);
 
-    // Makes this stand as another does. False if that cannot be done.
-    [[nodiscard]] bool match(const Replica& other);
+    [[nodiscard]] bool copy_from(const Replica& other);
 
-    [[nodiscard]] const game::Simulation& simulation() const {
+    [[nodiscard]] const game::Simulation& get_simulation() const {
         return world_->get_simulation();
     }
-    // The game's world, for the game's own to look at.
-    [[nodiscard]] const game::FollowerWorld& world() const {
+    [[nodiscard]] const game::FollowerWorld& get_world() const {
         return *world_;
     }
 
-    // The parts of the simulation it holds, lowest first.
-    [[nodiscard]] const std::vector<game::PartId>& holds() const {
-        return holds_;
+    [[nodiscard]] const std::vector<game::PartId>& get_held_parts() const {
+        return held_parts_;
     }
 
 private:
     std::unique_ptr<game::FollowerWorld> world_;
-    bool begun_ = false;
-    std::vector<game::PartId> holds_;
+    bool started_ = false;
+    // Lowest first.
+    std::vector<game::PartId> held_parts_;
 };
 
 } // namespace session

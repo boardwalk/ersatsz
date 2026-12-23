@@ -55,7 +55,7 @@ std::optional<TapePrediction> take_prediction(std::string_view& bytes) {
     for (std::uint32_t i = 0; asked && i < *asked; ++i) {
         const std::optional<std::string_view> wire = take_bytes(bytes);
         const std::optional<session::ClientMessage> read =
-            wire ? session::asked_of(*wire) : std::nullopt;
+            wire ? session::decode_client_message(*wire) : std::nullopt;
         const session::Input* input = read ? std::get_if<session::Input>(&*read) : nullptr;
         if (input == nullptr) {
             return std::nullopt;
@@ -66,7 +66,7 @@ std::optional<TapePrediction> take_prediction(std::string_view& bytes) {
     for (std::uint32_t i = 0; looks && i < *looks; ++i) {
         const std::optional<std::string_view> wire = take_bytes(bytes);
         const std::optional<session::ClientMessage> read =
-            wire ? session::asked_of(*wire) : std::nullopt;
+            wire ? session::decode_client_message(*wire) : std::nullopt;
         const session::LookUpdate* looked =
             read ? std::get_if<session::LookUpdate>(&*read) : nullptr;
         if (looked == nullptr) {
@@ -81,7 +81,7 @@ std::optional<TapePrediction> take_prediction(std::string_view& bytes) {
 
 void Tape::add_message(const session::HostMessage& told) {
     // A level without a recipe cannot be serialized, so it cannot be replayed.
-    const std::string wire = session::wire_of(told);
+    const std::string wire = session::encode_message(told);
     if (!wire.empty()) {
         bytes_.push_back(kMessage);
         put_bytes(bytes_, wire);
@@ -101,12 +101,12 @@ void Tape::add_prediction(const std::map<session::Seat, game::Input>& asked,
     bytes_.push_back(kPrediction);
     put_count(bytes_, asked.size());
     for (const auto& [seat, input] : asked) {
-        put_bytes(bytes_, session::wire_of(session::ClientMessage(
+        put_bytes(bytes_, session::encode_message(session::ClientMessage(
                               session::Input{.seat = seat, .input = input, .tick = 0})));
     }
     put_count(bytes_, looks.size());
     for (const auto& [seat, look] : looks) {
-        put_bytes(bytes_, session::wire_of(session::ClientMessage(
+        put_bytes(bytes_, session::encode_message(session::ClientMessage(
                               session::LookUpdate{.seat = seat, .look = look})));
     }
 }
@@ -115,7 +115,8 @@ std::string Tape::take() {
     return std::exchange(bytes_, {});
 }
 
-bool read_tape(std::string_view bytes, session::Reading& reading, std::deque<TapeItem>& items) {
+bool read_tape(std::string_view bytes, session::MessageReader& reading,
+               std::deque<TapeItem>& items) {
     while (!bytes.empty()) {
         const char kind = bytes.front();
         bytes.remove_prefix(1);
@@ -125,7 +126,7 @@ bool read_tape(std::string_view bytes, session::Reading& reading, std::deque<Tap
             items.emplace_back(TapeEnd{});
         } else if (kind == kMessage) {
             const std::optional<std::string_view> wire = take_bytes(bytes);
-            std::optional<session::HostMessage> told = wire ? reading.told(*wire) : std::nullopt;
+            std::optional<session::HostMessage> told = wire ? reading.decode(*wire) : std::nullopt;
             if (!told) {
                 return false;
             }

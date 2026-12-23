@@ -995,8 +995,8 @@ public:
         return objects_;
     }
 
-    void place_object(ObjectId object, const world::Position& position) {
-        objects_.place_object(object, position);
+    void put_object(ObjectId object, const world::Position& position) {
+        objects_.put_object(object, position);
         update_surroundings();
     }
 
@@ -1433,8 +1433,8 @@ void Simulation::send_to_partition(const world::Position& position, std::string 
     state_->send_to_partition(position, std::move(name), std::move(values));
 }
 
-void Simulation::place_object(ObjectId object, const world::Position& position) {
-    state_->place_object(object, position);
+void Simulation::put_object(ObjectId object, const world::Position& position) {
+    state_->put_object(object, position);
 }
 
 void Simulation::add_character(CharacterId id, const world::Position& spawn,

@@ -281,7 +281,7 @@ public:
                    : found->second;
     }
 
-    void store(ColumnContents contents, bool replace) override {
+    void save(ColumnContents contents, bool replace) override {
         ColumnContents& existing = columns_[contents.column];
         if (replace) {
             existing = std::move(contents);
@@ -301,7 +301,7 @@ public:
     [[nodiscard]] ColumnContents load(world::Sector column) override {
         return {.column = column, .values = {}, .objects = {}};
     }
-    void store(ColumnContents /*contents*/, bool /*replace*/) override {}
+    void save(ColumnContents /*contents*/, bool /*replace*/) override {}
 };
 
 } // namespace
@@ -559,7 +559,7 @@ void Objects::unload_column(world::Sector column) {
     columns_.erase(column);
     const bool was_awake = awake_.contains(column);
     if (was_awake || !contents.objects.empty()) {
-        storage_->store(std::move(contents), was_awake);
+        storage_->save(std::move(contents), was_awake);
     }
 }
 
@@ -609,7 +609,7 @@ void Objects::send_to_partition(const world::Position& position, std::string nam
     });
 }
 
-void Objects::place_object(ObjectId id, const world::Position& position) {
+void Objects::put_object(ObjectId id, const world::Position& position) {
     if (find_object(id) != nullptr) {
         Object object = take(id);
         object.owner = 0;

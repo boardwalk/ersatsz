@@ -433,25 +433,25 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     }
 }
 
-void Host::run_by(session::Server& server) {
+void Host::set_server(session::Server& server) {
     server_ = &server;
 }
 
 // Sent without holes, because the client hears of nearby sites separately.
-void Host::came(session::ClientId client) {
+void Host::add_client(session::ClientId client) {
     WorldInfo info{.recipe = recipe_, .level = level_};
     if (info.level.land) {
         info.level.land->holes.clear();
     }
-    server_->tell(client, std::move(info));
-    server_->tell(client, AccountsInfo{
+    server_->send(client, std::move(info));
+    server_->send(client, AccountsInfo{
                               .enabled = has_accounts(),
                               .realm = world_ ? world_->realm : account::Realm(),
                           });
     client_sites_[client];
 }
 
-void Host::went(session::ClientId client) {
+void Host::remove_client(session::ClientId client) {
     const auto belongs_to_client = [&](const std::unique_ptr<ActivePlayer>& each) {
         return each->client == client;
     };
@@ -465,11 +465,11 @@ void Host::went(session::ClientId client) {
 }
 
 // Returns the changes that give the client exactly the sites over `parts`.
-std::vector<Change> Host::holding(session::ClientId client, const std::vector<PartId>& parts,
-                                  bool anew) {
+std::vector<Change> Host::collect_follower_changes(session::ClientId client,
+                                                   const std::vector<PartId>& parts, bool all) {
     update_standing_sites();
     ClientSites& sites = client_sites_[client];
-    if (anew) {
+    if (all) {
         sites.followed.clear();
     } else if (sites.followed_stamp == last_stamp_ && sites.followed_parts == parts) {
         return {};
@@ -506,7 +506,7 @@ std::vector<Change> Host::holding(session::ClientId client, const std::vector<Pa
     return changes;
 }
 
-void Host::asks(Inputs& inputs) {
+void Host::add_inputs(Inputs& inputs) {
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         if (active->walker && !active->out_of_world) {
             inputs[active->character] = active->walker->input(*simulation_, active->character);
@@ -514,12 +514,12 @@ void Host::asks(Inputs& inputs) {
     }
 }
 
-Rules Host::rules() const {
+Rules Host::get_rules() const {
     return {.characters_collide = true};
 }
 
 // Players' trails are updated once a second.
-void Host::ticked() {
+void Host::finish_tick() {
     handle_rule_messages();
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         if (!active->out_of_world) {
@@ -537,7 +537,7 @@ void Host::ticked() {
 // There is no server yet during construction.
 void Host::report_change(Change change, std::optional<std::vector<PartId>> touched) {
     if (server_ != nullptr) {
-        server_->did(std::move(change), std::move(touched));
+        server_->add_change(std::move(change), std::move(touched));
     }
 }
 
@@ -613,7 +613,7 @@ void Host::add_groups_through_portals(PartId column, const std::map<PartId, std:
 // Groups cannot affect each other within a tick (sim/objects.h). Players also
 // hold the groups behind nearby portals, to see and walk through them.
 std::vector<std::vector<PartId>>
-Host::parts(const std::vector<std::vector<Entity>>& players) const {
+Host::find_parts_in_reach(const std::vector<std::vector<Entity>>& players) const {
     const ColumnGroups groups = find_groups(simulation_->find_waking_columns());
     std::vector<std::vector<PartId>> result;
     for (const std::vector<Entity>& each : players) {
@@ -657,7 +657,7 @@ std::optional<account::Account> Host::get_account(session::ClientId client, Seat
 }
 
 bool Host::has_permission(session::ClientId client, Seat seat, std::string_view flag) const {
-    if (!has_accounts() || server_->trusted(client)) {
+    if (!has_accounts() || server_->is_trusted(client)) {
         return true;
     }
     const std::optional<account::Account> account = get_account(client, seat);
@@ -672,8 +672,8 @@ void Host::log_in(session::ClientId client, const Login& login) {
     constexpr std::uint64_t kLongestWait = std::uint64_t{60} * kTicksPerSecond;
     ClientInfo& info = clients_[client];
     const auto deny = [&] {
-        info.failed_logins += server_->trusted(client) ? 0 : 1;
-        server_->tell(client, LoginDenied{.seat = login.seat});
+        info.failed_logins += server_->is_trusted(client) ? 0 : 1;
+        server_->send(client, LoginDenied{.seat = login.seat});
     };
     // A seat that is playing cannot change accounts.
     if (find_player_in_seat(client, login.seat) != nullptr) {
@@ -690,11 +690,11 @@ void Host::log_in(session::ClientId client, const Login& login) {
     account::Account account = load_account(*name).value_or(account::Account());
     account::Kept saved_proof{};
     if (account.proof_hash.bytes.size() == saved_proof.size()) {
-        const bool limited = !server_->trusted(client);
+        const bool limited = !server_->is_trusted(client);
         const std::uint64_t now = simulation_->get_tick();
         if (const auto delay = login_delays_.find(*name);
             limited && delay != login_delays_.end() && now < delay->second.until_tick) {
-            server_->tell(client, LoginDenied{.seat = login.seat, .wait = true});
+            server_->send(client, LoginDenied{.seat = login.seat, .wait = true});
             return;
         }
         std::ranges::copy(account.proof_hash.bytes, saved_proof.begin());
@@ -717,7 +717,7 @@ void Host::log_in(session::ClientId client, const Login& login) {
         account.proof_hash.bytes.assign(proof_hash.begin(), proof_hash.end());
         save_account(account);
     }
-    server_->tell(client, LoginAccepted{
+    server_->send(client, LoginAccepted{
                               .seat = login.seat,
                               .name = account.name,
                               .flags = account.flags,
@@ -913,10 +913,10 @@ std::vector<CharacterInfo> Host::load_characters(const account::Account& account
     return owned;
 }
 
-void Host::asked(session::ClientId client, const session::ClientMessage& message) {
+void Host::handle_message(session::ClientId client, const session::ClientMessage& message) {
     if (const ListCharacters* list = std::get_if<ListCharacters>(&message)) {
         const std::optional<account::Account> account = get_account(client, list->seat);
-        server_->tell(client, CharacterList{
+        server_->send(client, CharacterList{
                                   .seat = list->seat,
                                   .characters = account ? load_characters(*account)
                                                         : std::vector<CharacterInfo>(),
@@ -974,7 +974,7 @@ void Host::join_player(session::ClientId client, const Join& request) {
         refusal = std::string();
     }
     if (refusal) {
-        server_->tell(client, JoinRefused{.seat = request.seat, .reason = *refusal});
+        server_->send(client, JoinRefused{.seat = request.seat, .reason = *refusal});
         return;
     }
     auto active = std::make_unique<ActivePlayer>();
@@ -1011,8 +1011,8 @@ void Host::join_player(session::ClientId client, const Join& request) {
     if (bot_ && !world_ && !level_.circuit.empty()) {
         joined.walker.emplace(level_.circuit);
     }
-    server_->seat(client, joined.seat, joined.character);
-    server_->tell(client, Welcome{
+    server_->assign_seat(client, joined.seat, joined.character);
+    server_->send(client, Welcome{
                               .seat = joined.seat,
                               .number = number,
                               .name = player.name,
@@ -1116,7 +1116,7 @@ void Host::remove_player(session::ClientId client, Seat seat) {
         absent_trails_.insert_or_assign(active->player.number, active->player.trail);
     }
     std::erase_if(players_, [&](const auto& each) { return each.get() == active; });
-    server_->unseat(client, seat);
+    server_->clear_seat(client, seat);
 }
 
 bool Host::is_clear_of_others(const ActivePlayer& active, const world::Position& at) const {
@@ -1141,7 +1141,7 @@ void Host::put_back_objects(sim::CharacterId character) {
         const world::Position& at = level_.contents.at(static_cast<std::size_t>(*index)).at;
         report_change(ObjectPlaced{.object = held.id, .at = at},
                       std::vector{get_character_column(character), get_column(at)});
-        simulation_->place_object(held.id, at);
+        simulation_->put_object(held.id, at);
     }
 }
 
@@ -1302,7 +1302,7 @@ void Host::send_sites_to(session::ClientId client, ClientSites& sites) {
         if (site != nullptr && get_distance(site->extent, sites.positions) <= kKeepShownWithin) {
             return false;
         }
-        server_->tell(client, SiteHidden{.number = shown.first});
+        server_->send(client, SiteHidden{.number = shown.first});
         return true;
     });
     std::map<std::uint32_t, const places::PlacedSite*> nearby;
@@ -1326,7 +1326,7 @@ void Host::send_sites_to(session::ClientId client, ClientSites& sites) {
         if (was_shown ? old->second == current : distance > kShowWithin) {
             continue;
         }
-        server_->tell(
+        server_->send(
             client,
             SiteShown{
                 .site = current.whole ? site : places::placed_outside(number, site.placement),

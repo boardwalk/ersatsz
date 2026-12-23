@@ -23,7 +23,7 @@ using Entity = sim::CharacterId;
 using sim::Simulation;
 
 // A client may hold only some parts. A part matches the host's if every part
-// it can affect in a tick is there too (session::Game::parts).
+// it can affect in a tick is there too (session::Game::find_parts_in_reach).
 using PartId = world::Sector;
 using Part = sim::ColumnSnapshot;
 

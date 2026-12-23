@@ -67,7 +67,7 @@ sim::ColumnContents ColumnStore::load(world::Sector column) {
     return loaded;
 }
 
-void ColumnStore::store(sim::ColumnContents contents, bool replace) {
+void ColumnStore::save(sim::ColumnContents contents, bool replace) {
     const world::Sector column = contents.column;
     if (!replace) {
         // New objects over a sleeping column, to add to what is there.

@@ -1,0 +1,120 @@
+#include "session/transport.h"
+
+#include "net/connection.h"
+
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace session {
+
+namespace {
+
+// In bytes. Anything larger does not fit in a packet, so it is sent in order.
+constexpr std::size_t kMaxLooseSize = 1000;
+constexpr std::size_t kMaxClients = 64;
+
+} // namespace
+
+HostTransport::HostTransport(Server& host, std::unique_ptr<net::Datagrams> datagrams,
+                             std::uint64_t seed, const net::KeyPair& own)
+    : host_(host),
+      server_(std::move(datagrams), kBuild, seed, own, kMaxClients, build_wire_dictionary()) {}
+
+void HostTransport::receive() {
+    server_.receive();
+    for (const std::uint64_t id : server_.came()) {
+        links_.emplace(id, host_.connect());
+    }
+    for (const auto& [id, link] : links_) {
+        net::Connection* connection = server_.connection(id);
+        if (connection == nullptr) {
+            continue;
+        }
+        for (const bool loose : {false, true}) {
+            for (const std::string& wire :
+                 loose ? connection->received_loose() : connection->received()) {
+                if (const std::optional<ClientMessage> message = decode_client_message(wire)) {
+                    link->to_host.push_back(*message);
+                }
+            }
+        }
+    }
+    const std::vector<std::uint64_t> disconnected = server_.went();
+    // Handle their last messages before they leave.
+    if (!disconnected.empty()) {
+        host_.receive_messages();
+    }
+    for (const std::uint64_t id : disconnected) {
+        const auto link = links_.find(id);
+        if (link != links_.end()) {
+            host_.disconnect(*link->second);
+            links_.erase(link);
+        }
+    }
+}
+
+void HostTransport::send() {
+    for (const auto& [id, link] : links_) {
+        net::Connection* connection = server_.connection(id);
+        if (connection == nullptr) {
+            link->to_client.clear();
+            continue;
+        }
+        for (; !link->to_client.empty(); link->to_client.pop_front()) {
+            const HostMessage& message = link->to_client.front();
+            std::string wire = encode_message(message);
+            if (wire.empty()) {
+                continue;
+            }
+            if (can_be_lost(message) && wire.size() <= kMaxLooseSize) {
+                connection->send_loose(std::move(wire));
+            } else {
+                connection->send(wire);
+            }
+        }
+    }
+    server_.send();
+}
+
+ClientTransport::ClientTransport(std::unique_ptr<net::Datagrams> datagrams,
+                                 const net::Address& host, std::string map_path, std::uint64_t seed,
+                                 const net::KeyPair& own, std::optional<net::Key> expected)
+    : client_(std::move(datagrams), host, kBuild, seed, own, expected, build_wire_dictionary()),
+      reader_(std::move(map_path)), link_(std::make_shared<Link>()) {}
+
+void ClientTransport::receive() {
+    client_.receive();
+    net::Connection* connection = client_.connection();
+    if (connection == nullptr) {
+        return;
+    }
+    // Ordered messages first, because a tick may need a site that came in one.
+    for (const bool loose : {false, true}) {
+        for (const std::string& wire :
+             loose ? connection->received_loose() : connection->received()) {
+            if (std::optional<HostMessage> message = reader_.decode(wire)) {
+                link_->to_client.push_back(std::move(*message));
+            } else {
+                unreadable_ += 1;
+            }
+        }
+    }
+}
+
+void ClientTransport::send() {
+    if (net::Connection* connection = client_.connection()) {
+        for (; !link_->to_host.empty(); link_->to_host.pop_front()) {
+            const ClientMessage& message = link_->to_host.front();
+            std::string wire = encode_message(message);
+            if (can_be_lost(message) && wire.size() <= kMaxLooseSize) {
+                connection->send_loose(std::move(wire));
+            } else {
+                connection->send(wire);
+            }
+        }
+    }
+    client_.send();
+}
+
+} // namespace session

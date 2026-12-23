@@ -590,7 +590,7 @@ MODULES = [
     # The game's own side of a session: what it says, what it does to its
     # simulation, and how one that follows makes its world.
     Module("game", libraries=("Luau",)),
-    # The machinery of a session: links, following, looking ahead, carrying.
+    # Sessions: links, following, predicting and the network.
     Module("session"),
     # The transport: how bytes get between machines.
     Module("net", libraries=("monocypher", "zstd")),
@@ -1884,25 +1884,22 @@ def source_files(*suffixes: str) -> list[Path]:
     return sorted(p for m in MODULES for p in m.dir.rglob("*") if p.suffix in suffixes)
 
 
-# The line between the machinery of a session and the game (src/game/seam.h).
-# The machinery is everything under src/session, and the client's ways to a
-# host and its tape. It may include, of the game's, only the headers that
-# are the seam; and it may name nothing of the simulation's, the world's or
-# the accounts', and of the game's only what the seam is for.
-MACHINERY = ["src/session/*.h", "src/session/*.cpp", "src/client/host_connection.*", "src/client/tape.*"]
+# Keeps the session code apart from the game: it may use only SEAM_NAMES, from
+# SEAM_HEADERS, and nothing from GAME_NAMESPACES. See src/game/seam.h.
+SESSION_FILES = ["src/session/*.h", "src/session/*.cpp", "src/client/host_connection.*", "src/client/tape.*"]
 SEAM_HEADERS = {"game/seam.h", "game/simulation_types.h", "game/encoding.h"}
 SEAM_NAMES = {
     "Input", "Inputs", "Rules", "Snapshot", "Entity", "Simulation", "Runtime", "kTicksPerSecond",
     "PartId", "Part", "get_part", "merge_inputs", "predict_input", "Change", "Look", "FollowerWorld",
     "create_follower_world", "can_encode", "MessageRestorer", "encode", "decode",
 }  # fmt: skip
-NOT_THE_MACHINERYS = ("sim", "world", "land", "dungeon", "places", "account", "store", "bot", "physics", "view", "render")
+GAME_NAMESPACES = ("sim", "world", "land", "dungeon", "places", "account", "store", "bot", "physics", "view", "render")
 
 
 def check_seam() -> None:
-    """Fail if the machinery of a session reaches past the seam into the game."""
+    """Fail if the session code uses more of the game than the seam."""
     wrong = []
-    files = sorted({path for pattern in MACHINERY for path in ROOT.glob(pattern)})
+    files = sorted({path for pattern in SESSION_FILES for path in ROOT.glob(pattern)})
     for path in files:
         where = path.relative_to(ROOT).as_posix()
         for number, line in enumerate(path.read_text().splitlines(), start=1):
@@ -1910,29 +1907,29 @@ def check_seam() -> None:
             included = re.match(r'\s*#include "([^"]+)"', code)
             if included:
                 header = included.group(1)
-                if header.split("/")[0] in (*NOT_THE_MACHINERYS, "game", "interface") and (
+                if header.split("/")[0] in (*GAME_NAMESPACES, "game", "interface") and (
                     header not in SEAM_HEADERS
                 ):
                     wrong.append(f"{where}:{number}: includes {header}")
                 continue
-            for space in NOT_THE_MACHINERYS:
+            for space in GAME_NAMESPACES:
                 if re.search(rf"\b{space}::", code):
-                    wrong.append(f"{where}:{number}: names something of {space}::")
+                    wrong.append(f"{where}:{number}: uses {space}::")
             for name in re.findall(r"\bgame::(\w+)", code):
                 if name not in SEAM_NAMES:
-                    wrong.append(f"{where}:{number}: names game::{name}, which is not the seam's")
+                    wrong.append(f"{where}:{number}: uses game::{name}, which is not in SEAM_NAMES")
     if wrong:
         print("\n".join(wrong))
         fail(
-            f"the machinery of a session reaches into the game in {len(wrong)} places: "
+            f"the session code uses more of the game than it may in {len(wrong)} places: "
             "see src/game/seam.h"
         )
-    print(f"the seam: {len(files)} files of the machinery keep to it")
+    print(f"session code: {len(files)} files use only the seam")
 
 
 # The code converted to plain names and short comments, as the start of each
 # path. The rest is linted without those two rules until it is converted.
-CONVERTED = ("src/client/", "src/fetch/", "src/game/", "src/sim/")
+CONVERTED = ("src/client/", "src/fetch/", "src/game/", "src/session/", "src/sim/")
 
 # Yes-or-no functions may start with one of PREFIXES instead of a verb. Names
 # that a library or a base class chose are left alone.

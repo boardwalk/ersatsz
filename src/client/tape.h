@@ -43,7 +43,7 @@ using TapeItem = std::variant<TapeMessage, TapeBegin, TapeEnd, TapePrediction>;
 
 // Appends to `items`. Returns false at the first item it cannot read, keeping
 // those before it.
-[[nodiscard]] bool read_tape(std::string_view bytes, session::Reading& reading,
+[[nodiscard]] bool read_tape(std::string_view bytes, session::MessageReader& reading,
                              std::deque<TapeItem>& items);
 
 } // namespace client

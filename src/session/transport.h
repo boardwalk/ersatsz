@@ -1,0 +1,83 @@
+#pragma once
+
+#include "net/peer.h"
+#include "session/link.h"
+#include "session/server.h"
+#include "session/wire.h"
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+
+// Connects links over the network. Messages that can be lost are sent loose,
+// and the rest in order.
+namespace session {
+
+// Only equal builds can play together. Raise it when messages or the
+// simulation change. Nothing checks this.
+constexpr std::uint64_t kBuild = 20;
+
+constexpr std::uint16_t kPort = 24642;
+
+// Gives every client that connects a link to the host.
+class HostTransport {
+public:
+    // Clients recognize the host by its keys.
+    HostTransport(Server& host, std::unique_ptr<net::Datagrams> datagrams, std::uint64_t seed,
+                  const net::KeyPair& own);
+
+    // Call these before and after each tick.
+    void receive();
+    void send();
+
+    [[nodiscard]] std::size_t count_clients() const {
+        return links_.size();
+    }
+
+private:
+    Server& host_;
+    net::Server server_;
+    std::map<std::uint64_t, std::shared_ptr<Link>> links_;
+};
+
+// A link to a host on another machine.
+class ClientTransport {
+public:
+    // `expected` is the host's key, if the client has met it before.
+    ClientTransport(std::unique_ptr<net::Datagrams> datagrams, const net::Address& host,
+                    std::string map_path, std::uint64_t seed, const net::KeyPair& own,
+                    std::optional<net::Key> expected = std::nullopt);
+
+    [[nodiscard]] const std::shared_ptr<Link>& get_link() const {
+        return link_;
+    }
+
+    void receive();
+    void send();
+
+    [[nodiscard]] bool is_connected() {
+        return client_.connection() != nullptr;
+    }
+    [[nodiscard]] net::Refusal get_refusal() const {
+        return client_.refused();
+    }
+    [[nodiscard]] bool has_timed_out() const {
+        return client_.gone();
+    }
+    [[nodiscard]] std::uint64_t count_unreadable() const {
+        return unreadable_;
+    }
+    [[nodiscard]] const std::optional<net::Key>& get_host_key() const {
+        return client_.host_key();
+    }
+
+private:
+    net::Client client_;
+    MessageReader reader_;
+    std::shared_ptr<Link> link_;
+    std::uint64_t unreadable_ = 0;
+};
+
+} // namespace session

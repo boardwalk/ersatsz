@@ -8,95 +8,92 @@
 
 namespace session {
 
-Lag::Lag(std::shared_ptr<Link> host_end, const LagSetup& setup, std::unique_ptr<Reading> reading)
-    : host_end_(std::move(host_end)), client_end_(std::make_shared<Link>()), setup_(setup),
-      reading_(std::move(reading)), chance_(setup.seed) {}
+LaggedLink::LaggedLink(std::shared_ptr<Link> host_end, const LagOptions& options,
+                       std::unique_ptr<MessageReader> reader)
+    : host_end_(std::move(host_end)), client_end_(std::make_shared<Link>()), options_(options),
+      reader_(std::move(reader)), chance_(options.seed) {}
 
-std::optional<ClientMessage> Lag::as_sent(const ClientMessage& asked) {
-    if (!reading_) {
-        return asked;
+std::optional<ClientMessage> LaggedLink::encode_and_decode(const ClientMessage& message) {
+    if (!reader_) {
+        return message;
     }
-    const std::string wire = wire_of(asked);
-    std::optional<ClientMessage> read = asked_of(wire);
-    crossed_.things += 1;
-    crossed_.bytes += wire.size();
-    crossed_.garbled += read ? 0 : 1;
-    return read;
+    const std::string wire = encode_message(message);
+    std::optional<ClientMessage> decoded = decode_client_message(wire);
+    traffic_.messages += 1;
+    traffic_.bytes += wire.size();
+    traffic_.unreadable += decoded ? 0 : 1;
+    return decoded;
 }
 
-std::optional<HostMessage> Lag::as_sent(HostMessage told) {
-    if (!reading_) {
-        return told;
+std::optional<HostMessage> LaggedLink::encode_and_decode(HostMessage message) {
+    if (!reader_) {
+        return message;
     }
-    // Read as it sets out, which is the order the things that must come in
-    // order arrive in.
-    const std::string wire = wire_of(told);
-    std::optional<HostMessage> read = wire.empty() ? std::nullopt : reading_->told(wire);
-    crossed_.things += 1;
-    crossed_.bytes += wire.size();
-    crossed_.garbled += read ? 0 : 1;
-    return read;
+    const std::string wire = encode_message(message);
+    std::optional<HostMessage> decoded = wire.empty() ? std::nullopt : reader_->decode(wire);
+    traffic_.messages += 1;
+    traffic_.bytes += wire.size();
+    traffic_.unreadable += decoded ? 0 : 1;
+    return decoded;
 }
 
-std::uint64_t Lag::due() {
-    const auto more = setup_.jitter > 0
-                          ? chance_.next() % (static_cast<std::uint64_t>(setup_.jitter) + 1)
-                          : std::uint64_t{0};
-    return now_ + static_cast<std::uint64_t>(std::max(setup_.delay, 0)) + more;
+std::uint64_t LaggedLink::choose_arrival() {
+    const auto extra = options_.jitter > 0
+                           ? chance_.next() % (static_cast<std::uint64_t>(options_.jitter) + 1)
+                           : std::uint64_t{0};
+    return now_ + static_cast<std::uint64_t>(std::max(options_.delay, 0)) + extra;
 }
 
-bool Lag::lost() {
-    // The engine's numbers are the same everywhere; what the standard
-    // library makes of them is not.
+bool LaggedLink::choose_loss() {
+    // Uses whole numbers, because the standard library's distributions differ
+    // between machines.
     constexpr std::uint64_t kParts = 1U << 20U;
-    const auto share =
-        static_cast<std::uint64_t>(static_cast<double>(setup_.loss) * static_cast<double>(kParts));
-    return setup_.loss > 0.0F && chance_.next() % kParts < share;
+    const auto share = static_cast<std::uint64_t>(static_cast<double>(options_.loss) *
+                                                  static_cast<double>(kParts));
+    return options_.loss > 0.0F && chance_.next() % kParts < share;
 }
 
-void Lag::advance() {
-    for (; !client_end_->asked.empty(); client_end_->asked.pop_front()) {
-        const ClientMessage& asked = client_end_->asked.front();
-        const bool loose = may_be_lost(asked);
-        if (loose && lost()) {
+void LaggedLink::advance() {
+    for (; !client_end_->to_host.empty(); client_end_->to_host.pop_front()) {
+        const ClientMessage& message = client_end_->to_host.front();
+        const bool loose = can_be_lost(message);
+        if (loose && choose_loss()) {
             continue;
         }
-        std::uint64_t at = due();
+        std::uint64_t arrives_at = choose_arrival();
         if (!loose) {
-            at = std::max(at, asked_in_order_);
-            asked_in_order_ = at;
+            arrives_at = std::max(arrives_at, last_ordered_to_host_);
+            last_ordered_to_host_ = arrives_at;
         }
-        if (const std::optional<ClientMessage> sent = as_sent(asked)) {
-            asked_.push_back({.due = at, .message = *sent});
+        if (const std::optional<ClientMessage> received = encode_and_decode(message)) {
+            to_host_.push_back({.arrives_at = arrives_at, .message = *received});
         }
     }
-    for (; !host_end_->told.empty(); host_end_->told.pop_front()) {
-        HostMessage& told = host_end_->told.front();
-        const bool loose = may_be_lost(told);
-        if (loose && lost()) {
+    for (; !host_end_->to_client.empty(); host_end_->to_client.pop_front()) {
+        HostMessage& message = host_end_->to_client.front();
+        const bool loose = can_be_lost(message);
+        if (loose && choose_loss()) {
             continue;
         }
-        std::uint64_t at = due();
+        std::uint64_t arrives_at = choose_arrival();
         if (!loose) {
-            at = std::max(at, told_in_order_);
-            told_in_order_ = at;
+            arrives_at = std::max(arrives_at, last_ordered_to_client_);
+            last_ordered_to_client_ = arrives_at;
         }
-        if (std::optional<HostMessage> sent = as_sent(std::move(told))) {
-            told_.push_back({.due = at, .message = std::move(*sent)});
+        if (std::optional<HostMessage> received = encode_and_decode(std::move(message))) {
+            to_client_.push_back({.arrives_at = arrives_at, .message = std::move(*received)});
         }
     }
-    // What is due arrives, the earliest due first, and of those due
-    // together the first sent first.
-    const auto arrive = [this](auto& crossing, auto& end) {
-        std::ranges::stable_sort(crossing, {}, [](const auto& each) { return each.due; });
-        std::size_t arrived = 0;
-        for (; arrived < crossing.size() && crossing[arrived].due <= now_; ++arrived) {
-            end.push_back(std::move(crossing[arrived].message));
+    const auto deliver = [this](auto& messages, auto& queue) {
+        std::ranges::stable_sort(messages, {}, [](const auto& each) { return each.arrives_at; });
+        std::size_t count = 0;
+        for (; count < messages.size() && messages[count].arrives_at <= now_; ++count) {
+            queue.push_back(std::move(messages[count].message));
         }
-        crossing.erase(crossing.begin(), crossing.begin() + static_cast<std::ptrdiff_t>(arrived));
+        messages.erase(messages.begin(), messages.begin() + static_cast<std::ptrdiff_t>(count));
     };
-    arrive(asked_, host_end_->asked);
-    arrive(told_, client_end_->told);
+    deliver(to_host_, host_end_->to_host);
+    deliver(to_client_, client_end_->to_client);
     now_ += 1;
 }
 

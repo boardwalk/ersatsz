@@ -5,6 +5,8 @@ metadata:
   type: feedback
 ---
 
+**Names since 2026-12-23** (`docs/session.md` explains sessions; what follows below uses the older words): `Ahead` → `Predictor`; `Hosting`/`Joining` → `HostTransport`/`ClientTransport` (`session/transport.*`); `Lag` → `LaggedLink`; `Reading` → `MessageReader`; `Link.asked/told` → `to_host/to_client`; `wire_of`/`asked_of` → `encode_message`/`decode_client_message`; `session/said.h` → `messages.h`, `kept.h` → `encoding.h`. `session::Game` is `set_server`, `get_simulation`, `add_client`, `remove_client`, `handle_message`, `collect_follower_changes`, `find_parts_in_reach`, `add_inputs`, `get_rules`, `finish_tick`. The server's `tell` → `send`, `seat`/`unseat` → `assign_seat`/`clear_seat`, `did` → `add_change`, `hear` → `receive_messages`, `tick` → `run_tick`.
+
 On 2026-12-18, agreeing to go on to step 5 (b) of [[play-modes-architecture]],
 the user wrote that where gameplay-specific things are not abstracted
 from "this infrastructure for simulating and replicating the simulation",

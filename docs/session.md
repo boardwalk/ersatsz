@@ -1,0 +1,64 @@
+# Sessions: a host and its clients
+
+The code in `src/session` runs the simulation on a host, and keeps the clients' own simulations in step with it. It does not know the rules of the game. It uses only `src/game/seam.h` and the two headers named there, and `build.py lint` checks that.
+
+## The parts
+
+| Class | What it does |
+|---|---|
+| `Server` | The host's side: its clients, their seated players, and the ticks. |
+| `Game` | What a server needs from the game. `game::Host` implements it. |
+| `Link` | Two queues of messages, one each way, between a host and one client. |
+| `Replica` | A client's simulation, changed only by what the host sends. |
+| `Predictor` | A client's simulation that runs ahead of the host, so that players see their input at once. |
+| `HostTransport`, `ClientTransport` | Carry links over the network. |
+| `LaggedLink` | Simulates a slow and lossy network between two ends of a link. |
+
+A client may have several players on one machine. Each has a seat, which is a number that the client chooses.
+
+A client in the host's own program uses the same messages as any other, but may draw straight from the host's simulation.
+
+## Following
+
+A client that needs its own simulation sends `Follow`. The host answers with `FollowStarted`, which has the current state, and then sends a `TickUpdate` for every tick.
+
+A client only holds some parts of the simulation: those that its players' characters, and whatever is near them, can affect in a tick. In those parts it computes exactly what the host does. A client without players holds nothing.
+
+A `TickUpdate` covers only the parts that the client holds. It is applied in this order:
+
+1. `dropped_parts`: drop the parts that the client no longer holds.
+2. `changes`: apply what was done since the last tick. First come changes to parts that the client held and still holds, then what the game itself adds for the parts now held, such as sites.
+3. `full_parts`: replace these parts completely. They are new to the client, or a change to them also involved a part that it does not hold.
+4. `empty_parts`: start holding these parts, which have nothing in them yet.
+5. `start_changes`: apply what the host changed as the tick began, such as columns that woke and ids that were granted.
+6. Step the simulation with `inputs` and `rules`.
+7. `full_parts_after`: replace these parts, because something entered them from a part that the client does not hold.
+8. Compare with `hash`, which covers the parts held. A difference is always a bug.
+
+`looks` has the cameras of players in those parts, where they changed. They are not part of the simulation.
+
+## Lost messages
+
+`Input`, `LookUpdate`, `FollowProgress` and `TickUpdate` can be lost or arrive out of order, because each is soon out of date. Everything else arrives, in order.
+
+- Clients send the inputs of the last few ticks every time.
+- Clients report the ticks they have in `FollowProgress`. The host sends a tick again if the report takes longer than the round trip it has measured, with a little to spare. So when nothing is lost, every tick is sent once.
+- The measured round trip rises to a slower reply at once, and falls slowly.
+- If a client has been silent for a while, only its oldest missing tick is sent again, so that a broken connection is not flooded.
+- After ten seconds of missing ticks, the host sends `FollowStopped`. The client then asks to follow again, and starts from the current state.
+
+## Prediction
+
+The predictor holds two replicas. The confirmed one has only ticks that the host sent. The predicted one is ahead of the host, and is the one to draw.
+
+The client sends the input for each tick before the host reaches that tick, and steps its predicted simulation at once. It assumes that other characters keep doing what they last did, and that nothing else happens. When an update shows that this was wrong, it copies the confirmed simulation and steps every tick since then again. The host never goes back.
+
+The host reports in `ticks_early` how far ahead the client was. The client steps extra ticks if that is too little, and skips one if it has been more than enough for a while. If the host is silent for two seconds, the client stops and waits.
+
+An input that arrives after its tick is used in the next one. If no input arrives, the character repeats its last one for half a second.
+
+## Bytes
+
+Each message is written as its name and its fields, in CBOR. Both ends must be the same build (`kBuild` in `session/transport.h`), so there is no support for older formats. Packets are compressed with a dictionary made from one empty message of each type, so it is always up to date.
+
+Levels and sites are not sent whole. The client rebuilds them from their recipes (`game::MessageRestorer`).

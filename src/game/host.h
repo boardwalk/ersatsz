@@ -87,24 +87,25 @@ public:
     Host(Host&&) = delete;
     Host& operator=(Host&&) = delete;
 
-    void run_by(session::Server& server) override;
-    [[nodiscard]] Simulation& simulation() override {
+    void set_server(session::Server& server) override;
+    [[nodiscard]] Simulation& get_simulation() override {
         return *simulation_;
     }
     // On a host with a saved world, a seat must log in before it can list or
     // play characters.
-    void came(session::ClientId client) override;
-    void went(session::ClientId client) override;
+    void add_client(session::ClientId client) override;
+    void remove_client(session::ClientId client) override;
     // A saved character comes back where it was. A new one appears beside
     // another player, or somewhere new if nobody is playing.
-    void asked(session::ClientId client, const session::ClientMessage& message) override;
-    [[nodiscard]] std::vector<Change> holding(session::ClientId client,
-                                              const std::vector<PartId>& parts, bool anew) override;
+    void handle_message(session::ClientId client, const session::ClientMessage& message) override;
+    [[nodiscard]] std::vector<Change> collect_follower_changes(session::ClientId client,
+                                                               const std::vector<PartId>& parts,
+                                                               bool all) override;
     [[nodiscard]] std::vector<std::vector<PartId>>
-    parts(const std::vector<std::vector<Entity>>& players) const override;
-    void asks(Inputs& inputs) override;
-    [[nodiscard]] Rules rules() const override;
-    void ticked() override;
+    find_parts_in_reach(const std::vector<std::vector<Entity>>& players) const override;
+    void add_inputs(Inputs& inputs) override;
+    [[nodiscard]] Rules get_rules() const override;
+    void finish_tick() override;
 
 private:
     // A player in the game, and the character they play.

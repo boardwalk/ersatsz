@@ -1,0 +1,249 @@
+#include "session/predictor.h"
+
+#include <algorithm>
+#include <iterator>
+#include <utility>
+#include <variant>
+
+namespace session {
+
+namespace {
+
+// Inputs should reach the host this many ticks before they are needed.
+constexpr std::int64_t kMinTicksEarly = 2;
+// Being this much earlier is fine. Beyond that, slow down after enough
+// reports.
+constexpr std::int64_t kExtraTicksEarly = 1;
+constexpr int kSamplesToSlowDown = 60;
+// The most ticks to catch up at once.
+constexpr std::int64_t kMaxExtraTicks = 12;
+// Each tick, send the inputs of the latest ticks again, in case some were lost.
+constexpr std::size_t kInputTicksSent = 3;
+// Two seconds. Without news from the host for that long, stop and wait.
+constexpr std::uint64_t kMaxPredictedTicks = 120;
+
+} // namespace
+
+Predictor::Predictor(std::shared_ptr<Link> link) : link_(std::move(link)) {
+    link_->to_host.emplace_back(Follow{.resend = true});
+}
+
+const game::Simulation* Predictor::get_simulation() const {
+    return predicted_ && predicted_->is_started() ? &predicted_->get_simulation() : nullptr;
+}
+
+const game::Simulation* Predictor::get_confirmed_simulation() const {
+    return confirmed_ && confirmed_->is_started() ? &confirmed_->get_simulation() : nullptr;
+}
+
+PredictionStats Predictor::get_stats() const {
+    PredictionStats stats = stats_;
+    if (get_simulation() != nullptr) {
+        stats.confirmed = confirmed_->get_simulation().get_tick();
+        stats.predicted = predicted_->get_simulation().get_tick();
+    }
+    return stats;
+}
+
+std::vector<HostMessage> Predictor::receive_messages() {
+    std::vector<HostMessage> others;
+    for (; !link_->to_client.empty(); link_->to_client.pop_front()) {
+        HostMessage& message = link_->to_client.front();
+        if (std::unique_ptr<game::FollowerWorld> world = game::create_follower_world(message)) {
+            confirmed_ = std::make_unique<Replica>(std::move(world));
+            predicted_ = std::make_unique<Replica>(game::create_follower_world(message));
+        } else if (confirmed_ == nullptr) {
+            continue;
+        } else if (const auto* started = std::get_if<FollowStarted>(&message)) {
+            if (!confirmed_->start(*started) || !predicted_->copy_from(*confirmed_)) {
+                stats_.mismatches += 1;
+            }
+            last_confirmed_ = {};
+            pending_updates_.clear();
+            predictions_.clear();
+            looks_.clear();
+            for (const CharacterLook& look : started->looks) {
+                looks_[look.character] = look.look;
+            }
+            continue;
+        } else if (std::holds_alternative<FollowStopped>(message)) {
+            pending_updates_.clear();
+            link_->to_host.emplace_back(Follow{.resend = true});
+            continue;
+        } else if (auto* update = std::get_if<TickUpdate>(&message)) {
+            newest_tick_ = std::max(newest_tick_, update->tick);
+            // The host may send a tick again before it hears that it arrived.
+            if (confirmed_->is_started() &&
+                update->tick > confirmed_->get_simulation().get_tick()) {
+                pending_updates_.emplace(update->tick, std::move(*update));
+            }
+            continue;
+        } else if (const auto* assigned = std::get_if<SeatAssigned>(&message)) {
+            std::erase_if(seats_, [&](const auto& seat) { return seat.second == assigned->seat; });
+            seats_[assigned->entity] = assigned->seat;
+        } else if (const auto* cleared = std::get_if<SeatCleared>(&message)) {
+            std::erase_if(seats_, [&](const auto& seat) { return seat.second == cleared->seat; });
+        }
+        others.push_back(std::move(message));
+    }
+    if (get_simulation() != nullptr) {
+        apply_updates();
+        if (mispredicted_) {
+            redo_predictions();
+        }
+    }
+    return others;
+}
+
+void Predictor::apply_updates() {
+    while (!pending_updates_.empty() && confirmed_->can_apply(pending_updates_.begin()->second)) {
+        const TickUpdate& update = pending_updates_.begin()->second;
+        const auto prediction = predictions_.find(update.tick);
+        // Predictions assume that nothing else happens.
+        const bool only_inputs = update.dropped_parts.empty() && update.changes.empty() &&
+                                 update.full_parts.empty() && update.empty_parts.empty() &&
+                                 update.start_changes.empty() && update.full_parts_after.empty();
+        if (prediction == predictions_.end() || !only_inputs ||
+            prediction->second.inputs != update.inputs ||
+            prediction->second.rules != update.rules) {
+            mispredicted_ = true;
+        }
+        if (!confirmed_->apply_tick(update)) {
+            stats_.mismatches += 1;
+        }
+        last_confirmed_ = {.inputs = update.inputs, .rules = update.rules};
+        if (update.ticks_early) {
+            min_ticks_early_ =
+                std::min(min_ticks_early_.value_or(*update.ticks_early), *update.ticks_early);
+            samples_ += 1;
+        }
+        for (const CharacterLook& look : update.looks) {
+            looks_[look.character] = look.look;
+        }
+        own_inputs_.erase(own_inputs_.begin(), own_inputs_.upper_bound(update.tick));
+        predictions_.erase(predictions_.begin(), predictions_.upper_bound(update.tick));
+        pending_updates_.erase(pending_updates_.begin());
+    }
+    pending_updates_.erase(pending_updates_.begin(),
+                           pending_updates_.upper_bound(confirmed_->get_simulation().get_tick()));
+}
+
+void Predictor::redo_predictions() {
+    mispredicted_ = false;
+    const std::uint64_t confirmed = confirmed_->get_simulation().get_tick();
+    const std::uint64_t predicted = predicted_->get_simulation().get_tick();
+    if (!predicted_->copy_from(*confirmed_)) {
+        stats_.mismatches += 1;
+    }
+    predictions_.clear();
+    if (predicted > confirmed) {
+        stats_.rollbacks += 1;
+    }
+    for (std::uint64_t tick = confirmed + 1; tick <= predicted; ++tick) {
+        step_predicted(tick);
+        stats_.repeated_ticks += 1;
+    }
+}
+
+Predictor::Prediction Predictor::predict_tick(std::uint64_t tick) const {
+    Prediction prediction{.inputs = {}, .rules = last_confirmed_.rules};
+    const auto own = own_inputs_.find(tick);
+    for (const game::Entity id : predicted_->get_simulation().get_characters()) {
+        const auto last_input = last_confirmed_.inputs.find(id);
+        game::Input input = last_input == last_confirmed_.inputs.end()
+                                ? game::Input{}
+                                : game::predict_input(last_input->second);
+        const auto seat = seats_.find(id);
+        if (own != own_inputs_.end() && seat != seats_.end()) {
+            const auto own_input = own->second.find(seat->second);
+            if (own_input != own->second.end()) {
+                input = own_input->second;
+            }
+        }
+        prediction.inputs[id] = input;
+    }
+    return prediction;
+}
+
+void Predictor::step_predicted(std::uint64_t tick) {
+    Prediction prediction = predict_tick(tick);
+    predicted_->step(prediction.inputs, prediction.rules);
+    predictions_[tick] = std::move(prediction);
+}
+
+int Predictor::choose_tick_count() {
+    if (cooldown_ > 0) {
+        cooldown_ -= 1;
+        min_ticks_early_.reset();
+        samples_ = 0;
+        return 1;
+    }
+    if (!min_ticks_early_) {
+        return 1;
+    }
+    int ticks = 1;
+    if (*min_ticks_early_ < kMinTicksEarly) {
+        ticks += static_cast<int>(std::min(kMinTicksEarly - *min_ticks_early_, kMaxExtraTicks));
+    } else if (samples_ >= kSamplesToSlowDown &&
+               *min_ticks_early_ > kMinTicksEarly + kExtraTicksEarly) {
+        ticks = 0;
+    }
+    if (ticks != 1 || samples_ >= kSamplesToSlowDown) {
+        min_ticks_early_.reset();
+        samples_ = 0;
+    }
+    if (ticks != 1) {
+        const std::uint64_t lead =
+            predicted_->get_simulation().get_tick() - confirmed_->get_simulation().get_tick();
+        cooldown_ = static_cast<int>(lead) + ticks + 2;
+    }
+    return ticks;
+}
+
+void Predictor::run_tick(const std::map<Seat, game::Input>& inputs) {
+    if (get_simulation() == nullptr) {
+        return;
+    }
+    if (predicted_->get_simulation().get_tick() < confirmed_->get_simulation().get_tick()) {
+        redo_predictions();
+    }
+    const bool too_far =
+        predicted_->get_simulation().get_tick() - confirmed_->get_simulation().get_tick() >=
+        kMaxPredictedTicks;
+    const int count = too_far ? 0 : choose_tick_count();
+    if (count == 0) {
+        for (const auto& [seat, input] : inputs) {
+            const auto unsent = unsent_inputs_.find(seat);
+            unsent_inputs_[seat] =
+                unsent == unsent_inputs_.end() ? input : game::merge_inputs(unsent->second, input);
+        }
+    }
+    for (int index = 0; index < count; ++index) {
+        const std::uint64_t tick = predicted_->get_simulation().get_tick() + 1;
+        std::map<Seat, game::Input>& tick_inputs = own_inputs_[tick];
+        for (const auto& [seat, input] : inputs) {
+            const auto unsent = unsent_inputs_.find(seat);
+            const game::Input current = index == 0 ? input : game::predict_input(input);
+            tick_inputs[seat] = unsent == unsent_inputs_.end()
+                                    ? current
+                                    : game::merge_inputs(unsent->second, current);
+        }
+        unsent_inputs_.clear();
+        step_predicted(tick);
+    }
+    const std::size_t first =
+        own_inputs_.size() > kInputTicksSent ? own_inputs_.size() - kInputTicksSent : 0;
+    for (auto own = std::next(own_inputs_.begin(), static_cast<std::ptrdiff_t>(first));
+         own != own_inputs_.end(); ++own) {
+        for (const auto& [seat, input] : own->second) {
+            link_->to_host.emplace_back(Input{.seat = seat, .input = input, .tick = own->first});
+        }
+    }
+    link_->to_host.emplace_back(FollowProgress{
+        .received = confirmed_->get_simulation().get_tick(),
+        .predicted = predicted_->get_simulation().get_tick(),
+        .newest = std::max(newest_tick_, confirmed_->get_simulation().get_tick()),
+    });
+}
+
+} // namespace session

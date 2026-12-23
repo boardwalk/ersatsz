@@ -85,7 +85,7 @@ public:
     [[nodiscard]] virtual ColumnContents load(world::Sector column) = 0;
     // Called when a column goes to sleep, with `replace` set, or when objects
     // have moved into one that is already asleep.
-    virtual void store(ColumnContents contents, bool replace) = 0;
+    virtual void save(ColumnContents contents, bool replace) = 0;
 };
 
 // Stores nothing. For followers, which get their columns from the host.
@@ -175,7 +175,7 @@ public:
 
     // Wakes the partition for a tick if it is asleep.
     void send_to_partition(const world::Position& position, std::string name, Values values);
-    void place_object(ObjectId id, const world::Position& position);
+    void put_object(ObjectId id, const world::Position& position);
     // Includes objects inside objects.
     [[nodiscard]] std::vector<Object> copy_held_objects(ObjectId holder) const;
     std::vector<Object> take_held_objects(ObjectId holder);

@@ -3,7 +3,7 @@
 #include "files/files.h"
 #include "logging/logging.h"
 #include "net/udp.h"
-#include "session/carry.h"
+#include "session/transport.h"
 #include "work/work.h"
 
 #include <atomic>
@@ -120,7 +120,7 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
     logging::info(kLog, "running a server without a window");
     const net::KeyPair key_pair = load_or_create_keys(keys);
     logging::info(kLog, "the server's key is {}", net::written(key_pair.shown));
-    session::Hosting hosting(*host, std::move(socket), std::random_device()(), key_pair);
+    session::HostTransport hosting(*host, std::move(socket), std::random_device()(), key_pair);
     std::signal(SIGINT, request_stop);
     std::signal(SIGTERM, request_stop);
     using Clock = std::chrono::steady_clock;
@@ -139,12 +139,12 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
     while (!stop_requested) {
         hosting.receive();
         const Clock::time_point before = Clock::now();
-        host->tick();
+        host->run_tick();
         const Clock::time_point after = Clock::now();
         hosting.send();
-        if (hosting.clients() != clients || host->players() != players) {
-            clients = hosting.clients();
-            players = host->players();
+        if (hosting.count_clients() != clients || host->count_players() != players) {
+            clients = hosting.count_clients();
+            players = host->count_players();
             logging::info(kLog, "{} clients, {} players", clients, players);
         }
         next += kTick;
