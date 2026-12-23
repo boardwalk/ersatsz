@@ -7,42 +7,32 @@
 #include <cstdint>
 #include <optional>
 
+// Meshes for the surface of the land. docs/land-drawing.md explains them.
 namespace view {
 
-// A square stretch of a land, in blocks of one size: the made-up land of
-// land/land.h, or the land of a map.
+// A square part of the land, in blocks of one size.
 struct LandPatch {
-    // The land it is part of.
     world::Land land;
-    // Its north-west corner, how many blocks it is across each way, and how
-    // many cells a block is.
+    // The north-west corner, in cells.
     std::int32_t x = 0;
     std::int32_t z = 0;
-    std::int32_t blocks = 0;
-    std::int32_t block = 0;
-    // Whether the mesh has a far form, which is the same ground as blocks
-    // twice the size have it: how high, which way up, and what colour. Drawn
-    // turning into that with distance, the patch has become the same as the
-    // bigger blocks that carry on from it by where they take over.
-    bool far_form = false;
-    // Whether ground in blocks of the same size carries on all round it, as
-    // it does round one tile of many. Where its edge has a wall, the wall is
-    // then made against that ground. Otherwise its edge has no walls, or,
-    // with a bottom, has them all the way down.
-    bool joined = false;
-    // Whether what is hollowed out of the land shows in it.
-    bool hollows = true;
-    // If it stands alone: how far down it goes, in cells. It is then given
-    // sides and a bottom, like a thing with nothing round it.
+    std::int32_t block_count = 0;
+    std::int32_t block_size = 0;
+    // The mesh also stores its shape in blocks twice the size, and changes
+    // into it with distance.
+    bool has_far_form = false;
+    // The land continues around it in blocks of the same size. Only
+    // then does its edge get walls.
+    bool has_neighbours = false;
+    bool has_hollows = true;
+    // In cells. Gives the patch sides and a bottom, for land that ends there.
     std::optional<std::int32_t> bottom;
 };
 
-// The surface of a patch of land: every face of its ground that has air
-// against it, each seen only from the air's side, measured from `origin`.
-[[nodiscard]] render::MeshData land_surface(const LandPatch& patch, world::Cell origin);
+// Vertices are relative to `origin`.
+[[nodiscard]] render::MeshData make_land_mesh(const LandPatch& patch, world::Cell origin);
 
-// The same for a patch of the land of a map, which is what land_surface
-// gives for one: see client/map_mesh.cpp.
-[[nodiscard]] render::MeshData map_surface(const LandPatch& patch, world::Cell origin);
+// The same, for land from a map.
+[[nodiscard]] render::MeshData make_map_mesh(const LandPatch& patch, world::Cell origin);
 
 } // namespace view

@@ -79,7 +79,7 @@
 --
 -- `pad` is room left inside a row's, a column's or a stack's edges. A colour
 -- is {r, g, b, a}, each from 0 to 1, as it is picked (the host's, see
--- src/interface/host.h); a is 1 if it is left out. Sizes are points (see the
+-- docs/interface.md); a is 1 if it is left out. Sizes are points (see the
 -- host); text sizes are points to the em. Children later in a tree are drawn
 -- over those before.
 --
@@ -123,7 +123,7 @@
 --   win:box()                                   x, y, width, height
 --
 -- Input: the entry gives the toolkit each event from the player's devices
--- (src/interface/host.h), from its own event function, and gives back what
+-- (docs/interface.md), from its own event function, and gives back what
 -- the toolkit does, which says whether the interface took it:
 --
 --   event = function(e) return ui.event(e) end

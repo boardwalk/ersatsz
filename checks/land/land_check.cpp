@@ -264,7 +264,7 @@ Found look_at(const world::Land& land, std::size_t level, const std::vector<worl
     const std::vector<Hole> holes = holes_of(land);
     Found found;
     for (const world::Cell corner : tiles) {
-        const render::MeshData mesh = view::land_tile(land, level, corner);
+        const render::MeshData mesh = view::make_land_tile(land, level, corner);
         const Square tile{
             .x = static_cast<double>(corner.x - land.center.x) * kCell,
             .z = static_cast<double>(corner.z - land.center.z) * kCell,
@@ -374,7 +374,7 @@ double apart(const std::vector<Edge>& far_sides, const std::vector<Edge>& next_s
 } // namespace
 
 bool check_land_surface(const world::Land& land) {
-    const std::vector<std::vector<world::Cell>> tiles = view::land_tiles(land, land.center);
+    const std::vector<std::vector<world::Cell>> tiles = view::choose_land_tiles(land, land.center);
     // Each size of block on a thread of its own.
     std::vector<std::future<Found>> looking;
     looking.reserve(tiles.size());

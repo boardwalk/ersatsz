@@ -15,112 +15,12 @@
 #include <variant>
 #include <vector>
 
-// The interface: what is drawn flat over the picture of the world, made each
-// frame by Luau scripts.
-//
-// The scripts are files in one folder, NAME.luau each. The host starts from
-// one of them, the entry, which gives back a table with a function in it:
-//
-//     return {
-//         frame = function(facts, width, height) ... end,
-//     }
-//
-// frame is called once a frame drawn, with what the client says of how things
-// stand (Facts, as a table: see interface/facts.h) and the size of the
-// picture, and draws what it shows by calling the host:
-//
-//     local host = require("@host")
-//     host.fill(left, top, right, bottom, color)  a rectangle in one colour
-//     host.text(x, baseline, words, size, color, effects)
-//                                                 a line of text, its baseline
-//                                                 put on a whole pixel; gives
-//                                                 back how wide it is
-//     host.measure(words, size)                   how wide a line would be
-//     host.metrics(size)                          how far the face's letters
-//                                                 reach above the baseline and
-//                                                 below it, and the gap it
-//                                                 leaves between lines
-//     host.clip(left, top, right, bottom)         cuts what is drawn from now
-//                                                 on to a box, within the box
-//                                                 cut to before, until
-//     host.unclip()                               puts back the box before
-//     host.text_input(wanted)                     whether the scripts want
-//                                                 text typed: see Event
-//     host.request({ what = NAME, ... })          asks the game for something,
-//                                                 by name, with what goes
-//                                                 with it: see Request, in
-//                                                 interface/requests.h. It
-//                                                 is the one way the
-//                                                 interface acts on the game
-//
-// The scripts measure in points, each `scale` of the picture's pixels (see
-// Host::frame), from the picture's top left; text sizes are points to the
-// em. Places need not be whole: a rectangle's edges are put on the nearest
-// pixels, and a line's baseline on a whole pixel. A colour is {r, g, b, a}, each from 0 to 1, the
-// colour as it is picked, gamma-encoded, as on the web; a is how much it
-// covers, 1 if it is left out. What is drawn later is drawn over what was
-// drawn before.
-//
-// Text may be drawn with effects under it, each with its colour and its
-// sizes in points; any left out is not drawn, and any size left out is as
-// here:
-//
-//     { outline = { color = { 0, 0, 0 }, width = 1 },
-//       shadow = { color = { 0, 0, 0, 0.6 }, x = 1, y = 1, softness = 0 },
-//       glow = { color = { 1, 0.8, 0.3 }, width = 4 } }
-//
-// an outline round each letter; a shadow of the outlined letters, moved by
-// x and y, its edge `softness` softer; and a glow round them, fading out over
-// `width`. Each reaches only as far as the fields the text is drawn from do,
-// a quarter of an em for text smaller than 40 pixels to the em and an
-// eighth for larger (text/field.h), and is kept within that.
-//
-// require("./NAME") runs the folder's NAME.luau once and gives back what it
-// gave back, as Luau's require does; require("@host") gives the host, and
-// require("@settings") the client's settings (interface/settings_script.h).
-// These are the paths of Luau's own require, so Luau's type checker and
-// editors find the same scripts (tools/luaucheck). Every script runs in a
-// sandbox: the libraries cannot be changed, and each script's globals are its
-// own. The libraries are Luau's, without the ones that reach outside: there
-// is no reading or writing of files.
-//
-// What the host gives, and what it is given, have Luau types, which
-// host_types() writes out.
-//
-// An entry may also give an event function, called with each event from the
-// player's devices before the game sees it (Event, as a table), which gives
-// back true if the interface takes it: see Host::event.
-//
-// When any script in the folder changes, the scripts are started again from
-// the entry, with nothing kept. A script that cannot be run, that fails, or
-// that runs too long is reported, once until the report changes, and drawn
-// on the picture instead of the interface until it is put right.
+// Runs the Luau scripts that draw the interface. docs/interface.md explains
+// the functions they can call and the events they get.
 namespace interface {
 
-// An event from the player's devices, as the interface is given it. `kind`
-// is one of
-//   mouse_move               x, y: where the mouse now is, in points
-//   mouse_down, mouse_up     name: "left", "middle", "right", "x1" or "x2";
-//                            x, y
-//   wheel                    x, y: notches across and away from the player
-//   key_down, key_up         name: the key, as SDL names it, in lower case
-//                            with '_' for ' ': "a", "return", "left_shift";
-//                            repeated: when a held key repeats; shift, ctrl,
-//                            alt: whether they were held
-//   pad_down, pad_up         name: the gamepad's button by where it is:
-//                            "south", "east", "west", "north", "dpad_up",
-//                            "dpad_down", "dpad_left", "dpad_right", "start",
-//                            "back", "left_shoulder", "right_shoulder", ...
-//   pad_axis                 name: "left_x", "left_y", "right_x", "right_y",
-//                            "left_trigger" or "right_trigger"; value: -1 to
-//                            1, down and right positive, a trigger 0 to 1
-//   action                   name: what the player asked for with whatever they
-//                            have bound to it: "show_menu" or
-//                            "close_inventory"
-//   text                     text: what was typed, as UTF-8, only while the
-//                            scripts want text (host.text_input)
-// The scripts are given only the fields of the event's kind, each a type of
-// its own (MouseMove, KeyDown, ...: see host_types).
+// An event from the player's devices. The scripts only get the fields that
+// belong to its kind.
 struct Event {
     std::string kind;
     std::string name;
@@ -136,7 +36,7 @@ struct Event {
 
 class Host {
 public:
-    // Starts the scripts in `folder` from `entry`.luau, to draw text in `face`.
+    // Starts `entry`.luau in `folder`.
     Host(std::filesystem::path folder, std::string entry, text::Fonts& fonts, text::FaceId face);
     ~Host();
     Host(const Host&) = delete;
@@ -144,51 +44,41 @@ public:
     Host(Host&&) = delete;
     Host& operator=(Host&&) = delete;
 
-    // Starts the scripts again if any has changed since they were started.
-    // Cheap enough to call every frame: it looks at most twice a second.
+    // Call every frame. Restarts the scripts if a file has changed, checking
+    // twice a second.
     void poll();
 
-    // The same, looking now.
-    void look();
+    void reload_if_changed();
 
-    // Has the scripts draw a frame of the interface over a picture `width` by
-    // `height` pixels, a point to the scripts being `scale` of them, over
-    // what is in `overlay`; or, if they cannot, says why there.
-    void frame(const Facts& facts, float width, float height, float scale,
-               std::vector<render::Quad>& overlay);
+    // Adds to `overlay`. If the scripts fail, shows the error instead. `scale`
+    // is the size of a point in pixels.
+    void draw(const Facts& facts, float width, float height, float scale,
+              std::vector<render::Quad>& overlay);
 
-    // Gives the entry's event function an event: true if the interface takes
-    // it, and false if the game should have it, as it should when the entry
-    // has no event function, or the scripts fail.
-    bool event(const Event& event);
+    // Returns true if the interface used the event, so the game should not see
+    // it.
+    bool handle_event(const Event& event);
 
-    // Whether the scripts want text typed, which the client should ask its
-    // window for.
-    [[nodiscard]] bool wants_text() const;
+    [[nodiscard]] bool is_text_wanted() const;
 
-    // What the scripts have asked of the game since this was last called,
-    // in order.
+    // Returns the requests since the last call.
     [[nodiscard]] std::vector<Request> take_requests();
 
-    // Why the scripts cannot draw, or nothing if they can.
-    [[nodiscard]] const std::string& error() const;
+    [[nodiscard]] const std::string& get_error() const;
 
 private:
-    struct Running;
-    std::unique_ptr<Running> running_;
+    struct Scripts;
+    std::unique_ptr<Scripts> scripts_;
 
-    friend std::string host_types();
+    friend std::string write_host_types();
 };
 
-// The Luau types of what require("@host") gives, and of what the host gives
-// the scripts and asks of them (an entry, the facts, the events), as a Luau
-// module: what the type checker and editors are given for "@host".
-std::string host_types();
+// Luau's type checker and editors use this for require("@host").
+std::string write_host_types();
 
-// Adds a line of text, laid out by text::lay_out, to an overlay in `color`.
 void add_text(const text::Line& line, render::Rgba color, std::vector<render::Quad>& overlay);
 
-// A colour as it is picked, gamma-encoded, from 0 to 1, in linear light.
-float linear(float encoded);
+// From an sRGB colour value.
+float convert_to_linear(float encoded);
 
 } // namespace interface

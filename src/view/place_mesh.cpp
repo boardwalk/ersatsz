@@ -14,14 +14,13 @@ namespace view {
 
 namespace {
 
-// A rectangle of cells on a face's plane, along the two axes that are not
-// the face's: from `low`, inclusive, to `high`, not.
+// A rectangle in the plane of a side. `high` is not included.
 struct Rect {
     std::array<std::int32_t, 2> low{};
     std::array<std::int32_t, 2> high{};
 };
 
-[[nodiscard]] std::int32_t along(world::Cell cell, int axis) {
+[[nodiscard]] std::int32_t get_coordinate(world::Cell cell, int axis) {
     switch (axis) {
     case 0:
         return cell.x;
@@ -32,81 +31,74 @@ struct Rect {
     }
 }
 
-// What is left of each of `rects` with `cut` taken out, in rectangles.
-[[nodiscard]] std::vector<Rect> without(const std::vector<Rect>& rects, const Rect& cut) {
-    std::vector<Rect> left;
+// Returns the rest as smaller rectangles.
+[[nodiscard]] std::vector<Rect> subtract(const std::vector<Rect>& rects, const Rect& cut) {
+    std::vector<Rect> remaining;
     for (const Rect& rect : rects) {
         if (cut.high[0] <= rect.low[0] || rect.high[0] <= cut.low[0] ||
             cut.high[1] <= rect.low[1] || rect.high[1] <= cut.low[1]) {
-            left.push_back(rect);
+            remaining.push_back(rect);
             continue;
         }
-        // The whole of it along the first axis on either side of the cut,
-        // then what is beside the cut along the second.
         Rect rest = rect;
         if (rest.low[0] < cut.low[0]) {
-            left.push_back({.low = rest.low, .high = {cut.low[0], rest.high[1]}});
+            remaining.push_back({.low = rest.low, .high = {cut.low[0], rest.high[1]}});
             rest.low[0] = cut.low[0];
         }
         if (cut.high[0] < rest.high[0]) {
-            left.push_back({.low = {cut.high[0], rest.low[1]}, .high = rest.high});
+            remaining.push_back({.low = {cut.high[0], rest.low[1]}, .high = rest.high});
             rest.high[0] = cut.high[0];
         }
         if (rest.low[1] < cut.low[1]) {
-            left.push_back({.low = rest.low, .high = {rest.high[0], cut.low[1]}});
+            remaining.push_back({.low = rest.low, .high = {rest.high[0], cut.low[1]}});
         }
         if (cut.high[1] < rest.high[1]) {
-            left.push_back({.low = {rest.low[0], cut.high[1]}, .high = rest.high});
+            remaining.push_back({.low = {rest.low[0], cut.high[1]}, .high = rest.high});
         }
     }
-    return left;
+    return remaining;
 }
 
-// One side of a box of air: square to `axis`, on its low side or its high
-// side.
+// A side of a box, at right angles to the axis.
 struct Side {
     int axis = 0;
     bool high = false;
 };
 
-// The rectangle a box covers on a side's plane, along axes `u` and `v`.
-[[nodiscard]] Rect across(const world::Box& box, int u, int v) {
-    const std::int32_t low_u = along(box.low, u);
-    const std::int32_t low_v = along(box.low, v);
-    const std::int32_t high_u = low_u + along(box.size, u);
-    const std::int32_t high_v = low_v + along(box.size, v);
+[[nodiscard]] Rect get_rect(const world::Box& box, int u, int v) {
+    const std::int32_t low_u = get_coordinate(box.low, u);
+    const std::int32_t low_v = get_coordinate(box.low, v);
+    const std::int32_t high_u = low_u + get_coordinate(box.size, u);
+    const std::int32_t high_v = low_v + get_coordinate(box.size, v);
     return {.low = {low_u, low_v}, .high = {high_u, high_v}};
 }
 
-// The parts of a side of `box` that are against something solid: what is
-// beyond it in no box of `air`.
-[[nodiscard]] std::vector<Rect> walled(const world::Box& box, Side side,
-                                       const std::vector<const world::Box*>& air) {
+// Returns the parts of a side with no air behind them.
+[[nodiscard]] std::vector<Rect> find_solid_parts(const world::Box& box, Side side,
+                                                 const std::vector<const world::Box*>& air) {
     const int u = side.axis == 0 ? 1 : 0;
     const int v = side.axis == 2 ? 1 : 2;
     const std::int32_t plane =
-        along(box.low, side.axis) + (side.high ? along(box.size, side.axis) : 0);
-    std::vector<Rect> left = {across(box, u, v)};
+        get_coordinate(box.low, side.axis) + (side.high ? get_coordinate(box.size, side.axis) : 0);
+    std::vector<Rect> remaining = {get_rect(box, u, v)};
     for (const world::Box* other : air) {
-        const std::int32_t low = along(other->low, side.axis);
-        const std::int32_t high = low + along(other->size, side.axis);
-        // Whether it has the air just beyond the side.
+        const std::int32_t low = get_coordinate(other->low, side.axis);
+        const std::int32_t high = low + get_coordinate(other->size, side.axis);
         const bool beyond =
             side.high ? (low <= plane && plane < high) : (low < plane && plane <= high);
         if (!beyond) {
             continue;
         }
-        left = without(left, across(*other, u, v));
-        if (left.empty()) {
+        remaining = subtract(remaining, get_rect(*other, u, v));
+        if (remaining.empty()) {
             break;
         }
     }
-    return left;
+    return remaining;
 }
 
-// A corner of a rectangle on a side's plane, in cells.
-[[nodiscard]] world::Cell corner_of(Side side, std::int32_t plane, std::int32_t at_u,
-                                    std::int32_t at_v) {
+[[nodiscard]] world::Cell get_corner(Side side, std::int32_t plane, std::int32_t at_u,
+                                     std::int32_t at_v) {
     const int u = side.axis == 0 ? 1 : 0;
     const int v = side.axis == 2 ? 1 : 2;
     std::array<std::int32_t, 3> cell{};
@@ -116,13 +108,12 @@ struct Side {
     return {cell[0], cell[1], cell[2]};
 }
 
-[[nodiscard]] render::Vec3 metres_from(world::Cell origin, world::Cell cell) {
+[[nodiscard]] render::Vec3 get_offset_in_metres(world::Cell origin, world::Cell cell) {
     const world::Vec3 metres = world::convert_to_metres(cell - origin);
     return {metres.x, metres.y, metres.z};
 }
 
-// Whether a piece's bounds share space with a box of air.
-[[nodiscard]] bool stands_in(const world::Piece& piece, const world::Box& box) {
+[[nodiscard]] bool is_inside(const world::Piece& piece, const world::Box& box) {
     const world::Bounds bounds = world::get_bounds(piece);
     const world::Vec3 from = world::get_offset(world::make_position(box.low), bounds.low);
     const world::Vec3 size = world::convert_to_metres(box.size);
@@ -132,36 +123,37 @@ struct Side {
            from.z < size.z - kTouching && from.z + bounds.size.z > kTouching;
 }
 
-// The floor, and the four walls; not the roof.
+// The floor and four walls.
 constexpr std::array<Side, 5> kSides = {
     Side{.axis = 1, .high = false}, Side{.axis = 0, .high = false}, Side{.axis = 0, .high = true},
     Side{.axis = 2, .high = false}, Side{.axis = 2, .high = true},
 };
 
-// Adds to `mesh` the floors and walls of `space`'s air that are against
-// something solid, facing in.
 void add_hollow(render::MeshData& mesh, const world::Space& space,
                 const std::vector<const world::Box*>& air, world::Cell origin) {
-    const render::Color floor = ground_color(world::Surface::Stone, true);
-    const render::Color wall = wall_color(world::Surface::Stone);
+    const render::Color floor = get_ground_color(world::Surface::Stone, true);
+    const render::Color wall = get_wall_color(world::Surface::Stone);
     for (const world::Box& box : space.boxes) {
         for (const Side side : kSides) {
-            const std::int32_t plane =
-                along(box.low, side.axis) + (side.high ? along(box.size, side.axis) : 0);
+            const std::int32_t plane = get_coordinate(box.low, side.axis) +
+                                       (side.high ? get_coordinate(box.size, side.axis) : 0);
             std::array<float, 3> in{};
             in.at(static_cast<std::size_t>(side.axis)) = side.high ? -1.0F : 1.0F;
             const bool is_floor = side.axis == 1;
-            for (const Rect& rect : walled(box, side, air)) {
+            for (const Rect& rect : find_solid_parts(box, side, air)) {
                 const std::size_t before = mesh.vertices.size();
-                add_mesh_face(
-                    mesh,
-                    {
-                        metres_from(origin, corner_of(side, plane, rect.low[0], rect.low[1])),
-                        metres_from(origin, corner_of(side, plane, rect.high[0], rect.low[1])),
-                        metres_from(origin, corner_of(side, plane, rect.high[0], rect.high[1])),
-                        metres_from(origin, corner_of(side, plane, rect.low[0], rect.high[1])),
-                    },
-                    render::Vec3(in[0], in[1], in[2]), is_floor ? floor : wall);
+                add_mesh_face(mesh,
+                              {
+                                  get_offset_in_metres(
+                                      origin, get_corner(side, plane, rect.low[0], rect.low[1])),
+                                  get_offset_in_metres(
+                                      origin, get_corner(side, plane, rect.high[0], rect.low[1])),
+                                  get_offset_in_metres(
+                                      origin, get_corner(side, plane, rect.high[0], rect.high[1])),
+                                  get_offset_in_metres(
+                                      origin, get_corner(side, plane, rect.low[0], rect.high[1])),
+                              },
+                              render::Vec3(in[0], in[1], in[2]), is_floor ? floor : wall);
                 for (std::size_t i = before; is_floor && i < mesh.vertices.size(); ++i) {
                     mesh.vertices[i].checkered = true;
                 }
@@ -170,13 +162,12 @@ void add_hollow(render::MeshData& mesh, const world::Space& space,
     }
 }
 
-// The pieces of `level` that stand in `space`.
-[[nodiscard]] std::vector<world::Piece> standing_in(const world::Level& level,
-                                                    const world::Space& space) {
+[[nodiscard]] std::vector<world::Piece> find_pieces_inside(const world::Level& level,
+                                                           const world::Space& space) {
     std::vector<world::Piece> standing;
     for (const world::Piece& piece : level.pieces) {
         if (std::ranges::any_of(space.boxes,
-                                [&](const world::Box& box) { return stands_in(piece, box); })) {
+                                [&](const world::Box& box) { return is_inside(piece, box); })) {
             standing.push_back(piece);
         }
     }
@@ -193,8 +184,7 @@ void append(render::MeshData& to, const render::MeshData& from) {
 
 } // namespace
 
-std::vector<render::MeshData> place_meshes(const world::Level& level, world::Cell origin) {
-    // Every box of air: each place's, the open hollows' and the open air's.
+std::vector<render::MeshData> make_place_meshes(const world::Level& level, world::Cell origin) {
     std::vector<const world::Box*> air;
     for (const world::Space& space : level.spaces) {
         for (const world::Box& box : space.boxes) {
@@ -209,7 +199,8 @@ std::vector<render::MeshData> place_meshes(const world::Level& level, world::Cel
     for (std::size_t place = 0; place < roofed; ++place) {
         const world::Space& space = level.spaces[place];
         add_hollow(meshes[place], space, air, origin);
-        for (const render::MeshData& piece : piece_meshes(standing_in(level, space), origin)) {
+        for (const render::MeshData& piece :
+             make_piece_meshes(find_pieces_inside(level, space), origin)) {
             append(meshes[place], piece);
         }
     }

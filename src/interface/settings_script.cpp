@@ -15,19 +15,19 @@ namespace interface {
 
 namespace {
 
-void push_given(lua_State* L, const settings::Value& given) {
-    if (const double* number = std::get_if<double>(&given.content)) {
+void push_value(lua_State* L, const settings::Value& value) {
+    if (const double* number = std::get_if<double>(&value.content)) {
         lua_pushnumber(L, *number);
-    } else if (const bool* truth = std::get_if<bool>(&given.content)) {
-        lua_pushboolean(L, *truth ? 1 : 0);
-    } else if (const std::string* text = std::get_if<std::string>(&given.content)) {
+    } else if (const bool* boolean = std::get_if<bool>(&value.content)) {
+        lua_pushboolean(L, *boolean ? 1 : 0);
+    } else if (const std::string* text = std::get_if<std::string>(&value.content)) {
         lua_pushlstring(L, text->data(), text->size());
     } else {
         lua_pushnil(L);
     }
 }
 
-const char* kind_name(settings::Description::Kind kind) {
+const char* get_kind_name(settings::Description::Kind kind) {
     switch (kind) {
     case settings::Description::Kind::Number:
         return "number";
@@ -48,11 +48,11 @@ void push_setting(lua_State* L, const settings::Setting& setting) {
     lua_pushstring(L, setting.get_help());
     lua_setfield(L, -2, "help");
     const settings::Description description = setting.describe();
-    lua_pushstring(L, kind_name(description.kind));
+    lua_pushstring(L, get_kind_name(description.kind));
     lua_setfield(L, -2, "kind");
-    push_given(L, setting.get_current());
+    push_value(L, setting.get_current());
     lua_setfield(L, -2, "value");
-    push_given(L, setting.get_default());
+    push_value(L, setting.get_default());
     lua_setfield(L, -2, "default");
     lua_pushboolean(L, setting.get_reload() == settings::Reload::AtStart ? 1 : 0);
     lua_setfield(L, -2, "at_start");
@@ -71,8 +71,7 @@ void push_setting(lua_State* L, const settings::Setting& setting) {
     }
 }
 
-// settings.list()
-int list(lua_State* L) {
+int push_sections(lua_State* L) {
     const auto sections = settings::collect_settings();
     lua_createtable(L, static_cast<int>(sections.size()), 0);
     for (std::size_t i = 0; i < sections.size(); ++i) {
@@ -93,23 +92,22 @@ int list(lua_State* L) {
     return 1;
 }
 
-// settings.set(section, key, value, keep)
 int set(lua_State* L) {
     const char* section_name = luaL_checkstring(L, 1);
     const char* key = luaL_checkstring(L, 2);
-    settings::Value given;
+    settings::Value value;
     switch (lua_type(L, 3)) {
     case LUA_TNUMBER:
-        given.content = lua_tonumber(L, 3);
+        value.content = lua_tonumber(L, 3);
         break;
     case LUA_TBOOLEAN:
-        given.content = lua_toboolean(L, 3) != 0;
+        value.content = lua_toboolean(L, 3) != 0;
         break;
     case LUA_TSTRING:
-        given.content = std::string(lua_tostring(L, 3));
+        value.content = std::string(lua_tostring(L, 3));
         break;
     default:
-        given.content = settings::Value::Other{luaL_typename(L, 3)};
+        value.content = settings::Value::Other{luaL_typename(L, 3)};
         break;
     }
     const bool keep = lua_toboolean(L, 4) != 0;
@@ -119,10 +117,10 @@ int set(lua_State* L) {
         }
         for (const settings::Setting* setting : members) {
             if (std::strcmp(setting->get_key(), key) == 0) {
-                const std::optional<std::string> why = settings::set(*setting, given, keep);
-                lua_pushboolean(L, why ? 0 : 1);
-                if (why) {
-                    lua_pushstring(L, why->c_str());
+                const std::optional<std::string> error = settings::set(*setting, value, keep);
+                lua_pushboolean(L, error ? 0 : 1);
+                if (error) {
+                    lua_pushstring(L, error->c_str());
                     return 2;
                 }
                 return 1;
@@ -134,27 +132,26 @@ int set(lua_State* L) {
     return 2;
 }
 
-// settings.changes()
-int changes(lua_State* L) {
+int push_change_count(lua_State* L) {
     lua_pushnumber(L, static_cast<double>(settings::count_changes()));
     return 1;
 }
 
-// A function given to the scripts, and its type, as Luau writes it.
+// `type` is the Luau type.
 struct Function {
     const char* name;
     lua_CFunction function;
     const char* type;
 };
 constexpr std::array<Function, 3> kFunctions = {
-    Function{.name = "list", .function = list, .type = "() -> { Section }"},
+    Function{.name = "list", .function = push_sections, .type = "() -> { Section }"},
     Function{
         .name = "set",
         .function = set,
         .type = "(section: string, key: string, value: number | boolean | string, keep: "
                 "boolean?) -> (boolean, string?)",
     },
-    Function{.name = "changes", .function = changes, .type = "() -> number"},
+    Function{.name = "changes", .function = push_change_count, .type = "() -> number"},
 };
 
 } // namespace
@@ -168,13 +165,12 @@ void push_settings(lua_State* L) {
     lua_setreadonly(L, -1, 1);
 }
 
-std::string settings_types() {
+std::string write_settings_types() {
     std::string types = R"(--!strict
--- What require("@settings") gives the interface's scripts, for the type
--- checker and for editors. Written by `ersatsz-luaucheck --write` from
--- src/interface/settings_script.cpp: change it there.
+-- The types of require("@settings"), for the type checker and for editors.
+-- `ersatsz-luaucheck --write` generates this file from src/interface.
+-- docs/interface.md explains the functions.
 
--- A setting, by its kind.
 export type NumberSetting = {
     kind: "number",
     key: string,

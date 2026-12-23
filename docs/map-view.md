@@ -87,7 +87,7 @@ machine, was the alternative.)
    with their openings, and what stands in them, in the map's views; the
    map in a roofed place draws them in place of the world. Everything is
    uncovered at this step, to see it whole. Done 2026-12-21:
-   `view::place_meshes` (view/place_mesh.h), a mesh for each roofed place,
+   `view::make_place_meshes` (view/place_mesh.h), a mesh for each roofed place,
    made with a site's other meshes (aside) and kept beside its pieces'
    (`LevelMeshes::Placed::places`); a seat takes a third view bit for its
    map, which draws them and the character; the map is "in a roofed place"

@@ -134,6 +134,7 @@ set
 show
 shuffle
 skip
+smooth
 snap
 sort
 split
@@ -143,10 +144,12 @@ step
 stick
 stop
 submit
+subtract
 swap
 take
 tell
 toggle
+try
 unbind
 unload
 unpack

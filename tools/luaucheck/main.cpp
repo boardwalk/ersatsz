@@ -65,8 +65,8 @@ std::vector<std::pair<std::filesystem::path, std::string>> declarations() {
     return {
         {game / "sim.luau", sim::get_script_types()},
         {game / "planner.luau", game::Planner::get_script_types()},
-        {interface / "host.luau", interface::host_types()},
-        {interface / "settings.luau", interface::settings_types()},
+        {interface / "host.luau", interface::write_host_types()},
+        {interface / "settings.luau", interface::write_settings_types()},
     };
 }
 

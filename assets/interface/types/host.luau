@@ -1,19 +1,17 @@
 --!strict
--- What require("@host") gives the interface's scripts, for the type checker
--- and for editors. Written by `ersatsz-luaucheck --write` from
--- src/interface/host.cpp and host.h: change it there.
+-- The types of require("@host"), for the type checker and for editors.
+-- `ersatsz-luaucheck --write` generates this file from src/interface.
+-- docs/interface.md explains the functions.
 
--- A colour as it is picked, {r, g, b, a}, each from 0 to 1; a is 1 if it is
--- left out.
+-- {r, g, b, a} from 0 to 1, in sRGB. `a` is 1 if it is left out.
 export type Color = { number }
--- What host.text may draw under a line of text, with sizes in points.
+-- Effects under text. Sizes are in points.
 export type Outline = { color: Color, width: number? }
 export type Shadow = { color: Color, x: number?, y: number?, softness: number? }
 export type Glow = { color: Color, width: number? }
 export type Effects = { outline: Outline?, shadow: Shadow?, glow: Glow? }
 
--- What the client says of how things stand: Facts, and what it is made of
--- (src/interface/facts.h, which says what each is).
+-- Information from the game: see src/interface/facts.h.
 export type Menu = {
     told: string,
     busy: boolean,
@@ -101,8 +99,7 @@ export type Facts = {
     timing: Timing?,
 }
 
--- What a script may ask of the game, with host.request
--- (src/interface/requests.h, which says what each is).
+-- Requests to the game: see src/interface/requests.h.
 export type Request =
     | { what: "play" }
     | { what: "quit" }
@@ -135,8 +132,7 @@ export type Request =
     | { what: "drop_object", id: number }
     | { what: "close_inventory" }
 
--- An event from the player's devices, a type for each kind, with only the
--- fields of that kind: see interface::Event.
+-- Events from the player's devices.
 export type MouseMove = { kind: "mouse_move", x: number, y: number }
 export type MouseDown = { kind: "mouse_down", name: string, x: number, y: number }
 export type MouseUp = { kind: "mouse_up", name: string, x: number, y: number }
@@ -161,7 +157,7 @@ export type Event =
     | Action
     | Text
 
--- What an entry gives back.
+-- The table that the entry script returns.
 export type Entry = {
     frame: (facts: Facts, width: number, height: number) -> (),
     event: ((event: Event) -> boolean)?,

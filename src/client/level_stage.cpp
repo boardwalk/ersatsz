@@ -152,7 +152,7 @@ using bindings::kKeyboard;
 constexpr float kFadeInSeconds = 2.0F;
 
 // Identifies pieces that are drawn together.
-std::uint32_t get_first_mesh(const view::LevelMeshes::Placed& placed) {
+std::uint32_t get_first_mesh(const view::LevelMeshes::PieceGroup& placed) {
     return placed.meshes.empty() ? std::numeric_limits<std::uint32_t>::max()
                                  : placed.meshes.front().value;
 }
@@ -221,9 +221,9 @@ public:
           capsule_(shared.capsule), cube_(shared.cube), sphere_(shared.sphere),
           screen_bit_(allocate_view_bits(shared)), through_bit_(screen_bit_ + 1),
           map_bit_(screen_bit_ + 2),
-          meshes_(view::share_meshes(shared.renderer, shared.level, shared.level_meshes,
-                                     shared.land_pool, world::get_cell(welcome.feet),
-                                     get_world_view_mask())),
+          meshes_(view::add_view_meshes(shared.renderer, shared.level, shared.level_meshes,
+                                        shared.land_pool, world::get_cell(welcome.feet),
+                                        get_world_view_mask())),
           pieces_(renderer_, render::Group::Scenery, get_world_view_mask()),
           character_(renderer_, render::Group::Others, get_world_view_mask() | (1U << map_bit_)),
           crossing_copy_(renderer_, render::Group::Others, 1U << screen_bit_),
@@ -430,7 +430,7 @@ public:
             current_place_ = find_place(focus_);
         }
 
-        follow_land(renderer_, level_, meshes_, world::get_cell(focus_), deterministic_);
+        update_land(renderer_, level_, meshes_, world::get_cell(focus_), deterministic_);
 
         drawn_ = interpolate_character();
         frame_jumped_ = jump_pending_;
@@ -463,7 +463,7 @@ public:
 
         const world::Position eye = world::add_offset(
             view, {scene.camera.position.x, scene.camera.position.y, scene.camera.position.z});
-        pieces_.keep(view::piece_instances(meshes_));
+        pieces_.update(view::make_piece_instances(meshes_));
         std::vector<render::Instance> body = create_character_instances(view);
         // Fade the character out when the camera is close, but not its shadow.
         const float shown = get_opacity_from(look.eye);
@@ -472,7 +472,7 @@ public:
                 instance.shown = shown;
             }
         }
-        character_.keep(set_origin(std::move(body), scene.origin));
+        character_.update(set_origin(std::move(body), scene.origin));
         std::vector<render::Instance> character;
         if (crossed_portal_) {
             // The part of the character that is still on this side of the doorway.
@@ -489,28 +489,28 @@ public:
                     std::back_inserter(character));
             }
         }
-        crossing_copy_.keep(set_origin(std::move(character), scene.origin));
+        crossing_copy_.update(set_origin(std::move(character), scene.origin));
         std::vector<render::Instance> others = create_lock_instances(view);
         std::ranges::move(create_other_characters(view), std::back_inserter(others));
-        others_.keep(set_origin(std::move(others), scene.origin));
-        doorways_.keep(set_origin(create_portal_instances(view), scene.origin));
+        others_.update(set_origin(std::move(others), scene.origin));
+        doorways_.update(set_origin(create_portal_instances(view), scene.origin));
         // In a roofed place the map replaces the world, which would hide it
         // (docs/map-view.md).
         if (is_showing_map() && is_roofed(interpolate_character().feet)) {
-            places_.keep(view::place_instances(meshes_));
-            scene.view = view::view_of(meshes_, focus_, view, map_bit_);
-            emerging_copy_.keep({});
+            places_.update(view::make_place_instances(meshes_));
+            scene.view = view::make_view(meshes_, focus_, view, map_bit_);
+            emerging_copy_.update({});
             scene.wires = wireframe_;
             return scene;
         }
-        places_.keep({});
-        scene.view = view::view_of(meshes_, focus_, view, screen_bit_);
+        places_.update({});
+        scene.view = view::make_view(meshes_, focus_, view, screen_bit_);
         const world::Position target = world::add_offset(
             view, {scene.camera.target.x, scene.camera.target.y, scene.camera.target.z});
         if (const std::optional<world::Portal> portal = find_visible_doorway(eye, target)) {
             scene.through = build_doorway_view(*portal, scene.camera, view, eye, target);
         } else {
-            emerging_copy_.keep({});
+            emerging_copy_.update({});
         }
         scene.wires = wireframe_;
         return scene;
@@ -603,8 +603,8 @@ public:
                               }),
                               std::back_inserter(things));
         }
-        emerging_copy_.keep(set_origin(std::move(things), through.origin));
-        through.view = view::view_of(meshes_, far_target, view, through_bit_, plane);
+        emerging_copy_.update(set_origin(std::move(things), through.origin));
+        through.view = view::make_view(meshes_, far_target, view, through_bit_, plane);
         return through;
     }
 
@@ -713,9 +713,9 @@ public:
     // Adds newly placed sites to what this seat draws. `fade` fades them in.
     void show_sites(bool fade) {
         // Keep the opacity of pieces already shown, and fade in new ones.
-        std::vector<view::LevelMeshes::Placed> pieces = shared_.level_meshes.pieces;
+        std::vector<view::LevelMeshes::PieceGroup> pieces = shared_.level_meshes.pieces;
         bool changed = pieces.size() != meshes_.pieces.size();
-        for (view::LevelMeshes::Placed& each : pieces) {
+        for (view::LevelMeshes::PieceGroup& each : pieces) {
             if (each.meshes.empty()) {
                 continue;
             }
@@ -1421,13 +1421,13 @@ private:
     view::LevelMeshes meshes_;
     // Instances the renderer keeps between frames. Mutable because build_scene
     // updates them.
-    mutable view::Kept pieces_;
-    mutable view::Kept character_;
-    mutable view::Kept crossing_copy_;
-    mutable view::Kept others_;
-    mutable view::Kept emerging_copy_;
-    mutable view::Kept doorways_;
-    mutable view::Kept places_;
+    mutable view::InstanceSet pieces_;
+    mutable view::InstanceSet character_;
+    mutable view::InstanceSet crossing_copy_;
+    mutable view::InstanceSet others_;
+    mutable view::InstanceSet emerging_copy_;
+    mutable view::InstanceSet doorways_;
+    mutable view::InstanceSet places_;
 };
 
 // One pane fills the screen, two are side by side, and more are in quarters.
@@ -2307,20 +2307,20 @@ private:
     // A placed site whose meshes are being built.
     struct PendingSite {
         game::SiteShown placed;
-        work::Task<view::SiteMade> meshes;
+        work::Task<view::SiteMeshes> meshes;
     };
 
     void add_site(const game::SiteShown& site, std::vector<world::Box>& holes, bool aside) {
         // Replace a pending site with the same number.
         forget_pending_site(site.site.number);
         if (!aside) {
-            insert_site(site, view::make_site(site.site.dungeon), holes);
+            insert_site(site, view::make_site_meshes(site.site.dungeon), holes);
             return;
         }
         pending_sites_.push_back({
             .placed = site,
-            .meshes =
-                work::start_task([made = site.site.dungeon] { return view::make_site(made); }),
+            .meshes = work::start_task(
+                [made = site.site.dungeon] { return view::make_site_meshes(made); }),
         });
     }
 
@@ -2360,7 +2360,7 @@ private:
     }
 
     // Replaces any site with the same number.
-    void insert_site(const game::SiteShown& placed, view::SiteMade meshes,
+    void insert_site(const game::SiteShown& placed, view::SiteMeshes meshes,
                      std::vector<world::Box>& holes) {
         remove_site(placed.site.number, holes);
         ShownSite shown{
@@ -2408,7 +2408,7 @@ private:
             places::add_spaces(level, shown.site.dungeon);
             std::ranges::copy(shown.site.dungeon.portals, std::back_inserter(shared_.portals));
             shared_.level_meshes.pieces.push_back(
-                {.meshes = shown.pieces, .places = shown.places, .origin = shown.origin});
+                {.meshes = shown.pieces, .place_meshes = shown.places, .origin = shown.origin});
         }
         shared_.level = std::move(level);
     }
@@ -2463,7 +2463,7 @@ private:
                 views.push_back(&seat->get_meshes());
             }
             for (const world::Box& hole : holes) {
-                view::remake_land(shared_.renderer, shared_.level, views, hole);
+                view::rebuild_land(shared_.renderer, shared_.level, views, hole);
             }
         }
     }
@@ -2483,7 +2483,7 @@ private:
     // Work that was cancelled but has not finished.
     std::vector<work::Task<account::Proof>> abandoned_proofs_;
     std::deque<PendingSite> pending_sites_;
-    std::vector<work::Task<view::SiteMade>> abandoned_sites_;
+    std::vector<work::Task<view::SiteMeshes>> abandoned_sites_;
     // The level without any sites, and the number of meshes it has.
     struct ShownSite {
         places::PlacedSite site;

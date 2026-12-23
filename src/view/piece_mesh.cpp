@@ -25,59 +25,53 @@ constexpr render::Color kWater{0.10F, 0.22F, 0.42F};
 constexpr render::Color kSnowLight{0.86F, 0.88F, 0.90F};
 constexpr render::Color kSnowDark{0.80F, 0.82F, 0.85F};
 
-render::Vec3 to_render(world::Vec3 value) {
+render::Vec3 convert_to_render(world::Vec3 value) {
     return {value.x, value.y, value.z};
 }
 
-// The colour of a piece's top where it is `height` of the way from the lowest
-// ground to the highest. `light` picks one of the two shades of the
-// checkerboard that lets distances be read off the ground. Lower ground is
-// darker and bluer, so that a drop shows from above.
-render::Color top_color(world::Surface surface, bool light, float height) {
+// `height` is from 0 at the lowest ground to 1 at the highest. Lower stone is
+// darker and bluer, so that drops are visible from above.
+render::Color get_top_color(world::Surface surface, bool is_light, float height) {
     if (surface == world::Surface::Gold) {
         return kGold;
     }
     if (surface == world::Surface::Grass) {
-        return light ? kGrassLight : kGrassDark;
+        return is_light ? kGrassLight : kGrassDark;
     }
     if (surface == world::Surface::Water) {
         return kWater;
     }
     if (surface == world::Surface::Snow) {
-        return light ? kSnowLight : kSnowDark;
+        return is_light ? kSnowLight : kSnowDark;
     }
-    const render::Color stone = light ? kStoneLight : kStoneDark;
+    const render::Color stone = is_light ? kStoneLight : kStoneDark;
     const float shade = 0.5F + (0.75F * height);
     return {stone.r * shade * (0.8F + (0.3F * height)), stone.g * shade,
             stone.b * shade * (1.15F - (0.3F * height))};
 }
 
-render::Color side_color(world::Surface surface) {
+render::Color get_side_color(world::Surface surface) {
     if (surface == world::Surface::Water) {
         return kWater;
     }
     return surface == world::Surface::Gold ? kGold : kStoneSide;
 }
 
-// A flat face with these corners in order round its edge, either way round,
-// seen from the side that `out` points to. It is made of triangles that all
-// have the first corner.
 void add_face(render::MeshData& mesh, std::vector<render::Vec3> corners, render::Vec3 out,
               render::Color color) {
     if (corners.size() < 3) {
         return;
     }
-    // The way the face looks, from all of its corners: any three of them
-    // may be nearly in a line.
-    render::Vec3 across;
+    // Uses all corners, because three of them can be almost in a line.
+    render::Vec3 normal_sum;
     for (std::size_t i = 1; i + 1 < corners.size(); ++i) {
-        across = across +
-                 render::cross(corners.at(i) - corners.at(0), corners.at(i + 1) - corners.at(0));
+        normal_sum = normal_sum + render::cross(corners.at(i) - corners.at(0),
+                                                corners.at(i + 1) - corners.at(0));
     }
-    if (render::dot(across, across) <= 0.0F) {
+    if (render::dot(normal_sum, normal_sum) <= 0.0F) {
         return;
     }
-    render::Vec3 normal = render::normalize(across);
+    render::Vec3 normal = render::normalize(normal_sum);
     if (render::dot(normal, out) < 0.0F) {
         std::reverse(corners.begin() + 1, corners.end());
         normal = normal * -1.0F;
@@ -98,8 +92,6 @@ void add_face(render::MeshData& mesh, std::vector<render::Vec3> corners, render:
     }
 }
 
-// Gives each of these vertices the one way up that all of them at the same
-// place share between them.
 void smooth(render::MeshData& mesh, const std::vector<std::size_t>& vertices) {
     const auto place = [&mesh](std::size_t vertex) {
         const render::Vec3 at = mesh.vertices[vertex].position;
@@ -110,26 +102,22 @@ void smooth(render::MeshData& mesh, const std::vector<std::size_t>& vertices) {
             std::llround(at.z * steps),
         };
     };
-    std::map<std::array<std::int64_t, 3>, render::Vec3> ways_up;
+    std::map<std::array<std::int64_t, 3>, render::Vec3> normals;
     for (const std::size_t vertex : vertices) {
-        render::Vec3& sum = ways_up[place(vertex)];
+        render::Vec3& sum = normals[place(vertex)];
         sum = sum + mesh.vertices[vertex].normal;
     }
     for (const std::size_t vertex : vertices) {
-        mesh.vertices[vertex].normal = render::normalize(ways_up[place(vertex)]);
+        mesh.vertices[vertex].normal = render::normalize(normals[place(vertex)]);
     }
 }
 
-// A flat face's corners, in order round its edge.
 using Polygon = std::vector<render::Vec3>;
 
-// Makes the meshes of pieces, all measured from one cell.
 class Mesher {
 public:
     Mesher(world::Cell origin, const std::vector<world::Piece>& pieces)
         : from_(world::make_position(origin)) {
-        // The lowest and highest the pieces reach, to shade their tops by
-        // height.
         low_ = std::numeric_limits<float>::max();
         high_ = std::numeric_limits<float>::lowest();
         for (const world::Piece& piece : pieces) {
@@ -140,7 +128,7 @@ public:
         }
     }
 
-    [[nodiscard]] render::MeshData mesh_of(const world::Piece& piece) const {
+    [[nodiscard]] render::MeshData make_mesh(const world::Piece& piece) const {
         render::MeshData mesh;
         const world::Vec3 at = world::get_offset(from_, piece.position);
         for (const world::Face& face : world::get_faces(piece)) {
@@ -149,31 +137,29 @@ public:
                 const world::Vec3 point = at + world::rotate(piece.rotation, corner);
                 corners.emplace_back(point.x, point.y, point.z);
             }
-            add_whole(mesh, piece.surface, face.is_top, std::move(corners),
-                      to_render(world::rotate(piece.rotation, face.normal)));
+            add_piece_face(mesh, piece.surface, face.is_top, std::move(corners),
+                           convert_to_render(world::rotate(piece.rotation, face.normal)));
         }
         return mesh;
     }
 
 private:
-    // A face of a piece, whole. A top is checkered, but for gold and water,
-    // and is lighter the higher each corner is.
-    void add_whole(render::MeshData& mesh, world::Surface surface, bool top, Polygon face,
-                   render::Vec3 out) const {
+    void add_piece_face(render::MeshData& mesh, world::Surface surface, bool is_top, Polygon face,
+                        render::Vec3 out) const {
         const std::size_t before = mesh.vertices.size();
-        add_face(mesh, std::move(face), out, side_color(surface));
-        if (!top) {
+        add_face(mesh, std::move(face), out, get_side_color(surface));
+        if (!is_top) {
             return;
         }
         for (std::size_t i = before; i < mesh.vertices.size(); ++i) {
             render::Vertex& corner = mesh.vertices[i];
-            corner.color = top_color(surface, true, height(corner.position.y - low_));
+            corner.color =
+                get_top_color(surface, true, get_relative_height(corner.position.y - low_));
             corner.checkered = surface != world::Surface::Gold && surface != world::Surface::Water;
         }
     }
 
-    // How far up from the lowest ground to the highest something is.
-    [[nodiscard]] float height(float metres_above_low) const {
+    [[nodiscard]] float get_relative_height(float metres_above_low) const {
         return metres_above_low / (high_ - low_);
     }
 
@@ -189,25 +175,25 @@ void add_mesh_face(render::MeshData& mesh, std::vector<render::Vec3> corners, re
     add_face(mesh, std::move(corners), out, color);
 }
 
-render::Color ground_color(world::Surface surface, bool light) {
-    return top_color(surface, light, 0.5F);
+render::Color get_ground_color(world::Surface surface, bool is_light) {
+    return get_top_color(surface, is_light, 0.5F);
 }
 
-render::Color wall_color(world::Surface surface) {
-    return side_color(surface);
+render::Color get_wall_color(world::Surface surface) {
+    return get_side_color(surface);
 }
 
 void smooth_normals(render::MeshData& mesh, const std::vector<std::size_t>& vertices) {
     smooth(mesh, vertices);
 }
 
-std::vector<render::MeshData> piece_meshes(const std::vector<world::Piece>& pieces,
-                                           world::Cell origin) {
+std::vector<render::MeshData> make_piece_meshes(const std::vector<world::Piece>& pieces,
+                                                world::Cell origin) {
     const Mesher mesher(origin, pieces);
     std::vector<render::MeshData> meshes;
     meshes.reserve(pieces.size());
     for (const world::Piece& piece : pieces) {
-        meshes.push_back(mesher.mesh_of(piece));
+        meshes.push_back(mesher.make_mesh(piece));
     }
     return meshes;
 }

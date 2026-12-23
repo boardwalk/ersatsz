@@ -330,7 +330,7 @@ struct WindowRequests {
 
 // While a text field has focus, keys that type do nothing else.
 bool is_typing(const interface::Host* host, const SDL_Event& event) {
-    return host != nullptr && host->wants_text() &&
+    return host != nullptr && host->is_text_wanted() &&
            (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) &&
            event.key.key >= SDLK_SPACE && (event.key.key & SDLK_SCANCODE_MASK) == 0 &&
            event.key.key != SDLK_DELETE;
@@ -398,9 +398,9 @@ private:
             } else if ((press.action == &client::kShowMenu ||
                         press.action == &client::kCloseInventory) &&
                        host != nullptr && stage.can_interface_take(device.last_event)) {
-                used =
-                    host->event({.kind = "action", .name = press.action->get_key(), .text = ""}) ||
-                    used;
+                used = host->handle_event(
+                           {.kind = "action", .name = press.action->get_key(), .text = ""}) ||
+                       used;
             }
         }
         return used;
@@ -416,7 +416,7 @@ bool send_to_interface(interface::Host* host, const client::Stage& stage, const 
     }
     const std::optional<interface::Event> given =
         client::convert_event(event, 1.0F / kInterfaceScale.get());
-    return given && host->event(*given);
+    return given && host->handle_event(*given);
 }
 
 // Offers each event to the bindings editor, the window and the interface, and
@@ -896,9 +896,9 @@ bool draw_frame(render::Renderer& renderer, const client::Stage& stage, Interfac
         ZoneScopedN("interface");
         interface.host->poll();
         const render::Extent size = renderer.picture_size();
-        interface.host->frame(interface.facts, static_cast<float>(size.width),
-                              static_cast<float>(size.height),
-                              interface.density * kInterfaceScale.get(), picture.overlay);
+        interface.host->draw(interface.facts, static_cast<float>(size.width),
+                             static_cast<float>(size.height),
+                             interface.density * kInterfaceScale.get(), picture.overlay);
     }
     client::upload_glyphs(renderer, interface.fonts.fonts);
     if (!renderer.draw(picture)) {
@@ -1127,7 +1127,7 @@ void update_window(SDL_Window* window, const client::Stage& stage, Interface& in
     }
     const float density = SDL_GetWindowPixelDensity(window);
     interface.density = density > 0.0F ? density : 1.0F;
-    const bool wanted = interface.host && interface.host->wants_text();
+    const bool wanted = interface.host && interface.host->is_text_wanted();
     if (wanted != SDL_TextInputActive(window)) {
         if (wanted) {
             SDL_StartTextInput(window);

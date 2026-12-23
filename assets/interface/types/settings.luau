@@ -1,9 +1,8 @@
 --!strict
--- What require("@settings") gives the interface's scripts, for the type
--- checker and for editors. Written by `ersatsz-luaucheck --write` from
--- src/interface/settings_script.cpp: change it there.
+-- The types of require("@settings"), for the type checker and for editors.
+-- `ersatsz-luaucheck --write` generates this file from src/interface.
+-- docs/interface.md explains the functions.
 
--- A setting, by its kind.
 export type NumberSetting = {
     kind: "number",
     key: string,

@@ -153,7 +153,7 @@ in Tracy in the profile build; Tracy's GPU zones gain the cull.
    checksums as before, to the pixel.
 
    As built: each seat takes two bits, its screen's and what is seen
-   through its doorways, and keeps what it draws in `view::Kept` lists
+   through its doorways, and keeps what it draws in `view::InstanceSet` lists
    (pieces, buried ground, the character, its copy on this side of a
    doorway, objects and other characters, the copy coming out of the far
    side, doorways), given whole as each frame's scene is made. A tile of
@@ -243,7 +243,7 @@ in Tracy in the profile build; Tracy's GPU zones gain the cull.
   `ersatsz-viewcheck` with the awkward dungeons it drew. What is seen
   through a doorway keeps what is beyond the doorway's plane by a clip
   distance in the vertex shader, which the cull's fifth plane matches.
-- **A mesh for each piece** (2026-12-21). `view::piece_meshes` makes one
+- **A mesh for each piece** (2026-12-21). `view::make_piece_meshes` makes one
   for each authored piece, all of a group (the level's, or a site's)
   measured from one cell and shaded by height across the group, and each
   is an instance of its own: culled, and later shown or left out of a

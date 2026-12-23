@@ -281,8 +281,8 @@ devices and the character select.**
 - `assets/interface/join_panel.luau` is the window; `main.luau` runs it.
   The start button still opens the settings.
 - Mesh sharing (found by a 4.9 GB allocation with four seats): one seat's
-  land is about 940 MB of vertices; `view::share_meshes`, `LandPool`,
-  `add_site_pieces`, `remake_land`, `release_land` have seats share the
+  land is about 940 MB of vertices; `view::add_view_meshes`, `LandPool`,
+  `add_site_pieces`, `rebuild_land`, `release_land` have seats share the
   piece meshes and any land tile two of them draw.
 - A new character is put to the right of, left of or behind the first
   player, clear of other characters (host).

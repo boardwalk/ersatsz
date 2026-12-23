@@ -17,127 +17,94 @@
 #include <utility>
 #include <vector>
 
-// How a level is shown: its pieces, and the surface of its land drawn round
-// what the camera looks at, as the renderer's instances; and the views of
-// them.
+// Puts a level into the renderer: its pieces, and the land around the camera.
 namespace view {
 
-// The tiles that a land's surface is drawn in when it is drawn round
-// `round`, a list for each size of block, by their north-west corners: every
-// tile of the size's square that is not in the square of the size below. A
-// land drawn at one size of block is one tile, the whole of it. And the mesh
-// of one of them, measured from its own corner.
-[[nodiscard]] std::vector<std::vector<world::Cell>> land_tiles(const world::Land& land,
-                                                               world::Cell round);
-[[nodiscard]] render::MeshData land_tile(const world::Land& land, std::size_t level,
-                                         world::Cell corner);
+// Returns the corners of the tiles to draw around `center`, for each block
+// size.
+[[nodiscard]] std::vector<std::vector<world::Cell>> choose_land_tiles(const world::Land& land,
+                                                                      world::Cell center);
+[[nodiscard]] render::MeshData make_land_tile(const world::Land& land, std::size_t level,
+                                              world::Cell corner);
 
-// Where something is: in one of the level's spaces, or in none of them,
-// which is the open air.
 using Place = std::optional<std::size_t>;
 
-// The tiles of a land's surface that several views of the land draw, each
-// round its own camera: a tile that more than one of them draws is one
-// mesh, for as long as any of them draws it. By its size of block and its
-// north-west corner. And the meshes that tiles no longer drawn have given
-// up, for the next tiles to take.
+// Land tiles that several views share. Tiles are found by level and corner.
 struct LandPool {
-    // A tile, the instance that draws it, how many views draw it and with
-    // which of their bits.
     struct Tile {
         render::MeshId mesh;
         render::InstanceId instance;
-        std::size_t views = 0;
-        std::uint32_t seen_by = 0;
+        std::size_t view_count = 0;
+        std::uint32_t view_mask = 0;
     };
     std::map<std::pair<std::size_t, world::Cell>, Tile> tiles;
-    std::vector<render::MeshId> spare;
+    std::vector<render::MeshId> free_meshes;
 };
 
-// A level's meshes, as the renderer named them.
+// Everything the renderer has for one view of a level.
 struct LevelMeshes {
-    // The meshes of some pieces, one for each, and the cell they are all
-    // measured from.
-    struct Placed {
+    // The pieces of the level or of one site. `place_meshes` are for the map.
+    struct PieceGroup {
         std::vector<render::MeshId> meshes;
-        // And what the map shows of their roofed places, one for each, in
-        // the order of the level's spaces (view/place_mesh.h).
-        std::vector<render::MeshId> places;
+        std::vector<render::MeshId> place_meshes;
         world::Cell origin;
-        // How much of it is drawn: see render::Instance.
         float shown = 1.0F;
     };
-    // Every piece that is drawn as itself: the level's, and those of each
-    // site that has been placed in it since.
-    std::vector<Placed> pieces;
+    std::vector<PieceGroup> pieces;
 
-    // For a level that is part of a land: the surface of the land, for each
-    // size of block: the tiles of it that are drawn, each a mesh measured
-    // from its own north-west corner, and the meshes that tiles no longer
-    // drawn have given up, for the next tiles to take.
     struct Tile {
         world::Cell corner;
         render::MeshId mesh;
         render::InstanceId instance;
     };
-    struct Ground {
-        land::LandLevel drawn;
+    // The land in one block size.
+    struct GroundLevel {
+        land::LandLevel area;
         std::vector<Tile> tiles;
-        std::vector<render::MeshId> spare;
+        std::vector<render::MeshId> free_meshes;
     };
-    std::vector<Ground> ground;
-    // The cell that the surface is drawn round.
-    world::Cell round;
+    std::vector<GroundLevel> ground_levels;
+    world::Cell center;
 
-    // The surface being made to be drawn round another cell, while the
-    // camera moves on: the tiles that it will take and are not drawn yet.
-    struct Made {
+    struct FinishedTile {
         std::size_t level = 0;
         world::Cell corner;
         render::PackedMesh mesh;
     };
-    // They are made aside, in parts. What has been cut out of the land
-    // since they were begun is not cut out of them, and what has been
-    // filled in again is not filled in: the holes the land had then say
-    // which those are.
-    struct Making {
-        world::Cell round;
+    // Tiles that are being made for a new centre. `holes` are those of the
+    // land when this started.
+    struct PendingTiles {
+        world::Cell center;
         std::vector<world::Box> holes;
-        std::vector<work::Task<std::vector<Made>>> parts;
+        std::vector<work::Task<std::vector<FinishedTile>>> parts;
     };
-    std::optional<Making> making;
+    std::optional<PendingTiles> pending;
 
-    // The tiles it shares with other views of the same land, if it is one
-    // of several: every tile it draws is then one of the pool's.
+    // Only set if the land is shared with other views.
     std::shared_ptr<LandPool> pool;
-    // The views its tiles are drawn in, as render::Instance::views has them.
     std::uint32_t views = 0;
 };
 
-// Where what is at `position` is measured from when it is drawn: the lowest
-// corner of its sector, in whole metres as render::Instance::at has it, and
-// as a position to measure from.
+// The corner of a sector, which positions are relative to when they are drawn.
+// `corner` is in whole metres.
 struct Anchor {
-    std::array<std::int64_t, 3> at{};
+    std::array<std::int64_t, 3> corner{};
     world::Position from;
 };
-[[nodiscard]] Anchor anchor_of(const world::Position& position);
+[[nodiscard]] Anchor get_anchor(const world::Position& position);
 
-// Instances given whole every frame, which the renderer keeps, in a group
-// and views of their own: each frame as many are kept as are given, each
-// changed to be what it is given, by its place among them. Taken out when
-// they are no longer kept.
-class Kept {
+// A list of instances that is replaced every frame.
+class InstanceSet {
 public:
-    Kept(render::Renderer& renderer, render::Group group, std::uint32_t views)
+    InstanceSet(render::Renderer& renderer, render::Group group, std::uint32_t views)
         : renderer_(&renderer), group_(group), views_(views) {}
-    ~Kept();
-    Kept(const Kept&) = delete;
-    Kept& operator=(const Kept&) = delete;
-    Kept(Kept&& other) noexcept;
-    Kept& operator=(Kept&& other) noexcept;
+    ~InstanceSet();
+    InstanceSet(const InstanceSet&) = delete;
+    InstanceSet& operator=(const InstanceSet&) = delete;
+    InstanceSet(InstanceSet&& other) noexcept;
+    InstanceSet& operator=(InstanceSet&& other) noexcept;
 
-    void keep(std::vector<render::Instance> instances);
+    void update(std::vector<render::Instance> instances);
 
 private:
     void clear() noexcept;
@@ -148,69 +115,45 @@ private:
     std::vector<render::InstanceId> ids_;
 };
 
-// The level's pieces, as instances: one for each piece; and what the map
-// shows of its roofed places, one for each.
-[[nodiscard]] std::vector<render::Instance> piece_instances(const LevelMeshes& meshes);
-[[nodiscard]] std::vector<render::Instance> place_instances(const LevelMeshes& meshes);
+[[nodiscard]] std::vector<render::Instance> make_piece_instances(const LevelMeshes& meshes);
+[[nodiscard]] std::vector<render::Instance> make_place_instances(const LevelMeshes& meshes);
 
-// The tiles of the land's surface are drawn in `views`: see
-// render::Instance::views.
-LevelMeshes add_meshes(render::Renderer& renderer, const world::Level& level, std::uint32_t views);
+// `views` are the bits of the views that draw the land.
+LevelMeshes add_level_meshes(render::Renderer& renderer, const world::Level& level,
+                             std::uint32_t views);
 
-// A level's meshes without any of its land's surface: for views of it to
-// share, each with its own surface.
+// Leaves out the land.
 LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& level);
 
-// The meshes of one of several views of a level: the pieces that `pieces`
-// has, which are the same meshes for all of them, and its land's surface
-// drawn round `round`, in `views`, of tiles from `pool`, which the views
-// share.
-LevelMeshes share_meshes(render::Renderer& renderer, const world::Level& level,
-                         const LevelMeshes& pieces, std::shared_ptr<LandPool> pool,
-                         world::Cell round, std::uint32_t views);
+// For one of several views of a level. Uses the meshes of `pieces`, and shares
+// land tiles through `pool`.
+LevelMeshes add_view_meshes(render::Renderer& renderer, const world::Level& level,
+                            const LevelMeshes& pieces, std::shared_ptr<LandPool> pool,
+                            world::Cell center, std::uint32_t views);
 
-// Has a view that shares its land's tiles give them all up: it is done
-// with.
 void release_land(render::Renderer& renderer, LevelMeshes& meshes);
 
-// The meshes of a site's pieces and of what the map shows of its places,
-// and the cell they are measured from. Making them takes a while and reads
-// nothing but what it is given, so it can be done aside.
-struct SiteMade {
+// Can be made on another thread.
+struct SiteMeshes {
     world::Cell origin;
     std::vector<render::PackedMesh> pieces;
     std::vector<render::PackedMesh> places;
 };
-[[nodiscard]] SiteMade make_site(const world::Level& site);
+[[nodiscard]] SiteMeshes make_site_meshes(const world::Level& site);
 
-// Once the land's surface has been taken away over a site's cutting, or
-// is whole again where one was, has the tiles that are drawn there made
-// again, at once, each once however many of the views draw it. Tiles that
-// are being made aside meanwhile are put right when they come
-// (follow_land).
-void remake_land(render::Renderer& renderer, const world::Level& level,
-                 std::span<LevelMeshes* const> views, const world::Box& over);
+// Rebuilds the tiles that `area` touches, after a hole in the land was added
+// or removed.
+void rebuild_land(render::Renderer& renderer, const world::Level& level,
+                  std::span<LevelMeshes* const> views, const world::Box& area);
 
-// Has the surface of a level's land follow the camera: brings it round
-// `focus`, the cell the camera looks at. Only the tiles that this brings in
-// are made; the rest are kept as they are. The making is done aside while
-// the game goes on, and the tiles change together when it is done and the
-// frame has room for it (work/work.h). With `at_once`, it waits for the
-// making instead, so that the same frame always shows the same thing.
-void follow_land(render::Renderer& renderer, const world::Level& level, LevelMeshes& meshes,
-                 world::Cell focus, bool at_once);
+// Moves the land with the camera. New tiles are made on other threads and all
+// appear at once, unless `immediately` is set.
+void update_land(render::Renderer& renderer, const world::Level& level, LevelMeshes& meshes,
+                 world::Cell focus, bool immediately);
 
-// The picture of a level for a camera that looks at `looked_at`, of the
-// instances that have the bit `seen`; and only of what is beyond `beyond`,
-// if there is a plane, which is what is seen through a doorway. The scene
-// is measured from `measured_from`.
-//
-// Land that is drawn in blocks of several sizes changes from each size to
-// the next with distance from what the camera looks at, a little at a time,
-// so that nothing jumps where one size gives way to another or when the land
-// is brought round somewhere new: see render::FarForm.
-[[nodiscard]] render::View view_of(const LevelMeshes& meshes, const world::Position& looked_at,
-                                   const world::Position& measured_from, std::uint32_t seen,
-                                   std::optional<render::View::Plane> beyond = std::nullopt);
+// Draws only what is behind `clip_plane`, for views through doorways.
+[[nodiscard]] render::View make_view(const LevelMeshes& meshes, const world::Position& focus,
+                                     const world::Position& origin_position, std::uint32_t views,
+                                     std::optional<render::View::Plane> clip_plane = std::nullopt);
 
 } // namespace view
