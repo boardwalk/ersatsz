@@ -11,11 +11,11 @@
 // camera's moving, and the instance's.
 //
 // A view seen through a doorway is clipped to what is beyond the doorway:
-// see View::beyond in scene.h.
+// see View::clip_plane in scene.h.
 
 // The most sizes of block the ground has, each with its far form; the same
 // as the renderer's.
-static const int kMostRings = 12;
+static const int kMaxRings = 12;
 // A draw in a list: Vulkan's five words, then the slot of the instance it
 // draws.
 static const uint kCommandWords = 6;
@@ -45,7 +45,7 @@ struct Globals
     // FarForm in scene.h, two for each: the first's xy, where round, east and
     // south; z, from how far; w, by how far, or 0 for none. The second's x,
     // how far a whole share of a corner's far shift is.
-    float4 rings[kMostRings * 2];
+    float4 rings[kMaxRings * 2];
     // The pixels of what is seen through doorways that are drawn: from xy up
     // to but not including zw.
     int4 window;

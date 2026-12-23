@@ -16,7 +16,7 @@ Said by the user on 2026-12-21: "definitely want a Mac build, even if we're not 
 What it took, in case it comes back:
 - `<ucontext.h>` is refused without `_XOPEN_SOURCE`; `<sys/ucontext.h>` instead.
 - **Mixed libc++:** the program's statically linked libc++ was exported partly as weak symbols, and dyld joined them with the system's libc++ (`malloc: pointer being freed was not allocated` in `~ios_base`). Fix: `-Wl,-no_exported_symbols`.
-- The loader is not where macOS looks: `render::vulkan_library()` gives Homebrew's by path to volk and to SDL (`SDL_HINT_VULKAN_LIBRARY`), and sets `VK_DRIVER_FILES` to KosmicKrisp unless already set, since the loader may take MoltenVK otherwise. The packaged app carries its own instead (below).
+- The loader is not where macOS looks: `render::find_vulkan_library()` gives Homebrew's by path to volk and to SDL (`SDL_HINT_VULKAN_LIBRARY`), and sets `VK_DRIVER_FILES` to KosmicKrisp unless already set, since the loader may take MoltenVK otherwise. The packaged app carries its own instead (below).
 - Homebrew's validation layer names its dylib without a folder, so `build.py`'s `drawing_environment()` sets `DYLD_FALLBACK_LIBRARY_PATH` to include `/opt/homebrew/lib`.
 - KosmicKrisp has no `fillModeNonSolid`, so the wires view is off where the device cannot draw edges. Nothing else the renderer needs was missing.
 

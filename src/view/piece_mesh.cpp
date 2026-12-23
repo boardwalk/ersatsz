@@ -65,14 +65,14 @@ void add_face(render::MeshData& mesh, std::vector<render::Vec3> corners, render:
     // Uses all corners, because three of them can be almost in a line.
     render::Vec3 normal_sum;
     for (std::size_t i = 1; i + 1 < corners.size(); ++i) {
-        normal_sum = normal_sum + render::cross(corners.at(i) - corners.at(0),
-                                                corners.at(i + 1) - corners.at(0));
+        normal_sum = normal_sum + render::compute_cross(corners.at(i) - corners.at(0),
+                                                        corners.at(i + 1) - corners.at(0));
     }
-    if (render::dot(normal_sum, normal_sum) <= 0.0F) {
+    if (render::compute_dot(normal_sum, normal_sum) <= 0.0F) {
         return;
     }
     render::Vec3 normal = render::normalize(normal_sum);
-    if (render::dot(normal, out) < 0.0F) {
+    if (render::compute_dot(normal, out) < 0.0F) {
         std::reverse(corners.begin() + 1, corners.end());
         normal = normal * -1.0F;
     }

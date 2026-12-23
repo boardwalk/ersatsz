@@ -10,12 +10,10 @@ namespace render {
 namespace {
 
 constexpr int kSegments = 32; // around
-constexpr int kRings = 16;    // from pole to pole; even, so one ring is the equator
+constexpr int kRings = 16;    // must be even, to have one at the equator
 
-// Rows of vertices from the top pole to the bottom one, each row a circle.
-// Rows above the equator are raised by half_height and rows below lowered by
-// it, with the equator in both groups, which leaves a straight wall between.
-MeshData rounded(float radius, float half_height) {
+// A sphere, cut at the equator and pulled apart by 2 * half_height.
+MeshData make_rounded(float radius, float half_height) {
     MeshData mesh;
     const auto add_row = [&mesh, radius](int ring, float lift) {
         const float polar = std::numbers::pi_v<float> * static_cast<float>(ring) / kRings;
@@ -59,10 +57,10 @@ MeshData rounded(float radius, float half_height) {
 
 } // namespace
 
-MeshData cube() {
+MeshData make_cube() {
     struct Face {
         Vec3 normal;
-        Vec3 right; // right x up = normal, so the corners below run counter-clockwise
+        Vec3 right; // right x up = normal
         Vec3 up;
     };
     constexpr std::array kFaces = {
@@ -114,12 +112,12 @@ MeshData cube() {
     return mesh;
 }
 
-MeshData sphere() {
-    return rounded(1.0F, 0.0F);
+MeshData make_sphere() {
+    return make_rounded(1.0F, 0.0F);
 }
 
-MeshData capsule(float radius, float half_height) {
-    return rounded(radius, half_height);
+MeshData make_capsule(float radius, float half_height) {
+    return make_rounded(radius, half_height);
 }
 
 } // namespace render

@@ -46,124 +46,94 @@ namespace {
 const logging::Tag kLog("render");
 const logging::Tag kVulkanLog("render.vulkan");
 
-// Meshes that are given to the renderer are put into the graphics card's
-// memory as the next frame is drawn: counted as work that is spread over
-// frames, which is what brings them.
+// Uploading meshes counts as work that is spread over frames.
 const work::Kind kMeshWork("render.meshes");
 
-// The world is drawn as light, where 1 is white and more is brighter, in the
-// first of these formats that the device can draw, blend and read: a small
-// float of 32 bits a pixel, as an 8-bit image is, or else one of 64.
+// Linear light, where 1 is white. The first supported format is used.
 constexpr std::array kWorldFormats = {
     VK_FORMAT_B10G11R11_UFLOAT_PACK32,
     VK_FORMAT_R16G16B16A16_SFLOAT,
 };
-// How far what each pixel of the world shows moved since the frame before,
-// as a share of the picture, right and down.
-constexpr VkFormat kMovedFormat = VK_FORMAT_R16G16_SFLOAT;
-// The interface is drawn over nothing, in 8 bits, since it is never brighter
-// than white. Its colours are multiplied by how much they cover, which is
-// what blending over nothing leaves.
+// The movement of each pixel since the last frame, as a share of the picture.
+constexpr VkFormat kMotionFormat = VK_FORMAT_R16G16_SFLOAT;
+// With premultiplied alpha.
 constexpr VkFormat kInterfaceFormat = VK_FORMAT_R8G8B8A8_SRGB;
-// A frame read back is put together as a screen without HDR shows it.
 constexpr VkFormat kPictureFormat = VK_FORMAT_R8G8B8A8_SRGB;
-// What a screen without HDR takes, either of them; and what one with HDR
-// takes, as HDR10, with either of the others.
 constexpr std::array kSrgbFormats = {VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_R8G8B8A8_SRGB};
 constexpr std::array kHdr10Formats = {
     VK_FORMAT_A2B10G10R10_UNORM_PACK32,
     VK_FORMAT_A2R10G10B10_UNORM_PACK32,
 };
-// BT.2408's reference white, in nits: what a desktop with HDR on shows its
-// own white as, where SDL says that white is 1.
+// In nits, from BT.2408.
 constexpr float kReferenceWhite = 203.0F;
-// The least of the picture's size, each way, that the world is drawn at.
-constexpr float kLeastRenderScale = 1.0F / 3.0F;
-// The camera's moving further than this between two frames is taken as a
-// jump: what it saw before is not followed onto what it sees now.
-constexpr float kJumpMetres = 20.0F;
-// What the screen is sent without HDR, as the log says it.
+constexpr float kMinRenderScale = 1.0F / 3.0F;
+// In metres. A camera that moves further than this in one frame has jumped.
+constexpr float kJumpDistance = 20.0F;
 constexpr const char* kSentSrgb = "8-bit sRGB";
 constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 
-// The CPU prepares one frame while the GPU may still be drawing the one
-// before, so everything that changes from frame to frame exists twice.
+// The CPU prepares a frame while the GPU draws the one before.
 constexpr std::size_t kFramesInFlight = 2;
-// A frame draws up to two views of the world: the one on the screen, and
-// the one seen through its doorways. Each has its own Globals.
-constexpr std::size_t kViews = 2;
-constexpr std::size_t kScreen = 0;
-constexpr std::size_t kThrough = 1;
-// Every pane has both: a pane's views are numbered from kViews times the
-// pane's own number.
-constexpr std::size_t kAllViews = kViews * kMostPanes;
+// Each pane has a view for the screen and one through its doorway.
+constexpr std::size_t kViewsPerPane = 2;
+constexpr std::size_t kScreenView = 0;
+constexpr std::size_t kDoorwayView = 1;
+constexpr std::size_t kMaxViews = kViewsPerPane * kMaxPanes;
 
 constexpr std::uint32_t kMaxInstances = 65536;
-// The lists of draws cull.slang makes, for each view and each group, and how
-// many draws they have room for between them.
-constexpr std::size_t kLists = kAllViews * kGroups;
+// cull.slang makes a list of draws for each group in each view.
+constexpr std::size_t kMaxLists = kMaxViews * kGroupCount;
 constexpr std::uint32_t kMaxDraws = 262144;
-// A draw in a list: Vulkan's five words, then the slot it draws.
+// Vulkan's five words, and the instance's slot.
 constexpr std::uint32_t kCommandWords = 6;
-// How many slots each workgroup of cull.slang looks at.
-constexpr std::uint32_t kCullWide = 64;
+// Slots per workgroup in cull.slang.
+constexpr std::uint32_t kCullGroupSize = 64;
 
-// Whether the build is profiled, which plots what the views draw.
 #ifdef TRACY_ENABLE
 constexpr bool kProfiled = true;
 #else
 constexpr bool kProfiled = false;
 #endif
-// An instance ID that names nothing.
 constexpr std::uint32_t kNoSlot = 0xffffffffU;
-// The most quads drawn over a frame; any more are left out.
 constexpr std::uint32_t kMaxQuads = 65536;
-// The pages of fields glyphs are drawn from: one byte a texel.
 constexpr VkFormat kFieldFormat = VK_FORMAT_R8_UNORM;
 
-// The parts of the shader that read what holds for a whole draw.
 constexpr VkShaderStageFlags kDrawStages =
     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
-// What the shader's Globals, Instance and Draw look like in memory.
+// These structs match the ones in the shaders.
 struct Globals {
     Mat4 view_projection; // with the jitter
-    Mat4 view_projection_before;
-    std::array<float, 4> jitter{}; // in clip space, and a pixel's share of it
+    Mat4 previous_view_projection;
+    std::array<float, 4> jitter{}; // in clip space, then the size of a pixel
     std::array<float, 4> light_direction{};
     std::array<float, 4> eye{};
-    std::array<float, 4> distance{}; // curve radius, where it starts, haze
+    std::array<float, 4> distance{}; // curve radius, curve start, haze
     std::array<float, 4> background{};
-    std::array<float, 4> beyond{};        // what is drawn is beyond this: see View::beyond
-    std::array<std::int32_t, 4> origin{}; // where the view is measured from, in whole metres
-    // How each ring of the ground turns into its far form, two for each.
-    std::array<std::array<float, 4>, kMostRings * 2> rings{};
-    // The pixels drawn of what is seen through doorways, from the first two
-    // up to the second two.
-    std::array<std::int32_t, 4> window{};
+    std::array<float, 4> clip_plane{};
+    std::array<std::int32_t, 4> origin{}; // in whole metres
+    // Two for each ring.
+    std::array<std::array<float, 4>, kMaxRings * 2> rings{};
+    std::array<std::int32_t, 4> doorway_area{};
 };
 
 struct InstanceData {
     Mat4 model;
-    Mat4 before;
-    // Where it is measured from, in whole metres; and its ring, or -1.
-    std::array<std::int32_t, 4> at{};
-    // Its colour, and how much of it is drawn.
+    Mat4 previous_model;
+    std::array<std::int32_t, 4> origin_and_ring{};
+    // With the coverage.
     std::array<float, 4> color{};
-    // Its mesh, its group and its views.
-    std::array<std::uint32_t, 4> what{};
+    std::array<std::uint32_t, 4> mesh_group_views{};
 };
 
 struct DrawData {
     float flat = 0.0F;
-    // Where the list drawn starts.
     std::uint32_t first = 0;
 };
 
-// The part of a pane's picture that what is seen through its doorway is
-// drawn in: in clip space, as a share of w, a little wider than the doorway
-// covers; and in the world's pixels.
-struct Opening {
+// The part of a pane that shows a doorway's view, in clip space and in pixels.
+// A little larger than the doorway.
+struct DoorwayArea {
     float left = -1.0F;
     float top = -1.0F;
     float right = 1.0F;
@@ -171,25 +141,24 @@ struct Opening {
     VkRect2D pixels{};
 };
 
-// What cull.slang's View looks like in memory.
+// In cull.slang.
 struct CullView {
     std::array<std::array<float, 4>, 5> planes{};
     std::array<std::int32_t, 4> origin{};
-    std::array<float, 4> eye{};   // and the curve's radius
-    std::array<float, 4> curve{}; // where the curve starts
-    std::array<std::array<float, 4>, kMostRings / 4> shifts{};
+    std::array<float, 4> eye{};   // with the curve's radius
+    std::array<float, 4> curve{}; // the curve's start
+    std::array<std::array<float, 4>, kMaxRings / 4> shifts{};
 };
 
-// What cull.slang's Params look like in memory.
 struct CullParams {
     std::array<std::uint32_t, 4> sizes{}; // slots, and workgroups
-    std::array<std::array<std::uint32_t, 4>, kAllViews / 4> seen{};
-    std::array<std::array<std::uint32_t, 4>, kLists / 4> first{};
-    std::array<std::array<std::uint32_t, 4>, kLists / 4> room{};
-    std::array<CullView, kAllViews> views{};
+    std::array<std::array<std::uint32_t, 4>, kMaxViews / 4> view_bits{};
+    std::array<std::array<std::uint32_t, 4>, kMaxLists / 4> first{};
+    std::array<std::array<std::uint32_t, 4>, kMaxLists / 4> capacity{};
+    std::array<CullView, kMaxViews> views{};
 };
 
-// What overlay.slang's Quad looks like in memory.
+// In overlay.slang.
 struct QuadData {
     std::array<float, 4> box{};
     std::array<float, 4> field{};
@@ -200,25 +169,21 @@ struct QuadData {
     float softness = 0.0F;
 };
 
-// What overlay.slang's Picture looks like in memory.
 struct PictureData {
     std::array<float, 2> size{};
     std::array<float, 2> unused{};
 };
 
-// What present.slang's Output looks like in memory.
+// In present.slang.
 struct OutputData {
     std::uint32_t mode = 0;
     float white = 0.0F;
     float headroom = 1.0F;
     float sharpness = 0.0F;
-    // The top left corner of the pane being put together, in the picture's
-    // pixels.
+    // The top left corner of the pane.
     std::array<std::int32_t, 2> corner{};
 };
 
-// How present.slang encodes a frame: as light, for an sRGB image to encode,
-// or as HDR10.
 enum class Encoding : std::uint8_t { Srgb = 0, Hdr10 = 1 };
 
 struct Buffer {
@@ -227,174 +192,148 @@ struct Buffer {
     void* mapped = nullptr;
 };
 
-// An image we draw into, with the view that Vulkan draws through.
 struct Target {
     VkImage image = VK_NULL_HANDLE;
     VmaAllocation allocation = nullptr;
     VkImageView view = VK_NULL_HANDLE;
 };
 
-// What a view is drawn into: its picture, how far what each pixel shows
-// moved, and its depth, and the depth alone, as FSR 3 reads it.
+// The images that a view is drawn into. `depth_view` is for FSR 3.
 struct Targets {
     Target color;
-    Target moved;
+    Target motion;
     Target depth;
-    VkImageView depth_alone = VK_NULL_HANDLE;
+    VkImageView depth_view = VK_NULL_HANDLE;
 };
 
-// A view's camera from frame to frame.
-struct Followed {
-    bool any = false;
+// The camera of a view in the last frame.
+struct CameraHistory {
+    bool is_set = false;
     Mat4 view_projection; // without the jitter
     Vec3 eye;
     std::array<std::int64_t, 3> origin{};
 };
 
-// A view's camera the frame before, measured as this frame's scene is; or
-// this frame's, if it jumped here.
-struct Before {
+// The same, relative to the origin of this frame. If the camera jumped, it is
+// the current one.
+struct PreviousCamera {
     Mat4 view_projection;
     Vec3 eye;
     bool jumped = true;
 };
 
-// Takes this frame's camera, which sees the scene measured from `origin`
-// through `view_projection` from `eye`, into `followed`, and gives back the
-// frame before's. `jumped` says it did not come here from there.
-Before follow(Followed& followed, const Mat4& view_projection, Vec3 eye,
-              const std::array<std::int64_t, 3>& origin, bool jumped) {
-    Before before{.view_projection = view_projection, .eye = eye, .jumped = true};
-    if (followed.any && !jumped) {
-        // A point here is this much further along in the last frame's
-        // measure.
-        const Vec3 shift(static_cast<float>(origin[0] - followed.origin[0]),
-                         static_cast<float>(origin[1] - followed.origin[1]),
-                         static_cast<float>(origin[2] - followed.origin[2]));
-        const Vec3 eye_before = followed.eye - shift;
-        const Vec3 step = eye - eye_before;
-        if (dot(step, step) <= kJumpMetres * kJumpMetres) {
-            before = {
+// Stores the current camera and returns the last one.
+PreviousCamera update_camera_history(CameraHistory& history, const Mat4& view_projection, Vec3 eye,
+                                     const std::array<std::int64_t, 3>& origin, bool jumped) {
+    PreviousCamera previous{.view_projection = view_projection, .eye = eye, .jumped = true};
+    if (history.is_set && !jumped) {
+        const Vec3 shift(static_cast<float>(origin[0] - history.origin[0]),
+                         static_cast<float>(origin[1] - history.origin[1]),
+                         static_cast<float>(origin[2] - history.origin[2]));
+        const Vec3 previous_eye = history.eye - shift;
+        const Vec3 step = eye - previous_eye;
+        if (compute_dot(step, step) <= kJumpDistance * kJumpDistance) {
+            previous = {
                 .view_projection =
-                    followed.view_projection * transform(shift, {}, Vec3(1.0F, 1.0F, 1.0F)),
-                .eye = eye_before,
+                    history.view_projection * make_transform(shift, {}, Vec3(1.0F, 1.0F, 1.0F)),
+                .eye = previous_eye,
                 .jumped = false,
             };
         }
     }
-    followed = {.any = true, .view_projection = view_projection, .eye = eye, .origin = origin};
-    return before;
+    history = {.is_set = true, .view_projection = view_projection, .eye = eye, .origin = origin};
+    return previous;
 }
 
-// A pane of the picture: where it is, and what its scene is drawn into and
-// brought up to the pane's size by.
+// `rect` is in pixels, and `world` is the size the scene is drawn at.
 struct PaneState {
-    // Where it is in the picture, in pixels; and the size its world is
-    // drawn at. Nothing until its images are made.
     VkRect2D rect{};
     Extent world;
-    // FSR 3 for the pane, which gathers the pane's own frames; and whether
-    // it has been started.
     Fsr3 fsr3;
-    bool started = false;
-    // The world, for the screen and for what is seen through its doorways.
+    bool is_started = false;
     Targets screen;
-    Targets through;
-    // Put the world brought up by FSR 3 with the interface.
+    Targets doorway;
     VkDescriptorSet present_set = VK_NULL_HANDLE;
 };
 
+// Everything that exists once for each frame in flight.
 struct Frame {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer commands = VK_NULL_HANDLE;
-    VkFence drawn = VK_NULL_HANDLE;        // signalled when the GPU has finished the frame
-    VkSemaphore acquired = VK_NULL_HANDLE; // signalled when the screen's image is ours
-    // For each view, what holds for all of it, and the set that binds that
-    // with the instances and the lists of draws, which the views share.
-    std::array<Buffer, kAllViews> globals;
-    // The frame's copy of the instances the renderer keeps, brought up to
-    // date with what changed since it was last drawn from.
+    VkFence finished = VK_NULL_HANDLE;
+    VkSemaphore acquired = VK_NULL_HANDLE; // for the swapchain's image
+    std::array<Buffer, kMaxViews> globals;
+    // A copy of all instances, updated before use.
     Buffer instances;
-    std::array<VkDescriptorSet, kAllViews> sets{};
-    // The lists of draws cull.slang makes for the frame, how many each has,
-    // and what it makes them by; and the set that binds those.
+    std::array<VkDescriptorSet, kMaxViews> sets{};
+    // The input and the output of cull.slang.
     Buffer draws;
-    Buffer work;
+    Buffer counts;
     Buffer cull_params;
-    // In a profiled build, how many draws and triangles each list had,
-    // copied for the CPU to read when the frame is done; and whether it has
-    // been, since then.
-    Buffer tallies;
-    bool tallied = false;
+    // Only in profile builds.
+    Buffer profile_counts;
+    bool has_profile_counts = false;
     VkDescriptorSet cull_set = VK_NULL_HANDLE;
-    // What is drawn over the picture, and the set that binds it with the
-    // pages of fields; and the texels on their way to those pages, with how
-    // many bytes there is room for.
     Buffer quads;
     VkDescriptorSet overlay_set = VK_NULL_HANDLE;
+    // For texels on their way to the glyph pages.
     Buffer staging;
-    VkDeviceSize staging_room = 0;
+    VkDeviceSize staging_size = 0;
 };
 
-// A corner of a mesh as the graphics card holds it: the same as a Vertex,
-// packed into two thirds of the room. There are millions of them.
+// Two thirds of the size of Vertex, because there are millions.
 struct PackedVertex {
     std::array<float, 3> position{};
     float far_height = 0.0F;
-    // Ways up, each part as a sixteenth-bit share of one either way; and
-    // after each, the same for how far east and how far south the corner is
-    // in its far form.
+    // The fourth value is far_east here, and far_south in `far_normal`.
     std::array<std::int16_t, 4> normal{};
     std::array<std::int16_t, 4> far_normal{};
-    // Colours, ten bits each of red, green and blue from the low end up,
-    // and two more for whether the first is checkered.
+    // 10 bits per channel. The two highest bits mean checkered.
     std::uint32_t color = 0;
     std::uint32_t far_color = 0;
 };
 
-std::array<std::int16_t, 4> packed(Vec3 normal, float shift) {
+std::array<std::int16_t, 4> pack_normal(Vec3 normal, float shift) {
     const auto part = [](float value) {
         return static_cast<std::int16_t>(std::lround(std::clamp(value, -1.0F, 1.0F) * 32767.0F));
     };
     return {part(normal.x), part(normal.y), part(normal.z), part(shift)};
 }
 
-std::uint32_t packed(Color color) {
+std::uint32_t pack_color(Color color) {
     const auto part = [](float value) {
         return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0F, 1.0F) * 1023.0F));
     };
     return part(color.r) | (part(color.g) << 10U) | (part(color.b) << 20U);
 }
 
-PackedVertex packed(const Vertex& vertex) {
+PackedVertex pack_vertex(const Vertex& vertex) {
     return {
         .position = {vertex.position.x, vertex.position.y, vertex.position.z},
         .far_height = vertex.far_height,
-        .normal = packed(vertex.normal, vertex.far_east),
-        .far_normal = packed(vertex.far_normal, vertex.far_south),
-        // The two bits left over say whether it is checkered.
-        .color = packed(vertex.color) | (vertex.checkered ? 3U << 30U : 0U),
-        .far_color = packed(vertex.far_color),
+        .normal = pack_normal(vertex.normal, vertex.far_east),
+        .far_normal = pack_normal(vertex.far_normal, vertex.far_south),
+        .color = pack_color(vertex.color) | (vertex.checkered ? 3U << 30U : 0U),
+        .far_color = pack_color(vertex.far_color),
     };
 }
 
-// A stretch of one of the shared buffers: where it starts and how long it is.
-struct Stretch {
+struct BufferRange {
     std::uint32_t first = 0;
     std::uint32_t count = 0;
 };
 
-// Finds room in a buffer that is `size` long so far: in a stretch that was
-// given up, the first that is big enough, or else at the end, which makes
-// the buffer longer. Says where the room is.
-std::uint32_t take_room(std::vector<Stretch>& spare, std::size_t& size, std::uint32_t count) {
-    for (std::size_t i = 0; i < spare.size(); ++i) {
-        if (spare[i].count >= count) {
-            const std::uint32_t first = spare[i].first;
-            spare[i].first += count;
-            spare[i].count -= count;
-            if (spare[i].count == 0) {
-                spare.erase(spare.begin() + static_cast<std::ptrdiff_t>(i));
+// Uses the first free range that is large enough, and otherwise grows the
+// buffer.
+std::uint32_t allocate_range(std::vector<BufferRange>& free_ranges, std::size_t& size,
+                             std::uint32_t count) {
+    for (std::size_t i = 0; i < free_ranges.size(); ++i) {
+        if (free_ranges[i].count >= count) {
+            const std::uint32_t first = free_ranges[i].first;
+            free_ranges[i].first += count;
+            free_ranges[i].count -= count;
+            if (free_ranges[i].count == 0) {
+                free_ranges.erase(free_ranges.begin() + static_cast<std::ptrdiff_t>(i));
             }
             return first;
         }
@@ -404,72 +343,63 @@ std::uint32_t take_room(std::vector<Stretch>& spare, std::size_t& size, std::uin
     return first;
 }
 
-// Gives a stretch up. Stretches that were given up and lie end to end
-// become one.
-void give_room(std::vector<Stretch>& spare, Stretch stretch) {
-    if (stretch.count == 0) {
+// Joins neighbouring free ranges.
+void release_range(std::vector<BufferRange>& free_ranges, BufferRange range) {
+    if (range.count == 0) {
         return;
     }
-    const auto after = std::ranges::lower_bound(spare, stretch.first, {}, &Stretch::first);
-    const auto at = spare.insert(after, stretch);
+    const auto after = std::ranges::lower_bound(free_ranges, range.first, {}, &BufferRange::first);
+    const auto at = free_ranges.insert(after, range);
     const auto next = at + 1;
-    if (next != spare.end() && at->first + at->count == next->first) {
+    if (next != free_ranges.end() && at->first + at->count == next->first) {
         at->count += next->count;
-        spare.erase(next);
+        free_ranges.erase(next);
     }
-    if (at != spare.begin()) {
+    if (at != free_ranges.begin()) {
         const auto before = at - 1;
         if (before->first + before->count == at->first) {
             before->count += at->count;
-            spare.erase(at);
+            free_ranges.erase(at);
         }
     }
 }
 
-// Where one mesh lies in the shared vertex and index buffers.
+// The place of a mesh in the shared buffers. The box from `low` to `high`
+// holds both forms.
 struct MeshRange {
     std::uint32_t first_index = 0;
     std::uint32_t index_count = 0;
     std::int32_t first_vertex = 0;
-    // How many indices and vertices there is room for where it is.
-    std::uint32_t index_room = 0;
-    std::uint32_t vertex_room = 0;
-    // The box it is all in, both its near and far forms, the far form
-    // before it moves any corner sideways.
+    std::uint32_t index_capacity = 0;
+    std::uint32_t vertex_capacity = 0;
     Vec3 low;
     Vec3 high;
 };
 
-// Where a mesh is, as cull.slang reads it: where its indices start, how many
-// there are, and where its vertices start.
+// The same for cull.slang.
 struct MeshRecord {
     std::uint32_t first_index = 0;
     std::uint32_t index_count = 0;
     std::int32_t first_vertex = 0;
     std::uint32_t unused = 0;
-    // The box it is all in, both its forms.
     std::array<float, 4> low{};
     std::array<float, 4> high{};
 };
 
-// A list of draws cull.slang makes: where it starts among the frame's, and
-// how many it has room for, of which as many as it holds are drawn.
-struct List {
+// The place of a list in Frame::draws.
+struct DrawList {
     std::uint32_t index = 0;
     std::uint32_t first = 0;
-    std::uint32_t room = 0;
+    std::uint32_t capacity = 0;
 };
 
-// A view, ready to draw.
-struct ViewCalls {
-    // Its list of each group.
-    std::array<List, kGroups> lists;
-    // The frame's draws, and how many each list holds.
+struct ViewDraws {
+    std::array<DrawList, kGroupCount> lists;
     VkBuffer draws = VK_NULL_HANDLE;
     VkBuffer counts = VK_NULL_HANDLE;
 };
 
-VKAPI_ATTR VkBool32 VKAPI_CALL on_validation_message(
+VKAPI_ATTR VkBool32 VKAPI_CALL handle_validation_message(
     VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT /*types*/,
     const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
     static_cast<std::atomic<std::uint64_t>*>(user)->fetch_add(1);
@@ -481,8 +411,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL on_validation_message(
     return VK_FALSE;
 }
 
-// All of an image that has one layer and no smaller copies of itself.
-constexpr VkImageSubresourceRange whole(VkImageAspectFlags aspect) {
+constexpr VkImageSubresourceRange make_whole_range(VkImageAspectFlags aspect) {
     return {
         .aspectMask = aspect,
         .baseMipLevel = 0,
@@ -499,9 +428,9 @@ constexpr VkImageSubresourceLayers kWholeColor{
     .layerCount = 1,
 };
 
-// Tells Vulkan what an image is about to be used for.
-void change_layout(VkCommandBuffer commands, VkImage image, VkImageLayout from, VkImageLayout to,
-                   VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT) {
+// Waits for all earlier commands.
+void convert_layout(VkCommandBuffer commands, VkImage image, VkImageLayout from, VkImageLayout to,
+                    VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT) {
     VkImageMemoryBarrier2 barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
     barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -513,7 +442,7 @@ void change_layout(VkCommandBuffer commands, VkImage image, VkImageLayout from, 
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.image = image;
-    barrier.subresourceRange = whole(aspect);
+    barrier.subresourceRange = make_whole_range(aspect);
 
     VkDependencyInfo dependency{};
     dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
@@ -532,12 +461,12 @@ public:
         if (device_.device != VK_NULL_HANDLE) {
             vkDeviceWaitIdle(device_.device);
             for (PaneState& pane : panes_) {
-                if (pane.started) {
+                if (pane.is_started) {
                     pane.fsr3.stop();
                 }
             }
             destroy_targets();
-            for (VkSemaphore semaphore : presentable_) {
+            for (VkSemaphore semaphore : present_semaphores_) {
                 vkDestroySemaphore(device_.device, semaphore, nullptr);
             }
             swapchain_.destroy_image_views(views_);
@@ -551,21 +480,21 @@ public:
                 }
                 destroy_buffer(frame.instances);
                 destroy_buffer(frame.draws);
-                destroy_buffer(frame.work);
+                destroy_buffer(frame.counts);
                 destroy_buffer(frame.cull_params);
-                destroy_buffer(frame.tallies);
+                destroy_buffer(frame.profile_counts);
                 destroy_buffer(frame.quads);
                 destroy_buffer(frame.staging);
                 vkDestroySemaphore(device_.device, frame.acquired, nullptr);
-                vkDestroyFence(device_.device, frame.drawn, nullptr);
+                vkDestroyFence(device_.device, frame.finished, nullptr);
                 vkDestroyCommandPool(device_.device, frame.pool, nullptr);
             }
             TracyVkDestroy(gpu_zones_);
             vkDestroyCommandPool(device_.device, utility_pool_, nullptr);
             vkDestroyDescriptorPool(device_.device, descriptor_pool_, nullptr);
-            vkDestroyPipeline(device_.device, pipeline_, nullptr);
+            vkDestroyPipeline(device_.device, world_pipeline_, nullptr);
             vkDestroyPipeline(device_.device, wire_pipeline_, nullptr);
-            vkDestroyPipeline(device_.device, window_pipeline_, nullptr);
+            vkDestroyPipeline(device_.device, doorway_pipeline_, nullptr);
             vkDestroyPipelineLayout(device_.device, pipeline_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_.device, set_layout_, nullptr);
             for (VkPipeline pass : cull_pipelines_) {
@@ -576,7 +505,7 @@ public:
             vkDestroyPipeline(device_.device, overlay_pipeline_, nullptr);
             vkDestroyPipelineLayout(device_.device, overlay_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_.device, overlay_set_layout_, nullptr);
-            vkDestroySampler(device_.device, between_texels_, nullptr);
+            vkDestroySampler(device_.device, linear_sampler_, nullptr);
             for (const auto& [format, pipeline] : present_pipelines_) {
                 vkDestroyPipeline(device_.device, pipeline, nullptr);
             }
@@ -606,14 +535,13 @@ public:
         return create_instance() && create_device() && create_pipeline() &&
                create_overlay_pipeline() && create_cull_pipelines() && create_frames() &&
                start_gpu_zones() && create_present() &&
-               resize(options_.window ? options_.window->size_in_pixels() : options_.size) &&
-               // A picture is of one pane, to begin with: so that whatever
-               // stops FSR 3 from running here is found now.
-               lay_out({Pane{}}, 1.0F);
+               resize(options_.window ? options_.window->get_size() : options_.size) &&
+               // Finds out now if FSR 3 cannot run here.
+               update_panes({Pane{}}, 1.0F);
     }
 
     MeshId add_mesh(const MeshData& mesh) {
-        return add_mesh(pack(mesh));
+        return add_mesh(pack_mesh(mesh));
     }
 
     MeshId add_mesh(PackedMesh mesh) {
@@ -625,29 +553,28 @@ public:
 
     void replace_mesh(MeshId id, PackedMesh mesh) {
         MeshRange& range = meshes_.at(id.value);
-        const std::size_t corners = mesh.corners.size() / sizeof(PackedVertex);
-        if (corners > range.vertex_room || mesh.indices.size() > range.index_room) {
-            // It has no place yet, or has outgrown the one it had: that is
-            // given up for something else to use, and it is put wherever
-            // there is room.
-            const Stretch old_vertices{
+        const std::size_t corners = mesh.vertices.size() / sizeof(PackedVertex);
+        // Moves the mesh if it no longer fits.
+        if (corners > range.vertex_capacity || mesh.indices.size() > range.index_capacity) {
+            const BufferRange old_vertices{
                 .first = static_cast<std::uint32_t>(range.first_vertex),
-                .count = range.vertex_room,
+                .count = range.vertex_capacity,
             };
-            give_room(spare_vertices_, old_vertices);
-            give_room(spare_indices_, {.first = range.first_index, .count = range.index_room});
-            range.vertex_room = static_cast<std::uint32_t>(corners);
-            range.index_room = static_cast<std::uint32_t>(mesh.indices.size());
+            release_range(free_vertices_, old_vertices);
+            release_range(free_indices_,
+                          {.first = range.first_index, .count = range.index_capacity});
+            range.vertex_capacity = static_cast<std::uint32_t>(corners);
+            range.index_capacity = static_cast<std::uint32_t>(mesh.indices.size());
             range.first_vertex = static_cast<std::int32_t>(
-                take_room(spare_vertices_, vertices_used_, range.vertex_room));
-            range.first_index = take_room(spare_indices_, indices_used_, range.index_room);
+                allocate_range(free_vertices_, vertices_used_, range.vertex_capacity));
+            range.first_index = allocate_range(free_indices_, indices_used_, range.index_capacity);
         }
         range.index_count = static_cast<std::uint32_t>(mesh.indices.size());
         range.low = Vec3(0.0F, 0.0F, 0.0F);
         range.high = Vec3(0.0F, 0.0F, 0.0F);
         for (std::size_t corner = 0; corner < corners; ++corner) {
             PackedVertex vertex;
-            std::memcpy(&vertex, mesh.corners.data() + (corner * sizeof(PackedVertex)),
+            std::memcpy(&vertex, mesh.vertices.data() + (corner * sizeof(PackedVertex)),
                         sizeof(vertex));
             const auto [x, y, z] = vertex.position;
             const float low_y = std::min(y, vertex.far_height);
@@ -661,12 +588,11 @@ public:
             range.high = Vec3(std::max(range.high.x, x), std::max(range.high.y, high_y),
                               std::max(range.high.z, z));
         }
-        // It is kept until the next frame is drawn, and put into the
-        // buffers then.
-        meshes_waiting_.push_back({.id = id.value, .mesh = std::move(mesh)});
+        // The next frame uploads it.
+        pending_meshes_.push_back({.id = id.value, .mesh = std::move(mesh)});
     }
 
-    InstanceId put(const Instance& instance) {
+    InstanceId add_instance(const Instance& instance) {
         std::uint32_t slot = kNoSlot;
         if (!free_slots_.empty()) {
             slot = free_slots_.top();
@@ -674,118 +600,115 @@ public:
         } else if (slots_.size() < kMaxInstances) {
             slot = static_cast<std::uint32_t>(slots_.size());
             slots_.emplace_back();
-            changed_for_.push_back(0);
+            slot_frames_.push_back(0);
         } else {
-            // Never without saying so: what is left out is missing from the
-            // picture.
-            if (!said_too_many_) {
+            if (!warned_instances_) {
                 logging::log_warning(kLog,
                                      "more to draw than there is room for: some of it is left out");
-                said_too_many_ = true;
+                warned_instances_ = true;
             }
             return {kNoSlot};
         }
-        slots_[slot] = packed(instance);
-        hold(slots_[slot], 1);
-        changed(slot);
+        slots_[slot] = pack_instance(instance);
+        count_instance(slots_[slot], 1);
+        add_changed_slot(slot);
         return {slot};
     }
 
-    void change(InstanceId id, const Instance& instance) {
+    void update_instance(InstanceId id, const Instance& instance) {
         if (id.value >= slots_.size()) {
             return;
         }
-        const InstanceData now = packed(instance);
-        InstanceData& was = slots_[id.value];
-        // The same bytes are what the graphics card would be given again.
+        const InstanceData updated = pack_instance(instance);
+        InstanceData& current = slots_[id.value];
         // NOLINTNEXTLINE(bugprone-suspicious-memory-comparison)
-        if (std::memcmp(&now, &was, sizeof(now)) == 0) {
+        if (std::memcmp(&updated, &current, sizeof(updated)) == 0) {
             return;
         }
-        hold(was, -1);
-        was = now;
-        hold(was, 1);
-        changed(id.value);
+        count_instance(current, -1);
+        current = updated;
+        count_instance(current, 1);
+        add_changed_slot(id.value);
     }
 
-    void take_out(InstanceId id) {
+    void remove_instance(InstanceId id) {
         if (id.value >= slots_.size()) {
             return;
         }
-        hold(slots_[id.value], -1);
+        count_instance(slots_[id.value], -1);
         slots_[id.value] = {};
-        changed(id.value);
+        add_changed_slot(id.value);
         free_slots_.push(id.value);
     }
 
-    // An instance as the graphics card keeps it.
-    [[nodiscard]] InstanceData packed(const Instance& instance) const {
+    // An instance with no mesh is in no view.
+    [[nodiscard]] InstanceData pack_instance(const Instance& instance) const {
         const auto metres = [](std::int64_t value) {
             return static_cast<std::int32_t>(
                 std::clamp<std::int64_t>(value, std::numeric_limits<std::int32_t>::min(),
                                          std::numeric_limits<std::int32_t>::max()));
         };
-        const bool drawn = instance.mesh.value < meshes_.size() &&
-                           static_cast<std::size_t>(instance.group) < kGroups;
+        const bool is_drawn = instance.mesh.value < meshes_.size() &&
+                              static_cast<std::size_t>(instance.group) < kGroupCount;
         return {
             .model = instance.transform,
-            .before = instance.before.value_or(instance.transform),
-            .at =
+            .previous_model = instance.previous_transform.value_or(instance.transform),
+            .origin_and_ring =
                 {
-                    metres(instance.at[0]),
-                    metres(instance.at[1]),
-                    metres(instance.at[2]),
-                    instance.ring && *instance.ring < kMostRings
+                    metres(instance.origin[0]),
+                    metres(instance.origin[1]),
+                    metres(instance.origin[2]),
+                    instance.ring && *instance.ring < kMaxRings
                         ? static_cast<std::int32_t>(*instance.ring)
                         : -1,
                 },
-            .color = {instance.color.r, instance.color.g, instance.color.b, instance.shown},
-            .what =
+            .color = {instance.color.r, instance.color.g, instance.color.b, instance.coverage},
+            .mesh_group_views =
                 {
                     instance.mesh.value,
                     static_cast<std::uint32_t>(instance.group),
-                    drawn ? instance.views : 0U,
+                    is_drawn ? instance.views : 0U,
                     0U,
                 },
         };
     }
 
-    // Counts, or stops counting, an instance among those each of its views'
-    // bits has of its group.
-    void hold(const InstanceData& instance, int by) {
-        const std::uint32_t group = instance.what[1];
-        if (group >= kGroups) {
+    // Counts instances by view and group, to know how long the draw lists can
+    // be.
+    void count_instance(const InstanceData& instance, int change) {
+        const std::uint32_t group = instance.mesh_group_views[1];
+        if (group >= kGroupCount) {
             return;
         }
-        for (std::size_t bit = 0; bit < held_.size(); ++bit) {
-            if ((instance.what[2] & (1U << bit)) != 0) {
-                held_.at(bit).at(group) += static_cast<std::uint32_t>(by);
+        for (std::size_t bit = 0; bit < group_counts_.size(); ++bit) {
+            if ((instance.mesh_group_views[2] & (1U << bit)) != 0) {
+                group_counts_.at(bit).at(group) += static_cast<std::uint32_t>(change);
             }
         }
     }
 
-    // The slot is to be copied to each frame's copy before that is next
-    // drawn from.
-    void changed(std::uint32_t slot) {
+    // Every frame in flight has its own copy to update.
+    void add_changed_slot(std::uint32_t slot) {
         for (std::size_t frame = 0; frame < kFramesInFlight; ++frame) {
             const auto bit = static_cast<std::uint8_t>(1U << frame);
-            if ((changed_for_[slot] & bit) == 0) {
-                changed_for_[slot] |= bit;
-                changed_.at(frame).push_back(slot);
+            if ((slot_frames_[slot] & bit) == 0) {
+                slot_frames_[slot] |= bit;
+                changed_slots_.at(frame).push_back(slot);
             }
         }
     }
 
-    void put_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y, std::uint32_t width,
-                          std::uint32_t height, std::span<const std::uint8_t> texels) {
+    void write_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y,
+                            std::uint32_t width, std::uint32_t height,
+                            std::span<const std::uint8_t> texels) {
         if (page >= kFieldPages || x + width > kFieldPageTexels || y + height > kFieldPageTexels ||
             texels.size() < static_cast<std::size_t>(width) * height || width == 0 || height == 0) {
             return;
         }
-        if (pages_.at(page).image == VK_NULL_HANDLE && !make_page(page)) {
+        if (pages_.at(page).image == VK_NULL_HANDLE && !create_page(page)) {
             return;
         }
-        texels_waiting_.push_back({
+        pending_texels_.push_back({
             .page = page,
             .x = x,
             .y = y,
@@ -797,21 +720,20 @@ public:
     }
 
     bool draw(const Picture& picture) {
-        waited_ = {};
-        if (picture.panes.empty() || picture.panes.size() > kMostPanes) {
-            return fail("a picture has from one pane to " + std::to_string(kMostPanes));
+        wait_times_ = {};
+        if (picture.panes.empty() || picture.panes.size() > kMaxPanes) {
+            return fail("a picture has from one pane to " + std::to_string(kMaxPanes));
         }
         if (options_.window) {
-            const Fit fit = fit_window(*options_.window);
-            if (fit != Fit::Ready) {
-                return fit == Fit::Minimised; // nothing to draw on, or failed
+            const SwapchainState fit = update_swapchain(*options_.window);
+            if (fit != SwapchainState::Ready) {
+                return fit == SwapchainState::Minimised;
             }
         }
-        if (!lay_out(picture.panes, picture.render_scale) || !put_meshes()) {
+        if (!update_panes(picture.panes, picture.render_scale) || !upload_meshes()) {
             return false;
         }
-        // RCAS is told how many stops short of its most, as AMD's FSR 3 tells
-        // it; a picture shown as drawn is not sharpened at all.
+        // The same conversion as in AMD's FSR 3.
         const float stops = 2.0F - (2.0F * std::clamp(picture.sharpening, 0.0F, 1.0F));
         sharpening_ = std::exp2(-stops);
 
@@ -819,10 +741,10 @@ public:
         const Clock::time_point before_fence = Clock::now();
         {
             ZoneScopedN("waiting for the GPU");
-            vkWaitForFences(device_.device, 1, &frame.drawn, VK_TRUE, UINT64_MAX);
+            vkWaitForFences(device_.device, 1, &frame.finished, VK_TRUE, UINT64_MAX);
         }
-        waited_.gpu += since(before_fence);
-        plot_tallies(frame);
+        wait_times_.gpu += get_time_since(before_fence);
+        report_profile_counts(frame);
 
         std::uint32_t screen_image = 0;
         if (options_.window) {
@@ -831,55 +753,50 @@ public:
             const VkResult acquired =
                 vkAcquireNextImageKHR(device_.device, swapchain_.swapchain, UINT64_MAX,
                                       frame.acquired, VK_NULL_HANDLE, &screen_image);
-            waited_.screen += since(before_image);
+            wait_times_.screen += get_time_since(before_image);
             if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
-                swapchain_stale_ = true;
-                return true; // the next frame makes a new swapchain
+                needs_swapchain_ = true;
+                return true; // try again in the next frame
             }
             if (acquired != VK_SUCCESS && acquired != VK_SUBOPTIMAL_KHR) {
                 return fail("vkAcquireNextImageKHR", acquired);
             }
         }
 
-        vkResetFences(device_.device, 1, &frame.drawn);
+        vkResetFences(device_.device, 1, &frame.finished);
         vkResetCommandPool(device_.device, frame.pool, 0);
         VkCommandBufferBeginInfo begin{};
         begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(frame.commands, &begin);
         TracyVkCollect(gpu_zones_, frame.commands);
-        if (!put_waiting_texels(frame)) {
+        if (!upload_texels(frame)) {
             return false;
         }
 
-        // What each view draws, listed by the graphics card from the
-        // instances kept.
-        bring_up_to_date(frame);
-        lay_out_lists(frame, picture);
-        record_cull(frame);
+        update_instances(frame);
+        prepare_draw_lists(frame, picture);
+        cull_instances(frame);
 
-        // The panes one after another, each into its own images.
         for (std::size_t pane = 0; pane < picture.panes.size(); ++pane) {
-            record_pane(frame, pane, picture.panes.at(pane).scene);
+            draw_pane(frame, pane, picture.panes.at(pane).scene);
         }
         vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
         {
             TracyVkZone(gpu_zones_, frame.commands, "overlay");
-            record_overlay(frame, picture.overlay);
+            draw_overlay(frame, picture.overlay);
         }
-        // That and the interface ready to be put together, for the screen
-        // or by read_pixels.
-        change_layout(frame.commands, interface_.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        convert_layout(frame.commands, interface_.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         if (options_.window) {
             VkImage image = images_.at(screen_image);
-            change_layout(frame.commands, image, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            convert_layout(frame.commands, image, VK_IMAGE_LAYOUT_UNDEFINED,
+                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             TracyVkZone(gpu_zones_, frame.commands, "to the screen");
-            record_present(frame.commands, views_.at(screen_image), screen_pipeline_,
-                           hdr10_ ? Encoding::Hdr10 : Encoding::Srgb);
-            change_layout(frame.commands, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                          VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+            compose_picture(frame.commands, views_.at(screen_image), screen_pipeline_,
+                            hdr10_ ? Encoding::Hdr10 : Encoding::Srgb);
+            convert_layout(frame.commands, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                           VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         }
         vkEndCommandBuffer(frame.commands);
 
@@ -888,75 +805,70 @@ public:
             return false;
         }
         frame_index_ = (frame_index_ + 1) % frames_.size();
-        drawn_ = true;
+        has_frame_ = true;
         return true;
     }
 
-    // Records the drawing of one pane's scene into the pane's own images,
-    // and bringing it up to the pane's size.
-    void record_pane(Frame& frame, std::size_t number, const Scene& scene) {
-        PaneState& pane = panes_.at(number);
-        const std::size_t screen = (number * kViews) + kScreen;
-        const std::size_t through_view = (number * kViews) + kThrough;
-        // What is seen through doorways first, since the screen's view reads
-        // its picture. The views share the frame's jitter, so that the
-        // doorways' picture lines up with the screen's.
-        pane.fsr3.choose_jitter(pane.world, extent_of(pane));
-        const bool seen = scene.through.has_value();
-        if (seen) {
-            const Through& through = *scene.through;
-            const Before before =
-                follow(followed_.at(through_view), view_projection(pane, through.camera),
-                       through.camera.position, through.origin, scene.jumped);
-            const ViewCalls through_calls = write_frame_data(
-                frame, scene, through.camera, before, through.view, through.origin, through_view);
+    void draw_pane(Frame& frame, std::size_t pane_index, const Scene& scene) {
+        PaneState& pane = panes_.at(pane_index);
+        const std::size_t screen_view = (pane_index * kViewsPerPane) + kScreenView;
+        const std::size_t doorway_view = (pane_index * kViewsPerPane) + kDoorwayView;
+        // Both views use the same jitter, so that they line up. The doorway's
+        // comes first, because the other one shows it.
+        pane.fsr3.choose_jitter(pane.world, get_size(pane));
+        const bool has_doorway_view = scene.doorway_view.has_value();
+        if (has_doorway_view) {
+            const DoorwayView& doorway = *scene.doorway_view;
+            const PreviousCamera previous = update_camera_history(
+                camera_histories_.at(doorway_view), make_view_projection(pane, doorway.camera),
+                doorway.camera.position, doorway.origin, scene.jumped);
+            const ViewDraws doorway_draws = write_frame_data(
+                frame, scene, doorway.camera, previous, doorway.view, doorway.origin, doorway_view);
             TracyVkZone(gpu_zones_, frame.commands, "seen through doorways");
-            record_scene(frame, scene, through_calls, through_view, false);
+            draw_view(frame, scene, doorway_draws, doorway_view, false);
         } else {
-            // Nothing is followed onto the next picture seen through a
-            // doorway, which may be through another.
-            followed_.at(through_view).any = false;
+            // The next one may be another doorway.
+            camera_histories_.at(doorway_view).is_set = false;
         }
         const Camera& camera = scene.camera;
-        const Mat4 sees = view_projection(pane, camera);
-        const Before before =
-            follow(followed_.at(screen), sees, camera.position, scene.origin, scene.jumped);
-        const ViewCalls calls =
-            write_frame_data(frame, scene, camera, before, scene.view, scene.origin, screen);
+        const Mat4 view_projection = make_view_projection(pane, camera);
+        const PreviousCamera previous =
+            update_camera_history(camera_histories_.at(screen_view), view_projection,
+                                  camera.position, scene.origin, scene.jumped);
+        const ViewDraws draws =
+            write_frame_data(frame, scene, camera, previous, scene.view, scene.origin, screen_view);
         {
             TracyVkZone(gpu_zones_, frame.commands, "world");
-            record_scene(frame, scene, calls, screen, seen);
+            draw_view(frame, scene, draws, screen_view, has_doorway_view);
         }
-        // The world brought up to the pane's size, from its light, how
-        // that moved, and its depth.
-        for (const Target* target : {&pane.screen.color, &pane.screen.moved}) {
-            change_layout(frame.commands, target->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        for (const Target* target : {&pane.screen.color, &pane.screen.motion}) {
+            convert_layout(frame.commands, target->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
-        change_layout(frame.commands, pane.screen.depth.image,
-                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
+        convert_layout(frame.commands, pane.screen.depth.image,
+                       VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                       VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
         TracyVkZone(gpu_zones_, frame.commands, "FSR 3");
-        pane.fsr3.record(frame.commands,
-                         {
-                             .view_projection = sees,
-                             .view_projection_before = before.view_projection,
-                             .eye = camera.position,
-                             .eye_before = before.eye,
-                             .near = camera.near,
-                             .far = camera.far,
-                             .fov_y_radians = camera.fov_y_radians,
-                         },
-                         before.jumped);
+        pane.fsr3.upscale(frame.commands,
+                          {
+                              .view_projection = view_projection,
+                              .previous_view_projection = previous.view_projection,
+                              .eye = camera.position,
+                              .previous_eye = previous.eye,
+                              .near = camera.near,
+                              .far = camera.far,
+                              .fov_y_radians = camera.fov_y_radians,
+                          },
+                          previous.jumped);
     }
 
     Image read_pixels() {
         Image image;
-        if (!drawn_) {
+        if (!has_frame_) {
             return image;
         }
         vkQueueWaitIdle(queue_);
-        VkPipeline pipeline = present_pipeline(kPictureFormat);
+        VkPipeline pipeline = get_present_pipeline(kPictureFormat);
         if (pipeline == VK_NULL_HANDLE) {
             return image;
         }
@@ -973,14 +885,12 @@ public:
             return image;
         }
 
-        // draw() leaves the world's picture and the interface's ready to be
-        // put together.
         run_once([&](VkCommandBuffer commands) {
-            change_layout(commands, picture.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            record_present(commands, picture.view, pipeline, Encoding::Srgb);
-            change_layout(commands, picture.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            convert_layout(commands, picture.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            compose_picture(commands, picture.view, pipeline, Encoding::Srgb);
+            convert_layout(commands, picture.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             VkBufferImageCopy region{};
             region.imageSubresource = kWholeColor;
             region.imageExtent = {.width = extent_.width, .height = extent_.height, .depth = 1};
@@ -999,28 +909,27 @@ public:
         return image;
     }
 
-    [[nodiscard]] Extent picture_size() const {
+    [[nodiscard]] Extent get_picture_size() const {
         return extent_;
     }
 
-    [[nodiscard]] const std::string& error() const {
+    [[nodiscard]] const std::string& get_error() const {
         return error_;
     }
-    [[nodiscard]] const std::string& device_name() const {
+    [[nodiscard]] const std::string& get_device_name() const {
         return device_name_;
     }
-    [[nodiscard]] std::uint64_t validation_messages() const {
+    [[nodiscard]] std::uint64_t count_validation_messages() const {
         return validation_messages_;
     }
-    [[nodiscard]] Waited waited() const {
-        return waited_;
+    [[nodiscard]] WaitTimes get_wait_times() const {
+        return wait_times_;
     }
 
 private:
     using Clock = std::chrono::steady_clock;
 
-    // Nanoseconds from `before` until now.
-    static std::uint64_t since(Clock::time_point before) {
+    static std::uint64_t get_time_since(Clock::time_point before) {
         return static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - before).count());
     }
@@ -1036,7 +945,7 @@ private:
 
     static VkResult load_vulkan() {
 #ifdef __APPLE__
-        if (const char* path = vulkan_library()) {
+        if (const char* path = find_vulkan_library()) {
             void* library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
             if (library == nullptr) {
                 return VK_ERROR_INITIALIZATION_FAILED;
@@ -1057,12 +966,11 @@ private:
         builder.set_app_name("ersatsz").require_api_version(1, 3, 0);
         if (options_.validation) {
             builder.enable_validation_layers()
-                .set_debug_callback(on_validation_message)
+                .set_debug_callback(handle_validation_message)
                 .set_debug_callback_user_data_pointer(&validation_messages_)
                 .set_debug_messenger_severity(VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT |
                                               VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
-                // Not the general messages: those include the Vulkan loader's
-                // remarks about drivers installed on the machine but unusable.
+                // General messages are about other drivers on the machine.
                 .set_debug_messenger_type(VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                                           VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT);
         }
@@ -1070,7 +978,7 @@ private:
             for (const std::string& extension : options_.window->instance_extensions) {
                 builder.enable_extension(extension);
             }
-            // Without it a surface offers sRGB alone, and never HDR10.
+            // Needed for HDR10.
             const auto system = vkb::SystemInfo::get_system_info(vkGetInstanceProcAddr);
             if (system && system.value().is_extension_available(
                               VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME)) {
@@ -1096,15 +1004,11 @@ private:
     }
 
     bool create_device() {
-        // Dynamic rendering and the newer synchronisation calls are how this
-        // file draws. The Vulkan 1.2 features are what drawing many textures
-        // through one binding needs; asking now means a device that lacks
-        // them is turned away at the start, not when textures arrive.
         VkPhysicalDeviceVulkan13Features features13{};
         features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
         features13.dynamicRendering = VK_TRUE;
         features13.synchronization2 = VK_TRUE;
-        // The shader reads which instance it is drawing.
+        // For the instance's index in shaders.
         VkPhysicalDeviceVulkan11Features features11{};
         features11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
         features11.shaderDrawParameters = VK_TRUE;
@@ -1115,17 +1019,15 @@ private:
         features12.descriptorBindingPartiallyBound = VK_TRUE;
         features12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
 
-        // What is seen through a doorway is clipped to the far side of it.
+        // For views through doorways.
         VkPhysicalDeviceFeatures features{};
         features.shaderClipDistance = VK_TRUE;
-        // The world drawn from lists that the graphics card makes of what it
-        // keeps, each list by one call, however many it holds.
+        // For the lists of cull.slang.
         features.multiDrawIndirect = VK_TRUE;
         features12.drawIndirectCount = VK_TRUE;
-        // FSR 3 writes images of one and two channels from its shaders.
+        // For FSR 3.
         features.shaderStorageImageExtendedFormats = VK_TRUE;
-        // The world's light and its motion are written apart, by draws that
-        // write one and not the other.
+        // Some draws write light but no motion.
         features.independentBlend = VK_TRUE;
 
         vkb::PhysicalDeviceSelector selector(instance_);
@@ -1147,23 +1049,20 @@ private:
                         chosen.error().message());
         }
         device_name_ = chosen->name;
-        // For telling the screen how bright an HDR picture is; HDR goes
-        // without it.
-        hdr_metadata_ = surface_ != VK_NULL_HANDLE &&
-                        chosen->enable_extension_if_present(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+        has_hdr_metadata_ = surface_ != VK_NULL_HANDLE &&
+                            chosen->enable_extension_if_present(VK_EXT_HDR_METADATA_EXTENSION_NAME);
 
-        // Triangles drawn as their edges alone, to show how things are made;
-        // not where the device cannot, as KosmicKrisp on a Mac cannot.
+        // Optional. KosmicKrisp on a Mac cannot do this.
         VkPhysicalDeviceFeatures edges{};
         edges.fillModeNonSolid = VK_TRUE;
-        draws_edges_ = chosen->enable_features_if_present(edges);
-        if (!draws_edges_) {
+        can_draw_wires_ = chosen->enable_features_if_present(edges);
+        if (!can_draw_wires_) {
             logging::log_info(kLog, "{} cannot draw edges alone, so wires are not shown",
                               device_name_);
         }
 
 #ifdef TRACY_ENABLE
-        // So that the GPU's times are put on the CPU's clock exactly.
+        // Matches the GPU's clock to the CPU's.
         chosen->enable_extension_if_present(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
 #endif
         auto device = vkb::DeviceBuilder(chosen.value()).build();
@@ -1203,8 +1102,6 @@ private:
         return true;
     }
 
-    // Whether the world can be drawn in `format`: drawn into and blended,
-    // and read by shaders between texels.
     [[nodiscard]] bool can_draw_world_in(VkFormat format) const {
         VkFormatProperties properties{};
         vkGetPhysicalDeviceFormatProperties(device_.physical_device, format, &properties);
@@ -1220,8 +1117,6 @@ private:
     }
 
     bool create_pipeline() {
-        // One set for the whole frame: what is the same for every instance,
-        // then every instance's own data.
         const std::array bindings = {
             VkDescriptorSetLayoutBinding{
                 .binding = 0,
@@ -1237,7 +1132,6 @@ private:
                 .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
                 .pImmutableSamplers = nullptr,
             },
-            // And what is seen through doorways, and how that moved.
             VkDescriptorSetLayoutBinding{
                 .binding = 2,
                 .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
@@ -1252,7 +1146,6 @@ private:
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
                 .pImmutableSamplers = nullptr,
             },
-            // And the lists of draws, which say which instance each draws.
             VkDescriptorSetLayoutBinding{
                 .binding = 4,
                 .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -1271,7 +1164,6 @@ private:
             return fail("vkCreateDescriptorSetLayout", result);
         }
 
-        // What holds for every instance of a draw.
         const VkPushConstantRange push{
             .stageFlags = kDrawStages,
             .offset = 0,
@@ -1366,12 +1258,11 @@ private:
         assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
         assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
-        // The size is set when drawing, so a resized window needs no new pipeline.
         VkPipelineViewportStateCreateInfo viewport{};
         viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
         viewport.viewportCount = 1;
         viewport.scissorCount = 1;
-        // Whether depth is written changes from draw to draw.
+        // These change while drawing.
         const std::array dynamic = {
             VK_DYNAMIC_STATE_VIEWPORT,
             VK_DYNAMIC_STATE_SCISSOR,
@@ -1382,8 +1273,6 @@ private:
         dynamic_state.dynamicStateCount = static_cast<std::uint32_t>(dynamic.size());
         dynamic_state.pDynamicStates = dynamic.data();
 
-        // Meshes wind counter-clockwise seen from outside. The projection
-        // turns y over to match Vulkan's screen, which keeps that true here.
         VkPipelineRasterizationStateCreateInfo raster{};
         raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
         raster.polygonMode = VK_POLYGON_MODE_FILL;
@@ -1409,14 +1298,13 @@ private:
         depth.depthWriteEnable = VK_TRUE;
         depth.depthCompareOp = VK_COMPARE_OP_GREATER;
 
-        // The light, and how far it moved.
         std::array<VkPipelineColorBlendAttachmentState, 2> blend_attachments{};
         VkPipelineColorBlendStateCreateInfo blend{};
         blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
         blend.attachmentCount = static_cast<std::uint32_t>(blend_attachments.size());
         blend.pAttachments = blend_attachments.data();
 
-        const std::array formats = {world_format_, kMovedFormat};
+        const std::array formats = {world_format_, kMotionFormat};
         VkPipelineRenderingCreateInfo rendering{};
         rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
         rendering.colorAttachmentCount = static_cast<std::uint32_t>(formats.size());
@@ -1437,8 +1325,6 @@ private:
         rendering.pColorAttachmentFormats = formats.data();
         rendering.depthAttachmentFormat = kDepthFormat;
 
-        // The pipelines differ in their fragment shader: the world's, or a
-        // doorway's.
         blend_attachments[0].colorWriteMask = 0xFU;
         blend_attachments[1].colorWriteMask = 0x3U;
         struct Kind {
@@ -1446,8 +1332,8 @@ private:
             const char* fragment;
         };
         const std::array kinds = {
-            Kind{.pipeline = &pipeline_, .fragment = "fragment_main"},
-            Kind{.pipeline = &window_pipeline_, .fragment = "fragment_window"},
+            Kind{.pipeline = &world_pipeline_, .fragment = "fragment_main"},
+            Kind{.pipeline = &doorway_pipeline_, .fragment = "fragment_window"},
         };
         VkResult result = VK_SUCCESS;
         for (const Kind& kind : kinds) {
@@ -1463,21 +1349,19 @@ private:
                 break;
             }
         }
-        if (result == VK_SUCCESS && draws_edges_) {
-            // The same as the first, drawing each triangle as its edges, a
-            // little nearer than it is, so that an edge shows over the
-            // triangle it is the edge of.
+        if (result == VK_SUCCESS && can_draw_wires_) {
             const std::array stages = {
                 stage(VK_SHADER_STAGE_VERTEX_BIT, "vertex_main"),
                 stage(VK_SHADER_STAGE_FRAGMENT_BIT, "fragment_main"),
             };
             pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
             pipeline_info.pStages = stages.data();
+            // Slightly nearer than the triangle, so that its edges are
+            // visible.
             raster.polygonMode = VK_POLYGON_MODE_LINE;
             raster.depthBiasEnable = VK_TRUE;
             raster.depthBiasConstantFactor = 2.0F;
             raster.depthBiasSlopeFactor = 2.0F;
-            // Over what has been drawn of them, whose motion stands.
             blend_attachments[0].colorWriteMask = 0xFU;
             blend_attachments[1].colorWriteMask = 0;
             result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1, &pipeline_info,
@@ -1490,7 +1374,7 @@ private:
         return true;
     }
 
-    // The pipeline that draws over the picture: see overlay.slang.
+    // For overlay.slang.
     bool create_overlay_pipeline() {
         VkSamplerCreateInfo sampler_info{};
         sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -1501,7 +1385,7 @@ private:
         sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         if (const VkResult result =
-                vkCreateSampler(device_.device, &sampler_info, nullptr, &between_texels_);
+                vkCreateSampler(device_.device, &sampler_info, nullptr, &linear_sampler_);
             result != VK_SUCCESS) {
             return fail("vkCreateSampler", result);
         }
@@ -1518,7 +1402,7 @@ private:
                 .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER,
                 .descriptorCount = 1,
                 .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = &between_texels_,
+                .pImmutableSamplers = &linear_sampler_,
             },
             VkDescriptorSetLayoutBinding{
                 .binding = 2,
@@ -1528,7 +1412,7 @@ private:
                 .pImmutableSamplers = nullptr,
             },
         };
-        // A page that has not been made yet is never read, and is not bound.
+        // Pages that do not exist yet are not bound.
         const std::array<VkDescriptorBindingFlags, 3> binding_flags = {
             0,
             0,
@@ -1595,7 +1479,6 @@ private:
                 .pSpecializationInfo = nullptr,
             },
         };
-        // The corners come from the quads, not from vertex buffers.
         VkPipelineVertexInputStateCreateInfo vertex_input{};
         vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
         VkPipelineInputAssemblyStateCreateInfo assembly{};
@@ -1628,10 +1511,7 @@ private:
         };
         VkPipelineDepthStencilStateCreateInfo depth{};
         depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        // Each quad over what is under it, by how much it covers; in linear
-        // light, since the image keeps its colours gamma-encoded. Over
-        // nothing to begin with, so what is left is the colours multiplied
-        // by how much they cover, and how much that is altogether.
+        // The result has premultiplied alpha.
         VkPipelineColorBlendAttachmentState blend_attachment{};
         blend_attachment.blendEnable = VK_TRUE;
         blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
@@ -1673,10 +1553,7 @@ private:
         return true;
     }
 
-    // What puts a frame together for the screen: see present.slang. Its
-    // set reads the world's picture as FSR 3 leaves it, and the interface's,
-    // which change with the window's size; its pipelines are made as each format written to
-    // is first needed.
+    // For present.slang.
     bool create_present() {
         const std::array bindings = {
             VkDescriptorSetLayoutBinding{
@@ -1743,9 +1620,8 @@ private:
         return true;
     }
 
-    // The pipeline that puts a frame together into an image of `format`,
-    // made the first time it is asked for; null if it cannot be made.
-    VkPipeline present_pipeline(VkFormat format) {
+    // Makes the pipeline on first use. Returns null on failure.
+    VkPipeline get_present_pipeline(VkFormat format) {
         for (const auto& [made_for, pipeline] : present_pipelines_) {
             if (made_for == format) {
                 return pipeline;
@@ -1839,13 +1715,11 @@ private:
         return pipeline;
     }
 
-    // Has the set that puts a frame together read the pictures just made:
-    // the one the world was brought up to, and the interface.
     void bind_present(const PaneState& pane) {
         const std::array images = {
             VkDescriptorImageInfo{
                 .sampler = VK_NULL_HANDLE,
-                .imageView = pane.fsr3.output(),
+                .imageView = pane.fsr3.get_output(),
                 .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
             },
             VkDescriptorImageInfo{
@@ -1867,10 +1741,9 @@ private:
                                writes.data(), 0, nullptr);
     }
 
-    // Records putting the frame together into `target`, which is ready to
-    // be drawn into, with `pipeline`, made for its format.
-    void record_present(VkCommandBuffer commands, VkImageView target, VkPipeline pipeline,
-                        Encoding encoding) const {
+    // Puts the scenes and the interface together in `target`.
+    void compose_picture(VkCommandBuffer commands, VkImageView target, VkPipeline pipeline,
+                         Encoding encoding) const {
         VkRenderingAttachmentInfo color{};
         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         color.imageView = target;
@@ -1897,11 +1770,7 @@ private:
         };
         vkCmdSetViewport(commands, 0, 1, &viewport);
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-        // ST 2084 runs to 10000 nits. Without HDR, white is white and the
-        // world is shown no brighter.
         const bool hdr10 = encoding == Encoding::Hdr10;
-        // Each pane's world in its own part of the picture, with the
-        // interface over it there.
         for (std::size_t number = 0; number < pane_count_; ++number) {
             const PaneState& pane = panes_.at(number);
             vkCmdSetScissor(commands, 0, 1, &pane.rect);
@@ -1909,8 +1778,9 @@ private:
                                     1, &pane.present_set, 0, nullptr);
             const OutputData output{
                 .mode = static_cast<std::uint32_t>(encoding),
-                .white = hdr10 ? paper_white() / 10000.0F : 0.0F,
-                .headroom = hdr10 ? headroom() : 1.0F,
+                // ST 2084 goes up to 10000 nits.
+                .white = hdr10 ? get_white_nits() / 10000.0F : 0.0F,
+                .headroom = hdr10 ? get_headroom() : 1.0F,
                 .sharpness = sharpening_,
                 .corner = {pane.rect.offset.x, pane.rect.offset.y},
             };
@@ -1921,9 +1791,7 @@ private:
         vkCmdEndRendering(commands);
     }
 
-    // The profiler's view of the GPU, in a build that has it: each part of
-    // a frame timed by the GPU itself. Tracy begins it with commands of its
-    // own, in a pool of its own that lets it begin them twice.
+    // Lets Tracy measure the GPU, in profile builds.
     // NOLINTNEXTLINE(readability-convert-member-functions-to-static): it is not, with Tracy.
     bool start_gpu_zones() {
 #ifdef TRACY_ENABLE
@@ -1951,9 +1819,7 @@ private:
         return true;
     }
 
-    // cull.slang's three passes, and what they are given: the frame's
-    // copy of the instances, the meshes' table, the frame's lists of draws
-    // and its counts, and what they are made by.
+    // For cull.slang.
     bool create_cull_pipelines() {
         const auto binding = [](std::uint32_t number, VkDescriptorType type) {
             return VkDescriptorSetLayoutBinding{
@@ -2064,7 +1930,7 @@ private:
                 .range = VK_WHOLE_SIZE,
             },
             VkDescriptorBufferInfo{
-                .buffer = frame.work.buffer,
+                .buffer = frame.counts.buffer,
                 .offset = 0,
                 .range = VK_WHOLE_SIZE,
             },
@@ -2084,30 +1950,30 @@ private:
         return true;
     }
 
-    // Makes the meshes' table hold at least `meshes`, with what it held kept,
-    // and has every frame's cull read it. Nothing may be drawing.
-    bool make_mesh_table(std::size_t meshes) {
-        if (mesh_table_.buffer != VK_NULL_HANDLE && meshes <= mesh_table_room_) {
+    // Keeps what is in the table. The device must be idle.
+    bool reserve_mesh_table(std::size_t meshes) {
+        if (mesh_table_.buffer != VK_NULL_HANDLE && meshes <= mesh_table_size_) {
             return true;
         }
-        const std::size_t room = std::max<std::size_t>(meshes + (meshes / 2), 1024);
-        Buffer made = create_buffer(room * sizeof(MeshRecord), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                                    VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-        if (made.buffer == VK_NULL_HANDLE) {
+        const std::size_t capacity = std::max<std::size_t>(meshes + (meshes / 2), 1024);
+        Buffer created =
+            create_buffer(capacity * sizeof(MeshRecord), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                          VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
+        if (created.buffer == VK_NULL_HANDLE) {
             return false;
         }
-        if (made.mapped == nullptr) {
-            destroy_buffer(made);
+        if (created.mapped == nullptr) {
+            destroy_buffer(created);
             return fail("the meshes' table could not be mapped");
         }
-        std::memset(made.mapped, 0, room * sizeof(MeshRecord));
+        std::memset(created.mapped, 0, capacity * sizeof(MeshRecord));
         if (mesh_table_.buffer != VK_NULL_HANDLE) {
-            std::memcpy(made.mapped, mesh_table_.mapped, mesh_table_room_ * sizeof(MeshRecord));
+            std::memcpy(created.mapped, mesh_table_.mapped, mesh_table_size_ * sizeof(MeshRecord));
         }
-        vmaFlushAllocation(allocator_, made.allocation, 0, VK_WHOLE_SIZE);
+        vmaFlushAllocation(allocator_, created.allocation, 0, VK_WHOLE_SIZE);
         destroy_buffer(mesh_table_);
-        mesh_table_ = made;
-        mesh_table_room_ = room;
+        mesh_table_ = created;
+        mesh_table_size_ = capacity;
         for (const Frame& frame : frames_) {
             if (frame.cull_set == VK_NULL_HANDLE) {
                 continue;
@@ -2139,15 +2005,12 @@ private:
             return fail("vkCreateCommandPool", result);
         }
 
-        // Each frame has a set for each view, and one for the overlay; and
-        // a set for each pane, which every frame shares, puts the pictures
-        // together.
-        // FSR 3 has sets of its own.
-        constexpr auto kSets = static_cast<std::uint32_t>(kFramesInFlight * kAllViews);
+        // A frame has a set for each view, one for the overlay and one for
+        // culling. Panes share theirs between frames.
+        constexpr auto kSets = static_cast<std::uint32_t>(kFramesInFlight * kMaxViews);
         constexpr auto kOverlaySets = static_cast<std::uint32_t>(kFramesInFlight);
-        constexpr auto kPresentSets = static_cast<std::uint32_t>(kMostPanes);
+        constexpr auto kPresentSets = static_cast<std::uint32_t>(kMaxPanes);
         constexpr std::uint32_t kPresentImages = kPresentSets * 2;
-        // And a set for cull.slang.
         constexpr auto kCullSets = static_cast<std::uint32_t>(kFramesInFlight);
         const std::array pool_sizes = {
             VkDescriptorPoolSize{
@@ -2178,9 +2041,7 @@ private:
             return fail("vkCreateDescriptorPool", result);
         }
 
-        // The meshes' table, which cull.slang reads, with room to begin
-        // with; put_meshes makes it bigger when it has to be.
-        if (!make_mesh_table(1024)) {
+        if (!reserve_mesh_table(1024)) {
             return false;
         }
         for (Frame& frame : frames_) {
@@ -2200,11 +2061,11 @@ private:
         commands_info.commandBufferCount = 1;
         vkAllocateCommandBuffers(device_.device, &commands_info, &frame.commands);
 
-        // Signalled to begin with, so the first frame does not wait for one before it.
         VkFenceCreateInfo fence_info{};
         fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        // The first frame has nothing to wait for.
         fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-        vkCreateFence(device_.device, &fence_info, nullptr, &frame.drawn);
+        vkCreateFence(device_.device, &fence_info, nullptr, &frame.finished);
         VkSemaphoreCreateInfo semaphore_info{};
         semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         vkCreateSemaphore(device_.device, &semaphore_info, nullptr, &frame.acquired);
@@ -2218,7 +2079,6 @@ private:
         if (frame.instances.mapped == nullptr) {
             return fail("the instances could not be mapped");
         }
-        // Every slot is in no view until something is put in it.
         std::memset(frame.instances.mapped, 0, sizeof(InstanceData) * kMaxInstances);
         vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
         frame.draws = create_buffer(
@@ -2229,26 +2089,27 @@ private:
         if constexpr (kProfiled) {
             work_usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         }
-        frame.work = create_buffer(
-            sizeof(std::uint32_t) * kLists * (2 + (kMaxInstances / kCullWide)), work_usage, 0);
+        frame.counts = create_buffer(sizeof(std::uint32_t) * kMaxLists *
+                                         (2 + (kMaxInstances / kCullGroupSize)),
+                                     work_usage, 0);
         frame.cull_params = create_buffer(sizeof(CullParams), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                           VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-        if (frame.draws.buffer == VK_NULL_HANDLE || frame.work.buffer == VK_NULL_HANDLE ||
+        if (frame.draws.buffer == VK_NULL_HANDLE || frame.counts.buffer == VK_NULL_HANDLE ||
             frame.cull_params.buffer == VK_NULL_HANDLE) {
             return false;
         }
         if constexpr (kProfiled) {
-            frame.tallies =
-                create_buffer(sizeof(std::uint32_t) * 2 * kLists, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                              VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT);
-            if (frame.tallies.buffer == VK_NULL_HANDLE) {
+            frame.profile_counts = create_buffer(sizeof(std::uint32_t) * 2 * kMaxLists,
+                                                 VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                                 VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT);
+            if (frame.profile_counts.buffer == VK_NULL_HANDLE) {
                 return false;
             }
         }
         if (!create_cull_set(frame)) {
             return false;
         }
-        for (std::size_t view = 0; view < kAllViews; ++view) {
+        for (std::size_t view = 0; view < kMaxViews; ++view) {
             frame.globals.at(view) =
                 create_buffer(sizeof(Globals), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                               VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
@@ -2335,22 +2196,21 @@ private:
         return true;
     }
 
-    // Makes a page of fields, and has every frame's overlay set read it. No
-    // frame may be drawing while the sets change.
-    bool make_page(std::uint32_t page) {
+    // Waits for the device, because the descriptor sets change.
+    bool create_page(std::uint32_t page) {
         vkDeviceWaitIdle(device_.device);
-        Target& made = pages_.at(page);
-        if (!create_image(made, kFieldFormat,
+        Target& created = pages_.at(page);
+        if (!create_image(created, kFieldFormat,
                           {.width = kFieldPageTexels, .height = kFieldPageTexels},
                           VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                           VK_IMAGE_ASPECT_COLOR_BIT)) {
-            destroy_target(made);
+            destroy_target(created);
             return false;
         }
         page_ready_.at(page) = false;
         const VkDescriptorImageInfo image_info{
             .sampler = VK_NULL_HANDLE,
-            .imageView = made.view,
+            .imageView = created.view,
             .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
         for (const Frame& frame : frames_) {
@@ -2367,90 +2227,86 @@ private:
         return true;
     }
 
-    // Records the putting of the texels that are waiting into their pages,
-    // through the frame's staging buffer, made bigger first if it has to be:
-    // the frame has finished with it by now. A page put into for the first
-    // time is cleared to nothing first.
-    bool put_waiting_texels(Frame& frame) {
-        if (texels_waiting_.empty()) {
+    // Clears pages that are new.
+    bool upload_texels(Frame& frame) {
+        if (pending_texels_.empty()) {
             return true;
         }
         VkDeviceSize needed = 0;
-        for (const Texels& waiting : texels_waiting_) {
-            needed += waiting.texels.size();
+        for (const PendingTexels& pending : pending_texels_) {
+            needed += pending.texels.size();
         }
-        if (needed > frame.staging_room) {
+        if (needed > frame.staging_size) {
             destroy_buffer(frame.staging);
             frame.staging = create_buffer(needed, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                           VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
             if (frame.staging.buffer == VK_NULL_HANDLE || frame.staging.mapped == nullptr) {
-                frame.staging_room = 0;
+                frame.staging_size = 0;
                 return fail("the buffer for glyphs' fields could not be made");
             }
-            frame.staging_room = needed;
+            frame.staging_size = needed;
         }
         VkCommandBuffer commands = frame.commands;
-        std::array<bool, kFieldPages> touched{};
-        for (const Texels& waiting : texels_waiting_) {
-            touched.at(waiting.page) = true;
+        std::array<bool, kFieldPages> is_used{};
+        for (const PendingTexels& pending : pending_texels_) {
+            is_used.at(pending.page) = true;
         }
         for (std::uint32_t page = 0; page < kFieldPages; ++page) {
-            if (!touched.at(page)) {
+            if (!is_used.at(page)) {
                 continue;
             }
             VkImage image = pages_.at(page).image;
             if (page_ready_.at(page)) {
-                change_layout(commands, image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                convert_layout(commands, image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             } else {
-                change_layout(commands, image, VK_IMAGE_LAYOUT_UNDEFINED,
-                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                convert_layout(commands, image, VK_IMAGE_LAYOUT_UNDEFINED,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
                 const VkClearColorValue nothing{};
-                const VkImageSubresourceRange all = whole(VK_IMAGE_ASPECT_COLOR_BIT);
+                const VkImageSubresourceRange all = make_whole_range(VK_IMAGE_ASPECT_COLOR_BIT);
                 vkCmdClearColorImage(commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                      &nothing, 1, &all);
-                change_layout(commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                convert_layout(commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             }
         }
         VkDeviceSize offset = 0;
-        for (const Texels& waiting : texels_waiting_) {
+        for (const PendingTexels& pending : pending_texels_) {
             std::memcpy(static_cast<std::byte*>(frame.staging.mapped) + offset,
-                        waiting.texels.data(), waiting.texels.size());
+                        pending.texels.data(), pending.texels.size());
             VkBufferImageCopy region{};
             region.bufferOffset = offset;
             region.imageSubresource = kWholeColor;
             region.imageOffset = {
-                .x = static_cast<std::int32_t>(waiting.x),
-                .y = static_cast<std::int32_t>(waiting.y),
+                .x = static_cast<std::int32_t>(pending.x),
+                .y = static_cast<std::int32_t>(pending.y),
                 .z = 0,
             };
-            region.imageExtent = {.width = waiting.width, .height = waiting.height, .depth = 1};
-            vkCmdCopyBufferToImage(commands, frame.staging.buffer, pages_.at(waiting.page).image,
+            region.imageExtent = {.width = pending.width, .height = pending.height, .depth = 1};
+            vkCmdCopyBufferToImage(commands, frame.staging.buffer, pages_.at(pending.page).image,
                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-            offset += waiting.texels.size();
+            offset += pending.texels.size();
         }
         vmaFlushAllocation(allocator_, frame.staging.allocation, 0, VK_WHOLE_SIZE);
         for (std::uint32_t page = 0; page < kFieldPages; ++page) {
-            if (touched.at(page)) {
-                change_layout(commands, pages_.at(page).image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (is_used.at(page)) {
+                convert_layout(commands, pages_.at(page).image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 page_ready_.at(page) = true;
             }
         }
-        texels_waiting_.clear();
+        pending_texels_.clear();
         return true;
     }
 
-    // Records the drawing of the quads into the interface's picture, over
-    // nothing, which leaves it as it was drawn into.
-    void record_overlay(const Frame& frame, const std::vector<Quad>& overlay) {
+    void draw_overlay(const Frame& frame, const std::vector<Quad>& overlay) {
         std::size_t count = overlay.size();
         if (count > kMaxQuads) {
-            if (!said_too_many_quads_) {
+            if (!warned_quads_) {
                 logging::log_warning(kLog, "{} quads over the picture; only {} are drawn", count,
                                      kMaxQuads);
-                said_too_many_quads_ = true;
+                warned_quads_ = true;
             }
             count = kMaxQuads;
         }
@@ -2476,7 +2332,6 @@ private:
         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         color.imageView = interface_.view;
         color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        // Nothing, which covers nothing.
         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         color.clearValue.color = {.float32 = {0.0F, 0.0F, 0.0F, 0.0F}};
@@ -2489,9 +2344,8 @@ private:
         rendering.layerCount = 1;
         rendering.colorAttachmentCount = 1;
         rendering.pColorAttachments = &color;
-        // Last frame's interface is not needed.
-        change_layout(commands, interface_.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        convert_layout(commands, interface_.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         vkCmdBeginRendering(commands, &rendering);
         if (count == 0) {
             vkCmdEndRendering(commands);
@@ -2520,7 +2374,6 @@ private:
         vkCmdEndRendering(commands);
     }
 
-    // A buffer the CPU can reach through `mapped`.
     Buffer create_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
                          VmaAllocationCreateFlags access) {
         VkBufferCreateInfo buffer_info{};
@@ -2528,8 +2381,7 @@ private:
         buffer_info.size = size;
         buffer_info.usage = usage;
         VmaAllocationCreateInfo allocation_info{};
-        // Mapped if the CPU is to reach it at all; otherwise only the
-        // graphics card does.
+        // Without `access`, only the GPU can use it.
         allocation_info.flags = access != 0 ? access | VMA_ALLOCATION_CREATE_MAPPED_BIT : 0;
         allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
         Buffer buffer;
@@ -2582,7 +2434,7 @@ private:
         view_info.image = target.image;
         view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
         view_info.format = format;
-        view_info.subresourceRange = whole(aspect);
+        view_info.subresourceRange = make_whole_range(aspect);
         if (const VkResult result =
                 vkCreateImageView(device_.device, &view_info, nullptr, &target.view);
             result != VK_SUCCESS) {
@@ -2609,32 +2461,29 @@ private:
     void destroy_world_targets() {
         for (PaneState& pane : panes_) {
             destroy_world_targets(pane);
-            // Whatever is laid out next makes it again.
             pane.rect = {};
             pane.world = {};
         }
     }
 
     void destroy_world_targets(PaneState& pane) {
-        for (Targets* targets : {&pane.screen, &pane.through}) {
-            if (targets->depth_alone != VK_NULL_HANDLE) {
-                vkDestroyImageView(device_.device, targets->depth_alone, nullptr);
+        for (Targets* targets : {&pane.screen, &pane.doorway}) {
+            if (targets->depth_view != VK_NULL_HANDLE) {
+                vkDestroyImageView(device_.device, targets->depth_view, nullptr);
             }
-            targets->depth_alone = VK_NULL_HANDLE;
+            targets->depth_view = VK_NULL_HANDLE;
             destroy_target(targets->depth);
-            destroy_target(targets->moved);
+            destroy_target(targets->motion);
             destroy_target(targets->color);
         }
     }
 
-    // Makes the images a view is drawn into. Its picture, and how far what
-    // it shows moved, are read by a shader: by the other view's, for what is
-    // seen through doorways, or by FSR 3, which reads its depth as well.
+    // All of them are also read by shaders.
     bool create_targets(Targets& targets, Extent size) {
         if (!create_image(targets.color, world_format_, size,
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                           VK_IMAGE_ASPECT_COLOR_BIT) ||
-            !create_image(targets.moved, kMovedFormat, size,
+            !create_image(targets.motion, kMotionFormat, size,
                           VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                           VK_IMAGE_ASPECT_COLOR_BIT) ||
             !create_image(targets.depth, kDepthFormat, size,
@@ -2647,42 +2496,40 @@ private:
         view_info.image = targets.depth.image;
         view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
         view_info.format = kDepthFormat;
-        view_info.subresourceRange = whole(VK_IMAGE_ASPECT_DEPTH_BIT);
+        view_info.subresourceRange = make_whole_range(VK_IMAGE_ASPECT_DEPTH_BIT);
         if (const VkResult result =
-                vkCreateImageView(device_.device, &view_info, nullptr, &targets.depth_alone);
+                vkCreateImageView(device_.device, &view_info, nullptr, &targets.depth_view);
             result != VK_SUCCESS) {
             return fail("vkCreateImageView", result);
         }
         return true;
     }
 
-    // Has every frame's sets for a pane read what is seen through its
-    // doorways, and how it moved, from the images just made for them, which
-    // are left ready to be read: they hold nothing until a view seen
-    // through a doorway is drawn.
-    void bind_through(std::size_t number) {
-        const Targets& through_ = panes_.at(number).through;
-        run_once([&through_](VkCommandBuffer commands) {
-            for (const Target* target : {&through_.color, &through_.moved}) {
-                change_layout(commands, target->image, VK_IMAGE_LAYOUT_UNDEFINED,
-                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    // The images can be read before a doorway was drawn, so they need a valid
+    // layout.
+    void bind_doorway_view(std::size_t pane_index) {
+        const Targets& targets = panes_.at(pane_index).doorway;
+        run_once([&targets](VkCommandBuffer commands) {
+            for (const Target* target : {&targets.color, &targets.motion}) {
+                convert_layout(commands, target->image, VK_IMAGE_LAYOUT_UNDEFINED,
+                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
         });
         const std::array images = {
             VkDescriptorImageInfo{
                 .sampler = VK_NULL_HANDLE,
-                .imageView = through_.color.view,
+                .imageView = targets.color.view,
                 .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             },
             VkDescriptorImageInfo{
                 .sampler = VK_NULL_HANDLE,
-                .imageView = through_.moved.view,
+                .imageView = targets.motion.view,
                 .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
             },
         };
         for (const Frame& frame : frames_) {
-            for (std::size_t view = 0; view < kViews; ++view) {
-                VkDescriptorSet set = frame.sets.at((number * kViews) + view);
+            for (std::size_t view = 0; view < kViewsPerPane; ++view) {
+                VkDescriptorSet set = frame.sets.at((pane_index * kViewsPerPane) + view);
                 std::array<VkWriteDescriptorSet, 2> writes{};
                 for (std::uint32_t i = 0; i < writes.size(); ++i) {
                     writes.at(i).sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -2698,22 +2545,21 @@ private:
         }
     }
 
-    // Makes everything whose size is the window's: the swapchain, if there is
-    // a window, and the images we draw into, the world's at its own size.
+    // Makes everything that depends on the size of the window.
     bool resize(Extent size) {
         vkDeviceWaitIdle(device_.device);
         destroy_targets();
         window_size_ = size;
         extent_ = size;
-        drawn_ = false;
+        has_frame_ = false;
 
         if (options_.window) {
-            // HDR10 if it is wanted and the screen takes it; otherwise sRGB,
-            // which the image encodes as the frame is written into it.
+            // HDR10 if possible, and sRGB otherwise.
             const std::optional<VkSurfaceFormatKHR> hdr10 =
-                hdr_.on ? offered(kHdr10Formats, VK_COLOR_SPACE_HDR10_ST2084_EXT) : std::nullopt;
+                hdr_.enabled ? find_surface_format(kHdr10Formats, VK_COLOR_SPACE_HDR10_ST2084_EXT)
+                             : std::nullopt;
             const std::optional<VkSurfaceFormatKHR> srgb =
-                offered(kSrgbFormats, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR);
+                find_surface_format(kSrgbFormats, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR);
             if (!hdr10 && !srgb) {
                 return fail("the screen takes no gamma-encoded colours");
             }
@@ -2736,55 +2582,51 @@ private:
                 return fail("the swapchain did not take the format asked for (" +
                             std::to_string(swapchain_.image_format) + ")");
             }
-            swapchain_stale_ = false;
+            needs_swapchain_ = false;
             images_ = swapchain_.get_images().value();
             auto views = swapchain_.get_image_views();
             if (!views) {
                 return fail("could not view the swapchain's images: " + views.error().message());
             }
             views_ = views.value();
-            screen_pipeline_ = present_pipeline(format.format);
+            screen_pipeline_ = get_present_pipeline(format.format);
             if (screen_pipeline_ == VK_NULL_HANDLE) {
                 return false;
             }
             hdr10_ = hdr10.has_value();
-            say_hdr();
-            tell_brightness();
-            // The screen decides its own size; it can differ from what was asked.
+            log_hdr();
+            send_hdr_metadata();
+            // The screen can choose a different size.
             extent_ = {.width = swapchain_.extent.width, .height = swapchain_.extent.height};
 
             VkSemaphoreCreateInfo semaphore_info{};
             semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-            while (presentable_.size() < images_.size()) {
+            while (present_semaphores_.size() < images_.size()) {
                 VkSemaphore semaphore = VK_NULL_HANDLE;
                 vkCreateSemaphore(device_.device, &semaphore_info, nullptr, &semaphore);
-                presentable_.push_back(semaphore);
+                present_semaphores_.push_back(semaphore);
             }
         }
 
-        // The panes' images are made as a picture is laid out.
         return create_image(interface_, kInterfaceFormat, extent_,
                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                             VK_IMAGE_ASPECT_COLOR_BIT);
     }
 
-    [[nodiscard]] static Extent extent_of(const PaneState& pane) {
+    [[nodiscard]] static Extent get_size(const PaneState& pane) {
         return {.width = pane.rect.extent.width, .height = pane.rect.extent.height};
     }
 
-    // The size a pane's world is drawn at: the pane's, times the render
-    // scale each way, and at least a pixel.
-    [[nodiscard]] Extent world_size(Extent pane) const {
+    [[nodiscard]] Extent get_world_size(Extent pane) const {
         const auto scaled = [this](std::uint32_t pixels) {
-            const float made = std::round(static_cast<float>(pixels) * render_scale_);
-            return std::max(static_cast<std::uint32_t>(made), std::uint32_t{1});
+            const float size = std::round(static_cast<float>(pixels) * render_scale_);
+            return std::max(static_cast<std::uint32_t>(size), std::uint32_t{1});
         };
         return {.width = scaled(pane.width), .height = scaled(pane.height)};
     }
 
-    // Where a pane is in the picture, in pixels: its edges on whole pixels,
-    // the same for two panes that meet, and at least a pixel each way.
-    [[nodiscard]] VkRect2D pixels_of(const Pane& pane) const {
+    // Rounds edges, so that neighbouring panes meet.
+    [[nodiscard]] VkRect2D get_pane_rect(const Pane& pane) const {
         const auto edge = [](float share, std::uint32_t pixels) {
             const float at = std::round(std::clamp(share, 0.0F, 1.0F) * static_cast<float>(pixels));
             return static_cast<std::int32_t>(at);
@@ -2803,92 +2645,87 @@ private:
         };
     }
 
-    // Has the renderer's panes be those of a picture, with their worlds
-    // drawn at `scale` of their size: makes again the images of any whose
-    // size, or whose world's, is not what it was.
-    bool lay_out(const std::vector<Pane>& panes, float scale) {
-        render_scale_ = std::clamp(scale, kLeastRenderScale, 1.0F);
-        bool idle = false;
-        for (std::size_t number = 0; number < panes.size(); ++number) {
-            PaneState& pane = panes_.at(number);
-            const VkRect2D rect = pixels_of(panes.at(number));
+    // Makes new images for panes that have a new size.
+    bool update_panes(const std::vector<Pane>& panes, float scale) {
+        render_scale_ = std::clamp(scale, kMinRenderScale, 1.0F);
+        bool is_idle = false;
+        for (std::size_t pane_index = 0; pane_index < panes.size(); ++pane_index) {
+            PaneState& pane = panes_.at(pane_index);
+            const VkRect2D rect = get_pane_rect(panes.at(pane_index));
             const Extent size{.width = rect.extent.width, .height = rect.extent.height};
-            const Extent world = world_size(size);
-            const bool resized =
+            const Extent world = get_world_size(size);
+            const bool is_resized =
                 size.width != pane.rect.extent.width || size.height != pane.rect.extent.height;
             pane.rect.offset = rect.offset;
-            if (!resized && world.width == pane.world.width && world.height == pane.world.height) {
+            if (!is_resized && world.width == pane.world.width &&
+                world.height == pane.world.height) {
                 continue;
             }
-            if (!idle) {
+            if (!is_idle) {
                 vkDeviceWaitIdle(device_.device);
-                idle = true;
+                is_idle = true;
             }
-            if (!make_pane(number, size, world, resized)) {
+            if (!resize_pane(pane_index, size, world, is_resized)) {
                 return false;
             }
         }
         if (panes.size() != pane_count_) {
-            // A pane that was not in the last picture goes on from nothing.
-            for (std::size_t view = pane_count_ * kViews; view < kAllViews; ++view) {
-                followed_.at(view).any = false;
+            // New panes have no history.
+            for (std::size_t view = pane_count_ * kViewsPerPane; view < kMaxViews; ++view) {
+                camera_histories_.at(view).is_set = false;
             }
             pane_count_ = panes.size();
         }
         return true;
     }
 
-    // Makes the images a pane's world is drawn into and brought up in, at
-    // the sizes given. Nothing may be drawing.
-    bool make_pane(std::size_t number, Extent size, Extent world, bool resized) {
-        PaneState& pane = panes_.at(number);
-        drawn_ = false;
-        if (!pane.started) {
+    // The device must be idle.
+    bool resize_pane(std::size_t pane_index, Extent size, Extent world, bool is_resized) {
+        PaneState& pane = panes_.at(pane_index);
+        has_frame_ = false;
+        if (!pane.is_started) {
             if (!pane.fsr3.start(device_.device, device_.physical_device, allocator_, error_)) {
                 return false;
             }
-            pane.started = true;
+            pane.is_started = true;
         }
         destroy_world_targets(pane);
         pane.rect.extent = {.width = size.width, .height = size.height};
         pane.world = world;
-        if ((resized && !pane.fsr3.make_images(size, error_)) ||
-            !create_targets(pane.screen, world) || !create_targets(pane.through, world)) {
+        if ((is_resized && !pane.fsr3.make_images(size, error_)) ||
+            !create_targets(pane.screen, world) || !create_targets(pane.doorway, world)) {
             return false;
         }
-        bind_through(number);
-        pane.fsr3.read_from(pane.screen.color.view, pane.screen.depth_alone,
-                            pane.screen.moved.view);
+        bind_doorway_view(pane_index);
+        pane.fsr3.set_inputs(pane.screen.color.view, pane.screen.depth_view,
+                             pane.screen.motion.view);
         bind_present(pane);
         return true;
     }
 
-    // Whether a frame can be drawn for the window: it can; or the window is
-    // minimised, which leaves nothing to draw on; or the screen could not
-    // be made ready, and error() says why.
-    enum class Fit : std::uint8_t { Ready, Minimised, Failed };
+    // Nothing can be drawn while the window is minimised. If this failed,
+    // get_error() has the reason.
+    enum class SwapchainState : std::uint8_t { Ready, Minimised, Failed };
 
-    // Makes the swapchain fit `window` as it is now: its size, and
-    // whether HDR is on.
-    Fit fit_window(const Window& window) {
-        const Extent size = window.size_in_pixels();
+    SwapchainState update_swapchain(const Window& window) {
+        const Extent size = window.get_size();
         if (size.width == 0 || size.height == 0) {
-            return Fit::Minimised;
+            return SwapchainState::Minimised;
         }
-        if (window.hdr) {
-            see_hdr(window.hdr());
+        if (window.get_hdr) {
+            update_hdr(window.get_hdr());
         }
         const bool resized = size.width != window_size_.width || size.height != window_size_.height;
-        if ((resized || swapchain_stale_) && !resize(size)) {
-            return Fit::Failed;
+        if ((resized || needs_swapchain_) && !resize(size)) {
+            return SwapchainState::Failed;
         }
-        return Fit::Ready;
+        return SwapchainState::Ready;
     }
 
-    // The first of `formats` that the window's surface offers in `space`.
     template <std::size_t Count>
     [[nodiscard]] std::optional<VkSurfaceFormatKHR>
-    offered(const std::array<VkFormat, Count>& formats, VkColorSpaceKHR space) const {
+    // Returns the first format that the screen supports.
+    find_surface_format(const std::array<VkFormat, Count>& formats, VkColorSpaceKHR space) const {
         std::uint32_t count = 0;
         vkGetPhysicalDeviceSurfaceFormatsKHR(device_.physical_device, surface_, &count, nullptr);
         std::vector<VkSurfaceFormatKHR> surface(count);
@@ -2906,59 +2743,50 @@ private:
         return std::nullopt;
     }
 
-    // Takes what the window says of HDR. Whether it is on decides the
-    // swapchain's format, and so makes a new one when it changes; how
-    // bright the desktop shows things only changes how a frame is encoded
-    // and what the screen is told.
-    void see_hdr(const Hdr& hdr) {
-        if (hdr.on != hdr_.on) {
-            swapchain_stale_ = true;
+    void update_hdr(const Hdr& hdr) {
+        if (hdr.enabled != hdr_.enabled) {
+            needs_swapchain_ = true;
         }
-        const bool brighter = hdr.white != hdr_.white || hdr.headroom != hdr_.headroom;
+        const bool has_new_brightness = hdr.white != hdr_.white || hdr.headroom != hdr_.headroom;
         hdr_ = hdr;
-        if (brighter && !swapchain_stale_) {
-            say_hdr();
-            tell_brightness();
+        if (has_new_brightness && !needs_swapchain_) {
+            log_hdr();
+            send_hdr_metadata();
         }
     }
 
-    // How bright white is shown with HDR, in nits: the desktop's own white.
-    [[nodiscard]] float paper_white() const {
+    [[nodiscard]] float get_white_nits() const {
         return kReferenceWhite * (hdr_.white > 0.0F ? hdr_.white : 1.0F);
     }
 
-    // How many times brighter than white the world can be shown with HDR.
-    [[nodiscard]] float headroom() const {
+    [[nodiscard]] float get_headroom() const {
         return std::max(hdr_.headroom, 1.0F);
     }
 
-    // Says what the screen is sent, when that changes.
-    void say_hdr() {
-        std::string now = kSentSrgb;
+    void log_hdr() {
+        std::string message = kSentSrgb;
         if (hdr10_) {
-            std::array<char, 96> said{};
-            std::snprintf(said.data(), said.size(), "HDR10, white at %.0f nits, up to %.0f",
-                          static_cast<double>(paper_white()),
-                          static_cast<double>(paper_white() * headroom()));
-            now = said.data();
-        } else if (hdr_.on) {
-            now += ": HDR is on, but the screen's surface offers no HDR10";
+            std::array<char, 96> text{};
+            std::snprintf(text.data(), text.size(), "HDR10, white at %.0f nits, up to %.0f",
+                          static_cast<double>(get_white_nits()),
+                          static_cast<double>(get_white_nits() * get_headroom()));
+            message = text.data();
+        } else if (hdr_.enabled) {
+            message += ": HDR is on, but the screen's surface offers no HDR10";
         }
-        if (now != said_hdr_) {
-            logging::log_info(kLog, "sending {}", now);
+        if (message != logged_hdr_) {
+            logging::log_info(kLog, "sending {}", message);
         }
-        said_hdr_ = now;
+        logged_hdr_ = message;
     }
 
-    // Tells the screen how bright an HDR10 frame is: its brightest, and its
-    // white as the most a whole frame averages, in BT.2020's primaries and
-    // D65's white.
-    void tell_brightness() const {
-        if (!hdr10_ || !hdr_metadata_ || vkSetHdrMetadataEXT == nullptr) {
+    // The colours are BT.2020 with a white of D65.
+    void send_hdr_metadata() const {
+        if (!hdr10_ || !has_hdr_metadata_ || vkSetHdrMetadataEXT == nullptr) {
             return;
         }
-        const float white = paper_white();
-        const float brightest = white * headroom();
+        const float white = get_white_nits();
+        const float brightest = white * get_headroom();
         const VkHdrMetadataEXT metadata{
             .sType = VK_STRUCTURE_TYPE_HDR_METADATA_EXT,
             .pNext = nullptr,
@@ -2974,7 +2802,7 @@ private:
         vkSetHdrMetadataEXT(device_.device, 1, &swapchain_.swapchain, &metadata);
     }
 
-    // Runs a few commands and waits for them to be done.
+    // Records commands, and waits until they are done.
     template <typename Record> void run_once(const Record& record) {
         VkCommandBufferAllocateInfo allocate{};
         allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -3001,62 +2829,58 @@ private:
         vkFreeCommandBuffers(device_.device, utility_pool_, 1, &commands);
     }
 
-    // Makes one of the mesh buffers big enough for `wanted` bytes, with a
-    // quarter as much room again, if it is not: a new buffer, with what the
-    // old one held, `held` bytes of it, copied across by the graphics card.
-    // Nothing may be drawing from the buffer.
-    bool make_room(Buffer& buffer, VkDeviceSize& room, VkDeviceSize held, VkDeviceSize wanted,
-                   VkBufferUsageFlags usage) {
-        if (buffer.buffer != VK_NULL_HANDLE && wanted <= room) {
+    // Copies the first `used` bytes to a larger buffer. The device must be
+    // idle.
+    bool reserve_buffer(Buffer& buffer, VkDeviceSize& size, VkDeviceSize used, VkDeviceSize needed,
+                        VkBufferUsageFlags usage) {
+        if (buffer.buffer != VK_NULL_HANDLE && needed <= size) {
             return true;
         }
-        const VkDeviceSize bigger = std::max<VkDeviceSize>((wanted * 5) / 4, 65536);
-        Buffer made = create_buffer(
-            bigger, usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        const VkDeviceSize new_size = std::max<VkDeviceSize>((needed * 5) / 4, 65536);
+        Buffer created = create_buffer(
+            new_size, usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-        if (made.buffer == VK_NULL_HANDLE) {
+        if (created.buffer == VK_NULL_HANDLE) {
             return false;
         }
-        if (made.mapped == nullptr) {
-            destroy_buffer(made);
+        if (created.mapped == nullptr) {
+            destroy_buffer(created);
             return fail("mesh buffers could not be mapped");
         }
-        if (buffer.buffer != VK_NULL_HANDLE && held > 0) {
+        if (buffer.buffer != VK_NULL_HANDLE && used > 0) {
             run_once([&](VkCommandBuffer commands) {
-                const VkBufferCopy all{.srcOffset = 0, .dstOffset = 0, .size = held};
-                vkCmdCopyBuffer(commands, buffer.buffer, made.buffer, 1, &all);
+                const VkBufferCopy all{.srcOffset = 0, .dstOffset = 0, .size = used};
+                vkCmdCopyBuffer(commands, buffer.buffer, created.buffer, 1, &all);
             });
         }
         destroy_buffer(buffer);
-        buffer = made;
-        room = bigger;
+        buffer = created;
+        size = new_size;
         return true;
     }
 
-    // Puts the meshes that are waiting into the vertex buffer and the index
-    // buffer that hold every mesh, which are in memory the CPU writes
-    // directly. Only what has changed is written; the buffers are made
-    // again, bigger, only when they are full.
-    bool put_meshes() {
-        if (meshes_waiting_.empty()) {
+    // Writes only the new meshes.
+    bool upload_meshes() {
+        if (pending_meshes_.empty()) {
             return true;
         }
         const work::ItemTimer timed(kMeshWork);
-        // Nothing may be drawing from the buffers while they change.
         vkDeviceWaitIdle(device_.device);
-        if (!make_room(vertices_, vertex_bytes_, vertex_bytes_held_,
-                       vertices_used_ * sizeof(PackedVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
-            !make_room(indices_, index_bytes_, index_bytes_held_,
-                       indices_used_ * sizeof(std::uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT)) {
+        if (!reserve_buffer(vertices_, vertex_buffer_size_, vertex_buffer_used_,
+                            vertices_used_ * sizeof(PackedVertex),
+                            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) ||
+            !reserve_buffer(indices_, index_buffer_size_, index_buffer_used_,
+                            indices_used_ * sizeof(std::uint32_t),
+                            VK_BUFFER_USAGE_INDEX_BUFFER_BIT)) {
             return false;
         }
-        if (!make_mesh_table(meshes_.size())) {
+        if (!reserve_mesh_table(meshes_.size())) {
             return false;
         }
         auto* table = static_cast<MeshRecord*>(mesh_table_.mapped);
-        for (const Waiting& waiting : meshes_waiting_) {
-            const MeshRange& range = meshes_[waiting.id];
-            table[waiting.id] = {
+        for (const PendingMesh& pending : pending_meshes_) {
+            const MeshRange& range = meshes_[pending.id];
+            table[pending.id] = {
                 .first_index = range.first_index,
                 .index_count = range.index_count,
                 .first_vertex = range.first_vertex,
@@ -3064,11 +2888,10 @@ private:
                 .low = {range.low.x, range.low.y, range.low.z, 0.0F},
                 .high = {range.high.x, range.high.y, range.high.z, 0.0F},
             };
-            // A mesh that was replaced again since has another place by now;
-            // and a mesh with nothing in it has nothing to put anywhere.
-            const PackedMesh& mesh = waiting.mesh;
-            if (mesh.corners.size() / sizeof(PackedVertex) > range.vertex_room ||
-                mesh.indices.size() > range.index_room || mesh.corners.empty() ||
+            // If the mesh was replaced again, this one may no longer fit.
+            const PackedMesh& mesh = pending.mesh;
+            if (mesh.vertices.size() / sizeof(PackedVertex) > range.vertex_capacity ||
+                mesh.indices.size() > range.index_capacity || mesh.vertices.empty() ||
                 mesh.indices.empty()) {
                 continue;
             }
@@ -3077,185 +2900,171 @@ private:
             const std::size_t index_from =
                 static_cast<std::size_t>(range.first_index) * sizeof(std::uint32_t);
             std::memcpy(static_cast<std::byte*>(vertices_.mapped) + vertex_from,
-                        mesh.corners.data(), mesh.corners.size());
+                        mesh.vertices.data(), mesh.vertices.size());
             std::memcpy(static_cast<std::byte*>(indices_.mapped) + index_from, mesh.indices.data(),
                         mesh.indices.size() * sizeof(std::uint32_t));
         }
         vmaFlushAllocation(allocator_, vertices_.allocation, 0, VK_WHOLE_SIZE);
         vmaFlushAllocation(allocator_, indices_.allocation, 0, VK_WHOLE_SIZE);
         vmaFlushAllocation(allocator_, mesh_table_.allocation, 0, VK_WHOLE_SIZE);
-        vertex_bytes_held_ = vertices_used_ * sizeof(PackedVertex);
-        index_bytes_held_ = indices_used_ * sizeof(std::uint32_t);
-        meshes_waiting_.clear();
-        meshes_waiting_.shrink_to_fit();
+        vertex_buffer_used_ = vertices_used_ * sizeof(PackedVertex);
+        index_buffer_used_ = indices_used_ * sizeof(std::uint32_t);
+        pending_meshes_.clear();
+        pending_meshes_.shrink_to_fit();
         return true;
     }
 
-    // Brings the frame's copy of the instances up to date with what has
-    // changed since it was last drawn from, which it no longer is.
-    void bring_up_to_date(Frame& frame) {
-        const std::size_t number = frame_index_;
-        const auto bit = static_cast<std::uint8_t>(1U << number);
+    void update_instances(Frame& frame) {
+        const std::size_t index = frame_index_;
+        const auto bit = static_cast<std::uint8_t>(1U << index);
         auto* copy = static_cast<InstanceData*>(frame.instances.mapped);
-        for (const std::uint32_t slot : changed_.at(number)) {
+        for (const std::uint32_t slot : changed_slots_.at(index)) {
             copy[slot] = slots_[slot];
-            changed_for_[slot] &= static_cast<std::uint8_t>(~bit);
+            slot_frames_[slot] &= static_cast<std::uint8_t>(~bit);
         }
-        changed_.at(number).clear();
+        changed_slots_.at(index).clear();
     }
 
-    // Where each list of the frame's views starts, and how many it has room
-    // for: as many as there are instances of its group among those its view
-    // draws.
-    void lay_out_lists(Frame& frame, const Picture& picture) {
+    // Gives each list enough space for all instances of its group in its view.
+    void prepare_draw_lists(Frame& frame, const Picture& picture) {
         CullParams params;
         params.sizes = {
             static_cast<std::uint32_t>(slots_.size()),
-            static_cast<std::uint32_t>((slots_.size() + kCullWide - 1) / kCullWide),
+            static_cast<std::uint32_t>((slots_.size() + kCullGroupSize - 1) / kCullGroupSize),
             0,
             0,
         };
-        std::array<std::optional<std::uint32_t>, kAllViews> bits{};
+        std::array<std::optional<std::uint32_t>, kMaxViews> view_bits{};
         for (std::size_t pane = 0; pane < picture.panes.size(); ++pane) {
             const Scene& scene = picture.panes.at(pane).scene;
-            const std::size_t screen = (pane * kViews) + kScreen;
-            bits.at(screen) = scene.view.seen;
-            const PaneState& state = panes_.at(pane);
-            Opening& window = windows_.at(pane);
-            window = window_of(state, scene);
-            params.views.at(screen) = culled_by(state, scene, scene.camera, scene.view,
-                                                scene.origin, window_of(state, Scene{}));
-            if (scene.through) {
-                // The doorway's view as seen through the doorway: its camera
-                // sees as the screen's does, carried through the portal, so
-                // the doorway is in the same part of its picture.
-                const Through& through = *scene.through;
-                const std::size_t beyond = (pane * kViews) + kThrough;
-                bits.at(beyond) = through.view.seen;
-                params.views.at(beyond) =
-                    culled_by(state, scene, through.camera, through.view, through.origin, window);
+            const std::size_t screen_view = (pane * kViewsPerPane) + kScreenView;
+            view_bits.at(screen_view) = scene.view.view_bit;
+            const PaneState& pane_state = panes_.at(pane);
+            DoorwayArea& area = doorway_areas_.at(pane);
+            area = get_doorway_area(pane_state, scene);
+            params.views.at(screen_view) =
+                make_cull_view(pane_state, scene, scene.camera, scene.view, scene.origin,
+                               get_doorway_area(pane_state, Scene{}));
+            if (scene.doorway_view) {
+                const DoorwayView& doorway = *scene.doorway_view;
+                const std::size_t doorway_view = (pane * kViewsPerPane) + kDoorwayView;
+                view_bits.at(doorway_view) = doorway.view.view_bit;
+                params.views.at(doorway_view) = make_cull_view(pane_state, scene, doorway.camera,
+                                                               doorway.view, doorway.origin, area);
             }
         }
         std::uint32_t first = 0;
-        for (std::size_t view = 0; view < kAllViews; ++view) {
-            const std::uint32_t bit = bits.at(view).value_or(kNoSlot);
-            const bool drawn = bit < held_.size();
-            params.seen.at(view / 4).at(view % 4) = drawn ? 1U << (bit % 32U) : 0U;
-            for (std::size_t group = 0; group < kGroups; ++group) {
-                const std::size_t index = (view * kGroups) + group;
-                std::uint32_t room = drawn ? held_.at(bit).at(group) : 0;
-                if (first + room > kMaxDraws) {
-                    if (!said_too_many_draws_) {
+        for (std::size_t view = 0; view < kMaxViews; ++view) {
+            const std::uint32_t bit = view_bits.at(view).value_or(kNoSlot);
+            const bool is_drawn = bit < group_counts_.size();
+            params.view_bits.at(view / 4).at(view % 4) = is_drawn ? 1U << (bit % 32U) : 0U;
+            for (std::size_t group = 0; group < kGroupCount; ++group) {
+                const std::size_t index = (view * kGroupCount) + group;
+                std::uint32_t capacity = is_drawn ? group_counts_.at(bit).at(group) : 0;
+                if (first + capacity > kMaxDraws) {
+                    if (!warned_draws_) {
                         logging::log_warning(
                             kLog, "more draws than there is room for: some are left out");
-                        said_too_many_draws_ = true;
+                        warned_draws_ = true;
                     }
-                    room = kMaxDraws - first;
+                    capacity = kMaxDraws - first;
                 }
                 lists_.at(index) = {
                     .index = static_cast<std::uint32_t>(index),
                     .first = first,
-                    .room = room,
+                    .capacity = capacity,
                 };
                 params.first.at(index / 4).at(index % 4) = first;
-                params.room.at(index / 4).at(index % 4) = room;
-                first += room;
+                params.capacity.at(index / 4).at(index % 4) = capacity;
+                first += capacity;
             }
         }
         std::memcpy(frame.cull_params.mapped, &params, sizeof(params));
         vmaFlushAllocation(allocator_, frame.cull_params.allocation, 0, VK_WHOLE_SIZE);
     }
 
-    // Where on the screen of `pane` the doorway that `scene` sees through
-    // is, as the least and most of x and y in clip space as shares of w;
-    // or nothing, if none is seen through, or some of it is nearer than the
-    // camera sees.
-    [[nodiscard]] static std::optional<std::array<float, 4>> doorway_covers(const PaneState& pane,
-                                                                            const Scene& scene) {
-        if (!scene.through || !scene.through->doorway) {
+    // In clip space, as the lowest x and y and the highest. Returns nothing if
+    // the doorway reaches behind the camera.
+    [[nodiscard]] static std::optional<std::array<float, 4>>
+    find_doorway_bounds(const PaneState& pane, const Scene& scene) {
+        if (!scene.doorway_view || !scene.doorway_view->doorway) {
             return std::nullopt;
         }
-        const Mat4& doorway = *scene.through->doorway;
+        const Mat4& doorway = *scene.doorway_view->doorway;
         const Camera& camera = scene.camera;
-        const Mat4 sees = view_projection(pane, camera);
-        std::array<float, 4> covers = {
+        const Mat4 view_projection = make_view_projection(pane, camera);
+        std::array<float, 4> bounds = {
             std::numeric_limits<float>::max(),
             std::numeric_limits<float>::max(),
             std::numeric_limits<float>::lowest(),
             std::numeric_limits<float>::lowest(),
         };
         for (std::uint32_t corner = 0; corner < 8; ++corner) {
-            std::array<float, 4> at = applied(doorway, {
-                                                           (corner & 1U) != 0 ? 1.0F : -1.0F,
-                                                           (corner & 2U) != 0 ? 1.0F : -1.0F,
-                                                           (corner & 4U) != 0 ? 1.0F : -1.0F,
-                                                           1.0F,
-                                                       });
-            // Lowered by the world's curve, as mesh.slang draws it.
+            std::array<float, 4> point = multiply(doorway, {
+                                                               (corner & 1U) != 0 ? 1.0F : -1.0F,
+                                                               (corner & 2U) != 0 ? 1.0F : -1.0F,
+                                                               (corner & 4U) != 0 ? 1.0F : -1.0F,
+                                                               1.0F,
+                                                           });
+            // The same curve as in mesh.slang.
             if (scene.curve_radius > 0.0F) {
-                const float out =
-                    std::max(std::hypot(at[0] - camera.position.x, at[2] - camera.position.z) -
-                                 scene.curve_from,
-                             0.0F);
-                at[1] -= (out * out) / (2.0F * scene.curve_radius);
+                const float distance = std::max(
+                    std::hypot(point[0] - camera.position.x, point[2] - camera.position.z) -
+                        scene.curve_start,
+                    0.0F);
+                point[1] -= (distance * distance) / (2.0F * scene.curve_radius);
             }
-            const std::array<float, 4> clip = applied(sees, at);
+            const std::array<float, 4> clip = multiply(view_projection, point);
             if (clip[3] < camera.near) {
                 return std::nullopt;
             }
-            covers[0] = std::min(covers[0], clip[0] / clip[3]);
-            covers[1] = std::min(covers[1], clip[1] / clip[3]);
-            covers[2] = std::max(covers[2], clip[0] / clip[3]);
-            covers[3] = std::max(covers[3], clip[1] / clip[3]);
+            bounds[0] = std::min(bounds[0], clip[0] / clip[3]);
+            bounds[1] = std::min(bounds[1], clip[1] / clip[3]);
+            bounds[2] = std::max(bounds[2], clip[0] / clip[3]);
+            bounds[3] = std::max(bounds[3], clip[1] / clip[3]);
         }
-        return covers;
+        return bounds;
     }
 
-    // `point` as `matrix` takes it.
-    [[nodiscard]] static std::array<float, 4> applied(const Mat4& matrix,
-                                                      const std::array<float, 4>& point) {
+    [[nodiscard]] static std::array<float, 4> multiply(const Mat4& matrix,
+                                                       const std::array<float, 4>& point) {
         std::array<float, 4> result{};
         for (int row = 0; row < 4; ++row) {
             for (int column = 0; column < 4; ++column) {
                 result.at(static_cast<std::size_t>(row)) +=
-                    matrix.at(column, row) * point.at(static_cast<std::size_t>(column));
+                    matrix.get(column, row) * point.at(static_cast<std::size_t>(column));
             }
         }
         return result;
     }
 
-    // The part of the picture of `pane`, drawing `scene`, that its doorway's
-    // view is drawn in: where the doorway is on the screen, or all of it.
-    [[nodiscard]] static Opening window_of(const PaneState& pane, const Scene& scene) {
-        // Wider each way by two pixels, which is more than FSR 3's jitter
-        // ever moves anything.
-        const float wider_x = 4.0F / static_cast<float>(std::max(pane.world.width, 1U));
-        const float wider_y = 4.0F / static_cast<float>(std::max(pane.world.height, 1U));
-        Opening window{
-            .left = -1.0F - wider_x,
-            .top = -1.0F - wider_y,
-            .right = 1.0F + wider_x,
-            .bottom = 1.0F + wider_y,
+    [[nodiscard]] static DoorwayArea get_doorway_area(const PaneState& pane, const Scene& scene) {
+        // Two pixels, which is more than the jitter.
+        const float margin_x = 4.0F / static_cast<float>(std::max(pane.world.width, 1U));
+        const float margin_y = 4.0F / static_cast<float>(std::max(pane.world.height, 1U));
+        DoorwayArea area{
+            .left = -1.0F - margin_x,
+            .top = -1.0F - margin_y,
+            .right = 1.0F + margin_x,
+            .bottom = 1.0F + margin_y,
             .pixels = {},
         };
-        if (const std::optional<std::array<float, 4>> covers = doorway_covers(pane, scene)) {
-            window.left = std::clamp((*covers)[0] - wider_x, window.left, window.right);
-            window.top = std::clamp((*covers)[1] - wider_y, window.top, window.bottom);
-            window.right = std::clamp((*covers)[2] + wider_x, window.left, window.right);
-            window.bottom = std::clamp((*covers)[3] + wider_y, window.top, window.bottom);
+        if (const std::optional<std::array<float, 4>> bounds = find_doorway_bounds(pane, scene)) {
+            area.left = std::clamp((*bounds)[0] - margin_x, area.left, area.right);
+            area.top = std::clamp((*bounds)[1] - margin_y, area.top, area.bottom);
+            area.right = std::clamp((*bounds)[2] + margin_x, area.left, area.right);
+            area.bottom = std::clamp((*bounds)[3] + margin_y, area.top, area.bottom);
         }
-        // Clip space runs from -1 at the left and top to 1 at the right and
-        // bottom: see perspective() in math.h.
-        const auto pixel = [](float at, std::uint32_t across, bool up) {
-            const float exact = (at + 1.0F) * 0.5F * static_cast<float>(across);
-            const float whole = up ? std::ceil(exact) : std::floor(exact);
-            return static_cast<std::int32_t>(std::clamp(whole, 0.0F, static_cast<float>(across)));
+        const auto pixel = [](float at, std::uint32_t size, bool round_up) {
+            const float exact = (at + 1.0F) * 0.5F * static_cast<float>(size);
+            const float rounded = round_up ? std::ceil(exact) : std::floor(exact);
+            return static_cast<std::int32_t>(std::clamp(rounded, 0.0F, static_cast<float>(size)));
         };
-        const std::int32_t left = pixel(window.left, pane.world.width, false);
-        const std::int32_t top = pixel(window.top, pane.world.height, false);
-        const std::int32_t right = std::max(pixel(window.right, pane.world.width, true), left);
-        const std::int32_t bottom = std::max(pixel(window.bottom, pane.world.height, true), top);
-        window.pixels = {
+        const std::int32_t left = pixel(area.left, pane.world.width, false);
+        const std::int32_t top = pixel(area.top, pane.world.height, false);
+        const std::int32_t right = std::max(pixel(area.right, pane.world.width, true), left);
+        const std::int32_t bottom = std::max(pixel(area.bottom, pane.world.height, true), top);
+        area.pixels = {
             .offset = {.x = left, .y = top},
             .extent =
                 {
@@ -3263,40 +3072,38 @@ private:
                     .height = static_cast<std::uint32_t>(bottom - top),
                 },
         };
-        return window;
+        return area;
     }
 
-    // What a view, of `scene`, from `camera`, measured from `origin`, is
-    // culled by: what of it is in `window`.
-    [[nodiscard]] static CullView culled_by(const PaneState& pane, const Scene& scene,
-                                            const Camera& camera, const View& view,
-                                            const std::array<std::int64_t, 3>& origin,
-                                            const Opening& window) {
-        CullView culled;
-        const Mat4 sees = view_projection(pane, camera);
-        const auto row = [&sees](int number) {
+    // Its planes are the sides of `area`.
+    [[nodiscard]] static CullView make_cull_view(const PaneState& pane, const Scene& scene,
+                                                 const Camera& camera, const View& view,
+                                                 const std::array<std::int64_t, 3>& origin,
+                                                 const DoorwayArea& area) {
+        CullView cull_view;
+        const Mat4 view_projection = make_view_projection(pane, camera);
+        const auto row = [&view_projection](int number) {
             return std::array{
-                sees.at(0, number),
-                sees.at(1, number),
-                sees.at(2, number),
-                sees.at(3, number),
+                view_projection.get(0, number),
+                view_projection.get(1, number),
+                view_projection.get(2, number),
+                view_projection.get(3, number),
             };
         };
-        // Inside a side, x or y is on its side of the window's edge, as a
-        // share of w: x - left w, right w - x, and the same for y, are not
-        // less than nothing.
+        // A point is inside if x - left * w and right * w - x are not
+        // negative, and the same for y.
         const std::array<float, 4> w = row(3);
         const std::array<std::tuple<std::array<float, 4>, float, float>, 4> sides = {
-            std::tuple{row(0), window.left, 1.0F},
-            std::tuple{row(0), window.right, -1.0F},
-            std::tuple{row(1), window.top, 1.0F},
-            std::tuple{row(1), window.bottom, -1.0F},
+            std::tuple{row(0), area.left, 1.0F},
+            std::tuple{row(0), area.right, -1.0F},
+            std::tuple{row(1), area.top, 1.0F},
+            std::tuple{row(1), area.bottom, -1.0F},
         };
         for (std::size_t side = 0; side < sides.size(); ++side) {
-            const auto& [of, edge, sign] = sides.at(side);
+            const auto& [values, edge, sign] = sides.at(side);
             std::array<float, 4> plane{};
             for (std::size_t i = 0; i < 4; ++i) {
-                plane.at(i) = sign * (of.at(i) - (edge * w.at(i)));
+                plane.at(i) = sign * (values.at(i) - (edge * w.at(i)));
             }
             const float length = std::hypot(plane[0], plane[1], plane[2]);
             if (length > 0.0F) {
@@ -3304,41 +3111,44 @@ private:
                     part /= length;
                 }
             }
-            culled.planes.at(side) = plane;
+            cull_view.planes.at(side) = plane;
         }
-        // What the view keeps beyond; or everything.
-        culled.planes.at(4) = kept_beyond(view);
+        cull_view.planes.at(4) = get_clip_plane(view);
         const auto metres = [](std::int64_t value) {
             return static_cast<std::int32_t>(
                 std::clamp<std::int64_t>(value, std::numeric_limits<std::int32_t>::min(),
                                          std::numeric_limits<std::int32_t>::max()));
         };
-        culled.origin = {metres(origin[0]), metres(origin[1]), metres(origin[2]), 0};
-        culled.eye = {camera.position.x, camera.position.y, camera.position.z, scene.curve_radius};
-        culled.curve = {scene.curve_from, 0.0F, 0.0F, 0.0F};
-        for (std::size_t ring = 0; ring < std::min(view.rings.size(), kMostRings); ++ring) {
-            culled.shifts.at(ring / 4).at(ring % 4) = view.rings[ring].shift;
+        cull_view.origin = {metres(origin[0]), metres(origin[1]), metres(origin[2]), 0};
+        cull_view.eye = {
+            camera.position.x,
+            camera.position.y,
+            camera.position.z,
+            scene.curve_radius,
+        };
+        cull_view.curve = {scene.curve_start, 0.0F, 0.0F, 0.0F};
+        for (std::size_t ring = 0; ring < std::min(view.rings.size(), kMaxRings); ++ring) {
+            cull_view.shifts.at(ring / 4).at(ring % 4) = view.rings[ring].shift;
         }
-        return culled;
+        return cull_view;
     }
 
-    // cull.slang's passes, one after another, and the lists they make
-    // ready to be drawn from.
-    void record_cull(Frame& frame) {
+    // Runs cull.slang, which fills the draw lists.
+    void cull_instances(Frame& frame) {
         TracyVkZone(gpu_zones_, frame.commands, "listing");
         const auto workgroups =
-            static_cast<std::uint32_t>((slots_.size() + kCullWide - 1) / kCullWide);
-        VkMemoryBarrier2 between{};
-        between.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-        between.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-        between.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-        between.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-        between.dstAccessMask =
+            static_cast<std::uint32_t>((slots_.size() + kCullGroupSize - 1) / kCullGroupSize);
+        VkMemoryBarrier2 pass_barrier{};
+        pass_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        pass_barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        pass_barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        pass_barrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        pass_barrier.dstAccessMask =
             VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
         VkDependencyInfo dependency{};
         dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
         dependency.memoryBarrierCount = 1;
-        dependency.pMemoryBarriers = &between;
+        dependency.pMemoryBarriers = &pass_barrier;
         vkCmdBindDescriptorSets(frame.commands, VK_PIPELINE_BIND_POINT_COMPUTE, cull_layout_, 0, 1,
                                 &frame.cull_set, 0, nullptr);
         const std::array<std::uint32_t, 3> sizes = {workgroups, 1, workgroups};
@@ -3350,83 +3160,81 @@ private:
                               cull_pipelines_.at(pass));
             vkCmdDispatch(frame.commands, sizes.at(pass), 1, 1);
         }
-        VkMemoryBarrier2 drawn{};
-        drawn.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-        drawn.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-        drawn.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-        drawn.dstStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT |
-                             VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT;
-        drawn.dstAccessMask = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT |
-                              VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT;
-        dependency.pMemoryBarriers = &drawn;
+        VkMemoryBarrier2 draw_barrier{};
+        draw_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        draw_barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        draw_barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        draw_barrier.dstStageMask = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT |
+                                    VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                                    VK_PIPELINE_STAGE_2_COPY_BIT;
+        draw_barrier.dstAccessMask = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT |
+                                     VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                                     VK_ACCESS_2_TRANSFER_READ_BIT;
+        dependency.pMemoryBarriers = &draw_barrier;
         vkCmdPipelineBarrier2(frame.commands, &dependency);
         if constexpr (kProfiled) {
             const VkBufferCopy tallies{
                 .srcOffset = 0,
                 .dstOffset = 0,
-                .size = sizeof(std::uint32_t) * 2 * kLists,
+                .size = sizeof(std::uint32_t) * 2 * kMaxLists,
             };
-            vkCmdCopyBuffer(frame.commands, frame.work.buffer, frame.tallies.buffer, 1, &tallies);
-            VkMemoryBarrier2 read{};
-            read.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-            read.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-            read.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-            read.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-            read.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-            dependency.pMemoryBarriers = &read;
+            vkCmdCopyBuffer(frame.commands, frame.counts.buffer, frame.profile_counts.buffer, 1,
+                            &tallies);
+            VkMemoryBarrier2 read_barrier{};
+            read_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+            read_barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+            read_barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            read_barrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+            read_barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+            dependency.pMemoryBarriers = &read_barrier;
             vkCmdPipelineBarrier2(frame.commands, &dependency);
-            frame.tallied = true;
+            frame.has_profile_counts = true;
         }
     }
 
-    // In a profiled build, how many draws and triangles the views of the
-    // frame last drawn in `frame` had: on the screen, and seen through
-    // doorways, all panes together.
-    void plot_tallies(Frame& frame) {
+    // Sends the draws and triangles of the last frame to Tracy.
+    void report_profile_counts(Frame& frame) {
         if constexpr (kProfiled) {
-            if (!frame.tallied) {
+            if (!frame.has_profile_counts) {
                 return;
             }
-            frame.tallied = false;
-            vmaInvalidateAllocation(allocator_, frame.tallies.allocation, 0, VK_WHOLE_SIZE);
-            std::array<std::uint32_t, 2 * kLists> counted{};
-            std::memcpy(counted.data(), frame.tallies.mapped, sizeof(counted));
-            std::array<std::int64_t, kViews> draws{};
-            std::array<std::int64_t, kViews> triangles{};
-            for (std::size_t list = 0; list < kLists; ++list) {
-                const std::size_t view = (list / kGroups) % kViews;
-                draws.at(view) += counted.at(list);
-                triangles.at(view) += counted.at(kLists + list);
+            frame.has_profile_counts = false;
+            vmaInvalidateAllocation(allocator_, frame.profile_counts.allocation, 0, VK_WHOLE_SIZE);
+            std::array<std::uint32_t, 2 * kMaxLists> counts{};
+            std::memcpy(counts.data(), frame.profile_counts.mapped, sizeof(counts));
+            std::array<std::int64_t, kViewsPerPane> draws{};
+            std::array<std::int64_t, kViewsPerPane> triangles{};
+            for (std::size_t list = 0; list < kMaxLists; ++list) {
+                const std::size_t view = (list / kGroupCount) % kViewsPerPane;
+                draws.at(view) += counts.at(list);
+                triangles.at(view) += counts.at(kMaxLists + list);
             }
-            TracyPlot("draws on the screen", draws.at(kScreen));
-            TracyPlot("triangles on the screen", triangles.at(kScreen));
-            TracyPlot("draws through doorways", draws.at(kThrough));
-            TracyPlot("triangles through doorways", triangles.at(kThrough));
+            TracyPlot("draws on the screen", draws.at(kScreenView));
+            TracyPlot("triangles on the screen", triangles.at(kScreenView));
+            TracyPlot("draws through doorways", draws.at(kDoorwayView));
+            TracyPlot("triangles through doorways", triangles.at(kDoorwayView));
         } else {
             static_cast<void>(frame);
         }
     }
 
-    // The scene to clip space, as `camera` sees it, without the jitter.
-    [[nodiscard]] static Mat4 view_projection(const PaneState& pane, const Camera& camera) {
+    [[nodiscard]] static Mat4 make_view_projection(const PaneState& pane, const Camera& camera) {
         const float aspect = static_cast<float>(pane.rect.extent.width) /
                              static_cast<float>(pane.rect.extent.height);
-        return perspective(camera.fov_y_radians, aspect, camera.near, camera.far) *
-               look_at(camera.position, camera.target, Vec3(0.0F, 1.0F, 0.0F));
+        return make_perspective(camera.fov_y_radians, aspect, camera.near, camera.far) *
+               make_look_at(camera.position, camera.target, Vec3(0.0F, 1.0F, 0.0F));
     }
 
-    // Copies a view of the scene, measured from `origin`, from `camera`,
-    // which saw it as `before` had it the frame before, into this frame's
-    // buffers, as the view `which`, and returns what to draw.
-    ViewCalls write_frame_data(Frame& frame, const Scene& scene, const Camera& camera,
-                               const Before& before, const View& view,
-                               const std::array<std::int64_t, 3>& origin, std::size_t which) {
-        const PaneState& pane = panes_.at(which / kViews);
+    // Writes the constants for a view.
+    ViewDraws write_frame_data(Frame& frame, const Scene& scene, const Camera& camera,
+                               const PreviousCamera& previous, const View& view,
+                               const std::array<std::int64_t, 3>& origin, std::size_t view_index) {
+        const PaneState& pane = panes_.at(view_index / kViewsPerPane);
         const Vec3 light = scene.light_direction;
         Globals globals;
-        globals.view_projection = pane.fsr3.jittered(view_projection(pane, camera));
-        globals.view_projection_before = before.view_projection;
-        const auto [right, down] = pane.fsr3.jitter_in_clip();
+        globals.view_projection = pane.fsr3.apply_jitter(make_view_projection(pane, camera));
+        globals.previous_view_projection = previous.view_projection;
+        const auto [right, down] = pane.fsr3.get_jitter_in_clip();
         globals.jitter = {
             right,
             down,
@@ -3434,7 +3242,7 @@ private:
             2.0F / static_cast<float>(pane.world.height),
         };
         globals.light_direction = {light.x, light.y, light.z, 0.0F};
-        globals.distance = {scene.curve_radius, scene.curve_from, scene.haze, 0.0F};
+        globals.distance = {scene.curve_radius, scene.curve_start, scene.haze_distance, 0.0F};
         globals.background = {scene.background.r, scene.background.g, scene.background.b, 1.0F};
         const auto metres = [](std::int64_t value) {
             return static_cast<std::int32_t>(
@@ -3442,60 +3250,57 @@ private:
                                          std::numeric_limits<std::int32_t>::max()));
         };
         globals.origin = {metres(origin[0]), metres(origin[1]), metres(origin[2]), 0};
-        const VkRect2D& window = windows_.at(which / kViews).pixels;
-        globals.window = {
-            window.offset.x,
-            window.offset.y,
-            window.offset.x + static_cast<std::int32_t>(window.extent.width),
-            window.offset.y + static_cast<std::int32_t>(window.extent.height),
+        const VkRect2D& area = doorway_areas_.at(view_index / kViewsPerPane).pixels;
+        globals.doorway_area = {
+            area.offset.x,
+            area.offset.y,
+            area.offset.x + static_cast<std::int32_t>(area.extent.width),
+            area.offset.y + static_cast<std::int32_t>(area.extent.height),
         };
-        for (std::size_t ring = 0; ring < std::min(view.rings.size(), kMostRings); ++ring) {
-            const FarForm& far = view.rings[ring];
-            globals.rings.at(ring * 2) = {far.round.x, far.round.z, far.from, far.to};
-            globals.rings.at((ring * 2) + 1) = {far.shift, 0.0F, 0.0F, 0.0F};
+        for (std::size_t ring = 0; ring < std::min(view.rings.size(), kMaxRings); ++ring) {
+            const FarForm& form = view.rings[ring];
+            globals.rings.at(ring * 2) = {form.center.x, form.center.z, form.start, form.end};
+            globals.rings.at((ring * 2) + 1) = {form.shift, 0.0F, 0.0F, 0.0F};
         }
-        globals.beyond = kept_beyond(view);
+        globals.clip_plane = get_clip_plane(view);
         globals.eye = {camera.position.x, camera.position.y, camera.position.z, 0.0F};
-        const Buffer& buffer = frame.globals.at(which);
+        const Buffer& buffer = frame.globals.at(view_index);
         std::memcpy(buffer.mapped, &globals, sizeof(globals));
         vmaFlushAllocation(allocator_, buffer.allocation, 0, VK_WHOLE_SIZE);
 
-        ViewCalls calls;
-        for (std::size_t group = 0; group < kGroups; ++group) {
-            calls.lists.at(group) = lists_.at((which * kGroups) + group);
+        ViewDraws draws;
+        for (std::size_t group = 0; group < kGroupCount; ++group) {
+            draws.lists.at(group) = lists_.at((view_index * kGroupCount) + group);
         }
-        calls.draws = frame.draws.buffer;
-        calls.counts = frame.work.buffer;
-        return calls;
+        draws.draws = frame.draws.buffer;
+        draws.counts = frame.counts.buffer;
+        return draws;
     }
 
-    // The plane a view keeps what is beyond, as the dot product of a point
-    // with xyz, plus w, is at least nothing beyond it; or one that keeps
-    // everything.
-    [[nodiscard]] static std::array<float, 4> kept_beyond(const View& view) {
-        if (view.beyond) {
-            const float length = std::sqrt(dot(view.beyond->toward, view.beyond->toward));
+    // A point is kept if its dot product with xyz, plus w, is not negative.
+    [[nodiscard]] static std::array<float, 4> get_clip_plane(const View& view) {
+        if (view.clip_plane) {
+            const float length =
+                std::sqrt(compute_dot(view.clip_plane->normal, view.clip_plane->normal));
             if (length > 0.0F) {
                 return {
-                    view.beyond->toward.x / length,
-                    view.beyond->toward.y / length,
-                    view.beyond->toward.z / length,
-                    -view.beyond->from / length,
+                    view.clip_plane->normal.x / length,
+                    view.clip_plane->normal.y / length,
+                    view.clip_plane->normal.z / length,
+                    -view.clip_plane->distance / length,
                 };
             }
         }
         return {0.0F, 0.0F, 0.0F, 1.0F};
     }
 
-    // Records the drawing of a view, `which`, into its images. What is seen
-    // through doorways is left ready to be read by the screen's view; the
-    // screen's is left to draw() to make ready. `seen` is whether there is a
-    // picture of what is seen through this view's doorways.
-    void record_scene(const Frame& frame, const Scene& scene, const ViewCalls& view,
-                      std::size_t which, bool seen) {
-        const PaneState& pane = panes_.at(which / kViews);
-        const bool screen = which % kViews == kScreen;
-        const Targets& targets = screen ? pane.screen : pane.through;
+    // `has_doorway_view` means that the view through the doorway has been
+    // drawn.
+    void draw_view(const Frame& frame, const Scene& scene, const ViewDraws& draws,
+                   std::size_t view_index, bool has_doorway_view) {
+        const PaneState& pane = panes_.at(view_index / kViewsPerPane);
+        const bool is_screen = view_index % kViewsPerPane == kScreenView;
+        const Targets& targets = is_screen ? pane.screen : pane.doorway;
         VkCommandBuffer commands = frame.commands;
         const VkRect2D area{
             .offset = {.x = 0, .y = 0},
@@ -3510,26 +3315,23 @@ private:
             .maxDepth = 1.0F,
         };
         vkCmdSetViewport(commands, 0, 1, &viewport);
-        // What is seen through doorways is only drawn where its doorway is,
-        // and starts as the rest does.
-        vkCmdSetScissor(commands, 0, 1, screen ? &area : &windows_.at(which / kViews).pixels);
+        vkCmdSetScissor(commands, 0, 1,
+                        is_screen ? &area : &doorway_areas_.at(view_index / kViewsPerPane).pixels);
         vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1,
-                                &frame.sets.at(which), 0, nullptr);
-        // A scene with no meshes, such as the menu's, has no buffers for
-        // them, and draws nothing from them.
+                                &frame.sets.at(view_index), 0, nullptr);
+        // The menu's scene has no meshes.
         if (vertices_.buffer != VK_NULL_HANDLE) {
             const VkDeviceSize offset = 0;
             vkCmdBindVertexBuffers(commands, 0, 1, &vertices_.buffer, &offset);
             vkCmdBindIndexBuffer(commands, indices_.buffer, 0, VK_INDEX_TYPE_UINT32);
         }
 
-        // Last frame's pixels are not needed, so every image starts undefined.
-        for (const Target* target : {&targets.color, &targets.moved}) {
-            change_layout(commands, target->image, VK_IMAGE_LAYOUT_UNDEFINED,
-                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        for (const Target* target : {&targets.color, &targets.motion}) {
+            convert_layout(commands, target->image, VK_IMAGE_LAYOUT_UNDEFINED,
+                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         }
-        change_layout(commands, targets.depth.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
+        convert_layout(commands, targets.depth.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                       VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
 
         VkRenderingAttachmentInfo color{};
         color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -3541,21 +3343,18 @@ private:
         color.clearValue.color.float32[1] = scene.background.g;
         color.clearValue.color.float32[2] = scene.background.b;
         color.clearValue.color.float32[3] = 1.0F;
-        // Where nothing is drawn nothing moved; FSR 3 works out how the sky
-        // did itself.
-        VkRenderingAttachmentInfo moved = color;
-        moved.imageView = targets.moved.view;
-        moved.clearValue = {};
-        const std::array colors = {color, moved};
-        // The screen's depth is kept for FSR 3.
+        // FSR 3 works out the motion of the sky.
+        VkRenderingAttachmentInfo motion = color;
+        motion.imageView = targets.motion.view;
+        motion.clearValue = {};
+        const std::array colors = {color, motion};
+        // FSR 3 needs the depth of the screen's view.
         VkRenderingAttachmentInfo depth{};
         depth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         depth.imageView = targets.depth.view;
         depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        depth.storeOp = screen ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        // Depth runs from 1 at the nearest the camera sees down to 0 at the
-        // furthest: see perspective() in math.h.
+        depth.storeOp = is_screen ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
         depth.clearValue.depthStencil = {.depth = 0.0F, .stencil = 0};
         VkRenderingInfo rendering{};
         rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
@@ -3565,83 +3364,74 @@ private:
         rendering.pColorAttachments = colors.data();
         rendering.pDepthAttachment = &depth;
         vkCmdBeginRendering(commands, &rendering);
-        // Each its own zone, so that what costs is seen apart.
         {
             TracyVkZone(gpu_zones_, commands, "scenery");
-            draw(commands, view, Group::Scenery, with(pipeline_));
+            draw_group(commands, draws, Group::Scenery, make_draw_style(world_pipeline_));
         }
         {
             TracyVkZone(gpu_zones_, commands, "others");
-            draw(commands, view, Group::Others, with(pipeline_));
+            draw_group(commands, draws, Group::Others, make_draw_style(world_pipeline_));
         }
-        if (scene.wires && draws_edges_) {
+        if (scene.wires && can_draw_wires_) {
             TracyVkZone(gpu_zones_, commands, "wires");
-            // The edges of the scenery's triangles, over what has been drawn
-            // of them and hidden by whatever is nearer.
-            How wires = with(wire_pipeline_);
-            wires.colours = Colours::Edge;
+            DrawStyle wires = make_draw_style(wire_pipeline_);
+            wires.color = DrawColor::Edge;
             wires.writes_depth = false;
-            draw(commands, view, Group::Scenery, wires);
+            draw_group(commands, draws, Group::Scenery, wires);
         }
-        // Doorways, showing what is seen through them, or the background.
-        How doorways = with(seen ? window_pipeline_ : pipeline_);
-        doorways.colours = Colours::Background;
+        DrawStyle doorways =
+            make_draw_style(has_doorway_view ? doorway_pipeline_ : world_pipeline_);
+        doorways.color = DrawColor::Background;
         {
             TracyVkZone(gpu_zones_, commands, "doorways");
-            draw(commands, view, Group::Doorways, doorways);
+            draw_group(commands, draws, Group::Doorways, doorways);
         }
         vkCmdEndRendering(commands);
 
-        // The picture seen through doorways, and how it moved, are ready to
-        // be read there; the screen's have what goes over them still to come.
-        if (!screen) {
-            for (const Target* target : {&targets.color, &targets.moved}) {
-                change_layout(commands, target->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        if (!is_screen) {
+            for (const Target* target : {&targets.color, &targets.motion}) {
+                convert_layout(commands, target->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
         }
     }
 
-    // How a draw is coloured, numbered as mesh.slang's Draw has it: lit,
-    // in the background's colour, or as the dark of an edge.
-    enum class Colours : std::uint8_t { Lit = 0, Background = 1, Edge = 2 };
+    // The values match mesh.slang.
+    enum class DrawColor : std::uint8_t { Lit = 0, Background = 1, Edge = 2 };
 
-    // How a draw is made.
-    struct How {
+    struct DrawStyle {
         VkPipeline pipeline = VK_NULL_HANDLE;
-        // Whether it is remembered as nearer, to hide what is further.
         bool writes_depth = true;
-        Colours colours = Colours::Lit;
+        DrawColor color = DrawColor::Lit;
     };
 
-    [[nodiscard]] static How with(VkPipeline pipeline) {
-        How how;
-        how.pipeline = pipeline;
-        return how;
+    [[nodiscard]] static DrawStyle make_draw_style(VkPipeline pipeline) {
+        DrawStyle style;
+        style.pipeline = pipeline;
+        return style;
     }
 
-    // Draws a group of a view, from its list.
-    void draw(VkCommandBuffer commands, const ViewCalls& view, Group group, const How& how) const {
-        const List& list = view.lists.at(static_cast<std::size_t>(group));
-        if (list.room == 0) {
+    void draw_group(VkCommandBuffer commands, const ViewDraws& draws, Group group,
+                    const DrawStyle& style) const {
+        const DrawList& list = draws.lists.at(static_cast<std::size_t>(group));
+        if (list.capacity == 0) {
             return;
         }
-        set(commands, how);
+        set_draw_style(commands, style);
         const DrawData data{
-            .flat = static_cast<float>(how.colours),
+            .flat = static_cast<float>(style.color),
             .first = list.first,
         };
         vkCmdPushConstants(commands, pipeline_layout_, kDrawStages, 0, sizeof(data), &data);
         constexpr std::uint32_t kStride = kCommandWords * sizeof(std::uint32_t);
-        vkCmdDrawIndexedIndirectCount(commands, view.draws, VkDeviceSize{list.first} * kStride,
-                                      view.counts, VkDeviceSize{list.index} * sizeof(std::uint32_t),
-                                      list.room, kStride);
+        vkCmdDrawIndexedIndirectCount(
+            commands, draws.draws, VkDeviceSize{list.first} * kStride, draws.counts,
+            VkDeviceSize{list.index} * sizeof(std::uint32_t), list.capacity, kStride);
     }
 
-    // Makes the draws that follow be made `how`.
-    static void set(VkCommandBuffer commands, const How& how) {
-        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, how.pipeline);
-        vkCmdSetDepthWriteEnable(commands, how.writes_depth ? VK_TRUE : VK_FALSE);
+    static void set_draw_style(VkCommandBuffer commands, const DrawStyle& style) {
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, style.pipeline);
+        vkCmdSetDepthWriteEnable(commands, style.writes_depth ? VK_TRUE : VK_FALSE);
     }
 
     bool submit(const Frame& frame, std::uint32_t screen_image) {
@@ -3661,13 +3451,13 @@ private:
         submit_info.commandBufferInfoCount = 1;
         submit_info.pCommandBufferInfos = &command_info;
         if (options_.window) {
-            signal.semaphore = presentable_.at(screen_image);
+            signal.semaphore = present_semaphores_.at(screen_image);
             submit_info.waitSemaphoreInfoCount = 1;
             submit_info.pWaitSemaphoreInfos = &wait;
             submit_info.signalSemaphoreInfoCount = 1;
             submit_info.pSignalSemaphoreInfos = &signal;
         }
-        if (const VkResult result = vkQueueSubmit2(queue_, 1, &submit_info, frame.drawn);
+        if (const VkResult result = vkQueueSubmit2(queue_, 1, &submit_info, frame.finished);
             result != VK_SUCCESS) {
             return fail("vkQueueSubmit2", result);
         }
@@ -3684,9 +3474,9 @@ private:
         present.pImageIndices = &screen_image;
         const Clock::time_point before_present = Clock::now();
         const VkResult presented = vkQueuePresentKHR(queue_, &present);
-        waited_.screen += since(before_present);
+        wait_times_.screen += get_time_since(before_present);
         if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
-            swapchain_stale_ = true;
+            needs_swapchain_ = true;
         } else if (presented != VK_SUCCESS) {
             return fail("vkQueuePresentKHR", presented);
         }
@@ -3707,30 +3497,22 @@ private:
 
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
-    // For the world, and its edges.
-    VkPipeline pipeline_ = VK_NULL_HANDLE;
+    VkPipeline world_pipeline_ = VK_NULL_HANDLE;
     VkPipeline wire_pipeline_ = VK_NULL_HANDLE;
-    bool draws_edges_ = false;
-    // For doorways, which show what is seen through them.
-    VkPipeline window_pipeline_ = VK_NULL_HANDLE;
-    // For what is drawn over the picture: see overlay.slang.
+    bool can_draw_wires_ = false;
+    VkPipeline doorway_pipeline_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout overlay_set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout overlay_layout_ = VK_NULL_HANDLE;
     VkPipeline overlay_pipeline_ = VK_NULL_HANDLE;
-    VkSampler between_texels_ = VK_NULL_HANDLE;
-    // For putting a frame together: see present.slang. A pipeline for each
-    // format written to, and the one for the screen's.
+    VkSampler linear_sampler_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout present_set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout present_layout_ = VK_NULL_HANDLE;
     VkShaderModule present_shader_ = VK_NULL_HANDLE;
     std::vector<std::pair<VkFormat, VkPipeline>> present_pipelines_;
     VkPipeline screen_pipeline_ = VK_NULL_HANDLE;
-    // The pages of fields glyphs are drawn from, each made when it is first
-    // put into; whether each has been put into since it was made, which
-    // leaves it ready to be read; and texels waiting to be put in them.
     std::array<Target, kFieldPages> pages_{};
     std::array<bool, kFieldPages> page_ready_{};
-    struct Texels {
+    struct PendingTexels {
         std::uint32_t page = 0;
         std::uint32_t x = 0;
         std::uint32_t y = 0;
@@ -3738,99 +3520,73 @@ private:
         std::uint32_t height = 0;
         std::vector<std::uint8_t> texels;
     };
-    std::vector<Texels> texels_waiting_;
-    // Whether it has been said that there were more quads than room for.
-    // Where each pane's doorway's view is drawn this frame.
-    std::array<Opening, kMostPanes> windows_{};
-    bool said_too_many_quads_ = false;
-    bool said_too_many_draws_ = false;
+    std::vector<PendingTexels> pending_texels_;
+    // For each pane.
+    std::array<DoorwayArea, kMaxPanes> doorway_areas_{};
+    bool warned_quads_ = false;
+    bool warned_draws_ = false;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
     VkCommandPool utility_pool_ = VK_NULL_HANDLE;
-    // The profiler's view of the GPU: nothing in a build without it.
     [[maybe_unused]] TracyVkCtx gpu_zones_ = nullptr;
     std::array<Frame, kFramesInFlight> frames_;
     std::size_t frame_index_ = 0;
 
-    // Where every mesh is in the buffers the GPU holds: how many vertices
-    // and indices have a place, counting the stretches among them that a
-    // mesh has given up; how many bytes the buffers have room for; and how
-    // many they held when last filled.
     std::size_t vertices_used_ = 0;
     std::size_t indices_used_ = 0;
-    std::vector<Stretch> spare_vertices_;
-    std::vector<Stretch> spare_indices_;
-    VkDeviceSize vertex_bytes_ = 0;
-    VkDeviceSize index_bytes_ = 0;
-    VkDeviceSize vertex_bytes_held_ = 0;
-    VkDeviceSize index_bytes_held_ = 0;
+    std::vector<BufferRange> free_vertices_;
+    std::vector<BufferRange> free_indices_;
+    VkDeviceSize vertex_buffer_size_ = 0;
+    VkDeviceSize index_buffer_size_ = 0;
+    VkDeviceSize vertex_buffer_used_ = 0;
+    VkDeviceSize index_buffer_used_ = 0;
     std::vector<MeshRange> meshes_;
-    // Where each is, for cull.slang, and how many there is room for.
     Buffer mesh_table_;
-    std::size_t mesh_table_room_ = 0;
-    // The instances kept, from the renderer's own slots on, as they are
-    // copied to the graphics card; the slots given up, lowest first; and how
-    // many instances of each group each bit of the views has. And for each
-    // frame, the slots changed since its copy was last brought up to date,
-    // with which frames each slot is listed for.
+    std::size_t mesh_table_size_ = 0;
+    // All instances. An InstanceId is an index in here.
     std::vector<InstanceData> slots_;
+    // The lowest slot is used first.
     std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> free_slots_;
-    std::array<std::array<std::uint32_t, kGroups>, 32> held_{};
-    std::array<std::vector<std::uint32_t>, kFramesInFlight> changed_;
-    std::vector<std::uint8_t> changed_for_;
-    // cull.slang's passes, and what they are given.
+    // By view bit.
+    std::array<std::array<std::uint32_t, kGroupCount>, 32> group_counts_{};
+    std::array<std::vector<std::uint32_t>, kFramesInFlight> changed_slots_;
+    // The frames in `changed_slots_` that have each slot, as bits.
+    std::vector<std::uint8_t> slot_frames_;
     VkDescriptorSetLayout cull_set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout cull_layout_ = VK_NULL_HANDLE;
     std::array<VkPipeline, 3> cull_pipelines_{};
-    // The lists of the frame being drawn.
-    std::array<List, kLists> lists_{};
-    // A mesh that has been given to the renderer and is not in the buffers
-    // yet: which mesh, and its corners and triangles as the buffers have
-    // them.
-    struct Waiting {
+    std::array<DrawList, kMaxLists> lists_{};
+    struct PendingMesh {
         std::uint32_t id = 0;
         PackedMesh mesh;
     };
-    std::vector<Waiting> meshes_waiting_;
-    // Whether it has been said that there was more to draw than room for.
-    bool said_too_many_ = false;
+    std::vector<PendingMesh> pending_meshes_;
+    bool warned_instances_ = false;
     Buffer vertices_;
     Buffer indices_;
 
-    // What a frame is drawn into: the world of each pane, for the screen
-    // and for what is seen through its doorways, in the first of
-    // kWorldFormats the device can draw it in; and the interface. The
-    // picture is `extent_`. A pane's world is drawn at the render scale of
-    // the pane's size, which FSR 3 brings up to that size.
     Extent extent_;
     float render_scale_ = 1.0F;
     VkFormat world_format_ = VK_FORMAT_UNDEFINED;
-    std::array<PaneState, kMostPanes> panes_;
-    // How many panes the picture being drawn has.
+    std::array<PaneState, kMaxPanes> panes_;
     std::size_t pane_count_ = 0;
-    // Each view's camera from frame to frame, for how far what it sees moved.
-    std::array<Followed, kAllViews> followed_{};
+    std::array<CameraHistory, kMaxViews> camera_histories_{};
     Target interface_;
 
-    // The screen, when there is a window.
     Extent window_size_;
     vkb::Swapchain swapchain_;
     std::vector<VkImage> images_;
     std::vector<VkImageView> views_;
-    // One for each image: signalled when that image is ready to be shown.
-    std::vector<VkSemaphore> presentable_;
-    // What the window last said of HDR; whether the screen is sent HDR10;
-    // whether it can be told how bright that is; and what was last said
-    // of what it is sent.
+    // One for each image of the swapchain.
+    std::vector<VkSemaphore> present_semaphores_;
     Hdr hdr_;
     bool hdr10_ = false;
-    bool hdr_metadata_ = false;
-    std::string said_hdr_ = kSentSrgb;
+    bool has_hdr_metadata_ = false;
+    std::string logged_hdr_ = kSentSrgb;
 
-    bool drawn_ = false;           // the world's and the interface's pictures hold a frame
-    bool swapchain_stale_ = false; // the screen changed; make a new swapchain
-    float sharpening_ = 0.0F;      // how much the world is sharpened once it is brought up
-    // How long the last frame drawn waited.
-    Waited waited_;
+    bool has_frame_ = false;
+    bool needs_swapchain_ = false;
+    float sharpening_ = 0.0F;
+    WaitTimes wait_times_;
 };
 
 Renderer::Renderer(std::unique_ptr<Vulkan> vulkan) : vulkan_(std::move(vulkan)) {}
@@ -3839,26 +3595,26 @@ Renderer::~Renderer() = default;
 std::unique_ptr<Renderer> Renderer::create(Options options, std::string& error) {
     auto vulkan = std::make_unique<Vulkan>(std::move(options));
     if (!vulkan->start()) {
-        error = vulkan->error();
+        error = vulkan->get_error();
         return nullptr;
     }
     return std::unique_ptr<Renderer>(new Renderer(std::move(vulkan)));
 }
 
-PackedMesh pack(const MeshData& mesh) {
-    PackedMesh made{.corners = {}, .indices = mesh.indices};
-    made.corners.resize(mesh.vertices.size() * sizeof(PackedVertex));
-    std::byte* to = made.corners.data();
+PackedMesh pack_mesh(const MeshData& mesh) {
+    PackedMesh packed{.vertices = {}, .indices = mesh.indices};
+    packed.vertices.resize(mesh.vertices.size() * sizeof(PackedVertex));
+    std::byte* target = packed.vertices.data();
     for (const Vertex& vertex : mesh.vertices) {
-        const PackedVertex corner = packed(vertex);
-        std::memcpy(to, &corner, sizeof(PackedVertex));
-        to += sizeof(PackedVertex);
+        const PackedVertex packed_vertex = pack_vertex(vertex);
+        std::memcpy(target, &packed_vertex, sizeof(PackedVertex));
+        target += sizeof(PackedVertex);
     }
-    return made;
+    return packed;
 }
 
 MeshId Renderer::add_mesh(const MeshData& mesh) {
-    return vulkan_->add_mesh(pack(mesh));
+    return vulkan_->add_mesh(pack_mesh(mesh));
 }
 
 MeshId Renderer::add_mesh(PackedMesh mesh) {
@@ -3866,71 +3622,71 @@ MeshId Renderer::add_mesh(PackedMesh mesh) {
 }
 
 void Renderer::replace_mesh(MeshId id, const MeshData& mesh) {
-    vulkan_->replace_mesh(id, pack(mesh));
+    vulkan_->replace_mesh(id, pack_mesh(mesh));
 }
 
 void Renderer::replace_mesh(MeshId id, PackedMesh mesh) {
     vulkan_->replace_mesh(id, std::move(mesh));
 }
 
-InstanceId Renderer::put(const Instance& instance) {
-    return vulkan_->put(instance);
+InstanceId Renderer::add_instance(const Instance& instance) {
+    return vulkan_->add_instance(instance);
 }
 
-void Renderer::change(InstanceId id, const Instance& instance) {
-    vulkan_->change(id, instance);
+void Renderer::update_instance(InstanceId id, const Instance& instance) {
+    vulkan_->update_instance(id, instance);
 }
 
-void Renderer::take_out(InstanceId id) {
-    vulkan_->take_out(id);
+void Renderer::remove_instance(InstanceId id) {
+    vulkan_->remove_instance(id);
 }
 
-void Renderer::put_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y,
-                                std::uint32_t width, std::uint32_t height,
-                                std::span<const std::uint8_t> texels) {
-    vulkan_->put_field_texels(page, x, y, width, height, texels);
+void Renderer::write_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y,
+                                  std::uint32_t width, std::uint32_t height,
+                                  std::span<const std::uint8_t> texels) {
+    vulkan_->write_field_texels(page, x, y, width, height, texels);
 }
 
 bool Renderer::draw(const Picture& picture) {
     return vulkan_->draw(picture);
 }
 
-Extent Renderer::picture_size() const {
-    return vulkan_->picture_size();
+Extent Renderer::get_picture_size() const {
+    return vulkan_->get_picture_size();
 }
 
 Image Renderer::read_pixels() {
     return vulkan_->read_pixels();
 }
 
-const std::string& Renderer::error() const {
-    return vulkan_->error();
+const std::string& Renderer::get_error() const {
+    return vulkan_->get_error();
 }
 
-const std::string& Renderer::device_name() const {
-    return vulkan_->device_name();
+const std::string& Renderer::get_device_name() const {
+    return vulkan_->get_device_name();
 }
 
-std::uint64_t Renderer::validation_messages() const {
-    return vulkan_->validation_messages();
+std::uint64_t Renderer::count_validation_messages() const {
+    return vulkan_->count_validation_messages();
 }
 
-Waited Renderer::waited() const {
-    return vulkan_->waited();
+WaitTimes Renderer::get_wait_times() const {
+    return vulkan_->get_wait_times();
 }
 
-const char* vulkan_library() {
+const char* find_vulkan_library() {
 #ifdef __APPLE__
     static const std::string chosen = []() -> std::string {
-        // The app's own, or in a build Homebrew's.
         const std::filesystem::path app = assets::get_program_folder();
+        // The one in the app, or Homebrew's.
         std::filesystem::path loader = app.parent_path() / "Frameworks/libvulkan.1.dylib";
         std::filesystem::path driver = app / "vulkan/icd.d/kosmickrisp.json";
         if (!std::filesystem::exists(loader)) {
             loader = "/opt/homebrew/lib/libvulkan.1.dylib";
             driver = "/opt/homebrew/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json";
         }
-        // Left to choose, the loader may take MoltenVK, which Homebrew also has.
+        // Otherwise the loader might choose MoltenVK.
         if (std::getenv("VK_DRIVER_FILES") == nullptr &&
             std::getenv("VK_ICD_FILENAMES") == nullptr && std::filesystem::exists(driver)) {
             setenv("VK_DRIVER_FILES", driver.c_str(), 0);

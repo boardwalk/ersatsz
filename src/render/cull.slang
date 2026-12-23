@@ -26,7 +26,7 @@ static const uint kLists = kGroups * kViews;
 static const uint kWide = 64;
 // A draw: Vulkan's five words, then the slot of the instance it draws.
 static const uint kCommandWords = 6;
-static const uint kMostRings = 12;
+static const uint kMaxRings = 12;
 
 // What each view is culled by.
 struct View
@@ -44,7 +44,7 @@ struct View
     // x: how far from the camera the curve starts.
     float4 curve;
     // How far a whole share of a corner's far shift is, for each ring.
-    float4 shifts[kMostRings / 4];
+    float4 shifts[kMaxRings / 4];
 };
 
 struct Params

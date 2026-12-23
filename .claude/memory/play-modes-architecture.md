@@ -248,10 +248,10 @@ select.
 draws panes.** `render::Picture` is `panes` (each a `Pane`: left, top,
 width, height as shares of the picture, and a `Scene`), the overlay, the
 render scale and the sharpening, which left `Scene`; `Renderer::draw`
-takes a picture; `kMostPanes` is 4. In `renderer.cpp` each pane has a
+takes a picture; `kMaxPanes` is 4. In `renderer.cpp` each pane has a
 `PaneState`: its rectangle, its world's size, its own `Fsr3` (started
 when first laid out), its screen and doorway targets and its present
-sets; views are numbered `pane * kViews + (kScreen | kThrough)` for the
+sets; views are numbered `pane * kViewsPerPane + (kScreenView | kDoorwayView)` for the
 per-frame globals, sets and `followed_`; `lay_out` makes a pane's images
 again when its size or its world's changes; `present.slang` is told the
 pane's corner and is drawn once a pane under a scissor. One pane gives

@@ -283,7 +283,7 @@ render::Window describe_window(SDL_Window* window) {
         }
         return surface;
     };
-    described.size_in_pixels = [window]() -> render::Extent {
+    described.get_size = [window]() -> render::Extent {
         int width = 0;
         int height = 0;
         SDL_GetWindowSizeInPixels(window, &width, &height);
@@ -292,14 +292,14 @@ render::Window describe_window(SDL_Window* window) {
             .height = static_cast<std::uint32_t>(height),
         };
     };
-    described.hdr = [window]() -> render::Hdr {
+    described.get_hdr = [window]() -> render::Hdr {
         const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
         if (!kHdr.get() ||
             !SDL_GetBooleanProperty(properties, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false)) {
             return {};
         }
         return {
-            .on = true,
+            .enabled = true,
             .white = SDL_GetFloatProperty(properties, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 0.0F),
             .headroom = SDL_GetFloatProperty(properties, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, 0.0F),
         };
@@ -532,7 +532,7 @@ struct FrameTimer {
     Uint64 start = 0;
     Uint64 frames = 0;
     Uint64 drawing = 0;
-    render::Waited waited;
+    render::WaitTimes waited;
 };
 
 // Averages over kReadoutEvery.
@@ -779,7 +779,7 @@ SDL_Window* open_window() {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         return nullptr;
     }
-    if (const char* library = render::vulkan_library()) {
+    if (const char* library = render::find_vulkan_library()) {
         SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, library);
     }
     // The size when not full screen.
@@ -895,14 +895,14 @@ bool draw_frame(render::Renderer& renderer, const client::Stage& stage, Interfac
     if (interface.host) {
         ZoneScopedN("interface");
         interface.host->poll();
-        const render::Extent size = renderer.picture_size();
+        const render::Extent size = renderer.get_picture_size();
         interface.host->draw(interface.facts, static_cast<float>(size.width),
                              static_cast<float>(size.height),
                              interface.density * kInterfaceScale.get(), picture.overlay);
     }
     client::upload_glyphs(renderer, interface.fonts.fonts);
     if (!renderer.draw(picture)) {
-        logging::log_error(kLog, "{}", renderer.error());
+        logging::log_error(kLog, "{}", renderer.get_error());
         return false;
     }
     return true;
@@ -930,7 +930,7 @@ bool draw_timed_frame(render::Renderer& renderer, const client::Stage& stage, In
     const Uint64 start = SDL_GetTicksNS();
     const bool drew = draw_frame(renderer, stage, interface);
     frames.drawing += SDL_GetTicksNS() - start;
-    const render::Waited waited = renderer.waited();
+    const render::WaitTimes waited = renderer.get_wait_times();
     frames.waited.gpu += waited.gpu;
     frames.waited.screen += waited.screen;
     frames.frames += 1;
@@ -988,7 +988,7 @@ void measure_frame(FrameMeasure& measure, const render::Renderer& renderer,
         measure.display_period = get_display_period(measure.window);
     }
     const Uint64 ended = SDL_GetTicksNS();
-    const render::Waited waited = renderer.waited();
+    const render::WaitTimes waited = renderer.get_wait_times();
     work::finish_frame({
         .number = frame,
         .length = convert_to_milliseconds(ended - measure.frame_start),
@@ -1473,10 +1473,11 @@ int run(const Options& options) {
         logging::log_error(kLog, "could not save {}", options.screenshot_path);
         return 1;
     }
-    logging::log_info(
-        kLog, "{} frames on {}; a tick took {:.3f} ms on average; {} validation messages", frame,
-        renderer->device_name(), get_mean_milliseconds(timer), renderer->validation_messages());
-    return options.validate && renderer->validation_messages() != 0 ? 1 : 0;
+    logging::log_info(kLog,
+                      "{} frames on {}; a tick took {:.3f} ms on average; {} validation messages",
+                      frame, renderer->get_device_name(), get_mean_milliseconds(timer),
+                      renderer->count_validation_messages());
+    return options.validate && renderer->count_validation_messages() != 0 ? 1 : 0;
 }
 
 } // namespace

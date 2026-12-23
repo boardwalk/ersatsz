@@ -204,7 +204,7 @@ in Tracy in the profile build; Tracy's GPU zones gain the cull.
 3. **Portals narrowed to their doorways.** The rectangle, the doorway's
    plane, the scissor. The second mark measured again. Done 2026-12-21.
 
-   As built: a scene's `Through` says which doorway it is seen through,
+   As built: a scene's `DoorwayView` says which doorway it is seen through,
    as the transform that puts the cube from -1 to 1 in it. The renderer
    takes its corners to the screen, lowered by the curve, unless one is
    nearer than the camera sees; the rectangle they cover, two pixels wider

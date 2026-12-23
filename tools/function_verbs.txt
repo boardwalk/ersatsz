@@ -26,6 +26,7 @@ close
 collect
 commit
 compare
+compose
 compress
 compute
 confirm
@@ -35,6 +36,7 @@ convert
 copy
 count
 create
+cull
 decode
 decompress
 describe
@@ -85,6 +87,7 @@ measure
 merge
 mix
 move
+multiply
 normalize
 open
 pack
@@ -156,6 +159,7 @@ unpack
 unseal
 update
 upload
+upscale
 use
 validate
 wait

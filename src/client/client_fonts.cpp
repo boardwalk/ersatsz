@@ -38,8 +38,8 @@ bool load_fonts(ClientFonts& type) {
 
 void upload_glyphs(render::Renderer& renderer, text::Fonts& fonts) {
     for (const text::PageChange& change : fonts.take_changes()) {
-        renderer.put_field_texels(change.page, change.x, change.y, change.width, change.height,
-                                  change.texels);
+        renderer.write_field_texels(change.page, change.x, change.y, change.width, change.height,
+                                    change.texels);
     }
 }
 

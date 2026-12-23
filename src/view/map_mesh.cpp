@@ -410,15 +410,15 @@ private:
         }
         render::Vec3 block_steps;
         for (std::size_t i = 1; i + 1 < corners.size(); ++i) {
-            block_steps =
-                block_steps + render::cross(corners.at(i).position - corners.at(0).position,
+            block_steps = block_steps + render::compute_cross(
+                                            corners.at(i).position - corners.at(0).position,
                                             corners.at(i + 1).position - corners.at(0).position);
         }
-        if (render::dot(block_steps, block_steps) <= 0.0F) {
+        if (render::compute_dot(block_steps, block_steps) <= 0.0F) {
             return;
         }
         render::Vec3 normal = render::normalize(block_steps);
-        if (render::dot(normal, out) < 0.0F) {
+        if (render::compute_dot(normal, out) < 0.0F) {
             std::reverse(corners.begin() + 1, corners.end());
             normal = normal * -1.0F;
         }

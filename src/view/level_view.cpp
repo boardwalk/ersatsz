@@ -103,7 +103,7 @@ std::vector<LevelMeshes::FinishedTile> make_tiles_here(const world::Land& land,
         finished.push_back({
             .level = tile.level,
             .corner = tile.corner,
-            .mesh = render::pack(make_tile(land, tile)),
+            .mesh = render::pack_mesh(make_tile(land, tile)),
         });
     }
     return finished;
@@ -184,9 +184,9 @@ render::Instance make_tile_instance(std::size_t level, world::Cell corner, rende
         .mesh = mesh,
         .group = render::Group::Scenery,
         .views = views,
-        .at = anchor.corner,
-        .transform = render::transform(convert_to_render(world::get_offset(anchor.from, at)), {},
-                                       {1.0F, 1.0F, 1.0F}),
+        .origin = anchor.corner,
+        .transform = render::make_transform(convert_to_render(world::get_offset(anchor.from, at)),
+                                            {}, {1.0F, 1.0F, 1.0F}),
         .color = {},
         .ring = static_cast<std::uint32_t>(level),
     };
@@ -196,7 +196,7 @@ render::Instance make_tile_instance(std::size_t level, world::Cell corner, rende
 void release_tile(render::Renderer& renderer, LevelMeshes& meshes, std::size_t level,
                   const LevelMeshes::Tile& tile) {
     if (!meshes.pool) {
-        renderer.take_out(tile.instance);
+        renderer.remove_instance(tile.instance);
         meshes.ground_levels.at(level).free_meshes.push_back(tile.mesh);
         return;
     }
@@ -207,13 +207,13 @@ void release_tile(render::Renderer& renderer, LevelMeshes& meshes, std::size_t l
     LandPool::Tile& pooled = shared->second;
     pooled.view_mask &= ~meshes.views;
     if (--pooled.view_count == 0) {
-        renderer.take_out(pooled.instance);
+        renderer.remove_instance(pooled.instance);
         meshes.pool->free_meshes.push_back(pooled.mesh);
         meshes.pool->tiles.erase(shared);
         return;
     }
-    renderer.change(pooled.instance,
-                    make_tile_instance(level, tile.corner, pooled.mesh, pooled.view_mask));
+    renderer.update_instance(pooled.instance,
+                             make_tile_instance(level, tile.corner, pooled.mesh, pooled.view_mask));
 }
 
 // Uses the pool's tile if it has one, and otherwise `finished`.
@@ -227,8 +227,8 @@ void add_tile(render::Renderer& renderer, LevelMeshes& meshes, std::size_t level
             LandPool::Tile& pooled = shared->second;
             pooled.view_count += 1;
             pooled.view_mask |= meshes.views;
-            renderer.change(pooled.instance,
-                            make_tile_instance(level, corner, pooled.mesh, pooled.view_mask));
+            renderer.update_instance(
+                pooled.instance, make_tile_instance(level, corner, pooled.mesh, pooled.view_mask));
             ground.tiles.push_back(
                 {.corner = corner, .mesh = pooled.mesh, .instance = pooled.instance});
             return;
@@ -244,7 +244,7 @@ void add_tile(render::Renderer& renderer, LevelMeshes& meshes, std::size_t level
         renderer.replace_mesh(mesh, std::move(finished));
     }
     const render::InstanceId instance =
-        renderer.put(make_tile_instance(level, corner, mesh, meshes.views));
+        renderer.add_instance(make_tile_instance(level, corner, mesh, meshes.views));
     if (pool != nullptr) {
         pool->tiles[{level, corner}] = {
             .mesh = mesh,
@@ -291,10 +291,10 @@ void add_shared_tiles(render::Renderer& renderer, const world::Land& land, Level
                 continue;
             }
             const bool shared = meshes.pool->tiles.contains({level, corner});
-            add_tile(
-                renderer, meshes, level, corner,
-                shared ? render::PackedMesh{}
-                       : render::pack(make_tile(land, TileKey{.level = level, .corner = corner})));
+            add_tile(renderer, meshes, level, corner,
+                     shared ? render::PackedMesh{}
+                            : render::pack_mesh(
+                                  make_tile(land, TileKey{.level = level, .corner = corner})));
         }
     }
     meshes.center = center;
@@ -441,10 +441,10 @@ SiteMeshes make_site_meshes(const world::Level& site) {
     const world::Cell origin = get_origin(site.pieces);
     SiteMeshes finished{.origin = origin, .pieces = {}, .places = {}};
     for (const render::MeshData& mesh : make_piece_meshes(site.pieces, origin)) {
-        finished.pieces.push_back(render::pack(mesh));
+        finished.pieces.push_back(render::pack_mesh(mesh));
     }
     for (const render::MeshData& mesh : make_place_meshes(site, origin)) {
-        finished.places.push_back(render::pack(mesh));
+        finished.places.push_back(render::pack_mesh(mesh));
     }
     return finished;
 }
@@ -544,9 +544,9 @@ std::vector<render::FarForm> make_rings(const LevelMeshes& meshes, const world::
             const std::int32_t reach = (ground.area.blocks * ground.area.block) / 2;
             const std::int32_t below = (reach + (land::kLevelStep * ground.area.block)) / 2;
             far_form = render::FarForm{
-                .round = views(focus),
-                .from = std::max(cells(reach) * kFarFormStart, cells(below)),
-                .to = cells(reach - (land::kLevelStep * ground.area.block)),
+                .center = views(focus),
+                .start = std::max(cells(reach) * kFarFormStart, cells(below)),
+                .end = cells(reach - (land::kLevelStep * ground.area.block)),
                 .shift = cells(2 * ground.area.block),
             };
         }
@@ -561,9 +561,9 @@ render::View make_view(const LevelMeshes& meshes, const world::Position& focus,
                        const world::Position& origin_position, std::uint32_t views,
                        std::optional<render::View::Plane> clip_plane) {
     return {
-        .seen = views,
+        .view_bit = views,
         .rings = make_rings(meshes, focus, origin_position),
-        .beyond = clip_plane,
+        .clip_plane = clip_plane,
     };
 }
 
@@ -607,20 +607,20 @@ void InstanceSet::update(std::vector<render::Instance> instances) {
         instance.group = group_;
         instance.views = views_;
         if (i < ids_.size()) {
-            renderer_->change(ids_[i], instance);
+            renderer_->update_instance(ids_[i], instance);
         } else {
-            ids_.push_back(renderer_->put(instance));
+            ids_.push_back(renderer_->add_instance(instance));
         }
     }
     while (ids_.size() > instances.size()) {
-        renderer_->take_out(ids_.back());
+        renderer_->remove_instance(ids_.back());
         ids_.pop_back();
     }
 }
 
 void InstanceSet::clear() noexcept {
     for (const render::InstanceId id : ids_) {
-        renderer_->take_out(id);
+        renderer_->remove_instance(id);
     }
     ids_.clear();
 }
@@ -633,18 +633,18 @@ std::vector<render::Instance> make_instances(const std::vector<LevelMeshes::Piec
     for (const LevelMeshes::PieceGroup& group : placed) {
         const world::Position at = world::make_position(group.origin);
         const Anchor anchor = get_anchor(at);
-        const render::Mat4 transform = render::transform(
+        const render::Mat4 transform = render::make_transform(
             convert_to_render(world::get_offset(anchor.from, at)), {}, {1.0F, 1.0F, 1.0F});
         for (const render::MeshId mesh : use_place_meshes ? group.place_meshes : group.meshes) {
             instances.push_back({
                 .mesh = mesh,
                 .group = render::Group::Scenery,
                 .views = 0,
-                .at = anchor.corner,
+                .origin = anchor.corner,
                 .transform = transform,
                 .color = {},
                 .ring = std::nullopt,
-                .shown = group.shown,
+                .coverage = group.shown,
             });
         }
     }

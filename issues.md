@@ -401,7 +401,7 @@ clean.
   ms.** A site is about 2.4 million corners, 110 MB as the card has
   them. Making them is done aside now, but they are copied into the
   card's memory in one piece as the next frame is drawn
-  (`put_meshes` in renderer.cpp; `render.meshes` in the log). To be
+  (`upload_meshes` in renderer.cpp; `render.meshes` in the log). To be
   copied over several frames before the site is first drawn, or the
   site made of fewer corners.
 - **Every batch of land tiles holds its frame up 5 to 9 ms.** Before
@@ -431,7 +431,7 @@ clean.
   white to 0.71 when told a brightest the frame did not reach; bzr's last
   version told the brightest anyway. Compare the interface's white with
   HDR on and off; if HDR's is dimmer, tell the screen the white instead
-  (`tell_brightness` in renderer.cpp).
+  (`send_hdr_metadata` in renderer.cpp).
 - **Light past white has no chosen look.** Nothing in the world is
   brighter than white yet. `present.slang` bends what would be, channel
   by channel, toward the brightest the screen shows: a stand-in. FSR 3

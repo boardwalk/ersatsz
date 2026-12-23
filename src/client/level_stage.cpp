@@ -168,11 +168,11 @@ render::Vec3 convert_to_render(world::Vec3 value) {
 
 class Seat;
 
-// Sets what the instances are measured from (render::Instance::at).
+// Sets what the instances are measured from (render::Instance::origin).
 std::vector<render::Instance> set_origin(std::vector<render::Instance> instances,
                                          const std::array<std::int64_t, 3>& at) {
     for (render::Instance& instance : instances) {
-        instance.at = at;
+        instance.origin = at;
     }
     return instances;
 }
@@ -254,7 +254,7 @@ public:
     Seat& operator=(Seat&&) = delete;
 
     // Returns the first of three free bits. There are enough for more than
-    // kMostPanes seats.
+    // kMaxPanes seats.
     [[nodiscard]] static std::uint32_t allocate_view_bits(Shared& shared) {
         std::uint32_t first = 0;
         while ((shared.used_view_bits & (7U << first)) != 0) {
@@ -456,7 +456,7 @@ public:
         scene.background = kSky;
         if (level_.land) {
             scene.curve_radius = kPlanetRadius;
-            scene.haze = kHazeDistance;
+            scene.haze_distance = kHazeDistance;
             // See from one side of the land to the other.
             scene.camera.far = std::max(scene.camera.far, 3.0F * get_land_radius(*level_.land));
         }
@@ -469,7 +469,7 @@ public:
         const float shown = get_opacity_from(look.eye);
         for (render::Instance& instance : body) {
             if (instance.mesh.value != sphere_.value) {
-                instance.shown = shown;
+                instance.coverage = shown;
             }
         }
         character_.update(set_origin(std::move(body), scene.origin));
@@ -508,7 +508,7 @@ public:
         const world::Position target = world::add_offset(
             view, {scene.camera.target.x, scene.camera.target.y, scene.camera.target.z});
         if (const std::optional<world::Portal> portal = find_visible_doorway(eye, target)) {
-            scene.through = build_doorway_view(*portal, scene.camera, view, eye, target);
+            scene.doorway_view = build_doorway_view(*portal, scene.camera, view, eye, target);
         } else {
             emerging_copy_.update({});
         }
@@ -535,14 +535,15 @@ public:
             const world::Position middle =
                 world::add_offset(portal.position, {0.0F, world::kPortalHeight * 0.5F, 0.0F});
             const render::Vec3 to_middle = convert_to_render(world::get_offset(eye, middle));
-            const float away = std::sqrt(render::dot(to_middle, to_middle));
+            const float away = std::sqrt(render::compute_dot(to_middle, to_middle));
             if (away >= nearest_away) {
                 continue;
             }
             // Visible if any part is within the view angle, or the camera is right next to
             // it.
-            const float off = std::acos(std::clamp(
-                render::dot(ahead, to_middle * (1.0F / std::max(away, 1.0e-3F))), -1.0F, 1.0F));
+            const float off = std::acos(
+                std::clamp(render::compute_dot(ahead, to_middle * (1.0F / std::max(away, 1.0e-3F))),
+                           -1.0F, 1.0F));
             if (away > kDoorwayRadius && off > kMaxViewAngle + std::atan(kDoorwayRadius / away)) {
                 continue;
             }
@@ -554,16 +555,16 @@ public:
 
     // The view through a doorway, drawn from the camera moved through the
     // portal. `measured_from` is the origin of the main scene.
-    [[nodiscard]] render::Through build_doorway_view(const world::Portal& portal,
-                                                     const render::Camera& camera,
-                                                     const world::Position& measured_from,
-                                                     const world::Position& eye,
-                                                     const world::Position& target) const {
+    [[nodiscard]] render::DoorwayView build_doorway_view(const world::Portal& portal,
+                                                         const render::Camera& camera,
+                                                         const world::Position& measured_from,
+                                                         const world::Position& eye,
+                                                         const world::Position& target) const {
         const world::Position far_eye = world::get_exit_position(portal, eye);
         const world::Position far_target = world::get_exit_position(portal, target);
         const world::Position view = world::make_position(world::get_first_cell(far_target.sector));
 
-        render::Through through{
+        render::DoorwayView through{
             .camera = camera,
             .origin =
                 {
@@ -578,8 +579,8 @@ public:
         through.camera.target = convert_to_render(world::get_offset(view, far_target));
         // Clip whatever lies between the camera and the doorway.
         world::Vec3 across = world::rotate_quarters({1.0F, 0.0F, 0.0F}, portal.facing);
-        if (render::dot(convert_to_render(across),
-                        convert_to_render(world::get_offset(portal.position, eye))) > 0.0F) {
+        if (render::compute_dot(convert_to_render(across), convert_to_render(world::get_offset(
+                                                               portal.position, eye))) > 0.0F) {
             across = across * -1.0F;
         }
         const render::Vec3 toward =
@@ -587,9 +588,10 @@ public:
         // Clip at the doorway's near face so nothing inside the doorway disappears from
         // both sides.
         const render::View::Plane plane{
-            .toward = toward,
-            .from = render::dot(toward, convert_to_render(world::get_offset(view, portal.to))) -
-                    (kDoorwayThickness * 0.5F),
+            .normal = toward,
+            .distance =
+                render::compute_dot(toward, convert_to_render(world::get_offset(view, portal.to))) -
+                (kDoorwayThickness * 0.5F),
         };
 
         // Show the part of the character that already sticks out of the far side.
@@ -1134,8 +1136,9 @@ private:
                 object.position, door ? half : world::Vec3(0.0F, kKeyHeight, 0.0F));
             instances.push_back({
                 .mesh = cube_,
-                .transform = render::transform(convert_to_render(world::get_offset(view, middle)),
-                                               {}, convert_to_render(half)),
+                .transform =
+                    render::make_transform(convert_to_render(world::get_offset(view, middle)), {},
+                                           convert_to_render(half)),
                 .color = color,
             });
         }
@@ -1161,7 +1164,7 @@ private:
         const float turn = static_cast<float>(portal.facing) * -0.5F * std::numbers::pi_v<float>;
         const world::Position middle =
             world::add_offset(portal.position, {0.0F, world::kPortalHeight * 0.5F, 0.0F});
-        return render::transform(
+        return render::make_transform(
             convert_to_render(world::get_offset(view, middle)),
             render::Quat(0.0F, std::sin(turn * 0.5F), 0.0F, std::cos(turn * 0.5F)), half);
     }
@@ -1182,12 +1185,12 @@ private:
         return {
             {
                 .mesh = capsule_,
-                .transform = render::transform(middle, {}, whole),
+                .transform = render::make_transform(middle, {}, whole),
                 .color = color,
             },
             {
                 .mesh = cube_,
-                .transform = render::transform(nose, turned, whole * 0.11F),
+                .transform = render::make_transform(nose, turned, whole * 0.11F),
                 .color = kNose,
             },
         };
@@ -1202,7 +1205,7 @@ private:
         if (previous.size() == current.size()) {
             for (std::size_t i = 0; i < current.size(); ++i) {
                 if (previous[i].mesh.value == current[i].mesh.value) {
-                    current[i].before = previous[i].transform;
+                    current[i].previous_transform = previous[i].transform;
                 }
             }
         }
@@ -1248,8 +1251,8 @@ private:
             instances.push_back({
                 .mesh = sphere_,
                 .transform =
-                    render::transform({feet.x, feet.y + kFrom - *drop + 0.03F, feet.z}, {},
-                                      {sim::kCharacterRadius, 0.012F, sim::kCharacterRadius}),
+                    render::make_transform({feet.x, feet.y + kFrom - *drop + 0.03F, feet.z}, {},
+                                           {sim::kCharacterRadius, 0.012F, sim::kCharacterRadius}),
                 .color = kShadow,
             });
         }
@@ -1468,9 +1471,9 @@ public:
               .level_meshes = {},
               .land_pool = std::make_shared<view::LandPool>(),
               .capsule = renderer.add_mesh(
-                  render::capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight)),
-              .cube = renderer.add_mesh(render::cube()),
-              .sphere = renderer.add_mesh(render::sphere()),
+                  render::make_capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight)),
+              .cube = renderer.add_mesh(render::make_cube()),
+              .sphere = renderer.add_mesh(render::make_sphere()),
               .seats = {},
               .other_characters = {},
           },
@@ -1750,7 +1753,7 @@ private:
 
     [[nodiscard]] bool can_add_player() const {
         return !replayed_ && !shared_.bot && !joiner_ && !seats_.empty() &&
-               seats_.size() + pending_joins_.size() < render::kMostPanes;
+               seats_.size() + pending_joins_.size() < render::kMaxPanes;
     }
 
     // A press gives the device to a player without one. Returns nothing for

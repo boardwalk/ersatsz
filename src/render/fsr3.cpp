@@ -14,8 +14,7 @@ namespace render {
 
 namespace {
 
-// What fsr3.slang's Constants look like in memory, as a uniform buffer lays
-// them out.
+// The layout matches fsr3.slang.
 struct Constants {
     std::array<std::int32_t, 2> render_size{};
     std::array<std::int32_t, 2> previous_render_size{};
@@ -46,7 +45,7 @@ static_assert(offsetof(Constants, device_to_view_depth) == 48 &&
                   offsetof(Constants, eye) == 240 && sizeof(Constants) == 272,
               "Constants is not laid out as fsr3.slang reads it");
 
-// The passes, by their entry points, in the order they run.
+// The entry points, in order.
 constexpr std::array kPasses = {
     "fsr3_prepare_inputs", "fsr3_luma_pyramid",       "fsr3_shading_change_pyramid",
     "fsr3_shading_change", "fsr3_prepare_reactivity", "fsr3_luma_instability",
@@ -63,8 +62,7 @@ enum Pass : std::uint8_t {
     Accumulate,
 };
 
-// The images the SDK makes for itself, and its output. The pairs, of which a
-// frame reads one and writes the other, as the SDK takes them in turns.
+// The names are from the SDK. Numbered ones are pairs.
 enum Kind : std::uint8_t {
     DilatedMotion,
     DilatedDepth,
@@ -87,65 +85,61 @@ enum Kind : std::uint8_t {
     Kinds,
 };
 
-static_assert(Kinds == Fsr3::kKinds);
+static_assert(Kinds == Fsr3::kImageCount);
 
-// How big an image is: the picture's size, or half of it each way.
 enum class Size : std::uint8_t { Whole, Half };
 
 struct Spec {
     VkFormat format;
     Size size;
-    bool levels; // SPD's pyramid: every level down to a pixel
+    bool has_levels; // down to one pixel
 };
 
-// The SDK's own formats for its images, by Fsr3::Kind.
+// The SDK's formats, in the order of Kind.
 constexpr std::array kSpecs = {
-    Spec{.format = VK_FORMAT_R16G16_SFLOAT, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R32_SFLOAT, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R32_UINT, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R16_SFLOAT, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R16_SFLOAT, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R16_SFLOAT, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R16G16B16A16_SFLOAT, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R16G16B16A16_SFLOAT, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R16G16_SFLOAT, .size = Size::Half, .levels = true},
-    Spec{.format = VK_FORMAT_R16_SFLOAT, .size = Size::Half, .levels = false},
-    Spec{.format = VK_FORMAT_R8G8B8A8_UNORM, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R8_UNORM, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R8_UNORM, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R8_UNORM, .size = Size::Half, .levels = false},
-    Spec{.format = VK_FORMAT_R8_UNORM, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R16G16B16A16_SFLOAT, .size = Size::Whole, .levels = false},
-    Spec{.format = VK_FORMAT_R16G16B16A16_SFLOAT, .size = Size::Whole, .levels = false},
-    // The output, light past white and all.
-    Spec{.format = VK_FORMAT_R16G16B16A16_SFLOAT, .size = Size::Whole, .levels = false},
+    Spec{.format = VK_FORMAT_R16G16_SFLOAT, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R32_SFLOAT, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R32_UINT, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R16_SFLOAT, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R16_SFLOAT, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R16_SFLOAT, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R16G16B16A16_SFLOAT, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R16G16B16A16_SFLOAT, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R16G16_SFLOAT, .size = Size::Half, .has_levels = true},
+    Spec{.format = VK_FORMAT_R16_SFLOAT, .size = Size::Half, .has_levels = false},
+    Spec{.format = VK_FORMAT_R8G8B8A8_UNORM, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R8_UNORM, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R8_UNORM, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R8_UNORM, .size = Size::Half, .has_levels = false},
+    Spec{.format = VK_FORMAT_R8_UNORM, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R16G16B16A16_SFLOAT, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R16G16B16A16_SFLOAT, .size = Size::Whole, .has_levels = false},
+    Spec{.format = VK_FORMAT_R16G16B16A16_SFLOAT, .size = Size::Whole, .has_levels = false},
 };
 
-// The SDK's Halton sequence, which the jitter follows.
-float halton(std::int32_t index, std::int32_t base) {
-    float share = 1.0F;
+// Returns a number of the Halton sequence, from 0 to 1.
+float compute_halton(std::int32_t index, std::int32_t base) {
+    float fraction = 1.0F;
     float result = 0.0F;
-    for (std::int32_t left = index; left > 0; left /= base) {
-        share /= static_cast<float>(base);
-        result += share * static_cast<float>(left % base);
+    for (std::int32_t remaining = index; remaining > 0; remaining /= base) {
+        fraction /= static_cast<float>(base);
+        result += fraction * static_cast<float>(remaining % base);
     }
     return result;
 }
 
-// ffxFsr3UpscalerGetJitterPhaseCount: more steps the more the picture is
-// brought up.
-std::int32_t phase_count(std::int32_t render_width, std::int32_t picture_width) {
+// ffxFsr3UpscalerGetJitterPhaseCount in the SDK.
+std::int32_t count_jitter_phases(std::int32_t render_width, std::int32_t picture_width) {
     const float ratio = static_cast<float>(picture_width) / static_cast<float>(render_width);
     return static_cast<std::int32_t>(8.0F * ratio * ratio);
 }
 
-// `m` the other way round, worked out in doubles.
-Mat4 inverse(const Mat4& m) {
+Mat4 compute_inverse(const Mat4& m) {
     std::array<double, 16> a{};
     for (std::size_t i = 0; i < a.size(); ++i) {
         a.at(i) = static_cast<double>(m.m.at(i));
     }
-    // The cofactors of the transpose, by minors of two rows at a time.
+    // Uses 2 x 2 minors.
     const double s0 = (a[0] * a[5]) - (a[4] * a[1]);
     const double s1 = (a[0] * a[6]) - (a[4] * a[2]);
     const double s2 = (a[0] * a[7]) - (a[4] * a[3]);
@@ -186,10 +180,9 @@ Mat4 inverse(const Mat4& m) {
     return result;
 }
 
-// Every access of `from` finished before any of `to` begins.
-void barrier(VkCommandBuffer commands, VkPipelineStageFlags2 from_stages,
-             VkAccessFlags2 from_access, VkPipelineStageFlags2 to_stages,
-             VkAccessFlags2 to_access) {
+void add_barrier(VkCommandBuffer commands, VkPipelineStageFlags2 from_stages,
+                 VkAccessFlags2 from_access, VkPipelineStageFlags2 to_stages,
+                 VkAccessFlags2 to_access) {
     VkMemoryBarrier2 memory{};
     memory.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
     memory.srcStageMask = from_stages;
@@ -203,29 +196,25 @@ void barrier(VkCommandBuffer commands, VkPipelineStageFlags2 from_stages,
     vkCmdPipelineBarrier2(commands, &dependency);
 }
 
-// What the passes and the clears do to the images and buffers, every bit
-// of it.
 constexpr VkPipelineStageFlags2 kWorkStages =
     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
 constexpr VkAccessFlags2 kWorkAccess = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT |
                                        VK_ACCESS_2_UNIFORM_READ_BIT |
                                        VK_ACCESS_2_TRANSFER_WRITE_BIT;
 
-// One pass's writes, or the clears', seen by the next.
-void between(VkCommandBuffer commands) {
-    barrier(commands, kWorkStages, VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
-            kWorkStages, kWorkAccess);
+void add_pass_barrier(VkCommandBuffer commands) {
+    add_barrier(commands, kWorkStages,
+                VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT, kWorkStages,
+                kWorkAccess);
 }
 
-std::uint32_t groups(std::int32_t pixels, std::int32_t size) {
+std::uint32_t count_groups(std::int32_t pixels, std::int32_t size) {
     return static_cast<std::uint32_t>(std::max((pixels + size - 1) / size, 1));
 }
 
-// What a binding of fsr3.slang is given.
-enum class Use : std::uint8_t { Constants, Sampler, Color, Depth, Moved, Read, Write, State };
+enum class Use : std::uint8_t { Constants, Sampler, Color, Depth, Motion, Read, Write, State };
 
-// A binding, and the image it reads or writes in each set: the first set's,
-// then the second's, which differ for a pair of images taken in turns.
+// The image for a binding. The two descriptor sets use `first` and `second`.
 struct Slot {
     Use use;
     std::uint8_t first = 0;
@@ -233,9 +222,8 @@ struct Slot {
     std::uint32_t level = 0; // for SPD's levels
 };
 
-// What each binding of fsr3.slang is given, in its order. A pair's first is
-// read by the first set.
-std::span<const Slot> slots() {
+// In the order of the bindings in fsr3.slang.
+std::span<const Slot> get_slots() {
     static constexpr std::array kSlots = {
         Slot{.use = Use::Constants},
         Slot{.use = Use::Sampler},
@@ -248,7 +236,6 @@ std::span<const Slot> slots() {
         Slot{.use = Use::Write, .first = ReconstructedDepth, .second = ReconstructedDepth},
         Slot{.use = Use::Read, .first = Intermediate, .second = Intermediate},
         Slot{.use = Use::Write, .first = Intermediate, .second = Intermediate},
-        // This frame's luma, then the last's.
         Slot{.use = Use::Read, .first = Luma1, .second = Luma2},
         Slot{.use = Use::Write, .first = Luma1, .second = Luma2},
         Slot{.use = Use::Read, .first = Luma2, .second = Luma1},
@@ -274,7 +261,7 @@ std::span<const Slot> slots() {
         Slot{.use = Use::Write, .first = History2, .second = History1},
         Slot{.use = Use::Write, .first = Output, .second = Output},
         Slot{.use = Use::State},
-        Slot{.use = Use::Moved},
+        Slot{.use = Use::Motion},
     };
     return kSlots;
 }
@@ -286,8 +273,6 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
     device_ = device;
     physical_ = physical;
     allocator_ = allocator;
-    // Every image written by the passes and read by them, and the one they
-    // keep the last frame's depth in with atomics.
     for (std::size_t kind = 0; kind < kSpecs.size(); ++kind) {
         VkFormatProperties properties{};
         vkGetPhysicalDeviceFormatProperties(physical_, kSpecs.at(kind).format, &properties);
@@ -333,7 +318,7 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
             .pImmutableSamplers = nullptr,
         });
     };
-    for (const Slot& slot : slots()) {
+    for (const Slot& slot : get_slots()) {
         switch (slot.use) {
         case Use::Constants:
             add(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
@@ -344,7 +329,7 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
             break;
         case Use::Color:
         case Use::Depth:
-        case Use::Moved:
+        case Use::Motion:
         case Use::Read:
             add(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
             break;
@@ -373,7 +358,6 @@ bool Fsr3::start(VkDevice device, VkPhysicalDevice physical, VmaAllocator alloca
         return false;
     }
 
-    // Both sets, from a pool of their own.
     std::vector<VkDescriptorPoolSize> pool_sizes;
     for (const VkDescriptorSetLayoutBinding& binding : bindings) {
         const auto same =
@@ -495,10 +479,9 @@ bool Fsr3::make_images(Extent size, std::string& error) {
         }
     }
     history_ = History{};
-    // The world's images are made again after these, and given to read_from.
     color_ = VK_NULL_HANDLE;
     depth_ = VK_NULL_HANDLE;
-    moved_ = VK_NULL_HANDLE;
+    motion_ = VK_NULL_HANDLE;
     return true;
 }
 
@@ -510,8 +493,9 @@ bool Fsr3::make_image(std::size_t kind, Extent size, std::string& error) {
         spec.size == Size::Half ? std::max(size.height / 2, 1U) : std::max(size.height, 1U);
     Image& image = images_.at(kind);
     image.levels =
-        spec.levels ? static_cast<std::uint32_t>(std::floor(std::log2(std::max(width, height)))) + 1
-                    : 1;
+        spec.has_levels
+            ? static_cast<std::uint32_t>(std::floor(std::log2(std::max(width, height)))) + 1
+            : 1;
     const VkImageCreateInfo image_info{
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .pNext = nullptr,
@@ -556,10 +540,9 @@ bool Fsr3::make_image(std::size_t kind, Extent size, std::string& error) {
         error = "vkCreateImageView failed for FSR 3";
         return false;
     }
-    if (spec.levels) {
-        // A picture under 64 pixels across has fewer than six levels: the
-        // smallest stands in for the rest.
-        for (std::uint32_t level = 0; level < kSpdWritten; ++level) {
+    if (spec.has_levels) {
+        // Small images have fewer levels, so the last one is repeated.
+        for (std::uint32_t level = 0; level < kSpdLevels; ++level) {
             if (!view(std::min(level, image.levels - 1), 1, image.level_views.at(level))) {
                 error = "vkCreateImageView failed for FSR 3";
                 return false;
@@ -582,10 +565,10 @@ void Fsr3::destroy_images() {
     }
 }
 
-void Fsr3::read_from(VkImageView color, VkImageView depth, VkImageView moved) {
+void Fsr3::set_inputs(VkImageView color, VkImageView depth, VkImageView motion) {
     color_ = color;
     depth_ = depth;
-    moved_ = moved;
+    motion_ = motion;
     write_sets();
 }
 
@@ -593,7 +576,7 @@ void Fsr3::write_sets() {
     if (images_.at(Output).image == VK_NULL_HANDLE || color_ == VK_NULL_HANDLE) {
         return;
     }
-    const std::span<const Slot> all = slots();
+    const std::span<const Slot> all = get_slots();
     for (std::size_t turn = 0; turn < sets_.size(); ++turn) {
         std::vector<VkDescriptorImageInfo> images(all.size());
         std::vector<VkWriteDescriptorSet> writes;
@@ -623,7 +606,7 @@ void Fsr3::write_sets() {
                 write.pBufferInfo = &constants;
                 break;
             case Use::Sampler:
-                continue; // it is the layout's own
+                continue; // part of the layout
             case Use::Color:
                 info.imageView = color_;
                 info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -634,8 +617,8 @@ void Fsr3::write_sets() {
                 info.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
                 write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
                 break;
-            case Use::Moved:
-                info.imageView = moved_;
+            case Use::Motion:
+                info.imageView = motion_;
                 info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                 write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
                 break;
@@ -644,8 +627,8 @@ void Fsr3::write_sets() {
                 write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
                 break;
             case Use::Write:
-                info.imageView =
-                    kSpecs.at(slot.first).levels ? image.level_views.at(slot.level) : image.view;
+                info.imageView = kSpecs.at(slot.first).has_levels ? image.level_views.at(slot.level)
+                                                                  : image.view;
                 write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                 break;
             case Use::State:
@@ -663,44 +646,42 @@ void Fsr3::write_sets() {
     }
 }
 
-void Fsr3::choose_jitter(Extent render, Extent size) {
-    render_ = render;
-    // ffxFsr3UpscalerGetJitterOffset: Halton (2, 3) over as many steps as
-    // the render size asks for, in its pixels, each from -0.5 to 0.5.
-    const std::int32_t phases = std::max(
-        phase_count(static_cast<std::int32_t>(render.width), static_cast<std::int32_t>(size.width)),
-        1);
+void Fsr3::choose_jitter(Extent render_size, Extent size) {
+    render_ = render_size;
+    // ffxFsr3UpscalerGetJitterOffset in the SDK.
+    const std::int32_t phases =
+        std::max(count_jitter_phases(static_cast<std::int32_t>(render_size.width),
+                                     static_cast<std::int32_t>(size.width)),
+                 1);
     const auto index =
         static_cast<std::int32_t>(jitter_index_ % static_cast<std::uint32_t>(phases));
-    jitter_ = {halton(index + 1, 2) - 0.5F, halton(index + 1, 3) - 0.5F};
+    jitter_ = {compute_halton(index + 1, 2) - 0.5F, compute_halton(index + 1, 3) - 0.5F};
     jitter_index_ += 1;
 }
 
-std::array<float, 2> Fsr3::jitter_in_clip() const {
+std::array<float, 2> Fsr3::get_jitter_in_clip() const {
     return {
         2.0F * jitter_[0] / static_cast<float>(render_.width),
         2.0F * jitter_[1] / static_cast<float>(render_.height),
     };
 }
 
-Mat4 Fsr3::jittered(const Mat4& view_projection) const {
-    // The picture moved right and down by the jitter, as the SDK's own
-    // programs move it: in clip space, whose y points down the picture, in
-    // proportion to w.
-    const auto [right, down] = jitter_in_clip();
+Mat4 Fsr3::apply_jitter(const Mat4& view_projection) const {
+    // Multiplied by w, because this is clip space.
+    const auto [right, down] = get_jitter_in_clip();
     Mat4 moved = view_projection;
     for (int column = 0; column < 4; ++column) {
-        moved.at(column, 0) += right * view_projection.at(column, 3);
-        moved.at(column, 1) += down * view_projection.at(column, 3);
+        moved.get(column, 0) += right * view_projection.get(column, 3);
+        moved.get(column, 1) += down * view_projection.get(column, 3);
     }
     return moved;
 }
 
-VkImageView Fsr3::output() const {
+VkImageView Fsr3::get_output() const {
     return images_.at(Output).view;
 }
 
-void Fsr3::clear(VkCommandBuffer commands, std::size_t kind) const {
+void Fsr3::clear_image(VkCommandBuffer commands, std::size_t kind) const {
     const Image& image = images_.at(kind);
     const VkClearColorValue zero{};
     const VkImageSubresourceRange all{
@@ -713,76 +694,78 @@ void Fsr3::clear(VkCommandBuffer commands, std::size_t kind) const {
     vkCmdClearColorImage(commands, image.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &all);
 }
 
-void Fsr3::record(VkCommandBuffer commands, const Camera& camera, bool jumped) {
-    History& h = history_;
-    const std::array render = {
+void Fsr3::upscale(VkCommandBuffer commands, const Camera& camera, bool jumped) {
+    History& history = history_;
+    const std::array render_size = {
         static_cast<std::int32_t>(render_.width),
         static_cast<std::int32_t>(render_.height),
     };
-    const std::array upscale = {
+    const std::array upscale_size = {
         static_cast<std::int32_t>(size_.width),
         static_cast<std::int32_t>(size_.height),
     };
 
-    // Not when the render size changes: FSR 3 is made for one that changes
-    // from frame to frame, and is given the last frame's.
-    const bool first = h.fresh;
-    const bool reset = first || !h.any || jumped;
-    h.fresh = false;
-    if (reset) {
-        h.render = render;
-        h.upscale = upscale;
-        h.jitter = jitter_;
+    // A new render size needs no reset.
+    const bool first = history.is_new;
+    const bool should_reset = first || !history.has_frames || jumped;
+    history.is_new = false;
+    if (should_reset) {
+        history.render = render_size;
+        history.upscale = upscale_size;
+        history.jitter = jitter_;
     }
 
-    // The constants, as the SDK's dispatch works them out.
-    Constants k;
-    k.render_size = render;
-    k.previous_render_size = h.render;
-    k.upscale_size = upscale;
-    k.previous_upscale_size = h.upscale;
-    k.max_size = upscale;
-    k.downscale_factor = {
-        static_cast<float>(render[0]) / static_cast<float>(upscale[0]),
-        static_cast<float>(render[1]) / static_cast<float>(upscale[1]),
+    Constants constants;
+    constants.render_size = render_size;
+    constants.previous_render_size = history.render;
+    constants.upscale_size = upscale_size;
+    constants.previous_upscale_size = history.upscale;
+    constants.max_size = upscale_size;
+    constants.downscale_factor = {
+        static_cast<float>(render_size[0]) / static_cast<float>(upscale_size[0]),
+        static_cast<float>(render_size[1]) / static_cast<float>(upscale_size[1]),
     };
-    // The depth as FSR reads it, the wrong way round and not infinite
-    // (setupDeviceDepthToViewSpaceDepthParams): view depth from it, and x
-    // and y from the tangents of half the camera's angles.
+    // setupDeviceDepthToViewSpaceDepthParams in the SDK, for reversed depth.
     const auto near = static_cast<double>(camera.near);
     const auto far = static_cast<double>(camera.far);
-    const float aspect = static_cast<float>(render[0]) / static_cast<float>(render[1]);
+    const float aspect = static_cast<float>(render_size[0]) / static_cast<float>(render_size[1]);
     const float tan_y = std::tan(camera.fov_y_radians * 0.5F);
-    k.device_to_view_depth = {
+    constants.device_to_view_depth = {
         static_cast<float>(-near / (far - near)),
         static_cast<float>(near * far / (far - near)),
         tan_y * aspect,
         tan_y,
     };
-    k.jitter = jitter_;
-    k.previous_jitter = h.jitter;
-    k.tan_half_fov = tan_y * aspect;
-    const std::int32_t phases = phase_count(render[0], upscale[0]);
-    if (reset || h.phase_count == 0.0F) {
-        h.phase_count = static_cast<float>(phases);
-    } else if (static_cast<float>(phases) > h.phase_count) {
-        h.phase_count += 1.0F;
-    } else if (static_cast<float>(phases) < h.phase_count) {
-        h.phase_count -= 1.0F;
+    constants.jitter = jitter_;
+    constants.previous_jitter = history.jitter;
+    constants.tan_half_fov = tan_y * aspect;
+    const std::int32_t phases = count_jitter_phases(render_size[0], upscale_size[0]);
+    if (should_reset || history.phase_count == 0.0F) {
+        history.phase_count = static_cast<float>(phases);
+    } else if (static_cast<float>(phases) > history.phase_count) {
+        history.phase_count += 1.0F;
+    } else if (static_cast<float>(phases) < history.phase_count) {
+        history.phase_count -= 1.0F;
     }
-    k.jitter_sequence_length = h.phase_count;
-    h.frame_index = reset ? 0.0F : h.frame_index + 1.0F;
-    k.frame_index = h.frame_index;
-    // ffxSpdSetup over the render size, from its top left.
-    const std::uint32_t spd_x = groups(render[0], 64);
-    const std::uint32_t spd_y = groups(render[1], 64);
-    k.spd_work_groups = spd_x * spd_y;
-    k.spd_mips = static_cast<std::uint32_t>(
-        std::min(std::floor(std::log2(static_cast<float>(std::max(render[0], render[1])))), 12.0F));
-    k.clip_to_world = inverse(camera.view_projection);
-    k.previous_view_projection = camera.view_projection_before;
-    k.eye = {camera.eye.x, camera.eye.y, camera.eye.z, 0.0F};
-    k.previous_eye = {camera.eye_before.x, camera.eye_before.y, camera.eye_before.z, 0.0F};
+    constants.jitter_sequence_length = history.phase_count;
+    history.frame_index = should_reset ? 0.0F : history.frame_index + 1.0F;
+    constants.frame_index = history.frame_index;
+    // ffxSpdSetup in the SDK.
+    const std::uint32_t spd_x = count_groups(render_size[0], 64);
+    const std::uint32_t spd_y = count_groups(render_size[1], 64);
+    constants.spd_work_groups = spd_x * spd_y;
+    constants.spd_mips = static_cast<std::uint32_t>(std::min(
+        std::floor(std::log2(static_cast<float>(std::max(render_size[0], render_size[1])))),
+        12.0F));
+    constants.clip_to_world = compute_inverse(camera.view_projection);
+    constants.previous_view_projection = camera.previous_view_projection;
+    constants.eye = {camera.eye.x, camera.eye.y, camera.eye.z, 0.0F};
+    constants.previous_eye = {
+        camera.previous_eye.x,
+        camera.previous_eye.y,
+        camera.previous_eye.z,
+        0.0F,
+    };
 
     if (first) {
         std::vector<VkImageMemoryBarrier2> layouts;
@@ -812,62 +795,54 @@ void Fsr3::record(VkCommandBuffer commands, const Camera& camera, bool jumped) {
         dependency.pImageMemoryBarriers = layouts.data();
         vkCmdPipelineBarrier2(commands, &dependency);
     }
-    // Everything before, of any kind, done with what this frame writes over:
-    // the last frame's reads of it, the output's by the picture's last pass
-    // among them.
-    barrier(commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
-            kWorkStages, kWorkAccess);
+    add_barrier(commands, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                kWorkStages, kWorkAccess);
 
-    vkCmdUpdateBuffer(commands, constants_.buffer, 0, sizeof(k), &k);
-    // The SDK's clears: on its first frame both of the accumulation and luma
-    // pairs, and the new locks, which the accumulation clears behind it as
-    // it reads them but which start as whatever the memory held; when it
-    // begins again, the accumulation read this frame and the frame's luma;
-    // every frame the last frame's depth, to the furthest, 0 the wrong way
-    // round, and SPD's pyramid and counter.
-    const bool odd = (h.turn & 1U) != 0;
+    vkCmdUpdateBuffer(commands, constants_.buffer, 0, sizeof(constants), &constants);
+    // Clears the same images as the SDK. New images also need NewLocks
+    // cleared, because their memory is undefined.
+    const bool is_odd = (history.turn & 1U) != 0;
     if (first) {
         for (const Kind kind : {Accumulation1, Accumulation2, Luma1, Luma2, NewLocks}) {
-            clear(commands, kind);
+            clear_image(commands, kind);
         }
-    } else if (reset) {
-        clear(commands, odd ? Accumulation2 : Accumulation1);
+    } else if (should_reset) {
+        clear_image(commands, is_odd ? Accumulation2 : Accumulation1);
     }
-    if (reset) {
+    if (should_reset) {
         const std::array frame_info = {-1.0F, 1.0F, 0.0F, 0.0F};
         vkCmdUpdateBuffer(commands, state_.buffer, 16, sizeof(frame_info), frame_info.data());
     }
-    clear(commands, ReconstructedDepth);
-    clear(commands, SpdMips);
+    clear_image(commands, ReconstructedDepth);
+    clear_image(commands, SpdMips);
     vkCmdFillBuffer(commands, state_.buffer, 0, 16, 0);
-    between(commands);
+    add_pass_barrier(commands);
 
     vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1,
-                            &sets_.at(odd ? 1 : 0), 0, nullptr);
+                            &sets_.at(is_odd ? 1 : 0), 0, nullptr);
     const auto dispatch = [&](Pass pass, std::uint32_t x, std::uint32_t y) {
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines_.at(pass));
         vkCmdDispatch(commands, x, y, 1);
-        between(commands);
+        add_pass_barrier(commands);
     };
-    const std::uint32_t render_x = groups(render[0], 8);
-    const std::uint32_t render_y = groups(render[1], 8);
+    const std::uint32_t render_x = count_groups(render_size[0], 8);
+    const std::uint32_t render_y = count_groups(render_size[1], 8);
     dispatch(PrepareInputs, render_x, render_y);
     dispatch(LumaPyramid, spd_x, spd_y);
     dispatch(ShadingChangePyramid, spd_x, spd_y);
-    dispatch(ShadingChangePass, groups(render[0] / 2, 8), groups(render[1] / 2, 8));
+    dispatch(ShadingChangePass, count_groups(render_size[0] / 2, 8),
+             count_groups(render_size[1] / 2, 8));
     dispatch(PrepareReactivity, render_x, render_y);
     dispatch(LumaInstability, render_x, render_y);
-    dispatch(Accumulate, groups(upscale[0], 8), groups(upscale[1], 8));
-    // The output for the picture's last pass.
-    barrier(commands, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
-            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+    dispatch(Accumulate, count_groups(upscale_size[0], 8), count_groups(upscale_size[1], 8));
+    add_barrier(commands, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
 
-    // What the next frame takes as the last.
-    h.any = true;
-    h.turn += 1;
-    h.render = render;
-    h.upscale = upscale;
-    h.jitter = jitter_;
+    history.has_frames = true;
+    history.turn += 1;
+    history.render = render_size;
+    history.upscale = upscale_size;
+    history.jitter = jitter_;
 }
 
 } // namespace render
