@@ -33,22 +33,22 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
 }
 
 // Sending it again does nothing if the object is still there.
-[[nodiscard]] inline PartitionMessage make_object_message(const world::Content& content,
+[[nodiscard]] inline PartitionMessage make_object_message(const world::LevelObject& content,
                                                           std::size_t index) {
     sim::Values values;
-    for (const auto& [name, value] : content.carrying) {
+    for (const auto& [name, value] : content.values) {
         std::visit([&, &name = name](const auto& each) { sim::set_value(values, name, each); },
                    value);
     }
     sim::set_value(values, "index", static_cast<double>(index));
-    return make_object_message(content.kind, content.at, std::move(values));
+    return make_object_message(content.kind, content.position, std::move(values));
 }
 
 [[nodiscard]] inline std::vector<PartitionMessage> make_object_messages(const world::Level& level) {
     std::vector<PartitionMessage> messages;
-    messages.reserve(level.contents.size());
-    for (std::size_t index = 0; index < level.contents.size(); ++index) {
-        messages.push_back(make_object_message(level.contents.at(index), index));
+    messages.reserve(level.objects.size());
+    for (std::size_t index = 0; index < level.objects.size(); ++index) {
+        messages.push_back(make_object_message(level.objects.at(index), index));
     }
     return messages;
 }
@@ -58,15 +58,15 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
 [[nodiscard]] inline std::vector<PartitionMessage>
 make_object_messages(const places::PlacedSite& site) {
     const world::Box& envelope = site.placement.site.envelope;
-    const world::Position low = world::position_of(envelope.low);
+    const world::Position low = world::make_position(envelope.low);
     const auto number = static_cast<double>(site.number);
-    const world::Position exit = world::position_of(site.placement.site.cutting.exit);
+    const world::Position exit = world::make_position(site.placement.site.cutting.exit);
     std::vector<PartitionMessage> messages;
     messages.push_back(make_object_message("site", low,
                                            {
-                                               {"exit", world::from_to(low, exit)},
+                                               {"exit", world::get_offset(low, exit)},
                                                {"site", number},
-                                               {"size", world::to_metres(envelope.size)},
+                                               {"size", world::convert_to_metres(envelope.size)},
                                            }));
     for (PartitionMessage& each : make_object_messages(site.dungeon)) {
         sim::set_value(each.values, "site", number);
@@ -79,7 +79,7 @@ make_object_messages(const places::PlacedSite& site) {
 [[nodiscard]] inline std::vector<PartitionMessage>
 make_removal_messages(const places::PlacedSite& site) {
     std::vector<PartitionMessage> messages;
-    for (const world::Sector column : places::columns_over(site.placement.site)) {
+    for (const world::Sector column : places::get_site_columns(site.placement.site)) {
         messages.push_back({
             .at = {.sector = column, .offset = {}},
             .name = "remove_site_objects",

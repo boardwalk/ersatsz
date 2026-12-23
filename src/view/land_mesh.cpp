@@ -222,8 +222,8 @@ private:
         const render::Vec3 north = normal(0, 0) + ((normal(1, 0) - normal(0, 0)) * u);
         const render::Vec3 south_side = normal(0, 1) + ((normal(1, 1) - normal(0, 1)) * u);
         return {
-            .height =
-                world::ridged_top({height(0, 0), height(1, 0), height(0, 1), height(1, 1)}, u, v),
+            .height = world::interpolate_top(
+                {height(0, 0), height(1, 0), height(0, 1), height(1, 1)}, u, v),
             .normal = render::normalize(north + ((south_side - north) * v)),
         };
     }
@@ -235,8 +235,8 @@ private:
         }
         const std::int32_t block = 2 * patch_.block;
         const land::Column& column = coarse_->columns[Surface::column(i / 2, j / 2, blocks_ / 2)];
-        const bool light = (world::floor_divide(patch_.x, block) + (i / 2) +
-                            world::floor_divide(patch_.z, block) + (j / 2)) %
+        const bool light = (world::divide_down(patch_.x, block) + (i / 2) +
+                            world::divide_down(patch_.z, block) + (j / 2)) %
                                2 ==
                            0;
         return ground_color(column.layers.front().surface, light);
@@ -267,7 +267,8 @@ private:
                                      float height) const {
         const world::Cell cell(patch_.x + ((i + kCorner.at(corner)[0]) * patch_.block), 0,
                                patch_.z + ((j + kCorner.at(corner)[1]) * patch_.block));
-        const world::Vec3 from = world::to_metres(cell - world::Cell(origin_.x, 0, origin_.z));
+        const world::Vec3 from =
+            world::convert_to_metres(cell - world::Cell(origin_.x, 0, origin_.z));
         return {from.x, height - lift(), from.z};
     }
 
@@ -366,8 +367,8 @@ private:
     // is. Four, because in the far form the diagonal may be the other one:
     // the one the block twice the size is divided along.
     void add_tops(std::int32_t i, std::int32_t j, const Stack& here) {
-        const bool light = (world::floor_divide(patch_.x, patch_.block) + i +
-                            world::floor_divide(patch_.z, patch_.block) + j) %
+        const bool light = (world::divide_down(patch_.x, patch_.block) + i +
+                            world::divide_down(patch_.z, patch_.block) + j) %
                                2 ==
                            0;
         const render::Color far_top = coarse_ ? far_color(i, j) : render::Color();

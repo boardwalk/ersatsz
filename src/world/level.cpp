@@ -5,37 +5,38 @@
 
 namespace world {
 
-Position through(const Portal& portal, const Position& place) {
-    return moved(portal.to, quarter_turned(from_to(portal.at, place), portal.turn));
+Position get_exit_position(const Portal& portal, const Position& position) {
+    return add_offset(portal.to,
+                      rotate_quarters(get_offset(portal.position, position), portal.quarter_turns));
 }
 
-Position back_through(const Portal& portal, const Position& place) {
-    return moved(portal.at, quarter_turned(from_to(portal.to, place),
-                                           static_cast<std::uint8_t>(4U - (portal.turn % 4U))));
+Position get_entry_position(const Portal& portal, const Position& position) {
+    return add_offset(portal.position,
+                      rotate_quarters(get_offset(portal.to, position),
+                                      static_cast<std::uint8_t>(4U - (portal.quarter_turns % 4U))));
 }
 
-bool goes_through(const Portal& portal, const Position& from, const Position& to) {
-    const Vec3 a = from_to(portal.at, from);
-    const Vec3 b = from_to(portal.at, to);
-    const float half = kPortalWide * 0.5F;
+bool is_portal_crossed(const Portal& portal, const Position& from, const Position& to) {
+    const Vec3 start = get_offset(portal.position, from);
+    const Vec3 end = get_offset(portal.position, to);
+    const float half_width = kPortalWidth * 0.5F;
     const auto point = [&](float share) {
-        return Vec3{a.x + ((b.x - a.x) * share), a.y + ((b.y - a.y) * share),
-                    a.z + ((b.z - a.z) * share)};
+        return Vec3{start.x + ((end.x - start.x) * share), start.y + ((end.y - start.y) * share),
+                    start.z + ((end.z - start.z) * share)};
     };
-    // Across the doorway from one side to the other, within it.
     const bool faces_east = portal.facing % 2U == 0;
-    const float a_off = faces_east ? a.x : a.z;
-    const float b_off = faces_east ? b.x : b.z;
-    if ((a_off < 0.0F) == (b_off < 0.0F)) {
+    const float start_distance = faces_east ? start.x : start.z;
+    const float end_distance = faces_east ? end.x : end.z;
+    if ((start_distance < 0.0F) == (end_distance < 0.0F)) {
         return false;
     }
-    const Vec3 in = point(a_off / (a_off - b_off));
-    const float aside = faces_east ? in.z : in.x;
-    return std::abs(aside) <= half && in.y >= 0.0F && in.y <= kPortalHigh;
+    const Vec3 crossing = point(start_distance / (start_distance - end_distance));
+    const float sideways = faces_east ? crossing.z : crossing.x;
+    return std::abs(sideways) <= half_width && crossing.y >= 0.0F && crossing.y <= kPortalHeight;
 }
 
-Box portal_reach(const Portal& portal) {
-    const Cell middle = cell_of(portal.at);
+Box get_portal_bounds(const Portal& portal) {
+    const Cell middle = get_cell(portal.position);
     return {.low = middle + Cell(-3, 0, -3), .size = {6, 7, 6}};
 }
 

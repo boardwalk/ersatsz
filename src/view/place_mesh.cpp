@@ -117,15 +117,15 @@ struct Side {
 }
 
 [[nodiscard]] render::Vec3 metres_from(world::Cell origin, world::Cell cell) {
-    const world::Vec3 metres = world::to_metres(cell - origin);
+    const world::Vec3 metres = world::convert_to_metres(cell - origin);
     return {metres.x, metres.y, metres.z};
 }
 
 // Whether a piece's bounds share space with a box of air.
 [[nodiscard]] bool stands_in(const world::Piece& piece, const world::Box& box) {
-    const world::Bounds bounds = world::bounds(piece);
-    const world::Vec3 from = world::from_to(world::position_of(box.low), bounds.low);
-    const world::Vec3 size = world::to_metres(box.size);
+    const world::Bounds bounds = world::get_bounds(piece);
+    const world::Vec3 from = world::get_offset(world::make_position(box.low), bounds.low);
+    const world::Vec3 size = world::convert_to_metres(box.size);
     constexpr float kTouching = 1.0e-3F;
     return from.x < size.x - kTouching && from.x + bounds.size.x > kTouching &&
            from.y < size.y - kTouching && from.y + bounds.size.y > kTouching &&
@@ -204,7 +204,7 @@ std::vector<render::MeshData> place_meshes(const world::Level& level, world::Cel
     for (const world::Box& box : level.sky.boxes) {
         air.push_back(&box);
     }
-    const std::size_t roofed = level.spaces.size() - level.open_spaces;
+    const std::size_t roofed = level.spaces.size() - level.open_space_count;
     std::vector<render::MeshData> meshes(roofed);
     for (std::size_t place = 0; place < roofed; ++place) {
         const world::Space& space = level.spaces[place];

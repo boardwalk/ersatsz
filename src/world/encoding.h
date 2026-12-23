@@ -4,19 +4,16 @@
 #include "record/value.h"
 #include "world/position.h"
 
-// What the things of the world are kept as: see record/fields.h. Anything
-// that keeps one, in a store or to send it, includes this.
-//
-// A cell, a sector and a step in metres are each a list of three numbers,
-// east, up and south; everything else is a map of its fields by name.
+// Saves and sends positions and boxes. Cells, sectors and vectors are lists of
+// three numbers.
 namespace world {
 
 [[nodiscard]] record::Value encode(const Cell& cell);
 [[nodiscard]] bool decode(const record::Value& value, Cell& cell);
 [[nodiscard]] record::Value encode(const Sector& sector);
 [[nodiscard]] bool decode(const record::Value& value, Sector& sector);
-[[nodiscard]] record::Value encode(const Vec3& metres);
-[[nodiscard]] bool decode(const record::Value& value, Vec3& metres);
+[[nodiscard]] record::Value encode(const Vec3& vector);
+[[nodiscard]] bool decode(const record::Value& value, Vec3& vector);
 
 template <typename Fields> void describe(Fields& fields, Position& position) {
     fields("sector", position.sector);

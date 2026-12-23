@@ -3,7 +3,7 @@
 #include "game/level.h"
 #include "game/messages.h"
 #include "game/simulation_types.h"
-#include "places/kept.h"
+#include "places/encoding.h"
 #include "record/fields.h"
 #include "record/value.h"
 #include "record/variant.h"
@@ -135,7 +135,7 @@ template <typename Fields> void describe(Fields& fields, WorldInfo& world) {
 template <typename Fields> void describe(Fields& fields, SiteShown& shown) {
     fields("number", shown.site.number);
     fields("placement", shown.site.placement);
-    fields("whole", shown.site.whole);
+    fields("is_complete", shown.site.is_complete);
 }
 template <typename Fields> void describe(Fields& fields, SiteHidden& hidden) {
     fields("number", hidden.number);

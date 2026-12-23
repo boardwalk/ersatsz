@@ -1,7 +1,7 @@
 #include "places/spots.h"
 
 #include "land/land.h"
-#include "places/find.h"
+#include "places/rooms.h"
 #include "places/site.h"
 #include "places/trail.h"
 
@@ -13,47 +13,45 @@
 
 namespace places {
 
-const Kind* kind_of(std::string_view name) {
-    // The ground over all that a site takes up may rise and fall by 40 m.
-    // Where its cutting goes is held to less: see site_in.
+const SiteKind* find_kind(std::string_view name) {
     static const std::array kinds = {
-        Kind{
+        SiteKind{
             .name = "dungeon",
-            .room = room_for_site(),
-            .uneven = 40 * world::kStepsPerMetre,
-            .high = kTowerHigh,
-            .from_west = true,
+            .room_size = get_site_room_size(),
+            .max_unevenness = 40 * world::kStepsPerMetre,
+            .height = kTowerHeight,
+            .has_west_entrance = true,
         },
     };
-    const auto* const found = std::ranges::find(kinds, name, &Kind::name);
+    const auto* const found = std::ranges::find(kinds, name, &SiteKind::name);
     return found != kinds.end() ? found : nullptr;
 }
 
-std::vector<Spot> Search::look() const {
-    const std::int32_t ground = land::land_top(land, world::position_of({from.x, 0, from.z}));
+std::vector<Spot> SpotSearch::find_spots() const {
+    const std::int32_t ground = land::land_top(land, world::make_position({from.x, 0, from.z}));
     const float eye =
-        (static_cast<float>(ground) / static_cast<float>(world::kStepsPerMetre)) + kEye;
+        (static_cast<float>(ground) / static_cast<float>(world::kStepsPerMetre)) + kEyeHeight;
     std::vector<Spot> spots;
-    for (const Kind* kind : kinds) {
-        const Wanted wanted{
+    for (const SiteKind* kind : kinds) {
+        const RoomQuery query{
             .from = from,
-            .nearest = nearest,
-            .furthest = furthest,
-            .size = kind->room,
-            .uneven = kind->uneven,
+            .min_distance = min_distance,
+            .max_distance = max_distance,
+            .size = kind->room_size,
+            .max_unevenness = kind->max_unevenness,
         };
-        for (const Room& room : find(land, wanted, taken)) {
+        for (const Room& room : find_rooms(land, query, occupied)) {
             const world::Cell top = {
-                room.over.low.x + (room.over.size.x / 2),
-                world::floor_divide(room.high, world::kStepsPerCell) + kind->high,
-                room.over.low.z + (room.over.size.z / 2),
+                room.area.low.x + (room.area.size.x / 2),
+                world::divide_down(room.highest, world::kStepsPerCell) + kind->height,
+                room.area.low.z + (room.area.size.z / 2),
             };
             spots.push_back({
                 .kind = kind,
                 .room = room,
-                .noticed = places::noticed(land, remembered, top, kind->high),
-                .seen = in_sight(land, from, eye, top),
-                .faces = !kind->from_west || top.x >= from.x,
+                .noticed_seconds = places::get_noticed_seconds(land, viewpoints, top, kind->height),
+                .is_in_sight = is_in_sight(land, from, eye, top),
+                .is_facing = !kind->has_west_entrance || top.x >= from.x,
             });
         }
     }

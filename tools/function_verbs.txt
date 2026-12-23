@@ -39,6 +39,7 @@ decompress
 describe
 destroy
 disconnect
+divide
 download
 draw
 drop
@@ -80,6 +81,7 @@ measure
 merge
 mix
 move
+normalize
 open
 pack
 parse

@@ -42,11 +42,11 @@ public:
         WorldAccess& operator=(WorldAccess&&) = delete;
 
         [[nodiscard]] virtual const world::Land& get_land() const = 0;
-        [[nodiscard]] virtual places::Places& get_places() = 0;
+        [[nodiscard]] virtual places::PlacedSites& get_placed_sites() = 0;
         [[nodiscard]] virtual std::vector<std::uint64_t> get_players() const = 0;
         [[nodiscard]] virtual std::optional<Player> find_player(std::uint64_t number) const = 0;
         // The places players have seen near a point. `reach` is in cells.
-        [[nodiscard]] virtual places::Remembered find_remembered(world::Cell near,
+        [[nodiscard]] virtual places::Viewpoints find_remembered(world::Cell near,
                                                                  std::int32_t reach) const = 0;
         virtual void handle_placed(std::uint32_t number) = 0;
     };

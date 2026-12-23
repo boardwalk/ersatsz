@@ -22,7 +22,7 @@ constexpr std::size_t kMostCorners = 400'000;
 
 // How high the ground is at a cell's corner, in steps.
 std::int32_t ground_at(const world::Land& land, std::int32_t x, std::int32_t z) {
-    return land_top(land, world::position_of({x, 0, z}));
+    return land_top(land, world::make_position({x, 0, z}));
 }
 
 // Whether a cell's corner is in a box, seen from above, edges and all.
@@ -51,7 +51,7 @@ public:
         : land_(land), blocked_(blocked), from_(from), to_(to) {}
 
     [[nodiscard]] world::Cell cell(Corner corner) const {
-        return {corner.i * land_.block, 0, corner.j * land_.block};
+        return {corner.i * land_.block_size, 0, corner.j * land_.block_size};
     }
 
     // The height of the ground there, in steps.
@@ -107,7 +107,7 @@ std::vector<world::Position> places_of(Footing& footing, const std::vector<Corne
         }
         const Corner corner = corners.at(at);
         const float ground = static_cast<float>(footing.height(corner)) / metres;
-        places.push_back(moved(position_of(footing.cell(corner)), {0.0F, ground, 0.0F}));
+        places.push_back(add_offset(make_position(footing.cell(corner)), {0.0F, ground, 0.0F}));
     }
     return places;
 }
@@ -126,8 +126,8 @@ public:
         : start_(corner_of(land, from)), goal_(corner_of(land, to)),
           footing_(land, blocked, start_, goal_),
           most_(apart(start_, goal_) +
-                (static_cast<float>(reach) / static_cast<float>(land.block))),
-          across_(static_cast<float>(land.block) * world::kCellSize) {}
+                (static_cast<float>(reach) / static_cast<float>(land.block_size))),
+          across_(static_cast<float>(land.block_size) * world::kCellSize) {}
 
     std::optional<std::vector<world::Position>> run() {
         open_.push({.guess = apart(start_, goal_), .gone = 0.0F, .corner = start_});
@@ -168,10 +168,10 @@ private:
     };
 
     static Corner corner_of(const world::Land& land, world::Cell cell) {
-        const std::int32_t block = land.block;
+        const std::int32_t block = land.block_size;
         return {
-            .i = world::floor_divide(cell.x + (block / 2), block),
-            .j = world::floor_divide(cell.z + (block / 2), block),
+            .i = world::divide_down(cell.x + (block / 2), block),
+            .j = world::divide_down(cell.z + (block / 2), block),
         };
     }
 

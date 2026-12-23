@@ -131,7 +131,7 @@ Heard heard(session::Server& host) {
             all.placed += 1;
             all.sites.push_back(placed->site.number);
             all.told_sites[placed->site.number] = placed->site.placement.site;
-            all.whole[placed->site.number] = placed->site.whole;
+            all.whole[placed->site.number] = placed->site.is_complete;
         } else if (const auto* unplaced = std::get_if<game::SiteHidden>(&each)) {
             all.gone.push_back(unplaced->number);
         } else if (std::holds_alternative<game::WorldInfo>(each)) {
@@ -243,11 +243,11 @@ struct Follower {
         }
         constexpr std::int32_t kRound = (sim::kGroundChunks + 2) * world::kChunkCells;
         const auto column = [](std::int32_t cell) {
-            return world::floor_divide(cell, world::kSectorCells);
+            return world::divide_down(cell, world::kSectorCells);
         };
         std::vector<world::Box> over;
         for (const auto& [number, site] : sites) {
-            const world::Box extent = places::site_extent(site);
+            const world::Box extent = places::get_site_area(site);
             bool held = false;
             for (std::int32_t south = column(extent.low.z - kRound);
                  south <= column(extent.low.z + extent.size.z + kRound); ++south) {
@@ -378,7 +378,7 @@ bool logs_in(session::Server& host, session::Seat seat, const char* name) {
 }
 
 float apart(const world::Position& a, const world::Position& b) {
-    const world::Vec3 between = world::from_to(a, b);
+    const world::Vec3 between = world::get_offset(a, b);
     return std::hypot(between.x, between.y, between.z);
 }
 
@@ -386,10 +386,10 @@ float apart(const world::Position& a, const world::Position& b) {
 world::Level floor_level() {
     world::Level level;
     const world::Cell base(5000, 20, -3000);
-    level.pieces.push_back(world::on_grid(
+    level.pieces.push_back(world::make_grid_piece(
         world::Shape::Box, {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
         world::Surface::Stone, world::Side::East));
-    level.start = world::position_of(base + world::Cell(4, 0, 10));
+    level.start = world::make_position(base + world::Cell(4, 0, 10));
     return level;
 }
 
@@ -397,15 +397,15 @@ world::Level floor_level() {
 // east.
 void put_lock(world::Level& level, std::uint64_t lock) {
     const auto which = static_cast<double>(lock);
-    level.contents.push_back({
+    level.objects.push_back({
         .kind = "key",
-        .at = world::moved(level.start, {-1.5F, 0.0F, 0.0F}),
-        .carrying = {{"lock", which}},
+        .position = world::add_offset(level.start, {-1.5F, 0.0F, 0.0F}),
+        .values = {{"lock", which}},
     });
-    level.contents.push_back({
+    level.objects.push_back({
         .kind = "door",
-        .at = world::position_of(world::cell_of(level.start) + world::Cell(30, 0, -2)),
-        .carrying = {{"box", world::to_metres({1, 4, 4})}, {"lock", which}},
+        .position = world::make_position(world::get_cell(level.start) + world::Cell(30, 0, -2)),
+        .values = {{"box", world::convert_to_metres({1, 4, 4})}, {"lock", which}},
     });
 }
 
@@ -644,10 +644,10 @@ Rung ring(const session::LagOptions& setup) {
     world::Level level = floor_level();
     constexpr std::uint64_t kLock = 7;
     put_lock(level, kLock);
-    level.contents.push_back({
+    level.objects.push_back({
         .kind = "bell",
-        .at = world::moved(level.start, {0.0F, 0.0F, 1.0F}),
-        .carrying = {},
+        .position = world::add_offset(level.start, {0.0F, 0.0F, 1.0F}),
+        .values = {},
     });
     sim::Kinds kinds = game::load_kinds();
     kinds.emplace("bell", std::make_unique<Bell>());
@@ -740,7 +740,8 @@ void checks_ahead_alone() {
     const world::Position hosts = host.get_simulation().get_character(who).feet;
     far.turn(host, {{1, {.move_x = 127}}});
     far.turn(host, {{1, {.move_x = 127}}});
-    expect(world::from_to(before, far.ahead.get_simulation()->get_character(who).feet).x > 0.02F &&
+    expect(world::get_offset(before, far.ahead.get_simulation()->get_character(who).feet).x >
+                   0.02F &&
                apart(hosts, host.get_simulation().get_character(who).feet) < 0.001F,
            "what its player asks happens at once for the client, before the host has heard");
     const session::PredictionStats settled = far.ahead.get_stats();
@@ -1074,7 +1075,7 @@ void checks_flying() {
         host.get_link()->to_host.emplace_back(session::Input{.seat = 1, .input = {.move_x = 127}});
         host.run_tick();
     }
-    expect(world::from_to(from, simulation.get_character(walker).feet).x > 3.0F &&
+    expect(world::get_offset(from, simulation.get_character(walker).feet).x > 3.0F &&
                apart(simulation.get_character(flier).feet, stood) < 0.01F,
            "a character that is flying is in nobody's way, and nothing pulls it down");
     for (int tick = 0; tick < 60; ++tick) {
@@ -1082,7 +1083,7 @@ void checks_flying() {
             session::Input{.seat = 2, .input = {.buttons = sim::kJump}});
         host.run_tick();
     }
-    const float risen = world::from_to(stood, simulation.get_character(flier).feet).y;
+    const float risen = world::get_offset(stood, simulation.get_character(flier).feet).y;
     expect(std::abs(risen - sim::kFlySpeed) < 0.5F && follower.in_step(host),
            "it goes up as it is asked, at the speed of flying, and one that follows has it so");
     static_cast<void>(asked(host, game::SetMode{.seat = 2, .mode = sim::kFlying, .on = false}));
@@ -1090,10 +1091,10 @@ void checks_flying() {
     for (int tick = 0; tick < 240; ++tick) {
         host.run_tick();
     }
-    expect(std::abs(world::from_to(stood, simulation.get_character(flier).feet).y) < 0.1F &&
+    expect(std::abs(world::get_offset(stood, simulation.get_character(flier).feet).y) < 0.1F &&
                follower.in_step(host),
            "and no longer flying it falls to the ground, as anything does");
-    const world::Position down = world::moved(stood, {0.0F, 0.0F, 3.0F});
+    const world::Position down = world::add_offset(stood, {0.0F, 0.0F, 3.0F});
     static_cast<void>(asked(host, game::MoveCharacter{.seat = 2, .feet = down}));
     expect(apart(simulation.get_character(flier).feet, down) < 0.01F,
            "a character is in the world where it is put");
@@ -1131,7 +1132,7 @@ void checks_looks() {
     }
     const world::Position at =
         host.get_simulation().get_character(in.welcomes.front().character).feet;
-    const world::Position eye = world::moved(at, {1.2345F, 2.5F, -4.0F});
+    const world::Position eye = world::add_offset(at, {1.2345F, 2.5F, -4.0F});
     expect(apart(game::get_position(game::make_spot(eye)), eye) < 0.004F,
            "a spot is where it was to within a 256th of a metre each way");
     game::Look look{
@@ -1184,7 +1185,7 @@ void checks_looks() {
                began.front().look == look && since == 0,
            "a client that begins to follow is told how the players it holds look, and no "
            "more until it changes");
-    look.aim = game::make_spot(world::moved(at, {0.5F, 0.0F, 0.0F}));
+    look.aim = game::make_spot(world::add_offset(at, {0.5F, 0.0F, 0.0F}));
     look.jumped = false;
     const std::uint64_t hash = host.get_simulation().hash();
     static_cast<void>(asked(host, session::LookUpdate{.seat = 1, .look = look}));
@@ -1237,7 +1238,7 @@ void checks_level() {
         host.run_tick();
     }
     const float short_of =
-        world::from_to(host.get_simulation().get_character(walker).feet, stood).x;
+        world::get_offset(host.get_simulation().get_character(walker).feet, stood).x;
     expect(short_of > (2.0F * sim::kCharacterRadius) - 0.01F && short_of < 0.9F &&
                apart(stood, host.get_simulation().get_character(stander).feet) < 0.01F,
            "each character is asked for what its own player asks, and one stops another");
@@ -1249,7 +1250,7 @@ void checks_level() {
         host.run_tick();
     }
     // The first had been pushing on: it comes to rest within half a metre.
-    expect(world::from_to(stood, host.get_simulation().get_character(stander).feet).x > 4.0F &&
+    expect(world::get_offset(stood, host.get_simulation().get_character(stander).feet).x > 4.0F &&
                apart(waited, host.get_simulation().get_character(walker).feet) < 0.5F,
            "and one that is asked for nothing comes to rest");
     static_cast<void>(asked(host, game::Leave{.seat = 1}));
@@ -1676,7 +1677,7 @@ void checks_recipes() {
 
 void checks_sites_sound(const places::Placement& placed) {
     const auto refused = [](const places::Placement& placement) {
-        places::Places places;
+        places::PlacedSites places;
         try {
             static_cast<void>(places.add(placement));
         } catch (const std::exception&) {
@@ -1695,7 +1696,7 @@ void checks_sites_sound(const places::Placement& placed) {
     // A copy of its first box: the tower is not read while it is filled.
     const world::Box storey = towers.site.tower.front();
     towers.site.tower.assign(1000, storey);
-    expect(places::sound(placed.site) && !refused(placed) && refused(wide) && refused(far) &&
+    expect(places::is_valid(placed.site) && !refused(placed) && refused(wide) && refused(far) &&
                refused(long_cut) && refused(towers),
            "a site that was placed is made again, and one that could not have been found is "
            "not made at all");
@@ -1818,11 +1819,11 @@ void checks_world(const std::shared_ptr<const land::MapLand>& map,
         expect(false, "the world is opened again");
         return;
     }
-    places::Places& kept_places = *again->state.places;
-    const bool none_read = kept_places.sites().empty();
-    const places::PlacedSite* kept_first = kept_places.find_kept(1);
-    expect(none_read && kept_first != nullptr && kept_places.find_kept(2) != nullptr &&
-               kept_places.sites().size() == 2,
+    places::PlacedSites& kept_places = *again->state.places;
+    const bool none_read = kept_places.get_sites().empty();
+    const places::PlacedSite* kept_first = kept_places.find_or_load(1);
+    expect(none_read && kept_first != nullptr && kept_places.find_or_load(2) != nullptr &&
+               kept_places.get_sites().size() == 2,
            "no site is read as the world is opened again, and those placed are there when "
            "they are wanted");
     if (kept_first == nullptr) {
@@ -1857,12 +1858,12 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
     // A portal a few metres east of the start, which leads three kilometres
     // east.
     const world::Position start = opened->level.start;
-    const world::Position far_east = world::moved(start, {3000.0F, 0.0F, 0.0F});
+    const world::Position far_east = world::add_offset(start, {3000.0F, 0.0F, 0.0F});
     opened->level.portals.push_back({
-        .at = world::moved(start, {8.0F, 0.0F, 0.0F}),
+        .position = world::add_offset(start, {8.0F, 0.0F, 0.0F}),
         .facing = 0,
         .to = far_east,
-        .turn = 0,
+        .quarter_turns = 0,
     });
     session::Server host(
         game::create_host(std::move(opened->level), std::move(opened->state), map, false));
@@ -1900,13 +1901,13 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
            "clients whose players are together each have all of the simulation");
 
     // The second goes three kilometres west, where nothing leads.
-    put(world::moved(start, {-3000.0F, 0.0F, 0.0F}));
+    put(world::add_offset(start, {-3000.0F, 0.0F, 0.0F}));
     expect(mine.takes(host) && theirs.takes(host), "one of them is put far off");
     mine.asked_of.clear();
     theirs.asked_of.clear();
     // The first says how it looks at the world, as it goes.
     const game::Look look{
-        .eye = game::make_spot(world::moved(start, {0.0F, 3.0F, -5.0F})),
+        .eye = game::make_spot(world::add_offset(start, {0.0F, 3.0F, -5.0F})),
         .aim = game::make_spot(start),
         .extra_fov = 0,
         .behind_portal = false,
@@ -1930,7 +1931,7 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
     expect(!mine.has_all(host) && !theirs.has_all(host), "which the host, with both, has");
 
     // And comes back to within a few hundred metres.
-    put(world::moved(host.get_simulation().get_character(one).feet, {300.0F, 0.0F, 0.0F}));
+    put(world::add_offset(host.get_simulation().get_character(one).feet, {300.0F, 0.0F, 0.0F}));
     ticks(10);
     expect(mine.in_step(host) && theirs.in_step(host) && mine.has(two) && theirs.has(one) &&
                theirs.looks_of.contains(one),
@@ -1939,7 +1940,7 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
 
     // Then to where the portal by the first leads: the first holds that
     // too, far as it is.
-    put(world::moved(far_east, {0.0F, 0.0F, 6.0F}));
+    put(world::add_offset(far_east, {0.0F, 0.0F, 6.0F}));
     ticks(10);
     const world::Position before = host.get_simulation().get_character(one).feet;
     expect(mine.in_step(host) && theirs.takes(host) && mine.has(two) &&
@@ -1948,13 +1949,15 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
     const session::PredictionStats before_portal = far.ahead.get_stats();
     // The second comes by for a moment, and goes back: then the first
     // walks east, through the portal.
-    put(world::moved(start, {4.0F, 0.0F, 3.0F}));
-    put(world::moved(far_east, {0.0F, 0.0F, 6.0F}));
+    put(world::add_offset(start, {4.0F, 0.0F, 3.0F}));
+    put(world::add_offset(far_east, {0.0F, 0.0F, 6.0F}));
     expect(mine.in_step(host) && theirs.takes(host),
            "a character that goes from one part a client holds to another is in the one it "
            "went to");
-    static_cast<void>(asked(
-        host, game::MoveCharacter{.seat = 1, .feet = world::moved(start, {4.0F, 0.0F, 0.0F})}));
+    static_cast<void>(asked(host, game::MoveCharacter{
+                                      .seat = 1,
+                                      .feet = world::add_offset(start, {4.0F, 0.0F, 0.0F}),
+                                  }));
     ticks(120, {.move_x = 127});
     expect(host.get_simulation().count_portals_used(one) == 1 &&
                apart(host.get_simulation().get_character(one).feet,
@@ -2018,7 +2021,7 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
         // One that asks for the first site to be made again from another
         // seed, after a second; and one that asks for the second to be
         // taken away, a second after that.
-        const world::Position by = world::moved(opened->level.start, {3.0F, 0.0F, 3.0F});
+        const world::Position by = world::add_offset(opened->level.start, {3.0F, 0.0F, 3.0F});
         sim::ObjectsState objects;
         objects.next_id = sim::IdAllocator::kFirstId + sim::IdAllocator::kBlockSize;
         objects.objects.push_back({
@@ -2103,16 +2106,17 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
     }
     // The sites that are over the land for some kilometres round where the
     // player came in: found by the columns they are over.
-    places::Places& places = *again->state.places;
-    const world::Cell from = world::cell_of(again->level.start);
+    places::PlacedSites& places = *again->state.places;
+    const world::Cell from = world::get_cell(again->level.start);
     const world::Cell round(4000 * world::kCellsPerMetre, 0, 4000 * world::kCellsPerMetre);
-    const bool none_read = places.sites().empty();
-    const bool came = places.look(from - round, from + round);
+    const bool none_read = places.get_sites().empty();
+    const bool came = places.load_area(from - round, from + round);
     const places::PlacedSite* one = places.find(1);
     expect(none_read && came && one != nullptr &&
                one->placement.seed == static_cast<std::uint64_t>(kSeed) &&
-               places.find(2) == nullptr && places.find_kept(2) == nullptr &&
-               places.sites().size() == sites_left && !places.look(from - round, from + round),
+               places.find(2) == nullptr && places.find_or_load(2) == nullptr &&
+               places.get_sites().size() == sites_left &&
+               !places.load_area(from - round, from + round),
            "the site that was changed is found where it is, kept as it was changed, and the one "
            "taken away is not kept");
     // Nothing says the one that was taken away is over anything.
@@ -2126,7 +2130,8 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
     expect(over_any >= sites_left && over_taken == 0,
            "each site that is kept is kept as over the columns it is over, and one taken away "
            "as over none");
-    expect(places.next() >= 3, "and no site to come is given the number of the one that went");
+    expect(places.get_next_number() >= 3,
+           "and no site to come is given the number of the one that went");
     // The keys and doors there are, are those of the site there is, as it
     // now is.
     const std::vector<std::string> objects = kept_objects(*again->state.store);
@@ -2137,12 +2142,12 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
             }));
     };
     std::size_t locks = 0;
-    for (const auto& [number, site] : places.sites()) {
+    for (const auto& [number, site] : places.get_sites()) {
         locks += static_cast<std::size_t>(
-            std::ranges::count(site.dungeon.contents, "door", &world::Content::kind));
+            std::ranges::count(site.dungeon.objects, "door", &world::LevelObject::kind));
     }
     expect(one != nullptr && locks > 0 && count_of("door") == locks && count_of("key") == locks &&
-               count_of("site") == places.sites().size() && count_of("asks") == 0,
+               count_of("site") == places.get_sites().size() && count_of("asks") == 0,
            "the keys and doors of what was there went with it, and those of what is there now "
            "are there, with the object that stands for each site");
 }
@@ -2158,8 +2163,8 @@ public:
     [[nodiscard]] const world::Land& get_land() const override {
         return land_;
     }
-    [[nodiscard]] places::Places& get_places() override {
-        return places_;
+    [[nodiscard]] places::PlacedSites& get_placed_sites() override {
+        return placed_sites_;
     }
     [[nodiscard]] std::vector<std::uint64_t> get_players() const override {
         return {1};
@@ -2169,7 +2174,7 @@ public:
         return number == 1 ? std::optional(game::Planner::Player{.saved = &player_, .at = at_})
                            : std::nullopt;
     }
-    [[nodiscard]] places::Remembered find_remembered(world::Cell /*near*/,
+    [[nodiscard]] places::Viewpoints find_remembered(world::Cell /*near*/,
                                                      std::int32_t /*reach*/) const override {
         return {};
     }
@@ -2177,7 +2182,7 @@ public:
 
 private:
     const world::Land& land_;
-    places::Places places_;
+    places::PlacedSites placed_sites_;
     places::Player player_;
     world::Position at_;
 };
@@ -2210,11 +2215,12 @@ void checks_planner(const std::shared_ptr<const land::MapLand>& map,
     )"));
     const int placed = all.run_turns_for(1);
     bool apart = true;
-    for (const auto& [number, one] : greedy.get_places().sites()) {
-        const world::Cell high = one.extent.low + one.extent.size;
-        apart = apart && greedy.get_places().over(one.extent.low, high).size() == 1;
+    for (const auto& [number, one] : greedy.get_placed_sites().get_sites()) {
+        const world::Cell high = one.area.low + one.area.size;
+        apart = apart && greedy.get_placed_sites().find_in_area(one.area.low, high).size() == 1;
     }
-    expect(placed > 2 && greedy.get_places().sites().size() == static_cast<std::size_t>(placed) &&
+    expect(placed > 2 &&
+               greedy.get_placed_sites().get_sites().size() == static_cast<std::size_t>(placed) &&
                apart,
            "a planner puts nothing where something has been put since it looked");
 
@@ -2228,7 +2234,7 @@ void checks_planner(const std::shared_ptr<const land::MapLand>& map,
         none.run_tick();
     }
     expect(fails.run_turns_for(1) == 0 && none.run_turns_for(1) == 0 &&
-               failing.get_places().sites().empty(),
+               failing.get_placed_sites().get_sites().empty(),
            "a planner whose script fails, or is not there, places nothing");
 
     // A player who leaves while spots are being looked for for them.
@@ -2238,7 +2244,8 @@ void checks_planner(const std::shared_ptr<const land::MapLand>& map,
     )"));
     left.run_tick();
     left.remove_player(1);
-    expect(leaving.get_places().sites().empty(), "a turn comes to nothing when its player leaves");
+    expect(leaving.get_placed_sites().get_sites().empty(),
+           "a turn comes to nothing when its player leaves");
 }
 
 // What a player has done is by what the rules of the simulation say, and by
@@ -2292,7 +2299,7 @@ void checks_done(const std::shared_ptr<const land::MapLand>& map,
     const places::Site first = sites.at(1);
     const places::Site second = sites.at(2);
     const auto way_out = [](const places::Site& site) {
-        return world::moved(world::position_of(site.cutting.exit), {0.5F, 0.5F, 0.0F});
+        return world::add_offset(world::make_position(site.cutting.exit), {0.5F, 0.5F, 0.0F});
     };
     // By the way out of each, without having been in either.
     put(way_out(first));
@@ -2303,7 +2310,7 @@ void checks_done(const std::shared_ptr<const land::MapLand>& map,
            "near to do no more are placed");
     // Just inside the way into the second: another is looked for aside,
     // which takes as long as it takes.
-    put(world::moved(dungeon::made_mouth(second.envelope), {2.0F, 0.5F, 0.0F}));
+    put(world::add_offset(dungeon::made_mouth(second.envelope), {2.0F, 0.5F, 0.0F}));
     const auto began = std::chrono::steady_clock::now();
     while (sites.size() < 3 && std::chrono::steady_clock::now() - began < std::chrono::seconds(5)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -2363,8 +2370,8 @@ void checks_range(const std::shared_ptr<const land::MapLand>& map) {
     const places::Site first = shown.at(1);
     // How far the character is from a site, seen from above, in metres.
     const auto off = [&](const places::Site& site) {
-        const world::Box extent = places::site_extent(site);
-        const world::Cell at = world::cell_of(host.get_simulation().get_character(who).feet);
+        const world::Box extent = places::get_site_area(site);
+        const world::Cell at = world::get_cell(host.get_simulation().get_character(who).feet);
         const int east = std::max({extent.low.x - at.x, at.x - (extent.low.x + extent.size.x), 0});
         const int south = std::max({extent.low.z - at.z, at.z - (extent.low.z + extent.size.z), 0});
         return std::hypot(east, south) / world::kCellsPerMetre;
@@ -2386,25 +2393,25 @@ void checks_range(const std::shared_ptr<const land::MapLand>& map) {
            "a client is shown the sites its player is near, whole only if near enough to go "
            "in, and its own simulation has those over the parts it holds");
     // Three kilometres off.
-    put(world::moved(start, {-3000.0F, 0.0F, 0.0F}));
+    put(world::add_offset(start, {-3000.0F, 0.0F, 0.0F}));
     expect(shown.empty() && follower.in_step(host) && follower.holes() == 0,
            "far from every site, it is shown none and has none");
     // A kilometre west of the first; then just inside its way in.
-    const world::Position out = world::position_of(first.cutting.exit);
-    put(world::moved(out, {-1000.0F, 0.5F, 0.0F}));
+    const world::Position out = world::make_position(first.cutting.exit);
+    put(world::add_offset(out, {-1000.0F, 0.5F, 0.0F}));
     expect(shown.contains(1) && !whole.at(1) && as_near() && follower.has_sites(shown),
            "a site come back to from far off is shown again, as it is seen from outside");
-    put(world::moved(dungeon::made_mouth(first.envelope), {2.0F, 0.5F, 0.0F}));
+    put(world::add_offset(dungeon::made_mouth(first.envelope), {2.0F, 0.5F, 0.0F}));
     expect(shown.contains(1) && whole.at(1) && follower.in_step(host) &&
                follower.has_sites(shown) && follower.holes() >= 1,
            "and whole once the player is at it, when its own simulation has it too");
     // A little way off it is kept whole, and is not told again; further,
     // it is told as it is seen from outside.
     const int before = first_told;
-    put(world::moved(out, {-300.0F, 0.5F, 0.0F}));
+    put(world::add_offset(out, {-300.0F, 0.5F, 0.0F}));
     const double little = off(first);
     const bool kept = shown.contains(1) && whole.at(1) && first_told == before;
-    put(world::moved(out, {-600.0F, 0.5F, 0.0F}));
+    put(world::add_offset(out, {-600.0F, 0.5F, 0.0F}));
     expect(little > 256.0 && little < 384.0 && kept && shown.contains(1) && !whole.at(1) &&
                first_told == before + 1 && follower.in_step(host) && follower.has_sites(shown),
            "a site shown whole stays whole a little further off than it came to be, and then "

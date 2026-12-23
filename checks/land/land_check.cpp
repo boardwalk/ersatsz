@@ -109,10 +109,10 @@ std::vector<Hole> holes_of(const world::Land& land) {
     holes.reserve(land.holes.size());
     for (const world::Box& box : land.holes) {
         holes.push_back({
-            .west = static_cast<double>(box.low.x - land.centre.x) * kCell,
-            .east = static_cast<double>(box.low.x + box.size.x - land.centre.x) * kCell,
-            .north = static_cast<double>(box.low.z - land.centre.z) * kCell,
-            .south = static_cast<double>(box.low.z + box.size.z - land.centre.z) * kCell,
+            .west = static_cast<double>(box.low.x - land.center.x) * kCell,
+            .east = static_cast<double>(box.low.x + box.size.x - land.center.x) * kCell,
+            .north = static_cast<double>(box.low.z - land.center.z) * kCell,
+            .south = static_cast<double>(box.low.z + box.size.z - land.center.z) * kCell,
         });
     }
     return holes;
@@ -258,7 +258,7 @@ struct Found {
 
 Found look_at(const world::Land& land, std::size_t level, const std::vector<world::Cell>& tiles) {
     const land::LandLevel drawn =
-        land::land_level(land, static_cast<std::int32_t>(level), land.centre);
+        land::land_level(land, static_cast<std::int32_t>(level), land.center);
     // How far a whole share of a corner's far shift is: see level_view.cpp.
     const double shift = static_cast<double>(2 * drawn.block) * kCell;
     const std::vector<Hole> holes = holes_of(land);
@@ -266,8 +266,8 @@ Found look_at(const world::Land& land, std::size_t level, const std::vector<worl
     for (const world::Cell corner : tiles) {
         const render::MeshData mesh = view::land_tile(land, level, corner);
         const Square tile{
-            .x = static_cast<double>(corner.x - land.centre.x) * kCell,
-            .z = static_cast<double>(corner.z - land.centre.z) * kCell,
+            .x = static_cast<double>(corner.x - land.center.x) * kCell,
+            .z = static_cast<double>(corner.z - land.center.z) * kCell,
             .across = static_cast<double>(land::kLandTile * drawn.block) * kCell,
         };
         found.tiles += 1;
@@ -374,7 +374,7 @@ double apart(const std::vector<Edge>& far_sides, const std::vector<Edge>& next_s
 } // namespace
 
 bool check_land_surface(const world::Land& land) {
-    const std::vector<std::vector<world::Cell>> tiles = view::land_tiles(land, land.centre);
+    const std::vector<std::vector<world::Cell>> tiles = view::land_tiles(land, land.center);
     // Each size of block on a thread of its own.
     std::vector<std::future<Found>> looking;
     looking.reserve(tiles.size());
@@ -391,13 +391,13 @@ bool check_land_surface(const world::Land& land) {
     bool right = true;
     for (std::size_t level = 0; level < found.size(); ++level) {
         const land::LandLevel drawn =
-            land::land_level(land, static_cast<std::int32_t>(level), land.centre);
-        const Square outside = square_of(drawn, land.centre);
+            land::land_level(land, static_cast<std::int32_t>(level), land.center);
+        const Square outside = square_of(drawn, land.center);
         const std::optional<Square> hole =
             level > 0
                 ? std::optional(square_of(
-                      land::land_level(land, static_cast<std::int32_t>(level) - 1, land.centre),
-                      land.centre))
+                      land::land_level(land, static_cast<std::int32_t>(level) - 1, land.center),
+                      land.center))
                 : std::nullopt;
         const Found& here = found[level];
         const std::size_t between_near = unmatched(here.sides[0], outside, hole);
@@ -468,10 +468,10 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
         simulation.step({});
     }
     const world::Position feet = simulation.get_character(kWho).feet;
-    const world::Cell cell = world::cell_of(feet);
+    const world::Cell cell = world::get_cell(feet);
     const float top = static_cast<float>(land::land_top(*level.land, feet)) /
                       static_cast<float>(world::kStepsPerMetre);
-    const float height = world::from_to(world::position_of({cell.x, 0, cell.z}), feet).y;
+    const float height = world::get_offset(world::make_position({cell.x, 0, cell.z}), feet).y;
     // On steep ground its feet are over the ground and not on it: it is the
     // round of its bottom that touches, uphill of its middle, and it may be
     // sliding. So it is held if it has not fallen through and its feet are

@@ -39,8 +39,9 @@ bool MessageRestorer::restore(session::HostMessage& message) {
     } else if (auto* placed = std::get_if<SiteShown>(&message)) {
         try {
             const places::PlacedSite& site = placed->site;
-            placed->site = site.whole ? places::placed(site.number, site.placement)
-                                      : places::placed_outside(site.number, site.placement);
+            placed->site = site.is_complete
+                               ? places::make_placed_site(site.number, site.placement)
+                               : places::make_placed_exterior(site.number, site.placement);
         } catch (const std::exception&) {
             // This build cannot make the dungeon.
             return false;

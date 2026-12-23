@@ -18,31 +18,26 @@ namespace places {
 
 namespace {
 
-// The ids of a site's groups: its number, and which of them.
-constexpr std::uint64_t id_of(std::uint32_t number, std::size_t which) {
-    return (std::uint64_t{number} << 16U) | which;
+constexpr std::uint64_t make_group_id(std::uint32_t number, std::size_t index) {
+    return (std::uint64_t{number} << 16U) | index;
 }
 
-// Whether two squares overlap, seen from above: each from `low`, the far
-// side not in it.
-bool overlap(world::Cell a_low, world::Cell a_high, world::Cell b_low, world::Cell b_high) {
+bool is_overlapping(world::Cell a_low, world::Cell a_high, world::Cell b_low, world::Cell b_high) {
     return a_low.x < b_high.x && b_low.x < a_high.x && a_low.z < b_high.z && b_low.z < a_high.z;
 }
 
-bool overlap(const world::Box& box, world::Cell low, world::Cell high) {
-    return overlap(box.low, box.low + box.size, low, high);
+bool is_overlapping(const world::Box& box, world::Cell low, world::Cell high) {
+    return is_overlapping(box.low, box.low + box.size, low, high);
 }
 
-// The cells a piece takes up, seen from above: from its lowest corner to
-// the one past its highest.
-world::Box cells_of(const world::Piece& piece) {
-    const world::Bounds over = bounds(piece);
-    const world::Cell low = cell_of(over.low);
-    const world::Cell high = cell_of(moved(over.low, over.size)) + world::Cell(1, 0, 1);
+world::Box get_area(const world::Piece& piece) {
+    const world::Bounds bounds = get_bounds(piece);
+    const world::Cell low = get_cell(bounds.low);
+    const world::Cell high = get_cell(add_offset(bounds.low, bounds.size)) + world::Cell(1, 0, 1);
     return {.low = {low.x, 0, low.z}, .size = {high.x - low.x, 0, high.z - low.z}};
 }
 
-world::Box joined(const world::Box& a, const world::Box& b) {
+world::Box join(const world::Box& a, const world::Box& b) {
     const world::Cell low = {std::min(a.low.x, b.low.x), 0, std::min(a.low.z, b.low.z)};
     const world::Cell high = {std::max(a.low.x + a.size.x, b.low.x + b.size.x), 0,
                               std::max(a.low.z + a.size.z, b.low.z + b.size.z)};
@@ -53,58 +48,57 @@ world::Box joined(const world::Box& a, const world::Box& b) {
 
 namespace {
 
-// A site with its dungeon, which is all of it or its outside: the hole
-// over its cutting, how far it reaches, and its pieces in groups.
-PlacedSite placed_with(std::uint32_t number, const Placement& placement, world::Level dungeon,
-                       bool whole) {
+PlacedSite build_placed_site(std::uint32_t number, const Placement& placement, world::Level dungeon,
+                             bool is_complete) {
     const Site& site = placement.site;
     PlacedSite placed;
     placed.number = number;
     placed.placement = placement;
-    placed.whole = whole;
+    placed.is_complete = is_complete;
     placed.dungeon = std::move(dungeon);
     placed.hole = cutting_air(site.envelope, site.cutting);
-    placed.extent = site_extent(site);
-    for (auto& [chunk, pieces] : by_chunk(placed.dungeon.pieces)) {
-        world::Box over = cells_of(pieces.front());
+    placed.area = get_site_area(site);
+    for (auto& [chunk, pieces] : split_by_chunk(placed.dungeon.pieces)) {
+        world::Box area = get_area(pieces.front());
         for (const world::Piece& piece : pieces) {
-            over = joined(over, cells_of(piece));
+            area = join(area, get_area(piece));
         }
         placed.groups.push_back({
-            .id = id_of(number, placed.groups.size()),
-            .over = over,
+            .id = make_group_id(number, placed.groups.size()),
+            .area = area,
             .pieces = std::move(pieces),
         });
     }
     return placed;
 }
 
-void check_sound(const Site& site) {
-    if (!sound(site)) {
+void check_site(const Site& site) {
+    if (!is_valid(site)) {
         throw std::invalid_argument("a site is not one that could have been placed");
     }
 }
 
 } // namespace
 
-PlacedSite placed(std::uint32_t number, const Placement& placement) {
-    check_sound(placement.site);
-    return placed_with(number, placement, made_site(placement.site, placement.seed).dungeon, true);
+PlacedSite make_placed_site(std::uint32_t number, const Placement& placement) {
+    check_site(placement.site);
+    return build_placed_site(number, placement,
+                             make_site_dungeon(placement.site, placement.seed).dungeon, true);
 }
 
-PlacedSite placed_outside(std::uint32_t number, const Placement& placement) {
-    check_sound(placement.site);
-    return placed_with(number, placement, site_outside(placement.site), false);
+PlacedSite make_placed_exterior(std::uint32_t number, const Placement& placement) {
+    check_site(placement.site);
+    return build_placed_site(number, placement, make_site_exterior(placement.site), false);
 }
 
-std::vector<world::Sector> columns_over(const Site& site) {
-    const world::Box extent = site_extent(site);
-    const world::Cell high = extent.low + extent.size;
+std::vector<world::Sector> get_site_columns(const Site& site) {
+    const world::Box area = get_site_area(site);
+    const world::Cell high = area.low + area.size;
     std::vector<world::Sector> columns;
-    for (std::int32_t south = world::floor_divide(extent.low.z, world::kSectorCells);
-         south <= world::floor_divide(high.z - 1, world::kSectorCells); ++south) {
-        for (std::int32_t east = world::floor_divide(extent.low.x, world::kSectorCells);
-             east <= world::floor_divide(high.x - 1, world::kSectorCells); ++east) {
+    for (std::int32_t south = world::divide_down(area.low.z, world::kSectorCells);
+         south <= world::divide_down(high.z - 1, world::kSectorCells); ++south) {
+        for (std::int32_t east = world::divide_down(area.low.x, world::kSectorCells);
+             east <= world::divide_down(high.x - 1, world::kSectorCells); ++east) {
             columns.emplace_back(east, 0, south);
         }
     }
@@ -112,108 +106,108 @@ std::vector<world::Sector> columns_over(const Site& site) {
     return columns;
 }
 
-const PlacedSite& Places::add(const Placement& placement) {
-    return put(next_, placement);
+const PlacedSite& PlacedSites::add(const Placement& placement) {
+    return put(next_number_, placement);
 }
 
-const PlacedSite& Places::put(std::uint32_t number, const Placement& placement) {
-    PlacedSite made = placed(number, placement);
-    next_ = std::max(next_, number + 1);
+const PlacedSite& PlacedSites::put(std::uint32_t number, const Placement& placement) {
+    PlacedSite site = make_placed_site(number, placement);
+    next_number_ = std::max(next_number_, number + 1);
     static_cast<void>(remove(number));
-    for (const world::Sector column : columns_over(placement.site)) {
-        over_[column].push_back(number);
+    for (const world::Sector column : get_site_columns(placement.site)) {
+        numbers_by_column_[column].push_back(number);
     }
-    return sites_.insert_or_assign(number, std::move(made)).first->second;
+    return sites_.insert_or_assign(number, std::move(site)).first->second;
 }
 
-bool Places::remove(std::uint32_t number) {
+bool PlacedSites::remove(std::uint32_t number) {
     const auto found = sites_.find(number);
     if (found == sites_.end()) {
         return false;
     }
-    for (const world::Sector column : columns_over(found->second.placement.site)) {
-        std::erase(over_[column], number);
+    for (const world::Sector column : get_site_columns(found->second.placement.site)) {
+        std::erase(numbers_by_column_[column], number);
     }
     sites_.erase(found);
     return true;
 }
 
-const PlacedSite* Places::find_kept(std::uint32_t number) {
-    if (const PlacedSite* here = find(number)) {
-        return here;
+const PlacedSite* PlacedSites::find_or_load(std::uint32_t number) {
+    if (const PlacedSite* loaded = find(number)) {
+        return loaded;
     }
-    if (keeper_ == nullptr || unmade_.contains(number)) {
+    if (storage_ == nullptr || invalid_.contains(number)) {
         return nullptr;
     }
-    const std::optional<Placement> kept = keeper_->kept(number);
-    if (!kept) {
+    const std::optional<Placement> placement = storage_->load(number);
+    if (!placement) {
         return nullptr;
     }
     try {
-        return &put(number, *kept);
+        return &put(number, *placement);
     } catch (const std::exception&) {
-        // A site its dungeon cannot be made in, as a newer rule has it: it
-        // is as if it were not there.
-        unmade_.insert(number);
+        invalid_.insert(number);
         return nullptr;
     }
 }
 
-bool Places::look(world::Cell low, world::Cell high) {
-    if (keeper_ == nullptr) {
+bool PlacedSites::load_area(world::Cell low, world::Cell high) {
+    if (storage_ == nullptr) {
         return false;
     }
-    bool any = false;
-    for (std::int32_t south = world::floor_divide(low.z, world::kSectorCells);
-         south <= world::floor_divide(high.z - 1, world::kSectorCells); ++south) {
-        for (std::int32_t east = world::floor_divide(low.x, world::kSectorCells);
-             east <= world::floor_divide(high.x - 1, world::kSectorCells); ++east) {
+    bool found_new = false;
+    for (std::int32_t south = world::divide_down(low.z, world::kSectorCells);
+         south <= world::divide_down(high.z - 1, world::kSectorCells); ++south) {
+        for (std::int32_t east = world::divide_down(low.x, world::kSectorCells);
+             east <= world::divide_down(high.x - 1, world::kSectorCells); ++east) {
             const world::Sector column(east, 0, south);
-            if (!looked_.insert(column).second) {
+            if (!loaded_columns_.insert(column).second) {
                 continue;
             }
-            for (const std::uint32_t number : keeper_->over(column)) {
-                any = (find(number) == nullptr && find_kept(number) != nullptr) || any;
+            for (const std::uint32_t number : storage_->get_numbers(column)) {
+                found_new =
+                    (find(number) == nullptr && find_or_load(number) != nullptr) || found_new;
             }
         }
     }
-    return any;
+    return found_new;
 }
 
-std::vector<const PlacedSite*> Places::over(world::Cell low, world::Cell high) const {
+std::vector<const PlacedSite*> PlacedSites::find_in_area(world::Cell low, world::Cell high) const {
     std::vector<std::uint32_t> numbers;
-    for (std::int32_t south = world::floor_divide(low.z, world::kSectorCells);
-         south <= world::floor_divide(high.z - 1, world::kSectorCells); ++south) {
-        for (std::int32_t east = world::floor_divide(low.x, world::kSectorCells);
-             east <= world::floor_divide(high.x - 1, world::kSectorCells); ++east) {
-            if (const auto found = over_.find({east, 0, south}); found != over_.end()) {
-                numbers.insert(numbers.end(), found->second.begin(), found->second.end());
+    for (std::int32_t south = world::divide_down(low.z, world::kSectorCells);
+         south <= world::divide_down(high.z - 1, world::kSectorCells); ++south) {
+        for (std::int32_t east = world::divide_down(low.x, world::kSectorCells);
+             east <= world::divide_down(high.x - 1, world::kSectorCells); ++east) {
+            if (const auto sites = numbers_by_column_.find({east, 0, south});
+                sites != numbers_by_column_.end()) {
+                numbers.insert(numbers.end(), sites->second.begin(), sites->second.end());
             }
         }
     }
     std::ranges::sort(numbers);
-    const auto twice = std::ranges::unique(numbers);
-    numbers.erase(twice.begin(), twice.end());
-    std::vector<const PlacedSite*> found;
+    const auto duplicates = std::ranges::unique(numbers);
+    numbers.erase(duplicates.begin(), duplicates.end());
+    std::vector<const PlacedSite*> sites;
     for (const std::uint32_t number : numbers) {
         const PlacedSite& site = sites_.at(number);
-        if (overlap(site.extent, low, high)) {
-            found.push_back(&site);
+        if (is_overlapping(site.area, low, high)) {
+            sites.push_back(&site);
         }
     }
-    return found;
+    return sites;
 }
 
-PlacedNear Places::near(world::Cell low, world::Cell high) const {
-    PlacedNear nearby;
-    for (const PlacedSite* site : over(low, high)) {
+NearbyParts PlacedSites::find_parts_in_area(world::Cell low, world::Cell high) const {
+    NearbyParts nearby;
+    for (const PlacedSite* site : find_in_area(low, high)) {
         for (const PlacedSite::Group& group : site->groups) {
-            if (overlap(group.over, low, high)) {
+            if (is_overlapping(group.area, low, high)) {
                 nearby.groups.push_back(&group);
             }
         }
         for (const world::Portal& portal : site->dungeon.portals) {
-            if (overlap(portal_reach(portal), low, high)) {
+            if (is_overlapping(get_portal_bounds(portal), low, high)) {
                 nearby.portals.push_back(portal);
             }
         }
@@ -221,57 +215,56 @@ PlacedNear Places::near(world::Cell low, world::Cell high) const {
     return nearby;
 }
 
-std::vector<world::Box> Places::extents(world::Cell low, world::Cell high) {
-    static_cast<void>(look(low, high));
-    std::vector<world::Box> extents;
-    for (const PlacedSite* site : over(low, high)) {
-        extents.push_back(site->extent);
+std::vector<world::Box> PlacedSites::get_areas(world::Cell low, world::Cell high) {
+    static_cast<void>(load_area(low, high));
+    std::vector<world::Box> areas;
+    for (const PlacedSite* site : find_in_area(low, high)) {
+        areas.push_back(site->area);
     }
-    return extents;
+    return areas;
 }
 
-std::vector<world::Box> Places::marks(world::Cell low, world::Cell high) {
-    static_cast<void>(look(low, high));
-    std::vector<world::Box> marks;
-    for (const PlacedSite* site : over(low, high)) {
-        for (const world::Box& mark : site_marks(site->placement.site)) {
-            marks.push_back(mark);
+std::vector<world::Box> PlacedSites::get_obstacles(world::Cell low, world::Cell high) {
+    static_cast<void>(load_area(low, high));
+    std::vector<world::Box> obstacles;
+    for (const PlacedSite* site : find_in_area(low, high)) {
+        for (const world::Box& obstacle : get_site_obstacles(site->placement.site)) {
+            obstacles.push_back(obstacle);
         }
     }
-    return marks;
+    return obstacles;
 }
 
 namespace {
 
-bool has(const std::vector<std::uint32_t>& sites, std::uint32_t site) {
+bool has_site(const std::vector<std::uint32_t>& sites, std::uint32_t site) {
     return std::ranges::find(sites, site) != sites.end();
 }
 
 } // namespace
 
-bool went_in(Player& player, std::uint32_t site) {
-    if (has(player.sites_entered, site)) {
+bool add_entered_site(Player& player, std::uint32_t site) {
+    if (has_site(player.sites_entered, site)) {
         return false;
     }
     player.sites_entered.push_back(site);
     return true;
 }
 
-bool came_out(Player& player, std::uint32_t site) {
-    // Gone through it, so gone into it, whether or not that was seen.
-    static_cast<void>(went_in(player, site));
-    if (has(player.sites_finished, site)) {
+bool add_finished_site(Player& player, std::uint32_t site) {
+    static_cast<void>(add_entered_site(player, site));
+    if (has_site(player.sites_finished, site)) {
         return false;
     }
     player.sites_finished.push_back(site);
     return true;
 }
 
-bool sound(const Player& player) {
-    return !has(player.sites_entered, 0) &&
+bool is_valid(const Player& player) {
+    return !has_site(player.sites_entered, 0) &&
            std::ranges::all_of(
                player.sites_finished,
-               [&](std::uint32_t site) { return has(player.sites_entered, site); }) &&
+               [&](std::uint32_t site) { return has_site(player.sites_entered, site); }) &&
            std::ranges::all_of(player.trail.stays, [&](const Stay& stay) {
                return stay.arrival_seconds + std::uint64_t{stay.seconds} <=
                       player.trail.seconds_played;

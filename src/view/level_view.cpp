@@ -46,7 +46,7 @@ std::vector<std::vector<world::Cell>> land_tiles(const world::Land& land, world:
         const land::LandLevel drawn = land::land_level(land, level, round);
         std::vector<world::Cell>& of_level = tiles[static_cast<std::size_t>(level)];
         if (land.levels == 1) {
-            of_level.emplace_back(drawn.x, land.centre.y, drawn.z);
+            of_level.emplace_back(drawn.x, land.center.y, drawn.z);
             break;
         }
         const std::int32_t tile = land::kLandTile * drawn.block;
@@ -56,7 +56,7 @@ std::vector<std::vector<world::Cell>> land_tiles(const world::Land& land, world:
                 const bool in_hole =
                     x >= inner.x && x < inner.x + hole && z >= inner.z && z < inner.z + hole;
                 if (!in_hole) {
-                    of_level.emplace_back(x, land.centre.y, z);
+                    of_level.emplace_back(x, land.center.y, z);
                 }
             }
         }
@@ -70,7 +70,7 @@ namespace {
 // The mesh of one tile, measured from its own corner.
 render::MeshData make_tile(const world::Land& land, const Wanted& wanted) {
     const auto level = static_cast<std::int32_t>(wanted.level);
-    const land::LandLevel drawn = land::land_level(land, level, land.centre);
+    const land::LandLevel drawn = land::land_level(land, level, land.center);
     const bool alone = land.levels == 1;
     const LandPatch patch{
         .land = land,
@@ -189,15 +189,15 @@ std::vector<Wanted> missing(const world::Land& land, world::Cell round,
 // The instance that draws a tile in `views`.
 render::Instance tile_instance(std::size_t level, world::Cell corner, render::MeshId mesh,
                                std::uint32_t views) {
-    const world::Position at = world::position_of(corner);
+    const world::Position at = world::make_position(corner);
     const Anchor anchor = anchor_of(at);
     return {
         .mesh = mesh,
         .group = render::Group::Scenery,
         .views = views,
         .at = anchor.at,
-        .transform =
-            render::transform(to_render(world::from_to(anchor.from, at)), {}, {1.0F, 1.0F, 1.0F}),
+        .transform = render::transform(to_render(world::get_offset(anchor.from, at)), {},
+                                       {1.0F, 1.0F, 1.0F}),
         .color = {},
         .ring = static_cast<std::uint32_t>(level),
     };
@@ -368,7 +368,7 @@ std::vector<render::MeshId> add_all(render::Renderer& renderer,
 // chunk the first of them is in.
 world::Cell origin_of(const std::vector<world::Piece>& pieces) {
     return pieces.empty() ? world::Cell(0, 0, 0)
-                          : world::chunk_of(world::cell_of(pieces.front().at));
+                          : world::get_chunk(world::get_cell(pieces.front().position));
 }
 
 // Makes again, at once, every tile of a land's surface that is drawn and
@@ -395,7 +395,7 @@ LevelMeshes add_meshes(render::Renderer& renderer, const world::Level& level, st
     LevelMeshes meshes = add_piece_meshes(renderer, level);
     meshes.views = views;
     if (level.land) {
-        bring_land(renderer, *level.land, meshes, level.land->centre);
+        bring_land(renderer, *level.land, meshes, level.land->center);
     }
     return meshes;
 }
@@ -448,7 +448,7 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
     // The blocks of ground are stood on, and what is drawn of the ground is
     // the land's surface, in blocks that double in size with each level out.
     const world::Land& land = *level.land;
-    const auto split = level.pieces.begin() + static_cast<std::ptrdiff_t>(land.ground_pieces);
+    const auto split = level.pieces.begin() + static_cast<std::ptrdiff_t>(land.ground_piece_count);
     const LevelMeshes::Placed pieces{
         .meshes = add_all(renderer, piece_meshes({split, level.pieces.end()}, origin)),
         .places = add_all(renderer, place_meshes(level, origin)),
@@ -457,7 +457,7 @@ LevelMeshes add_piece_meshes(render::Renderer& renderer, const world::Level& lev
     return {
         .pieces = {pieces},
         .ground = {},
-        .round = land.centre,
+        .round = land.center,
         .making = {},
         .pool = {},
         .views = 0,
@@ -560,7 +560,7 @@ namespace {
 std::vector<render::FarForm> rings(const LevelMeshes& meshes, const world::Position& looked_at,
                                    const world::Position& measured_from) {
     const auto seen = [&measured_from](const world::Position& position) {
-        return to_render(world::from_to(measured_from, position));
+        return to_render(world::get_offset(measured_from, position));
     };
     std::vector<render::FarForm> rings;
     for (std::size_t level = 0; level < meshes.ground.size(); ++level) {
@@ -613,7 +613,7 @@ Anchor anchor_of(const world::Position& position) {
                 std::int64_t{position.sector.y} * world::kSectorSize,
                 std::int64_t{position.sector.z} * world::kSectorSize,
             },
-        .from = world::position_of(world::first_cell(position.sector)),
+        .from = world::make_position(world::get_first_cell(position.sector)),
     };
 }
 
@@ -671,10 +671,10 @@ std::vector<render::Instance> instances_of(const std::vector<LevelMeshes::Placed
                                            bool places) {
     std::vector<render::Instance> instances;
     for (const LevelMeshes::Placed& what : placed) {
-        const world::Position at = world::position_of(what.origin);
+        const world::Position at = world::make_position(what.origin);
         const Anchor anchor = anchor_of(at);
-        const render::Mat4 transform =
-            render::transform(to_render(world::from_to(anchor.from, at)), {}, {1.0F, 1.0F, 1.0F});
+        const render::Mat4 transform = render::transform(
+            to_render(world::get_offset(anchor.from, at)), {}, {1.0F, 1.0F, 1.0F});
         for (const render::MeshId mesh : places ? what.places : what.meshes) {
             instances.push_back({
                 .mesh = mesh,

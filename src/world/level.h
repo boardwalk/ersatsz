@@ -18,63 +18,38 @@ class MapLand;
 
 namespace world {
 
-// The land that a level is part of, if it is: see land/land.h.
 struct Land {
-    // For the made-up land, where it is centred. For the land of a map,
-    // only where the level starts: a map says where its own land is.
-    Cell centre;
-    // The land of a map, if that is what the land is, or nothing for the
-    // made-up land. Whoever makes the land keeps it for as long as the land
-    // is used.
+    // If the land has a map, this is only where the level starts.
+    Cell center;
+    // Not owned. Null for generated land.
     const land::MapLand* map = nullptr;
-    // The level's own ground reaches this many cells each way from the
-    // centre, in blocks this many cells on a side.
+    // The level's own ground goes this many cells from the center, in blocks
+    // of `block_size` cells.
     std::int32_t reach = 0;
-    std::int32_t block = 0;
-    // How many sizes of block the land is drawn in.
-    std::int32_t levels = 0;
-    // How many of the level's pieces, the first of them, are its blocks of
-    // ground, and how far down those go, in cells.
-    std::size_t ground_pieces = 0;
+    std::int32_t block_size = 0;
+    std::int32_t levels = 0; // the number of block sizes that it is drawn in
+    // The first pieces of the level are its ground, down to `bottom`.
+    std::size_t ground_piece_count = 0;
     std::int32_t bottom = 0;
-    // Where the surface of a map's land is taken away, for a way into the
-    // ground to be cut there: seen from above, a square of the ground that
-    // is wholly inside one of these boxes has no surface, in blocks of any
-    // size, neither drawn nor stood on, and nothing there is in the ground.
-    // Only how far they reach east and south counts. A hole that is to show
-    // exactly is on the corners of the blocks it is to show in.
+    // The surface is left out inside these, so that ways underground can be
+    // cut. Only their extent east and south counts.
     std::vector<Box> holes;
 };
 
-// A way from one place to another at once: a doorway standing upright in
-// the air, which whatever goes through it, from either side, comes out of
-// somewhere else. It goes one way: there is no doorway where it leads, unless
-// another portal is put there. Where it leads need not have been seen first.
-//
-// What goes through comes out as far from where it leads as it was from the
-// doorway, and turned as the portal turns: something a metre east of the
-// middle of the doorway's foot comes out a metre east of `to`, if the portal
-// does not turn, or a metre south if it turns a quarter.
+// A one-way doorway to somewhere else. Both positions are the middle of the
+// doorway's foot.
 struct Portal {
-    // The middle of the doorway's foot.
-    Position at;
-    // Which way the doorway faces, in quarter turns from east towards south;
-    // a doorway facing east is gone through going east or west.
+    Position position;
+    // In quarter turns from east towards south, like `quarter_turns`.
     std::uint8_t facing = 0;
-    // Where the middle of the doorway's foot leads.
     Position to;
-    // How far what goes through is turned, in quarter turns from east towards
-    // south.
-    std::uint8_t turn = 0;
+    std::uint8_t quarter_turns = 0;
 };
 
-// How big a portal's doorway is, in metres.
-constexpr float kPortalWide = 2.0F;
-constexpr float kPortalHigh = 3.0F;
+constexpr float kPortalWidth = 2.0F;
+constexpr float kPortalHeight = 3.0F;
 
-// A direction turned by so many quarter turns about the upright, from east
-// towards south. Exact.
-[[nodiscard]] constexpr Vec3 quarter_turned(Vec3 v, std::uint8_t quarters) {
+[[nodiscard]] constexpr Vec3 rotate_quarters(Vec3 v, std::uint8_t quarters) {
     switch (quarters % 4U) {
     case 1:
         return {-v.z, v.y, v.x};
@@ -87,67 +62,43 @@ constexpr float kPortalHigh = 3.0F;
     }
 }
 
-// Where something at `place` comes out of a portal, if it goes through.
-[[nodiscard]] Position through(const Portal& portal, const Position& place);
+[[nodiscard]] Position get_exit_position(const Portal& portal, const Position& position);
 
-// Where something that came out of a portal at `place` went in: through,
-// the other way.
-[[nodiscard]] Position back_through(const Portal& portal, const Position& place);
+// The reverse of get_exit_position().
+[[nodiscard]] Position get_entry_position(const Portal& portal, const Position& position);
 
-// Whether something whose middle goes from `from` to `to` goes through a
-// portal's doorway on the way.
-[[nodiscard]] bool goes_through(const Portal& portal, const Position& from, const Position& to);
+[[nodiscard]] bool is_portal_crossed(const Portal& portal, const Position& from,
+                                     const Position& to);
 
-// The cells a portal's doorway can be gone through in, whichever way it
-// faces: what has to be near for it to be.
-[[nodiscard]] Box portal_reach(const Portal& portal);
+// The cells in which the doorway can be crossed.
+[[nodiscard]] Box get_portal_bounds(const Portal& portal);
 
-// An object that is to lie in a level when it is begun, or put in a world:
-// its kind, by name, where, and what it carries, by name. What such an object
-// is, and what it does, is for the rule of its kind to say
-// (assets/kinds): to whatever makes a level, it is something to put
-// somewhere.
-struct Content {
+// An object that is in the level at the start. The script of its kind
+// (assets/kinds) gives its values their meaning.
+struct LevelObject {
     std::string kind;
-    Position at;
-    std::vector<std::pair<std::string, std::variant<bool, double, std::string, Vec3>>> carrying;
+    Position position;
+    std::vector<std::pair<std::string, std::variant<bool, double, std::string, Vec3>>> values;
 };
 
 struct Level {
     std::vector<Piece> pieces;
-    // The places there are to be in, beside the open air: every hollow in
-    // the ground. First the rooms and passages, which have a roof over them;
-    // then the hollows that are open to the sky, which are the trench and
-    // the shaft.
+    // Roofed spaces first, then the ones open to the sky.
     std::vector<Space> spaces;
-    // How many of the spaces, the last of them, are open to the sky.
-    std::size_t open_spaces = 0;
-    // The open air: all the air over the field, and the hollows that are
-    // open to it. It is one more place to be in, with the sky for a roof,
-    // and the open hollows are places inside it.
-    Space sky;
-    // The land round about, for a level that is a part of one. Its blocks of
-    // ground are among the pieces, to be stood on; what is drawn of the
-    // ground is the land's surface.
+    std::size_t open_space_count = 0;
+    Space sky; // all the air above the ground
     std::optional<Land> land;
-    // The ways out of it, or on from it, that there are.
     std::vector<Portal> portals;
-    // The objects that lie in it as it begins.
-    std::vector<Content> contents;
-    // Where a player's feet start.
+    std::vector<LevelObject> objects;
     Position start;
-    // Places to stand, in order, that lead from the start to the gold and back
-    // to the start by another way. Tests walk it to prove that the way is
-    // open.
+    // A walk from the start to the gold, and back by another way. Tests use it
+    // to check that the way is open.
     std::vector<Position> circuit;
-    // How many of the circuit's places it takes to reach the gold.
-    std::size_t places_to_gold = 0;
+    std::size_t positions_to_gold = 0;
 };
 
-// Whether one of a level's spaces is open to the sky, and so a place inside
-// the open air.
-[[nodiscard]] constexpr bool open_to_sky(const Level& level, std::size_t space) {
-    return space + level.open_spaces >= level.spaces.size();
+[[nodiscard]] constexpr bool is_open_to_sky(const Level& level, std::size_t space) {
+    return space + level.open_space_count >= level.spaces.size();
 }
 
 } // namespace world

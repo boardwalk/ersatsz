@@ -29,7 +29,7 @@ sim::Input Walker::input(const sim::Simulation& simulation, sim::CharacterId who
     if (circuit_.empty()) {
         return {};
     }
-    world::Vec3 to = world::from_to(character.feet, circuit_.at(next_));
+    world::Vec3 to = world::get_offset(character.feet, circuit_.at(next_));
     float distance = std::sqrt((to.x * to.x) + (to.z * to.z));
     // Carried off by a portal on the way to a place: that is having got there.
     const bool carried = simulation.count_portals_used(who) != portals_;
@@ -37,7 +37,7 @@ sim::Input Walker::input(const sim::Simulation& simulation, sim::CharacterId who
     if (carried || (character.on_ground && distance < kArrive && std::abs(to.y) < 0.5F)) {
         reached_ += 1;
         next_ = (next_ + 1) % circuit_.size();
-        to = world::from_to(character.feet, circuit_.at(next_));
+        to = world::get_offset(character.feet, circuit_.at(next_));
         distance = std::sqrt((to.x * to.x) + (to.z * to.z));
     }
     if (distance < 0.01F) {
@@ -51,7 +51,7 @@ sim::Input Walker::input(const sim::Simulation& simulation, sim::CharacterId who
     // the button while in the air, for the whole height of the jump, and let
     // go for a tick on landing so that the next press counts as a new one.
     const world::Position ahead =
-        world::moved(character.feet, {x * kLookAhead, kLookFrom, z * kLookAhead});
+        world::add_offset(character.feet, {x * kLookAhead, kLookFrom, z * kLookAhead});
     const std::optional<float> ground =
         simulation.measure_ground_below(who, ahead, kLookFrom + kDrop);
     const bool drop = !ground.has_value();

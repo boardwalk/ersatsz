@@ -321,7 +321,7 @@ MapCamera::Shot MapCamera::get_shot() const {
         std::clamp(distance_.value_or(kMapDistance.get()), kMapNearest.get(), kMapFarthest.get());
     const world::Vec3 out(std::cos(pitch) * std::sin(yaw_), std::sin(pitch),
                           std::cos(pitch) * std::cos(yaw_));
-    return {.eye = world::moved(aim_, out * distance), .aim = aim_};
+    return {.eye = world::add_offset(aim_, out * distance), .aim = aim_};
 }
 
 void MapCamera::rotate_by_stick(float right, float up, float seconds) {
@@ -346,7 +346,7 @@ void MapCamera::rotate(Rotation by) {
 
 void FollowCamera::snap_to(const Subject& subject) {
     forget_walls();
-    origin_ = world::moved(subject.feet, {0.0F, kPivotHeight, 0.0F});
+    origin_ = world::add_offset(subject.feet, {0.0F, kPivotHeight, 0.0F});
     last_pivot_ = {};
     east_.reset(0.0F);
     up_.reset(0.0F);
@@ -379,10 +379,10 @@ void FollowCamera::update(const Subject& subject, float seconds) {
         update_settle(subject, seconds);
     }
 
-    const world::Position pivot = world::moved(subject.feet, {0.0F, kPivotHeight, 0.0F});
-    world::Vec3 now = world::from_to(origin_, pivot);
+    const world::Position pivot = world::add_offset(subject.feet, {0.0F, kPivotHeight, 0.0F});
+    world::Vec3 now = world::get_offset(origin_, pivot);
     if (std::hypot(now.x, now.y, now.z) > kMaxOriginDistance) {
-        const world::Vec3 shift = world::from_to(pivot, origin_);
+        const world::Vec3 shift = world::get_offset(pivot, origin_);
         origin_ = pivot;
         now = {};
         last_pivot_ = last_pivot_ + shift;
@@ -414,20 +414,21 @@ FollowCamera::Shot FollowCamera::get_shot() const {
     }
     // Move the eye in without changing the view direction, aiming at the point
     // on that line closest to the original aim.
-    const world::Vec3 way = world::from_to(shot.eye, shot.aim);
+    const world::Vec3 way = world::get_offset(shot.eye, shot.aim);
     const float far = std::sqrt((way.x * way.x) + (way.y * way.y) + (way.z * way.z));
-    shot.eye = world::moved(*wall_origin_, world::from_to(*wall_origin_, shot.eye) * wall_scale_);
+    shot.eye =
+        world::add_offset(*wall_origin_, world::get_offset(*wall_origin_, shot.eye) * wall_scale_);
     if (far > 1.0e-3F) {
         const world::Vec3 along = way * (1.0F / far);
-        const world::Vec3 to_aim = world::from_to(shot.eye, shot.aim);
+        const world::Vec3 to_aim = world::get_offset(shot.eye, shot.aim);
         const float ahead = (to_aim.x * along.x) + (to_aim.y * along.y) + (to_aim.z * along.z);
-        shot.aim = world::moved(shot.eye, along * std::max(ahead, kMinAimDistance));
+        shot.aim = world::add_offset(shot.eye, along * std::max(ahead, kMinAimDistance));
     }
     return shot;
 }
 
 world::Position FollowCamera::get_pivot(const Subject& subject) {
-    return world::moved(subject.feet, {0.0F, kPivotHeight, 0.0F});
+    return world::add_offset(subject.feet, {0.0F, kPivotHeight, 0.0F});
 }
 
 float FollowCamera::get_wall_clearance() {
@@ -440,7 +441,7 @@ float FollowCamera::get_wall_lookahead() {
 
 void FollowCamera::keep_out_of_walls(const world::Position& from, float free, float ahead,
                                      float seconds) {
-    const world::Vec3 out = world::from_to(from, get_unobstructed_shot().eye);
+    const world::Vec3 out = world::get_offset(from, get_unobstructed_shot().eye);
     const float wanted = std::sqrt((out.x * out.x) + (out.y * out.y) + (out.z * out.z));
     const float reach =
         walls_.step(wanted, free, ahead, seconds, kWallEase.get(), kWallRelease.get());
@@ -480,13 +481,13 @@ FollowCamera::Shot FollowCamera::get_raised_shot(float raised) const {
     const Framing frame = get_framing(std::clamp(running_blend_.value, 0.0F, 1.0F),
                                       std::clamp(outdoor_blend_.value, 0.0F, 1.0F));
     const world::Position aim =
-        world::moved(origin_, {east_.value, up_.value + frame.height, south_.value});
+        world::add_offset(origin_, {east_.value, up_.value + frame.height, south_.value});
     float pitch = std::clamp(pitch_ + slope_tilt_.value + (frame.pitch * kDegree) + raised,
                              -89.0F * kDegree, 89.0F * kDegree);
     const float distance = frame.distance * eased_zoom_.value;
     if (const float lined = std::clamp(alignment_.value, 0.0F, 1.0F); lined > 0.0F) {
         // Keep the eye low and high enough to fit through the doorway.
-        const float above = world::from_to(doorway_foot_, aim).y;
+        const float above = world::get_offset(doorway_foot_, aim).y;
         const float lowest = std::asin(std::clamp((kMinEyeHeight - above) / distance, -1.0F, 1.0F));
         const float highest =
             std::asin(std::clamp((kMaxEyeHeight - above) / distance, -1.0F, 1.0F));
@@ -495,7 +496,7 @@ FollowCamera::Shot FollowCamera::get_raised_shot(float raised) const {
     const world::Vec3 out(std::cos(pitch) * std::sin(yaw_), std::sin(pitch),
                           std::cos(pitch) * std::cos(yaw_));
     return {
-        .eye = world::moved(aim, out * distance),
+        .eye = world::add_offset(aim, out * distance),
         .aim = aim,
         .extra_fov = frame.extra_fov * kDegree,
     };
@@ -548,9 +549,11 @@ void FollowCamera::pin_to(float yaw, float pitch, float distance) {
 
 void FollowCamera::move_through(const world::Portal& portal) {
     forget_walls();
-    const auto turned = [&](world::Vec3 v) { return world::quarter_turned(v, portal.turn); };
-    origin_ = world::through(portal, origin_);
-    doorway_foot_ = world::through(portal, doorway_foot_);
+    const auto turned = [&](world::Vec3 v) {
+        return world::rotate_quarters(v, portal.quarter_turns);
+    };
+    origin_ = world::get_exit_position(portal, origin_);
+    doorway_foot_ = world::get_exit_position(portal, doorway_foot_);
     last_pivot_ = turned(last_pivot_);
     const world::Vec3 value = turned({east_.value, up_.value, south_.value});
     const world::Vec3 speed = turned({east_.speed, up_.speed, south_.speed});
@@ -559,7 +562,8 @@ void FollowCamera::move_through(const world::Portal& portal) {
     south_ = {.value = value.z, .speed = speed.z};
     // A quarter turn from east to south turns the yaw a quarter turn back.
     // Turning total_rotation_ too keeps the player's push direction.
-    const float by = -0.5F * std::numbers::pi_v<float> * static_cast<float>(portal.turn % 4U);
+    const float by =
+        -0.5F * std::numbers::pi_v<float> * static_cast<float>(portal.quarter_turns % 4U);
     yaw_ = wrap_angle(yaw_ + by);
     total_rotation_ += by;
     last_heading_ = wrap_angle(last_heading_ + by);

@@ -69,19 +69,19 @@ public:
     // already: the open ones are listed as spaces now, after the roofed.
     void rock(Span span) {
         dungeon_.spaces.insert(dungeon_.spaces.end(), open_.begin(), open_.end());
-        dungeon_.open_spaces = open_.size();
-        dungeon_.sky.boxes.push_back(air_above(box_of(span)));
+        dungeon_.open_space_count = open_.size();
+        dungeon_.sky.boxes.push_back(get_air_above(box_of(span)));
         std::vector<world::Box> solid = {box_of(span)};
         for (const world::Box& hollow : hollows_) {
             std::vector<world::Box> left;
             for (const world::Box& part : solid) {
-                add_without(left, part, hollow);
+                add_parts_outside(left, part, hollow);
             }
             solid = std::move(left);
         }
         const std::int32_t top = base_.y + cells(span.high).y;
         for (const world::Box& part : solid) {
-            dungeon_.pieces.push_back(on_grid(
+            dungeon_.pieces.push_back(make_grid_piece(
                 world::Shape::Box, part,
                 part.low.y + part.size.y == top ? world::Surface::Grass : world::Surface::Stone));
         }
@@ -89,7 +89,7 @@ public:
 
     // A place to stand: feet at this point.
     [[nodiscard]] world::Position place(At at) const {
-        return moved(position_of(base_), {at.x, at.y, at.z});
+        return add_offset(make_position(base_), {at.x, at.y, at.z});
     }
 
     void visit(At at) {
@@ -113,7 +113,7 @@ private:
     }
 
     void add(world::Shape shape, world::Side highest, Span span, world::Surface surface) {
-        dungeon_.pieces.push_back(on_grid(shape, box_of(span), surface, highest));
+        dungeon_.pieces.push_back(make_grid_piece(shape, box_of(span), surface, highest));
     }
 
     world::Cell base_;
@@ -225,7 +225,7 @@ void add_circuit(Builder& build) {
     build.visit({56.0F, -3.0F, 10.0F});
     build.visit({59.0F, -2.0F, 7.0F});
     build.visit({62.0F, -1.0F, 10.0F});
-    build.dungeon().places_to_gold = build.dungeon().circuit.size();
+    build.dungeon().positions_to_gold = build.dungeon().circuit.size();
 
     // Back: off the pillar, through the tunnel to the floor of the pit, up
     // the pit's south ramp, and out the way it came in.

@@ -5,33 +5,22 @@
 #include <cstddef>
 #include <vector>
 
-// The roofed places of the world: the rooms and passages that pieces enclose.
-//
-// Pieces say where the world is solid. A space says where it is hollow under a
-// roof, and which of that hollow belongs together as one place to be in.
-// Nothing collides with a space; it is there to answer "where am I?", which
-// frames the camera as outdoors or not. Whatever is in no space is under the
-// open sky.
 namespace world {
 
+// Air that belongs together as one place, such as a room.
 struct Space {
-    // The air of the space: whatever is in any of these.
     std::vector<Box> boxes;
-    // A space that is everywhere, whatever its boxes say: the open air over
-    // land that has no edge, which goes on further than a box can say.
-    bool everywhere = false;
+    // For open air without an edge.
+    bool is_everywhere = false;
 };
 
-// Whether a point is in the space, or within `margin` metres of it.
-[[nodiscard]] bool inside(const Space& space, const Position& point, float margin = 0.0F);
+// Also true within `margin` metres of the space.
+[[nodiscard]] bool is_inside(const Space& space, const Position& point, float margin = 0.0F);
 
-// The air above a level top, as a box: from the top of `ground` upwards and
-// outwards, far further than anything is ever seen from. It stands for all
-// the air there is over the ground.
-[[nodiscard]] Box air_above(const Box& ground);
+// Goes much further than anyone can see.
+[[nodiscard]] Box get_air_above(const Box& ground);
 
-// Adds to `boxes` the parts of `box` that are outside `hollow`. What is below
-// and above the hollow comes off first, as whole slabs.
-void add_without(std::vector<Box>& boxes, const Box& box, const Box& hollow);
+// Adds the parts of `box` that are outside `hollow`.
+void add_parts_outside(std::vector<Box>& boxes, const Box& box, const Box& hollow);
 
 } // namespace world

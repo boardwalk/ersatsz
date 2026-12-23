@@ -3,7 +3,7 @@
 #include "record/fields.h"
 #include "record/value.h"
 #include "sim/sim.h"
-#include "world/kept.h"
+#include "world/encoding.h"
 
 #include <concepts>
 #include <cstdint>

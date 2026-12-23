@@ -1,13 +1,12 @@
-// What is kept of what has been placed in the world, and of the players it
-// was placed for: see world/kept.h.
 #pragma once
 
 #include "dungeon/kept.h"
 #include "places/places.h"
 #include "places/site.h"
 #include "places/trail.h"
-#include "world/kept.h"
+#include "world/encoding.h"
 
+// Saves and sends sites and players.
 namespace places {
 
 template <typename Fields> void describe(Fields& fields, Site& site) {
@@ -16,8 +15,6 @@ template <typename Fields> void describe(Fields& fields, Site& site) {
     fields("tower", site.tower);
 }
 
-// What is kept of a site that has been placed: where it is, and the seed
-// its dungeon is made from again whenever it is read back.
 template <typename Fields> void describe(Fields& fields, Placement& placement) {
     fields("site", placement.site);
     fields("seed", placement.seed);

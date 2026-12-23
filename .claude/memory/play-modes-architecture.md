@@ -152,7 +152,7 @@ threads.
   against RFC 8949's examples and once against Python's cbor2),
   `record/text.h` (the RFC's diagnostic notation, both ways, exact), and
   `record/fields.h`: a struct lists its fields once in a `describe`
-  function, or gives `encode`/`decode` for another shape. `world/kept.h`
+  function, or gives `encode`/`decode` for another shape. `world/encoding.h`
   has those for the world's things.
 - `ersatsz-store dump|load|get|put|erase FOLDER ...` (tools/store, not
   shipped) looks into any store and changes it as text.

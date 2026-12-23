@@ -122,7 +122,7 @@ void lay_out(sim::Simulation& simulation, const world::Level& level) {
 // How many of a level's own objects are of a kind.
 std::size_t count_of(const world::Level& level, std::string_view kind) {
     return static_cast<std::size_t>(
-        std::ranges::count(level.contents, kind, &world::Content::kind));
+        std::ranges::count(level.objects, kind, &world::LevelObject::kind));
 }
 
 // How many objects of a kind there are in a snapshot.
@@ -193,13 +193,13 @@ Site placed_site(const world::Level& level) {
         std::vector<world::Piece> pieces;
     };
     std::vector<Group> groups;
-    for (auto& [chunk, pieces] : world::by_chunk(level.pieces)) {
+    for (auto& [chunk, pieces] : world::split_by_chunk(level.pieces)) {
         Group group{.id = groups.size(), .low = chunk, .high = chunk, .pieces = pieces};
         for (const world::Piece& piece : pieces) {
-            const world::Bounds bounds = world::bounds(piece);
-            const world::Cell low = world::cell_of(bounds.low);
+            const world::Bounds bounds = world::get_bounds(piece);
+            const world::Cell low = world::get_cell(bounds.low);
             const world::Cell high =
-                world::cell_of(world::moved(bounds.low, bounds.size)) + world::Cell(1, 0, 1);
+                world::get_cell(world::add_offset(bounds.low, bounds.size)) + world::Cell(1, 0, 1);
             group.low = {std::min(group.low.x, low.x), 0, std::min(group.low.z, low.z)};
             group.high = {std::max(group.high.x, high.x), 0, std::max(group.high.z, high.z)};
         }
@@ -224,7 +224,7 @@ Site placed_site(const world::Level& level) {
                     }
                 }
                 for (const world::Portal& portal : portals) {
-                    const world::Box reach = world::portal_reach(portal);
+                    const world::Box reach = world::get_portal_bounds(portal);
                     if (over(low, high, reach.low, reach.low + reach.size)) {
                         placed.portals.push_back(portal);
                     }
@@ -286,8 +286,8 @@ constexpr std::int32_t kCourseWide = 12;
 world::Level course(world::Cell base) {
     world::Level made;
     const auto put = [&](world::Cell low, world::Cell size, world::Shape shape, world::Side high) {
-        made.pieces.push_back(
-            world::on_grid(shape, {.low = base + low, .size = size}, world::Surface::Stone, high));
+        made.pieces.push_back(world::make_grid_piece(shape, {.low = base + low, .size = size},
+                                                     world::Surface::Stone, high));
     };
     const auto block = [&](world::Cell low, world::Cell size) {
         put(low, size, world::Shape::Box, world::Side::East);
@@ -305,29 +305,29 @@ world::Level course(world::Cell base) {
     block({32, 0, 0}, {8, 2, kCourseWide});
     put({40, 0, 0}, {8, 2, kCourseWide}, world::Shape::Ramp, world::Side::West);
     const std::int32_t middle = kCourseWide / 2;
-    made.contents.push_back({
+    made.objects.push_back({
         .kind = "key",
-        .at = world::position_of(base + world::Cell(70, 0, middle)),
-        .carrying = {{"lock", 1.0}},
+        .position = world::make_position(base + world::Cell(70, 0, middle)),
+        .values = {{"lock", 1.0}},
     });
-    made.contents.push_back({
+    made.objects.push_back({
         .kind = "door",
-        .at = world::position_of(base + world::Cell(90, 0, 0)),
-        .carrying = {{"box", world::to_metres({2, 6, kCourseWide})}, {"lock", 1.0}},
+        .position = world::make_position(base + world::Cell(90, 0, 0)),
+        .values = {{"box", world::convert_to_metres({2, 6, kCourseWide})}, {"lock", 1.0}},
     });
     made.portals.push_back({
-        .at = world::position_of(base + world::Cell(120, 0, middle)),
+        .position = world::make_position(base + world::Cell(120, 0, middle)),
         .facing = 0,
-        .to = world::position_of(base + world::Cell(128, 0, middle)),
-        .turn = 0,
+        .to = world::make_position(base + world::Cell(128, 0, middle)),
+        .quarter_turns = 0,
     });
     made.portals.push_back({
-        .at = world::position_of(base + world::Cell(150, 0, middle)),
+        .position = world::make_position(base + world::Cell(150, 0, middle)),
         .facing = 0,
-        .to = world::position_of(base + world::Cell(6, 0, middle)),
-        .turn = 0,
+        .to = world::make_position(base + world::Cell(6, 0, middle)),
+        .quarter_turns = 0,
     });
-    made.start = world::position_of(base + world::Cell(4, 0, middle));
+    made.start = world::make_position(base + world::Cell(4, 0, middle));
     return made;
 }
 
@@ -402,7 +402,7 @@ Journal walked_run(const Site& site, std::size_t ticks, sim::Input (*inputs)(std
         count_sector(journal, in, simulation);
     }
     journal.falls = simulation.count_falls(kWho);
-    journal.walked = world::from_to(site.level.start, simulation.get_character(kWho).feet);
+    journal.walked = world::get_offset(site.level.start, simulation.get_character(kWho).feet);
     return journal;
 }
 
@@ -533,30 +533,32 @@ Mismatches new_simulation_run_across(const Site& site, const Journal& journal,
 bool stands_on_turned() {
     bool good = true;
     const std::array turns = {
-        world::Turn{.x = 0, .y = 1, .z = 0, .w = 3},
-        world::Turn{.x = 1, .y = 3, .z = 0, .w = 12},
+        world::Rotation{.x = 0, .y = 1, .z = 0, .w = 3},
+        world::Rotation{.x = 1, .y = 3, .z = 0, .w = 12},
     };
-    for (const world::Turn turn : turns) {
+    for (const world::Rotation turn : turns) {
         const world::Piece slab = {
             .shape = world::Shape::Box,
             .surface = world::Surface::Stone,
-            .high = world::Side::East,
-            .at = world::moved(world::position_of(world::Cell(40'001, 37, -30'003)),
-                               {0.3F, 0.1F, 0.17F}),
-            .turn = turn,
+            .high_side = world::Side::East,
+            .position = world::add_offset(world::make_position(world::Cell(40'001, 37, -30'003)),
+                                          {0.3F, 0.1F, 0.17F}),
+            .rotation = turn,
             .size = {6.0F, 1.0F, 6.0F},
-            .tops = {},
+            .corner_heights = {},
         };
-        const world::Position top = world::moved(slab.at, world::placed(slab, {3.0F, 1.0F, 3.0F}));
+        const world::Position top =
+            world::add_offset(slab.position, world::rotate(slab.rotation, {3.0F, 1.0F, 3.0F}));
         sim::Simulation simulation({slab});
-        simulation.add_character(kWho, world::moved(top, {0.0F, 1.5F, 0.0F}));
+        simulation.add_character(kWho, world::add_offset(top, {0.0F, 1.5F, 0.0F}));
         for (int tick = 0; tick < 180; ++tick) {
             simulation.step({});
         }
         const sim::CharacterView stood = simulation.get_character(kWho);
-        const bool on_top = stood.on_ground &&
-                            world::inside(slab, world::moved(stood.feet, {0.0F, -0.1F, 0.0F})) &&
-                            !world::inside(slab, world::moved(stood.feet, {0.0F, 0.05F, 0.0F}));
+        const bool on_top =
+            stood.on_ground &&
+            world::is_inside(slab, world::add_offset(stood.feet, {0.0F, -0.1F, 0.0F})) &&
+            !world::is_inside(slab, world::add_offset(stood.feet, {0.0F, 0.05F, 0.0F}));
         if (!on_top) {
             std::fprintf(stderr,
                          "ersatsz-simcheck: the character did not come to rest on a slab turned "
@@ -716,7 +718,7 @@ bool plays_placed(const Site& given, std::size_t ticks, std::size_t events) {
 // the line the key and the doorways are on.
 Site duo_site(world::Cell base) {
     Site site = course_site(base);
-    site.others.starts.push_back(world::moved(site.level.start, {0.0F, 0.0F, 2.0F}));
+    site.others.starts.push_back(world::add_offset(site.level.start, {0.0F, 0.0F, 2.0F}));
     return site;
 }
 
@@ -727,8 +729,9 @@ Site duo_site(world::Cell base) {
 // back, and when it starts from a snapshot.
 bool plays_together(std::size_t ticks, const Journal& alone, const Journal& together) {
     const Site here = duo_site(kCourseBase);
-    bool good = report("two together, in another part of the world",
-                       far_away_run(duo_site(kCourseBase + world::first_cell(kFarAway)), together));
+    bool good =
+        report("two together, in another part of the world",
+               far_away_run(duo_site(kCourseBase + world::get_first_cell(kFarAway)), together));
     good = report("two together, going back and replaying", rollback_run(here, together)) && good;
     good =
         report("two together, loading into a new partition", new_simulation_run(here, together)) &&
@@ -746,12 +749,12 @@ bool plays_together(std::size_t ticks, const Journal& alone, const Journal& toge
     }
     const sim::Snapshot& end = together.snapshots.back();
     const sim::Snapshot::Character& second = end.characters.at(1);
-    const world::Position& door = here.level.contents.back().at;
+    const world::Position& door = here.level.objects.back().position;
     sim::Simulation simulation = simulation_of(here);
     if (!simulation.restore(end)) {
         return false;
     }
-    const float past_door = world::from_to(door, simulation.get_character(kWho + 1).feet).x;
+    const float past_door = world::get_offset(door, simulation.get_character(kWho + 1).feet).x;
     if (count_of(end, "door") != 0 || lying(end, "key") != 0 || held_by(end, second.id) != 0 ||
         second.controller.portals_used != 0 || past_door < 20.0F) {
         std::fprintf(stderr, "ersatsz-simcheck: a door one character opened was not open to "
@@ -769,7 +772,8 @@ Site meet_site(world::Cell base) {
     Site site = course_site(base);
     // How far along the course the line between the two sectors is.
     const world::Cell line(4096 - kCourseBase.x, 0, kCourseWide / 2);
-    site.others.starts.push_back(world::moved(world::position_of(base + line), {0.3F, 0.0F, 0.0F}));
+    site.others.starts.push_back(
+        world::add_offset(world::make_position(base + line), {0.3F, 0.0F, 0.0F}));
     site.others.stand = true;
     site.rules.characters_collide = true;
     return site;
@@ -782,7 +786,7 @@ Site meet_site(world::Cell base) {
 bool plays_meeting(const Journal& met) {
     const Site here = meet_site(kCourseBase);
     bool good = report("two meeting, in another part of the world",
-                       far_away_run(meet_site(kCourseBase + world::first_cell(kFarAway)), met));
+                       far_away_run(meet_site(kCourseBase + world::get_first_cell(kFarAway)), met));
     good = report("two meeting, going back and replaying", rollback_run(here, met)) && good;
     good =
         report("two meeting, loading into a new partition", new_simulation_run(here, met)) && good;
@@ -792,8 +796,8 @@ bool plays_meeting(const Journal& met) {
     }
     const sim::CharacterView walker = simulation.get_character(kWho);
     const sim::CharacterView stander = simulation.get_character(kWho + 1);
-    const float apart = world::from_to(walker.feet, stander.feet).x;
-    const world::Vec3 shoved = world::from_to(here.others.starts.front(), stander.feet);
+    const float apart = world::get_offset(walker.feet, stander.feet).x;
+    const world::Vec3 shoved = world::get_offset(here.others.starts.front(), stander.feet);
     if (walker.feet.sector == stander.feet.sector || apart < 2.0F * sim::kCharacterRadius ||
         apart > (2.0F * sim::kCharacterRadius) + 0.1F || std::hypot(shoved.x, shoved.z) > 0.01F) {
         std::fprintf(stderr,
@@ -806,7 +810,7 @@ bool plays_meeting(const Journal& met) {
     for (int tick = 0; tick < 60; ++tick) {
         simulation.step({{kWho, course_walk(0)}});
     }
-    if (world::from_to(simulation.get_character(kWho).feet, stander.feet).x > -1.0F) {
+    if (world::get_offset(simulation.get_character(kWho).feet, stander.feet).x > -1.0F) {
         std::fprintf(stderr, "ersatsz-simcheck: a character did not go through another once "
                              "they were solid no longer\n");
         good = false;
@@ -880,12 +884,12 @@ bool baddie_chases() {
     constexpr int kMidway = 150;
     const world::Cell base(4096 - 12, 40, -2000);
     const std::vector<world::Piece> floor = {
-        world::on_grid(world::Shape::Box,
-                       {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
-                       world::Surface::Stone, world::Side::East),
+        world::make_grid_piece(world::Shape::Box,
+                               {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
+                               world::Surface::Stone, world::Side::East),
     };
-    const world::Position start = world::position_of(base + world::Cell(4, 0, 10));
-    const world::Position lair = world::position_of(base + world::Cell(24, 0, 10));
+    const world::Position start = world::make_position(base + world::Cell(4, 0, 10));
+    const world::Position lair = world::make_position(base + world::Cell(24, 0, 10));
     const sim::Rules rules = {.characters_collide = true};
     sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
     tell(simulation, game::make_object_message("baddie", lair, {{"walks", true}}));
@@ -903,8 +907,8 @@ bool baddie_chases() {
         return false;
     }
     const world::Vec3 off =
-        world::from_to(came.front().position, simulation.get_character(kWho).feet);
-    const world::Vec3 shoved = world::from_to(start, simulation.get_character(kWho).feet);
+        world::get_offset(came.front().position, simulation.get_character(kWho).feet);
+    const world::Vec3 shoved = world::get_offset(start, simulation.get_character(kWho).feet);
     bool good = true;
     if (std::hypot(off.x, off.z) > 1.5F || std::hypot(off.x, off.z) < 0.6F ||
         std::hypot(shoved.x, shoved.z) > 0.01F) {
@@ -930,7 +934,7 @@ bool baddie_chases() {
     // it is there while the character is still high over it, and then
     // gone.
     static_cast<void>(simulation.remove_character(kWho));
-    simulation.add_character(kWho, world::moved(came.front().position, {0.0F, 3.0F, 0.0F}));
+    simulation.add_character(kWho, world::add_offset(came.front().position, {0.0F, 3.0F, 0.0F}));
     simulation.step({}, rules);
     const bool there_yet = baddies_of(simulation).size() == 1;
     for (int tick = 0; tick < 60; ++tick) {
@@ -1024,10 +1028,10 @@ bool turns_are_whole(const std::vector<world::Piece>& floor, const world::Positi
 // when the character is back. A simulation that keeps nothing itself has
 // it only when it is given it.
 bool columns_rest(const std::vector<world::Piece>& floor, const world::Position& at) {
-    const world::Position far = world::moved(at, {4.0F * world::kSectorSize, 0.0F, 0.0F});
+    const world::Position far = world::add_offset(at, {4.0F * world::kSectorSize, 0.0F, 0.0F});
     sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
     tell(simulation, game::make_object_message("key", at, {{"lock", 7.0}}));
-    simulation.add_character(kWho, world::moved(at, {3.0F, 0.0F, 0.0F}));
+    simulation.add_character(kWho, world::add_offset(at, {3.0F, 0.0F, 0.0F}));
     const auto put_at = [&](sim::Simulation& which, const world::Position& where) {
         static_cast<void>(which.remove_character(kWho));
         which.add_character(kWho, where);
@@ -1046,13 +1050,13 @@ bool columns_rest(const std::vector<world::Piece>& floor, const world::Position&
     following.set_storage(sim::get_empty_storage());
     const bool followed =
         following.restore(simulation.save()) && following.hash() == simulation.hash();
-    put_at(simulation, world::moved(at, {3.0F, 0.0F, 0.0F}));
+    put_at(simulation, world::add_offset(at, {3.0F, 0.0F, 0.0F}));
     const std::vector<sim::ObjectInfo> back = simulation.get_objects();
-    put_at(following, world::moved(at, {3.0F, 0.0F, 0.0F}));
+    put_at(following, world::add_offset(at, {3.0F, 0.0F, 0.0F}));
     const bool without = following.get_objects().empty();
     put_at(following, far);
     static_cast<void>(following.remove_character(kWho));
-    following.add_character(kWho, world::moved(at, {3.0F, 0.0F, 0.0F}));
+    following.add_character(kWho, world::add_offset(at, {3.0F, 0.0F, 0.0F}));
     for (const sim::ColumnContents& column : columns) {
         following.load_column(column);
     }
@@ -1082,11 +1086,11 @@ bool columns_rest(const std::vector<world::Piece>& floor, const world::Position&
 bool objects_are_owned() {
     const world::Cell base(4096 - 12, 40, -1900);
     const std::vector<world::Piece> floor = {
-        world::on_grid(world::Shape::Box,
-                       {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
-                       world::Surface::Stone, world::Side::East),
+        world::make_grid_piece(world::Shape::Box,
+                               {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
+                               world::Surface::Stone, world::Side::East),
     };
-    const world::Position at = world::position_of(base + world::Cell(4, 0, 10));
+    const world::Position at = world::make_position(base + world::Cell(4, 0, 10));
     constexpr sim::CharacterId kOther = kWho + 1;
     sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
     tell(simulation, game::make_object_message("key", at, {{"lock", 7.0}}));
@@ -1135,11 +1139,11 @@ bool objects_are_owned() {
            "a character that is back does not hold just what it held");
     // Laid down, it is the other's to take.
     simulation.put_object(simulation.get_held_objects(kWho).front().id,
-                          world::moved(at, {12.0F, 0.0F, 0.0F}));
+                          world::add_offset(at, {12.0F, 0.0F, 0.0F}));
     steps(2);
     expect(lying(simulation.save(), "key") == 1, "an object laid down does not lie there");
     static_cast<void>(simulation.remove_character(kOther));
-    simulation.add_character(kOther, world::moved(at, {12.0F, 0.0F, 0.0F}));
+    simulation.add_character(kOther, world::add_offset(at, {12.0F, 0.0F, 0.0F}));
     steps(2);
     simulation.step(using_all(simulation));
     expect(keys() == 1 && simulation.get_held_objects(kOther).size() == 1 &&
@@ -1161,16 +1165,16 @@ bool objects_are_owned() {
 bool objects_are_put_down() {
     const world::Cell base(600, 40, -1700);
     const std::vector<world::Piece> floor = {
-        world::on_grid(world::Shape::Box,
-                       {.low = base + world::Cell(0, -2, 0), .size = {20, 2, 20}},
-                       world::Surface::Stone, world::Side::East),
+        world::make_grid_piece(world::Shape::Box,
+                               {.low = base + world::Cell(0, -2, 0), .size = {20, 2, 20}},
+                               world::Surface::Stone, world::Side::East),
     };
-    const world::Position at = world::position_of(base + world::Cell(10, 0, 10));
+    const world::Position at = world::make_position(base + world::Cell(10, 0, 10));
     constexpr sim::CharacterId kOther = kWho + 1;
     sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
     tell(simulation, game::make_object_message("key", at, {{"lock", 4.0}}));
     simulation.add_character(kWho, at);
-    simulation.add_character(kOther, world::moved(at, {1.2F, 0.0F, 0.0F}));
+    simulation.add_character(kOther, world::add_offset(at, {1.2F, 0.0F, 0.0F}));
     simulation.step({});
     simulation.step({});
     bool good = true;
@@ -1188,8 +1192,8 @@ bool objects_are_put_down() {
     };
     // Lying on the floor, so far before a character that is over it.
     const auto lies_before = [&](const sim::CharacterView& by, float far) {
-        const world::Vec3 off = world::from_to(by.feet, seen().position);
-        const float over = world::from_to(at, seen().position).y;
+        const world::Vec3 off = world::get_offset(by.feet, seen().position);
+        const float over = world::get_offset(at, seen().position).y;
         return seen().id == key && seen().owner == 0 && std::abs(over) < 0.05F &&
                std::hypot(off.x - (by.facing.x * far), off.z - (by.facing.z * far)) < 0.01F;
     };
@@ -1207,7 +1211,7 @@ bool objects_are_put_down() {
     // From the air; and from past the floor's edge, over nothing.
     const auto put = [&](world::Vec3 off) {
         std::vector<sim::Object> holding = simulation.remove_character(kOther);
-        simulation.add_character(kOther, world::moved(at, off), std::move(holding));
+        simulation.add_character(kOther, world::add_offset(at, off), std::move(holding));
         const sim::CharacterView from = simulation.get_character(kOther);
         simulation.step({{kOther, {.drop = key}}});
         return from;
@@ -1220,7 +1224,7 @@ bool objects_are_put_down() {
     // Again, from the edge of the floor, five metres from its middle.
     const world::Vec3 out = simulation.get_character(kOther).facing;
     std::vector<sim::Object> none = simulation.remove_character(kOther);
-    simulation.add_character(kOther, world::moved(seen().position, {0.0F, 0.0F, 0.5F}),
+    simulation.add_character(kOther, world::add_offset(seen().position, {0.0F, 0.0F, 0.5F}),
                              std::move(none));
     simulation.step({{kOther, {.use = key}}});
     const sim::CharacterView edge = put(out * 4.8F);
@@ -1239,11 +1243,11 @@ bool objects_are_put_down() {
 bool objects_are_used() {
     const world::Cell base(600, 40, -1800);
     const std::vector<world::Piece> floor = {
-        world::on_grid(world::Shape::Box,
-                       {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
-                       world::Surface::Stone, world::Side::East),
+        world::make_grid_piece(world::Shape::Box,
+                               {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
+                               world::Surface::Stone, world::Side::East),
     };
-    const world::Position at = world::position_of(base + world::Cell(10, 0, 10));
+    const world::Position at = world::make_position(base + world::Cell(10, 0, 10));
     constexpr sim::CharacterId kOther = kWho + 1;
     sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
     const auto lay = [&](std::string_view kind, double lock, float east) {
@@ -1252,7 +1256,7 @@ bool objects_are_used() {
             sim::set_value(carrying, "box", world::Vec3(1.0F, 3.0F, 1.0F));
         }
         tell(simulation,
-             game::make_object_message(std::string(kind), world::moved(at, {east, 0.0F, 0.0F}),
+             game::make_object_message(std::string(kind), world::add_offset(at, {east, 0.0F, 0.0F}),
                                        std::move(carrying)));
     };
     const auto lock_of = [&](std::optional<sim::ObjectId> id) {
@@ -1262,7 +1266,8 @@ bool objects_are_used() {
     };
     const auto put = [&](float east) {
         std::vector<sim::Object> holding = simulation.remove_character(kWho);
-        simulation.add_character(kWho, world::moved(at, {east, 0.0F, 0.0F}), std::move(holding));
+        simulation.add_character(kWho, world::add_offset(at, {east, 0.0F, 0.0F}),
+                                 std::move(holding));
         simulation.step({});
         simulation.step({});
     };
@@ -1282,7 +1287,7 @@ bool objects_are_used() {
     lay("door", 1.0, 9.0F);
     lay("door", 2.0, 12.0F);
     simulation.add_character(kWho, at);
-    simulation.add_character(kOther, world::moved(at, {9.0F, 0.0F, -1.0F}));
+    simulation.add_character(kOther, world::add_offset(at, {9.0F, 0.0F, -1.0F}));
     simulation.step({{kWho, {.move_x = 1}}});
     simulation.step({});
     const float facing = simulation.get_character(kWho).facing.x;
@@ -1336,11 +1341,11 @@ bool objects_are_a_sites() {
     // All of it over one column of sectors.
     const world::Cell base(600, 40, -1900);
     const std::vector<world::Piece> floor = {
-        world::on_grid(world::Shape::Box,
-                       {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
-                       world::Surface::Stone, world::Side::East),
+        world::make_grid_piece(world::Shape::Box,
+                               {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
+                               world::Surface::Stone, world::Side::East),
     };
-    const world::Position at = world::position_of(base + world::Cell(4, 0, 10));
+    const world::Position at = world::make_position(base + world::Cell(4, 0, 10));
     sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
     const auto lay = [&](std::string_view kind, double site, double index, float east) {
         sim::Values carrying = {{"lock", 0.0}, {"index", index}, {"site", site}};
@@ -1348,7 +1353,7 @@ bool objects_are_a_sites() {
             sim::set_value(carrying, "box", world::Vec3(1.0F, 3.0F, 1.0F));
         }
         tell(simulation,
-             game::make_object_message(std::string(kind), world::moved(at, {east, 0.0F, 0.0F}),
+             game::make_object_message(std::string(kind), world::add_offset(at, {east, 0.0F, 0.0F}),
                                        std::move(carrying)));
     };
     const auto steps = [&](int ticks) {
@@ -1402,7 +1407,7 @@ bool objects_are_a_sites() {
 int run(std::size_t ticks) {
     const physics::Runtime runtime;
     const Site here = course_site(kCourseBase);
-    const Site far_away = course_site(kCourseBase + world::first_cell(kFarAway));
+    const Site far_away = course_site(kCourseBase + world::get_first_cell(kFarAway));
     const Journal journal = walked_run(here, ticks, course_walk);
     bool good = report("in another part of the world", far_away_run(far_away, journal));
     good = report("going back and replaying", rollback_run(here, journal)) && good;

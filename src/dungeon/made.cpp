@@ -706,7 +706,7 @@ public:
     }
 
     [[nodiscard]] world::Position position(world::Cell cell) const {
-        return position_of(base_ + cell);
+        return make_position(base_ + cell);
     }
 
     // A roofed space made of these boxes of air.
@@ -727,7 +727,8 @@ public:
 
     // Something standing in a hollow.
     void thing(const RoomThing& thing) {
-        things_.push_back(on_grid(thing.shape, placed(thing.box), thing.surface, thing.high));
+        things_.push_back(
+            make_grid_piece(thing.shape, placed(thing.box), thing.surface, thing.high));
     }
 
     // Fills a block with rock wherever no hollow is, with the field on top
@@ -741,7 +742,7 @@ public:
     void rock(const world::Box& block, const std::optional<world::Box>& within = std::nullopt,
               bool field = true) {
         open_places();
-        dungeon_.sky.boxes.push_back(air_above(placed(block)));
+        dungeon_.sky.boxes.push_back(get_air_above(placed(block)));
         std::vector<world::Box> solid;
         if (within) {
             std::vector<world::Box> outside = {*within};
@@ -758,8 +759,8 @@ public:
         for (const world::Box& part : solid) {
             const bool grass = field && part.low.y + part.size.y == top;
             dungeon_.pieces.push_back(
-                on_grid(world::Shape::Box, placed(part),
-                        grass ? world::Surface::Grass : world::Surface::Stone));
+                make_grid_piece(world::Shape::Box, placed(part),
+                                grass ? world::Surface::Grass : world::Surface::Stone));
         }
         dungeon_.pieces.insert(dungeon_.pieces.end(), things_.begin(), things_.end());
     }
@@ -787,7 +788,7 @@ private:
             dungeon_.spaces.push_back({.boxes = {placed(hollow)}});
             dungeon_.sky.boxes.push_back(placed(hollow));
         }
-        dungeon_.open_spaces = open_.size();
+        dungeon_.open_space_count = open_.size();
     }
 
     // What is left of some boxes of rock when some hollows are cut out of
@@ -797,7 +798,7 @@ private:
         for (const world::Box& hollow : hollows) {
             std::vector<world::Box> left;
             for (const world::Box& part : solid) {
-                add_without(left, part, hollow);
+                add_parts_outside(left, part, hollow);
             }
             solid = std::move(left);
         }
@@ -1177,7 +1178,7 @@ private:
     // side and floor to roof, just outside the doorway of the way's first
     // room, where the passage is always level.
     void add_locks() {
-        std::vector<world::Content>& contents = carver_.dungeon().contents;
+        std::vector<world::LevelObject>& contents = carver_.dungeon().objects;
         contents.resize(2 * plan_.keys.size());
         for (std::size_t way = 0; way < plan_.ways.size(); ++way) {
             const std::size_t lock = plan_.ways.at(way).lock;
@@ -1200,13 +1201,13 @@ private:
             const auto which = static_cast<double>(lock);
             contents.at(2 * lock) = {
                 .kind = "key",
-                .at = carver_.position(key_at(lock)),
-                .carrying = {{"lock", which}},
+                .position = carver_.position(key_at(lock)),
+                .values = {{"lock", which}},
             };
             contents.at((2 * lock) + 1) = {
                 .kind = "door",
-                .at = world::position_of(door.low),
-                .carrying = {{"box", world::to_metres(door.size)}, {"lock", which}},
+                .position = world::make_position(door.low),
+                .values = {{"box", world::convert_to_metres(door.size)}, {"lock", which}},
             };
         }
     }
@@ -1241,10 +1242,10 @@ private:
         const auto [before, last] = to_gold();
         const world::Cell along = last - before;
         carver_.dungeon().portals.push_back({
-            .at = carver_.position(last),
+            .position = carver_.position(last),
             .facing = std::abs(along.x) >= std::abs(along.z) ? std::uint8_t{0} : std::uint8_t{1},
             .to = carver_.position(to),
-            .turn = 0,
+            .quarter_turns = 0,
         });
     }
 
@@ -1318,7 +1319,7 @@ private:
                                        ? world::Cell(along.x < 0 ? -kGoldReach : kGoldReach, 0, 0)
                                        : world::Cell(0, 0, along.z < 0 ? -kGoldReach : kGoldReach);
         carver_.visit(onto + beyond);
-        carver_.dungeon().places_to_gold = carver_.dungeon().circuit.size();
+        carver_.dungeon().positions_to_gold = carver_.dungeon().circuit.size();
         carver_.dungeon().circuit.push_back(after);
     }
 
@@ -1377,14 +1378,14 @@ world::Level piece_trial(const RoomPiece& piece, world::Cell low) {
         const bool last = at + 1 == piece.gold.size();
         carver.visit(piece.gold.at(at) + world::Cell(0, last ? kGoldHigh : 0, 0));
     }
-    carver.dungeon().places_to_gold = carver.dungeon().circuit.size();
+    carver.dungeon().positions_to_gold = carver.dungeon().circuit.size();
     return std::move(carver.dungeon());
 }
 
 } // namespace
 
 world::Position made_mouth(const world::Box& envelope) {
-    return position_of(envelope.low + mouth_of(lattice_of(envelope)));
+    return make_position(envelope.low + mouth_of(lattice_of(envelope)));
 }
 
 world::Box cutting_air(const world::Box& envelope, const Cutting& cutting) {

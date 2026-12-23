@@ -38,14 +38,14 @@ namespace game {
 
 // The state of the world besides its level.
 struct WorldState {
-    std::unique_ptr<places::Places> places;
+    std::unique_ptr<places::PlacedSites> places;
     // As loaded, until the simulation takes them.
     std::optional<sim::ObjectsState> objects;
     // Keeps other processes out. Declared before the store, so that it is
     // released after the store closes.
     std::optional<files::Claim> claim;
     std::unique_ptr<store::Store> store;
-    std::unique_ptr<places::SitesKept> stored_sites;
+    std::unique_ptr<places::SiteStorage> stored_sites;
     // Maps each site to the columns it was last stored under. `unsaved` is
     // since the last save, and `changed` since the world was opened.
     std::map<std::uint32_t, std::vector<world::Sector>> unsaved_sites;

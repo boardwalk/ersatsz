@@ -7,9 +7,9 @@
 
 namespace game {
 
-sim::PlacedSource make_site_lookup(const places::Places& places) {
+sim::PlacedSource make_site_lookup(const places::PlacedSites& places) {
     return [&places](world::Cell low, world::Cell high) {
-        const places::PlacedNear near = places.near(low, high);
+        const places::NearbyParts near = places.find_parts_in_area(low, high);
         sim::PlacedPieces placed;
         for (const places::PlacedSite::Group* group : near.groups) {
             placed.groups.push_back({.id = group->id, .pieces = group->pieces});
@@ -35,7 +35,7 @@ FollowerWorld::FollowerWorld(world::Level level, sim::Kinds kinds) : level_(std:
                                          ? make_land_ground(*level_.land)
                                          : sim::GroundSource();
     simulation_ = std::make_unique<Simulation>(level_.pieces, ground, level_.portals,
-                                               make_site_lookup(places_), std::move(kinds));
+                                               make_site_lookup(placed_sites_), std::move(kinds));
     // The host sends what a column contains as it wakes, and the ids it may
     // use.
     simulation_->set_storage(sim::get_empty_storage());
@@ -45,7 +45,7 @@ FollowerWorld::FollowerWorld(world::Level level, sim::Kinds kinds) : level_(std:
 void FollowerWorld::update_sites() {
     if (level_.land) {
         level_.land->holes.clear();
-        for (const auto& [number, placed] : places_.sites()) {
+        for (const auto& [number, placed] : placed_sites_.get_sites()) {
             level_.land->holes.push_back(placed.hole);
         }
     }
@@ -54,13 +54,13 @@ void FollowerWorld::update_sites() {
 
 bool FollowerWorld::put_site(const SiteAdded& sited) {
     // Skip sites that are already the same.
-    if (const places::PlacedSite* existing = places_.find(sited.number);
+    if (const places::PlacedSite* existing = placed_sites_.find(sited.number);
         existing != nullptr && existing->placement == sited.placement) {
         return true;
     }
     try {
         // A site's number and placement always give the same site.
-        static_cast<void>(places_.put(sited.number, sited.placement));
+        static_cast<void>(placed_sites_.put(sited.number, sited.placement));
     } catch (const std::exception&) {
         // This build cannot make the dungeon.
         return false;
@@ -98,7 +98,7 @@ bool FollowerWorld::apply_change(const Change& change) {
     } else if (const auto* site = std::get_if<SiteAdded>(&change)) {
         return put_site(*site);
     } else if (const auto* removed_site = std::get_if<SiteRemoved>(&change);
-               removed_site != nullptr && places_.remove(removed_site->number)) {
+               removed_site != nullptr && placed_sites_.remove(removed_site->number)) {
         update_sites();
     }
     return true;
@@ -131,22 +131,22 @@ void FollowerWorld::keep_only(const std::vector<PartId>& parts) {
 bool FollowerWorld::copy_from(const FollowerWorld& other) {
     // Usually the sites are the same already, and nothing is rebuilt.
     std::vector<std::uint32_t> removed;
-    for (const auto& [number, each] : places_.sites()) {
-        if (other.places_.find(number) == nullptr) {
+    for (const auto& [number, each] : placed_sites_.get_sites()) {
+        if (other.placed_sites_.find(number) == nullptr) {
             removed.push_back(number);
         }
     }
     bool changed = !removed.empty();
     for (const std::uint32_t number : removed) {
-        static_cast<void>(places_.remove(number));
+        static_cast<void>(placed_sites_.remove(number));
     }
-    for (const auto& [number, each] : other.places_.sites()) {
-        const places::PlacedSite* existing = places_.find(number);
+    for (const auto& [number, each] : other.placed_sites_.get_sites()) {
+        const places::PlacedSite* existing = placed_sites_.find(number);
         if (existing != nullptr && existing->placement == each.placement) {
             continue;
         }
         try {
-            static_cast<void>(places_.put(number, each.placement));
+            static_cast<void>(placed_sites_.put(number, each.placement));
         } catch (const std::exception&) {
             return false;
         }

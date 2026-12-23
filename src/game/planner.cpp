@@ -76,13 +76,13 @@ void push_position(lua_State* L, const world::Position& at) {
 
 // `height` is in cells.
 world::Position get_middle(const world::Box& over, std::int32_t height) {
-    return world::position_of(
+    return world::make_position(
         {over.low.x + (over.size.x / 2), height, over.low.z + (over.size.z / 2)});
 }
 
 // Horizontal distance in metres.
 double get_distance(const world::Position& from, const world::Position& to) {
-    const world::Vec3 way = world::from_to(from, to);
+    const world::Vec3 way = world::get_offset(from, to);
     return std::hypot(static_cast<double>(way.x), static_cast<double>(way.z));
 }
 
@@ -98,7 +98,7 @@ Square make_square(world::Cell middle, std::int32_t reach) {
 }
 
 world::Position get_middle(const places::PlacedSite& site) {
-    return get_middle(site.extent, site.placement.site.cutting.ramp_top);
+    return get_middle(site.area, site.placement.site.cutting.ramp_top);
 }
 
 bool is_inside(const world::Box& box, world::Cell at) {
@@ -146,10 +146,10 @@ struct Planner::ScriptApi {
         } else if (name == "flying") {
             lua_pushboolean(L, player.flying ? 1 : 0);
         } else if (name == "inside") {
-            const world::Cell at = world::cell_of(player.at);
+            const world::Cell at = world::get_cell(player.at);
             const Square here = make_square(at, 0);
             const std::vector<const places::PlacedSite*> over =
-                get_planner(L).access_.get_places().over(here.low, here.high);
+                get_planner(L).access_.get_placed_sites().find_in_area(here.low, here.high);
             const auto in = std::ranges::find_if(over, [&](const places::PlacedSite* site) {
                 return is_inside(site->placement.site.envelope, at);
             });
@@ -175,7 +175,8 @@ struct Planner::ScriptApi {
     static int get_place_field(lua_State* L) {
         const std::uint32_t number = get_value<std::uint32_t>(L, 1, kPlaceTag, "a place");
         const std::string_view name = luaL_checkstring(L, 2);
-        const places::PlacedSite* site = get_planner(L).access_.get_places().find_kept(number);
+        const places::PlacedSite* site =
+            get_planner(L).access_.get_placed_sites().find_or_load(number);
         if (site == nullptr) {
             luaL_error(L, "place %u is there no longer", number);
         }
@@ -186,7 +187,7 @@ struct Planner::ScriptApi {
         } else if (name == "at") {
             push_position(L, get_middle(*site));
         } else if (name == "out") {
-            push_position(L, world::position_of(site->placement.site.cutting.exit));
+            push_position(L, world::make_position(site->placement.site.cutting.exit));
         } else {
             luaL_error(L, "a place has no %s", lua_tostring(L, 2));
         }
@@ -200,16 +201,16 @@ struct Planner::ScriptApi {
         if (name == "kind") {
             lua_pushlstring(L, spot.kind->name.data(), spot.kind->name.size());
         } else if (name == "at") {
-            push_position(L, get_middle(spot.room.over,
-                                        world::floor_divide(spot.room.high, world::kStepsPerCell)));
+            push_position(L, get_middle(spot.room.area, world::divide_down(spot.room.highest,
+                                                                           world::kStepsPerCell)));
         } else if (name == "noticed") {
-            lua_pushnumber(L, static_cast<double>(spot.noticed));
+            lua_pushnumber(L, static_cast<double>(spot.noticed_seconds));
         } else if (name == "seen") {
-            lua_pushboolean(L, spot.seen ? 1 : 0);
+            lua_pushboolean(L, spot.is_in_sight ? 1 : 0);
         } else if (name == "faces") {
-            lua_pushboolean(L, spot.faces ? 1 : 0);
+            lua_pushboolean(L, spot.is_facing ? 1 : 0);
         } else if (name == "uneven") {
-            lua_pushnumber(L, static_cast<double>(spot.room.high - spot.room.low) /
+            lua_pushnumber(L, static_cast<double>(spot.room.highest - spot.room.lowest) /
                                   static_cast<double>(world::kStepsPerMetre));
         } else {
             luaL_error(L, "a spot has no %s", lua_tostring(L, 2));
@@ -220,11 +221,11 @@ struct Planner::ScriptApi {
     static int find_near(lua_State* L) {
         const world::Position at = get_position_at(L, 2);
         const double metres = std::clamp(luaL_checknumber(L, 3), 0.0, kMaxSearchDistance);
-        places::Places& places = get_planner(L).access_.get_places();
-        const Square area = make_square(world::cell_of(at), convert_to_cells(metres));
-        static_cast<void>(places.look(area.low, area.high));
+        places::PlacedSites& places = get_planner(L).access_.get_placed_sites();
+        const Square area = make_square(world::get_cell(at), convert_to_cells(metres));
+        static_cast<void>(places.load_area(area.low, area.high));
         std::vector<std::pair<double, std::uint32_t>> found;
-        for (const places::PlacedSite* site : places.over(area.low, area.high)) {
+        for (const places::PlacedSite* site : places.find_in_area(area.low, area.high)) {
             if (const double distance = get_distance(at, get_middle(*site)); distance <= metres) {
                 found.emplace_back(distance, site->number);
             }
@@ -241,43 +242,43 @@ struct Planner::ScriptApi {
     static int find_spots(lua_State* L) {
         Planner& planner = get_planner(L);
         luaL_checktype(L, 2, LUA_TTABLE);
-        std::vector<const places::Kind*> kinds;
+        std::vector<const places::SiteKind*> kinds;
         for (int i = 1; i <= lua_objlen(L, 2); ++i) {
             lua_rawgeti(L, 2, i);
             const char* name = luaL_checkstring(L, -1);
-            const places::Kind* kind = places::kind_of(name);
+            const places::SiteKind* kind = places::find_kind(name);
             if (kind == nullptr) {
                 luaL_error(L, "there is no kind of place called %s", name);
             }
             kinds.push_back(kind);
             lua_pop(L, 1);
         }
-        const world::Cell from = world::cell_of(get_position_at(L, 3));
+        const world::Cell from = world::get_cell(get_position_at(L, 3));
         const std::int32_t nearest = convert_to_cells(luaL_checknumber(L, 4));
         const std::int32_t furthest = std::max(nearest, convert_to_cells(luaL_checknumber(L, 5)));
         // Anything further away cannot get in the way.
         const Square area = make_square(from, 2 * furthest);
-        places::Search search{
+        places::SpotSearch search{
             .land = planner.access_.get_land(),
             .kinds = std::move(kinds),
             .from = from,
-            .nearest = nearest,
-            .furthest = furthest,
-            .taken = planner.access_.get_places().extents(area.low, area.high),
-            .remembered =
-                planner.access_.find_remembered(from, furthest + places::kStandsOutWithin),
+            .min_distance = nearest,
+            .max_distance = furthest,
+            .occupied = planner.access_.get_placed_sites().get_areas(area.low, area.high),
+            .viewpoints =
+                planner.access_.find_remembered(from, furthest + places::kMaxNoticeDistance),
         };
         planner.turn_->pending =
-            work::aside([search = std::move(search)] { return search.look(); });
+            work::aside([search = std::move(search)] { return search.find_spots(); });
         return lua_yield(L, 0);
     }
 
     static int find_way(lua_State* L) {
         Planner& planner = get_planner(L);
-        const world::Cell from = world::cell_of(get_position_at(L, 2));
+        const world::Cell from = world::get_cell(get_position_at(L, 2));
         const std::shared_ptr<SpotState> spot =
             get_value<std::shared_ptr<SpotState>>(L, 3, kSpotTag, "a spot");
-        const world::Cell middle = world::cell_of(get_middle(spot->spot.room.over, 0));
+        const world::Cell middle = world::get_cell(get_middle(spot->spot.room.area, 0));
         const std::int32_t distance =
             std::max(std::abs(middle.x - from.x), std::abs(middle.z - from.z));
         const Square area =
@@ -285,10 +286,12 @@ struct Planner::ScriptApi {
         planner.turn_->way_target = spot;
         planner.turn_->pending =
             work::aside([land = planner.access_.get_land(), from, room = spot->spot.room,
-                         marks = planner.access_.get_places().marks(
+                         obstacles = planner.access_.get_placed_sites().get_obstacles(
                              area.low, area.high)]() -> std::optional<places::Site> {
-                std::optional<places::Site> site = places::site_in(land, room);
-                return site && places::way_to(land, from, *site, marks) ? site : std::nullopt;
+                std::optional<places::Site> site = places::make_site(land, room);
+                return site && places::find_way_to_site(land, from, *site, obstacles)
+                           ? site
+                           : std::nullopt;
             });
         return lua_yield(L, 0);
     }
@@ -439,28 +442,30 @@ void Planner::report_once(const std::string& what) {
 }
 
 std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
-    const world::Box& area = held.spot.room.over;
-    const world::Cell margin(places::kApart, 0, places::kApart);
-    if (!access_.get_places().extents(area.low - margin, area.low + area.size + margin).empty()) {
+    const world::Box& area = held.spot.room.area;
+    const world::Cell margin(places::kMinGap, 0, places::kMinGap);
+    if (!access_.get_placed_sites()
+             .get_areas(area.low - margin, area.low + area.size + margin)
+             .empty()) {
         return std::nullopt;
     }
     if (!held.site) {
-        held.site = places::site_in(access_.get_land(), held.spot.room);
+        held.site = places::make_site(access_.get_land(), held.spot.room);
     }
     if (!held.site) {
         return std::nullopt;
     }
     std::uint32_t number = 0;
     try {
-        number = access_.get_places()
-                     .add({.site = *held.site, .seed = places::site_seed(*held.site)})
+        number = access_.get_placed_sites()
+                     .add({.site = *held.site, .seed = places::make_site_seed(*held.site)})
                      .number;
     } catch (const std::exception& error) {
         logging::warn(kLog, "could not make a dungeon in a spot: {}", error.what());
         return std::nullopt;
     }
     logging::info(kLog, "placed {} {}, on ground seen for {:.0f} s", held.spot.kind->name, number,
-                  held.spot.noticed);
+                  held.spot.noticed_seconds);
     if (turn_) {
         turn_->placed_count += 1;
     }

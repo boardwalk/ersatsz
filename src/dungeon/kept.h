@@ -1,8 +1,8 @@
-// What the things a dungeon is made from are kept as: see world/kept.h.
+// What the things a dungeon is made from are kept as: see world/encoding.h.
 #pragma once
 
 #include "dungeon/made.h"
-#include "world/kept.h"
+#include "world/encoding.h"
 
 namespace dungeon {
 

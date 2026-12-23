@@ -141,7 +141,7 @@ public:
                 return;
             }
             if (place_ == nullptr ? get_column(position) == column_
-                                  : get_length(world::from_to(*place_, position)) <= reach) {
+                                  : get_length(world::get_offset(*place_, position)) <= reach) {
                 ids.push_back(id);
             }
         };
@@ -165,7 +165,8 @@ public:
 
     [[nodiscard]] world::Vec3 get_offset_to(ObjectId other) const override {
         const std::optional<ObjectInfo> info = find_object(other);
-        return place_ != nullptr && info ? world::from_to(*place_, info->position) : world::Vec3();
+        return place_ != nullptr && info ? world::get_offset(*place_, info->position)
+                                         : world::Vec3();
     }
 
     [[nodiscard]] std::vector<ObjectId> get_held_objects(ObjectId holder) const override {
@@ -211,7 +212,7 @@ public:
                 .id = id,
                 .kind = std::string(kind),
                 .owner = place != nullptr ? 0 : std::get<ObjectId>(destination),
-                .position = place != nullptr ? world::normalized(*place) : world::Position(),
+                .position = place != nullptr ? world::normalize(*place) : world::Position(),
                 .values = std::move(values),
                 .velocity = {},
             });
@@ -507,7 +508,7 @@ void Objects::restore_column(ColumnObjects saved, const std::vector<ObjectId>& c
     restored.ids.restore(std::move(saved.ids));
     for (Object& each : saved.objects) {
         if (each.owner == 0) {
-            each.position = world::normalized(each.position);
+            each.position = world::normalize(each.position);
             if (get_column(each.position) != saved.column) {
                 continue;
             }
@@ -580,7 +581,7 @@ void Objects::load_column(ColumnContents contents) {
             }
             each = owner->second;
         }
-        return each->owner == 0 && get_column(world::normalized(each->position)) == contents.column;
+        return each->owner == 0 && get_column(world::normalize(each->position)) == contents.column;
     };
     std::vector<ObjectId> to_add;
     for (const auto& [id, each] : new_objects) {
@@ -596,7 +597,7 @@ void Objects::load_column(ColumnContents contents) {
         const auto found = std::ranges::lower_bound(to_add, each.id);
         if (found != to_add.end() && *found == each.id) {
             to_add.erase(found);
-            each.position = each.owner == 0 ? world::normalized(each.position) : world::Position();
+            each.position = each.owner == 0 ? world::normalize(each.position) : world::Position();
             insert(std::move(each));
         }
     }
@@ -604,7 +605,7 @@ void Objects::load_column(ColumnContents contents) {
 
 void Objects::send_to_partition(const world::Position& position, std::string name, Values values) {
     column_messages_.push_back({
-        .column = get_column(world::normalized(position)),
+        .column = get_column(world::normalize(position)),
         .message = {.from = 0, .name = std::move(name), .values = std::move(values)},
     });
 }
@@ -613,7 +614,7 @@ void Objects::put_object(ObjectId id, const world::Position& position) {
     if (find_object(id) != nullptr) {
         Object object = take(id);
         object.owner = 0;
-        object.position = world::normalized(position);
+        object.position = world::normalize(position);
         insert(std::move(object));
     }
 }
@@ -804,7 +805,7 @@ bool Objects::can_apply(const TurnRequests& turn) const {
                std::ranges::find(created, id) != created.end();
     };
     const auto is_near = [&](const world::Position& position) {
-        return is_same_or_beside(turn.column, get_column(world::normalized(position)));
+        return is_same_or_beside(turn.column, get_column(world::normalize(position)));
     };
     const auto can_give = [&](const Give& give) {
         if (const ObjectId* to = std::get_if<ObjectId>(&give.destination)) {
@@ -851,7 +852,7 @@ void Objects::apply(TurnRequests turn) {
             if (const world::Position* position =
                     std::get_if<world::Position>(&give->destination)) {
                 object.owner = 0;
-                object.position = world::normalized(*position);
+                object.position = world::normalize(*position);
             } else {
                 object.owner = std::get<ObjectId>(give->destination);
                 object.position = {};
@@ -930,7 +931,7 @@ namespace {
 // of an object.
 world::Vec3 get_reach_offset(const world::Position& feet, const Object& object) {
     world::Vec3 offset =
-        world::from_to(world::moved(feet, {0.0F, kUseFrom, 0.0F}), object.position);
+        world::get_offset(world::add_offset(feet, {0.0F, kUseFrom, 0.0F}), object.position);
     const Value* box = find_value(object.values, kBox);
     if (const auto* size = box != nullptr ? std::get_if<world::Vec3>(box) : nullptr) {
         const auto nearest = [](float low, float length) {
@@ -950,7 +951,7 @@ std::optional<ObjectId> Objects::find_usable_object(const world::Position& feet,
     constexpr float kAtFeet = 0.5F;
     std::optional<ObjectId> found;
     float nearest = kUseReach;
-    const world::Sector center = get_column(world::normalized(feet));
+    const world::Sector center = get_column(world::normalize(feet));
     for (const auto& [column, each] : columns_) {
         if (!is_awake_beside(center, column)) {
             continue;
@@ -1077,7 +1078,7 @@ void Objects::update_motion(ObjectId id, const world::Position& position, world:
         return;
     }
     found->velocity = velocity;
-    const world::Position normalized = world::normalized(position);
+    const world::Position normalized = world::normalize(position);
     const world::Sector old_column = get_column(found->position);
     if (get_column(normalized) == old_column) {
         found->position = normalized;

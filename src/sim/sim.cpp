@@ -102,7 +102,7 @@ world::Sector get_column(world::Sector sector) {
 }
 
 world::Cell get_chunk(const world::Position& position) {
-    const world::Cell chunk = world::chunk_of(world::cell_of(position));
+    const world::Cell chunk = world::get_chunk(world::get_cell(position));
     return {chunk.x, 0, chunk.z};
 }
 
@@ -111,7 +111,8 @@ bool is_same(const world::Position& a, const world::Position& b) {
 }
 
 bool is_same(const world::Portal& a, const world::Portal& b) {
-    return is_same(a.at, b.at) && is_same(a.to, b.to) && a.facing == b.facing && a.turn == b.turn;
+    return is_same(a.position, b.position) && is_same(a.to, b.to) && a.facing == b.facing &&
+           a.quarter_turns == b.quarter_turns;
 }
 
 // The shape is measured from `corner`.
@@ -123,15 +124,15 @@ struct GroundShape {
 // `at` is the piece's position from the origin of the shapes.
 void add_shape(JPH::StaticCompoundShapeSettings& shapes, const world::Piece& piece,
                world::Vec3 at) {
-    if (piece.shape == world::Shape::Box && piece.turn == world::Turn{}) {
+    if (piece.shape == world::Shape::Box && piece.rotation == world::Rotation{}) {
         const JPH::Vec3 half = convert_to_jolt(piece.size * 0.5F);
         shapes.AddShape(convert_to_jolt(at) + half, JPH::Quat::sIdentity(),
                         new JPH::BoxShape(half));
         return;
     }
     JPH::Array<JPH::Vec3> points;
-    for (const world::Vec3 point : world::corners(piece)) {
-        points.push_back(convert_to_jolt(world::placed(piece, point)));
+    for (const world::Vec3 point : world::get_corners(piece)) {
+        points.push_back(convert_to_jolt(world::rotate(piece.rotation, point)));
     }
     const JPH::ShapeSettings::ShapeResult hull = JPH::ConvexHullShapeSettings(points).Create();
     if (hull.HasError()) {
@@ -161,14 +162,14 @@ GroundShape make_group(const std::vector<world::Piece>& pieces) {
     if (pieces.empty()) {
         return {.shape = nullptr, .corner = {}};
     }
-    world::Cell from = world::chunk_of(world::cell_of(pieces.front().at));
+    world::Cell from = world::get_chunk(world::get_cell(pieces.front().position));
     for (const world::Piece& piece : pieces) {
-        from.y = std::min(from.y, world::cell_of(world::bounds(piece).low).y);
+        from.y = std::min(from.y, world::get_cell(world::get_bounds(piece).low).y);
     }
     JPH::StaticCompoundShapeSettings shapes;
     shapes.SetEmbedded();
     for (const world::Piece& piece : pieces) {
-        add_shape(shapes, piece, world::from_to(world::position_of(from), piece.at));
+        add_shape(shapes, piece, world::get_offset(world::make_position(from), piece.position));
     }
     return {.shape = shapes.Create().Get(), .corner = from};
 }
@@ -179,13 +180,14 @@ struct SharedShapes {
                  PlacedSource nearby_, std::vector<world::Portal> portals_)
         : ground_source(std::move(ground_)), placed_source(std::move(nearby_)),
           portals(std::move(portals_)) {
-        for (const auto& [chunk, chunk_pieces] : world::by_chunk(pieces)) {
+        for (const auto& [chunk, chunk_pieces] : world::split_by_chunk(pieces)) {
             JPH::StaticCompoundShapeSettings shapes;
             shapes.SetEmbedded();
             for (const world::Piece& piece : chunk_pieces) {
-                add_shape(shapes, piece, world::from_to(world::position_of(chunk), piece.at));
+                add_shape(shapes, piece,
+                          world::get_offset(world::make_position(chunk), piece.position));
                 lowest_start_cell =
-                    std::min(lowest_start_cell, world::cell_of(world::bounds(piece).low).y);
+                    std::min(lowest_start_cell, world::get_cell(world::get_bounds(piece).low).y);
             }
             start_chunks.push_back({.chunk = chunk, .shape = shapes.Create().Get()});
         }
@@ -237,7 +239,7 @@ struct SharedShapes {
         }
         world::Cell from(chunk.x, std::numeric_limits<std::int32_t>::max(), chunk.z);
         for (const world::Piece& piece : chunk_ground.pieces) {
-            from.y = std::min(from.y, world::cell_of(world::bounds(piece).low).y);
+            from.y = std::min(from.y, world::get_cell(world::get_bounds(piece).low).y);
         }
         if (surface) {
             from.y = std::min(from.y, chunk_ground.faces.from.y);
@@ -245,12 +247,12 @@ struct SharedShapes {
         JPH::StaticCompoundShapeSettings shapes;
         shapes.SetEmbedded();
         for (const world::Piece& piece : chunk_ground.pieces) {
-            add_shape(shapes, piece, world::from_to(world::position_of(from), piece.at));
+            add_shape(shapes, piece, world::get_offset(world::make_position(from), piece.position));
         }
         if (surface) {
             add_surface(shapes, chunk_ground.faces,
-                        world::from_to(world::position_of(from),
-                                       world::position_of(chunk_ground.faces.from)));
+                        world::get_offset(world::make_position(from),
+                                          world::make_position(chunk_ground.faces.from)));
         }
         return {.shape = shapes.Create().Get(), .corner = from};
     }
@@ -398,7 +400,8 @@ std::string save_body(const JPH::CharacterVirtual& body) {
 class Partition {
 public:
     Partition(SharedShapes& shared, world::Sector column)
-        : shared_(shared), column_(column), origin_(world::position_of(world::first_cell(column))) {
+        : shared_(shared), column_(column),
+          origin_(world::make_position(world::get_first_cell(column))) {
         physics_.Init(kMostBodies, 0, 4096, 4096, broad_phase_layers_, layer_vs_broad_phase_,
                       layer_vs_layer_);
         // The same pieces must always get the same ids, or machines would
@@ -463,12 +466,12 @@ public:
         character.controller = transfer.controller;
         static_cast<void>(restore_body(*character.body, transfer.body));
         if (transfer.through_portal) {
-            const world::Vec3 position = world::from_to(origin_, transfer.position);
+            const world::Vec3 position = world::get_offset(origin_, transfer.position);
             character.body->SetPosition(convert_to_jolt(position));
             character.controller.safe_position = position;
         } else {
             // Exact, because origins are whole sectors apart.
-            const world::Vec3 shift = world::from_to(origin_, old_origin);
+            const world::Vec3 shift = world::get_offset(origin_, old_origin);
             character.body->SetPosition(character.body->GetPosition() + convert_to_jolt(shift));
             character.controller.safe_position = character.controller.safe_position + shift;
         }
@@ -509,7 +512,7 @@ public:
 
     [[nodiscard]] std::optional<float> measure_ground_below(const world::Position& from,
                                                             float reach) const {
-        return measure_ground_below(world::from_to(origin_, from), reach);
+        return measure_ground_below(world::get_offset(origin_, from), reach);
     }
 
     [[nodiscard]] std::optional<world::Position>
@@ -518,24 +521,24 @@ public:
         const world::Vec3 offset(character.facing.x * kDropBefore, 0.0F,
                                  character.facing.z * kDropBefore);
         const float clear = measure_clear_distance(
-            world::moved(character.feet, {0.0F, kDropOver, 0.0F}), offset, kDropRound);
+            world::add_offset(character.feet, {0.0F, kDropOver, 0.0F}), offset, kDropRound);
         const std::optional<world::Position> ahead =
-            find_ground(world::moved(character.feet, offset * (clear / kDropBefore)));
+            find_ground(world::add_offset(character.feet, offset * (clear / kDropBefore)));
         const bool is_level =
-            below && ahead && std::abs(world::from_to(*below, *ahead).y) <= kDropStep;
+            below && ahead && std::abs(world::get_offset(*below, *ahead).y) <= kDropStep;
         return is_level ? ahead : below;
     }
 
     [[nodiscard]] std::optional<world::Position> find_ground(const world::Position& feet) const {
-        const world::Position from = world::moved(feet, {0.0F, kDropFrom, 0.0F});
+        const world::Position from = world::add_offset(feet, {0.0F, kDropFrom, 0.0F});
         const float reach = kDropFrom + kDropReach;
-        const JPH::RRayCast ray(convert_to_jolt(world::from_to(origin_, from)),
+        const JPH::RRayCast ray(convert_to_jolt(world::get_offset(origin_, from)),
                                 JPH::Vec3(0.0F, -reach, 0.0F));
         JPH::RayCastResult hit;
         if (!physics_.GetNarrowPhaseQuery().CastRay(ray, hit, StillLayers(), StillBodies())) {
             return std::nullopt;
         }
-        return world::moved(from, {0.0F, -hit.mFraction * reach, 0.0F});
+        return world::add_offset(from, {0.0F, -hit.mFraction * reach, 0.0F});
     }
 
     [[nodiscard]] float measure_clear_distance(const world::Position& from, world::Vec3 offset,
@@ -549,7 +552,7 @@ public:
         ball.SetEmbedded();
         const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
             &ball, JPH::Vec3::sReplicate(1.0F),
-            JPH::RMat44::sTranslation(convert_to_jolt(world::from_to(origin_, from))),
+            JPH::RMat44::sTranslation(convert_to_jolt(world::get_offset(origin_, from))),
             convert_to_jolt(offset));
         const JPH::ShapeCastSettings settings;
         JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
@@ -583,7 +586,7 @@ public:
             if (std::abs(sector.x - column_.x) > 1 || std::abs(sector.z - column_.z) > 1) {
                 continue;
             }
-            const JPH::Vec3 position = convert_to_jolt(world::from_to(origin_, other.feet));
+            const JPH::Vec3 position = convert_to_jolt(world::get_offset(origin_, other.feet));
             const auto found = nearby_bodies_.find(other.id);
             JPH::Ref<JPH::CharacterVirtual> body;
             if (found != nearby_bodies_.end()) {
@@ -621,7 +624,7 @@ public:
             const JPH::Vec3 half = convert_to_jolt(box.size * 0.5F);
             const JPH::Ref<JPH::Shape> shape = new JPH::BoxShape(half);
             solid_bodies_.push_back(add_body(
-                shape, world::from_to(origin_, box.corner) + convert_from_jolt(half), id++));
+                shape, world::get_offset(origin_, box.corner) + convert_from_jolt(half), id++));
         }
         if (!solid_boxes_.empty()) {
             physics_.OptimizeBroadPhase();
@@ -819,20 +822,20 @@ private:
     }
 
     [[nodiscard]] world::Vec3 get_corner(world::Cell cell) const {
-        return world::from_to(origin_, world::position_of(cell));
+        return world::get_offset(origin_, world::make_position(cell));
     }
 
     [[nodiscard]] world::Position get_feet(const Character& character) const {
-        return world::moved(origin_, convert_from_jolt(character.body->GetPosition()));
+        return world::add_offset(origin_, convert_from_jolt(character.body->GetPosition()));
     }
 
     [[nodiscard]] std::int32_t get_slot(world::Cell chunk) const {
-        const world::Cell offset = chunk - world::first_cell(column_);
+        const world::Cell offset = chunk - world::get_first_cell(column_);
         return (((offset.z / world::kChunkCells) + kGroundChunks) * kSlotsAcross) +
                (offset.x / world::kChunkCells) + kGroundChunks;
     }
     [[nodiscard]] world::Cell get_chunk_in_slot(std::int32_t slot) const {
-        const world::Cell first = world::first_cell(column_);
+        const world::Cell first = world::get_first_cell(column_);
         return {first.x + (((slot % kSlotsAcross) - kGroundChunks) * world::kChunkCells), 0,
                 first.z + (((slot / kSlotsAcross) - kGroundChunks) * world::kChunkCells)};
     }
@@ -906,13 +909,13 @@ private:
         }
         const world::Vec3 lift(0.0F, kCharacterHalfHeight + kCharacterRadius, 0.0F);
         const world::Position old_feet = get_feet(character);
-        const world::Position from = world::moved(origin_, before + lift);
-        const world::Position to = world::moved(old_feet, lift);
+        const world::Position from = world::add_offset(origin_, before + lift);
+        const world::Position to = world::add_offset(old_feet, lift);
         const world::Portal* entered = nullptr;
         const std::vector<world::Portal>& level_portals = shared_.portals;
         for (const std::vector<world::Portal>* portals : {&level_portals, &placed_portals_}) {
             for (const world::Portal& portal : *portals) {
-                if (entered == nullptr && world::goes_through(portal, from, to)) {
+                if (entered == nullptr && world::is_portal_crossed(portal, from, to)) {
                     entered = &portal;
                 }
             }
@@ -920,18 +923,18 @@ private:
         if (entered == nullptr) {
             return;
         }
-        const world::Position exit = world::through(*entered, old_feet);
-        const world::Vec3 velocity = world::quarter_turned(
-            convert_from_jolt(character.body->GetLinearVelocity()), entered->turn);
+        const world::Position exit = world::get_exit_position(*entered, old_feet);
+        const world::Vec3 velocity = world::rotate_quarters(
+            convert_from_jolt(character.body->GetLinearVelocity()), entered->quarter_turns);
         character.body->SetLinearVelocity(convert_to_jolt(velocity));
         Controller& controller = character.controller;
-        controller.facing = world::quarter_turned(controller.facing, entered->turn);
+        controller.facing = world::rotate_quarters(controller.facing, entered->quarter_turns);
         controller.portals_used += 1;
         if (get_column(exit.sector) != column_) {
             character.portal_exit = exit;
             return;
         }
-        const world::Vec3 new_position = world::from_to(origin_, exit);
+        const world::Vec3 new_position = world::get_offset(origin_, exit);
         character.body->SetPosition(convert_to_jolt(new_position));
         controller.safe_position = new_position;
     }
@@ -1005,10 +1008,10 @@ public:
         if (column_of_character_.contains(id)) {
             throw std::invalid_argument("a character is in the simulation already");
         }
-        const world::Position at = world::normalized(spawn);
+        const world::Position at = world::normalize(spawn);
         const world::Sector column = get_column(at.sector);
         Partition& partition = open_partition(column);
-        partition.add_character(id, world::from_to(partition.get_origin(), at));
+        partition.add_character(id, world::get_offset(partition.get_origin(), at));
         column_of_character_[id] = column;
         objects_.add_held_objects(id, std::move(held_objects));
         update_surroundings();
@@ -1109,7 +1112,7 @@ public:
         }
         for (const CharacterTransfer& transfer : transfers) {
             const world::Position old_origin =
-                world::position_of(world::first_cell(transfer.from_column));
+                world::make_position(world::get_first_cell(transfer.from_column));
             const world::Sector column = get_column(transfer.position.sector);
             open_partition(column).receive_character(transfer, old_origin);
             column_of_character_[transfer.id] = column;
@@ -1363,7 +1366,7 @@ private:
             if (!column_of_character_.contains(id)) {
                 const world::Sector column = get_column(place.sector);
                 Partition& partition = open_partition(column);
-                partition.add_character(id, world::from_to(partition.get_origin(), place));
+                partition.add_character(id, world::get_offset(partition.get_origin(), place));
                 column_of_character_[id] = column;
             }
         }

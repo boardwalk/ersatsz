@@ -187,8 +187,8 @@ private:
     // Where a place is in the mesh: so many steps east and south of the
     // patch's corner, at a height in steps above the sea.
     [[nodiscard]] render::Vec3 position(std::int64_t x, std::int64_t z, float height) const {
-        const world::Vec3 from = world::to_metres(world::Cell(patch_.x, 0, patch_.z) -
-                                                  world::Cell(origin_.x, 0, origin_.z));
+        const world::Vec3 from = world::convert_to_metres(world::Cell(patch_.x, 0, patch_.z) -
+                                                          world::Cell(origin_.x, 0, origin_.z));
         return {from.x + metres(x), height - lift(), from.z + metres(z)};
     }
 
@@ -368,7 +368,7 @@ private:
         const render::Vec3 north = ways_up[0] + ((ways_up[1] - ways_up[0]) * u);
         const render::Vec3 south = ways_up[2] + ((ways_up[3] - ways_up[2]) * u);
         return {
-            .height = drawn.value_or(world::ridged_top(heights, u, v)),
+            .height = drawn.value_or(world::interpolate_top(heights, u, v)),
             .normal = render::normalize(north + ((south - north) * v)),
             .east = static_cast<float>(place.x - from_x) / static_cast<float>(across),
             .south = static_cast<float>(place.z - from_z) / static_cast<float>(across),
@@ -399,7 +399,7 @@ private:
         }
         const std::int32_t block = coarse.block();
         const bool light =
-            (world::floor_divide(patch_.x, block) + k + world::floor_divide(patch_.z, block) + l) %
+            (world::divide_down(patch_.x, block) + k + world::divide_down(patch_.z, block) + l) %
                 2 ==
             0;
         return ground_color(land::ground_surface(tops, block), light);
@@ -486,8 +486,8 @@ private:
             square.corners.at(corner) = &fine_.ground(at_i, at_j);
             square.rise.at(corner) = rise(at_i, at_j);
         }
-        const bool light = (world::floor_divide(patch_.x, patch_.block) + i +
-                            world::floor_divide(patch_.z, patch_.block) + j) %
+        const bool light = (world::divide_down(patch_.x, patch_.block) + i +
+                            world::divide_down(patch_.z, patch_.block) + j) %
                                2 ==
                            0;
         if (!land::may_be_cut(square, patch_.hollows)) {

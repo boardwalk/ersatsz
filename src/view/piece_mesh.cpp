@@ -127,14 +127,14 @@ using Polygon = std::vector<render::Vec3>;
 class Mesher {
 public:
     Mesher(world::Cell origin, const std::vector<world::Piece>& pieces)
-        : from_(world::position_of(origin)) {
+        : from_(world::make_position(origin)) {
         // The lowest and highest the pieces reach, to shade their tops by
         // height.
         low_ = std::numeric_limits<float>::max();
         high_ = std::numeric_limits<float>::lowest();
         for (const world::Piece& piece : pieces) {
-            const world::Bounds bounds = world::bounds(piece);
-            const float bottom = world::from_to(from_, bounds.low).y;
+            const world::Bounds bounds = world::get_bounds(piece);
+            const float bottom = world::get_offset(from_, bounds.low).y;
             low_ = std::min(low_, bottom);
             high_ = std::max(high_, bottom + bounds.size.y);
         }
@@ -142,15 +142,15 @@ public:
 
     [[nodiscard]] render::MeshData mesh_of(const world::Piece& piece) const {
         render::MeshData mesh;
-        const world::Vec3 at = world::from_to(from_, piece.at);
-        for (const world::Face& face : world::faces(piece)) {
+        const world::Vec3 at = world::get_offset(from_, piece.position);
+        for (const world::Face& face : world::get_faces(piece)) {
             Polygon corners;
             for (const world::Vec3 corner : face.corners) {
-                const world::Vec3 point = at + world::placed(piece, corner);
+                const world::Vec3 point = at + world::rotate(piece.rotation, corner);
                 corners.emplace_back(point.x, point.y, point.z);
             }
-            add_whole(mesh, piece.surface, face.top, std::move(corners),
-                      to_render(world::turned(piece.turn, face.out)));
+            add_whole(mesh, piece.surface, face.is_top, std::move(corners),
+                      to_render(world::rotate(piece.rotation, face.normal)));
         }
         return mesh;
     }

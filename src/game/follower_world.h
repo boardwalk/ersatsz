@@ -13,7 +13,7 @@ namespace game {
 sim::GroundSource make_land_ground(const world::Land& land);
 
 // `places` must outlive the result.
-sim::PlacedSource make_site_lookup(const places::Places& places);
+sim::PlacedSource make_site_lookup(const places::PlacedSites& places);
 
 // A client's copy of the world, kept in step by the host's changes and inputs.
 // A physics::Runtime and the land's map must outlive it.
@@ -48,7 +48,7 @@ private:
     void update_sites();
 
     world::Level level_;
-    places::Places places_;
+    places::PlacedSites placed_sites_;
     std::unique_ptr<Simulation> simulation_;
 };
 
