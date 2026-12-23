@@ -43,8 +43,8 @@
 
 #include "bot/walker.h"
 #include "dungeon/first.h"
-#include "dungeon/made.h"
-#include "dungeon/room_pieces.h"
+#include "dungeon/generator.h"
+#include "dungeon/room_designs.h"
 #include "game/object_messages.h"
 #include "land/land.h"
 #include "physics/runtime.h"
@@ -104,7 +104,7 @@ struct Site {
 };
 
 Site site_at(world::Cell base) {
-    return {.level = dungeon::first_dungeon(base), .ground = {}, .nearby = {}};
+    return {.level = dungeon::make_first_dungeon(base), .ground = {}, .nearby = {}};
 }
 
 // Has the world say something to a simulation, as the game's host does; and
@@ -608,10 +608,10 @@ Walked walk(const world::Level& dungeon, const world::Position& start,
 // come to, the last of them to the way out, which puts the bot back where it
 // began; no drop can be climbed; and no door can be got through without its
 // key. Counts its drops and doors.
-bool plays(const dungeon::MadeDungeon& made, const char* what, std::uint64_t seed,
+bool plays(const dungeon::GeneratedDungeon& made, const char* what, std::uint64_t seed,
            std::size_t& drops, std::size_t& doors) {
     bool good = true;
-    const world::Level& dungeon = made.dungeon;
+    const world::Level& dungeon = made.level;
     const Walked round = walk(dungeon, dungeon.start, dungeon.circuit, kMadeTicks);
     if (!round.round || round.portals != 1 || round.doors != count_of(dungeon, "door")) {
         std::fprintf(stderr,
@@ -647,11 +647,12 @@ bool plays(const dungeon::MadeDungeon& made, const char* what, std::uint64_t see
 // each by itself, the bot follows every path of the piece out and back.
 bool walks_room_pieces() {
     bool good = true;
-    const std::vector<world::Level> trials = dungeon::room_piece_trials(dungeon::kFirstDungeonBase);
+    const std::vector<world::Level> trials =
+        dungeon::make_design_test_levels(dungeon::kFirstDungeonBase);
     for (std::size_t piece = 0; piece < trials.size(); ++piece) {
         const world::Level& trial = trials.at(piece);
         if (!walk(trial, trial.start, trial.circuit, kMadeTicks).round) {
-            const std::string name(dungeon::room_pieces().at(piece).name);
+            const std::string name(dungeon::get_room_designs().at(piece).name);
             std::fprintf(stderr,
                          "ersatsz-simcheck: the bot did not get round the room piece called %s\n",
                          name.c_str());
@@ -668,10 +669,10 @@ bool plays_made_dungeons() {
     std::size_t drops = 0;
     std::size_t doors = 0;
     for (std::uint64_t seed = 1; seed <= kMadeDungeons; ++seed) {
-        good =
-            plays(dungeon::made_dungeon(seed, dungeon::made_envelope(dungeon::kFirstDungeonBase)),
-                  "dungeon", seed, drops, doors) &&
-            good;
+        good = plays(dungeon::generate_dungeon(
+                         seed, dungeon::make_default_envelope(dungeon::kFirstDungeonBase)),
+                     "dungeon", seed, drops, doors) &&
+               good;
     }
     const world::Box shaft = {
         .low = dungeon::kFirstDungeonBase,
@@ -682,12 +683,14 @@ bool plays_made_dungeons() {
         .size = {8 * dungeon::kColumnCells, 5 * dungeon::kFloorCells, 2 * dungeon::kColumnCells},
     };
     for (std::uint64_t seed = 1; seed <= kOtherShapes; ++seed) {
-        good = plays(dungeon::made_dungeon(seed, shaft), "shaft", seed, drops, doors) && good;
-        good = plays(dungeon::made_dungeon(seed, gallery), "gallery", seed, drops, doors) && good;
+        good = plays(dungeon::generate_dungeon(seed, shaft), "shaft", seed, drops, doors) && good;
+        good =
+            plays(dungeon::generate_dungeon(seed, gallery), "gallery", seed, drops, doors) && good;
     }
     std::printf("ersatsz-simcheck: %zu room pieces, %" PRIu64
                 " dungeons made by rule, %zu drops and %zu locked doors in them\n",
-                dungeon::room_pieces().size(), kMadeDungeons + (2 * kOtherShapes), drops, doors);
+                dungeon::get_room_designs().size(), kMadeDungeons + (2 * kOtherShapes), drops,
+                doors);
     return good;
 }
 

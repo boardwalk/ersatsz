@@ -9,7 +9,7 @@
 #include "client/host_connection.h"
 #include "client/hosts.h"
 #include "client/logins.h"
-#include "dungeon/made.h"
+#include "dungeon/generator.h"
 #include "ease/ease.h"
 #include "game/host.h"
 #include "game/level.h"

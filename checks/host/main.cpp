@@ -15,7 +15,7 @@
 #include "account/account.h"
 #include "chance/chance.h"
 #include "common/check.h"
-#include "dungeon/made.h"
+#include "dungeon/generator.h"
 #include "game/host.h"
 #include "game/level.h"
 #include "game/planner.h"
@@ -258,7 +258,7 @@ struct Follower {
                 }
             }
             if (held) {
-                over.push_back(dungeon::cutting_air(site.envelope, site.cutting));
+                over.push_back(dungeon::get_cutting_air(site.envelope, site.cutting));
             }
         }
         return replica->get_world().get_level().land->holes == over;
@@ -2310,7 +2310,7 @@ void checks_done(const std::shared_ptr<const land::MapLand>& map,
            "near to do no more are placed");
     // Just inside the way into the second: another is looked for aside,
     // which takes as long as it takes.
-    put(world::add_offset(dungeon::made_mouth(second.envelope), {2.0F, 0.5F, 0.0F}));
+    put(world::add_offset(dungeon::get_entrance(second.envelope), {2.0F, 0.5F, 0.0F}));
     const auto began = std::chrono::steady_clock::now();
     while (sites.size() < 3 && std::chrono::steady_clock::now() - began < std::chrono::seconds(5)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -2401,7 +2401,7 @@ void checks_range(const std::shared_ptr<const land::MapLand>& map) {
     put(world::add_offset(out, {-1000.0F, 0.5F, 0.0F}));
     expect(shown.contains(1) && !whole.at(1) && as_near() && follower.has_sites(shown),
            "a site come back to from far off is shown again, as it is seen from outside");
-    put(world::add_offset(dungeon::made_mouth(first.envelope), {2.0F, 0.5F, 0.0F}));
+    put(world::add_offset(dungeon::get_entrance(first.envelope), {2.0F, 0.5F, 0.0F}));
     expect(shown.contains(1) && whole.at(1) && follower.in_step(host) &&
                follower.has_sites(shown) && follower.holes() >= 1,
            "and whole once the player is at it, when its own simulation has it too");

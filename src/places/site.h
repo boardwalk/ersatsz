@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dungeon/made.h"
+#include "dungeon/generator.h"
 #include "places/rooms.h"
 #include "world/level.h"
 #include "world/position.h"
@@ -47,7 +47,7 @@ constexpr std::int32_t kTowerHeight = 84;
 find_way_to_site(const world::Land& land, world::Cell from, const Site& site,
                  const std::vector<world::Box>& obstacles);
 
-[[nodiscard]] dungeon::MadeDungeon make_site_dungeon(const Site& site, std::uint64_t seed);
+[[nodiscard]] dungeon::GeneratedDungeon make_site_dungeon(const Site& site, std::uint64_t seed);
 
 // Only what can be seen from outside: the cutting, the plinth and the tower.
 [[nodiscard]] world::Level make_site_exterior(const Site& site);

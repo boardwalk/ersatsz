@@ -1,6 +1,6 @@
 #include "places/places.h"
 
-#include "dungeon/made.h"
+#include "dungeon/generator.h"
 #include "world/pieces.h"
 
 #include <algorithm>
@@ -56,7 +56,7 @@ PlacedSite build_placed_site(std::uint32_t number, const Placement& placement, w
     placed.placement = placement;
     placed.is_complete = is_complete;
     placed.dungeon = std::move(dungeon);
-    placed.hole = cutting_air(site.envelope, site.cutting);
+    placed.hole = get_cutting_air(site.envelope, site.cutting);
     placed.area = get_site_area(site);
     for (auto& [chunk, pieces] : split_by_chunk(placed.dungeon.pieces)) {
         world::Box area = get_area(pieces.front());
@@ -83,7 +83,7 @@ void check_site(const Site& site) {
 PlacedSite make_placed_site(std::uint32_t number, const Placement& placement) {
     check_site(placement.site);
     return build_placed_site(number, placement,
-                             make_site_dungeon(placement.site, placement.seed).dungeon, true);
+                             make_site_dungeon(placement.site, placement.seed).level, true);
 }
 
 PlacedSite make_placed_exterior(std::uint32_t number, const Placement& placement) {

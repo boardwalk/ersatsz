@@ -12,226 +12,212 @@ namespace dungeon {
 
 namespace {
 
-// How many ways a room may have. Rooms are fitted on a square grid, so four
-// is all there could be; one is left spare for the fitting, and the start
-// gives one of its sides to the way in from outside. The goal has the one
-// way it begins with.
-constexpr std::size_t kMostWays = 3;
-constexpr std::size_t kMostWaysAtStart = 2;
+// The lattice allows four for each room. One is left free to make fitting
+// easier, and the start also needs a side for the entrance.
+constexpr std::size_t kMaxPassages = 3;
+constexpr std::size_t kMaxPassagesAtStart = 2;
 
 constexpr std::size_t kNowhere = std::numeric_limits<std::size_t>::max();
 
-// Some keys: a bit for each.
+// One bit for each key.
 using Keys = std::uint32_t;
 
-constexpr Keys only(std::size_t key) {
+constexpr Keys get_key_bit(std::size_t key) {
     return Keys{1} << key;
 }
 
-// A room, and the keys held by whoever is in it.
-struct Held {
+// The player's room and the keys they have.
+struct State {
     std::size_t room = 0;
     Keys keys = 0;
 };
 
-// Every room with every set of keys is numbered, to keep notes by.
-std::size_t count_of(const Plan& plan) {
+std::size_t count_states(const Plan& plan) {
     return plan.rooms.size() << plan.keys.size();
 }
 
-std::size_t number_of(const Plan& plan, Held at) {
-    return (at.room << plan.keys.size()) | at.keys;
+std::size_t get_state_index(const Plan& plan, State state) {
+    return (state.room << plan.keys.size()) | state.keys;
 }
 
-std::size_t ways_at(const Plan& plan, std::size_t room) {
-    return static_cast<std::size_t>(std::ranges::count_if(
-        plan.ways, [room](const PlanWay& way) { return way.from == room || way.to == room; }));
+std::size_t count_passages(const Plan& plan, std::size_t room) {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(plan.passages, [room](const Passage& passage) {
+            return passage.from == room || passage.to == room;
+        }));
 }
 
-bool takes_a_way(const Plan& plan, std::size_t room) {
-    if (room == kPlanGoal) {
+bool can_add_passage(const Plan& plan, std::size_t room) {
+    if (room == kGoalRoom) {
         return false;
     }
-    return ways_at(plan, room) < (room == kPlanStart ? kMostWaysAtStart : kMostWays);
+    return count_passages(plan, room) < (room == kStartRoom ? kMaxPassagesAtStart : kMaxPassages);
 }
 
-bool joined(const Plan& plan, std::size_t a, std::size_t b) {
-    return std::ranges::any_of(plan.ways, [a, b](const PlanWay& way) {
-        return (way.from == a && way.to == b) || (way.from == b && way.to == a);
+bool is_connected(const Plan& plan, std::size_t a, std::size_t b) {
+    return std::ranges::any_of(plan.passages, [a, b](const Passage& passage) {
+        return (passage.from == a && passage.to == b) || (passage.from == b && passage.to == a);
     });
 }
 
-// The keys that lie in a room.
-Keys keys_in(const Plan& plan, std::size_t room) {
+Keys get_keys_in_room(const Plan& plan, std::size_t room) {
     Keys keys = 0;
     for (std::size_t key = 0; key < plan.keys.size(); ++key) {
         if (plan.keys.at(key) == room) {
-            keys |= only(key);
+            keys |= get_key_bit(key);
         }
     }
     return keys;
 }
 
-// The steps that can be taken out of a room by someone holding some keys.
-// None can be taken out of the goal: whoever comes to it leaves the dungeon.
-std::vector<PlanStep> steps_from(const Plan& plan, Held at) {
-    std::vector<PlanStep> steps;
-    if (at.room == kPlanGoal) {
+std::vector<Step> find_steps(const Plan& plan, State state) {
+    std::vector<Step> steps;
+    if (state.room == kGoalRoom) {
         return steps;
     }
-    for (std::size_t index = 0; index < plan.ways.size(); ++index) {
-        const PlanWay& way = plan.ways.at(index);
-        if (way.lock != kNoLock && (at.keys & only(way.lock)) == 0) {
+    for (std::size_t index = 0; index < plan.passages.size(); ++index) {
+        const Passage& passage = plan.passages.at(index);
+        if (passage.lock != kNoLock && (state.keys & get_key_bit(passage.lock)) == 0) {
             continue;
         }
-        if (way.from == at.room) {
-            steps.push_back({.way = index, .forwards = true});
-        } else if (way.to == at.room && way.kind == WayKind::Open) {
-            steps.push_back({.way = index, .forwards = false});
+        if (passage.from == state.room) {
+            steps.push_back({.passage = index, .forwards = true});
+        } else if (passage.to == state.room && passage.kind == PassageKind::Open) {
+            steps.push_back({.passage = index, .forwards = false});
         }
     }
     return steps;
 }
 
-// Where someone can be after one thing done: a step taken, or one of the
-// keys that lie in the room picked up. Nobody has to pick a key up.
-std::vector<Held> next_from(const Plan& plan, Held at) {
-    std::vector<Held> next;
-    for (const PlanStep step : steps_from(plan, at)) {
-        next.push_back({.room = come_to(plan, step), .keys = at.keys});
+// A move is a step, or picking up a key. Players may leave keys behind.
+std::vector<State> find_next_states(const Plan& plan, State state) {
+    std::vector<State> states;
+    for (const Step step : find_steps(plan, state)) {
+        states.push_back({.room = get_room_after(plan, step), .keys = state.keys});
     }
-    const Keys lying = keys_in(plan, at.room) & ~at.keys;
+    const Keys keys_here = get_keys_in_room(plan, state.room) & ~state.keys;
     for (std::size_t key = 0; key < plan.keys.size(); ++key) {
-        if ((lying & only(key)) != 0) {
-            next.push_back({.room = at.room, .keys = at.keys | only(key)});
+        if ((keys_here & get_key_bit(key)) != 0) {
+            states.push_back({.room = state.room, .keys = state.keys | get_key_bit(key)});
         }
     }
-    return next;
+    return states;
 }
 
-// How many things done each room with each set of keys is from the start
-// with none, by number, or `kNowhere` if it cannot come about.
-std::vector<std::size_t> things_away(const Plan& plan) {
-    std::vector<std::size_t> away(count_of(plan), kNowhere);
-    std::vector<Held> queue = {{.room = kPlanStart, .keys = 0}};
-    away.at(number_of(plan, queue.front())) = 0;
+std::vector<std::size_t> count_moves_to_states(const Plan& plan) {
+    std::vector<std::size_t> moves(count_states(plan), kNowhere);
+    std::vector<State> queue = {{.room = kStartRoom, .keys = 0}};
+    moves.at(get_state_index(plan, queue.front())) = 0;
     for (std::size_t head = 0; head < queue.size(); ++head) {
-        const Held at = queue.at(head);
-        for (const Held next : next_from(plan, at)) {
-            if (away.at(number_of(plan, next)) == kNowhere) {
-                away.at(number_of(plan, next)) = away.at(number_of(plan, at)) + 1;
+        const State state = queue.at(head);
+        for (const State next : find_next_states(plan, state)) {
+            if (moves.at(get_state_index(plan, next)) == kNowhere) {
+                moves.at(get_state_index(plan, next)) = moves.at(get_state_index(plan, state)) + 1;
                 queue.push_back(next);
             }
         }
     }
-    return away;
+    return moves;
 }
 
-// How far each room is from the start, the nearest it can be whatever keys
-// are held, or `kNowhere` if it cannot be reached.
-std::vector<std::size_t> rooms_away(const Plan& plan) {
-    const std::vector<std::size_t> things = things_away(plan);
-    std::vector<std::size_t> away(plan.rooms.size(), kNowhere);
-    for (std::size_t number = 0; number < things.size(); ++number) {
-        const std::size_t room = number >> plan.keys.size();
-        away.at(room) = std::min(away.at(room), things.at(number));
+std::vector<std::size_t> count_moves_to_rooms(const Plan& plan) {
+    const std::vector<std::size_t> state_moves = count_moves_to_states(plan);
+    std::vector<std::size_t> moves(plan.rooms.size(), kNowhere);
+    for (std::size_t index = 0; index < state_moves.size(); ++index) {
+        const std::size_t room = index >> plan.keys.size();
+        moves.at(room) = std::min(moves.at(room), state_moves.at(index));
     }
-    return away;
+    return moves;
 }
 
-// Which rooms with which keys the goal can be reached from, by number: the
-// goal itself, and back from there to whatever leads to it.
-std::vector<bool> leads_to_goal(const Plan& plan) {
-    const std::size_t count = count_of(plan);
-    std::vector<std::vector<std::size_t>> from(count);
-    for (std::size_t number = 0; number < count; ++number) {
-        const Held at = {
-            .room = number >> plan.keys.size(),
-            .keys = static_cast<Keys>(number & (only(plan.keys.size()) - 1)),
+std::vector<bool> find_states_leading_to_goal(const Plan& plan) {
+    const std::size_t count = count_states(plan);
+    std::vector<std::vector<std::size_t>> previous_states(count);
+    for (std::size_t index = 0; index < count; ++index) {
+        const State state = {
+            .room = index >> plan.keys.size(),
+            .keys = static_cast<Keys>(index & (get_key_bit(plan.keys.size()) - 1)),
         };
-        for (const Held next : next_from(plan, at)) {
-            from.at(number_of(plan, next)).push_back(number);
+        for (const State next : find_next_states(plan, state)) {
+            previous_states.at(get_state_index(plan, next)).push_back(index);
         }
     }
-    std::vector<bool> leads(count, false);
+    std::vector<bool> leads_to_goal(count, false);
     std::vector<std::size_t> queue;
-    for (std::size_t number = 0; number < count; ++number) {
-        if (number >> plan.keys.size() == kPlanGoal) {
-            leads.at(number) = true;
-            queue.push_back(number);
+    for (std::size_t index = 0; index < count; ++index) {
+        if (index >> plan.keys.size() == kGoalRoom) {
+            leads_to_goal.at(index) = true;
+            queue.push_back(index);
         }
     }
     for (std::size_t head = 0; head < queue.size(); ++head) {
-        for (const std::size_t before : from.at(queue.at(head))) {
-            if (!leads.at(before)) {
-                leads.at(before) = true;
-                queue.push_back(before);
+        for (const std::size_t previous : previous_states.at(queue.at(head))) {
+            if (!leads_to_goal.at(previous)) {
+                leads_to_goal.at(previous) = true;
+                queue.push_back(previous);
             }
         }
     }
-    return leads;
+    return leads_to_goal;
 }
 
-// Whether a plan is put together as one must be: the goal has one way and
-// that leads into it, and each lock has one door, on an open way, and a key
-// that lies in a room other than the goal.
-bool well_made(const Plan& plan) {
-    if (plan.rooms.size() <= kPlanGoal || plan.keys.size() > kMostLocks) {
+// Checks the goal, the doors and the keys, but not if the plan can be solved.
+bool is_well_formed(const Plan& plan) {
+    if (plan.rooms.size() <= kGoalRoom || plan.keys.size() > kMaxLocks) {
         return false;
     }
-    const bool ends =
-        ways_at(plan, kPlanGoal) == 1 &&
-        std::ranges::none_of(plan.ways, [](const PlanWay& way) { return way.from == kPlanGoal; });
-    std::vector<std::size_t> doors(plan.keys.size(), 0);
-    for (const PlanWay& way : plan.ways) {
-        if (way.lock == kNoLock) {
+    const bool has_end = count_passages(plan, kGoalRoom) == 1 &&
+                         std::ranges::none_of(plan.passages, [](const Passage& passage) {
+                             return passage.from == kGoalRoom;
+                         });
+    std::vector<std::size_t> door_counts(plan.keys.size(), 0);
+    for (const Passage& passage : plan.passages) {
+        if (passage.lock == kNoLock) {
             continue;
         }
-        if (way.lock >= plan.keys.size() || way.kind != WayKind::Open) {
+        if (passage.lock >= plan.keys.size() || passage.kind != PassageKind::Open) {
             return false;
         }
-        doors.at(way.lock) += 1;
+        door_counts.at(passage.lock) += 1;
     }
-    const bool keyed = std::ranges::all_of(plan.keys, [&plan](std::size_t room) {
-        return room < plan.rooms.size() && room != kPlanGoal;
+    const bool has_keys = std::ranges::all_of(plan.keys, [&plan](std::size_t room) {
+        return room < plan.rooms.size() && room != kGoalRoom;
     });
-    return ends && keyed &&
-           std::ranges::all_of(doors, [](std::size_t count) { return count == 1; });
+    return has_end && has_keys &&
+           std::ranges::all_of(door_counts, [](std::size_t count) { return count == 1; });
 }
 
-// Someone who picks up every key they come to, in a room: with the keys of
-// that room in hand.
-Held arrived(const Plan& plan, std::size_t room, Keys keys) {
-    return {.room = room, .keys = keys | keys_in(plan, room)};
+// For players who pick up every key.
+State enter_room(const Plan& plan, std::size_t room, Keys keys) {
+    return {.room = room, .keys = keys | get_keys_in_room(plan, room)};
 }
 
-// The shortest walk from a room, by someone who picks up every key they come
-// to, that ends with a step that is wanted; or nothing if there is none.
-std::vector<PlanStep> walk_to(const Plan& plan, Held from,
-                              const std::function<bool(PlanStep, Held)>& wanted) {
-    // How each room with each set of keys was first come to, and from where.
-    std::vector<PlanStep> by(count_of(plan));
-    std::vector<std::size_t> before(count_of(plan), kNowhere);
-    std::vector<bool> seen(count_of(plan), false);
-    std::vector<Held> queue = {from};
-    seen.at(number_of(plan, from)) = true;
+// Finds the shortest walk that ends with a wanted step, for a player who picks
+// up every key.
+std::vector<Step> find_walk(const Plan& plan, State from,
+                            const std::function<bool(Step, State)>& is_wanted) {
+    std::vector<Step> arrival_steps(count_states(plan));
+    std::vector<std::size_t> previous_states(count_states(plan), kNowhere);
+    std::vector<bool> seen(count_states(plan), false);
+    std::vector<State> queue = {from};
+    seen.at(get_state_index(plan, from)) = true;
     for (std::size_t head = 0; head < queue.size(); ++head) {
-        const Held at = queue.at(head);
-        for (const PlanStep step : steps_from(plan, at)) {
-            const Held next = arrived(plan, come_to(plan, step), at.keys);
-            if (wanted(step, next)) {
-                std::vector<PlanStep> walk = {step};
-                for (std::size_t number = number_of(plan, at); before.at(number) != kNowhere;
-                     number = before.at(number)) {
-                    walk.push_back(by.at(number));
+        const State state = queue.at(head);
+        for (const Step step : find_steps(plan, state)) {
+            const State next = enter_room(plan, get_room_after(plan, step), state.keys);
+            if (is_wanted(step, next)) {
+                std::vector<Step> walk = {step};
+                for (std::size_t index = get_state_index(plan, state);
+                     previous_states.at(index) != kNowhere; index = previous_states.at(index)) {
+                    walk.push_back(arrival_steps.at(index));
                 }
                 std::ranges::reverse(walk);
                 return walk;
             }
-            if (!seen.at(number_of(plan, next))) {
-                seen.at(number_of(plan, next)) = true;
-                by.at(number_of(plan, next)) = step;
-                before.at(number_of(plan, next)) = number_of(plan, at);
+            if (!seen.at(get_state_index(plan, next))) {
+                seen.at(get_state_index(plan, next)) = true;
+                arrival_steps.at(get_state_index(plan, next)) = step;
+                previous_states.at(get_state_index(plan, next)) = get_state_index(plan, state);
                 queue.push_back(next);
             }
         }
@@ -239,25 +225,24 @@ std::vector<PlanStep> walk_to(const Plan& plan, Held from,
     return {};
 }
 
-// The ways that someone in a room, who picks up every key they come to, can
-// still take, now or after going on.
-std::vector<bool> ways_ahead(const Plan& plan, Held from) {
-    std::vector<bool> ahead(plan.ways.size(), false);
-    std::vector<bool> seen(count_of(plan), false);
-    std::vector<Held> queue = {from};
-    seen.at(number_of(plan, from)) = true;
+// For a player who picks up every key.
+std::vector<bool> find_reachable_passages(const Plan& plan, State from) {
+    std::vector<bool> reachable(plan.passages.size(), false);
+    std::vector<bool> seen(count_states(plan), false);
+    std::vector<State> queue = {from};
+    seen.at(get_state_index(plan, from)) = true;
     for (std::size_t head = 0; head < queue.size(); ++head) {
-        const Held at = queue.at(head);
-        for (const PlanStep step : steps_from(plan, at)) {
-            ahead.at(step.way) = true;
-            const Held next = arrived(plan, come_to(plan, step), at.keys);
-            if (!seen.at(number_of(plan, next))) {
-                seen.at(number_of(plan, next)) = true;
+        const State state = queue.at(head);
+        for (const Step step : find_steps(plan, state)) {
+            reachable.at(step.passage) = true;
+            const State next = enter_room(plan, get_room_after(plan, step), state.keys);
+            if (!seen.at(get_state_index(plan, next))) {
+                seen.at(get_state_index(plan, next)) = true;
                 queue.push_back(next);
             }
         }
     }
-    return ahead;
+    return reachable;
 }
 
 std::size_t add_room(Plan& plan) {
@@ -265,86 +250,90 @@ std::size_t add_room(Plan& plan) {
     return plan.rooms.size() - 1;
 }
 
-// One of some things, by chance. There has to be one.
-std::size_t one_of(const std::vector<std::size_t>& things, chance::Stream& chance) {
-    return things.at(chance.below(static_cast<std::uint32_t>(things.size())));
+std::size_t choose(const std::vector<std::size_t>& options, chance::Stream& chance) {
+    return options.at(chance.below(static_cast<std::uint32_t>(options.size())));
 }
 
-// A way made longer: a room is put in the middle of it. A drop stays a
-// drop, at one end of the way or the other, and a door stays where it was,
-// at the way's first room.
-bool lengthen(Plan& plan, chance::Stream& chance) {
-    const std::size_t index = chance.below(static_cast<std::uint32_t>(plan.ways.size()));
-    const PlanWay way = plan.ways.at(index);
+// A drop stays a drop, before or after the new room. The door stays at the
+// first room.
+bool insert_room(Plan& plan, chance::Stream& chance) {
+    const std::size_t index = chance.below(static_cast<std::uint32_t>(plan.passages.size()));
+    const Passage passage = plan.passages.at(index);
     const std::size_t room = add_room(plan);
-    const bool drop_first = way.kind == WayKind::Drop && chance.below(2) == 0;
-    const bool drop_last = way.kind == WayKind::Drop && !drop_first;
-    plan.ways.at(index) = {
-        .from = way.from,
+    const bool is_drop_first = passage.kind == PassageKind::Drop && chance.below(2) == 0;
+    const bool is_drop_last = passage.kind == PassageKind::Drop && !is_drop_first;
+    plan.passages.at(index) = {
+        .from = passage.from,
         .to = room,
-        .kind = drop_first ? WayKind::Drop : WayKind::Open,
-        .lock = way.lock,
+        .kind = is_drop_first ? PassageKind::Drop : PassageKind::Open,
+        .lock = passage.lock,
     };
-    plan.ways.push_back({
+    plan.passages.push_back({
         .from = room,
-        .to = way.to,
-        .kind = drop_last ? WayKind::Drop : WayKind::Open,
+        .to = passage.to,
+        .kind = is_drop_last ? PassageKind::Drop : PassageKind::Open,
         .lock = kNoLock,
     });
     return true;
 }
 
-// A room off to one side, that leads nowhere else.
-bool branch(Plan& plan, chance::Stream& chance) {
+bool add_side_room(Plan& plan, chance::Stream& chance) {
     std::vector<std::size_t> rooms;
     for (std::size_t room = 0; room < plan.rooms.size(); ++room) {
-        if (takes_a_way(plan, room)) {
+        if (can_add_passage(plan, room)) {
             rooms.push_back(room);
         }
     }
     if (rooms.empty()) {
         return false;
     }
-    const std::size_t from = one_of(rooms, chance);
+    const std::size_t from = choose(rooms, chance);
     const std::size_t room = add_room(plan);
-    plan.ways.push_back({.from = from, .to = room, .kind = WayKind::Open, .lock = kNoLock});
+    plan.passages.push_back({.from = from, .to = room, .kind = PassageKind::Open, .lock = kNoLock});
     return true;
 }
 
-// Two ways round: an open way with no door becomes two, each through a room
-// of its own.
-bool go_round(Plan& plan, chance::Stream& chance, std::size_t most_rooms) {
-    std::vector<std::size_t> ways;
-    for (std::size_t index = 0; index < plan.ways.size(); ++index) {
-        const PlanWay& way = plan.ways.at(index);
-        if (way.kind == WayKind::Open && way.lock == kNoLock && takes_a_way(plan, way.from) &&
-            takes_a_way(plan, way.to)) {
-            ways.push_back(index);
+// Replaces a passage with two ways around, each through its own room.
+bool add_loop(Plan& plan, chance::Stream& chance, std::size_t max_rooms) {
+    std::vector<std::size_t> passages;
+    for (std::size_t index = 0; index < plan.passages.size(); ++index) {
+        const Passage& passage = plan.passages.at(index);
+        if (passage.kind == PassageKind::Open && passage.lock == kNoLock &&
+            can_add_passage(plan, passage.from) && can_add_passage(plan, passage.to)) {
+            passages.push_back(index);
         }
     }
-    if (ways.empty() || plan.rooms.size() + 2 > most_rooms) {
+    if (passages.empty() || plan.rooms.size() + 2 > max_rooms) {
         return false;
     }
-    const std::size_t index = one_of(ways, chance);
-    const PlanWay way = plan.ways.at(index);
-    const std::size_t one = add_room(plan);
-    const std::size_t other = add_room(plan);
-    plan.ways.at(index) = {.from = way.from, .to = one, .kind = WayKind::Open, .lock = kNoLock};
-    plan.ways.push_back({.from = one, .to = way.to, .kind = WayKind::Open, .lock = kNoLock});
-    plan.ways.push_back({.from = way.from, .to = other, .kind = WayKind::Open, .lock = kNoLock});
-    plan.ways.push_back({.from = other, .to = way.to, .kind = WayKind::Open, .lock = kNoLock});
+    const std::size_t index = choose(passages, chance);
+    const Passage passage = plan.passages.at(index);
+    const std::size_t first_room = add_room(plan);
+    const std::size_t second_room = add_room(plan);
+    plan.passages.at(index) = {
+        .from = passage.from,
+        .to = first_room,
+        .kind = PassageKind::Open,
+        .lock = kNoLock,
+    };
+    plan.passages.push_back(
+        {.from = first_room, .to = passage.to, .kind = PassageKind::Open, .lock = kNoLock});
+    plan.passages.push_back(
+        {.from = passage.from, .to = second_room, .kind = PassageKind::Open, .lock = kNoLock});
+    plan.passages.push_back(
+        {.from = second_room, .to = passage.to, .kind = PassageKind::Open, .lock = kNoLock});
     return true;
 }
 
-// A drop from a room further in to one nearer the start: a quick way back,
-// and never a quick way on.
-bool overlook(Plan& plan, chance::Stream& chance) {
-    const std::vector<std::size_t> away = rooms_away(plan);
+// Leads back towards the start, so it is never a shortcut to the goal.
+bool add_drop(Plan& plan, chance::Stream& chance) {
+    const std::vector<std::size_t> moves = count_moves_to_rooms(plan);
     std::vector<std::pair<std::size_t, std::size_t>> pairs;
     for (std::size_t from = 0; from < plan.rooms.size(); ++from) {
         for (std::size_t to = 0; to < plan.rooms.size(); ++to) {
-            if (away.at(to) < away.at(from) && away.at(from) != kNowhere &&
-                takes_a_way(plan, from) && takes_a_way(plan, to) && !joined(plan, from, to)) {
+            if (moves.at(to) < moves.at(from) && moves.at(from) != kNowhere &&
+                can_add_passage(plan, from) && can_add_passage(plan, to) &&
+                !is_connected(plan, from, to)) {
                 pairs.emplace_back(from, to);
             }
         }
@@ -353,218 +342,206 @@ bool overlook(Plan& plan, chance::Stream& chance) {
         return false;
     }
     const auto [from, to] = pairs.at(chance.below(static_cast<std::uint32_t>(pairs.size())));
-    plan.ways.push_back({.from = from, .to = to, .kind = WayKind::Drop, .lock = kNoLock});
+    plan.passages.push_back({.from = from, .to = to, .kind = PassageKind::Drop, .lock = kNoLock});
     return true;
 }
 
-// The rooms that can be reached from the start, whatever is picked up.
-std::vector<std::size_t> rooms_reached(const Plan& plan) {
-    const std::vector<std::size_t> away = rooms_away(plan);
+std::vector<std::size_t> find_reachable_rooms(const Plan& plan) {
+    const std::vector<std::size_t> moves = count_moves_to_rooms(plan);
     std::vector<std::size_t> rooms;
     for (std::size_t room = 0; room < plan.rooms.size(); ++room) {
-        if (away.at(room) != kNowhere) {
+        if (moves.at(room) != kNowhere) {
             rooms.push_back(room);
         }
     }
     return rooms;
 }
 
-// A locked door on an open way, and its key. The way is one that the goal
-// cannot be reached without, if there is one, so that the door is in the
-// way. The key lies where it can be got to with the door shut: in a room of
-// its own off one of those rooms, one time in two, and otherwise at a dead
-// end if there is one, so that getting it is a little out of the way; and
-// not in sight of its own door, if that can be helped.
-bool lock(Plan& plan, chance::Stream& chance, std::size_t most_rooms) {
-    if (plan.keys.size() >= std::min(kMostLocks, most_rooms / 4)) {
+bool add_lock(Plan& plan, chance::Stream& chance, std::size_t max_rooms) {
+    if (plan.keys.size() >= std::min(kMaxLocks, max_rooms / 4)) {
         return false;
     }
     const std::size_t key = plan.keys.size();
-    // Until it is put somewhere the key is nowhere, and its door stays shut.
+    // With its key nowhere, the door stays shut while the passages are tested.
     plan.keys.push_back(kNowhere);
-    std::vector<std::size_t> ways;
-    std::vector<std::size_t> in_the_way;
-    for (std::size_t index = 0; index < plan.ways.size(); ++index) {
-        PlanWay& way = plan.ways.at(index);
-        if (way.kind != WayKind::Open || way.lock != kNoLock) {
+    std::vector<std::size_t> passages;
+    std::vector<std::size_t> blocking_passages;
+    for (std::size_t index = 0; index < plan.passages.size(); ++index) {
+        Passage& passage = plan.passages.at(index);
+        if (passage.kind != PassageKind::Open || passage.lock != kNoLock) {
             continue;
         }
-        ways.push_back(index);
-        way.lock = key;
-        if (rooms_away(plan).at(kPlanGoal) == kNowhere) {
-            in_the_way.push_back(index);
+        passages.push_back(index);
+        passage.lock = key;
+        if (count_moves_to_rooms(plan).at(kGoalRoom) == kNowhere) {
+            blocking_passages.push_back(index);
         }
-        way.lock = kNoLock;
+        passage.lock = kNoLock;
     }
-    if (ways.empty()) {
+    if (passages.empty()) {
         plan.keys.pop_back();
         return false;
     }
-    const std::size_t door = one_of(in_the_way.empty() ? ways : in_the_way, chance);
-    plan.ways.at(door).lock = key;
+    const std::size_t door =
+        choose(blocking_passages.empty() ? passages : blocking_passages, chance);
+    plan.passages.at(door).lock = key;
 
-    // Where the key can lie: not in the goal, and not in a room the door
-    // itself is in, if there is anywhere else.
-    std::vector<std::size_t> rooms = rooms_reached(plan);
-    std::erase(rooms, kPlanGoal);
-    std::vector<std::size_t> apart = rooms;
-    std::erase(apart, plan.ways.at(door).from);
-    std::erase(apart, plan.ways.at(door).to);
-    if (!apart.empty()) {
-        rooms = std::move(apart);
+    std::vector<std::size_t> rooms = find_reachable_rooms(plan);
+    std::erase(rooms, kGoalRoom);
+    std::vector<std::size_t> rooms_away_from_door = rooms;
+    std::erase(rooms_away_from_door, plan.passages.at(door).from);
+    std::erase(rooms_away_from_door, plan.passages.at(door).to);
+    if (!rooms_away_from_door.empty()) {
+        rooms = std::move(rooms_away_from_door);
     }
     std::vector<std::size_t> hosts;
     std::vector<std::size_t> dead_ends;
     for (const std::size_t room : rooms) {
-        if (takes_a_way(plan, room)) {
+        if (can_add_passage(plan, room)) {
             hosts.push_back(room);
         }
-        if (room != kPlanStart && ways_at(plan, room) == 1) {
+        if (room != kStartRoom && count_passages(plan, room) == 1) {
             dead_ends.push_back(room);
         }
     }
-    if (!hosts.empty() && plan.rooms.size() < most_rooms && chance.below(2) == 0) {
-        const std::size_t from = one_of(hosts, chance);
+    if (!hosts.empty() && plan.rooms.size() < max_rooms && chance.below(2) == 0) {
+        const std::size_t from = choose(hosts, chance);
         const std::size_t room = add_room(plan);
-        plan.ways.push_back({.from = from, .to = room, .kind = WayKind::Open, .lock = kNoLock});
+        plan.passages.push_back(
+            {.from = from, .to = room, .kind = PassageKind::Open, .lock = kNoLock});
         plan.keys.at(key) = room;
     } else {
-        plan.keys.at(key) = one_of(dead_ends.empty() ? rooms : dead_ends, chance);
+        plan.keys.at(key) = choose(dead_ends.empty() ? rooms : dead_ends, chance);
     }
     return true;
 }
 
-// One rule, chosen by chance: of ten chances, three make a way longer, two
-// put a room to one side, one makes two ways round, two a drop back and two
-// a locked door. Whether it could be applied.
-bool apply_a_rule(Plan& plan, chance::Stream& chance, std::size_t most_rooms) {
-    const std::uint32_t which = chance.below(10);
-    if (which < 3) {
-        return lengthen(plan, chance);
+// Returns false if the rule could not be applied.
+bool apply_random_rule(Plan& plan, chance::Stream& chance, std::size_t max_rooms) {
+    const std::uint32_t roll = chance.below(10);
+    if (roll < 3) {
+        return insert_room(plan, chance);
     }
-    if (which < 5) {
-        return branch(plan, chance);
+    if (roll < 5) {
+        return add_side_room(plan, chance);
     }
-    if (which < 6) {
-        return go_round(plan, chance, most_rooms);
+    if (roll < 6) {
+        return add_loop(plan, chance, max_rooms);
     }
-    if (which < 8) {
-        return overlook(plan, chance);
+    if (roll < 8) {
+        return add_drop(plan, chance);
     }
-    return lock(plan, chance, most_rooms);
+    return add_lock(plan, chance, max_rooms);
 }
 
 } // namespace
 
-std::size_t left_by(const Plan& plan, PlanStep step) {
-    const PlanWay& way = plan.ways.at(step.way);
-    return step.forwards ? way.from : way.to;
+std::size_t get_room_before(const Plan& plan, Step step) {
+    const Passage& passage = plan.passages.at(step.passage);
+    return step.forwards ? passage.from : passage.to;
 }
 
-std::size_t come_to(const Plan& plan, PlanStep step) {
-    const PlanWay& way = plan.ways.at(step.way);
-    return step.forwards ? way.to : way.from;
+std::size_t get_room_after(const Plan& plan, Step step) {
+    const Passage& passage = plan.passages.at(step.passage);
+    return step.forwards ? passage.to : passage.from;
 }
 
-Plan first_plan() {
-    const PlanWay way = {
-        .from = kPlanStart,
-        .to = kPlanGoal,
-        .kind = WayKind::Open,
+Plan make_smallest_plan() {
+    const Passage passage = {
+        .from = kStartRoom,
+        .to = kGoalRoom,
+        .kind = PassageKind::Open,
         .lock = kNoLock,
     };
-    return {.rooms = {RoomKind::Start, RoomKind::Goal}, .ways = {way}, .keys = {}};
+    return {.rooms = {RoomKind::Start, RoomKind::Goal}, .passages = {passage}, .keys = {}};
 }
 
-Plan made_plan(std::uint64_t seed, std::size_t most_rooms) {
-    Plan plan = first_plan();
+Plan generate_plan(std::uint64_t seed, std::size_t max_rooms) {
+    Plan plan = make_smallest_plan();
     chance::Stream chance(seed);
-    // A third to two thirds as many rules as there may be rooms: four to
-    // eight for twelve. A rule that cannot be applied does not count, nor
-    // one that leaves a plan that is not sound, or that has no walk that
-    // takes every way of it: another is chosen. A way can always be made
-    // longer, which keeps a plan sound and adds only a room to walk through,
-    // so that ends.
-    const auto third = static_cast<std::uint32_t>(most_rooms / 3);
-    std::uint32_t rules = third + chance.below(third + 1);
-    while (rules > 0 && plan.rooms.size() < most_rooms) {
-        Plan grown = plan;
-        if (apply_a_rule(grown, chance, most_rooms) && sound(grown) && toured_whole(grown)) {
-            plan = std::move(grown);
-            rules -= 1;
+    const auto third = static_cast<std::uint32_t>(max_rooms / 3);
+    std::uint32_t rules_left = third + chance.below(third + 1);
+    // This always ends, because insert_room() always works and keeps the plan
+    // solvable.
+    while (rules_left > 0 && plan.rooms.size() < max_rooms) {
+        Plan candidate = plan;
+        if (apply_random_rule(candidate, chance, max_rooms) && is_solvable(candidate) &&
+            has_complete_tour(candidate)) {
+            plan = std::move(candidate);
+            rules_left -= 1;
         }
     }
     return plan;
 }
 
-bool sound(const Plan& plan) {
-    if (!well_made(plan)) {
+bool is_solvable(const Plan& plan) {
+    if (!is_well_formed(plan)) {
         return false;
     }
-    const std::vector<std::size_t> away = things_away(plan);
-    const std::vector<bool> leads = leads_to_goal(plan);
-    for (std::size_t number = 0; number < away.size(); ++number) {
-        if (away.at(number) != kNowhere && !leads.at(number)) {
+    const std::vector<std::size_t> moves = count_moves_to_states(plan);
+    const std::vector<bool> leads_to_goal = find_states_leading_to_goal(plan);
+    for (std::size_t index = 0; index < moves.size(); ++index) {
+        if (moves.at(index) != kNowhere && !leads_to_goal.at(index)) {
             return false;
         }
     }
     return true;
 }
 
-std::vector<PlanStep> tour(const Plan& plan) {
-    if (!sound(plan)) {
+std::vector<Step> find_tour(const Plan& plan) {
+    if (!is_solvable(plan)) {
         return {};
     }
-    std::vector<bool> walked(plan.ways.size(), false);
-    std::vector<PlanStep> steps;
-    Held at = arrived(plan, kPlanStart, 0);
-    const auto take = [&](const std::vector<PlanStep>& walk) {
-        for (const PlanStep step : walk) {
-            walked.at(step.way) = true;
+    std::vector<bool> taken_passages(plan.passages.size(), false);
+    std::vector<Step> steps;
+    State state = enter_room(plan, kStartRoom, 0);
+    const auto take_walk = [&](const std::vector<Step>& walk) {
+        for (const Step step : walk) {
+            taken_passages.at(step.passage) = true;
             steps.push_back(step);
-            at = arrived(plan, come_to(plan, step), at.keys);
+            state = enter_room(plan, get_room_after(plan, step), state.keys);
         }
     };
-    // To the nearest way not yet taken, over and over, leaving the way into
-    // the goal for last: and of those, the nearest that does not leave
-    // another out of reach, if there is one. A way that cannot be come to
-    // from here is left.
-    const auto untaken = [&](PlanStep step) {
-        return !walked.at(step.way) && come_to(plan, step) != kPlanGoal;
+    const auto is_untaken = [&](Step step) {
+        return !taken_passages.at(step.passage) && get_room_after(plan, step) != kGoalRoom;
     };
-    const auto loses_nothing = [&](PlanStep step, Held after) {
-        const std::vector<bool> ahead = ways_ahead(plan, after);
-        for (std::size_t way = 0; way < plan.ways.size(); ++way) {
-            if (!walked.at(way) && way != step.way && !ahead.at(way)) {
+    // A drop, for example, may make it impossible to return for another
+    // passage.
+    const auto keeps_all_reachable = [&](Step step, State next) {
+        const std::vector<bool> reachable = find_reachable_passages(plan, next);
+        for (std::size_t passage = 0; passage < plan.passages.size(); ++passage) {
+            if (!taken_passages.at(passage) && passage != step.passage && !reachable.at(passage)) {
                 return false;
             }
         }
         return true;
     };
     for (;;) {
-        std::vector<PlanStep> walk = walk_to(plan, at, [&](PlanStep step, Held after) {
-            return untaken(step) && loses_nothing(step, after);
+        std::vector<Step> walk = find_walk(plan, state, [&](Step step, State next) {
+            return is_untaken(step) && keeps_all_reachable(step, next);
         });
         if (walk.empty()) {
-            walk = walk_to(plan, at, [&](PlanStep step, Held /*after*/) { return untaken(step); });
+            walk =
+                find_walk(plan, state, [&](Step step, State /*next*/) { return is_untaken(step); });
         }
         if (walk.empty()) {
             break;
         }
-        take(walk);
+        take_walk(walk);
     }
-    take(walk_to(plan, at, [&plan](PlanStep step, Held /*after*/) {
-        return come_to(plan, step) == kPlanGoal;
+    take_walk(find_walk(plan, state, [&plan](Step step, State /*next*/) {
+        return get_room_after(plan, step) == kGoalRoom;
     }));
     return steps;
 }
 
-bool toured_whole(const Plan& plan) {
-    std::vector<bool> walked(plan.ways.size(), false);
-    for (const PlanStep step : tour(plan)) {
-        walked.at(step.way) = true;
+bool has_complete_tour(const Plan& plan) {
+    std::vector<bool> taken_passages(plan.passages.size(), false);
+    for (const Step step : find_tour(plan)) {
+        taken_passages.at(step.passage) = true;
     }
-    return !plan.ways.empty() && std::ranges::all_of(walked, [](bool was) { return was; });
+    return !plan.passages.empty() &&
+           std::ranges::all_of(taken_passages, [](bool is_taken) { return is_taken; });
 }
 
 } // namespace dungeon

@@ -1,7 +1,6 @@
-// What the things a dungeon is made from are kept as: see world/encoding.h.
 #pragma once
 
-#include "dungeon/made.h"
+#include "dungeon/generator.h"
 #include "world/encoding.h"
 
 namespace dungeon {

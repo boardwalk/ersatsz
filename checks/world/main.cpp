@@ -4,9 +4,9 @@
 
 #include "common/check.h"
 #include "dungeon/first.h"
-#include "dungeon/made.h"
+#include "dungeon/generator.h"
 #include "dungeon/plan.h"
-#include "dungeon/room_pieces.h"
+#include "dungeon/room_designs.h"
 #include "land/beds.h"
 #include "land/cut.h"
 #include "land/land.h"
@@ -559,8 +559,8 @@ void check_spaces() {
 void check_dungeon() {
     // The same dungeon in two places is the same pieces, moved.
     const Cell shift = world::get_first_cell(Sector(60'000, -5, -40'000));
-    const world::Level here = dungeon::first_dungeon(dungeon::kFirstDungeonBase);
-    const world::Level there = dungeon::first_dungeon(dungeon::kFirstDungeonBase + shift);
+    const world::Level here = dungeon::make_first_dungeon(dungeon::kFirstDungeonBase);
+    const world::Level there = dungeon::make_first_dungeon(dungeon::kFirstDungeonBase + shift);
     bool same_pieces = here.pieces.size() == there.pieces.size();
     for (std::size_t i = 0; same_pieces && i < here.pieces.size(); ++i) {
         const world::Piece& a = here.pieces.at(i);
@@ -634,10 +634,10 @@ void check_dungeon() {
 // Whether a walk takes every way of a plan, each step from where the last
 // came to and none of them up a drop, on from the goal or through a door
 // whose key has not been come to yet, from the start to the goal.
-bool walks_all(const dungeon::Plan& plan, const std::vector<dungeon::PlanStep>& walk) {
-    std::vector<bool> walked(plan.ways.size(), false);
+bool walks_all(const dungeon::Plan& plan, const std::vector<dungeon::Step>& walk) {
+    std::vector<bool> walked(plan.passages.size(), false);
     std::vector<bool> held(plan.keys.size(), false);
-    std::size_t at = dungeon::kPlanStart;
+    std::size_t at = dungeon::kStartRoom;
     const auto pick_up = [&] {
         for (std::size_t key = 0; key < plan.keys.size(); ++key) {
             held.at(key) = held.at(key) || plan.keys.at(key) == at;
@@ -645,102 +645,103 @@ bool walks_all(const dungeon::Plan& plan, const std::vector<dungeon::PlanStep>& 
     };
     pick_up();
     bool good = true;
-    for (const dungeon::PlanStep step : walk) {
-        const dungeon::PlanWay& way = plan.ways.at(step.way);
-        good = good && dungeon::left_by(plan, step) == at && at != dungeon::kPlanGoal &&
-               (step.forwards || way.kind == dungeon::WayKind::Open) &&
+    for (const dungeon::Step step : walk) {
+        const dungeon::Passage& way = plan.passages.at(step.passage);
+        good = good && dungeon::get_room_before(plan, step) == at && at != dungeon::kGoalRoom &&
+               (step.forwards || way.kind == dungeon::PassageKind::Open) &&
                (way.lock == dungeon::kNoLock || held.at(way.lock));
-        walked.at(step.way) = true;
-        at = dungeon::come_to(plan, step);
+        walked.at(step.passage) = true;
+        at = dungeon::get_room_after(plan, step);
         pick_up();
     }
-    return good && at == dungeon::kPlanGoal &&
+    return good && at == dungeon::kGoalRoom &&
            std::ranges::all_of(walked, [](bool was) { return was; });
 }
 
 void check_plans() {
-    using dungeon::WayKind;
-    expect(dungeon::sound(dungeon::first_plan()), "the smallest plan is sound");
-    dungeon::Plan drop_in = dungeon::first_plan();
-    drop_in.ways.front().kind = WayKind::Drop;
-    expect(dungeon::sound(drop_in) && walks_all(drop_in, dungeon::tour(drop_in)),
+    using dungeon::PassageKind;
+    expect(dungeon::is_solvable(dungeon::make_smallest_plan()), "the smallest plan is sound");
+    dungeon::Plan drop_in = dungeon::make_smallest_plan();
+    drop_in.passages.front().kind = PassageKind::Drop;
+    expect(dungeon::is_solvable(drop_in) && walks_all(drop_in, dungeon::find_tour(drop_in)),
            "and so is one whose only way is a drop, since nobody has to come back");
     // A room between the start and the goal that can only be dropped out
     // of, towards the start.
-    dungeon::Plan no_way_there = dungeon::first_plan();
+    dungeon::Plan no_way_there = dungeon::make_smallest_plan();
     no_way_there.rooms.push_back(dungeon::RoomKind::Plain);
-    no_way_there.ways = {
-        {.from = 2, .to = dungeon::kPlanStart, .kind = WayKind::Drop},
-        {.from = 2, .to = dungeon::kPlanGoal, .kind = WayKind::Open},
+    no_way_there.passages = {
+        {.from = 2, .to = dungeon::kStartRoom, .kind = PassageKind::Drop},
+        {.from = 2, .to = dungeon::kGoalRoom, .kind = PassageKind::Open},
     };
-    expect(!dungeon::sound(no_way_there) && dungeon::tour(no_way_there).empty(),
+    expect(!dungeon::is_solvable(no_way_there) && dungeon::find_tour(no_way_there).empty(),
            "a plan whose goal cannot be reached is not sound");
     // A room that can be dropped into, and not left.
-    dungeon::Plan pit = dungeon::first_plan();
+    dungeon::Plan pit = dungeon::make_smallest_plan();
     pit.rooms.push_back(dungeon::RoomKind::Plain);
-    pit.ways.push_back({.from = dungeon::kPlanStart, .to = 2, .kind = WayKind::Drop});
-    expect(!dungeon::sound(pit), "nor one with a room the goal cannot be reached from");
-    dungeon::Plan beyond = dungeon::first_plan();
+    pit.passages.push_back({.from = dungeon::kStartRoom, .to = 2, .kind = PassageKind::Drop});
+    expect(!dungeon::is_solvable(pit), "nor one with a room the goal cannot be reached from");
+    dungeon::Plan beyond = dungeon::make_smallest_plan();
     beyond.rooms.push_back(dungeon::RoomKind::Plain);
-    beyond.ways.push_back({.from = dungeon::kPlanGoal, .to = 2, .kind = WayKind::Open});
-    expect(!dungeon::sound(beyond), "nor one with a way on from the goal");
+    beyond.passages.push_back({.from = dungeon::kGoalRoom, .to = 2, .kind = PassageKind::Open});
+    expect(!dungeon::is_solvable(beyond), "nor one with a way on from the goal");
 
     // A room past a drop, with a locked door the only way on from it. With
     // the key in that room nobody can be stuck there. With the key up at
     // the top of the drop, whoever drops without it is.
-    dungeon::Plan keyed = dungeon::first_plan();
+    dungeon::Plan keyed = dungeon::make_smallest_plan();
     keyed.rooms.insert(keyed.rooms.end(), 2, dungeon::RoomKind::Plain);
-    keyed.ways = {
-        {.from = dungeon::kPlanStart, .to = 2, .kind = WayKind::Open, .lock = dungeon::kNoLock},
-        {.from = 2, .to = 3, .kind = WayKind::Drop, .lock = dungeon::kNoLock},
-        {.from = 3, .to = dungeon::kPlanGoal, .kind = WayKind::Open, .lock = 0},
+    keyed.passages = {
+        {.from = dungeon::kStartRoom, .to = 2, .kind = PassageKind::Open, .lock = dungeon::kNoLock},
+        {.from = 2, .to = 3, .kind = PassageKind::Drop, .lock = dungeon::kNoLock},
+        {.from = 3, .to = dungeon::kGoalRoom, .kind = PassageKind::Open, .lock = 0},
     };
     keyed.keys = {3};
-    expect(dungeon::sound(keyed) && walks_all(keyed, dungeon::tour(keyed)),
+    expect(dungeon::is_solvable(keyed) && walks_all(keyed, dungeon::find_tour(keyed)),
            "a plan with a key beside its door, past a drop, is sound");
     keyed.keys = {2};
-    expect(!dungeon::sound(keyed), "one with the key left behind at the top of the drop is not");
+    expect(!dungeon::is_solvable(keyed),
+           "one with the key left behind at the top of the drop is not");
     // A drop past a door to a room off to one side, with the key on the far
     // side of the drop from the start. The goal is always in reach, but a
     // walk that took the drop before the side room could not go back for
     // it. A tour goes to the side room first.
-    dungeon::Plan aside = dungeon::first_plan();
+    dungeon::Plan aside = dungeon::make_smallest_plan();
     aside.rooms.insert(aside.rooms.end(), 3, dungeon::RoomKind::Plain);
-    aside.ways = {
-        {.from = dungeon::kPlanStart, .to = 2, .kind = WayKind::Open, .lock = dungeon::kNoLock},
-        {.from = 2, .to = 3, .kind = WayKind::Drop, .lock = dungeon::kNoLock},
-        {.from = 2, .to = 3, .kind = WayKind::Open, .lock = 0},
-        {.from = 2, .to = 4, .kind = WayKind::Open, .lock = dungeon::kNoLock},
-        {.from = 3, .to = dungeon::kPlanGoal, .kind = WayKind::Open, .lock = dungeon::kNoLock},
+    aside.passages = {
+        {.from = dungeon::kStartRoom, .to = 2, .kind = PassageKind::Open, .lock = dungeon::kNoLock},
+        {.from = 2, .to = 3, .kind = PassageKind::Drop, .lock = dungeon::kNoLock},
+        {.from = 2, .to = 3, .kind = PassageKind::Open, .lock = 0},
+        {.from = 2, .to = 4, .kind = PassageKind::Open, .lock = dungeon::kNoLock},
+        {.from = 3, .to = dungeon::kGoalRoom, .kind = PassageKind::Open, .lock = dungeon::kNoLock},
     };
     aside.keys = {3};
-    expect(dungeon::sound(aside) && dungeon::toured_whole(aside) &&
-               walks_all(aside, dungeon::tour(aside)),
+    expect(dungeon::is_solvable(aside) && dungeon::has_complete_tour(aside) &&
+               walks_all(aside, dungeon::find_tour(aside)),
            "a tour does not take a drop that would leave a way behind it untaken");
-    keyed.ways.at(1).kind = WayKind::Open;
-    expect(dungeon::sound(keyed) && walks_all(keyed, dungeon::tour(keyed)),
+    keyed.passages.at(1).kind = PassageKind::Open;
+    expect(dungeon::is_solvable(keyed) && walks_all(keyed, dungeon::find_tour(keyed)),
            "unless the drop is a way that can be walked back up");
-    keyed.keys = {dungeon::kPlanGoal};
-    expect(!dungeon::sound(keyed), "a plan whose key lies beyond its own door is not sound");
+    keyed.keys = {dungeon::kGoalRoom};
+    expect(!dungeon::is_solvable(keyed), "a plan whose key lies beyond its own door is not sound");
     keyed.keys = {2};
-    keyed.ways.at(0).lock = 0;
-    expect(!dungeon::sound(keyed), "nor one with two doors to one key");
-    keyed.ways.at(0).lock = dungeon::kNoLock;
-    keyed.ways.at(1) = {.from = 2, .to = 3, .kind = WayKind::Drop, .lock = 0};
-    keyed.ways.at(2).lock = dungeon::kNoLock;
-    expect(!dungeon::sound(keyed), "nor one with a door on a drop");
+    keyed.passages.at(0).lock = 0;
+    expect(!dungeon::is_solvable(keyed), "nor one with two doors to one key");
+    keyed.passages.at(0).lock = dungeon::kNoLock;
+    keyed.passages.at(1) = {.from = 2, .to = 3, .kind = PassageKind::Drop, .lock = 0};
+    keyed.passages.at(2).lock = dungeon::kNoLock;
+    expect(!dungeon::is_solvable(keyed), "nor one with a door on a drop");
 }
 
 // Whether every lock of a plan has one door, on an open way, and a key in a
 // room that is not the goal.
 bool well_locked(const dungeon::Plan& plan) {
-    bool good = plan.keys.size() <= dungeon::kMostLocks;
+    bool good = plan.keys.size() <= dungeon::kMaxLocks;
     for (std::size_t key = 0; key < plan.keys.size(); ++key) {
-        const auto doors = std::ranges::count_if(plan.ways, [key](const dungeon::PlanWay& way) {
-            return way.lock == key && way.kind == dungeon::WayKind::Open;
+        const auto doors = std::ranges::count_if(plan.passages, [key](const dungeon::Passage& way) {
+            return way.lock == key && way.kind == dungeon::PassageKind::Open;
         });
         good = good && doors == 1 && plan.keys.at(key) < plan.rooms.size() &&
-               plan.keys.at(key) != dungeon::kPlanGoal;
+               plan.keys.at(key) != dungeon::kGoalRoom;
     }
     return good;
 }
@@ -751,9 +752,9 @@ void check_bigger_plans() {
     bool bigger = true;
     for (const std::size_t rooms : {std::size_t{18}, std::size_t{24}}) {
         for (std::uint64_t seed = 1; seed <= 200; ++seed) {
-            const dungeon::Plan plan = dungeon::made_plan(seed, rooms);
-            bigger = bigger && dungeon::sound(plan) && dungeon::toured_whole(plan) &&
-                     walks_all(plan, dungeon::tour(plan)) && plan.rooms.size() <= rooms;
+            const dungeon::Plan plan = dungeon::generate_plan(seed, rooms);
+            bigger = bigger && dungeon::is_solvable(plan) && dungeon::has_complete_tour(plan) &&
+                     walks_all(plan, dungeon::find_tour(plan)) && plan.rooms.size() <= rooms;
         }
     }
     expect(bigger, "and so it is of plans of up to eighteen and twenty-four rooms");
@@ -761,7 +762,7 @@ void check_bigger_plans() {
 
 // The plans that are made, five hundred of them.
 void check_made_plans() {
-    using dungeon::WayKind;
+    using dungeon::PassageKind;
     bool all_sound = true;
     bool sized = true;
     bool ends = true;
@@ -770,34 +771,35 @@ void check_made_plans() {
     bool toured = true;
     bool repeats = true;
     int with_drops = 0;
-    std::set<std::pair<std::vector<dungeon::PlanWay>, std::size_t>> different;
+    std::set<std::pair<std::vector<dungeon::Passage>, std::size_t>> different;
     for (std::uint64_t seed = 1; seed <= 100; ++seed) {
-        const dungeon::Plan plan = dungeon::made_plan(seed);
-        all_sound = all_sound && dungeon::sound(plan);
+        const dungeon::Plan plan = dungeon::generate_plan(seed);
+        all_sound = all_sound && dungeon::is_solvable(plan);
         sized = sized && plan.rooms.size() >= 3 && plan.rooms.size() <= 12 &&
-                plan.rooms.at(dungeon::kPlanStart) == dungeon::RoomKind::Start &&
-                plan.rooms.at(dungeon::kPlanGoal) == dungeon::RoomKind::Goal;
+                plan.rooms.at(dungeon::kStartRoom) == dungeon::RoomKind::Start &&
+                plan.rooms.at(dungeon::kGoalRoom) == dungeon::RoomKind::Goal;
         for (std::size_t room = 0; room < plan.rooms.size(); ++room) {
-            const auto ways = std::ranges::count_if(plan.ways, [room](const dungeon::PlanWay& way) {
-                return way.from == room || way.to == room;
-            });
-            const bool is_goal = room == dungeon::kPlanGoal;
-            sized = sized && ways >= 1 && ways <= (room == dungeon::kPlanStart ? 2 : 3);
+            const auto ways =
+                std::ranges::count_if(plan.passages, [room](const dungeon::Passage& way) {
+                    return way.from == room || way.to == room;
+                });
+            const bool is_goal = room == dungeon::kGoalRoom;
+            sized = sized && ways >= 1 && ways <= (room == dungeon::kStartRoom ? 2 : 3);
             ends = ends && (!is_goal || ways == 1);
         }
-        ends = ends && std::ranges::none_of(plan.ways, [](const dungeon::PlanWay& way) {
-                   return way.from == dungeon::kPlanGoal;
+        ends = ends && std::ranges::none_of(plan.passages, [](const dungeon::Passage& way) {
+                   return way.from == dungeon::kGoalRoom;
                });
-        with_drops +=
-            std::ranges::any_of(
-                plan.ways, [](const dungeon::PlanWay& way) { return way.kind == WayKind::Drop; })
-                ? 1
-                : 0;
+        with_drops += std::ranges::any_of(
+                          plan.passages,
+                          [](const dungeon::Passage& way) { return way.kind == PassageKind::Drop; })
+                          ? 1
+                          : 0;
         locked = locked && well_locked(plan);
         with_locks += plan.keys.empty() ? 0 : 1;
-        toured = toured && walks_all(plan, dungeon::tour(plan));
-        repeats = repeats && plan == dungeon::made_plan(seed);
-        different.emplace(plan.ways, plan.rooms.size());
+        toured = toured && walks_all(plan, dungeon::find_tour(plan));
+        repeats = repeats && plan == dungeon::generate_plan(seed);
+        different.emplace(plan.passages, plan.rooms.size());
     }
     expect(all_sound, "every plan that is made is sound");
     expect(sized, "has three to twelve rooms, none with more ways than it may have");
@@ -873,9 +875,9 @@ bool way_out_right(const world::Level& dungeon) {
     return right;
 }
 
-void check_made(const dungeon::MadeDungeon& made, MadeChecks& found) {
-    const world::Level& dungeon = made.dungeon;
-    found.sound = found.sound && dungeon::sound(made.plan) && made.tries >= 1;
+void check_made(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
+    const world::Level& dungeon = made.level;
+    found.sound = found.sound && dungeon::is_solvable(made.plan) && made.attempts >= 1;
 
     // Every piece takes up some space, and no two the same space.
     for (std::size_t i = 0; i < dungeon.pieces.size(); ++i) {
@@ -890,9 +892,10 @@ void check_made(const dungeon::MadeDungeon& made, MadeChecks& found) {
     // A space for every room and every way, and two more for the way in:
     // the passage from the west face to the start, and the trench down to
     // it, which is the only one open to the sky. No two share any air.
-    found.spaces = found.spaces &&
-                   dungeon.spaces.size() == made.plan.rooms.size() + made.plan.ways.size() + 2 &&
-                   dungeon.open_space_count == 1;
+    found.spaces =
+        found.spaces &&
+        dungeon.spaces.size() == made.plan.rooms.size() + made.plan.passages.size() + 2 &&
+        dungeon.open_space_count == 1;
     std::vector<world::Box> boxes;
     for (const world::Space& space : dungeon.spaces) {
         found.spaces = found.spaces && !space.boxes.empty();
@@ -931,8 +934,8 @@ void check_made(const dungeon::MadeDungeon& made, MadeChecks& found) {
                     dungeon.positions_to_gold + 1 == dungeon.circuit.size() &&
                     same(dungeon.circuit.back(), dungeon.start) &&
                     made.drops.size() == static_cast<std::size_t>(std::ranges::count_if(
-                                             made.plan.ways, [](const dungeon::PlanWay& way) {
-                                                 return way.kind == dungeon::WayKind::Drop;
+                                             made.plan.passages, [](const dungeon::Passage& way) {
+                                                 return way.kind == dungeon::PassageKind::Drop;
                                              }));
 
     found.way_out = found.way_out && way_out_right(dungeon);
@@ -943,8 +946,8 @@ void check_made(const dungeon::MadeDungeon& made, MadeChecks& found) {
 // key lying on a floor in one, with nothing solid at either. The floor is
 // looked for a little to one side of the key, which may lie over the line
 // where two blocks of rock meet.
-void check_made_locks(const dungeon::MadeDungeon& made, MadeChecks& found) {
-    const world::Level& dungeon = made.dungeon;
+void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
+    const world::Level& dungeon = made.level;
     const auto spaces_at = [&dungeon](const Position& point) {
         return std::ranges::count_if(dungeon.spaces, [&point](const world::Space& space) {
             return world::is_inside(space, point);
@@ -998,10 +1001,10 @@ bool in_boxes(const std::vector<world::Box>& boxes, Cell point) {
     });
 }
 
-std::vector<world::Box> things_of(const dungeon::RoomPiece& piece) {
+std::vector<world::Box> things_of(const dungeon::RoomDesign& piece) {
     std::vector<world::Box> boxes;
-    boxes.reserve(piece.things.size());
-    for (const dungeon::RoomThing& thing : piece.things) {
+    boxes.reserve(piece.parts.size());
+    for (const dungeon::RoomPart& thing : piece.parts) {
         boxes.push_back(thing.box);
     }
     return boxes;
@@ -1010,7 +1013,7 @@ std::vector<world::Box> things_of(const dungeon::RoomPiece& piece) {
 // Whether a place of a piece is one to stand at: air over it for a body,
 // nothing standing in that air, and under it the floor or the top of a
 // thing.
-bool stood_at(const dungeon::RoomPiece& piece, Cell place) {
+bool stood_at(const dungeon::RoomDesign& piece, Cell place) {
     const std::vector<world::Box> things = things_of(piece);
     const Cell body = place + Cell(0, 1, 0);
     const Cell under = place + Cell(0, -1, 0);
@@ -1021,15 +1024,16 @@ bool stood_at(const dungeon::RoomPiece& piece, Cell place) {
 // Whether none of a piece's air is in the way of a passage outside one of
 // its doorways: from the sill to the edge of the block, which is `to_edge`
 // cells off, the width of a passage and the whole height of the block.
-bool clear_outside(const dungeon::RoomPiece& piece, const dungeon::Doorway& doorway,
+bool clear_outside(const dungeon::RoomDesign& piece, const dungeon::Doorway& doorway,
                    std::int32_t to_edge) {
-    const Cell out = dungeon::toward(doorway.out);
+    const Cell out = dungeon::get_direction(doorway.side);
     const Cell sill = doorway.sill;
     const bool east_west = out.x != 0;
     const bool onwards = out.x + out.z > 0;
     bool good = true;
     for (std::int32_t step = onwards ? 0 : 1; step <= to_edge - (onwards ? 1 : 0); ++step) {
-        for (std::int32_t side = -dungeon::kPassageReach; side < dungeon::kPassageReach; ++side) {
+        for (std::int32_t side = -dungeon::kPassageHalfWidth; side < dungeon::kPassageHalfWidth;
+             ++side) {
             for (std::int32_t up = 0; up < piece.size.y * dungeon::kFloorCells; ++up) {
                 const Cell point = Cell(sill.x, up, sill.z) + Cell(out.x * step, 0, out.z * step) +
                                    Cell(east_west ? 0 : side, 0, east_west ? side : 0);
@@ -1045,8 +1049,8 @@ bool clear_outside(const dungeon::RoomPiece& piece, const dungeon::Doorway& door
 // edge of the block, with the room's air just inside it and none of the
 // piece's air in the way of a passage outside it, and with floors enough
 // over it for a passage, and for a drop if it takes one.
-bool doorway_is_sound(const dungeon::RoomPiece& piece, const dungeon::Doorway& doorway) {
-    const Cell out = dungeon::toward(doorway.out);
+bool doorway_is_sound(const dungeon::RoomDesign& piece, const dungeon::Doorway& doorway) {
+    const Cell out = dungeon::get_direction(doorway.side);
     const Cell sill = doorway.sill;
     const bool east_west = out.x != 0;
     const std::int32_t across = east_west ? sill.z : sill.x;
@@ -1062,20 +1066,20 @@ bool doorway_is_sound(const dungeon::RoomPiece& piece, const dungeon::Doorway& d
     const bool onwards = out.x + out.z > 0;
     const Cell inside = onwards ? sill - out : sill;
     good = good && in_boxes(piece.air, inside + Cell(0, 1, 0)) &&
-           in_boxes(piece.air, inside + Cell(0, dungeon::kPassageHigh - 1, 0)) &&
+           in_boxes(piece.air, inside + Cell(0, dungeon::kPassageHeight - 1, 0)) &&
            (!doorway.takes_drop ||
             in_boxes(piece.air,
-                     inside + Cell(0, dungeon::kFloorCells + dungeon::kPassageHigh - 1, 0)));
+                     inside + Cell(0, dungeon::kFloorCells + dungeon::kPassageHeight - 1, 0)));
     return good && clear_outside(piece, doorway, to_edge);
 }
 
 // Whether a piece is put together as one has to be.
-bool piece_is_sound(const dungeon::RoomPiece& piece) {
+bool piece_is_sound(const dungeon::RoomDesign& piece) {
     const Cell block = {piece.size.x * dungeon::kColumnCells, piece.size.y * dungeon::kFloorCells,
                         piece.size.z * dungeon::kColumnCells};
     bool good = piece.size.x > 0 && piece.size.y > 0 && piece.size.z > 0 && !piece.air.empty() &&
                 piece.paths.size() == piece.doorways.size() && !piece.doorways.empty() &&
-                stood_at(piece, piece.hub) && (piece.keys.size() >= 3 || !piece.gold.empty());
+                stood_at(piece, piece.hub) && (piece.keys.size() >= 3 || !piece.gold_path.empty());
     // Its air is in its block, with rock left at the edges, and no two
     // boxes of it share any.
     for (std::size_t i = 0; i < piece.air.size(); ++i) {
@@ -1088,7 +1092,7 @@ bool piece_is_sound(const dungeon::RoomPiece& piece) {
         }
     }
     // What stands in it stands in its air.
-    for (const dungeon::RoomThing& thing : piece.things) {
+    for (const dungeon::RoomPart& thing : piece.parts) {
         good = good && in_boxes(piece.air, thing.box.low) &&
                in_boxes(piece.air, thing.box.low + thing.box.size - Cell(1, 1, 1));
     }
@@ -1105,7 +1109,7 @@ bool piece_is_sound(const dungeon::RoomPiece& piece) {
     for (const Cell key : piece.keys) {
         good = good && stood_at(piece, key) && key.y == piece.hub.y;
     }
-    for (const Cell place : piece.gold) {
+    for (const Cell place : piece.gold_path) {
         good = good && stood_at(piece, place);
     }
     return good;
@@ -1117,20 +1121,22 @@ void check_room_pieces() {
     int starts = 0;
     int goals = 0;
     int drops = 0;
-    for (const dungeon::RoomPiece& piece : dungeon::room_pieces()) {
-        const dungeon::RoomPiece round = dungeon::turned(piece, 4);
+    for (const dungeon::RoomDesign& piece : dungeon::get_room_designs()) {
+        const dungeon::RoomDesign round = dungeon::rotate_design(piece, 4);
         for (std::uint32_t quarters = 0; quarters < 4; ++quarters) {
-            sound = sound && piece_is_sound(dungeon::turned(piece, quarters));
+            sound = sound && piece_is_sound(dungeon::rotate_design(piece, quarters));
         }
-        turns = turns && round.size == piece.size && round.hub == piece.hub &&
-                round.air.front().low == piece.air.front().low &&
-                round.doorways.front().sill == piece.doorways.front().sill &&
-                round.doorways.front().out == piece.doorways.front().out &&
-                dungeon::turned(piece, 1).size == Cell(piece.size.z, piece.size.y, piece.size.x) &&
-                dungeon::turned(piece, 1).doorways.front().out ==
-                    dungeon::opposite(dungeon::turned(piece, 3).doorways.front().out);
-        starts += piece.start ? 1 : 0;
-        goals += piece.gold.empty() ? 0 : 1;
+        turns =
+            turns && round.size == piece.size && round.hub == piece.hub &&
+            round.air.front().low == piece.air.front().low &&
+            round.doorways.front().sill == piece.doorways.front().sill &&
+            round.doorways.front().side == piece.doorways.front().side &&
+            dungeon::rotate_design(piece, 1).size ==
+                Cell(piece.size.z, piece.size.y, piece.size.x) &&
+            dungeon::rotate_design(piece, 1).doorways.front().side ==
+                dungeon::get_opposite_side(dungeon::rotate_design(piece, 3).doorways.front().side);
+        starts += piece.can_be_start ? 1 : 0;
+        goals += piece.gold_path.empty() ? 0 : 1;
         drops += std::ranges::any_of(piece.doorways,
                                      [](const dungeon::Doorway& door) { return door.takes_drop; })
                      ? 1
@@ -1144,7 +1150,8 @@ void check_room_pieces() {
     // Each by itself in rock: every place of its circuit is in its one
     // space with nothing solid there.
     bool placed = true;
-    const std::vector<world::Level> trials = dungeon::room_piece_trials(dungeon::kFirstDungeonBase);
+    const std::vector<world::Level> trials =
+        dungeon::make_design_test_levels(dungeon::kFirstDungeonBase);
     for (const world::Level& trial : trials) {
         placed = placed && trial.spaces.size() == 1 && !trial.circuit.empty();
         for (const Position& place : trial.circuit) {
@@ -1153,7 +1160,7 @@ void check_room_pieces() {
                      solid_at(trial, middle) == 0;
         }
     }
-    expect(placed && trials.size() == dungeon::room_pieces().size(),
+    expect(placed && trials.size() == dungeon::get_room_designs().size(),
            "each piece by itself in rock has a circuit of places to stand in it");
 }
 
@@ -1179,13 +1186,13 @@ std::vector<world::Piece> pieces_outside(const world::Level& dungeon, const worl
 // roofed air is outside its envelope; everything outside is the same
 // whatever the seed; and envelopes of other shapes hold dungeons too.
 void check_made_envelopes() {
-    const world::Box envelope = dungeon::made_envelope(dungeon::kFirstDungeonBase);
-    const dungeon::MadeDungeon first = dungeon::made_dungeon(1, envelope);
+    const world::Box envelope = dungeon::make_default_envelope(dungeon::kFirstDungeonBase);
+    const dungeon::GeneratedDungeon first = dungeon::generate_dungeon(1, envelope);
     bool within = true;
     bool same_outside = true;
     for (std::uint64_t seed = 1; seed <= 32; ++seed) {
-        const dungeon::MadeDungeon made = dungeon::made_dungeon(seed, envelope);
-        const world::Level& dungeon = made.dungeon;
+        const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(seed, envelope);
+        const world::Level& dungeon = made.level;
         for (std::size_t space = 0; space + dungeon.open_space_count < dungeon.spaces.size();
              ++space) {
             for (const world::Box& box : dungeon.spaces.at(space).boxes) {
@@ -1197,21 +1204,21 @@ void check_made_envelopes() {
             }
         }
         const world::Box& trench = dungeon.spaces.back().boxes.front();
-        const world::Box& first_trench = first.dungeon.spaces.back().boxes.front();
-        same_outside = same_outside && same(dungeon.start, first.dungeon.start) &&
-                       same(dungeon.portals.front().to, first.dungeon.portals.front().to) &&
+        const world::Box& first_trench = first.level.spaces.back().boxes.front();
+        same_outside = same_outside && same(dungeon.start, first.level.start) &&
+                       same(dungeon.portals.front().to, first.level.portals.front().to) &&
                        trench.low == first_trench.low && trench.size == first_trench.size &&
-                       same(dungeon.circuit.front(), first.dungeon.circuit.front());
+                       same(dungeon.circuit.front(), first.level.circuit.front());
     }
     expect(within, "none of a dungeon's roofed air is outside its envelope");
     expect(same_outside, "what is outside the envelope is the same whatever the seed");
     // And the same pieces of rock, one for one: the shell round the
     // envelope is made without regard to what is in it.
     bool same_shell = true;
-    const std::vector<world::Piece> shell = pieces_outside(first.dungeon, envelope);
+    const std::vector<world::Piece> shell = pieces_outside(first.level, envelope);
     for (std::uint64_t seed = 2; seed <= 16; ++seed) {
-        const dungeon::MadeDungeon made = dungeon::made_dungeon(seed, envelope);
-        const std::vector<world::Piece> other = pieces_outside(made.dungeon, envelope);
+        const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(seed, envelope);
+        const std::vector<world::Piece> other = pieces_outside(made.level, envelope);
         same_shell = same_shell && other.size() == shell.size();
         for (std::size_t i = 0; same_shell && i < shell.size(); ++i) {
             same_shell = same(shell.at(i).position, other.at(i).position) &&
@@ -1223,10 +1230,10 @@ void check_made_envelopes() {
            "the rock outside the envelope is the same pieces whatever the seed");
     // The way in comes through the west face where the envelope says: at
     // the end of the trench, at its foot.
-    const world::Box& trench = first.dungeon.spaces.back().boxes.front();
+    const world::Box& trench = first.level.spaces.back().boxes.front();
     const Vec3 to_mouth = world::get_offset(
         world::make_position(trench.low + Cell(trench.size.x, 0, trench.size.z / 2)),
-        dungeon::made_mouth(envelope));
+        dungeon::get_entrance(envelope));
     expect(to_mouth == Vec3(), "the way in comes through the west face where the envelope says");
 
     // A shaft, a gallery, the least there can be, and some that are deep
@@ -1244,14 +1251,14 @@ void check_made_envelopes() {
                         shape.z * dungeon::kColumnCells);
         const world::Box other = {.low = dungeon::kFirstDungeonBase, .size = size};
         for (std::uint64_t seed = 1; seed <= 12; ++seed) {
-            const dungeon::MadeDungeon made = dungeon::made_dungeon(seed, other);
+            const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(seed, other);
             check_made(made, found);
             check_made_locks(made, found);
             most_rooms = std::max(most_rooms, made.plan.rooms.size());
             least_rooms = std::min(least_rooms, made.plan.rooms.size());
             // One of the plans made for it fitted: it was not left with the
             // smallest plan for want of any other.
-            fitted = fitted && made.tries <= 24 * 8;
+            fitted = fitted && made.attempts <= 24 * 8;
         }
     }
     expect(found.sound && found.pieces && found.spaces && found.apart && found.placed &&
@@ -1263,7 +1270,7 @@ void check_made_envelopes() {
     const auto refused = [](Cell size) {
         try {
             static_cast<void>(
-                dungeon::made_dungeon(1, {.low = dungeon::kFirstDungeonBase, .size = size}));
+                dungeon::generate_dungeon(1, {.low = dungeon::kFirstDungeonBase, .size = size}));
         } catch (const std::invalid_argument&) {
             return true;
         }
@@ -1271,7 +1278,7 @@ void check_made_envelopes() {
     };
     expect(refused({40, 64, 160}), "an envelope too small for a dungeon is refused");
     expect(refused({160, 32 * dungeon::kFloorCells, 160}) &&
-               !refused({160, dungeon::kMostEnvelopeFloors * dungeon::kFloorCells, 160}),
+               !refused({160, dungeon::kMaxEnvelopeFloors * dungeon::kFloorCells, 160}),
            "and so is one of more floors than a dungeon can have, but not one of that many");
 }
 
@@ -1336,12 +1343,12 @@ void check_made_dungeons() {
     std::uint32_t most_tries = 0;
     int stacked = 0;
     for (std::uint64_t seed = 1; seed <= 64; ++seed) {
-        const dungeon::MadeDungeon made =
-            dungeon::made_dungeon(seed, dungeon::made_envelope(dungeon::kFirstDungeonBase));
+        const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(
+            seed, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
         check_made(made, found);
         check_made_locks(made, found);
-        stacked += has_one_over_another(made.dungeon) ? 1 : 0;
-        most_tries = std::max(most_tries, made.tries);
+        stacked += has_one_over_another(made.level) ? 1 : 0;
+        most_tries = std::max(most_tries, made.attempts);
     }
     expect(found.sound, "every dungeon that is made is of a sound plan");
     expect(found.pieces, "every piece of one has a size, and no two overlap");
@@ -1364,20 +1371,20 @@ void check_made_dungeons() {
     bool repeats = true;
     bool moves = true;
     for (std::uint64_t seed = 1; seed <= 8; ++seed) {
-        const dungeon::MadeDungeon here =
-            dungeon::made_dungeon(seed, dungeon::made_envelope(dungeon::kFirstDungeonBase));
-        const dungeon::MadeDungeon again =
-            dungeon::made_dungeon(seed, dungeon::made_envelope(dungeon::kFirstDungeonBase));
-        const dungeon::MadeDungeon there =
-            dungeon::made_dungeon(seed, dungeon::made_envelope(dungeon::kFirstDungeonBase + shift));
+        const dungeon::GeneratedDungeon here = dungeon::generate_dungeon(
+            seed, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
+        const dungeon::GeneratedDungeon again = dungeon::generate_dungeon(
+            seed, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
+        const dungeon::GeneratedDungeon there = dungeon::generate_dungeon(
+            seed, dungeon::make_default_envelope(dungeon::kFirstDungeonBase + shift));
         repeats = repeats && here.plan == again.plan &&
-                  here.dungeon.pieces.size() == again.dungeon.pieces.size() &&
-                  here.dungeon.circuit.size() == again.dungeon.circuit.size();
-        moves = moves && here.dungeon.pieces.size() == there.dungeon.pieces.size();
-        for (std::size_t i = 0; repeats && moves && i < here.dungeon.pieces.size(); ++i) {
-            const world::Piece& a = here.dungeon.pieces.at(i);
-            const world::Piece& b = again.dungeon.pieces.at(i);
-            const world::Piece& c = there.dungeon.pieces.at(i);
+                  here.level.pieces.size() == again.level.pieces.size() &&
+                  here.level.circuit.size() == again.level.circuit.size();
+        moves = moves && here.level.pieces.size() == there.level.pieces.size();
+        for (std::size_t i = 0; repeats && moves && i < here.level.pieces.size(); ++i) {
+            const world::Piece& a = here.level.pieces.at(i);
+            const world::Piece& b = again.level.pieces.at(i);
+            const world::Piece& c = there.level.pieces.at(i);
             repeats = a.shape == b.shape && a.surface == b.surface && a.high_side == b.high_side &&
                       a.size == b.size && same(a.position, b.position);
             moves = a.shape == c.shape && a.size == c.size &&
@@ -1387,11 +1394,11 @@ void check_made_dungeons() {
     }
     expect(repeats, "a seed makes the same dungeon every time");
     expect(moves, "and the same dungeon wherever it is put");
-    const dungeon::MadeDungeon one =
-        dungeon::made_dungeon(1, dungeon::made_envelope(dungeon::kFirstDungeonBase));
-    const dungeon::MadeDungeon two =
-        dungeon::made_dungeon(2, dungeon::made_envelope(dungeon::kFirstDungeonBase));
-    expect(!(one.plan == two.plan) || one.dungeon.pieces.size() != two.dungeon.pieces.size(),
+    const dungeon::GeneratedDungeon one =
+        dungeon::generate_dungeon(1, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
+    const dungeon::GeneratedDungeon two =
+        dungeon::generate_dungeon(2, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
+    expect(!(one.plan == two.plan) || one.level.pieces.size() != two.level.pieces.size(),
            "another seed makes another dungeon");
 }
 
@@ -2613,8 +2620,8 @@ void check_finding() {
 // What has to be so of a site in the land: see places/site.h.
 bool site_is_sound(const world::Land& land, const places::Site& site) {
     const dungeon::Cutting& cutting = site.cutting;
-    const world::Box air = dungeon::cutting_air(site.envelope, cutting);
-    const Cell mouth = world::get_cell(dungeon::made_mouth(site.envelope));
+    const world::Box air = dungeon::get_cutting_air(site.envelope, cutting);
+    const Cell mouth = world::get_cell(dungeon::get_entrance(site.envelope));
     const std::int32_t envelope_top = site.envelope.low.y + site.envelope.size.y;
     bool good = cutting.length % dungeon::kCuttingStep == 0 &&
                 cutting.length >= 2 * (cutting.ramp_top - mouth.y) && cutting.ramp_top > mouth.y &&
@@ -2789,13 +2796,14 @@ void check_sites() {
     // field; what it has outside its envelope is the cutting and the block
     // of stone the way out leads to, and no more.
     const std::uint64_t seed = places::make_site_seed(site);
-    const dungeon::MadeDungeon made = dungeon::made_dungeon(seed, site.envelope, site.cutting);
-    const dungeon::MadeDungeon in_field = dungeon::made_dungeon(seed, site.envelope);
-    expect(made.plan == in_field.plan && made.pieces == in_field.pieces,
+    const dungeon::GeneratedDungeon made =
+        dungeon::generate_dungeon(seed, site.envelope, site.cutting);
+    const dungeon::GeneratedDungeon in_field = dungeon::generate_dungeon(seed, site.envelope);
+    expect(made.plan == in_field.plan && made.room_names == in_field.room_names,
            "a dungeon under the land is the one its seed and envelope make in a field");
-    const world::Box cut = dungeon::cutting_air(site.envelope, site.cutting);
+    const world::Box cut = dungeon::get_cutting_air(site.envelope, site.cutting);
     bool outside = true;
-    for (const world::Piece& piece : made.dungeon.pieces) {
+    for (const world::Piece& piece : made.level.pieces) {
         const world::Bounds bounds = world::get_bounds(piece);
         const Cell low = world::get_cell(bounds.low);
         const Cell high =
@@ -2816,7 +2824,7 @@ void check_sites() {
     // Cuttings that cannot be walked are refused.
     const auto refused = [&](const dungeon::Cutting& cutting) {
         try {
-            static_cast<void>(dungeon::made_dungeon(seed, site.envelope, cutting));
+            static_cast<void>(dungeon::generate_dungeon(seed, site.envelope, cutting));
         } catch (const std::invalid_argument&) {
             return true;
         }
@@ -3025,9 +3033,9 @@ void check_places() {
     // hole over its cutting, and its pieces in
     // groups, each once.
     const places::Site& site = first.placement.site;
-    const dungeon::MadeDungeon made =
-        dungeon::made_dungeon(first.placement.seed, site.envelope, site.cutting);
-    const world::Box cut = dungeon::cutting_air(site.envelope, site.cutting);
+    const dungeon::GeneratedDungeon made =
+        dungeon::generate_dungeon(first.placement.seed, site.envelope, site.cutting);
+    const world::Box cut = dungeon::get_cutting_air(site.envelope, site.cutting);
     // No two groups have the same id.
     std::size_t grouped = 0;
     std::set<std::uint64_t> group_ids;
@@ -3037,7 +3045,7 @@ void check_places() {
             group_ids.insert(group.id);
         }
     }
-    expect(first.dungeon.pieces.size() == made.dungeon.pieces.size() + 3 &&
+    expect(first.dungeon.pieces.size() == made.level.pieces.size() + 3 &&
                grouped == first.dungeon.pieces.size() && first.dungeon.portals.size() == 1 &&
                first.hole.low == cut.low && first.hole.size == cut.size &&
                group_ids.size() == first.groups.size() + second.groups.size(),

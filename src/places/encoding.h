@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dungeon/kept.h"
+#include "dungeon/encoding.h"
 #include "places/places.h"
 #include "places/site.h"
 #include "places/trail.h"

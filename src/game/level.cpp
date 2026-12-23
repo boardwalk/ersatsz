@@ -1,7 +1,7 @@
 #include "game/level.h"
 #include "dungeon/first.h"
 
-#include "dungeon/made.h"
+#include "dungeon/generator.h"
 #include "land/land.h"
 #include "land/map.h"
 
@@ -26,9 +26,9 @@ bool is_between(std::int64_t given, std::int64_t least, std::int64_t most) {
 }
 
 std::optional<Level> make_generated_dungeon(const std::vector<std::int64_t>& with) {
-    if (with.size() != 4 || !is_between(with[1], 2, dungeon::kMostEnvelopeColumns) ||
-        !is_between(with[2], 5, dungeon::kMostEnvelopeFloors) ||
-        !is_between(with[3], 1, dungeon::kMostEnvelopeColumns)) {
+    if (with.size() != 4 || !is_between(with[1], 2, dungeon::kMaxEnvelopeColumns) ||
+        !is_between(with[2], 5, dungeon::kMaxEnvelopeFloors) ||
+        !is_between(with[3], 1, dungeon::kMaxEnvelopeColumns)) {
         return std::nullopt;
     }
     const auto seed = std::bit_cast<std::uint64_t>(with[0]);
@@ -38,7 +38,7 @@ std::optional<Level> make_generated_dungeon(const std::vector<std::int64_t>& wit
     const world::Cell size(shape.x * dungeon::kColumnCells, shape.y * dungeon::kFloorCells,
                            shape.z * dungeon::kColumnCells);
     const world::Box envelope = {.low = dungeon::kFirstDungeonBase, .size = size};
-    return Level{.level = dungeon::made_dungeon(seed, envelope).dungeon, .map = nullptr};
+    return Level{.level = dungeon::generate_dungeon(seed, envelope).level, .map = nullptr};
 }
 
 std::optional<Level> make_world_land(const std::vector<std::int64_t>& with,
@@ -93,7 +93,10 @@ Recipe make_world_recipe(bool level, world::Cell start, int block, int levels) {
 
 std::optional<Level> make_level(const Recipe& recipe, const std::string& map_path) {
     if (recipe.kind == kFirstDungeon && recipe.parameters.empty()) {
-        return Level{.level = dungeon::first_dungeon(dungeon::kFirstDungeonBase), .map = nullptr};
+        return Level{
+            .level = dungeon::make_first_dungeon(dungeon::kFirstDungeonBase),
+            .map = nullptr,
+        };
     }
     if (recipe.kind == kGeneratedDungeon) {
         return make_generated_dungeon(recipe.parameters);

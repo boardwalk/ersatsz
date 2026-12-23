@@ -46,6 +46,7 @@ drop
 encode
 end
 ensure
+enter
 erase
 expect
 fail
@@ -127,6 +128,7 @@ seal
 send
 set
 show
+shuffle
 skip
 snap
 sort
