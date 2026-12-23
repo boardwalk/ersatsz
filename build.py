@@ -1963,8 +1963,8 @@ def write_tidy_config(folder: Path) -> Path:
 
 
 def list_scripts() -> list[str]:
-    """The scripts of the game and its checks, without the type files, which are generated."""
-    found = (path for folder in ("assets", "checks") for path in (ROOT / folder).rglob("*.luau"))
+    """All of our scripts, without the type files, which are generated."""
+    found = (path for folder in ("assets", "checks", "tools") for path in (ROOT / folder).rglob("*.luau"))
     scripts = (path.relative_to(ROOT) for path in found)
     return sorted(path.as_posix() for path in scripts if "types" not in path.parts)
 

@@ -50,7 +50,7 @@ Folder::Folder(std::string_view name) {
         std::filesystem::create_directories(path_, error);
     }
     if (error) {
-        throw std::runtime_error("could not make " + path_.string() + ": " + error.message());
+        throw std::runtime_error("could not create " + path_.string() + ": " + error.message());
     }
 }
 

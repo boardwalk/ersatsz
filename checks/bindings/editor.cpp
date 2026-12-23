@@ -15,7 +15,7 @@ namespace {
 using bindings::Kind;
 using check::expect;
 
-const bindings::Layer kField("field", "What is under.");
+const bindings::Layer kField("field", "The lower layer.");
 const bindings::Action kRun(kField, "run", Kind::Direction, {"pad:left_stick", "keys:w,a,s,d"},
                             "run");
 const bindings::Action kSee(kField, "see", Kind::Look, {"pad:right_stick", "mouse:right+motion"},
@@ -24,9 +24,9 @@ const bindings::Action kLeap(kField, "leap", Kind::Button, {"pad:south", "key:sp
 const bindings::Action kReturn(kField, "go_home", Kind::Button, {"pad:back"}, "go home");
 const bindings::Action kQuit(kField, "quit", Kind::Button, {"pad:back (hold 1)"}, "quit");
 const bindings::Action kChart(kField, "chart", Kind::Button, {"key:m"}, "see the chart");
-const bindings::Layer kPaper("paper", "What is over it sometimes.");
+const bindings::Layer kPaper("paper", "A layer that is sometimes on.");
 const bindings::Action kFold(kPaper, "fold", Kind::Button, {"key:m"}, "put the chart away");
-const bindings::Layer kAlways("always", "What is over all.");
+const bindings::Layer kAlways("always", "The top layer.");
 const bindings::Action kOptions(kAlways, "options", Kind::Button, {"pad:start"}, "options");
 
 constexpr Uint64 kSecond = 1'000'000'000;
@@ -81,7 +81,7 @@ public:
     }
 
     void ask(const interface::Request& asked) {
-        expect(editor_.handle_request(asked, 0), "what is the editor's to do is done by it");
+        expect(editor_.handle_request(asked, 0), "the editor handles this event");
     }
     bool handle(const SDL_Event& event) {
         return editor_.handle(event);
@@ -119,19 +119,19 @@ void check_labels() {
                label("pad:l1+south", SDL_GAMEPAD_TYPE_XBOXONE) == "LB + A" &&
                label("pad:l1+south", SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO) == "L + B" &&
                label("pad:l1+south", SDL_GAMEPAD_TYPE_UNKNOWN) == "LB + A",
-           "a gamepad's buttons are called what is printed on them");
+           "gamepad buttons are named as they are printed on that gamepad");
     expect(label("pad:start (tap)", SDL_GAMEPAD_TYPE_PS4) == "Options (tap)" &&
                label("pad:back (hold 1)", SDL_GAMEPAD_TYPE_PS4) == "Share (hold 1 s)" &&
                label("pad:back (hold)", SDL_GAMEPAD_TYPE_PS5) == "Create (hold)" &&
                label("pad:left_paddle1", SDL_GAMEPAD_TYPE_PS5) == "Left paddle1",
-           "and how they are pressed is said");
+           "a button's name includes how it is pressed");
     expect(label("keys:w,a,s,d", SDL_GAMEPAD_TYPE_UNKNOWN) == "W A S D" &&
                label("keys:up,left,down,right", SDL_GAMEPAD_TYPE_UNKNOWN) == "Arrow keys" &&
                label("pad:dpad", SDL_GAMEPAD_TYPE_UNKNOWN) == "D-pad" &&
                label("mouse:right+motion", SDL_GAMEPAD_TYPE_UNKNOWN) ==
                    "Right click + move mouse" &&
                label("mouse:wheel_up", SDL_GAMEPAD_TYPE_UNKNOWN) == "Wheel up",
-           "directions and the mouse are called what they are");
+           "directions and mouse movement have readable names");
 }
 
 void check_shown_controls() {
@@ -141,7 +141,7 @@ void check_shown_controls() {
     expect(told.groups.size() == 3 && field.name == "Field" &&
                field.controls.at(3).title == "Go home" &&
                field.controls.at(0).bound == "Left stick" && field.controls.at(5).bound.empty(),
-           "everything is shown, with what does it on the device shown");
+           "the editor lists every action, with its binding on the device shown");
     bool any = false;
     for (const interface::ControlGroup& group : told.groups) {
         for (const interface::Control& control : group.controls) {
@@ -149,45 +149,45 @@ void check_shown_controls() {
         }
     }
     pad.ask(interface::ControlsDevice{.device = "keyboard"});
-    expect(
-        !any && !pad.describe_controls().groups.at(0).controls.at(5).shared,
-        "a press and a hold, or a layer and one over it sometimes, do not get in each other's way");
+    expect(!any && !pad.describe_controls().groups.at(0).controls.at(5).shared,
+           "a press and a hold do not conflict, nor do a layer and one that is sometimes over it");
 }
 
 void check_binding_buttons() {
     Editing pad("gamepad", "field", "leap");
     pad.ask(interface::Bind{.which = 1});
     expect(!pad.get_edited().asked.empty() && pad.get_edited().left == 5,
-           "what to press is asked for");
+           "the editor asks for a button to press");
     expect(!pad.handle(make_button_event(SDL_GAMEPAD_BUTTON_SOUTH, false)),
-           "what was held before is not taken when it is let go");
+           "releasing a button that was already held does not bind it");
     expect(pad.handle(make_button_event(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, true)) &&
                pad.handle(make_button_event(SDL_GAMEPAD_BUTTON_WEST, true)) &&
                !pad.get_edited().asked.empty() &&
                pad.handle(make_button_event(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, false)),
-           "what is pressed is the editor's");
+           "the editor takes the buttons that are pressed");
     expect(write_bindings(kLeap) == "pad:l1+west | key:space" && pad.get_edited().asked.empty() &&
                pad.get_edited().changed,
-           "and is bound in place of what was, on that device only, once let go");
+           "releasing the buttons replaces the binding, on that device only");
     pad.ask(interface::Bind{.which = 0});
     pad.handle(make_axis_event(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 0.8F));
     pad.handle(make_axis_event(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 0.1F));
-    expect(write_bindings(kLeap) == "pad:l1+west | key:space | pad:r2", "or as one more");
+    expect(write_bindings(kLeap) == "pad:l1+west | key:space | pad:r2",
+           "a binding can be added to the ones already there");
     pad.ask(interface::SetWay{.which = 2, .way = "hold"});
     expect(write_bindings(kLeap) == "pad:l1+west | key:space | pad:r2 (hold)" &&
                pad.get_edited().bound.at(1).way == "hold",
-           "it can be made to be held");
+           "a binding can be changed to a hold");
     pad.ask(interface::Unbind{.which = 1});
-    expect(write_bindings(kLeap) == "key:space | pad:r2 (hold)", "one can be taken away");
+    expect(write_bindings(kLeap) == "key:space | pad:r2 (hold)", "a binding can be removed");
     pad.ask(interface::ResetControl{});
     expect(write_bindings(kLeap) == "pad:south | key:space" && !pad.get_edited().changed,
-           "and all put back as it was");
+           "an action can be reset to its default bindings");
 
     pad.ask(interface::Bind{.which = 1});
     pad.handle(make_button_event(SDL_GAMEPAD_BUTTON_START, true));
     pad.handle(make_button_event(SDL_GAMEPAD_BUTTON_START, false));
     expect(pad.get_edited().bound.at(0).shared == "Options",
-           "what is done by the same button is said");
+           "the editor lists the actions that share a button");
     pad.ask(interface::ResetControl{});
 
     pad.ask(interface::EditControl{.layer = "field", .name = "quit"});
@@ -195,13 +195,13 @@ void check_binding_buttons() {
     pad.handle(make_button_event(SDL_GAMEPAD_BUTTON_NORTH, true));
     pad.handle(make_button_event(SDL_GAMEPAD_BUTTON_NORTH, false));
     expect(write_bindings(kQuit) == "pad:north (hold 1)",
-           "what is held still is, on another button");
+           "rebinding a hold to another button keeps it a hold");
     pad.ask(interface::ResetControl{});
 
     pad.ask(interface::EditControl{.layer = "always", .name = "options"});
     pad.ask(interface::Unbind{.which = 1});
     expect(write_bindings(kOptions) == "pad:start" && pad.get_edited().bound.at(0).needed,
-           "the last way in from a gamepad cannot be taken away");
+           "the last gamepad binding that opens the menu cannot be removed");
 }
 
 void check_other_devices() {
@@ -211,12 +211,14 @@ void check_other_devices() {
                keys.handle(make_key_event(SDL_SCANCODE_F1, true)) &&
                !keys.handle(make_button_event(SDL_GAMEPAD_BUTTON_SOUTH, true)) &&
                !keys.handle(make_motion_event(50.0F)),
-           "Escape, another device and the mouse moving are not the editor's, and F1 is nobody's");
+           "the editor lets Escape, other devices and mouse movement through, and takes F1 without "
+           "binding it");
     keys.wait(5 * kSecond);
-    expect(!keys.get_edited().asked.empty(), "it waits");
+    expect(!keys.get_edited().asked.empty(),
+           "the editor still waits for a button after five seconds");
     keys.wait((5 * kSecond) + 1);
     expect(keys.get_edited().asked.empty() && write_bindings(kLeap) == "pad:south | key:space",
-           "but not for ever, and nothing is changed");
+           "the editor stops asking after a while, and changes nothing");
 
     keys.ask(interface::EditControl{.layer = "field", .name = "run"});
     keys.ask(interface::Bind{.which = 1});
@@ -226,33 +228,34 @@ void check_other_devices() {
         keys.handle(make_key_event(code, false));
     }
     expect(write_bindings(kRun) == "pad:left_stick | keys:i,j,k,l",
-           "a direction is four keys, one after another");
+           "a direction is bound to four keys, one after another");
 
     keys.ask(interface::EditControl{.layer = "field", .name = "see"});
     keys.ask(interface::Bind{.which = 1});
     keys.handle(make_mouse_event(SDL_BUTTON_MIDDLE, true));
     keys.handle(make_motion_event(30.0F));
     expect(write_bindings(kSee) == "pad:right_stick | mouse:middle+motion",
-           "looking can be the mouse, with something held");
+           "looking can be bound to the mouse with a button held");
 
     keys.ask(interface::ControlsDevice{.device = "gamepad"});
     keys.ask(interface::SwapSticks{});
     expect(write_bindings(kRun) == "pad:right_stick | keys:i,j,k,l" &&
                write_bindings(kSee) == "pad:left_stick | mouse:middle+motion",
-           "the sticks can be swapped");
+           "the two sticks can be swapped");
     keys.ask(interface::EditControl{.layer = "field", .name = "run"});
     keys.ask(interface::Bind{.which = 1});
     keys.handle(make_axis_event(SDL_GAMEPAD_AXIS_LEFTX, 0.4F));
     keys.handle(make_axis_event(SDL_GAMEPAD_AXIS_LEFTX, 0.9F));
-    expect(write_bindings(kRun) == "pad:left_stick | keys:i,j,k,l", "or one of them pushed for");
+    expect(write_bindings(kRun) == "pad:left_stick | keys:i,j,k,l",
+           "a direction can go back to a stick by pushing it");
     keys.ask(interface::ResetControls{});
     expect(write_bindings(kSee) == "pad:right_stick | mouse:middle+motion",
-           "everything is put back on the device shown, and not on the other");
+           "a reset affects only the device shown");
     keys.ask(interface::ControlsDevice{.device = "keyboard"});
     keys.ask(interface::ResetControls{});
     expect(write_bindings(kSee) == "pad:right_stick | mouse:right+motion" &&
                write_bindings(kRun) == "pad:left_stick | keys:w,a,s,d",
-           "and then on that");
+           "a reset then affects the other device when it is shown");
 }
 
 } // namespace

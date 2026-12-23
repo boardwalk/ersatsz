@@ -389,19 +389,19 @@ bool check_land_surface(const world::Land& land) {
         const double to_next = level + 1 < found.size()
                                    ? measure_gap(here.sides[1], found[level + 1].sides[0], outside)
                                    : 0.0;
-        std::printf("blocks of %g m: %zu tiles, %zu triangles; edges with no opposite inside a "
-                    "tile: %zu near, %zu far; between tiles: %zu near, %zu far; off the next size "
-                    "along %.2f m of %.0f m; round holes: %zu\n",
+        std::printf("blocks of %g m: %zu tiles, %zu triangles; open edges inside a tile: %zu near, "
+                    "%zu far; open edges between tiles: %zu near, %zu far; mismatch with the next "
+                    "size along %.2f m of %.0f m; around holes: %zu\n",
                     static_cast<double>(drawn.block_size) * kCell, here.tiles, here.triangles,
                     here.open[0], here.open[1], between_near, between_far, to_next,
                     4.0 * outside.across, here.holed);
         right = right && here.open[0] == 0 && here.open[1] == 0 && between_near == 0 &&
                 between_far == 0 && to_next <= 0.0;
     }
-    std::printf("ersatsz: the land is drawn %s\n", right ? "without a gap" : "with gaps in it");
+    std::printf("ersatsz: the land is drawn %s\n", right ? "without gaps" : "with gaps");
     if (land.map != nullptr) {
-        std::printf("ersatsz: of the %zu triangles of the nearest blocks, %zu are not what is "
-                    "stood on\n",
+        std::printf("ersatsz: of the %zu triangles of the nearest blocks, %zu do not match the "
+                    "ground that characters stand on\n",
                     found.front().triangles, found.front().unlike);
         right = right && found.front().unlike == 0;
     }
@@ -458,10 +458,10 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     // to 0.7 m above the ground (seventy degrees).
     const bool stands =
         simulation.count_falls(kWho) == 0 && height - top > -0.1F && height - top < 0.7F;
-    std::printf("ersatsz: a character at the start %s, %.2f m above the top of the ground%s\n",
-                stands ? "is held up by the ground" : "is not held up by the ground",
+    std::printf("ersatsz: a character at the start %s, %.2f m above the ground%s\n",
+                stands ? "stands on the ground" : "does not stand on the ground",
                 static_cast<double>(height - top),
-                simulation.get_character(kWho).on_ground ? "" : ", not at rest");
+                simulation.get_character(kWho).on_ground ? "" : ", and is still moving");
     return stands;
 }
 

@@ -50,7 +50,7 @@ std::optional<Options> parse_options(int argc, char** argv) {
     for (int i = 1; i < argc; i += 2) {
         const std::string_view name = argv[i];
         if (i + 1 == argc) {
-            std::fprintf(stderr, "ersatsz-landcheck: %s wants a value\n", argv[i]);
+            std::fprintf(stderr, "ersatsz-landcheck: %s needs a value\n", argv[i]);
             return std::nullopt;
         }
         const char* value = argv[i + 1];

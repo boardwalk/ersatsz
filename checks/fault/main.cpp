@@ -69,11 +69,12 @@ void expect_told(const std::filesystem::path& log, int status, int signal, std::
                  const char* what) {
     const std::string text = files::read(log).value_or("");
     expect(WIFSIGNALED(status) && WTERMSIG(status) == signal, what);
-    expect(has_text(text, "a line waiting to be written"), "and the line waiting is in its log");
-    expect(has_text(text, said), "and what failed");
+    expect(has_text(text, "a line waiting to be written"),
+           "the log of a program that fails has the lines that were waiting");
+    expect(has_text(text, said), "the log says what failed");
     expect(has_text(text, "crash: where it was, innermost first:") &&
                has_text(text, "crash:   #0 \""),
-           "and where it was");
+           "the log says where it failed");
 }
 
 const settings::Section kSection("fault", "Settings to check with.");
@@ -85,21 +86,21 @@ int run() {
     const std::filesystem::path crashed = folder / "crashed.log";
     expect_told(crashed, run_in_child(crashed, [] { read_through(nullptr); }), SIGSEGV,
                 "crash: the program crashed: memory it may not touch (SIGSEGV), at 0x0",
-                "a program that crashes is stopped by the signal it got");
+                "a program that crashes is stopped by the signal");
 
     const std::filesystem::path thrown = folder / "thrown.log";
     expect_told(thrown, run_in_child(thrown, [] { throw std::runtime_error("nobody wants this"); }),
                 SIGABRT, "fault: an exception was not caught: nobody wants this",
-                "a program that throws what nothing catches is stopped by abort");
+                "a program with an uncaught exception is stopped by abort");
 
     bool elsewhere = true;
     std::thread([&] { elsewhere = fault::is_on_main_thread(); }).join();
-    expect(fault::is_on_main_thread() && !elsewhere, "the main thread is told from another");
+    expect(fault::is_on_main_thread() && !elsewhere, "the main thread can be told from another");
 
 #ifdef NDEBUG
     bool looked = false;
     ERSATSZ_ASSERT((looked = true), "never");
-    expect(!looked, "a release build does not look at what is held to");
+    expect(!looked, "a release build does not evaluate assertions");
 #else
     const std::filesystem::path held = folder / "held.log";
     expect_told(held,
@@ -109,12 +110,12 @@ int run() {
                                  ERSATSZ_ASSERT(rooms > 3, std::to_string(rooms) + " rooms");
                              }),
                 SIGABRT, "rooms > 3 does not hold: 2 rooms",
-                "a program where what is held to does not hold is stopped by abort");
+                "a program with a failed assertion is stopped by abort");
     expect(has_text(files::read(held).value_or(""), "checks/fault/main.cpp:"),
-           "and it says where it was held to");
+           "the log says where the assertion is");
 
     const std::filesystem::path read = folder / "read.log";
-    expect(kShown.get(), "a setting is read on the main thread");
+    expect(kShown.get(), "a setting can be read on the main thread");
     expect_told(
         read,
         run_in_child(read, [] { std::thread([] { static_cast<void>(kShown.get()); }).join(); }),

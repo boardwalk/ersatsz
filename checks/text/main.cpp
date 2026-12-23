@@ -170,10 +170,10 @@ int run() {
         }
     }
     if (!right) {
-        std::fprintf(stderr, "textcheck: the fields do not draw the outlines as they should\n");
+        std::fprintf(stderr, "textcheck: the distance fields do not match the outlines\n");
         return 1;
     }
-    std::printf("textcheck: the fields draw the outlines\n");
+    std::printf("textcheck: the distance fields match the outlines\n");
     return 0;
 }
 

@@ -53,7 +53,7 @@ void check_file(const std::filesystem::path& folder) {
 
     settings::load(std::nullopt);
     expect(has_defaults() && !std::filesystem::exists(file),
-           "with no file, every setting is at its default and nothing is written");
+           "without a file every setting has its default, and no file is written");
 
     settings::load(file);
     const std::string fresh = read_file(file);
@@ -61,10 +61,10 @@ void check_file(const std::filesystem::path& folder) {
                has_text(fresh, "-- speed = 0.15,") && has_text(fresh, "-- shape = \"round\",") &&
                has_text(fresh, "-- shown = true,") && has_text(fresh, "-- how many (at start)") &&
                has_text(fresh, "    -- with two lines of help."),
-           "a missing file is written, every setting described and commented out at its default");
+           "a missing file is written, with every setting described and commented out");
     settings::load(file);
     expect(has_defaults() && read_file(file) == fresh,
-           "the file written with the defaults reads back as the defaults, and is left as it is");
+           "the written file reads back as the defaults, and is not changed");
 
     write(file, "return {\n"
                 "    shapes = { size = 4, shown = false, shape = \"square\", count = 5 },\n"
@@ -74,12 +74,12 @@ void check_file(const std::filesystem::path& folder) {
     const std::string kept = read_file(file);
     expect(kSize.get() == 4.0F && !kShown.get() && kShape.get() == Shape::Square &&
                kCount.get() == 5.0F && kSpeed.get() == 0.25F,
-           "what the file sets is used");
+           "the settings in the file are used");
     expect(has_text(kept, "        size = 4, -- default 2.5\n") &&
                has_text(kept, "        shown = false, -- default true\n") &&
                has_text(kept, "        shape = \"square\", -- default \"round\"\n") &&
                has_text(kept, "        speed = 0.25, -- default 0.15\n"),
-           "what the file sets is kept when it is written afresh, with its default beside it");
+           "a rewrite keeps the file's settings, and shows each default beside them");
 
     write(file, "return {\n"
                 "    shapes = { size = 12, shown = 1, shape = \"oval\", colour = \"red\" },\n"
@@ -87,46 +87,43 @@ void check_file(const std::filesystem::path& folder) {
                 "}\n");
     settings::load(file);
     const std::string wrong = read_file(file);
-    expect(has_defaults(), "what is wrong in the file is not used");
-    expect(
-        has_text(wrong, "size = 12, -- default 2.5; not used, not a number from 0 to 10") &&
-            has_text(wrong, R"(shape = "oval", -- default "round"; not used)") &&
-            !has_text(wrong, "colour") && !has_text(wrong, "sizes"),
-        "a wrong value is kept in the file and said to be wrong, and what is not a setting goes");
+    expect(has_defaults(), "wrong values in the file are not used");
+    expect(has_text(wrong, "size = 12, -- default 2.5; not used, not a number from 0 to 10") &&
+               has_text(wrong, R"(shape = "oval", -- default "round"; not used)") &&
+               !has_text(wrong, "colour") && !has_text(wrong, "sizes"),
+           "a rewrite keeps a wrong value and marks it as wrong, and removes unknown settings");
 
     const std::string broken = "return { shapes = { size = 4 }\n";
     write(file, broken);
     settings::load(file);
     expect(has_defaults() && read_file(file) == broken,
-           "a file that cannot be run is not used, and is left as it is");
+           "a file that does not run is not used, and is not changed");
     settings::Value four;
     four.content = 4.0;
     expect(settings::set(kSize, four, true).has_value() && kSize.get() == 4.0F &&
                read_file(file) == broken,
-           "a setting kept while the file cannot be run is in force, and the file is left as it "
-           "is");
+           "a setting saved while the file does not run takes effect, and the file is not changed");
 
     const std::string looping = "while true do end\nreturn {}\n";
     write(file, looping);
     settings::load(file);
     expect(has_defaults() && read_file(file) == looping,
-           "a file that runs too long is stopped, not used, and left as it is");
+           "a file that runs too long is stopped, not used and not changed");
 
     write(file, "local big = 3\nreturn { shapes = { size = big * 2 } }\n");
     settings::load(file);
     expect(kSize.get() == 6.0F && has_text(read_file(file), "        size = 6, -- default 2.5\n"),
-           "what the script works out is used, and written as the value it came to");
+           "values that the script computes are used, and written as results");
     settings::Value square;
     square.content = std::string("square");
     expect(!settings::set(kShape, square, true).has_value() &&
                has_text(read_file(file), "        size = 6, -- default 2.5\n") &&
                has_text(read_file(file), R"(        shape = "square", -- default "round")"),
-           "a setting kept is written to the file, with what the file gave");
+           "a saved setting is written to the file, with the file's other settings");
     const std::string edited = "return { shapes = { size = 5, shape = \"square\" } }\n";
     write(file, edited);
     expect(settings::set(kSize, four, true).has_value() && read_file(file) == edited,
-           "a setting kept after the file has changed, before it is read again, leaves it as it "
-           "is");
+           "saving a setting does not overwrite a file that has changed since it was read");
 
     // Reread while running. `count` only changes at the next start.
     write(file, "return { shapes = { size = 1, count = 2 } }\n");
@@ -137,24 +134,25 @@ void check_file(const std::filesystem::path& folder) {
     settings::reload();
     expect(kSize.get() == 7.0F && kCount.get() == 2.0F && kShapes.count_changes() == before + 1 &&
                kMore.count_changes() == other,
-           "a change while running is taken, but not by a setting that waits for the next start");
+           "a change to the file takes effect while running, except for settings read only at the "
+           "start");
     write(file, "return { shapes = { size = 7, count = 2 }, more = { speed = 2 } }\n");
     settings::reload();
     expect(kSize.get() == 7.0F && kSpeed.get() == 0.15F && kMore.count_changes() == other,
-           "a wrong value while running keeps the one in force");
+           "a wrong value while running keeps the current one");
     write(file, "return {\n");
     settings::reload();
-    expect(kSize.get() == 7.0F, "a file that cannot be run while running changes nothing");
+    expect(kSize.get() == 7.0F, "a file that does not run changes nothing while running");
     write(file, "return { shapes = { count = 2 } }\n");
     settings::reload();
     expect(kSize.get() == 2.5F && kShapes.count_changes() == before + 2,
-           "a setting taken out of the file while running goes back to its default");
+           "a setting removed from the file while running goes back to its default");
 }
 
 int run() {
     // The refused values are reported on stderr, which is expected here.
     if (std::freopen("/dev/null", "w", stderr) == nullptr) {
-        std::printf("ersatsz-settingscheck: what the settings report is shown\n");
+        std::printf("ersatsz-settingscheck: the errors about settings above are expected\n");
     }
     const check::Folder folder("settingscheck");
     check_file(folder.get_path());

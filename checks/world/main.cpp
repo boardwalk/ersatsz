@@ -99,7 +99,7 @@ void check_sector_ids() {
     std::set<std::uint64_t> seen;
     for (const Sector sector : sectors) {
         const world::SectorId id = world::make_sector_id(sector);
-        expect(world::get_sector(id) == sector, "a sector comes back from its id");
+        expect(world::get_sector(id) == sector, "a sector id converts back to the sector");
         expect(id.value < (1ULL << 63U), "an id uses 63 bits");
         seen.insert(id.value);
     }
@@ -116,21 +116,21 @@ void check_normalizing() {
            "a normalized position is left alone");
     expect(is_same(world::normalize({.sector = {0, 0, 0}, .offset = {size, 2.0F * size, 700.25F}}),
                    {.sector = {1, 2, 2}, .offset = {0.0F, 0.0F, 188.25F}}),
-           "offsets past the far side carry into the sector");
+           "an offset past the far side moves to the next sector");
     expect(is_same(world::normalize({.sector = {0, 0, 0}, .offset = {-0.25F, -size, -300.0F}}),
                    {.sector = {-1, -1, -2}, .offset = {255.75F, 0.0F, 212.0F}}),
-           "offsets below zero borrow from the sector");
+           "an offset below zero moves to the sector before");
 
     // Too small a step below the floor to be kept as a float, so it lands on
     // the floor.
     const Position hair = world::normalize({.sector = {7, 0, 0}, .offset = {-1.0e-9F, 0.0F, 0.0F}});
     expect(is_same(hair, {.sector = {7, 0, 0}, .offset = {0.0F, 0.0F, 0.0F}}),
-           "a hair below a floor rounds on to the floor, in the same sector");
+           "an offset just below zero rounds to zero, in the same sector");
 
     const float below = std::nextafter(size, 0.0F);
     expect(is_same(world::normalize({.sector = {0, 0, 0}, .offset = {below, below, below}}),
                    {.sector = {0, 0, 0}, .offset = {below, below, below}}),
-           "the last float in a sector stays in it");
+           "the largest offset stays in its sector");
 }
 
 void check_cells_and_distances() {
@@ -138,60 +138,63 @@ void check_cells_and_distances() {
     const Cell cell(1992, -6, -824);
     const Position corner = world::make_position(cell);
     expect(is_same(corner, {.sector = {3, -1, -2}, .offset = {228.0F, 253.0F, 100.0F}}),
-           "a cell's corner, as sector and offset");
+           "a cell's corner has the right sector and offset");
     expect(world::get_cell(corner) == cell, "a corner is in its own cell");
     expect(world::get_cell(world::make_position(cell, {0.999F, 0.5F, 0.0F})) == cell,
            "a point inside a cell is in that cell");
     expect(world::get_cell(world::make_position(cell, {1.0F, 1.0F, 1.0F})) == cell + Cell(1, 1, 1),
            "the far corner belongs to the next cell");
     expect(is_same(world::make_position(cell + Cell(1, 1, 1)).offset, {228.5F, 253.5F, 100.5F}),
-           "the next cell is half a metre on");
+           "the next cell is half a metre further");
     expect(is_same(world::convert_to_metres(Cell(3, -4, 512)), {1.5F, -2.0F, 256.0F}),
-           "cells as metres");
+           "cells convert to metres");
 
     // Exact across a sector line, because the sectors are subtracted as whole
     // numbers.
     const Position west = {.sector = {3, 0, 0}, .offset = {255.5F, 10.0F, 20.0F}};
     const Position east = {.sector = {4, 0, 0}, .offset = {0.25F, 10.0F, 20.0F}};
     expect(is_same(world::get_offset(west, east), {0.75F, 0.0F, 0.0F}),
-           "a step across a sector line");
+           "one step crosses a sector border");
     expect(is_same(world::add_offset(west, {0.75F, 0.0F, 0.0F}), east),
-           "moving across a sector line");
-    expect(is_same(world::add_offset(east, {-0.75F, 0.0F, 0.0F}), west), "and back");
+           "a position can move across a sector border");
+    expect(is_same(world::add_offset(east, {-0.75F, 0.0F, 0.0F}), west),
+           "a position can move back across a sector border");
 
     const std::int32_t half = world::kWorldSectors / 2;
     const Sector far(half - 2, -world::kSectorReach, half - 1);
     const Position a = {.sector = far, .offset = {255.5F, 0.125F, 3.0F}};
     const Position b = world::add_offset(a, {1.0F, -0.25F, 0.5F});
     expect(is_same(b, {.sector = {far.x + 1, far.y - 1, far.z}, .offset = {0.5F, 255.875F, 3.5F}}),
-           "moving across sector lines far from home");
-    expect(is_same(world::get_offset(a, b), {1.0F, -0.25F, 0.5F}), "and measuring it");
+           "a position can move across sector borders far from home");
+    expect(is_same(world::get_offset(a, b), {1.0F, -0.25F, 0.5F}),
+           "the offset between positions far from home is right");
 
     // The world wraps from east to west and from south to north, but not up and
     // down.
     const Position east_end = {.sector = {half - 1, 9, 0}, .offset = {255.5F, 1.0F, 2.0F}};
     const Position west_end = {.sector = {-half, 9, 0}, .offset = {0.25F, 1.0F, 2.0F}};
     expect(is_same(world::add_offset(east_end, {0.75F, 0.0F, 0.0F}), west_end),
-           "a step east from the furthest east is the furthest west");
-    expect(is_same(world::add_offset(west_end, {-0.75F, 0.0F, 0.0F}), east_end), "and back");
+           "a step east from the easternmost point leads to the westernmost");
+    expect(is_same(world::add_offset(west_end, {-0.75F, 0.0F, 0.0F}), east_end),
+           "a step west from the westernmost point leads to the easternmost");
     expect(is_same(world::get_offset(east_end, west_end), {0.75F, 0.0F, 0.0F}) &&
                is_same(world::get_offset(west_end, east_end), {-0.75F, 0.0F, 0.0F}),
-           "the way between them is the short way round");
+           "the offset across the edge of the world is the short one");
     const Position south_end = {.sector = {0, 0, half - 1}, .offset = {0.0F, 0.0F, 255.0F}};
     expect(is_same(world::add_offset(south_end, {0.0F, 0.0F, 2.0F}),
                    {.sector = {0, 0, -half}, .offset = {0.0F, 0.0F, 1.0F}}),
-           "a step south from the furthest south is the furthest north");
+           "a step south from the southernmost point leads to the northernmost");
     expect(is_same(world::normalize({.sector = {0, half, 0}, .offset = {}}),
                    {.sector = {0, half, 0}, .offset = {}}),
-           "up and down the world does not go round");
+           "the world does not repeat vertically");
     const Cell round(world::kWorldSectors * world::kSectorCells, 0, 0);
     expect(is_same(world::make_position(cell + round), corner) &&
                is_same(world::make_position(cell - round), corner),
-           "a cell once more round the world is the same place");
+           "a cell one trip round the world away is the same place");
     expect(is_same(world::get_offset(world::make_position(Cell(-3, 0, 0) + round),
                                      world::make_position(Cell(5, 0, 0))),
                    {4.0F, 0.0F, 0.0F}),
-           "and distances from it are the same");
+           "offsets from that cell are the same");
 }
 
 void check_pieces() {
@@ -200,7 +203,7 @@ void check_pieces() {
     expect(world::get_corners(box).size() == 8, "a box has eight corners");
     expect(world::get_top_height(box, 0.0F, 0.0F) == 1.0F &&
                world::get_top_height(box, 2.0F, 1.5F) == 1.0F,
-           "a box is as high as its space all over");
+           "a box has the same height everywhere");
 
     world::Piece ramp =
         world::make_grid_piece(world::Shape::Ramp, {.low = {0, 0, 0}, .size = {8, 4, 8}});
@@ -208,34 +211,34 @@ void check_pieces() {
     expect(world::get_top_height(ramp, 0.0F, 1.0F) == 0.0F &&
                world::get_top_height(ramp, 1.0F, 1.0F) == 0.5F &&
                world::get_top_height(ramp, 4.0F, 3.0F) == 2.0F,
-           "a ramp that is highest on the east rises to the east");
+           "a ramp that is highest in the east rises to the east");
     ramp.high_side = world::Side::West;
     expect(world::get_top_height(ramp, 0.0F, 1.0F) == 2.0F &&
                world::get_top_height(ramp, 4.0F, 1.0F) == 0.0F,
-           "and one highest on the west, to the west");
+           "a ramp that is highest in the west rises to the west");
     ramp.high_side = world::Side::South;
     expect(world::get_top_height(ramp, 1.0F, 0.0F) == 0.0F &&
                world::get_top_height(ramp, 1.0F, 3.0F) == 1.5F,
-           "south");
+           "a ramp that is highest in the south rises to the south");
     ramp.high_side = world::Side::North;
     expect(world::get_top_height(ramp, 1.0F, 0.0F) == 2.0F &&
                world::get_top_height(ramp, 1.0F, 4.0F) == 0.0F,
-           "north");
-    expect(world::get_corners(ramp).size() == 6, "whichever way it faces");
+           "a ramp that is highest in the north rises to the north");
+    expect(world::get_corners(ramp).size() == 6, "a ramp has six corners in every direction");
 
     const world::Piece beside =
         world::make_grid_piece(world::Shape::Box, {.low = {14, 0, -6}, .size = {1, 1, 1}});
     const world::Piece inside =
         world::make_grid_piece(world::Shape::Box, {.low = {13, 1, -4}, .size = {5, 5, 5}});
     expect(!world::is_overlapping(box, beside) && !world::is_overlapping(beside, box),
-           "touching is not overlap");
+           "boxes that touch do not overlap");
     expect(world::is_overlapping(box, inside) && world::is_overlapping(inside, box),
-           "sharing a cell is");
+           "boxes that share a cell overlap");
 
     const auto chunks = world::split_by_chunk({box, beside, inside, ramp});
     expect(chunks.size() == 2 && chunks.at(Cell(0, 0, -32)).size() == 3 &&
                chunks.at(Cell(0, 0, 0)).size() == 1,
-           "pieces are grouped by the chunk their lowest corner is in");
+           "pieces are grouped by the chunk of their lowest corner");
 }
 
 void check_turned_pieces() {
@@ -245,7 +248,7 @@ void check_turned_pieces() {
                world::rotate_back(quarter, {3.0F, 2.0F, -1.0F}) == Vec3(1.0F, 2.0F, 3.0F),
            "a quarter turn is exact, and turning back undoes it");
     expect(world::rotate({}, {0.3F, -7.25F, 11.0F}) == Vec3(0.3F, -7.25F, 11.0F),
-           "no turn leaves a point where it is");
+           "the identity rotation leaves a point in place");
     // Doubling all four numbers gives the same turn.
     const world::Rotation odd = {.x = 2, .y = 1, .z = 3, .w = 7};
     const Vec3 point(1.5F, -2.0F, 0.75F);
@@ -255,7 +258,7 @@ void check_turned_pieces() {
     const Vec3 back = world::rotate_back(odd, moved) - point;
     expect(std::abs(length(moved) - length(point)) < 1.0e-5F && is_same(moved, again) &&
                length(back) < 1.0e-5F,
-           "a turn keeps lengths, and goes by which way its numbers point, not how big they are");
+           "a rotation keeps lengths, and does not depend on the size of its numbers");
 
     world::Piece slab =
         world::make_grid_piece(world::Shape::Box, {.low = {10, 4, 10}, .size = {8, 2, 4}});
@@ -265,18 +268,18 @@ void check_turned_pieces() {
     const world::Bounds bounds = world::get_bounds(slab);
     expect(is_same(world::get_offset(slab.position, bounds.low), {0.0F, 0.0F, -4.0F}) &&
                is_same(bounds.size, {2.0F, 1.0F, 4.0F}),
-           "the bounds of a turned piece are those of its shape, turned");
+           "a turned piece has the bounds of its turned shape");
     const auto at = [&slab](float east, float up, float south) {
         return world::add_offset(slab.position, {east, up, south});
     };
     expect(world::is_inside(slab, at(1.0F, 0.5F, -3.0F)) &&
                !world::is_inside(slab, at(3.0F, 0.5F, 1.0F)),
-           "and what is inside it is what is inside its shape, turned");
+           "points inside a turned piece are those inside its turned shape");
     world::Piece ramp = slab;
     ramp.shape = world::Shape::Ramp;
     expect(world::is_inside(ramp, at(1.0F, 0.7F, -3.5F)) &&
                !world::is_inside(ramp, at(1.0F, 0.7F, -0.5F)),
-           "a turned ramp rises the way it is turned to");
+           "a turned ramp rises in the turned direction");
     // The faces must close the piece, so the cones from its corner to each face
     // add up to its volume.
     for (const world::Piece& piece : {slab, ramp}) {
@@ -301,13 +304,13 @@ void check_turned_pieces() {
         }
         const float volume = 4.0F * 1.0F * 2.0F * (piece.shape == world::Shape::Ramp ? 0.5F : 1.0F);
         expect(std::abs((six_times_volume / 6.0F) - volume) < 1.0e-4F,
-               "the faces of a turned piece enclose as much as its shape holds");
+               "the faces of a turned piece enclose the volume of its shape");
     }
     const world::Piece beside =
         world::make_grid_piece(world::Shape::Box, {.low = {11, 4, 11}, .size = {2, 2, 2}});
     expect(!world::is_overlapping(slab, beside) &&
                world::split_by_chunk({slab}).contains(Cell(0, 0, 0)),
-           "a turned piece is where its bounds are");
+           "a turned piece belongs to the chunk of its bounds");
 }
 
 // Counts the level's pieces that a point is inside.
@@ -330,16 +333,18 @@ void check_ground() {
                near(world::get_top_height(block, 2.0F, 0.0F), 1.0F) &&
                near(world::get_top_height(block, 0.0F, 2.0F), 1.0F) &&
                near(world::get_top_height(block, 2.0F, 2.0F), 2.0F),
-           "ground is as high at each corner as it says");
+           "ground has the given height at each corner");
     expect(near(world::get_top_height(block, 1.0F, 0.0F), 0.75F) &&
                near(world::get_top_height(block, 2.0F, 1.0F), 1.5F),
-           "and runs straight along each edge between them");
+           "ground is straight along the edges between corners");
     // A ridge runs from the north-west corner to the south-east one.
-    expect(near(world::get_top_height(block, 1.0F, 1.0F), 1.25F), "the middle is on the ridge");
-    expect(world::get_corners(block).size() == 8, "its shape has a corner for each of its own");
+    expect(near(world::get_top_height(block, 1.0F, 1.0F), 1.25F),
+           "the middle of the ground is on the ridge");
+    expect(world::get_corners(block).size() == 8, "a block of ground has eight corners");
     world::Piece wedge = block;
     wedge.corner_heights = {0.0F, 1.0F, 0.0F, 1.0F};
-    expect(world::get_corners(wedge).size() == 6, "less the ones that are down at the bottom");
+    expect(world::get_corners(wedge).size() == 6,
+           "a block of ground has fewer corners where its top meets the bottom");
 }
 
 void check_land() {
@@ -357,7 +362,7 @@ void check_land() {
         }
     }
     expect(gentle, "the land has no step as high as a cell between neighbouring corners");
-    expect(same_round, "the land is the same again once round the world");
+    expect(same_round, "the land repeats after one trip round the world");
     const world::Level land = land::make_trial_level(centre, 32, 4, 1);
     std::map<std::array<std::int32_t, 2>, std::set<std::int32_t>> tops;
     for (const world::Piece& piece : land.pieces) {
@@ -378,8 +383,7 @@ void check_land() {
     }
     const bool agree =
         std::ranges::all_of(tops, [](const auto& corner) { return corner.second.size() == 1; });
-    expect(!tops.empty() && agree,
-           "blocks of ground agree on the height of every corner they share");
+    expect(!tops.empty() && agree, "blocks of ground agree on the height of each shared corner");
 }
 
 // Each block size must fit the corners of the next, stay centred on the viewer,
@@ -416,10 +420,10 @@ void check_levels(const world::Land& land, Cell centre) {
                land::make_trial_level(centre, 768, 8, 11).land.value_or(world::Land{}).reach ==
                    8 * step &&
                land::make_trial_level(centre, 100, 4, 1).land.value_or(world::Land{}).reach == 100,
-           "a land in several sizes of block reaches a whole number of steps");
-    expect(on_corners, "every size of block sits on the corners of the next size's blocks");
+           "the reach of land with several block sizes is a whole number of steps");
+    expect(on_corners, "blocks of each size start on the corners of the next larger ones");
     expect(round_it && steps,
-           "the land is drawn round a place to within a step, and moves a step at a time");
+           "the drawn land is centred on its place to within a step, and moves a step at a time");
 }
 
 // The land and the pieces made from it must agree on what is solid, at any
@@ -440,7 +444,7 @@ void check_land_ground() {
                               {extent.x - 3.3F, extent.y * 0.5F, (extent.z * 0.5F) + 0.3F});
         const world::Position over = world::add_offset(inside, {0.0F, extent.y, 0.0F});
         expect(count_solid_at(level, inside) == 0 && count_solid_at(level, over) == 1,
-               "the cave is hollow under the mound, in blocks of any size");
+               "the cave under the mound is hollow with every block size");
         bool same_answer = true;
         for (std::int32_t i = 0; i < 24; ++i) {
             for (std::int32_t j = 0; j < 10; ++j) {
@@ -454,7 +458,7 @@ void check_land_ground() {
                 }
             }
         }
-        expect(same_answer, "the land and its pieces agree on what is in the ground");
+        expect(same_answer, "the land and its pieces agree on what is inside the ground");
     }
 
     const world::Level wide = land::make_trial_level(centre, 768, 4, 11);
@@ -468,7 +472,7 @@ void check_land_ground() {
         world::add_offset(world::make_position(corner), {0.5F, top, 0.5F});
     expect(land::is_in_ground(land, centre, world::add_offset(at_top, {0.0F, -3.0F, 0.0F})) &&
                !land::is_in_ground(land, centre, world::add_offset(at_top, {0.0F, 3.0F, 0.0F})),
-           "far off, the ground is as high as the big blocks drawn there are");
+           "far away, the ground is as high as the large blocks drawn there");
     // Finds a big block with corners hundreds of metres apart in height, and
     // looks under the highest.
     const land::LandLevel steep = land::get_level_area(land, 10, centre);
@@ -495,11 +499,12 @@ void check_land_ground() {
         right = land::is_in_ground(land, centre, world::add_offset(under, {0.0F, -30.0F, 0.0F})) &&
                 !land::is_in_ground(land, centre, world::add_offset(under, {0.0F, 30.0F, 0.0F}));
     }
-    expect(found && right, "a point under the high corner of a steep, big block is in the ground");
+    expect(found && right,
+           "a point under the high corner of a steep, large block is in the ground");
     const land::LandLevel last = land::get_level_area(land, 12, centre);
     expect(!land::is_in_ground(land, centre,
                                world::make_position({last.x - 100, -100'000, last.z - 100})),
-           "and beyond the last of them there is no ground");
+           "there is no ground beyond the last blocks");
 
     check_levels(land, centre);
 }
@@ -519,15 +524,16 @@ void check_spaces() {
     };
     expect(world::is_inside(space, at(3.5F, 1.0F, 1.5F)) &&
                world::is_inside(space, at(1.0F, 1.0F, 7.5F)),
-           "a point in either box of a space is inside it");
+           "a point in either box of a space is inside the space");
     expect(!world::is_inside(space, at(3.5F, 1.0F, 2.5F)) &&
                !world::is_inside(space, at(1.0F, 3.5F, 1.0F)),
-           "a point in the corner the boxes leave, or above them, is not");
-    expect(world::is_inside(space, at(4.0F, 3.0F, 2.0F)), "the faces of a box count as inside");
+           "a point beside or above the boxes is outside the space");
+    expect(world::is_inside(space, at(4.0F, 3.0F, 2.0F)),
+           "the faces of a box are inside the space");
     expect(!world::is_inside(space, at(4.25F, 1.0F, 1.0F)) &&
                world::is_inside(space, at(4.25F, 1.0F, 1.0F), 0.5F) &&
                !world::is_inside(space, at(4.75F, 1.0F, 1.0F), 0.5F),
-           "a margin reaches that far out and no further");
+           "a margin extends the space exactly that far");
 }
 
 // The first dungeon, made in two places.
@@ -544,8 +550,9 @@ void check_dungeon() {
                       world::get_cell(a.position) + shift == world::get_cell(b.position) &&
                       is_same(a.position.offset, b.position.offset);
     }
-    expect(same_pieces, "a dungeon moved by whole sectors is the same pieces");
-    expect(is_same(here.start.offset, there.start.offset), "and starts at the same offset");
+    expect(same_pieces, "a dungeon moved by whole sectors has the same pieces");
+    expect(is_same(here.start.offset, there.start.offset),
+           "a moved dungeon has the same start offset");
 
     bool sized = true;
     std::size_t overlaps = 0;
@@ -576,18 +583,18 @@ void check_dungeon() {
             return world::is_inside(space, middle);
         });
     };
-    expect(spaces_at(here.start) == 0, "the start is outside every space");
+    expect(spaces_at(here.start) == 0, "the start is not in any space");
     expect(here.spaces.size() == 9 && here.open_space_count == 2 &&
                !world::is_open_to_sky(here, 6) && world::is_open_to_sky(here, 7) &&
                world::is_open_to_sky(here, 8),
-           "there are nine spaces, the last two open to the sky");
+           "there are nine spaces, and the last two are open to the sky");
     const float field = here.start.offset.y;
     bool placed = true;
     for (const world::Position& place : here.circuit) {
         const bool below = place.sector.y < here.start.sector.y || place.offset.y < field;
         placed = placed && spaces_at(place) == (below ? 1 : 0);
     }
-    expect(placed, "each place on the circuit is in one space, or out on the field");
+    expect(placed, "each stop on the circuit is in one space or on the field");
     bool hollow = true;
     for (const world::Space& space : here.spaces) {
         for (const world::Box& box : space.boxes) {
@@ -597,7 +604,7 @@ void check_dungeon() {
             hollow = hollow && count_solid_at(here, top) == 0;
         }
     }
-    expect(hollow, "the top of every box of every space is empty");
+    expect(hollow, "the top of every box of a space is empty");
 }
 
 // True if the walk takes every way, never goes up a drop or through a door
@@ -628,11 +635,11 @@ bool is_full_tour(const dungeon::Plan& plan, const std::vector<dungeon::Step>& w
 
 void check_plans() {
     using dungeon::PassageKind;
-    expect(dungeon::is_solvable(dungeon::make_smallest_plan()), "the smallest plan is sound");
+    expect(dungeon::is_solvable(dungeon::make_smallest_plan()), "the smallest plan is solvable");
     dungeon::Plan drop_in = dungeon::make_smallest_plan();
     drop_in.passages.front().kind = PassageKind::Drop;
     expect(dungeon::is_solvable(drop_in) && is_full_tour(drop_in, dungeon::find_tour(drop_in)),
-           "and so is one whose only way is a drop, since nobody has to come back");
+           "a plan with a drop as its only way is solvable, since nobody has to go back");
     // The extra room can only be left by dropping, so the goal is out of reach.
     dungeon::Plan no_way_there = dungeon::make_smallest_plan();
     no_way_there.rooms.push_back(dungeon::RoomKind::Plain);
@@ -641,16 +648,17 @@ void check_plans() {
         {.from = 2, .to = dungeon::kGoalRoom, .kind = PassageKind::Open},
     };
     expect(!dungeon::is_solvable(no_way_there) && dungeon::find_tour(no_way_there).empty(),
-           "a plan whose goal cannot be reached is not sound");
+           "a plan with an unreachable goal is not solvable");
     // A room that can be dropped into but not left.
     dungeon::Plan pit = dungeon::make_smallest_plan();
     pit.rooms.push_back(dungeon::RoomKind::Plain);
     pit.passages.push_back({.from = dungeon::kStartRoom, .to = 2, .kind = PassageKind::Drop});
-    expect(!dungeon::is_solvable(pit), "nor one with a room the goal cannot be reached from");
+    expect(!dungeon::is_solvable(pit),
+           "a plan with a room that has no way to the goal is not solvable");
     dungeon::Plan beyond = dungeon::make_smallest_plan();
     beyond.rooms.push_back(dungeon::RoomKind::Plain);
     beyond.passages.push_back({.from = dungeon::kGoalRoom, .to = 2, .kind = PassageKind::Open});
-    expect(!dungeon::is_solvable(beyond), "nor one with a way on from the goal");
+    expect(!dungeon::is_solvable(beyond), "a plan with a way out of its goal room is not solvable");
 
     // A locked door is the only way on after a drop. With the key above the
     // drop, a player could be stuck below.
@@ -663,10 +671,9 @@ void check_plans() {
     };
     keyed.keys = {3};
     expect(dungeon::is_solvable(keyed) && is_full_tour(keyed, dungeon::find_tour(keyed)),
-           "a plan with a key beside its door, past a drop, is sound");
+           "a plan with a key and its door after a drop is solvable");
     keyed.keys = {2};
-    expect(!dungeon::is_solvable(keyed),
-           "one with the key left behind at the top of the drop is not");
+    expect(!dungeon::is_solvable(keyed), "a plan with the key left above the drop is not solvable");
     // The key is below the drop and a side room above it, so a tour must visit
     // the side room first.
     dungeon::Plan aside = dungeon::make_smallest_plan();
@@ -681,19 +688,19 @@ void check_plans() {
     aside.keys = {3};
     expect(dungeon::is_solvable(aside) && dungeon::has_complete_tour(aside) &&
                is_full_tour(aside, dungeon::find_tour(aside)),
-           "a tour does not take a drop that would leave a way behind it untaken");
+           "a tour does not take a drop before the other ways above it are done");
     keyed.passages.at(1).kind = PassageKind::Open;
     expect(dungeon::is_solvable(keyed) && is_full_tour(keyed, dungeon::find_tour(keyed)),
-           "unless the drop is a way that can be walked back up");
+           "a plan with the key above a passage that leads back up is solvable");
     keyed.keys = {dungeon::kGoalRoom};
-    expect(!dungeon::is_solvable(keyed), "a plan whose key lies beyond its own door is not sound");
+    expect(!dungeon::is_solvable(keyed), "a plan with a key behind its own door is not solvable");
     keyed.keys = {2};
     keyed.passages.at(0).lock = 0;
-    expect(!dungeon::is_solvable(keyed), "nor one with two doors to one key");
+    expect(!dungeon::is_solvable(keyed), "a plan with two doors for one key is not solvable");
     keyed.passages.at(0).lock = dungeon::kNoLock;
     keyed.passages.at(1) = {.from = 2, .to = 3, .kind = PassageKind::Drop, .lock = 0};
     keyed.passages.at(2).lock = dungeon::kNoLock;
-    expect(!dungeon::is_solvable(keyed), "nor one with a door on a drop");
+    expect(!dungeon::is_solvable(keyed), "a plan with a door on a drop is not solvable");
 }
 
 // Each lock needs one door, on an open way, and a key outside the goal.
@@ -719,7 +726,7 @@ void check_bigger_plans() {
                      is_full_tour(plan, dungeon::find_tour(plan)) && plan.rooms.size() <= rooms;
         }
     }
-    expect(bigger, "and so it is of plans of up to eighteen and twenty-four rooms");
+    expect(bigger, "larger plans, up to eighteen and twenty-four rooms, are solvable too");
 }
 
 void check_made_plans() {
@@ -762,15 +769,15 @@ void check_made_plans() {
         repeats = repeats && plan == dungeon::generate_plan(seed);
         different.emplace(plan.passages, plan.rooms.size());
     }
-    expect(all_sound, "every plan that is made is sound");
-    expect(sized, "has three to twelve rooms, none with more ways than it may have");
-    expect(ends, "and ends at its goal, which has one way and that into it");
-    expect(with_drops > 20 && with_drops < 100, "some plans have a drop in them and some none");
-    expect(locked, "every lock of a plan has one door, on an open way, and a key in a room");
-    expect(with_locks > 20 && with_locks < 100, "some plans have a locked door and some none");
-    expect(toured, "a tour of a plan takes every way, with the key for every door, to the goal");
-    expect(repeats, "a seed makes the same plan every time");
-    expect(different.size() > 80, "and different seeds make different plans");
+    expect(all_sound, "every generated plan is solvable");
+    expect(sized, "every plan has three to twelve rooms, none with too many ways");
+    expect(ends, "every plan ends at its goal, which has only one way in");
+    expect(with_drops > 20 && with_drops < 100, "some plans have a drop, and some do not");
+    expect(locked, "every lock has one door on an open way, and a key in a room");
+    expect(with_locks > 20 && with_locks < 100, "some plans have a locked door, and some do not");
+    expect(toured, "a tour takes every way, with the key for each door, and ends at the goal");
+    expect(repeats, "a seed always gives the same plan");
+    expect(different.size() > 80, "different seeds give different plans");
     check_bigger_plans();
 }
 
@@ -1078,10 +1085,10 @@ void check_room_pieces() {
                      ? 1
                      : 0;
     }
-    expect(sound, "every room piece, turned every way, is put together as one has to be");
-    expect(turns, "a piece turned four times is as it was, and turned once has its sides turned");
+    expect(sound, "every room design is valid in every direction");
+    expect(turns, "four quarter turns change nothing, and one turns the sides");
     expect(starts > 0 && goals > 0 && drops > 0,
-           "there are pieces to start in, to end in and to drop into");
+           "there are room designs for starts, goals and drops");
 
     bool placed = true;
     const std::vector<world::Level> trials =
@@ -1095,7 +1102,7 @@ void check_room_pieces() {
         }
     }
     expect(placed && trials.size() == dungeon::get_room_designs().size(),
-           "each piece by itself in rock has a circuit of places to stand in it");
+           "each room design has a circuit of places to stand on");
 }
 
 // Only the pieces that are wholly outside the envelope.
@@ -1143,8 +1150,8 @@ void check_made_envelopes() {
                        trench.low == first_trench.low && trench.size == first_trench.size &&
                        is_same(dungeon.circuit.front(), first.level.circuit.front());
     }
-    expect(within, "none of a dungeon's roofed air is outside its envelope");
-    expect(same_outside, "what is outside the envelope is the same whatever the seed");
+    expect(within, "a dungeon's roofed air is all inside its envelope");
+    expect(same_outside, "everything outside the envelope is the same for every seed");
     bool same_shell = true;
     const std::vector<world::Piece> shell = find_pieces_outside(first.level, envelope);
     for (std::uint64_t seed = 2; seed <= 16; ++seed) {
@@ -1158,12 +1165,12 @@ void check_made_envelopes() {
         }
     }
     expect(same_shell && shell.size() > 4,
-           "the rock outside the envelope is the same pieces whatever the seed");
+           "the rock outside the envelope has the same pieces for every seed");
     const world::Box& trench = first.level.spaces.back().boxes.front();
     const Vec3 to_mouth = world::get_offset(
         world::make_position(trench.low + Cell(trench.size.x, 0, trench.size.z / 2)),
         dungeon::get_entrance(envelope));
-    expect(to_mouth == Vec3(), "the way in comes through the west face where the envelope says");
+    expect(to_mouth == Vec3(), "the entrance is in the west face, at the place the envelope gives");
 
     // A shaft, a gallery, the smallest envelope, and some that are deep for
     // their width.
@@ -1191,10 +1198,9 @@ void check_made_envelopes() {
     }
     expect(found.sound && found.pieces && found.spaces && found.apart && found.placed &&
                found.hollow && found.circuit && found.way_out && found.locks,
-           "envelopes of other shapes hold dungeons that are as dungeons have to be");
-    expect(least_rooms == 2 && most_rooms > 8,
-           "a small envelope holds a small dungeon and a big one a bigger");
-    expect(fitted, "none of them had to fall back on the smallest plan");
+           "envelopes of other shapes give valid dungeons");
+    expect(least_rooms == 2 && most_rooms > 8, "a larger envelope gives a larger dungeon");
+    expect(fitted, "no dungeon had to use the smallest plan as a fallback");
     const auto refused = [](Cell size) {
         try {
             static_cast<void>(
@@ -1204,10 +1210,11 @@ void check_made_envelopes() {
         }
         return false;
     };
-    expect(refused({40, 64, 160}), "an envelope too small for a dungeon is refused");
+    expect(refused({40, 64, 160}), "an envelope that is too small is refused");
     expect(refused({160, 32 * dungeon::kFloorCells, 160}) &&
                !refused({160, dungeon::kMaxEnvelopeFloors * dungeon::kFloorCells, 160}),
-           "and so is one of more floors than a dungeon can have, but not one of that many");
+           "an envelope with more than the maximum number of floors is refused, and one with "
+           "exactly that many is not");
 }
 
 // Ignores the spaces that are open to the sky.
@@ -1239,11 +1246,11 @@ void check_portals() {
     const Position again = world::get_exit_position(back, out);
     expect(std::abs(off.x - 0.7F) < 1e-5F && std::abs(off.y - 1.1F) < 1e-5F &&
                std::abs(off.z - 0.3F) < 1e-5F && world::get_offset(here, again) == Vec3(),
-           "what goes through a portal comes out turned as it turns, and back again exactly");
+           "going through a portal turns a position, and going back restores it exactly");
     expect(world::rotate_quarters({1.0F, 2.0F, 3.0F}, 1) == Vec3(-3.0F, 2.0F, 1.0F) &&
                world::rotate_quarters(world::rotate_quarters({1.0F, 2.0F, 3.0F}, 3), 1) ==
                    Vec3(1.0F, 2.0F, 3.0F),
-           "a quarter turn takes east to south, exactly");
+           "a quarter turn turns east to south exactly");
 
     const auto across = [&](const world::Portal& portal, Vec3 from, Vec3 to) {
         return world::is_portal_crossed(portal, world::add_offset(at, from),
@@ -1259,7 +1266,7 @@ void check_portals() {
                !across(east, {0.0F, 0.8F, -0.3F}, {0.0F, 0.8F, 0.3F}) &&
                across(south, {0.5F, 0.8F, -0.1F}, {0.5F, 0.8F, 0.1F}) &&
                !across(south, {-0.1F, 0.8F, 0.5F}, {0.1F, 0.8F, 0.5F}),
-           "a doorway that faces a way is gone through across it, within it, either way");
+           "a doorway is entered only by crossing it inside its frame, from either side");
 }
 
 void check_made_dungeons() {
@@ -1274,19 +1281,20 @@ void check_made_dungeons() {
         stacked += has_one_over_another(made.level) ? 1 : 0;
         most_tries = std::max(most_tries, made.attempts);
     }
-    expect(found.sound, "every dungeon that is made is of a sound plan");
-    expect(found.pieces, "every piece of one has a size, and no two overlap");
+    expect(found.sound, "every generated dungeon has a solvable plan");
+    expect(found.pieces, "every piece of a dungeon has a size, and no two overlap");
     expect(found.spaces,
-           "it has a space for each room, each way and the way in, none of too many boxes");
-    expect(found.apart, "no two boxes of its spaces share any air");
-    expect(found.placed, "each place on its circuit is in one space, or out on the field");
-    expect(found.hollow, "the top of every box of every space is empty");
+           "a dungeon has a space for each room, passage and entrance, none with too many boxes");
+    expect(found.apart, "the boxes of a dungeon's spaces do not overlap");
+    expect(found.placed, "each stop on a dungeon's circuit is in one space or on the field");
+    expect(found.hollow, "the top of every box of a space is empty");
     expect(found.circuit,
-           "its circuit comes to the gold and ends at the start, and its drops are known");
-    expect(found.way_out, "the gold is a way out, which leads to somewhere to stand on the field");
-    expect(found.locks, "each lock has a door in the air of a passage and a key on a floor");
-    expect(most_tries < 24 * 8, "none had to fall back on the smallest plan");
-    expect(stacked > 0 && stacked < 64, "some have one hollow over another and some none");
+           "a dungeon's circuit reaches the gold and ends at the start, and its drops are listed");
+    expect(found.way_out, "the gold is a way out, to a place to stand on the field");
+    expect(found.locks, "each lock has a door in a passage and a key on a floor");
+    expect(most_tries < 24 * 8, "no dungeon had to use the smallest plan as a fallback");
+    expect(stacked > 0 && stacked < 64,
+           "some dungeons have one space above another, and some do not");
     check_made_envelopes();
 
     const Cell shift = world::get_first_cell(Sector(60'000, -5, -40'000));
@@ -1314,14 +1322,14 @@ void check_made_dungeons() {
                     is_same(a.position.offset, c.position.offset);
         }
     }
-    expect(repeats, "a seed makes the same dungeon every time");
-    expect(moves, "and the same dungeon wherever it is put");
+    expect(repeats, "a seed always gives the same dungeon");
+    expect(moves, "a dungeon is the same at every place");
     const dungeon::GeneratedDungeon one =
         dungeon::generate_dungeon(1, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
     const dungeon::GeneratedDungeon two =
         dungeon::generate_dungeon(2, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
     expect(!(one.plan == two.plan) || one.level.pieces.size() != two.level.pieces.size(),
-           "another seed makes another dungeon");
+           "another seed gives another dungeon");
 }
 
 // A valid map: one column of squares is sea, and the water of all others runs
@@ -1371,39 +1379,40 @@ bool has_fault(const land::Map& map, std::string_view fault) {
 
 void check_map() {
     const land::Map good = make_sound_map(8);
-    expect(land::find_map_faults(good).empty(), "a sound map has no faults");
+    expect(land::find_map_faults(good).empty(), "a valid map has no faults");
     expect(land::find_map_faults(make_sound_map(1)).empty(),
-           "a river may cross the edge of the grid, since the grid meets itself there");
+           "a river may cross the edge of the grid");
 
     land::Map map = good;
     map.rivers[1].height = 400;
-    expect(has_fault(map, "uphill"), "a river that runs uphill is found");
+    expect(has_fault(map, "uphill"), "a river that runs uphill is reported");
     map = good;
     map.rivers[1].flow = 5;
-    expect(has_fault(map, "loses water"), "a river that loses water is found");
+    expect(has_fault(map, "loses water"), "a river that loses water is reported");
     map = good;
     for (land::Map::Node& node : map.rivers) {
         node.height = 100;
         node.flow = 10;
     }
     map.rivers[2].down = 0;
-    expect(has_fault(map, "ring"), "a river that comes back on itself is found");
+    expect(has_fault(map, "ring"), "a river that returns to itself is reported");
     map = good;
     map.rivers[0].x += 5 * land::get_square_size(map);
-    expect(has_fault(map, "jumps"), "a river that jumps is found");
+    expect(has_fault(map, "jumps"), "a river with a gap is reported");
     map = good;
     map.lakes.push_back({.x = 0, .z = 0, .level = map.rivers[0].height, .square_count = 1});
     map.rivers[0].lake = 0;
-    expect(land::find_map_faults(map).empty(), "a river may run under a lake at the lake's level");
+    expect(land::find_map_faults(map).empty(),
+           "a river may run through a lake at the lake's level");
     map.lakes[0].level += 1;
-    expect(has_fault(map, "lake's level"), "a river under a lake but not at its level is found");
+    expect(has_fault(map, "lake's level"), "a river through a lake at another level is reported");
     map = good;
     // The square of the river's first node.
     map.heights[(8 * 16) + 8] = -5;
-    expect(has_fault(map, "not on land"), "a river under the sea is found");
+    expect(has_fault(map, "not on land"), "a river under the sea is reported");
     map = good;
     map.rivers[0].down = 9;
-    expect(has_fault(map, "nowhere"), "a river that goes to no node is found");
+    expect(has_fault(map, "nowhere"), "a river that leads to no node is reported");
 
     map = good;
     // A second river that crosses the first between two nodes.
@@ -1418,51 +1427,52 @@ void check_map() {
             .lake = land::Map::kNone,
         });
     }
-    expect(has_fault(map, "crosses"), "a river that crosses another without meeting it is found");
+    expect(has_fault(map, "crosses"),
+           "a river that crosses another without joining it is reported");
     map = good;
     for (std::size_t square = 0; square < map.heights.size(); ++square) {
         map.heights[square] = static_cast<std::int16_t>(10 + (20 * (square % 16)));
     }
-    expect(has_fault(map, "edge"), "heights that do not meet across the edge are found");
+    expect(has_fault(map, "edge"), "heights that do not match across the grid's edge are reported");
     map = good;
     map.heights.pop_back();
-    expect(!land::find_map_faults(map).empty(), "a grid of the wrong size is found");
+    expect(!land::find_map_faults(map).empty(), "a grid of the wrong size is reported");
     map = good;
     map.relief.clear();
-    expect(has_fault(map, "for every square"), "a map with no relief for its squares is found");
+    expect(has_fault(map, "for every square"), "a map without relief for each square is reported");
 
     const auto square = [](std::int32_t column, std::int32_t row) {
         return (static_cast<std::size_t>(row) * 16) + static_cast<std::size_t>(column);
     };
     map = good;
     map.down[square(kSeaColumn + 1, 3)] = 0;
-    expect(has_fault(map, "in a ring"), "water that runs in a ring is found");
+    expect(has_fault(map, "in a ring"), "water that flows in a ring is reported");
     map = good;
     map.down[square(kSeaColumn, 3)] = kWest;
-    expect(has_fault(map, "the sea's goes somewhere"), "sea whose water goes somewhere is found");
+    expect(has_fault(map, "the sea's goes somewhere"), "sea with an outflow is reported");
     map = good;
     map.down[square(4, 4)] = 3;
     map.down[square(3, 4)] = 1;
     expect(has_fault(map, "crosses the water of another"),
-           "water that crosses other water corner to corner is found");
+           "water that crosses other water diagonally is reported");
     map = good;
     map.rivers[1].x += 1;
     expect(has_fault(map, "not at the water of its square"),
-           "a river that is not at the water of its square is found");
+           "a river that is not at the water level of its square is reported");
     map = good;
     map.down[square(8, 8)] = 2;
     expect(has_fault(map, "does not go the way"),
-           "a river that does not go the way its square's water goes is found");
+           "a river that does not follow its square's water is reported");
 
     const check::Folder folder("worldcheck");
     const std::string path = (folder / "world.map").string();
     map = good;
     map.lakes.push_back({.x = -3, .z = 4, .level = 50, .square_count = 2});
-    expect(land::save_map(map, path.c_str()), "a map can be written");
+    expect(land::save_map(map, path.c_str()), "a map is written");
     const std::optional<land::Map> back = land::load_map(path.c_str());
-    expect(back && *back == map, "a map reads back as it was written");
+    expect(back && *back == map, "a map is read back unchanged");
     std::filesystem::remove(path);
-    expect(!land::load_map(path.c_str()), "a file that is not there is not a map");
+    expect(!land::load_map(path.c_str()), "a missing map file is refused");
 }
 
 world::Cell get_water_cell(const land::Map& map, std::int32_t column, std::int32_t row) {
@@ -1487,7 +1497,7 @@ void check_map_valleys() {
     };
     constexpr std::int32_t kNear = world::kStepsPerMetre / 8;
 
-    expect(!land::can_make_land(land::Map{}), "a map with no squares does not make land");
+    expect(!land::can_make_land(land::Map{}), "a map without squares cannot make land");
 
     const land::MapLand hills(make_hilly_map());
     const land::Map& map = hills.get_map();
@@ -1503,8 +1513,8 @@ void check_map_valleys() {
         any_block =
             any_block && height(at, 64) == height(at) && height(at, 1'048'576) == height(at);
     }
-    expect(as_mapped, "at the water of a square the ground is as high as the map says");
-    expect(any_block, "on the water of a square the ground is the same in any size of block");
+    expect(as_mapped, "the ground at a square's water is as high as the map says");
+    expect(any_block, "the ground at a square's water is the same with every block size");
 
     const world::Cell upper = get_water_cell(map, 4, 5);
     const world::Cell lower = get_water_cell(map, 3, 5);
@@ -1521,12 +1531,12 @@ void check_map_valleys() {
     expect(bend.x == world::divide_down(upper.x, land::get_square_size(map)) *
                          land::get_square_size(map) &&
                std::abs(height({bend.x, 0, bend.z}) - static_cast<std::int32_t>(at_bend)) <= kNear,
-           "a valley of the map bends on the edge of its square, and falls evenly to there");
+           "a valley bends at the edge of its square, and falls evenly up to there");
     const world::Cell part_way((upper.x + bend.x) / 2, 0, (upper.z + bend.z) / 2);
     const world::Cell further((bend.x + lower.x) / 2, 0, (bend.z + lower.z) / 2);
     expect(height(part_way) < height(upper) && height(part_way) > height({bend.x, 0, bend.z}) &&
                height(further) < height({bend.x, 0, bend.z}) && height(further) > height(lower),
-           "a valley of the map falls all the way from one square's water to the next");
+           "a valley falls all the way from one square's water to the next");
 
     const world::Cell north = get_water_cell(map, 4, 5);
     const world::Cell south = get_water_cell(map, 4, 6);
@@ -1550,13 +1560,13 @@ void check_map_valleys() {
     }
     expect(turns == 1 && highest > mapped_steps(map, 4, 5) + (100 * world::kStepsPerMetre) &&
                highest < mapped_steps(map, 4, 5) + (300 * world::kStepsPerMetre),
-           "between two valleys of the map the ground rises to one ridge and falls again");
+           "the ground between two valleys rises to one ridge and falls again");
 
     const land::MapLand flat(make_sound_map(8));
     const world::Cell between((north.x + south.x) / 2, 0, (north.z + south.z) / 2);
     expect(std::abs(flat.get_height(between.x, between.z, 1) - mapped_steps(map, 4, 5)) <=
                2 * world::kStepsPerMetre,
-           "with no relief the ground between two valleys at one height is level with them");
+           "without relief, the ground between two valleys of the same height is flat");
 }
 
 // With beds, the old rock reaches 3000 m above the water, over all of the
@@ -1584,7 +1594,7 @@ void check_map_ground() {
     const land::MapLand peaks(make_steep_map(false));
     const land::MapLand again(peaks.get_map());
     expect(peaks.count_smaller_sizes() == 5 && peaks.get_spacing(5) == 64,
-           "the smallest valleys of a map's land are 32 m apart");
+           "the smallest valleys of a map are 32 m apart");
     const std::int32_t square = land::get_square_size(peaks.get_map());
     // Lines on a slant, to cross every kind of border.
     std::vector<world::Cell> places;
@@ -1616,8 +1626,8 @@ void check_map_ground() {
     // Half a metre further on, steep ground may differ by nearly 2 m, but a
     // break would be much more.
     expect(steepest < 2 * world::kStepsPerMetre && tallest - lowest > 500 * world::kStepsPerMetre,
-           "the ground of a map has hills in it and no breaks");
-    expect(same_round, "the ground of a map is the same once round the world");
+           "a map's ground has hills and no breaks");
+    expect(same_round, "a map's ground repeats after one trip round the world");
     // Asks a second land of the same map in the reverse order, with other
     // questions in between.
     bool same_again = true;
@@ -1627,7 +1637,7 @@ void check_map_ground() {
                                        peaks.get_height(at.x + 100'000, at.z, 16);
         same_again = same_again && again.get_height(at.x, at.z, 1) == heights[back - 1];
     }
-    expect(same_again, "the ground of a map does not depend on the order it is asked for in");
+    expect(same_again, "a map's ground does not depend on the order of the calls");
 }
 
 void check_beds() {
@@ -1661,13 +1671,10 @@ void check_beds() {
             before = found.height;
         }
     }
-    expect(rising, "ground with beds in it never falls where the smooth ground rises");
-    expect(walls > 20 && walls_right,
-           "where the smooth ground comes up over a hard bed there is a wall as high as the bed "
-           "is thick");
-    expect(near_smooth, "ground with beds in it is never further from the smooth ground than a "
-                        "bed is thick");
-    expect(hard_under, "the bed that a wall is made of is hard, and what is under it is not");
+    expect(rising, "ground with beds never falls where the smooth ground rises");
+    expect(walls > 20 && walls_right, "a hard bed makes a wall as high as the bed is thick");
+    expect(near_smooth, "beds move the ground by no more than their thickness");
+    expect(hard_under, "the bed in a wall is hard, and the one below it is not");
 
     // With hollows, a wall is higher, and the floor of the hollow is the ground
     // at its foot.
@@ -1697,10 +1704,9 @@ void check_beds() {
             before = found.height;
         }
     }
-    expect(still_rising, "ground with hollows under its beds never falls where the smooth ground "
-                         "rises");
+    expect(still_rising, "ground with hollows never falls where the smooth ground rises");
     expect(hollowed_walls > 20 && hollowed_right,
-           "the ground at the foot of a wall is the floor of the hollow under the bed");
+           "the ground at the foot of a wall is the floor of the hollow");
 }
 
 void check_map_beds() {
@@ -1728,10 +1734,9 @@ void check_map_beds() {
             wall = at;
         }
     }
-    expect(smooth_same, "beds do not move the ground that the rock would have if it were all "
-                        "one kind");
-    expect(highest_wall > 4 * world::kStepsPerMetre, "a hillside with beds in it has a wall in it");
-    expect(no_walls_buried, "under what water laid down the beds do not show");
+    expect(smooth_same, "beds do not move the ground of uniform rock");
+    expect(highest_wall > 4 * world::kStepsPerMetre, "a hillside with beds has a wall");
+    expect(no_walls_buried, "beds do not show under ground that water laid down");
 
     const world::Land land = {
         .center = wall,
@@ -1766,8 +1771,7 @@ void check_map_beds() {
                                            };
     }
     expect(same_columns && one_layer,
-           "a sheet of ground has the columns and the height of every corner, and every column "
-           "of a map's ground is one layer that high");
+           "a sheet of ground has every column and corner height, and each column is one layer");
 }
 
 void check_terraces() {
@@ -1796,9 +1800,9 @@ void check_terraces() {
                      land::get_terrace_height(great, land::find_terrace(great, smooth), smooth) ==
                          first.height;
     }
-    expect(rising, "going up, the smooth ground goes from each terrace to one that is more");
-    expect(own_ground, "the ground of the terrace a place is on is the ground the beds make "
-                       "there: the great beds, and the small beds in what they leave");
+    expect(rising, "each terrace of the smooth ground is above the one before");
+    expect(own_ground,
+           "the ground of a terrace includes the great beds, and the small beds in what is left");
 
     const std::vector<land::BedEdge> edges = land::find_bed_edges(both, kFrom, kTo);
     bool changes = true;
@@ -1826,13 +1830,13 @@ void check_terraces() {
         }
     }
     expect(edges.size() > 30 && changes,
-           "an edge is at the lowest the smooth ground is on the terrace above it");
+           "an edge is where the smooth ground reaches the terrace above");
     expect(in_order && edges.front().below == land::find_terrace(both, kFrom) &&
                edges.back().above == land::find_terrace(both, kTo),
-           "the edges between two heights are every one of them, lowest first");
-    expect(well_made, "the wall at an edge is as high as the ground jumps there");
+           "the edges between two heights are complete, from the lowest up");
+    expect(well_made, "the wall at an edge is as high as the jump in the ground");
     expect(walls > 10 && bends > 3,
-           "an edge with a hard bed is a wall, and one with none is only a bend in the ground");
+           "an edge with a hard bed is a wall, and one without is only a bend");
 
     bool between = true;
     for (std::int64_t smooth = kFrom; smooth < kTo; smooth += 7 * land::kBedMetre) {
@@ -1842,16 +1846,14 @@ void check_terraces() {
         between = between && under.height <= smooth && smooth < over.height && under.above == on &&
                   over.below == on;
     }
-    expect(between, "a place on a terrace is between the edge under the terrace and the edge "
-                    "over it");
+    expect(between, "a place on a terrace is between the edges below and above it");
 
     std::vector<std::int64_t> alone_at;
     for (const land::BedEdge& edge : land::find_bed_edges(great, kFrom, kTo)) {
         alone_at.push_back(edge.height);
     }
     expect(great_at.size() > 2 && great_at == alone_at,
-           "the walls of the great beds stand where they do whether or not the small beds are "
-           "there");
+           "the small beds do not move the walls of the great beds");
 }
 
 // A square of the map's land in blocks of one size, whose squares can be cut.
@@ -2190,20 +2192,17 @@ void check_land_cut() {
                                          find_heights_along(field, i, j + 1, Edge::North, true));
         }
     }
-    expect(found.cut > 40 && found.walls > 40,
-           "round a wall of the beds there are squares of ground that are cut along it");
-    expect(found.covered, "the parts of a cut square cover it once over");
-    expect(sides_meet, "two squares side by side have the same ground, floors and roofs along "
-                       "the side between them, cut or not");
+    expect(found.cut > 40 && found.walls > 40, "squares near a wall are cut along it");
+    expect(found.covered, "the parts of a cut square cover it exactly once");
+    expect(sides_meet,
+           "neighbouring squares have the same ground, floors and roofs along their shared side");
     expect(found.walls_right, "the wall in a cut square is as high as its bed says");
-    expect(found.lines_placed, "the line of an edge crosses the side of a square where the "
-                               "smooth ground of the beds passes the edge's height");
-    expect(found.lines_meet, "along the line of an edge the ground above is no lower than the "
-                             "ground below, meets it where there is no wall, and has the ground "
-                             "below for the floor of its hollow");
+    expect(found.lines_placed,
+           "an edge crosses a square's side where the smooth ground has the edge's height");
+    expect(found.lines_meet, "along an edge the upper ground is never below the lower, meets it "
+                             "where there is no wall, and has it as the floor of its hollow");
     expect(found.hollows > 10 && found.backs > 10 && found.hollows_right,
-           "under the edge of a bed there is a hollow, with a floor, a roof over that, the "
-           "ground over that, and a back");
+           "under the edge of a bed is a hollow with a floor, a roof, ground above and a back");
 
     bool same_lines = true;
     for (std::int32_t at = 0; at < 6; ++at) {
@@ -2216,8 +2215,7 @@ void check_land_cut() {
                          coarse.terrace.great == fine.terrace.great;
         }
     }
-    expect(same_lines, "what says where the walls of the beds run is the same in blocks of "
-                       "every size");
+    expect(same_lines, "the walls of the beds are in the same places with every block size");
 
     const CutField coarse(bedded, from, kBlocks / 2, 8);
     bool own_kept = true;
@@ -2226,11 +2224,10 @@ void check_land_cut() {
             own_kept = own_kept && has_fixed_corners(coarse, i, j);
         }
     }
-    expect(own_kept, "a square asked where the corners of its own parts belong says where they "
-                     "are");
+    expect(own_kept, "a square gives the true positions for the corners of its parts");
     expect(has_matching_sides(field, coarse),
-           "two squares side by side say the same of where a place on the side between them "
-           "belongs, and the top and the foot of a wall belong at one place");
+           "neighbouring squares agree on positions along their shared side, and a wall's top and "
+           "foot get one position");
 }
 
 // `open` counts edges with no opposite, and `wrong_way` triangles without air
@@ -2312,12 +2309,11 @@ void check_ground_surface() {
     const land::LandFaces faces = land::make_ground_faces(land, from.x, from.z, kAcross, kAcross);
     const FacesFound found = check_faces(land, faces, kAcross);
     expect(faces.triangles.size() > std::size_t{4} * 48 * 48 && found.walls > 40,
-           "the surface of a map's ground round a wall of the beds has the wall in it");
-    expect(found.open == 0, "the surface of a map's ground has no gaps in it: every edge of a "
-                            "triangle has its opposite");
-    expect(found.wrong_way == 0, "every triangle of the surface has air in front of it and "
-                                 "ground behind it");
-    expect(found.roofs > 10, "under the edge of a bed the surface goes in: there are roofs");
+           "the surface near a bed's wall includes the wall");
+    expect(found.open == 0, "the surface has no gaps: every edge of a triangle has a partner");
+    expect(found.wrong_way == 0,
+           "every triangle of the surface has air in front and ground behind");
+    expect(found.roofs > 10, "the surface has roofs under the edges of beds");
 
     bool tops_right = true;
     const world::Position corner = world::make_position(faces.from);
@@ -2336,8 +2332,7 @@ void check_ground_surface() {
         const float top = above_sea - (static_cast<float>(faces.from.y) * world::kCellSize);
         tops_right = tops_right && top >= middle.y - 0.02F;
     }
-    expect(tops_right, "the top of the ground over a place is no lower than any of the surface "
-                       "there");
+    expect(tops_right, "the top of the ground is never below the surface at the same place");
     const world::Land made_up = {
         .center = world::Cell(0, 0, 0),
         .map = nullptr,
@@ -2348,7 +2343,7 @@ void check_ground_surface() {
     };
     expect(land::make_ground_faces(made_up, 0, 0, 32, 32).triangles.empty() &&
                !land::make_ground_pieces(made_up, 0, 0, 32, 32).empty(),
-           "the made-up land is stood on by its pieces and has no surface");
+           "the trial land uses pieces, and has no surface");
 }
 
 void check_map_level() {
@@ -2369,7 +2364,7 @@ void check_map_level() {
     expect(under.layers.size() == 1 && under.layers.front().surface == world::Surface::Water &&
                std::ranges::all_of(under.layers.front().tops,
                                    [](std::int32_t top) { return top == 0; }),
-           "where a map is under the sea the ground is water, level with the sea");
+           "the ground under the sea is water at sea level");
     const world::Cell hill = get_water_cell(map, kSeaColumn + 1, 5);
     const world::Cell hill_block(world::divide_down(hill.x, 32) * 32, 0,
                                  world::divide_down(hill.z, 32) * 32);
@@ -2380,12 +2375,12 @@ void check_map_level() {
     const world::Level level = land::make_map_level(hills, hill_block, 768, 4, 11);
     const world::Land mapped = level.land.value_or(world::Land{});
     expect(mapped.map == &hills && level.pieces.empty(),
-           "a level in the land of a map has that land and no pieces of its own");
+           "a level on a map has the map's land, and no pieces of its own");
     expect(land::is_in_ground(mapped, hill_block,
                               world::add_offset(level.start, {0.0F, -1.0F, 0.0F})) &&
                !land::is_in_ground(mapped, hill_block,
                                    world::add_offset(level.start, {0.0F, 1.0F, 0.0F})),
-           "a level in the land of a map starts on its ground");
+           "a level on a map starts on its ground");
     const land::LandFaces faces = land::make_ground_faces(mapped, hill_block.x, hill_block.z,
                                                           world::kChunkCells, world::kChunkCells);
     const std::size_t blocks = world::kChunkCells / 4;
@@ -2393,8 +2388,8 @@ void check_map_level() {
                                     world::kChunkCells)
                    .empty() &&
                faces.triangles.size() >= 4 * blocks * blocks,
-           "a chunk of a map's ground is no pieces but a surface, of four triangles or more for "
-           "each block");
+           "a chunk of a map's ground is a surface without pieces, with at least four triangles "
+           "per block");
 }
 
 // The height at a cell's corner, in steps.
@@ -2431,7 +2426,7 @@ void check_land_holes() {
                std::ranges::count_if(whole.triangles, in_hole) > 0 &&
                whole.triangles.size() - holed.triangles.size() ==
                    static_cast<std::size_t>(std::ranges::count_if(whole.triangles, in_hole)),
-           "the surface of a map's ground has nothing over a hole in it, and all else as it was");
+           "a hole removes the surface inside it, and nothing else");
     const auto under = [&](Cell at) {
         const float top = static_cast<float>(get_ground_steps(land, at.x, at.z)) /
                           static_cast<float>(world::kStepsPerMetre);
@@ -2440,7 +2435,7 @@ void check_land_holes() {
     expect(!land::is_in_ground(land, corner, under(hole.low + Cell(2, 0, 2))) &&
                land::is_in_ground(land, corner, under(hole.low + Cell(-2, 0, 2))) &&
                land::is_in_ground(land, corner, under(hole.low + Cell(2, 0, -2))),
-           "nothing in a hole is in the ground, and beside it the ground is as it was");
+           "a hole contains no ground, and the ground beside it is unchanged");
     expect(land::is_in_hole(land, hole.low.x, hole.low.z, 4) &&
                !land::is_in_hole(land, hole.low.x - 4, hole.low.z, 4) &&
                !land::is_in_hole(land, hole.low.x, hole.low.z, 32),
@@ -2472,8 +2467,8 @@ void check_finding_rooms() {
                uneven <= wanted.max_unevenness && corner >= room.lowest && corner <= room.highest;
         last = uneven;
     }
-    expect(good, "room found on the land is as big, as far off and as level as was wanted, the "
-                 "levelest first");
+    expect(good,
+           "the places found have the requested size, distance and flatness, the flattest first");
     if (rooms.empty()) {
         return;
     }
@@ -2488,7 +2483,7 @@ void check_finding_rooms() {
     flat.max_unevenness = -1;
     expect(apart && !clear.empty() && clear.size() < rooms.size() &&
                places::find_rooms(land, flat, {}).empty(),
-           "and is clear of what is there, and none is found where none will do");
+           "the places found avoid what is there, and none is found where nothing fits");
 }
 
 // See places/site.h for what a site must have.
@@ -2543,7 +2538,7 @@ void check_level_map() {
                    land.get_height(at, -at, block) == 100 * world::kStepsPerMetre;
         }
     }
-    expect(flat, "a map made level is land the same height everywhere, with no beds");
+    expect(flat, "a flat map gives land of one height, without beds");
 }
 
 // The distances the planner searches, in cells.
@@ -2620,8 +2615,7 @@ const Found& get_found_site() {
 void check_sites() {
     const Found& found = get_found_site();
     const world::Land& land = found.land;
-    expect(found.site.has_value(), "a site that can be walked to is found from a place in level "
-                                   "land");
+    expect(found.site.has_value(), "a site that can be reached on foot is found on flat land");
     if (!found.site) {
         return;
     }
@@ -2630,13 +2624,12 @@ void check_sites() {
     expect(again && again->site.envelope.low == site.envelope.low &&
                again->site.cutting.wall_tops == site.cutting.wall_tops &&
                again->way.size() == found.site->way.size(),
-           "and the same site and way every time");
-    expect(is_sound_site(land, site),
-           "its envelope is under the ground, its cutting can be walked and its walls and tower "
-           "stand over the ground");
+           "the search always gives the same site and path");
+    expect(is_sound_site(land, site), "the site is underground, its cutting can be walked, and its "
+                                      "walls and tower are above the ground");
     const Vec3 off = world::get_offset(world::make_position(found.from), site.cutting.approach);
     const float away = std::hypot(off.x, off.z);
-    expect(away > 350.0F && away < 600.0F, "it is a few hundred metres off");
+    expect(away > 350.0F && away < 600.0F, "the site is a few hundred metres away");
 
     // The path must stay on the ground, clear of the site, and end at the top
     // of the cutting.
@@ -2655,8 +2648,7 @@ void check_sites() {
     }
     const Vec3 last = world::get_offset(way.back(), site.cutting.approach);
     expect(on_ground && std::hypot(last.x, last.z) < 0.01F,
-           "the way to it is over the ground, round its cutting and tower, to the top of the "
-           "cutting");
+           "the path goes over the ground, round the cutting and tower, to the top of the cutting");
 
     // The land must not change the dungeon inside the envelope.
     const std::uint64_t seed = places::make_site_seed(site);
@@ -2664,7 +2656,7 @@ void check_sites() {
         dungeon::generate_dungeon(seed, site.envelope, site.cutting);
     const dungeon::GeneratedDungeon in_field = dungeon::generate_dungeon(seed, site.envelope);
     expect(made.plan == in_field.plan && made.room_names == in_field.room_names,
-           "a dungeon under the land is the one its seed and envelope make in a field");
+           "a dungeon under the land is the same as in a field, for the same seed and envelope");
     const world::Box cut = dungeon::get_cutting_air(site.envelope, site.cutting);
     bool outside = true;
     for (const world::Piece& piece : made.level.pieces) {
@@ -2682,8 +2674,9 @@ void check_sites() {
                             std::abs(low.z - site.cutting.exit.z) <= 2;
         outside = outside && (within(site.envelope, 0) || by_cutting || plinth);
     }
-    expect(outside, "a dungeon under the land has nothing outside its envelope but its cutting "
-                    "and the stone its way out leads to");
+    expect(
+        outside,
+        "a dungeon under the land has only its cutting and the exit's stone outside its envelope");
 
     const auto refused = [&](const dungeon::Cutting& cutting) {
         try {
@@ -2701,7 +2694,7 @@ void check_sites() {
     dungeon::Cutting unwalled = site.cutting;
     unwalled.wall_tops.pop_back();
     expect(refused(steep) && refused(unwalled) && !refused(site.cutting),
-           "a cutting too steep to walk, or without a wall all along, is refused");
+           "a cutting that is too steep, or has a gap in its wall, is refused");
 }
 
 void check_ways_on_foot() {
@@ -2722,8 +2715,7 @@ void check_ways_on_foot() {
         }
         return metres;
     };
-    expect(straight && length(*straight) < 41.0F,
-           "a way on foot over open ground goes straight there");
+    expect(straight && length(*straight) < 41.0F, "a path over open ground is straight");
     // Across the path, 20 m long.
     const world::Box wall = {.low = hill + Cell(36, 0, -20), .size = {8, 0, 40}};
     const std::optional<std::vector<world::Position>> round =
@@ -2734,11 +2726,10 @@ void check_ways_on_foot() {
         clear = clear && (cell.x < wall.low.x || cell.x > wall.low.x + wall.size.x ||
                           cell.z < wall.low.z || cell.z > wall.low.z + wall.size.z);
     }
-    expect(round && clear && length(*round) > 41.0F, "and round anything in the way");
+    expect(round && clear && length(*round) > 41.0F, "a path goes round obstacles");
     // Walled in all round.
     const world::Box pen = {.low = to - Cell(16, 0, 16), .size = {32, 0, 32}};
-    expect(!land::find_path(land, hill, to, {pen}, 100),
-           "and there is none to somewhere walled in");
+    expect(!land::find_path(land, hill, to, {pen}, 100), "there is no path to a walled-in place");
 }
 
 bool has_same_pieces(const std::vector<world::Piece>& a, const std::vector<world::Piece>& b) {
@@ -2772,7 +2763,7 @@ void check_trails() {
                trail.stays.at(1).arrival_seconds == 3 && trail.stays.at(1).seconds == 1 &&
                trail.stays.at(1).at ==
                    world::get_cell(world::add_offset(here, {30.0F, 0.0F, 0.0F})),
-           "a trail stays somewhere until the feet go twenty metres from it");
+           "a stay lasts until the player is twenty metres away");
 
     const Found& found = get_found_site();
     if (!found.site) {
@@ -2799,8 +2790,7 @@ void check_trails() {
     };
     expect(noticed_for(make_stay(land, site, 30, 10)) == 10.0F && noticed_for(under) == 0.0F &&
                noticed_for(far) == 0.0F && by_tower(two) == 12.0F,
-           "a tower is noticed for as long as anyone was by it, and not from under the ground or "
-           "from far off");
+           "a tower is noticed while a player is near, but not from underground or far away");
 
     // From 500 m a tower is noticed, but something 5 m high is not.
     const places::Stay off = make_stay(land, site, 1000, 60);
@@ -2809,7 +2799,7 @@ void check_trails() {
                places::get_noticed_seconds(land, {seen_by(off)}, roof, 10) == 0.0F &&
                places::get_noticed_seconds(land, {seen_by(make_stay(land, site, 400, 60))}, roof,
                                            10) == 60.0F,
-           "something low is noticed only from nearer than a tower is");
+           "a low object is noticed only from nearer than a tower");
 
     // Walking back and forth counts as one place, for the whole time.
     places::Trail to_and_fro;
@@ -2823,7 +2813,7 @@ void check_trails() {
     places::Viewpoints once;
     places::add_viewpoints(once, to_and_fro, found.from, kFurthest * 2);
     expect(once.size() == 1 && std::abs(once.front().seconds - 40.0F) < 0.2F,
-           "going to and fro over the same ground is remembered as one place");
+           "walking back and forth in one area is remembered as one place");
 
     // A memory halves in an hour, and is gone in the end.
     places::Trail trail_by;
@@ -2839,20 +2829,20 @@ void check_trails() {
     places::add_viewpoints(forgotten, long_ago, found.from, kFurthest);
     expect(an_hour_ago.size() == 1 && std::abs(an_hour_ago.front().seconds - 30.0F) < 0.01F &&
                not_near.empty() && forgotten.empty(),
-           "what was seen is worth half as much an hour on, and is forgotten in the end");
+           "what a player saw counts half after an hour, and is forgotten in the end");
 
     // Nine seconds is too short to matter.
     const places::Viewpoints moment = {seen_by(make_stay(land, site, 30, 9))};
     const std::optional<SiteAndWay> same = find_site_from(land, found.from, moment);
     expect(same && same->site.envelope.low == site.envelope.low && same->noticed == 9.0F,
-           "a site that would hardly be noticed is found as if nobody had been there");
+           "a site that is hardly noticeable is found as if nobody had been there");
     // Everything can be seen from here on this land, so the least noticed site
     // is found.
     places::Viewpoints now = {seen_by(make_stay(land, site, 30, 60))};
     places::add_current_viewpoint(now, world::make_position(make_stay(land, site, 30, 0).at));
     const std::optional<SiteAndWay> least = find_site_from(land, found.from, now);
     expect(least && least->noticed <= by_tower(now),
-           "and one that would be noticed is found if there is nothing else, the least noticed");
+           "with no better choice, the least noticeable site is found");
 }
 
 void check_places() {
@@ -2871,7 +2861,7 @@ void check_places() {
         }
     }
     expect(places.get_sites().size() == 2 && places.find(1) != nullptr && places.find(2) != nullptr,
-           "a second site is found clear of the first, and they are numbered as they are placed");
+           "a second site avoids the first, and sites are numbered in order");
     if (places.get_sites().size() < 2) {
         return;
     }
@@ -2900,8 +2890,8 @@ void check_places() {
                grouped == first.dungeon.pieces.size() && first.dungeon.portals.size() == 1 &&
                first.hole.low == cut.low && first.hole.size == cut.size &&
                group_ids.size() == first.groups.size() + second.groups.size(),
-           "a placed site has its dungeon and tower, in groups, a hole over its cutting, and ids "
-           "no other site has");
+           "a placed site has its dungeon and tower in groups, a hole over its cutting, and ids of "
+           "its own");
 
     // The outside of a site must have the same pieces as the whole site has
     // there.
@@ -2923,8 +2913,8 @@ void check_places() {
                outside.dungeon.portals.empty() && outside.dungeon.objects.empty() &&
                outside.dungeon.spaces.size() == 1 && outside.dungeon.open_space_count == 1 &&
                outside.hole == first.hole && outside.area == first.area,
-           "a site as it is seen from outside is its cutting, the block its way out leads to and "
-           "its tower, as the whole site has them, with the same hole over its cutting");
+           "a site seen from outside has the same cutting, exit block, tower and hole as the whole "
+           "site");
 
     const places::NearbyParts all =
         places.find_parts_in_area(first.area.low, first.area.low + first.area.size);
@@ -2936,14 +2926,13 @@ void check_places() {
         places.find_parts_in_area(hill - Cell(20'000, 0, 20'000), hill - Cell(19'000, 0, 19'000));
     expect(near_groups == first.groups.size() && !all.portals.empty() && none.groups.empty() &&
                none.portals.empty(),
-           "what is placed over a square is everything there and nothing else");
+           "a search over a square finds exactly what is placed there");
 
     expect(places::add_entered_site(player, 2) && !places::add_entered_site(player, 2) &&
                places::add_finished_site(player, 1) && !places::add_finished_site(player, 1) &&
                player.sites_entered == std::vector<std::uint32_t>{2, 1} &&
                player.sites_finished == std::vector<std::uint32_t>{1},
-           "a player has been to a site once they have gone into it, whichever it is, and one "
-           "they have been through they have been to");
+           "entering a site counts as visiting it, and so does finishing it");
     places::add_to_trail(player.trail, world::make_position(site.cutting.exit));
     places::add_to_trail(player.trail, world::make_position(site.cutting.exit));
 
@@ -2981,13 +2970,13 @@ void check_saving(const places::PlacedSites& places, places::Player player) {
                record::make_value(is.placement) == record::make_value(was.placement);
     }
     expect(same && !places.get_sites().empty(),
-           "a site that has been placed reads back as it was kept, and makes the same dungeon");
+           "a saved site is read back, and makes the same dungeon");
     places::Placement not_a_site;
     const std::optional<record::Value> wrong_tower =
         record::read_text(R"({"site": {"tower": [1]}})");
     expect(!record::read_value(record::Value(std::uint64_t{1}), not_a_site) && wrong_tower &&
                !record::read_value(*wrong_tower, not_a_site),
-           "and what is not a site as kept does not read as one");
+           "a value that is not a saved site is refused");
     player.feet = world::add_offset(player.start, {0.25F, 0.0F, -0.125F});
     const std::optional<places::Player> again = save_and_read(player);
     expect(again && again->number == 7 && again->sites_entered == player.sites_entered &&
@@ -2999,15 +2988,14 @@ void check_saving(const places::PlacedSites& places, places::Player player) {
                again->trail.stays.back().at == player.trail.stays.back().at &&
                again->trail.stays.back().seconds == player.trail.stays.back().seconds &&
                places::is_valid(*again) && record::make_value(*again) == record::make_value(player),
-           "a player reads back as they were kept, trail and all");
+           "a saved player is read back, with the trail");
     places::Player unsound = player;
     unsound.sites_finished.push_back(3);
     places::Player overlong = player;
     overlong.trail.stays.back().seconds = overlong.trail.seconds_played + 1;
     expect(!places::is_valid(unsound) && !places::is_valid(overlong),
-           "a player who has been through what they have not gone into, or a stay longer than they "
-           "have played, is "
-           "not a sound one");
+           "a player that finished a site without entering it, or stayed longer than the time "
+           "played, is invalid");
 }
 
 } // namespace

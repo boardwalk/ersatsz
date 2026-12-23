@@ -142,7 +142,7 @@ void check_sending() {
     expect(came.size() == 1 && client.get_connection() != nullptr &&
                server.find_connection(came.empty() ? 0 : came.front()) != nullptr &&
                client.get_connection()->get_id() == came.front(),
-           "a client says hello and the server makes it a connection");
+           "a client says hello and the server creates a connection");
     if (came.size() != 1 || client.get_connection() == nullptr) {
         return;
     }
@@ -183,18 +183,18 @@ void check_sending() {
         }
     }
     expect(got_up == sent_up && got_down == sent_down,
-           "what is sent in order arrives once, whole and in order, though a fifth is lost");
+           "ordered messages arrive once, whole and in order, with a fifth of the packets lost");
     expect(up.get_stats().pieces_resent > 50 && up.is_all_confirmed() && down.is_all_confirmed(),
-           "by sending again what was lost, until all of it is said to have arrived");
+           "lost pieces are sent again until all of them are confirmed");
     const bool once = std::ranges::all_of(loose_got, [](const auto& each) {
         return each.second == 1 && each.first == make_message(std::stoi(each.first), 100);
     });
     expect(once && loose_got.size() > 200 &&
                loose_got.size() < static_cast<std::size_t>(loose_sent),
-           "what is sent loose arrives whole and once, or not at all");
+           "loose messages arrive whole, and at most once");
     up.send_loose(std::string(5000, 'x'));
     expect(up.get_stats().messages_dropped == 1,
-           "and what is too long for a packet is not sent loose");
+           "a loose message too long for a packet is not sent");
     // Too many loose messages at once. Only the newest are sent.
     for (int number = 0; number < 1000; ++number) {
         up.send_loose(make_message(9000 + number, 100));
@@ -209,7 +209,7 @@ void check_sending() {
     expect(up.get_stats().messages_dropped > 900 && flood.size() <= 80 &&
                std::ranges::find(flood, make_message(9999, 100)) != flood.end() &&
                std::ranges::find(flood, make_message(9000, 100)) == flood.end(),
-           "of more loose messages than a few packets hold, the newest go and the oldest do not");
+           "when there are too many loose messages, the newest are sent and the oldest dropped");
 }
 
 void check_refusing() {
@@ -243,7 +243,7 @@ void check_refusing() {
            "a client of another build is refused, and told why");
     expect(first.get_connection() != nullptr && second.get_refusal() == net::Refusal::Full &&
                server.take_connected().size() == 1,
-           "a server with all the clients it takes refuses the next");
+           "a full server refuses the next client");
     if (first.get_connection() == nullptr) {
         return;
     }
@@ -262,7 +262,7 @@ void check_refusing() {
     }
     expect(server.find_connection(id) != nullptr &&
                server.find_connection(id)->take_messages().empty(),
-           "a packet of a connection from somewhere else is not taken for the client's");
+           "a packet from another address is not accepted as the client's");
 }
 
 // Makes a packet for a connection that is not sealed.
@@ -321,7 +321,7 @@ void check_stream_limits() {
     }
     expect(far == 20000 && flooded.count_early_pieces() == 8192 &&
                flooded.get_stats().pieces_refused == 20000 + (20000 - 8192),
-           "pieces of nothing, pieces far ahead and too many small ones are not kept");
+           "empty pieces, pieces too far ahead and too many small pieces are dropped");
     // The end of the message comes first, cut short and then whole.
     net::Connection pieced(kId);
     net::Writer stream;
@@ -337,7 +337,7 @@ void check_stream_limits() {
     const std::vector<std::string> whole = pieced.take_messages();
     expect(whole.size() == 1 && whole.front() == "fourteen bytes" &&
                pieced.count_early_pieces() == 0,
-           "of two pieces from the same place, the longer is kept");
+           "the longer of two pieces that start at the same place is kept");
     net::Connection from(kId);
     net::Connection to(kId);
     // More than is kept early, and its start is lost for a long time.
@@ -358,7 +358,7 @@ void check_stream_limits() {
     }
     expect(came.size() == 1 && came.front() == much && to.get_stats().pieces_refused > 0 &&
                to.count_early_pieces() == 0,
-           "a stream with more ahead than is kept goes on once what was missing comes");
+           "a stream that ran too far ahead continues when the missing piece arrives");
 }
 
 // Sends a message both ways for forty ticks. Returns if every one arrived
@@ -407,16 +407,16 @@ void check_packing() {
     expect(packed && packed->size() < usual.size() / 2 &&
                packer.decompress(*packed, 100) == usual && !packer.compress(noise) &&
                !packer.decompress(noise, 4096),
-           "what is like the dictionary packs to less than half and unpacks the same; what is "
-           "like nothing does not pack, and what is not packed does not unpack");
+           "data like the dictionary compresses to less than half and back, other data is not "
+           "compressed, and uncompressed data is refused");
     const std::optional<std::string> much = packer.compress(std::string(100'000, 'z'));
     expect(much && much->size() < 100 && !packer.decompress(*much, 1200) &&
                packer.decompress(*much, 100'000).has_value(),
-           "what would unpack to more than it may is refused");
+           "data that would decompress to more than the limit is refused");
     const auto [plain_came, plain_bytes] = send_repeatedly(usual, dictionary, false);
     const auto [packed_came, packed_bytes] = send_repeatedly(usual, dictionary, true);
     expect(plain_came && packed_came && packed_bytes * 2 < plain_bytes,
-           "two ends that pack carry the same messages in under half the bytes");
+           "two ends that compress carry the same messages in less than half the bytes");
     // An end with no compressor must refuse a compressed packet.
     net::Connection packs(7);
     packs.set_compressor(std::make_shared<net::Compressor>(dictionary));
@@ -427,7 +427,7 @@ void check_packing() {
         taken = plain.receive(packet, 1) || taken;
     }
     expect(!taken && plain.take_messages().empty(),
-           "an end with nothing to unpack with does not take a packed packet");
+           "an end without compression refuses a compressed packet");
 }
 
 void check_timeouts() {
@@ -446,7 +446,7 @@ void check_timeouts() {
     const std::vector<std::uint64_t> came = server.take_connected();
     expect(came.size() == 1 && client.get_connection() != nullptr && !client.is_gone() &&
                server.take_disconnected().empty() && !nobody.is_gone(),
-           "two ends with nothing to say stay with each other");
+           "an idle connection stays open");
     std::size_t went = 0;
     for (int ticks = 0; ticks < 700; ++ticks) {
         wires.now += 1;
@@ -455,9 +455,9 @@ void check_timeouts() {
         went += server.take_disconnected().size();
     }
     expect(went == 1 && !came.empty() && server.find_connection(came.front()) == nullptr,
-           "a server stops waiting for a client that has not been heard from for ten seconds");
+           "a server drops a client after ten seconds without a packet");
     expect(nobody.is_gone() && nobody.get_connection() == nullptr,
-           "and a client for a server that never answers");
+           "a client gives up on a server that never answers");
 }
 
 void check_forged_hello() {
@@ -481,7 +481,7 @@ void check_forged_hello() {
     }
     expect(server.take_connected().empty() && wires.crossing[forged].size() == 1 &&
                wires.crossing[forged].front().bytes.size() <= hello.size(),
-           "a hello from somewhere that never answers gets one answer, no longer than it, and "
+           "a hello from an address that never answers gets one answer, no longer than itself, and "
            "no connection");
 
     auto client = std::make_unique<net::Client>(
@@ -502,7 +502,7 @@ void check_forged_hello() {
         std::ranges::move(server.take_disconnected(), std::back_inserter(went));
     }
     expect(came.size() == 1 && went == came && server.find_connection(came.front()) == nullptr,
-           "a client that says goodbye is gone at once, not ten seconds on");
+           "a client that says goodbye is gone at once");
 }
 
 void check_sealing() {
@@ -525,9 +525,9 @@ void check_sealing() {
     expect(client.get_connection() != nullptr &&
                server.find_key(id) == make_own_keys(2).public_key &&
                client.get_host_key() == make_own_keys(1).public_key,
-           "each end knows the other by the key it keeps");
+           "each end knows the other's public key");
     expect(wary.get_refusal() == net::Refusal::WrongKey && wary.get_connection() == nullptr,
-           "a client told to expect another key has nothing to do with the server");
+           "a client that expects another key does not connect");
     if (client.get_connection() == nullptr || server.find_connection(id) == nullptr) {
         return;
     }
@@ -545,7 +545,7 @@ void check_sealing() {
         std::ranges::move(server.find_connection(id)->take_messages(), std::back_inserter(got));
     }
     expect(got == sent && wires.spoiled > 20 && !server.find_connection(id)->is_broken(),
-           "a packet changed on the way is not taken, and what it carried goes again");
+           "a packet changed on the way is refused, and its contents are sent again");
 }
 
 void check_slow_and_moved_host() {
@@ -583,10 +583,10 @@ void check_slow_and_moved_host() {
         }
     }
     expect(client.get_connection() != nullptr && got == sent && !sent.empty(),
-           "a host that answers from another address than it was asked at is still found");
+           "a host that answers from another address is still found");
     expect(client.get_connection() != nullptr && client.get_connection()->is_all_confirmed() &&
                client.get_connection()->get_stats().pieces_resent < 400 && wires.now < 2000,
-           "answers that take longer than was waited for still count, and the wait grows to fit");
+           "late answers still count, and the wait gets longer to allow for them");
 }
 
 // A published example of the handshake, in hexadecimal, from the cacophony
@@ -655,16 +655,16 @@ void check_key_exchange() {
                std::string(beginner.get_hash().begin(), beginner.get_hash().end()) ==
                    read_hex(kExchangeHash) &&
                beginner.get_hash() == answerer.get_hash(),
-           "the three messages that agree keys are those of the published example, byte for byte");
+           "the three handshake messages match the published example exactly");
     expect(beginner.get_their_key() == net::make_key_pair(read_key(kAnswererOwn)).public_key &&
                answerer.get_their_key() == net::make_key_pair(read_key(kBeginnerOwn)).public_key &&
                begun.sending == answered.receiving && begun.receiving == answered.sending,
-           "each end has the other's own key, and the two keys to seal with");
+           "each end has the other's public key and the two session keys");
     // The example's fourth and fifth messages, each the first one sealed with
     // its key.
     expect(net::seal(answered.sending, 0, {}, read_hex(kCarried.at(3))) == read_hex(kSent.at(3)) &&
                net::seal(begun.sending, 0, {}, read_hex(kCarried.at(4))) == read_hex(kSent.at(4)),
-           "and what is sealed with them is what the example has");
+           "messages sealed with the session keys match the example");
     const std::string sealed = net::seal(begun.sending, 7, "beside", "some bytes");
     std::string changed = sealed;
     changed[3] = changed[3] == 'x' ? 'y' : 'x';
@@ -673,7 +673,7 @@ void check_key_exchange() {
                !net::unseal(answered.receiving, 7, "other", sealed) &&
                !net::unseal(answered.sending, 7, "beside", sealed) &&
                !net::unseal(answered.receiving, 7, "beside", changed),
-           "what is sealed opens only with its key, its number and what went beside it, whole");
+           "sealed data opens only whole, with its key, its number and its extra data");
     // The two ends start from different data, so the second message is refused.
     net::Handshake again(true, net::make_key_pair(read_key(kBeginnerOwn)),
                          read_key(kBeginnerPassing), read_hex(kBefore));
@@ -681,11 +681,11 @@ void check_key_exchange() {
                          read_key(kAnswererPassing), "something else beforehand");
     const std::optional<std::string> first = other.read(again.write());
     expect(first.has_value() && !again.read(other.write()) && !again.is_done(),
-           "two ends that do not agree on what went before come to nothing");
+           "a handshake fails if the two ends do not agree on the earlier data");
     const net::Key made = net::generate_random_key();
     expect(net::parse_key(net::format_key(made)) == made && !net::parse_key("not a key") &&
                net::generate_random_key() != made,
-           "a key is written out and read back, and no two made are the same");
+           "a key is written and read back, and random keys differ");
 }
 
 void check_sockets() {
@@ -700,7 +700,7 @@ void check_sockets() {
     }
     const std::optional<net::Address> at = net::find_address("127.0.0.1", listening->get_port());
     expect(at && at->ip == net::kLocalhost && at->port == listening->get_port(),
-           "an address as written is where the machine is");
+           "a written address is resolved");
     if (!at) {
         return;
     }
@@ -729,7 +729,7 @@ void check_sockets() {
     for (std::size_t number = 0; same && number < got.size(); ++number) {
         same = got[number] == make_message(static_cast<int>(number), number * 300);
     }
-    expect(same, "two ends find each other over real sockets and send in order");
+    expect(same, "two ends connect over real sockets, and send messages in order");
 }
 
 } // namespace

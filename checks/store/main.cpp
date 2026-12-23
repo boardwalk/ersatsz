@@ -125,8 +125,8 @@ void check_cbor() {
         writes = writes && record::write_cbor(value) == bytes;
         reads = reads && record::read_cbor(bytes) == value;
     }
-    expect(writes, "values are written as RFC 8949's examples are");
-    expect(reads, "and read back from them");
+    expect(writes, "values are written as in the examples of RFC 8949");
+    expect(reads, "values are read back from the examples of RFC 8949");
 
     // Read but never written: two-byte reals, numbers in more bytes than they
     // need, and a map with its names out of order.
@@ -152,7 +152,7 @@ void check_cbor() {
     const std::optional<Value> not_a_number = record::read_cbor(read_hex("f97e00"));
     expect(lenient && not_a_number && not_a_number->get_if<float>() != nullptr &&
                std::isnan(*not_a_number->get_if<float>()),
-           "CBOR that another program might write otherwise is read all the same");
+           "other valid ways to write CBOR are read too");
 
     // Bytes that are not a value here, such as tags and repeated names, and
     // values cut short.
@@ -177,7 +177,7 @@ void check_cbor() {
     for (const char* hex : not_values) {
         refused = refused && !record::read_cbor(read_hex(hex));
     }
-    expect(refused, "and what is no value here is not read as one");
+    expect(refused, "CBOR that is not one of our values is refused");
 }
 
 void check_text() {
@@ -211,16 +211,16 @@ void check_text() {
                    "  \"nought\": -0.0,\n"
                    "  \"number\": 18446744073709551615\n"
                    "}",
-           "a value is shown as text, one too long for a line over several");
+           "a value is shown as text, on several lines if it is too long for one");
     if (check::count_failures() > 0) {
         std::printf("%s\n", text.c_str());
     }
-    expect(record::read_text(text) == value, "and reads back from it the same, bit for bit");
+    expect(record::read_text(text) == value, "a value is read back from text exactly");
     expect(record::write_text(make_list({Value(std::uint64_t{1}), Value("two")})) == "[1, \"two\"]",
-           "one short enough is on one line");
+           "a short value is shown on one line");
     expect(record::read_text(" { \"a\" :1 ,\n\"b\":[ -2 , 3e2, 1.5_3, NaN ] , } ") &&
                record::read_text("-Infinity_3") == Value(-std::numeric_limits<double>::infinity()),
-           "text written by hand is read, spaced as it likes");
+           "text written by hand is read, with any spacing");
     bool refused = true;
     const std::vector<const char*> not_text = {
         "",
@@ -243,10 +243,10 @@ void check_text() {
     for (const char* wrong : not_text) {
         refused = refused && !record::read_text(wrong);
     }
-    expect(refused, "and text that is no value is not read as one");
+    expect(refused, "text that is not a value is refused");
     std::string_view two = " 1 \"next\"";
     expect(record::take_value(two) == Value(std::uint64_t{1}) && two == " \"next\"",
-           "a value is taken from the front of text, and the rest left");
+           "a value is read from the start of a text, and the rest is left");
 }
 
 // A cell of a grid, saved as a list of three numbers.
@@ -313,23 +313,23 @@ void check_fields() {
                                         "  \"anything\": {\"a script's own\": [1.5_3]},\n"
                                         "  \"whole_numbers\": [1, 2]\n"
                                         "}",
-           "a struct is kept as a map of the fields it says it has");
+           "a struct is written as a map of its fields");
     Sample back;
     const std::optional<record::Value> from_bytes = record::read_cbor(record::write_cbor(value));
     expect(from_bytes && record::read_value(*from_bytes, back) &&
                record::make_value(back) == value && back.spots.size() == 2 && back.home &&
                back.home->z == 6 && back.small == -300,
-           "and reads back from it");
+           "a struct is read back");
 
     Sample partial;
     expect(record::read_value(parse_value(R"({"number": 8, "unknown": 1})"), partial) &&
                partial.number == 8 && partial.small == -3 && !partial.home,
-           "a missing field keeps its default, and an unknown one is ignored");
+           "a missing field keeps its default, and an unknown field is ignored");
 
     Sample by_hand;
     expect(record::read_value(parse_value(R"({"real": 2, "home": null, "small": 5})"), by_hand) &&
                by_hand.real == 2.0F && by_hand.small == 5,
-           "a real number may be written whole, and an optional as nothing");
+           "a real number may be written as a whole number, and an optional as null");
     bool refused = true;
     const std::vector<const char*> not_sample = {
         "[]",
@@ -345,7 +345,7 @@ void check_fields() {
         Sample into;
         refused = refused && !record::read_value(parse_value(wrong), into);
     }
-    expect(refused, "a value that is not what a struct is kept as is not read as one");
+    expect(refused, "a value that does not match the struct is refused");
 }
 
 void check_records() {
@@ -369,12 +369,12 @@ void check_store(const std::filesystem::path& folder) {
     {
         std::string why;
         const std::unique_ptr<store::Store> store = store::Store::open(folder, &why);
-        expect(store != nullptr, "a store is made where there is none");
+        expect(store != nullptr, "a missing store is created");
         if (!store) {
             std::printf("  %s\n", why.c_str());
             return;
         }
-        expect(!store->get("site/1") && scan_all(*store, "").empty(), "and is empty");
+        expect(!store->get("site/1") && scan_all(*store, "").empty(), "a new store is empty");
         store::Batch batch;
         batch.put("site/2", "two");
         batch.put("site/10", "ten");
@@ -384,13 +384,13 @@ void check_store(const std::filesystem::path& folder) {
         store->write(std::move(batch));
         expect(store->get("site/10") == "ten" && store->get("player/1") == std::string("p\0q", 3) &&
                    store->get("sit") == "" && !store->get("site/3"),
-               "what is given to be written is read back at once");
+               "a value given to the store can be read back at once");
         expect(scan_all(*store, "site/") ==
                    Pairs{{"site/1", "one"}, {"site/10", "ten"}, {"site/2", "two"}},
-               "keys that begin alike are gone through in order, and no others");
+               "a scan returns only the keys with the prefix, in order");
         std::size_t seen = 0;
         store->scan("", [&](std::string_view, std::string_view) { return ++seen < 2; });
-        expect(seen == 2, "going through them stops when it is told to");
+        expect(seen == 2, "a scan stops when it is told to");
         store::Batch change;
         change.erase("site/10");
         change.erase("site/never");
@@ -402,7 +402,7 @@ void check_store(const std::filesystem::path& folder) {
         expect(store->flush() &&
                    scan_all(*store, "site/") ==
                        Pairs{{"site/1", "one"}, {"site/2", "deux"}, {"site/3", "three"}},
-               "keys are taken out and put again, batch after batch in the order given");
+               "batches that remove and add keys are written in order");
         store::Batch bad;
         bad.put("site/4", "four");
         bad.put(std::string(store::kMaxKeySize + 1, 'k'), "too long a key");
@@ -412,14 +412,14 @@ void check_store(const std::filesystem::path& folder) {
         store->write(std::move(bad));
         store->write(std::move(good));
         expect(!store->flush() && !store->get("site/4") && store->flush(),
-               "a batch that cannot be written is not written in part, and that is told once");
+               "a batch that cannot be written is not written in part, and is reported once");
         expect(!lost_before && store->take_write_error() && !store->take_write_error(),
-               "and told once more to whoever asks without waiting");
-        expect(store->get("site/5") == "five", "and a batch given with it is written all the same");
+               "a caller that does not wait is told about the failure once");
+        expect(store->get("site/5") == "five", "a good batch is written even if another one fails");
     }
     const std::unique_ptr<store::Store> again = store::Store::open(folder);
     expect(again && again->get("site/3") == "three" && scan_all(*again, "").size() == 6,
-           "what was written is there when the store is opened again");
+           "the store has its values when it is opened again");
     store::Batch kept;
     kept.put("player/0000000001", record::write_cbor(make_map({{"keys", make_list({})}})));
     kept.put("odd \"key\"", "\xff not CBOR");
@@ -428,21 +428,21 @@ void check_store(const std::filesystem::path& folder) {
     expect(dumped.starts_with("\"odd \\\"key\\\"\": raw h'ff206e6f742043424f52'\n"
                               "\"player/0000000001\": {\"keys\": []}\n") &&
                store::make_dump(*again, "player/0") == "\"player/0000000001\": {\"keys\": []}\n",
-           "a store is shown as text, a key and its value to a line, in order");
+           "a store is shown as text, a key and its value on each line, in order");
     const std::unique_ptr<store::Store> copy = store::Store::open(folder.parent_path() / "copy");
     std::string where;
     expect(copy && store::load_dump(*copy, dumped) && store::make_dump(*copy) == dumped &&
                copy->get("odd \"key\"") == "\xff not CBOR",
-           "and a store given that text holds the same");
+           "a store loaded from that text has the same contents");
     expect(copy && !store::load_dump(*copy, "\"a\": 1\n\"b\" 2\n", &where) && !copy->get("a") &&
                where == "no colon after a key at line 2" && !store::load_dump(*copy, "1: 2") &&
                !store::load_dump(*copy, "\"a\": raw 1"),
-           "text that is not a store's is not taken, in part or at all, and where is said");
+           "text that is not a store's is refused as a whole, and the error says where");
     const std::filesystem::path file = folder / "not-a-folder";
     expect(files::write(file, "in the way"), "a file is written");
     std::string why;
     expect(!store::Store::open(file, &why) && !why.empty(),
-           "a store that cannot be opened is not, and why is said");
+           "a store that cannot be opened is refused, and the error says why");
 }
 
 // Every batch puts one number under all of these keys.
@@ -496,8 +496,8 @@ void check_stopping(const std::filesystem::path& folder) {
         wrote = wrote || now > 0;
         last = now;
     }
-    expect(whole, "a program stopped dead as it writes leaves each batch whole or not there");
-    expect(wrote && last > 0, "and what it had written before is there");
+    expect(whole, "a program killed while it writes leaves each batch whole or absent");
+    expect(wrote && last > 0, "the batches written before the program was killed are there");
 }
 #endif
 

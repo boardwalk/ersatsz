@@ -25,7 +25,7 @@ void check_sealing() {
                    "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8" &&
                seal::compute_hash("abc") ==
                    "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319",
-           "a hash is BLAKE2b's, of 32 bytes");
+           "a hash is a 32-byte BLAKE2b hash");
 
     std::string plain;
     for (int line = 0; line < 2000; ++line) {
@@ -34,17 +34,18 @@ void check_sealing() {
     const std::string once = seal::seal(plain);
     const std::string twice = seal::seal(plain);
     expect(seal::unseal(once) == plain && seal::unseal(twice) == plain,
-           "what is sealed opens into what it was");
+           "sealed data opens to the original");
     expect(once != twice && once.size() < plain.size() / 4,
-           "each sealing is its own, and compressed");
-    expect(seal::unseal(seal::seal("")) == std::string(), "and so is nothing");
+           "sealing twice gives different data, and both are compressed");
+    expect(seal::unseal(seal::seal("")) == std::string(), "empty data can be sealed and opened");
 
     std::string changed = once;
     changed[changed.size() / 2] = static_cast<char>(changed[changed.size() / 2] + 1);
-    expect(!seal::unseal(changed), "one changed does not open");
+    expect(!seal::unseal(changed), "changed data does not open");
     expect(!seal::unseal(once.substr(0, once.size() - 1)) && !seal::unseal("short"),
-           "nor one cut short");
-    expect(!seal::unseal(std::string(once.size(), 'x')), "nor one not sealed by the key");
+           "shortened data does not open");
+    expect(!seal::unseal(std::string(once.size(), 'x')),
+           "data that was not sealed with the key does not open");
 }
 
 void check_manifest() {
@@ -54,11 +55,11 @@ void check_manifest() {
     expect(read && read->base_url == "https://example.com/x/" && read->files.size() == 1 &&
                read->files[0].name == "world.map" && read->files[0].size == 12 &&
                read->files[0].hash == hash,
-           "a manifest is read, its from ending in /");
+           "a manifest is read, and its address ends in a slash");
     expect(!assets::parse_manifest("from x\nworld.map 12 ABC\n") &&
                !assets::parse_manifest("world.map 12 " + hash + "\n") &&
                !assets::parse_manifest("from x\nworld.map 12 " + hash + " more\n"),
-           "and what is not one is not");
+           "a malformed manifest is refused");
 }
 
 std::set<std::string> get_file_names(const std::filesystem::path& folder) {
@@ -80,7 +81,7 @@ void check_fetching(const check::Folder& folder) {
     expect(files::write(server / far_hash, seal::seal(far)) &&
                files::write(cache / "of-an-older-release", "old") &&
                files::write(cache / (far_hash + ".new"), "stopped part way"),
-           "the server and the cache are made");
+           "the server and the cache are created");
 
     assets::Manifest manifest;
     manifest.base_url = "file://" + server.string() + "/";
@@ -92,16 +93,17 @@ void check_fetching(const check::Folder& folder) {
     expect(fetch::update_cache(manifest, cache, only_near) &&
                get_file_names(cache) == std::set<std::string>{far_hash} &&
                files::read(cache / far_hash) == far,
-           "what is not carried is fetched, opened and kept by its hash; nothing else is kept");
+           "files that are not shipped are fetched, opened and kept by hash, and nothing else is "
+           "kept");
 
     std::filesystem::remove(server / far_hash);
     expect(fetch::update_cache(manifest, cache, only_near),
-           "what is kept already is not fetched again");
+           "files already in the cache are not fetched again");
 
     const fetch::IsShipped all = [](std::string_view) { return true; };
     expect(files::write(cache / "stray", "x") && fetch::update_cache(manifest, cache, all) &&
                get_file_names(cache).contains("stray"),
-           "when everything is carried, the cache is not looked at");
+           "the cache is left alone when every file is shipped");
 
     // One file changed on the server, one missing, and one with contents that
     // do not match the manifest.
@@ -113,17 +115,17 @@ void check_fetching(const check::Folder& folder) {
     const std::string lying_hash = seal::compute_hash("what the manifest says");
     expect(files::write(server / changed_hash, changed) &&
                files::write(server / lying_hash, seal::seal(other)),
-           "the wrong files are on the server");
+           "the wrong files are put on the server");
     for (const auto& [hash, what] : {
-             std::pair{changed_hash, "one changed on the server"},
-             std::pair{missing_hash, "one not on the server"},
-             std::pair{lying_hash, "one that is not what the manifest says"},
+             std::pair{changed_hash, "a file changed on the server"},
+             std::pair{missing_hash, "a file missing from the server"},
+             std::pair{lying_hash, "a file that does not match the manifest"},
          }) {
         assets::Manifest wrong = manifest;
         wrong.files.push_back({.name = "wrong", .size = other.size(), .hash = hash});
         expect(!fetch::update_cache(wrong, cache, only_near) &&
                    !std::filesystem::exists(cache / hash),
-               std::string(what) + " is not had, nor kept");
+               std::string(what) + " is neither used nor kept");
     }
 }
 

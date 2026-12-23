@@ -482,10 +482,10 @@ bool check_standing_on_turned() {
             world::is_inside(slab, world::add_offset(stood.feet, {0.0F, -0.1F, 0.0F})) &&
             !world::is_inside(slab, world::add_offset(stood.feet, {0.0F, 0.05F, 0.0F}));
         if (!on_top) {
-            std::fprintf(stderr,
-                         "ersatsz-simcheck: the character did not come to rest on a slab turned "
-                         "(%d, %d, %d, %d)\n",
-                         turn.x, turn.y, turn.z, turn.w);
+            std::fprintf(
+                stderr,
+                "ersatsz-simcheck: the character did not stop on a slab turned (%d, %d, %d, %d)\n",
+                turn.x, turn.y, turn.z, turn.w);
             good = false;
         }
     }
@@ -534,8 +534,8 @@ bool check_playing(const dungeon::GeneratedDungeon& made, const char* what, std:
     const Walked round = walk(dungeon, dungeon.start, dungeon.circuit, kMadeTicks);
     if (!round.round || round.portals != 1 || round.doors != count_of(dungeon, "door")) {
         std::fprintf(stderr,
-                     "ersatsz-simcheck: the bot did not get round the %s made from seed %" PRIu64
-                     " and out by its way out\n",
+                     "ersatsz-simcheck: the bot did not finish the %s generated from seed "
+                     "%" PRIu64 "\n",
                      what, seed);
         good = false;
     }
@@ -543,7 +543,7 @@ bool check_playing(const dungeon::GeneratedDungeon& made, const char* what, std:
         drops += 1;
         if (walk(dungeon, drop.at(1), {drop.at(1), drop.at(0)}, kClimbTicks).round) {
             std::fprintf(stderr,
-                         "ersatsz-simcheck: the bot climbed a drop in the %s made from seed "
+                         "ersatsz-simcheck: the bot climbed a drop in the %s generated from seed "
                          "%" PRIu64 "\n",
                          what, seed);
             good = false;
@@ -554,7 +554,7 @@ bool check_playing(const dungeon::GeneratedDungeon& made, const char* what, std:
         if (walk(dungeon, door.at(0), {door.at(0), door.at(1)}, kClimbTicks).round) {
             std::fprintf(stderr,
                          "ersatsz-simcheck: the bot got through a door without its key in the %s "
-                         "made from seed %" PRIu64 "\n",
+                         "generated from seed %" PRIu64 "\n",
                          what, seed);
             good = false;
         }
@@ -571,8 +571,7 @@ bool check_room_designs() {
         const world::Level& trial = trials.at(piece);
         if (!walk(trial, trial.start, trial.circuit, kMadeTicks).round) {
             const std::string name(dungeon::get_room_designs().at(piece).name);
-            std::fprintf(stderr,
-                         "ersatsz-simcheck: the bot did not get round the room piece called %s\n",
+            std::fprintf(stderr, "ersatsz-simcheck: the bot did not finish the room design %s\n",
                          name.c_str());
             good = false;
         }
@@ -605,8 +604,8 @@ bool check_made_dungeons() {
                              doors) &&
                good;
     }
-    std::printf("ersatsz-simcheck: %zu room pieces, %" PRIu64
-                " dungeons made by rule, %zu drops and %zu locked doors in them\n",
+    std::printf("ersatsz-simcheck: %zu room designs, %" PRIu64
+                " generated dungeons with %zu drops and %zu locked doors\n",
                 dungeon::get_room_designs().size(), kMadeDungeons + (2 * kOtherShapes), drops,
                 doors);
     return good;
@@ -625,8 +624,8 @@ bool check_placed_course(const Site& given, std::size_t ticks, std::size_t event
                   compare_across_events(placed, near, near_events)) &&
            good;
     if (near.falls != 0 || near_events.size() != events) {
-        std::fprintf(stderr, "ersatsz-simcheck: the walk along the placed course did not go as "
-                             "the walk along the course given at the start\n");
+        std::fprintf(stderr, "ersatsz-simcheck: the walk along the placed course differs from the "
+                             "walk along the course given at the start\n");
         good = false;
     }
     return good;
@@ -656,8 +655,8 @@ bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together
         if (together.snapshots.at(tick).characters.at(0) !=
             alone.snapshots.at(tick).characters.at(0)) {
             std::fprintf(stderr,
-                         "ersatsz-simcheck: with another beside it, the character does not go "
-                         "as it did alone, from tick %zu\n",
+                         "ersatsz-simcheck: the character moves differently with another beside "
+                         "it, from tick %zu\n",
                          tick);
             good = false;
             break;
@@ -674,8 +673,8 @@ bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together
     if (count_of(end, "door") != 0 || count_on_ground(end, "key") != 0 ||
         count_held_by(end, second.id) != 0 || second.controller.portals_used != 0 ||
         past_door < 20.0F) {
-        std::fprintf(stderr, "ersatsz-simcheck: a door one character opened was not open to "
-                             "another that has not its key\n");
+        std::fprintf(stderr, "ersatsz-simcheck: a door that one character opened is still closed "
+                             "to another without the key\n");
         good = false;
     }
     return good;
@@ -715,8 +714,8 @@ bool check_blocked_walk(const Journal& met) {
     if (walker.feet.sector == stander.feet.sector || apart < 2.0F * sim::kCharacterRadius ||
         apart > (2.0F * sim::kCharacterRadius) + 0.1F || std::hypot(shoved.x, shoved.z) > 0.01F) {
         std::fprintf(stderr,
-                     "ersatsz-simcheck: a character was not stopped by one standing in its way "
-                     "in the next sector: %.3f m short of it, which it moved %.3f m\n",
+                     "ersatsz-simcheck: a character in the next sector did not block another: %.3f "
+                     "m between them, and it was pushed %.3f m\n",
                      static_cast<double>(apart),
                      static_cast<double>(std::hypot(shoved.x, shoved.z)));
         good = false;
@@ -725,8 +724,9 @@ bool check_blocked_walk(const Journal& met) {
         simulation.step({{kWho, get_course_input(0)}});
     }
     if (world::get_offset(simulation.get_character(kWho).feet, stander.feet).x > -1.0F) {
-        std::fprintf(stderr, "ersatsz-simcheck: a character did not go through another once "
-                             "they were solid no longer\n");
+        std::fprintf(
+            stderr,
+            "ersatsz-simcheck: a character did not walk through another with collisions off\n");
         good = false;
     }
     return good;
@@ -771,8 +771,7 @@ bool check_ids() {
            all.get_free() == std::vector<sim::IdRange>{{.first = first + 2000, .end = second}} &&
            all.get_next() == second + 1000 && good;
     if (!good) {
-        std::fprintf(stderr,
-                     "ersatsz-simcheck: the ids of objects are not given as they should be\n");
+        std::fprintf(stderr, "ersatsz-simcheck: object ids are given out wrongly\n");
     }
     return good;
 }
@@ -809,7 +808,7 @@ bool check_baddie() {
     }
     const std::vector<sim::ObjectInfo> came = find_baddies(simulation);
     if (came.size() != 1) {
-        std::fprintf(stderr, "ersatsz-simcheck: a baddie told of is not there\n");
+        std::fprintf(stderr, "ersatsz-simcheck: the baddie that was placed is not there\n");
         return false;
     }
     const world::Vec3 off =
@@ -819,8 +818,8 @@ bool check_baddie() {
     if (std::hypot(off.x, off.z) > 1.5F || std::hypot(off.x, off.z) < 0.6F ||
         std::hypot(shoved.x, shoved.z) > 0.01F) {
         std::fprintf(stderr,
-                     "ersatsz-simcheck: a baddie did not come up to a character and stop: it is "
-                     "%.2f m off, and the character %.2f m from where it stood\n",
+                     "ersatsz-simcheck: a baddie did not walk up to a character and stop: it is "
+                     "%.2f m away, and the character moved %.2f m\n",
                      static_cast<double>(std::hypot(off.x, off.z)),
                      static_cast<double>(std::hypot(shoved.x, shoved.z)));
         good = false;
@@ -833,7 +832,8 @@ bool check_baddie() {
         again.step({}, rules);
     }
     if (again.hash() != simulation.hash()) {
-        std::fprintf(stderr, "ersatsz-simcheck: a baddie does not go the same from a snapshot\n");
+        std::fprintf(stderr,
+                     "ersatsz-simcheck: a baddie moves differently after loading a snapshot\n");
         good = false;
     }
     static_cast<void>(simulation.remove_character(kWho));
@@ -844,8 +844,8 @@ bool check_baddie() {
         simulation.step({}, rules);
     }
     if (!there_yet || !find_baddies(simulation).empty()) {
-        std::fprintf(stderr, "ersatsz-simcheck: a baddie is not rid of by being landed on, and "
-                             "only by that\n");
+        std::fprintf(stderr, "ersatsz-simcheck: a baddie must disappear when a character lands on "
+                             "it, and only then\n");
         good = false;
     }
     return good;
@@ -914,8 +914,8 @@ bool check_competing_turns(const std::vector<world::Piece>& floor, const world::
     }
     if (piles != 0 || coins != 5.0) {
         std::fprintf(stderr,
-                     "ersatsz-simcheck: two turns that took one pile of 5 coins in a tick left "
-                     "%zu piles and %.0f coins\n",
+                     "ersatsz-simcheck: two characters took one pile of 5 coins in the same tick, "
+                     "which left %zu piles and %.0f coins\n",
                      piles, coins);
         return false;
     }
@@ -964,12 +964,12 @@ bool check_resting_columns(const std::vector<world::Piece>& floor, const world::
     if (near.size() != 1 || columns.size() != 1 || !rests || back.size() != 1 ||
         back.front().id != near.front().id || back.front().kind != "key" || !followed || !without ||
         !given) {
-        std::fprintf(stderr,
-                     "ersatsz-simcheck: what is over a column does not rest when nobody is near "
-                     "and wake the same when someone is: %zu near, at rest %d, %zu back, "
-                     "followed %d, without %d, given %d\n",
-                     near.size(), rests ? 1 : 0, back.size(), followed ? 1 : 0, without ? 1 : 0,
-                     given ? 1 : 0);
+        std::fprintf(
+            stderr,
+            "ersatsz-simcheck: a column does not go to rest with nobody near, or does not wake up "
+            "the same: %zu near, at rest %d, %zu back, followed %d, without %d, given %d\n",
+            near.size(), rests ? 1 : 0, back.size(), followed ? 1 : 0, without ? 1 : 0,
+            given ? 1 : 0);
         return false;
     }
     return true;
@@ -1004,11 +1004,12 @@ bool check_ownership() {
     };
     steps(4);
     expect(count_on_ground(simulation.save(), "key") == 1,
-           "a key was taken by one who did not use it");
+           "a character took a key without using it");
     simulation.step(use_nearest_objects(simulation));
-    expect(keys() == 1 && simulation.get_held_objects(kWho).size() == 1 &&
-               simulation.get_held_objects(kOther).empty(),
-           "a key two characters used in one tick is not held by just the first");
+    expect(
+        keys() == 1 && simulation.get_held_objects(kWho).size() == 1 &&
+            simulation.get_held_objects(kOther).empty(),
+        "two characters used one key in the same tick, and the first is not the only one with it");
     // The key leaves with the character.
     std::vector<sim::Object> held = simulation.remove_character(kWho);
     steps(4);
@@ -1016,7 +1017,7 @@ bool check_ownership() {
     expect(held.size() == 1 && held.front().kind == "key" && held.front().owner == kWho &&
                keys() == 0 && simulation.get_held_objects(kOther).empty() &&
                again.restore(simulation.save()) && again.hash() == simulation.hash(),
-           "what a character holds does not go out of the simulation with it");
+           "the objects a character holds did not leave the simulation with it");
     // Another's object and a duplicate must both be ignored.
     sim::Object others = held.front();
     others.id += 1;
@@ -1027,24 +1028,24 @@ bool check_ownership() {
     steps(2);
     expect(keys() == 1 && simulation.get_held_objects(kWho).size() == 1 &&
                simulation.get_held_objects(kOther).empty(),
-           "a character that is back does not hold just what it held");
+           "a character that came back does not hold exactly what it held");
     simulation.put_object(simulation.get_held_objects(kWho).front().id,
                           world::add_offset(at, {12.0F, 0.0F, 0.0F}));
     steps(2);
     expect(count_on_ground(simulation.save(), "key") == 1,
-           "an object laid down does not lie there");
+           "an object put on the ground is not there");
     static_cast<void>(simulation.remove_character(kOther));
     simulation.add_character(kOther, world::add_offset(at, {12.0F, 0.0F, 0.0F}));
     steps(2);
     simulation.step(use_nearest_objects(simulation));
     expect(keys() == 1 && simulation.get_held_objects(kOther).size() == 1 &&
                simulation.get_held_objects(kWho).empty(),
-           "a key laid down is not taken by one who uses it");
+           "a character used a key on the ground and did not get it");
     expect(simulation.remove_character(kWho).empty() && keys() == 1,
-           "a character that held nothing took something with it");
+           "a character that held nothing took an object with it");
     static_cast<void>(simulation.remove_character(kOther));
     expect(keys() == 0 && !simulation.has_character(kOther),
-           "what a character held is still there when the character is gone");
+           "an object held by a character is still there after the character left");
     return check_competing_turns(floor, at) && check_resting_columns(floor, at) && good;
 }
 
@@ -1085,15 +1086,16 @@ bool check_putting_down() {
     };
     simulation.step({{kWho, {.drop = key}}, {kOther, {.use = key}}});
     simulation.step({{kWho, {.drop = key}}});
-    expect(key != 0 && seen().owner == kOther, "a character put down what is in another's hands");
+    expect(key != 0 && seen().owner == kOther,
+           "a character put down an object that another one holds");
     const sim::CharacterView stood = simulation.get_character(kOther);
     simulation.step({{kOther, {.drop = key}}});
     const sim::Value* lock = simulation.get_value(key, "lock");
     expect(lies_before(stood, 0.8F) && lock != nullptr && std::get_if<double>(lock) != nullptr &&
                *std::get_if<double>(lock) == 4.0,
-           "what a character puts down does not lie before it as it was");
+           "an object put down is not in front of the character, or has changed");
     simulation.step({{kOther, {.use = key}}});
-    expect(seen().owner == kOther, "what was put down cannot be taken again");
+    expect(seen().owner == kOther, "an object put down cannot be picked up again");
     const auto put = [&](world::Vec3 off) {
         std::vector<sim::Object> holding = simulation.remove_character(kOther);
         simulation.add_character(kOther, world::add_offset(at, off), std::move(holding));
@@ -1103,10 +1105,9 @@ bool check_putting_down() {
     };
     // Past the edge of the floor, over nothing.
     static_cast<void>(put({60.0F, 0.0F, 0.0F}));
-    expect(seen().owner == kOther, "something was put down over nothing");
+    expect(seen().owner == kOther, "an object was put down where there is no ground");
     const sim::CharacterView up = put({2.0F, 5.0F, 0.0F});
-    expect(lies_before(up, 0.8F),
-           "what is put down in the air does not lie on the ground under it");
+    expect(lies_before(up, 0.8F), "an object put down in the air is not on the ground below");
     // From just inside the floor's edge, which is five metres from its middle.
     const world::Vec3 out = simulation.get_character(kOther).facing;
     std::vector<sim::Object> none = simulation.remove_character(kOther);
@@ -1114,11 +1115,11 @@ bool check_putting_down() {
                              std::move(none));
     simulation.step({{kOther, {.use = key}}});
     const sim::CharacterView edge = put(out * 4.8F);
-    expect(lies_before(edge, 0.0F), "what is put down at an edge goes over it");
+    expect(lies_before(edge, 0.0F), "an object put down at an edge fell over it");
     const sim::Input both = sim::merge_inputs({.drop = 5}, {.move_x = 1});
     expect(both.drop == 5 && both.move_x == 1 &&
                sim::predict_input(both) == sim::Input{.move_x = 1},
-           "what is asked to be put down is lost, or asked again");
+           "a request to put something down is lost in a merge, or repeated by a prediction");
     return good;
 }
 
@@ -1174,7 +1175,7 @@ bool check_using() {
     const float facing = simulation.get_character(kWho).facing.x;
     expect(facing != 0.0F &&
                lock_of(simulation.find_usable_object(kWho)) == (facing > 0.0F ? 2.0 : 1.0),
-           "what is before a character is not what it would use");
+           "the object in front of a character is not the one it would use");
     // A request may name any object, so the simulation must check it.
     std::map<double, sim::ObjectId> keys;
     std::map<double, sim::ObjectId> shut;
@@ -1182,33 +1183,34 @@ bool check_using() {
         (object.kind == "key" ? keys : shut)[lock_of(object.id)] = object.id;
     }
     simulation.step({{kWho, {.use = keys[3.0]}}});
-    expect(simulation.get_held_objects(kWho).empty(), "a character used what is out of its reach");
+    expect(simulation.get_held_objects(kWho).empty(),
+           "a character used an object out of its reach");
     simulation.step({{kWho, {.use = keys[1.0]}}, {kOther, {.use = keys[3.0]}}});
     simulation.step({{kWho, {.use = keys[2.0]}}});
     expect(simulation.get_held_objects(kWho).size() == 2,
-           "a character did not take two keys it used");
+           "a character used two keys and does not hold both");
     simulation.step({{kOther, {.use = keys[2.0]}}});
     simulation.step({{kOther, {.use = shut[1.0], .use_with = keys[1.0]}}});
     expect(simulation.get_held_objects(kWho).size() == 2 &&
                simulation.get_held_objects(kOther).empty() && doors() == 2,
-           "a character used what is in another's hands");
+           "a character used an object that another one holds");
     // With no key named, a door uses the right one if the character has it.
     put(8.5F);
     simulation.step({{kWho, {.use = shut[1.0], .use_with = keys[2.0]}}});
     expect(simulation.get_held_objects(kWho).size() == 2 && doors() == 2,
-           "a door opened with another's key");
+           "a door opened with the wrong key");
     simulation.step({{kWho, {.use = shut[1.0], .use_with = keys[1.0]}}});
     expect(simulation.get_held_objects(kWho).size() == 1 && doors() == 1,
-           "a door used with its key is not gone, and the key with it");
+           "a door used with its key did not disappear together with the key");
     put(11.5F);
     simulation.step({{kWho, {.use = shut[2.0]}}});
     expect(simulation.get_held_objects(kWho).empty() && doors() == 0,
-           "a door used by one who holds its key is not gone, and the key with it");
+           "a door used by a character that holds its key did not disappear together with the key");
     // Two inputs merged into one tick, and a predicted input.
     const sim::Input both = sim::merge_inputs({.use = 5, .use_with = 6}, {.move_x = 1});
     expect(both.use == 5 && both.use_with == 6 && both.move_x == 1 &&
                sim::predict_input(both) == sim::Input{.move_x = 1},
-           "what is asked once is lost, or asked again");
+           "a request to use something is lost in a merge, or repeated by a prediction");
     return check_putting_down() && good;
 }
 
@@ -1259,16 +1261,17 @@ bool check_site_objects() {
     steps(2);
     lay("door", 1.0, 1.0, 10.0F);
     steps(2);
-    expect(count("door") == 2, "an object of a site that lies there already was laid again");
+    expect(count("door") == 2, "an object of a site was placed twice");
     // Removed and laid again in one tick.
     simulation.send_to_partition(at, "remove_site_objects", {{"site", 1.0}});
     lay("door", 1.0, 1.0, 12.0F);
     steps(2);
-    expect(count("door") == 2, "a site made again has not its new objects in place of its old");
+    expect(count("door") == 2,
+           "a site placed again does not have its new objects instead of the old ones");
     simulation.send_to_partition(at, "remove_site_objects", {{"site", 1.0}});
     steps(2);
     expect(count("door") == 1 && simulation.get_held_objects(kWho).size() == 1,
-           "a site that is gone did not take just what lay there of it");
+           "removing a site did not remove exactly the objects on its ground");
     // The other site's door would be the nearest.
     simulation.send_to_partition(at, "remove_site_objects", {{"site", 2.0}});
     lay("door", 1.0, 1.0, 0.5F);
@@ -1336,11 +1339,11 @@ int run(std::size_t ticks) {
     // The walk must cross sectors and use the key, the door and a portal, or it
     // checks too little.
     if (journal.sectors_entered == 0 || events.size() < 3 || journal.falls != 0) {
-        std::fprintf(stderr, "ersatsz-simcheck: the walk along the course went wrong\n");
+        std::fprintf(stderr, "ersatsz-simcheck: the walk along the course failed\n");
         good = false;
     }
     if (walk.sectors_entered == 0 || walk.falls != 0 || across < 60.0) {
-        std::fprintf(stderr, "ersatsz-simcheck: the walk across the land went wrong\n");
+        std::fprintf(stderr, "ersatsz-simcheck: the walk across the land failed\n");
         good = false;
     }
     good = check_ids() && good;
