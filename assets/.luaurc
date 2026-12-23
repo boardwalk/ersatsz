@@ -1,0 +1,8 @@
+{
+    "languageMode": "strict",
+    "lintErrors": true,
+    "aliases": {
+        "sim": "./types/sim",
+        "planner": "./types/planner"
+    }
+}

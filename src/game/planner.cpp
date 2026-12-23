@@ -111,6 +111,17 @@ bool inside(const world::Box& box, world::Cell at) {
            in.z < box.size.z;
 }
 
+// require("@planner"): nothing, since it is there for its types alone, and
+// there is nothing else to require.
+int require(lua_State* L) {
+    const char* path = luaL_checkstring(L, 1);
+    if (std::string_view(path) != "@planner") {
+        luaL_error(L, "require: there is no %s; the planner is given @planner", path);
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
 } // namespace
 
 // Each finds the planner whose script is calling it.
@@ -303,7 +314,128 @@ struct Planner::Calls {
         }
         return 1;
     }
+
+    // A function of the world's that the script is given, its type as Luau
+    // writes it, and what it does.
+    struct Function {
+        const char* name;
+        lua_CFunction function;
+        const char* type;
+        std::string_view about;
+    };
+    static constexpr std::array<Function, 4> kFunctions = {
+        Function{
+            .name = "near",
+            .function = near,
+            .type = "(self: World, at: At, metres: number) -> { Place }",
+            .about = "The places there are whose middles are that near, nearest first.",
+        },
+        Function{
+            .name = "find",
+            .function = find,
+            .type = "(self: World, kinds: { string }, from: At, nearest: number, furthest: "
+                    "number) -> { Spot }",
+            .about = "The spots where one of any of those kinds could go, between so many\n"
+                     "metres from somewhere and so many. This takes a while: the turn waits\n"
+                     "for it, and the game does not.",
+        },
+        Function{
+            .name = "way",
+            .function = way,
+            .type = "(self: World, from: At, spot: Spot) -> boolean",
+            .about = "Whether what would go in a spot can be walked to. This takes a while,\n"
+                     "as find does.",
+        },
+        Function{
+            .name = "place",
+            .function = place,
+            .type = "(self: World, spot: Spot) -> Place?",
+            .about = "Puts it there, and gives the place: or nil, if the ground will not do,\n"
+                     "or something else has been put there since.",
+        },
+    };
 };
+
+std::string Planner::types() {
+    std::string types = R"(--!strict
+-- What the planner's script is given, for the type checker and for editors,
+-- brought in with require("@planner"). Written by
+-- `ersatsz-luaucheck --write` from src/game/planner.cpp: change it there.
+
+-- Where something is in the world, which the script is given and hands on,
+-- and cannot look into. There is no such field: it only keeps this from
+-- being taken for anything else.
+export type At = { read __at: true }
+
+-- Something that has been placed.
+export type Place = {
+    read kind: string,
+    read number: number,
+    -- Its middle.
+    read at: At,
+    -- Where its way out leads.
+    read out: At,
+}
+
+-- Somewhere that something could be placed, and what it would cost.
+export type Spot = {
+    -- What kind of place could go there.
+    read kind: string,
+    -- Its middle.
+    read at: At,
+    -- For how many seconds players had it in sight with nothing there;
+    -- being in sight of it now is a hundred thousand.
+    read noticed: number,
+    -- Whether its top is in sight from where it was looked for.
+    read seen: boolean,
+    -- Whether the way into it is on that side.
+    read faces: boolean,
+    -- By how many metres the ground there rises and falls.
+    read uneven: number,
+}
+
+-- The player whose turn it is, as they are now: they go on while a turn
+-- waits.
+export type Player = {
+    -- Where they are.
+    read at: At,
+    -- Whether they fly, as only an admin may.
+    read flying: boolean,
+    -- The place whose dungeon they are in, if any.
+    read inside: Place?,
+    -- Whether they have gone into a place.
+    read been: (self: Player, place: Place) -> boolean,
+}
+
+export type World = {
+)";
+    for (const Calls::Function& function : Calls::kFunctions) {
+        types += "    -- ";
+        for (const char c : function.about) {
+            types += c;
+            if (c == '\n') {
+                types += "    -- ";
+            }
+        }
+        types += "\n    read ";
+        types += function.name;
+        types += ": ";
+        types += function.type;
+        types += ",\n";
+    }
+    types += R"(}
+
+-- What the script gives back.
+export type Planner = {
+    -- A player's turn. It gives back how many seconds to leave them before
+    -- their next, if more than one.
+    step: (player: Player, world: World) -> number?,
+}
+
+return nil
+)";
+    return types;
+}
 
 Planner::Planner(Given& given, const std::filesystem::path& file)
     : given_(given), state_(luaL_newstate()) {
@@ -358,6 +490,8 @@ void Planner::open(const std::filesystem::path& file) {
     luaL_openlibs(L);
     lua_pushcfunction(L, print, "print");
     lua_setglobal(L, "print");
+    lua_pushcfunction(L, require, "require");
+    lua_setglobal(L, "require");
     // A turn waits in the thread it is taken in, and in no other.
     for (const char* gone : {"os", "debug", "coroutine"}) {
         lua_pushnil(L);
@@ -380,16 +514,10 @@ void Planner::open(const std::filesystem::path& file) {
     }
     lua_createtable(L, 0, 0);
     lua_setuserdatametatable(L, kAtTag);
-    lua_createtable(L, 0, 4);
-    const auto functions = std::to_array<std::pair<const char*, lua_CFunction>>({
-        {"near", Calls::near},
-        {"find", Calls::find},
-        {"way", Calls::way},
-        {"place", Calls::place},
-    });
-    for (const auto& [name, function] : functions) {
-        lua_pushcfunction(L, function, name);
-        lua_setfield(L, -2, name);
+    lua_createtable(L, 0, static_cast<int>(Calls::kFunctions.size()));
+    for (const Calls::Function& function : Calls::kFunctions) {
+        lua_pushcfunction(L, function.function, function.name);
+        lua_setfield(L, -2, function.name);
     }
     lua_setreadonly(L, -1, 1);
     world_ = lua_ref(L, -1);

@@ -20,8 +20,9 @@
 struct lua_State;
 
 // The planner: what puts things on the land ahead of the players. What is
-// put where, and when, is for a script to say (assets/planner.luau, which
-// says what it is given); this runs it, and does what it asks.
+// put where, and when, is for a script to say (assets/planner.luau; what it
+// is given is in its types, assets/types/planner.luau); this runs it, and
+// does what it asks.
 //
 // Only a host has one. What it does is told to those that follow as
 // anything done to the world is, so nothing it goes by has to be the same
@@ -72,6 +73,10 @@ public:
     Planner& operator=(const Planner&) = delete;
     Planner(Planner&&) = delete;
     Planner& operator=(Planner&&) = delete;
+
+    // The types of all that the script is given, as Luau writes them:
+    // assets/types/planner.luau, which `ersatsz-luaucheck --write` writes.
+    [[nodiscard]] static std::string types();
 
     // After each tick: the turn being taken goes on, if what it waits for
     // is done; or the player who has waited longest for theirs has one.

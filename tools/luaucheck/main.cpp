@@ -1,10 +1,12 @@
-// Checks the interface's Luau scripts as Luau's type checker and linter see
-// them, as clang-tidy checks the C++: every script in assets/interface, in
-// the mode and with the lints its .luaurc says (strict, every lint an
-// error), each require resolved as the host resolves it. "@host" and
-// "@settings" are the files under assets/interface/types, which say what the
-// game gives the scripts; they are written from the C++ that gives it
-// (interface::host_types, interface::settings_types) and must match it. The
+// Checks the game's Luau scripts as Luau's type checker and linter see
+// them, as clang-tidy checks the C++: every script under assets, in the mode
+// and with the lints the .luaurc of its part says (strict, every lint an
+// error), each require resolved as the game resolves it. There are two
+// parts, each with its own .luaurc: the interface's scripts, in
+// assets/interface, and all the rest, which are the kinds of object and the
+// planner. An alias ("@host", "@sim") is a file under the part's types
+// folder, which says what the game gives the scripts; they are written from
+// the C++ that gives it (declarations, below) and must match it. The
 // toolkit's tests, under checks/interface, are not checked. Run from the
 // repository's root.
 //
@@ -17,8 +19,10 @@
 //     ersatsz-luaucheck --write   write the files under types first
 
 #include "files/files.h"
+#include "game/planner.h"
 #include "interface/host.h"
 #include "interface/settings_script.h"
+#include "sim/scripts.h"
 
 #include "Luau/Ast.h"
 #include "Luau/BuiltinDefinitions.h"
@@ -47,15 +51,22 @@
 
 namespace {
 
-constexpr const char* kFolder = "assets/interface";
+// The parts the scripts are in, each with a .luaurc of its own. What is in
+// the interface's folder is no part of the other.
+constexpr const char* kGame = "assets";
+constexpr const char* kInterface = "assets/interface";
 constexpr const char* kTests = "tools/luaucheck/checks";
 
-// What the scripts are given for each alias the .luaurc has, written from
+// What the scripts are given for each alias the .luaurcs have, written from
 // the C++ that gives it.
 std::vector<std::pair<std::filesystem::path, std::string>> declarations() {
+    const std::filesystem::path game = std::filesystem::path(kGame) / "types";
+    const std::filesystem::path interface = std::filesystem::path(kInterface) / "types";
     return {
-        {std::filesystem::path(kFolder) / "types" / "host.luau", interface::host_types()},
-        {std::filesystem::path(kFolder) / "types" / "settings.luau", interface::settings_types()},
+        {game / "sim.luau", sim::script_types()},
+        {game / "planner.luau", game::Planner::types()},
+        {interface / "host.luau", interface::host_types()},
+        {interface / "settings.luau", interface::settings_types()},
     };
 }
 
@@ -63,7 +74,8 @@ std::vector<std::pair<std::filesystem::path, std::string>> declarations() {
 // beside it, and "@ALIAS" the path the .luaurc gives the alias.
 class Resolver : public Luau::FileResolver {
 public:
-    explicit Resolver(const Luau::Config& config) : config_(config) {}
+    Resolver(std::filesystem::path folder, const Luau::Config& config)
+        : folder_(std::move(folder)), config_(config) {}
 
     std::optional<Luau::SourceCode> readSource(const Luau::ModuleName& name) override {
         std::optional<std::string> source = files::read(name);
@@ -91,7 +103,7 @@ public:
             if (info == nullptr) {
                 return std::nullopt;
             }
-            file = std::filesystem::path(kFolder) / info->value;
+            file = folder_ / info->value;
         } else if (path.starts_with("./")) {
             file = std::filesystem::path(context->name).parent_path() / path.substr(2);
         } else {
@@ -106,6 +118,7 @@ public:
     }
 
 private:
+    std::filesystem::path folder_;
     const Luau::Config& config_;
 };
 
@@ -328,6 +341,74 @@ std::pair<std::size_t, int> check_tests(Luau::Frontend& frontend) {
     return {tests, failures};
 }
 
+// The scripts of a part, in the order of their names.
+std::vector<std::string> scripts_of(const std::string& folder) {
+    std::vector<std::string> scripts;
+    for (auto entry = std::filesystem::recursive_directory_iterator(folder);
+         entry != std::filesystem::recursive_directory_iterator(); ++entry) {
+        const std::string name = entry->path().lexically_normal().generic_string();
+        if (entry->is_directory() && name == kInterface) {
+            entry.disable_recursion_pending();
+        } else if (entry->is_regular_file() && entry->path().extension() == ".luau") {
+            scripts.push_back(name);
+        }
+    }
+    std::ranges::sort(scripts);
+    return scripts;
+}
+
+// How many scripts were checked, and in how many there was something wrong.
+struct Checked {
+    std::size_t scripts = 0;
+    int failures = 0;
+};
+
+// Checks the scripts of a part, and with the interface's, the checker's own
+// tests, which are of no part.
+Checked check_part(const std::string& folder) {
+    const std::filesystem::path rc = std::filesystem::path(folder) / Luau::kConfigName;
+    const std::string rc_name = rc.generic_string();
+    const std::optional<std::string> rc_text = files::read(rc);
+    if (!rc_text) {
+        std::printf("FAILED: there is no %s\n", rc_name.c_str());
+        return {.scripts = 0, .failures = 1};
+    }
+    Luau::Config config;
+    Luau::ConfigOptions options;
+    options.aliasOptions =
+        Luau::ConfigOptions::AliasOptions{.configLocation = rc_name, .overwriteAliases = true};
+    if (const std::optional<std::string> wrong = Luau::parseConfig(*rc_text, config, options)) {
+        std::printf("%s: %s\n", rc_name.c_str(), wrong->c_str());
+        return {.scripts = 0, .failures = 1};
+    }
+
+    Resolver resolver(folder, config);
+    Configs configs(config);
+    Luau::FrontendOptions frontend_options;
+    frontend_options.runLintChecks = true;
+    // The types the checker expected of each expression, for ExtraFields.
+    frontend_options.retainFullTypeGraphs = true;
+    Luau::Frontend frontend(Luau::SolverMode::New, &resolver, &configs, frontend_options);
+    Luau::registerBuiltinGlobals(frontend, frontend.globals);
+    Luau::freeze(frontend.globals.globalTypes);
+
+    Checked checked;
+    for (const std::string& script : scripts_of(folder)) {
+        const Luau::CheckResult result = frontend.check(script);
+        const bool reported = report(frontend, script, result);
+        if (!report_extra_fields(frontend, script) || !reported) {
+            ++checked.failures;
+        }
+        ++checked.scripts;
+    }
+    if (folder == kInterface) {
+        const auto [tests, failed] = check_tests(frontend);
+        checked.scripts += tests;
+        checked.failures += failed;
+    }
+    return checked;
+}
+
 int run(bool write) {
     // Every finished rollout of Luau's, as its own analyzer and editors have.
     for (Luau::FValue<bool>* flag = Luau::FValue<bool>::list; flag != nullptr; flag = flag->next) {
@@ -351,55 +432,17 @@ int run(bool write) {
         }
     }
 
-    const std::filesystem::path rc = std::filesystem::path(kFolder) / Luau::kConfigName;
-    const std::optional<std::string> rc_text = files::read(rc);
-    if (!rc_text) {
-        std::printf("FAILED: there is no %s\n", rc.generic_string().c_str());
-        return 1;
+    std::size_t scripts = 0;
+    for (const char* part : {kGame, kInterface}) {
+        const Checked checked = check_part(part);
+        scripts += checked.scripts;
+        failures += checked.failures;
     }
-    Luau::Config config;
-    const std::string rc_name = rc.generic_string();
-    Luau::ConfigOptions options;
-    options.aliasOptions =
-        Luau::ConfigOptions::AliasOptions{.configLocation = rc_name, .overwriteAliases = true};
-    if (const std::optional<std::string> wrong = Luau::parseConfig(*rc_text, config, options)) {
-        std::printf("%s: %s\n", rc_name.c_str(), wrong->c_str());
-        return 1;
-    }
-
-    Resolver resolver(config);
-    Configs configs(config);
-    Luau::FrontendOptions frontend_options;
-    frontend_options.runLintChecks = true;
-    // The types the checker expected of each expression, for ExtraFields.
-    frontend_options.retainFullTypeGraphs = true;
-    Luau::Frontend frontend(Luau::SolverMode::New, &resolver, &configs, frontend_options);
-    Luau::registerBuiltinGlobals(frontend, frontend.globals);
-    Luau::freeze(frontend.globals.globalTypes);
-
-    std::vector<std::string> scripts;
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(kFolder)) {
-        if (entry.is_regular_file() && entry.path().extension() == ".luau") {
-            scripts.push_back(entry.path().lexically_normal().generic_string());
-        }
-    }
-    std::ranges::sort(scripts);
-    for (const std::string& script : scripts) {
-        const Luau::CheckResult result = frontend.check(script);
-        const bool reported = report(frontend, script, result);
-        if (!report_extra_fields(frontend, script) || !reported) {
-            ++failures;
-        }
-    }
-    const auto [tests, failed_tests] = check_tests(frontend);
-    failures += failed_tests;
     if (failures != 0) {
-        std::printf("ersatsz-luaucheck: problems in %d of %zu scripts\n", failures,
-                    scripts.size() + tests);
+        std::printf("ersatsz-luaucheck: problems in %d of %zu scripts\n", failures, scripts);
         return 1;
     }
-    std::printf("ersatsz-luaucheck: %zu scripts clean, and the checker's own %zu\n", scripts.size(),
-                tests);
+    std::printf("ersatsz-luaucheck: %zu scripts clean, the checker's own among them\n", scripts);
     return 0;
 }
 

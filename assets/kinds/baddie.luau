@@ -2,18 +2,20 @@
 -- of it, and stops when it has come up to them. It does them no harm. One
 -- that is landed on is gone.
 
+local types = require("@sim")
+
 local SIGHT = 12 -- metres
 local SPEED = 3 -- metres a second
 local CLOSE = 1.2 -- metres: near enough
 
 -- How far off something is over the ground.
-local function flat(to)
+local function flat(to: vector): number
     return math.sqrt(to.x * to.x + to.z * to.z)
 end
 
-return {
+local baddie: types.Kind = {
     step = function(self, sim)
-        local nearest, off
+        local off: vector? -- to the nearest
         for _, other in sim:near(self, SIGHT) do
             if other.kind == "character" then
                 local to = sim:toward(self, other)
@@ -23,13 +25,15 @@ return {
                     return
                 end
                 if not off or flat(to) < flat(off) then
-                    nearest, off = other, to
+                    off = to
                 end
             end
         end
-        if nearest and flat(off) > CLOSE then
+        if off and flat(off) > CLOSE then
             local along = flat(off)
             self:go(vector.create(off.x / along * SPEED, 0, off.z / along * SPEED))
         end
     end,
 }
+
+return baddie

@@ -9,11 +9,13 @@
 --   gone   site: the site of that number is no more, and what lies here
 --          of it goes with it
 
+local types = require("@sim")
+
 -- What of being told to lay an object is not for the object to carry.
 local TELLING = { what = true, from = true, kind = true, at = true }
 
 -- Whether the object that is the nth of a site, or of the level, lies here.
-local function lies(self, sim, site, nth)
+local function lies(self: types.Handle, sim: types.Sim, site: number?, nth: number): boolean
     for _, object in sim:near(self, 0) do
         if object.nth == nth and object.site == site then
             return true
@@ -22,7 +24,7 @@ local function lies(self, sim, site, nth)
     return false
 end
 
-return {
+local partition: types.Kind = {
     step = function(self, sim)
         -- What a turn sees is how the tick began, so what this one has done
         -- is kept: the sites whose objects it has taken away, since one that
@@ -43,7 +45,7 @@ return {
                 local over = site ~= nil and gone[site]
                 if nth == nil or not laid[which] and (over or not lies(self, sim, site, nth)) then
                     laid[which] = true
-                    local carrying = {}
+                    local carrying: types.Values = {}
                     for name, value in message do
                         if not TELLING[name] then
                             carrying[name] = value
@@ -55,3 +57,5 @@ return {
         end
     end,
 }
+
+return partition

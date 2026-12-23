@@ -677,11 +677,15 @@ MODULES = [
     tool("store", "ersatsz-store", name="storetool", uses=("logging", "record", "store", "account", "net")),
     # Seals a file the game fetches: `build.py publish`.
     tool("seal", "ersatsz-seal", name="sealtool", uses=("seal",)),
-    # Luau's type checker and linter over the interface's scripts: `build.py lint`.
+    # Luau's type checker and linter over the game's scripts: `build.py lint`.
     tool(
         "luaucheck",
         "ersatsz-luaucheck",
-        uses=("logging", "fault", "interface", "text", "settings", "record"),
+        uses=(
+            "logging", "fault", "work", "assets", "interface", "text", "settings",
+            "record", "store", "world", "land", "dungeon", "places", "physics", "sim", "bot", "account", "session", "game",
+            "net",
+        ),  # fmt: skip
         libraries=("LuauAnalysis",),
     ),
 ]

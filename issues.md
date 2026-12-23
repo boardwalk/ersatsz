@@ -612,10 +612,10 @@ clean.
 
 ## Luau types
 
-- **The scripts of kinds are not checked at all** (`assets/kinds`): no
-  types are written for an object or for the simulation as a script sees
-  them, and `ersatsz-luaucheck` does not read them. A mistake shows as a
-  line on the terminal when the script runs.
+- **What an object carries is not checked where another reads it, nor
+  where it is made.** A kind says what its own objects carry, and is taken
+  at its word (`assets/types/sim.luau`): one laid without its `lock` is
+  found out only when the script runs.
 - **A request's fields that are left out are not refused where it is
   asked,** only by the checker: the game takes what is missing as empty,
   nought or false. A name there is no request of, or a field of the wrong

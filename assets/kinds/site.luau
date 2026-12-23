@@ -5,28 +5,36 @@
 -- It tells the world when a character goes into the dungeon, and when one
 -- that was in it is put at its way out, as its portal puts them, that they
 -- have been through it. What comes of either is not its business.
---
---   site     the site's number
---   size     the envelope, in metres, from where this lies
---   out      where the way out leads, from where this lies
---   within   the characters that were in the dungeon last tick, as their
---            ids with commas between
+
+local types = require("@sim")
+
+type Site = {
+    -- The site's number.
+    site: number,
+    -- The envelope, in metres, from where this lies.
+    size: vector,
+    -- Where the way out leads, from where this lies.
+    out: vector,
+    -- The characters that were in the dungeon last tick, as their ids with
+    -- commas between.
+    within: string?,
+}
 
 local AT_WAY_OUT = 3 -- metres, seen from above
 
-local function inside(to, size)
+local function inside(to: vector, size: vector): boolean
     return to.x >= 0 and to.x < size.x and to.y >= 0 and to.y < size.y and to.z >= 0 and to.z < size.z
 end
 
-local function listed(list, id)
+local function listed(list: string?, id: string): boolean
     return list ~= nil and string.find("," .. list .. ",", "," .. id .. ",", 1, true) ~= nil
 end
 
-return {
+local site: types.Kind<Site> = {
     step = function(self, sim)
         local size, out = self.size, self.out
         local was = self.within
-        local now = nil
+        local now: string? = nil
         -- Far enough to see anyone in the dungeon or at its way out.
         local reach = math.max(vector.magnitude(size), vector.magnitude(out) + AT_WAY_OUT)
         for _, other in sim:near(self, reach) do
@@ -51,3 +59,5 @@ return {
         end
     end,
 }
+
+return site
