@@ -93,7 +93,7 @@ std::string format_value(const sim::Value& value) {
     if (const auto* metres = std::get_if<world::Vec3>(&value)) {
         return std::format("{:.2f}, {:.2f}, {:.2f}", metres->x, metres->y, metres->z);
     }
-    if (const auto* object = std::get_if<sim::Ref>(&value)) {
+    if (const auto* object = std::get_if<sim::ObjectRef>(&value)) {
         return std::format("object {}", object->id);
     }
     if (const auto* place = std::get_if<world::Position>(&value)) {
@@ -306,15 +306,15 @@ public:
     [[nodiscard]] interface::Inventory get_inventory() const {
         const sim::Simulation& simulation = connection_->get_simulation();
         interface::Inventory inventory;
-        if (!simulation.has(character_id_)) {
+        if (!simulation.has_character(character_id_)) {
             return inventory;
         }
         if (const std::optional<sim::ObjectId> faced = find_usable_object()) {
-            const std::vector<sim::Seen> all = simulation.objects();
-            const auto found = std::ranges::find(all, *faced, &sim::Seen::id);
+            const std::vector<sim::ObjectInfo> all = simulation.get_objects();
+            const auto found = std::ranges::find(all, *faced, &sim::ObjectInfo::id);
             inventory.before = found != all.end() ? std::string(found->kind) : "";
         }
-        for (const sim::Object& object : simulation.holding(character_id_)) {
+        for (const sim::Object& object : simulation.copy_held_objects(character_id_)) {
             // Skip what is inside a held object.
             if (object.owner != character_id_) {
                 continue;
@@ -322,7 +322,7 @@ public:
             interface::HeldObject& held = inventory.objects.emplace_back();
             held.id = object.id;
             held.kind = object.kind;
-            for (const auto& [name, value] : object.carrying) {
+            for (const auto& [name, value] : object.values) {
                 held.carrying.push_back({.name = name, .value = format_value(value)});
             }
         }
@@ -364,8 +364,8 @@ public:
         }
         previous_ = latest_;
         const sim::Simulation& simulation = connection_->get_simulation();
-        feet_before_ = simulation.character(character_id_).feet;
-        portals_before_ = simulation.portals(character_id_);
+        feet_before_ = simulation.get_character(character_id_).feet;
+        portals_before_ = simulation.count_portals_used(character_id_);
         return bot_ ? std::nullopt : std::optional(read_player_input());
     }
 
@@ -382,8 +382,8 @@ public:
                 }
                 reset_camera();
             } else {
-                latest_ = simulation.character(character_id_);
-                if (simulation.portals(character_id_) != portals_before_) {
+                latest_ = simulation.get_character(character_id_);
+                if (simulation.count_portals_used(character_id_) != portals_before_) {
                     handle_portal_crossing(feet_before_);
                 }
             }
@@ -669,14 +669,15 @@ public:
                       cell.x / cells_per_kilometre, cell.z / cells_per_kilometre);
         std::vector<std::string> status = {sector.data(), along.data()};
         const sim::Simulation& simulation = connection_->get_simulation();
-        const bool in = simulation.has(character_id_);
-        if (in && (simulation.character(character_id_).modes & sim::kFlying) != 0) {
+        const bool in = simulation.has_character(character_id_);
+        if (in && (simulation.get_character(character_id_).modes & sim::kFlying) != 0) {
             status.emplace_back("flying");
         }
-        const std::size_t held = in ? static_cast<std::size_t>(std::ranges::count(
-                                          simulation.held(character_id_), "key", &sim::Seen::kind))
-                                    : 0;
-        const bool out = in && simulation.portals(character_id_) > 0;
+        const std::size_t held =
+            in ? static_cast<std::size_t>(std::ranges::count(
+                     simulation.get_held_objects(character_id_), "key", &sim::ObjectInfo::kind))
+               : 0;
+        const bool out = in && simulation.count_portals_used(character_id_) > 0;
         const std::string keys = "keys held: " + std::to_string(held);
         if (level_.land) {
             status.push_back(keys);
@@ -793,7 +794,7 @@ private:
     void snap_to_simulation() {
         // If it has not arrived, keep the requested position.
         if (has_arrived()) {
-            latest_ = connection_->get_simulation().character(character_id_);
+            latest_ = connection_->get_simulation().get_character(character_id_);
         }
         previous_ = latest_;
         drawn_ = latest_;
@@ -859,8 +860,8 @@ private:
     // The host decides whether the player may fly.
     void toggle_flying() {
         const sim::Simulation& simulation = connection_->get_simulation();
-        const bool flying = simulation.has(character_id_) &&
-                            (simulation.character(character_id_).modes & sim::kFlying) != 0;
+        const bool flying = simulation.has_character(character_id_) &&
+                            (simulation.get_character(character_id_).modes & sim::kFlying) != 0;
         connection_->ask(game::SetMode{.seat = seat_, .mode = sim::kFlying, .on = !flying});
     }
 
@@ -878,12 +879,12 @@ private:
     [[nodiscard]] bool has_arrived() {
         constexpr float kNear = 4.0F;
         const sim::Simulation& simulation = connection_->get_simulation();
-        if (!simulation.has(character_id_)) {
+        if (!simulation.has_character(character_id_)) {
             return false;
         }
         if (requested_feet_) {
             const world::Vec3 offset =
-                world::from_to(*requested_feet_, simulation.character(character_id_).feet);
+                world::from_to(*requested_feet_, simulation.get_character(character_id_).feet);
             if (std::hypot(offset.x, offset.z) >= kNear) {
                 return false;
             }
@@ -1030,7 +1031,7 @@ private:
     // Sweeps a ball from the character to the camera, now and a moment ahead,
     // and pulls the camera in so that it stays clear of walls.
     void keep_camera_out_of_walls(const FollowCamera::Subject& followed, float seconds) {
-        if (crossed_portal_ || !connection_->get_simulation().has(character_id_)) {
+        if (crossed_portal_ || !connection_->get_simulation().has_character(character_id_)) {
             camera_.forget_walls();
             previous_pivot_.reset();
             return;
@@ -1051,8 +1052,8 @@ private:
             const float distance =
                 std::sqrt((line.x * line.x) + (line.y * line.y) + (line.z * line.z));
             const float wanted_room = std::min(FollowCamera::get_raise_clearance(), distance);
-            const float clear =
-                std::min(simulation.clear_along(character_id_, pivot, line, room), wanted_room);
+            const float clear = std::min(
+                simulation.measure_clear_distance(character_id_, pivot, line, room), wanted_room);
             if (clear > most_room + 0.05F) {
                 most_room = clear;
                 raised = rise;
@@ -1063,7 +1064,7 @@ private:
         }
         camera_.raise(raised, seconds);
         const world::Vec3 out = world::from_to(pivot, camera_.get_unobstructed_shot().eye);
-        const float free = simulation.clear_along(character_id_, pivot, out, room);
+        const float free = simulation.measure_clear_distance(character_id_, pivot, out, room);
         // Skip the look-ahead when standing still, after a jump of over 8 m, or when
         // heading into a wall.
         float ahead = free;
@@ -1073,9 +1074,10 @@ private:
             const float distance =
                 std::sqrt((moved.x * moved.x) + (moved.y * moved.y) + (moved.z * moved.z));
             if (distance >= 0.05F && distance <= 8.0F &&
-                simulation.clear_along(character_id_, pivot, moved, room) >= distance - 0.1F) {
-                ahead =
-                    simulation.clear_along(character_id_, world::moved(pivot, moved), out, room);
+                simulation.measure_clear_distance(character_id_, pivot, moved, room) >=
+                    distance - 0.1F) {
+                ahead = simulation.measure_clear_distance(character_id_, world::moved(pivot, moved),
+                                                          out, room);
             }
         }
         if (seconds > 0.0F) {
@@ -1103,14 +1105,14 @@ private:
         std::vector<render::Instance> instances;
         const sim::Simulation& simulation = connection_->get_simulation();
         const sim::ObjectId usable = find_usable_object().value_or(0);
-        for (const sim::Seen& object : simulation.objects()) {
+        for (const sim::ObjectInfo& object : simulation.get_objects()) {
             const bool door = object.kind == "door";
             if ((!door && object.kind != "key") || object.owner != 0) {
                 continue;
             }
-            const sim::Value* lock = simulation.carried(object.id, "lock");
+            const sim::Value* lock = simulation.get_value(object.id, "lock");
             const double* number = lock != nullptr ? std::get_if<double>(lock) : nullptr;
-            const sim::Value* box = simulation.carried(object.id, sim::kBox);
+            const sim::Value* box = simulation.get_value(object.id, sim::kBox);
             const auto* size = box != nullptr ? std::get_if<world::Vec3>(box) : nullptr;
             if (number == nullptr || (door && size == nullptr)) {
                 continue;
@@ -1122,7 +1124,7 @@ private:
             const world::Vec3 half =
                 door ? *size * 0.5F : world::Vec3(kKeySize, kKeySize, kKeySize);
             const world::Position middle =
-                world::moved(object.place, door ? half : world::Vec3(0.0F, kKeyHeight, 0.0F));
+                world::moved(object.position, door ? half : world::Vec3(0.0F, kKeyHeight, 0.0F));
             instances.push_back({
                 .mesh = cube_,
                 .transform = render::transform(convert_to_render(world::from_to(view, middle)), {},
@@ -1232,9 +1234,10 @@ private:
         constexpr float kFrom = 0.3F;
         const world::Position knee = world::moved(character.feet, {0.0F, kFrom, 0.0F});
         if (const std::optional<float> drop =
-                !connection_->get_simulation().has(character_id_)
+                !connection_->get_simulation().has_character(character_id_)
                     ? std::nullopt
-                    : connection_->get_simulation().ground_below(character_id_, knee, 24.0F)) {
+                    : connection_->get_simulation().measure_ground_below(character_id_, knee,
+                                                                         24.0F)) {
             instances.push_back({
                 .mesh = sphere_,
                 .transform =
@@ -1302,8 +1305,9 @@ private:
 
     [[nodiscard]] std::optional<sim::ObjectId> find_usable_object() const {
         const sim::Simulation& simulation = connection_->get_simulation();
-        return !map_open_ && simulation.has(character_id_) ? simulation.to_use(character_id_)
-                                                           : std::nullopt;
+        return !map_open_ && simulation.has_character(character_id_)
+                   ? simulation.find_usable_object(character_id_)
+                   : std::nullopt;
     }
 
     [[nodiscard]] sim::Input read_player_input() {
@@ -1326,7 +1330,7 @@ private:
             // The object faced decides what happens, so it is the one used.
             const std::optional<sim::ObjectId> faced = find_usable_object();
             input.use = faced.value_or(held_object_to_use_);
-            input.with = faced ? held_object_to_use_ : 0;
+            input.use_with = faced ? held_object_to_use_ : 0;
         }
         held_object_to_use_ = 0;
         input.drop = std::exchange(object_to_drop_, 0);
@@ -1767,7 +1771,7 @@ private:
         const sim::Simulation& simulation = shared_.connection->get_simulation();
         std::vector<Shared::OtherCharacter> others;
         const auto add = [&](sim::CharacterId id, render::Color color) {
-            const sim::CharacterView latest = simulation.character(id);
+            const sim::CharacterView latest = simulation.get_character(id);
             const auto known =
                 std::ranges::find(shared_.other_characters, id, &Shared::OtherCharacter::id);
             others.push_back({
@@ -1777,14 +1781,14 @@ private:
                 .color = color,
             });
         };
-        for (const sim::CharacterId id : simulation.characters()) {
+        for (const sim::CharacterId id : simulation.get_characters()) {
             if (std::ranges::none_of(
                     seats_, [&](const auto& seat) { return seat->get_character_id() == id; })) {
                 add(id, kCharacter);
             }
         }
-        for (const sim::Seen& object : simulation.objects()) {
-            if (simulation.has(object.id)) {
+        for (const sim::ObjectInfo& object : simulation.get_objects()) {
+            if (simulation.has_character(object.id)) {
                 add(object.id, kBaddie);
             }
         }

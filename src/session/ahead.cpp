@@ -44,8 +44,8 @@ const game::Simulation* Ahead::told() const {
 AheadStats Ahead::stats() const {
     AheadStats stats = stats_;
     if (simulation() != nullptr) {
-        stats.told = told_->simulation().tick();
-        stats.ahead = ahead_->simulation().tick();
+        stats.told = told_->simulation().get_tick();
+        stats.ahead = ahead_->simulation().get_tick();
     }
     return stats;
 }
@@ -84,7 +84,7 @@ std::vector<HostMessage> Ahead::hear() {
             seen_ = std::max(seen_, ticked->tick);
             // One that has been taken already was told again before the
             // host heard it had come.
-            if (told_->begun() && ticked->tick > told_->simulation().tick()) {
+            if (told_->begun() && ticked->tick > told_->simulation().get_tick()) {
                 waiting_.emplace(ticked->tick, std::move(*ticked));
             }
             continue;
@@ -137,15 +137,15 @@ void Ahead::take_told() {
         waiting_.erase(waiting_.begin());
     }
     // Any that are left from before where it has got to came twice.
-    waiting_.erase(waiting_.begin(), waiting_.upper_bound(told_->simulation().tick()));
+    waiting_.erase(waiting_.begin(), waiting_.upper_bound(told_->simulation().get_tick()));
 }
 
 // Has what is ahead be as the host last told, and takes again every tick
 // it had looked ahead to since.
 void Ahead::go_back() {
     wrong_ = false;
-    const std::uint64_t told = told_->simulation().tick();
-    const std::uint64_t ahead = ahead_->simulation().tick();
+    const std::uint64_t told = told_->simulation().get_tick();
+    const std::uint64_t ahead = ahead_->simulation().get_tick();
     if (!ahead_->match(*told_)) {
         stats_.apart += 1;
     }
@@ -165,7 +165,7 @@ void Ahead::go_back() {
 Ahead::Guess Ahead::guess(std::uint64_t tick) const {
     Guess made{.inputs = {}, .rules = last_.rules};
     const auto sent = sent_.find(tick);
-    for (const game::Entity id : ahead_->simulation().characters()) {
+    for (const game::Entity id : ahead_->simulation().get_characters()) {
         const auto last = last_.inputs.find(id);
         game::Input input =
             last == last_.inputs.end() ? game::Input{} : game::predict_input(last->second);
@@ -213,7 +213,7 @@ int Ahead::ticks_now() {
     if (ticks != 1) {
         // Until the host has taken, and told of, ticks asked for after
         // this: about as long as the client is ahead by.
-        const std::uint64_t by = ahead_->simulation().tick() - told_->simulation().tick();
+        const std::uint64_t by = ahead_->simulation().get_tick() - told_->simulation().get_tick();
         wait_ = static_cast<int>(by) + ticks + 2;
     }
     return ticks;
@@ -225,10 +225,11 @@ void Ahead::tick(const std::map<Seat, game::Input>& asked) {
     }
     // Never behind the host: there is nothing to guess about a tick it
     // has told of.
-    if (ahead_->simulation().tick() < told_->simulation().tick()) {
+    if (ahead_->simulation().get_tick() < told_->simulation().get_tick()) {
         go_back();
     }
-    const bool far_enough = ahead_->simulation().tick() - told_->simulation().tick() >= kFurthest;
+    const bool far_enough =
+        ahead_->simulation().get_tick() - told_->simulation().get_tick() >= kFurthest;
     const int ticks = far_enough ? 0 : ticks_now();
     if (ticks == 0) {
         for (const auto& [seat, input] : asked) {
@@ -237,7 +238,7 @@ void Ahead::tick(const std::map<Seat, game::Input>& asked) {
         }
     }
     for (int taken = 0; taken < ticks; ++taken) {
-        const std::uint64_t tick = ahead_->simulation().tick() + 1;
+        const std::uint64_t tick = ahead_->simulation().get_tick() + 1;
         std::map<Seat, game::Input>& sending = sent_[tick];
         for (const auto& [seat, input] : asked) {
             const auto kept = kept_.find(seat);
@@ -258,9 +259,9 @@ void Ahead::tick(const std::map<Seat, game::Input>& asked) {
         }
     }
     link_->asked.emplace_back(FollowProgress{
-        .received = told_->simulation().tick(),
-        .predicted = ahead_->simulation().tick(),
-        .newest = std::max(seen_, told_->simulation().tick()),
+        .received = told_->simulation().get_tick(),
+        .predicted = ahead_->simulation().get_tick(),
+        .newest = std::max(seen_, told_->simulation().get_tick()),
     });
 }
 

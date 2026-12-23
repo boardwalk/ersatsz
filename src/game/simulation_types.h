@@ -25,7 +25,7 @@ using sim::Simulation;
 // A client may hold only some parts. A part matches the host's if every part
 // it can affect in a tick is there too (session::Game::parts).
 using PartId = world::Sector;
-using Part = sim::Whole;
+using Part = sim::ColumnSnapshot;
 
 [[nodiscard]] PartId get_part(const Simulation& simulation, Entity entity);
 
@@ -36,13 +36,13 @@ constexpr std::uint32_t kTicksPerSecond = sim::kTicksPerSecond;
 
 // Combines the inputs of two ticks into one.
 [[nodiscard]] constexpr Input merge_inputs(Input earlier, Input later) {
-    return sim::merged(earlier, later);
+    return sim::merge_inputs(earlier, later);
 }
 
 // Guesses the next input when none has arrived: the last one, without its
 // one-time actions.
 [[nodiscard]] constexpr Input predict_input(Input input) {
-    return sim::going_on(input);
+    return sim::predict_input(input);
 }
 
 // A position rounded to 1/256 m, as an offset from the sector's corner.
@@ -76,7 +76,7 @@ struct CharacterAdded {
     static constexpr std::string_view kName = "character_added";
     sim::CharacterId character = 0;
     world::Position spawn;
-    std::vector<sim::Object> holding;
+    std::vector<sim::Object> held_objects;
 };
 // The host may keep the character and what it held, to add it again.
 struct CharacterRemoved {
@@ -92,15 +92,15 @@ struct ObjectPlaced {
 struct ColumnWoken {
     static constexpr std::string_view kName = "column_woken";
     world::Sector column;
-    sim::Values carrying;
+    sim::Values values;
     std::vector<sim::Object> objects;
 };
 // Handled by the script of the partition at `at`.
 struct PartitionMessage {
     static constexpr std::string_view kName = "partition_message";
     world::Position at;
-    std::string what;
-    sim::Values with;
+    std::string name;
+    sim::Values values;
 };
 // Followers only have the sites over the parts they hold.
 struct SiteAdded {

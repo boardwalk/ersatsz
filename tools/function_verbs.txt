@@ -7,12 +7,14 @@ align
 allocate
 append
 apply
+approach
 ask
 begin
 bind
 brighten
 build
 calculate
+call
 cancel
 check
 choose
@@ -48,6 +50,7 @@ filter
 find
 finish
 flush
+fly
 follow
 forget
 format
@@ -55,7 +58,9 @@ gather
 generate
 get
 give
+grant
 handle
+hash
 hide
 initialize
 insert
@@ -76,6 +81,7 @@ pack
 parse
 pause
 pin
+place
 play
 poll
 pop
@@ -89,6 +95,7 @@ raise
 read
 rebuild
 receive
+refill
 release
 reload
 remove
@@ -120,13 +127,16 @@ split
 start
 steer
 step
+stick
 stop
+store
 submit
 swap
 take
 tell
 toggle
 unbind
+unload
 unpack
 unseal
 update

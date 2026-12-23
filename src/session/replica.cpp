@@ -23,7 +23,7 @@ bool Replica::began(const FollowStarted& began) {
 }
 
 bool Replica::ready_for(const TickUpdate& ticked) const {
-    return begun_ && ticked.tick == world_->get_simulation().tick() + 1;
+    return begun_ && ticked.tick == world_->get_simulation().get_tick() + 1;
 }
 
 bool Replica::change(const game::Change& change) {

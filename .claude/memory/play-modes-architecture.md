@@ -343,7 +343,7 @@ loss; (c) the stage draws from that, behind an option.
   host's `TickUpdate::ticks_early` to stay two ticks ahead of need, and stops
   looking ahead 120 ticks past what was told). Host: `Input::tick`
   (0 is the next tick, as a client in its own program asks), stamped
-  inputs kept by tick, late ones merged (`sim::merged`), none means go
+  inputs kept by tick, late ones merged (`sim::merge_inputs`), none means go
   on as last asked for half a second; `Follow{again}` keeps each
   client's unacknowledged `TickUpdate` and tells them all each tick, and
   drops a client that says nothing for ten seconds. Measured in the
@@ -383,7 +383,7 @@ joins one, drawing other clients' characters, noticing clients that go;
   `asked_of`, `wire_of(Told)`, and `Reading`, which reads what one
   client is told and makes the level and each site again; each thing is
   a CBOR list of its name and what it holds (`host/kept.h`,
-  `sim/kept.h`; an input is a list of three numbers, a snapshot's body
+  `sim/encoding.h`; an input is a list of three numbers, a snapshot's body
   is bytes). `host/level.h`: a `Recipe` (kind and numbers) for each
   kind of level, `make_level`; `World` carries the recipe, `Host` takes
   one, every stage's level is made from one, and `kWorldStart` is in

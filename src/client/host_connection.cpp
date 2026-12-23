@@ -285,7 +285,7 @@ public:
         const session::AheadStats stats = ahead_.stats();
         std::array<char, 96> line{};
         std::snprintf(line.data(), line.size(), "host: %llu ticks ahead, rolled back %llu times",
-                      static_cast<unsigned long long>(stats.ahead - host_->simulation().tick()),
+                      static_cast<unsigned long long>(stats.ahead - host_->simulation().get_tick()),
                       static_cast<unsigned long long>(stats.wrong));
         std::vector<std::string> status = {line.data()};
         if (stats.apart > 0) {

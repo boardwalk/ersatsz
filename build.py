@@ -449,7 +449,7 @@ FIDELITYFX_FILES = {
 # first dungeon, the land or those inputs are changed on purpose, run the
 # check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "0cdb150774ff540c"
+CHECK_CHECKSUM = "5524281a31e6f431"
 
 # What checks/script prints: a checksum of the results of number arithmetic
 # done by a Luau script. The same rule applies: one value for every machine and
@@ -1932,7 +1932,7 @@ def check_seam() -> None:
 
 # The code converted to plain names and short comments, as the start of each
 # path. The rest is linted without those two rules until it is converted.
-CONVERTED = ("src/client/", "src/fetch/", "src/game/")
+CONVERTED = ("src/client/", "src/fetch/", "src/game/", "src/sim/")
 
 # Yes-or-no functions may start with one of PREFIXES instead of a verb. Names
 # that a library or a base class chose are left alone.

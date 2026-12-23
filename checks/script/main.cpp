@@ -152,7 +152,7 @@ end
 constexpr std::uint64_t kCanonicalNan = 0x7ff8000000000000ULL;
 
 struct Report {
-    std::uint64_t hash = sim::kHashBegun;
+    std::uint64_t hash = sim::kHashStart;
     std::uint64_t count = 0;
     bool dump = false;
 };

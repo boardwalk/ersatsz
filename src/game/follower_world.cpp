@@ -7,10 +7,10 @@
 
 namespace game {
 
-sim::Nearby make_site_lookup(const places::Places& places) {
+sim::PlacedSource make_site_lookup(const places::Places& places) {
     return [&places](world::Cell low, world::Cell high) {
         const places::PlacedNear near = places.near(low, high);
-        sim::Placed placed;
+        sim::PlacedPieces placed;
         for (const places::PlacedSite::Group* group : near.groups) {
             placed.groups.push_back({.id = group->id, .pieces = group->pieces});
         }
@@ -19,7 +19,7 @@ sim::Nearby make_site_lookup(const places::Places& places) {
     };
 }
 
-sim::Ground make_land_ground(const world::Land& land) {
+sim::GroundSource make_land_ground(const world::Land& land) {
     return [&land](world::Cell chunk) {
         return sim::ChunkGround{
             .pieces =
@@ -31,14 +31,15 @@ sim::Ground make_land_ground(const world::Land& land) {
 }
 
 FollowerWorld::FollowerWorld(world::Level level, sim::Kinds kinds) : level_(std::move(level)) {
-    const sim::Ground ground =
-        level_.land && level_.land->levels >= 2 ? make_land_ground(*level_.land) : sim::Ground();
+    const sim::GroundSource ground = level_.land && level_.land->levels >= 2
+                                         ? make_land_ground(*level_.land)
+                                         : sim::GroundSource();
     simulation_ = std::make_unique<Simulation>(level_.pieces, ground, level_.portals,
                                                make_site_lookup(places_), std::move(kinds));
     // The host sends what a column contains as it wakes, and the ids it may
     // use.
-    simulation_->kept_by(sim::nobody());
-    simulation_->given_ids();
+    simulation_->set_storage(sim::get_empty_storage());
+    simulation_->use_granted_ids();
 }
 
 void FollowerWorld::update_sites() {
@@ -48,7 +49,7 @@ void FollowerWorld::update_sites() {
             level_.land->holes.push_back(placed.hole);
         }
     }
-    simulation_->placed();
+    simulation_->reload_ground();
 }
 
 bool FollowerWorld::put_site(const SiteAdded& sited) {
@@ -70,30 +71,30 @@ bool FollowerWorld::put_site(const SiteAdded& sited) {
 
 bool FollowerWorld::apply_change(const Change& change) {
     if (const auto* added = std::get_if<CharacterAdded>(&change)) {
-        if (simulation_->has(added->character)) {
+        if (simulation_->has_character(added->character)) {
             return false;
         }
-        simulation_->add(added->character, added->spawn, added->holding);
+        simulation_->add_character(added->character, added->spawn, added->held_objects);
     } else if (const auto* removed = std::get_if<CharacterRemoved>(&change)) {
-        if (!simulation_->has(removed->character)) {
+        if (!simulation_->has_character(removed->character)) {
             return false;
         }
         // The host keeps what the character held.
-        static_cast<void>(simulation_->remove(removed->character));
+        static_cast<void>(simulation_->remove_character(removed->character));
     } else if (const auto* woken = std::get_if<ColumnWoken>(&change)) {
-        simulation_->wake(
-            {.column = woken->column, .carrying = woken->carrying, .objects = woken->objects});
+        simulation_->load_column(
+            {.column = woken->column, .values = woken->values, .objects = woken->objects});
     } else if (const auto* placed = std::get_if<ObjectPlaced>(&change)) {
-        simulation_->lay(placed->object, placed->at);
+        simulation_->place_object(placed->object, placed->at);
     } else if (const auto* message = std::get_if<PartitionMessage>(&change)) {
-        simulation_->tell(message->at, message->what, message->with);
+        simulation_->send_to_partition(message->at, message->name, message->values);
     } else if (const auto* modes = std::get_if<ModesSet>(&change)) {
-        if (!simulation_->has(modes->character)) {
+        if (!simulation_->has_character(modes->character)) {
             return false;
         }
-        simulation_->mode(modes->character, modes->modes);
+        simulation_->set_modes(modes->character, modes->modes);
     } else if (const auto* ids = std::get_if<IdsGranted>(&change)) {
-        simulation_->grant(ids->column, ids->range);
+        simulation_->grant_ids(ids->column, ids->range);
     } else if (const auto* site = std::get_if<SiteAdded>(&change)) {
         return put_site(*site);
     } else if (const auto* removed_site = std::get_if<SiteRemoved>(&change);
@@ -112,17 +113,17 @@ void FollowerWorld::reset_to_tick(std::uint64_t tick) {
 }
 
 void FollowerWorld::put_part(Part part) {
-    simulation_->put(std::move(part));
+    simulation_->restore_column(std::move(part));
 }
 
 void FollowerWorld::drop_part(PartId part) {
-    simulation_->drop(part);
+    simulation_->drop_column(part);
 }
 
 void FollowerWorld::keep_only(const std::vector<PartId>& parts) {
-    for (const PartId each : simulation_->occupied()) {
+    for (const PartId each : simulation_->get_occupied_columns()) {
         if (!std::ranges::binary_search(parts, each)) {
-            simulation_->drop(each);
+            simulation_->drop_column(each);
         }
     }
 }

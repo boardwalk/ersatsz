@@ -1,23 +1,18 @@
--- Each partition's own rule: what the world speaks to. It has objects lie
--- where the world says they do, and takes them away again, and knows
--- nothing of what any of them is.
+-- The rule of each partition of the world. It handles the host's messages:
 --
---   lay    kind, at (a place): an object of that kind is to lie there,
---          carrying whatever else is said. One that says which it is of
---          the objects of a site, or of the level (nth, and for a site's,
---          site), is not made if that one lies here already.
---   gone   site: the site of that number is no more, and what lies here
---          of it goes with it
+--   make_object          kind, at, and the values the object starts with.
+--                        One with an index is not made if the object with
+--                        that index, of the same site, is here already.
+--   remove_site_objects  site: removes the objects of that site.
 
 local types = require("@sim")
 
--- What of being told to lay an object is not for the object to carry.
-local TELLING = { what = true, from = true, kind = true, at = true }
+-- The parts of a make_object message that are not values of the object.
+local NOT_VALUES = { what = true, from = true, kind = true, at = true }
 
--- Whether the object that is the nth of a site, or of the level, lies here.
-local function lies(self: types.Handle, sim: types.Sim, site: number?, nth: number): boolean
+local function is_here(self: types.Handle, sim: types.Sim, site: number?, index: number): boolean
     for _, object in sim:near(self, 0) do
-        if object.nth == nth and object.site == site then
+        if object.index == index and object.site == site then
             return true
         end
     end
@@ -26,32 +21,31 @@ end
 
 local partition: types.Kind = {
     step = function(self, sim)
-        -- What a turn sees is how the tick began, so what this one has done
-        -- is kept: the sites whose objects it has taken away, since one that
-        -- is made again is told of in the same turn; and which objects it has
-        -- laid, since one may be told of twice.
-        local gone, laid = {}, {}
+        -- Changes take effect after the turn, so this turn's are remembered:
+        -- a site may be removed and made again in one turn, and a message
+        -- may come twice.
+        local removed, made = {}, {}
         for _, message in sim:messages(self) do
-            local site, nth = message.site, message.nth
-            if message.what == "gone" then
+            local site, index = message.site, message.index
+            if message.what == "remove_site_objects" then
                 for _, object in sim:near(self, 0) do
                     if object.site == site then
                         sim:destroy(object)
                     end
                 end
-                gone[site] = true
-            elseif message.what == "lay" then
-                local which = `{site} {nth}`
-                local over = site ~= nil and gone[site]
-                if nth == nil or not laid[which] and (over or not lies(self, sim, site, nth)) then
-                    laid[which] = true
-                    local carrying: types.Values = {}
+                removed[site] = true
+            elseif message.what == "make_object" then
+                local key = `{site} {index}`
+                local was_removed = site ~= nil and removed[site]
+                if index == nil or not made[key] and (was_removed or not is_here(self, sim, site, index)) then
+                    made[key] = true
+                    local values: types.Values = {}
                     for name, value in message do
-                        if not TELLING[name] then
-                            carrying[name] = value
+                        if not NOT_VALUES[name] then
+                            values[name] = value
                         end
                     end
-                    sim:make(message.kind, message.at, carrying)
+                    sim:make(message.kind, message.at, values)
                 end
             end
         end

@@ -25,7 +25,7 @@ metadata:
 **Step 1 and the rule's way in (step 3), built 2026-12-20, uncommitted when written**
 - `places::Places` keeps sites by number (`add`, `put`, `remove`, `find`, `next`); `world::placed(number, placement)` makes one by itself. The next number is kept (`world/next_site`) so a number is never given twice.
 - Changes `SiteAdded` (put or replace) and `SiteRemoved`; told `SiteShown` (carries its number over bytes) and `SiteHidden`. Followers hold sites by number (`FollowerWorld::update_sites` rebuilds the land's holes); the stage holds them in a map and rebuilds the level from its base and every site on any change (`relevel`), with a site's meshes kept spare when it goes.
-- `Turn::world(what, with)` / `sim:world(what, with)`: a rule says something to the world; `Simulation::said()`; `Host::handle_rule_messages` handles `unplace {site}` and `replace {site, seed}` after each tick. Placing by a rule is not built: nothing in the game needs it yet.
+- `Turn::send_to_world(name, values)` / `sim:world(what, with)`: a rule says something to the world; `Simulation::get_world_messages()`; `Host::handle_rule_messages` handles `remove_site {site}` and `replace_site {site, seed}` after each tick. Placing by a rule is not built: nothing in the game needs it yet.
 - Whatever lies of a site that changes or goes is taken away by the partition rule (`gone {site}`): every thing of a site carries `site`, its number.
 - The host and a follower can be given kinds (`game::create_host(..., kinds)`, `game::create_follower_world(message, kinds)`), which the check uses for a kind of its own that asks.
 - Correction to what I told the user: sites are placed up to 1,100 *cells* off, which is 550 m, not 1,100 m. They still chose about 2 km for how far an outside is seen.

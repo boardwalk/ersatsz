@@ -10,10 +10,10 @@
 namespace game {
 
 // `land` is read each time ground is made, and must outlive the result.
-sim::Ground make_land_ground(const world::Land& land);
+sim::GroundSource make_land_ground(const world::Land& land);
 
 // `places` must outlive the result.
-sim::Nearby make_site_lookup(const places::Places& places);
+sim::PlacedSource make_site_lookup(const places::Places& places);
 
 // A client's copy of the world, kept in step by the host's changes and inputs.
 // A physics::Runtime and the land's map must outlive it.

@@ -17,7 +17,7 @@ namespace {
 static_assert(std::endian::native == std::endian::little,
               "recordings are written as the machine holds numbers, which is little-endian");
 
-constexpr std::string_view kMagic = "ersatsz recording 19\n";
+constexpr std::string_view kMagic = "ersatsz recording 20\n";
 // Limits how much is lost if the game crashes.
 constexpr std::uint64_t kFlushEvery = 60;
 

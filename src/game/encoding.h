@@ -7,7 +7,7 @@
 #include "record/fields.h"
 #include "record/named.h"
 #include "record/value.h"
-#include "sim/kept.h"
+#include "sim/encoding.h"
 
 // The encoding of the game's messages, for sending and storing
 // (record/fields.h). The names of fields and types are part of the format.
@@ -93,7 +93,7 @@ template <typename Fields> void describe(Fields& fields, LoginAccepted& accepted
 template <typename Fields> void describe(Fields& fields, CharacterAdded& added) {
     fields("character", added.character);
     fields("spawn", added.spawn);
-    fields("holding", added.holding);
+    fields("held_objects", added.held_objects);
 }
 
 template <typename Fields> void describe(Fields& fields, CharacterRemoved& removed) {
@@ -107,14 +107,14 @@ template <typename Fields> void describe(Fields& fields, ObjectPlaced& placed) {
 
 template <typename Fields> void describe(Fields& fields, ColumnWoken& woken) {
     fields("column", woken.column);
-    fields("carrying", woken.carrying);
+    fields("values", woken.values);
     fields("objects", woken.objects);
 }
 
 template <typename Fields> void describe(Fields& fields, PartitionMessage& message) {
     fields("at", message.at);
-    fields("what", message.what);
-    fields("with", message.with);
+    fields("name", message.name);
+    fields("values", message.values);
 }
 
 template <typename Fields> void describe(Fields& fields, IdsGranted& granted) {

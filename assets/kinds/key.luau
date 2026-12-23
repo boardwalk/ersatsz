@@ -1,12 +1,11 @@
--- A key: it lies where it was put until a character uses it, and is that
--- character's from then on, until it is used up on its door.
+-- A key. A character that uses it picks it up. It is used up on its door.
 
 local types = require("@sim")
 
 type Key = {
-    -- Which lock it is the key of, of those of its site.
+    -- The number of its lock, within its site.
     lock: number,
-    -- The site's number, if it is of one.
+    -- The site's number, if it belongs to one.
     site: number?,
 }
 

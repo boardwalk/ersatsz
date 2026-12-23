@@ -9,7 +9,7 @@
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "record/value.h"
-#include "sim/kept.h"
+#include "sim/encoding.h"
 
 #include <algorithm>
 #include <charconv>
@@ -35,7 +35,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 13;
+constexpr std::uint64_t kFormat = 14;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
@@ -48,7 +48,7 @@ constexpr std::string_view kPlayerPrefix = "player/";
 constexpr std::string_view kHeldObjectsPrefix = "holding/";
 
 // Character numbers are also ids in the simulation, below those of objects.
-constexpr std::uint64_t kMaxCharacterNumber = sim::IdAllocator::kFirst - 1;
+constexpr std::uint64_t kMaxCharacterNumber = sim::IdAllocator::kFirstId - 1;
 constexpr std::size_t kMaxSeats = 8;
 
 // Positions from other machines may be invalid.
@@ -300,7 +300,7 @@ double get_distance(const world::Box& extent, const std::vector<world::Cell>& fr
 
 // Returns nothing if it is missing or negative.
 std::optional<double> get_number(const sim::Message& message, std::string_view name) {
-    const sim::Value* value = sim::value_of(message.with, name);
+    const sim::Value* value = sim::find_value(message.values, name);
     const double* number = value != nullptr ? std::get_if<double>(value) : nullptr;
     return number != nullptr && *number >= 0.0 ? std::optional(*number) : std::nullopt;
 }
@@ -356,9 +356,9 @@ public:
                 return Planner::Player{
                     .saved = &active->player,
                     .at = host_.get_feet(*active),
-                    .flying =
-                        !active->out_of_world &&
-                        (host_.simulation_->character(active->character).modes & sim::kFlying) != 0,
+                    .flying = !active->out_of_world &&
+                              (host_.simulation_->get_character(active->character).modes &
+                               sim::kFlying) != 0,
                 };
             }
         }
@@ -394,32 +394,33 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
       world_(std::move(world)), bot_(bot) {
     update_standing_sites();
-    const sim::Ground ground = level_.land && level_.land->levels >= 2
-                                   ? game::make_land_ground(*level_.land)
-                                   : sim::Ground();
+    const sim::GroundSource ground = level_.land && level_.land->levels >= 2
+                                         ? game::make_land_ground(*level_.land)
+                                         : sim::GroundSource();
     simulation_ = std::make_unique<sim::Simulation>(
         level_.pieces, ground, level_.portals,
-        world_ ? game::make_site_lookup(*world_->places) : sim::Nearby(), std::move(kinds));
+        world_ ? game::make_site_lookup(*world_->places) : sim::PlacedSource(), std::move(kinds));
     // Followers need to know what each column wakes with.
-    columns_ = std::make_unique<ColumnStore>(
-        world_ && world_->store ? world_->store.get() : nullptr, [this](const sim::Rested& woke) {
-            report_change(
-                ColumnWoken{
-                    .column = woke.column,
-                    .carrying = woke.carrying,
-                    .objects = woke.objects,
-                },
-                std::vector{woke.column});
-        });
-    simulation_->kept_by(*columns_);
+    columns_ =
+        std::make_unique<ColumnStore>(world_ && world_->store ? world_->store.get() : nullptr,
+                                      [this](const sim::ColumnContents& woke) {
+                                          report_change(
+                                              ColumnWoken{
+                                                  .column = woke.column,
+                                                  .values = woke.values,
+                                                  .objects = woke.objects,
+                                              },
+                                              std::vector{woke.column});
+                                      });
+    simulation_->set_storage(*columns_);
     // Only the host gives out ids.
-    simulation_->granting([this](world::Sector column, sim::IdRange range) {
+    simulation_->set_grant_callback([this](world::Sector column, sim::IdRange range) {
         report_change(IdsGranted{.column = column, .range = range}, std::vector{column});
     });
     // The messages below create nothing that a saved world already has.
     if (world_) {
-        if (const std::optional<sim::ObjectsKept> kept = std::exchange(world_->objects, {})) {
-            simulation_->carry(*kept);
+        if (const std::optional<sim::ObjectsState> kept = std::exchange(world_->objects, {})) {
+            simulation_->restore_objects(*kept);
         }
     }
     send_all_to_partitions(make_object_messages(level_));
@@ -550,7 +551,7 @@ PartId get_column(const world::Position& place) {
 } // namespace
 
 PartId Host::get_character_column(sim::CharacterId character) const {
-    return get_column(simulation_->character(character).feet);
+    return get_column(simulation_->get_character(character).feet);
 }
 
 namespace {
@@ -613,12 +614,12 @@ void Host::add_groups_through_portals(PartId column, const std::map<PartId, std:
 // hold the groups behind nearby portals, to see and walk through them.
 std::vector<std::vector<PartId>>
 Host::parts(const std::vector<std::vector<Entity>>& players) const {
-    const ColumnGroups groups = find_groups(simulation_->waking());
+    const ColumnGroups groups = find_groups(simulation_->find_waking_columns());
     std::vector<std::vector<PartId>> result;
     for (const std::vector<Entity>& each : players) {
         std::set<std::size_t> player_groups;
         for (const Entity character : each) {
-            if (!simulation_->has(character)) {
+            if (!simulation_->has_character(character)) {
                 continue;
             }
             const PartId column = get_character_column(character);
@@ -690,7 +691,7 @@ void Host::log_in(session::ClientId client, const Login& login) {
     account::Kept saved_proof{};
     if (account.proof_hash.bytes.size() == saved_proof.size()) {
         const bool limited = !server_->trusted(client);
-        const std::uint64_t now = simulation_->tick();
+        const std::uint64_t now = simulation_->get_tick();
         if (const auto delay = login_delays_.find(*name);
             limited && delay != login_delays_.end() && now < delay->second.until_tick) {
             server_->tell(client, LoginDenied{.seat = login.seat, .wait = true});
@@ -780,9 +781,9 @@ void Host::add_character(sim::CharacterId id, const world::Position& spawn,
                          std::vector<sim::Object> holding) {
     // Load the ground it will stand on first.
     load_sites_near(spawn);
-    report_change(CharacterAdded{.character = id, .spawn = spawn, .holding = holding},
+    report_change(CharacterAdded{.character = id, .spawn = spawn, .held_objects = holding},
                   std::vector{get_column(spawn)});
-    simulation_->add(id, spawn, std::move(holding));
+    simulation_->add_character(id, spawn, std::move(holding));
 }
 
 // Covers more than the parts that a character wakes.
@@ -806,16 +807,16 @@ void Host::load_sites_near_players() {
 
 std::vector<sim::Object> Host::remove_character(sim::CharacterId id) {
     report_change(CharacterRemoved{.character = id}, std::vector{get_character_column(id)});
-    return simulation_->remove(id);
+    return simulation_->remove_character(id);
 }
 
 void Host::set_modes(sim::CharacterId id, std::uint8_t modes) {
     report_change(ModesSet{.character = id, .modes = modes}, std::vector{get_character_column(id)});
-    simulation_->mode(id, modes);
+    simulation_->set_modes(id, modes);
 }
 
 void Host::send_to_partition(PartitionMessage message) {
-    simulation_->tell(message.at, message.what, message.with);
+    simulation_->send_to_partition(message.at, message.name, message.values);
     std::vector<PartId> touched{get_column(message.at)};
     report_change(std::move(message), std::move(touched));
 }
@@ -858,7 +859,7 @@ Host::ActivePlayer* Host::find_player_in_seat(session::ClientId client, Seat sea
 
 world::Position Host::get_feet(const ActivePlayer& active) const {
     return active.out_of_world ? active.player.feet.value_or(active.player.start)
-                               : simulation_->character(active.character).feet;
+                               : simulation_->get_character(active.character).feet;
 }
 
 void Host::take_out_of_world(ActivePlayer& active) {
@@ -929,9 +930,9 @@ void Host::asked(session::ClientId client, const session::ClientMessage& message
     } else if (const SetMode* mode = std::get_if<SetMode>(&message)) {
         // Only admins and the host's own player may do this.
         if (ActivePlayer* active = find_player_in_seat(client, mode->seat);
-            active != nullptr && simulation_->has(active->character) &&
+            active != nullptr && simulation_->has_character(active->character) &&
             has_permission(client, mode->seat, account::kAdmin)) {
-            const unsigned modes = simulation_->character(active->character).modes;
+            const unsigned modes = simulation_->get_character(active->character).modes;
             const unsigned mask = mode->mode & unsigned{sim::kFlying};
             set_modes(active->character,
                       static_cast<std::uint8_t>(mode->on ? modes | mask : modes & ~mask));
@@ -1037,7 +1038,7 @@ world::Position Host::find_position_beside(const ActivePlayer& active) const {
         players_, [&](const auto& each) { return each.get() != &active && !each->out_of_world; });
     sim::CharacterView first;
     if (other != players_.end()) {
-        first = simulation_->character((*other)->character);
+        first = simulation_->get_character((*other)->character);
     } else {
         // Nobody else is in the simulation.
         first.feet = get_feet(*players_.front());
@@ -1130,16 +1131,17 @@ bool Host::is_clear_of_others(const ActivePlayer& active, const world::Position&
 }
 
 void Host::put_back_objects(sim::CharacterId character) {
-    for (const sim::Seen& held : simulation_->held(character)) {
-        const sim::Value* carried = simulation_->carried(held.id, "nth");
-        const double* nth = carried != nullptr ? std::get_if<double>(carried) : nullptr;
-        if (nth == nullptr || *nth < 0.0 || *nth >= static_cast<double>(level_.contents.size())) {
+    for (const sim::ObjectInfo& held : simulation_->get_held_objects(character)) {
+        const sim::Value* carried = simulation_->get_value(held.id, "index");
+        const double* index = carried != nullptr ? std::get_if<double>(carried) : nullptr;
+        if (index == nullptr || *index < 0.0 ||
+            *index >= static_cast<double>(level_.contents.size())) {
             continue;
         }
-        const world::Position& at = level_.contents.at(static_cast<std::size_t>(*nth)).at;
+        const world::Position& at = level_.contents.at(static_cast<std::size_t>(*index)).at;
         report_change(ObjectPlaced{.object = held.id, .at = at},
                       std::vector{get_character_column(character), get_column(at)});
-        simulation_->lay(held.id, at);
+        simulation_->place_object(held.id, at);
     }
 }
 
@@ -1184,8 +1186,9 @@ void Host::save() {
         }
     }
     batch.put(std::string(kNextSiteKey), encode_record(world_->places->next()));
-    batch.put(std::string(kObjectsKey), encode_record(sim::at_rest(simulation_->save().objects)));
-    columns_->save(batch, simulation_->columns(), lost);
+    batch.put(std::string(kObjectsKey),
+              encode_record(sim::unload_columns(simulation_->save().objects)));
+    columns_->save(batch, simulation_->get_column_contents(), lost);
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         places::Player& player = active->player;
         // Players outside the world keep the position they left from.
@@ -1193,9 +1196,10 @@ void Host::save() {
             player.feet = get_feet(*active);
         }
         batch.put(make_key(kPlayerPrefix, player.number), encode_record(player));
-        const std::vector<sim::Object> holding = simulation_->has(active->character)
-                                                     ? simulation_->holding(active->character)
-                                                     : active->held_objects;
+        const std::vector<sim::Object> holding =
+            simulation_->has_character(active->character)
+                ? simulation_->copy_held_objects(active->character)
+                : active->held_objects;
         batch.put(make_key(kHeldObjectsPrefix, player.number), encode_record(holding));
     }
     world_->store->write(std::move(batch));
@@ -1231,7 +1235,7 @@ void Host::update_standing_sites() {
     update_land_holes();
     // There is no simulation yet during construction.
     if (simulation_) {
-        simulation_->placed();
+        simulation_->reload_ground();
     }
 }
 
@@ -1382,7 +1386,7 @@ void Host::remove_site(std::uint32_t number) {
     last_stamp_ += 1;
     update_land_holes();
     if (simulation_) {
-        simulation_->placed();
+        simulation_->reload_ground();
     }
     save();
 }
@@ -1391,34 +1395,35 @@ void Host::remove_site(std::uint32_t number) {
 // of a dungeon, and requests to replace or remove a site.
 void Host::handle_rule_messages() {
     // Handling a message may produce more, so copy the list.
-    const std::vector<sim::Message> messages = simulation_->said();
+    const std::vector<sim::Message> messages = simulation_->get_world_messages();
     for (const sim::Message& message : messages) {
         const std::optional<double> site = get_number(message, "site");
         const std::optional<double> seed = get_number(message, "seed");
-        if (message.what == "inside" || message.what == "through") {
-            ActivePlayer* active = find_named_player(message, "who");
+        if (message.name == "site_entered" || message.name == "site_finished") {
+            ActivePlayer* active = find_named_player(message, "character");
             if (active == nullptr || !site || !world_) {
                 continue;
             }
             const auto number = static_cast<std::uint32_t>(*site);
-            const bool leaving = message.what == "through";
+            const bool leaving = message.name == "site_finished";
             if (leaving ? places::came_out(active->player, number)
                         : places::went_in(active->player, number)) {
                 logging::debug(kLog, "player {} has {} site {}", active->player.number,
                                leaving ? "left" : "entered", number);
                 save();
             }
-        } else if (message.what == "unplace" && site) {
+        } else if (message.name == "remove_site" && site) {
             remove_site(static_cast<std::uint32_t>(*site));
-        } else if (message.what == "replace" && site && seed) {
+        } else if (message.name == "replace_site" && site && seed) {
             replace_site(static_cast<std::uint32_t>(*site), static_cast<std::uint64_t>(*seed));
         }
     }
 }
 
 Host::ActivePlayer* Host::find_named_player(const sim::Message& message, std::string_view name) {
-    const sim::Value* value = sim::value_of(message.with, name);
-    const sim::Ref* character = value != nullptr ? std::get_if<sim::Ref>(value) : nullptr;
+    const sim::Value* value = sim::find_value(message.values, name);
+    const sim::ObjectRef* character =
+        value != nullptr ? std::get_if<sim::ObjectRef>(value) : nullptr;
     if (character == nullptr) {
         return nullptr;
     }

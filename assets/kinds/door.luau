@@ -1,14 +1,14 @@
--- A door, shut and solid. Used by one who holds its key, or with its key, it
--- is gone, and the key with it.
+-- A locked door. A character that holds its key and uses it opens it, which
+-- removes both the door and the key.
 
 local types = require("@sim")
 
 type Door = {
-    -- How big it is, in metres, from where this lies.
+    -- Its size in metres.
     box: vector,
-    -- Which lock it has, of those of its site.
+    -- The number of its lock, within its site.
     lock: number,
-    -- The site's number, if it is of one.
+    -- The site's number, if it belongs to one.
     site: number?,
 }
 
@@ -16,8 +16,7 @@ local function fits(self: Door, object: types.Object): boolean
     return object.kind == "key" and object.lock == self.lock and object.site == self.site
 end
 
--- Its key, if a character holds it.
-local function key_of(self: Door, sim: types.Sim, who: types.Object): types.Object?
+local function find_key(self: Door, sim: types.Sim, who: types.Object): types.Object?
     for _, object in sim:held(who) do
         if fits(self, object) then
             return object
@@ -28,7 +27,7 @@ end
 
 local door: types.Kind<Door> = {
     used = function(self, sim, who, with)
-        local key = with or key_of(self, sim, who)
+        local key = with or find_key(self, sim, who)
         if key and fits(self, key) then
             sim:destroy(key)
             sim:destroy(self)

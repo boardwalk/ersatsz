@@ -8,13 +8,13 @@ namespace sim {
 
 namespace {
 
-// Speed along the ground, east and south.
+// Speed along the ground.
 struct Speed {
     float x = 0.0F;
     float z = 0.0F;
 };
 
-// `from`, changed by at most `most` towards `to`.
+// Moves `from` towards `to` by at most `most`.
 Speed approach(Speed from, Speed to, float most) {
     const float x = to.x - from.x;
     const float z = to.z - from.z;
@@ -25,9 +25,8 @@ Speed approach(Speed from, Speed to, float most) {
     return {.x = from.x + (x * (most / distance)), .z = from.z + (z * (most / distance))};
 }
 
-// The speed along the ground to have this tick: nearer to the speed asked
-// for, quickly on the ground and less quickly in the air.
-Speed run(Controller& controller, const Body& body, const Input& input, bool grounded) {
+Speed update_run_speed(Controller& controller, const Body& body, const Input& input,
+                       bool grounded) {
     float ask_x = static_cast<float>(input.move_x) / 127.0F;
     float ask_z = static_cast<float>(input.move_z) / 127.0F;
     const float ask = std::sqrt((ask_x * ask_x) + (ask_z * ask_z));
@@ -43,19 +42,18 @@ Speed run(Controller& controller, const Body& body, const Input& input, bool gro
     if (asking) {
         change = grounded ? kGroundPickUp : kAirPickUp;
     }
-    const world::Vec3 velocity = body.velocity();
+    const world::Vec3 velocity = body.get_velocity();
     return approach({.x = velocity.x, .z = velocity.z},
                     {.x = ask_x * kRunSpeed, .z = ask_z * kRunSpeed}, change * kTickSeconds);
 }
 
-// Whether a jump starts this tick. A press counts for a few ticks before
-// landing, and the ground for a few ticks after leaving it.
-bool jump_starts(Controller& c, const Input& input, bool grounded) {
+// Returns true if a jump starts this tick.
+bool update_jump(Controller& c, const Input& input, bool grounded) {
     if (grounded) {
-        c.grounded = static_cast<std::uint16_t>(std::min(c.grounded + 1, 60000));
+        c.ticks_on_ground = static_cast<std::uint16_t>(std::min(c.ticks_on_ground + 1, 60000));
         c.late_jump = kLateJumpTicks;
     } else {
-        c.grounded = 0;
+        c.ticks_on_ground = 0;
         c.late_jump = static_cast<std::uint8_t>(std::max(c.late_jump - 1, 0));
     }
     const bool pressed = (input.buttons & kJump) != 0 && (c.buttons & kJump) == 0;
@@ -70,24 +68,22 @@ bool jump_starts(Controller& c, const Input& input, bool grounded) {
     }
     c.early_jump = 0;
     c.late_jump = 0;
-    c.grounded = 0;
+    c.ticks_on_ground = 0;
     c.jumping = true;
     return true;
 }
 
-// The speed to walk at: along the slope of the ground, so that a ramp is
-// run at the same speed as the flat. Ground that can be stood on is never
-// near upright, so its way up always points well up.
-world::Vec3 along_ground(const Body& body, Speed along) {
-    const world::Vec3 normal = body.ground_up();
+// Follows the slope, so that ramps are run at the same speed as flat ground.
+world::Vec3 get_slope_velocity(const Body& body, Speed along) {
+    const world::Vec3 normal = body.get_ground_normal();
     const float slope = -((normal.x * along.x) + (normal.z * along.z)) / normal.y;
     return {along.x, slope, along.z};
 }
 
-// The speed to go up or down at when not walking. Only a jump goes up:
-// running off the top of a ramp does not launch the character.
-float rise_in_air(Controller& c, const Body& body, bool jump, bool stepped_off) {
-    float rise = body.velocity().y;
+// Returns the vertical speed in the air. Only jumps go up, so running off the
+// top of a ramp does not launch the character.
+float update_rise_speed(Controller& c, const Body& body, bool jump, bool stepped_off) {
+    float rise = body.get_velocity().y;
     if (jump) {
         rise = kJumpSpeed;
     } else if (c.jumping && (c.buttons & kJump) == 0) {
@@ -103,26 +99,23 @@ float rise_in_air(Controller& c, const Body& body, bool jump, bool stepped_off) 
     return std::max(rise - (gravity * kTickSeconds), -kFallSpeedLimit);
 }
 
-// After a fall out of the world, goes back to where it was last safe to
-// stand. Otherwise remembers this spot if it is one: stood on for a while,
-// with ground under the middle of the feet.
-void recover_or_remember(Controller& c, Body& body, world::Vec3 at, float fall_ends) {
-    if (at.y < fall_ends) {
-        body.put(c.safe);
-        body.go({});
+// Goes back to the last safe position after a fall. Otherwise remembers this
+// one, if it is safe.
+void update_safe_position(Controller& c, Body& body, world::Vec3 position, float fall_limit) {
+    if (position.y < fall_limit) {
+        body.set_position(c.safe_position);
+        body.set_velocity({});
         c.falls += 1;
-        c.grounded = 0;
+        c.ticks_on_ground = 0;
         c.late_jump = 0;
         c.early_jump = 0;
         c.jumping = false;
-    } else if (c.grounded >= kSafeTicks &&
-               body.ground_below(at + world::Vec3(0.0F, 0.25F, 0.0F), 0.75F)) {
-        c.safe = at;
+    } else if (c.ticks_on_ground >= kSafeTicks &&
+               body.has_ground_below(position + world::Vec3(0.0F, 0.25F, 0.0F), 0.75F)) {
+        c.safe_position = position;
     }
 }
 
-// A tick of flying: where the stick is pushed and up or down as asked,
-// at one speed, through anything. It faces the way it goes.
 void fly(Controller& controller, Body& body, const Input& input) {
     float ask_x = static_cast<float>(input.move_x) / 127.0F;
     float ask_z = static_cast<float>(input.move_z) / 127.0F;
@@ -137,71 +130,68 @@ void fly(Controller& controller, Body& body, const Input& input) {
     const float up =
         ((input.buttons & kJump) != 0 ? 1.0F : 0.0F) - ((input.buttons & kDown) != 0 ? 1.0F : 0.0F);
     const world::Vec3 speed = world::Vec3(ask_x, up, ask_z) * kFlySpeed;
-    body.put(body.at() + (speed * kTickSeconds));
-    body.go(speed);
+    body.set_position(body.get_position() + (speed * kTickSeconds));
+    body.set_velocity(speed);
     controller.buttons = input.buttons;
     controller.jumping = false;
-    controller.grounded = 0;
+    controller.ticks_on_ground = 0;
     controller.late_jump = 0;
     controller.early_jump = 0;
 }
 
 } // namespace
 
-Input walking(world::Vec3 velocity) {
-    const auto asked = [](float speed) {
+Input make_walk_input(world::Vec3 velocity) {
+    const auto to_input = [](float speed) {
         return static_cast<std::int8_t>(
             std::clamp(std::round(speed / kRunSpeed * 127.0F), -127.0F, 127.0F));
     };
-    return {.move_x = asked(velocity.x), .move_z = asked(velocity.z), .buttons = 0};
+    return {.move_x = to_input(velocity.x), .move_z = to_input(velocity.z), .buttons = 0};
 }
 
-void step_character(Controller& controller, Body& body, const Input& input, float fall_ends) {
+void step_character(Controller& controller, Body& body, const Input& input, float fall_limit) {
     if ((controller.modes & kFlying) != 0) {
         fly(controller, body, input);
         return;
     }
-    const bool grounded = body.on_ground();
-    // Off the ground since the last tick, and not by jumping.
-    const bool stepped_off = !grounded && controller.grounded > 0;
-    const Speed along = run(controller, body, input, grounded);
-    const bool jump = jump_starts(controller, input, grounded);
+    const bool grounded = body.is_on_ground();
+    // Left the ground without jumping.
+    const bool stepped_off = !grounded && controller.ticks_on_ground > 0;
+    const Speed speed = update_run_speed(controller, body, input, grounded);
+    const bool jump = update_jump(controller, input, grounded);
     const bool walking = grounded && !jump;
 
-    // The speed to keep, and the speed to move at this tick. Walking, the
-    // character is also pressed straight into the ground, which holds it
-    // there without sliding it down a slope.
-    world::Vec3 keep;
+    // Walking also presses straight into the ground, which stops the character
+    // from sliding down slopes.
+    world::Vec3 velocity;
     world::Vec3 move;
     if (walking) {
-        keep = along_ground(body, along);
-        move = keep - (body.ground_up() * (kFallGravity * kTickSeconds));
+        velocity = get_slope_velocity(body, speed);
+        move = velocity - (body.get_ground_normal() * (kFallGravity * kTickSeconds));
         controller.jumping = false;
     } else {
-        keep = world::Vec3(along.x, rise_in_air(controller, body, jump, stepped_off), along.z);
-        move = keep;
+        velocity =
+            world::Vec3(speed.x, update_rise_speed(controller, body, jump, stepped_off), speed.z);
+        move = velocity;
     }
 
-    const float before = body.at().y;
-    const float gravity = keep.y > 0.0F ? kRiseGravity : kFallGravity;
+    const float old_height = body.get_position().y;
+    const float gravity = velocity.y > 0.0F ? kRiseGravity : kFallGravity;
     body.move(move, gravity, kStepUp);
-    // Running on to a ramp that leads down, the ground falls away under
-    // the character. Put it back on ground that is only a little lower,
-    // so that it runs down the ramp instead of dropping on to it. The
-    // physics engine's own version of this gives up if the character was
-    // nudged up at all on the way, which a join between two pieces can do.
-    if (walking && !body.on_ground()) {
-        body.stick_down(kStickDown);
+    // Stay on ramps that lead down. Jolt's own version gives up if the
+    // character was nudged up, which joins between pieces can do.
+    if (walking && !body.is_on_ground()) {
+        body.stick_to_ground(kStickDown);
     }
-    // The physics engine moves the character but leaves the speed as it
-    // was set. If something overhead stopped a jump, stop rising.
-    const world::Vec3 at = body.at();
-    if (!walking && keep.y > 1.0F && at.y - before < 0.25F * keep.y * kTickSeconds) {
-        keep.y = 0.0F;
+    // Jolt does not change the velocity when something overhead stops a jump.
+    const world::Vec3 position = body.get_position();
+    if (!walking && velocity.y > 1.0F &&
+        position.y - old_height < 0.25F * velocity.y * kTickSeconds) {
+        velocity.y = 0.0F;
         controller.jumping = false;
     }
-    body.go(keep);
-    recover_or_remember(controller, body, at, fall_ends);
+    body.set_velocity(velocity);
+    update_safe_position(controller, body, position, fall_limit);
 }
 
 } // namespace sim

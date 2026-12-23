@@ -12,15 +12,11 @@
 #include <utility>
 #include <variant>
 
-// What the objects of the simulation are kept as, to send them: see
-// record/fields.h. They are the same on every machine of one build, and
-// are not for keeping from one build to the next.
+// The encoding of the simulation's state, for sending and saving
+// (record/fields.h).
 namespace sim {
 
-// What is asked of a character is a list of three numbers: east, south and
-// the buttons; and of one that uses something or puts something down three
-// more: what is used, with what, and what is put down, any of which may be
-// nought.
+// A list of numbers. The last three are left out if zero.
 [[nodiscard]] inline record::Value encode(const Input& input) {
     record::List list;
     list.items = {
@@ -30,7 +26,7 @@ namespace sim {
     };
     if (input.use != 0 || input.drop != 0) {
         list.items.push_back(record::value_of(input.use));
-        list.items.push_back(record::value_of(input.with));
+        list.items.push_back(record::value_of(input.use_with));
         list.items.push_back(record::value_of(input.drop));
     }
     return record::Value(std::move(list));
@@ -39,19 +35,17 @@ namespace sim {
 [[nodiscard]] inline bool decode(const record::Value& value, Input& input) {
     const auto* list = value.as<record::List>();
     input.use = 0;
-    input.with = 0;
+    input.use_with = 0;
     input.drop = 0;
     return list != nullptr && (list->items.size() == 3 || list->items.size() == 6) &&
            record::read(list->items[0], input.move_x) &&
            record::read(list->items[1], input.move_z) &&
            record::read(list->items[2], input.buttons) &&
-           (list->items.size() == 3 ||
-            (record::read(list->items[3], input.use) && record::read(list->items[4], input.with) &&
-             record::read(list->items[5], input.drop)));
+           (list->items.size() == 3 || (record::read(list->items[3], input.use) &&
+                                        record::read(list->items[4], input.use_with) &&
+                                        record::read(list->items[5], input.drop)));
 }
 
-// What is asked of each character is a list of pairs: a character's id and
-// what is asked of it, lowest id first.
 [[nodiscard]] inline record::Value encode(const Inputs& inputs) {
     record::List list;
     for (const auto& [id, input] : inputs) {
@@ -91,15 +85,13 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
     fields("late_jump", controller.late_jump);
     fields("early_jump", controller.early_jump);
     fields("jumping", controller.jumping);
-    fields("grounded", controller.grounded);
+    fields("ticks_on_ground", controller.ticks_on_ground);
     fields("falls", controller.falls);
-    fields("portals", controller.portals);
+    fields("portals_used", controller.portals_used);
     fields("facing", controller.facing);
-    fields("safe", controller.safe);
+    fields("safe_position", controller.safe_position);
 }
 
-// A character of a snapshot is a map of its fields, with the physics
-// engine's state of it as bytes: it is not text.
 [[nodiscard]] inline record::Value encode(const Snapshot::Character& character) {
     record::Map map;
     map.set("id", record::value_of(character.id));
@@ -128,16 +120,13 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
     return true;
 }
 
-// Something an object carries is kept as what it is: a truth, a number,
-// text, three numbers for metres, a map with `object` for another object,
-// and a place as a place is kept; nothing is nothing.
 [[nodiscard]] inline record::Value encode(const Value& value) {
     return std::visit(
         [](const auto& each) {
             using Kind = std::decay_t<decltype(each)>;
             if constexpr (std::same_as<Kind, std::monostate>) {
                 return record::Value(record::Nothing{});
-            } else if constexpr (std::same_as<Kind, Ref>) {
+            } else if constexpr (std::same_as<Kind, ObjectRef>) {
                 record::Map map;
                 map.set("object", record::value_of(each.id));
                 return record::Value(std::move(map));
@@ -148,14 +137,14 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
         value);
 }
 
-[[nodiscard]] inline bool decode(const record::Value& value, Value& into) {
-    const auto read = [&]<typename Kind>(Kind made) {
-        const bool good = record::read(value, made);
-        into = std::move(made);
-        return good;
+[[nodiscard]] inline bool decode(const record::Value& value, Value& result) {
+    const auto read = [&]<typename Kind>(Kind decoded) {
+        const bool ok = record::read(value, decoded);
+        result = std::move(decoded);
+        return ok;
     };
     if (value.as<record::Nothing>() != nullptr) {
-        into = {};
+        result = {};
         return true;
     }
     if (value.as<bool>() != nullptr) {
@@ -169,18 +158,16 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
     }
     if (const auto* map = value.as<record::Map>()) {
         if (const record::Value* object = map->find("object")) {
-            Ref ref;
-            const bool good = record::read(*object, ref.id);
-            into = ref;
-            return good;
+            ObjectRef ref;
+            const bool ok = record::read(*object, ref.id);
+            result = ref;
+            return ok;
         }
         return read(world::Position());
     }
-    // A number, however it was written.
     return read(0.0);
 }
 
-// What an object carries by name is a map of them.
 [[nodiscard]] inline record::Value encode(const Values& values) {
     record::Map map;
     for (const auto& [name, value] : values) {
@@ -195,34 +182,34 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
         return false;
     }
     values.clear();
-    bool good = true;
+    bool ok = true;
     for (const auto& [name, each] : map->fields()) {
         Value read;
-        good = decode(each, read) && good;
+        ok = decode(each, read) && ok;
         set_value(values, name, std::move(read));
     }
-    return good;
+    return ok;
 }
 
 template <typename Fields> void describe(Fields& fields, Message& message) {
     fields("from", message.from);
-    fields("what", message.what);
-    fields("with", message.with);
+    fields("name", message.name);
+    fields("values", message.values);
 }
 
 template <typename Fields> void describe(Fields& fields, Object& object) {
     fields("id", object.id);
     fields("kind", object.kind);
     fields("owner", object.owner);
-    fields("place", object.place);
-    fields("carrying", object.carrying);
+    fields("position", object.position);
+    fields("values", object.values);
     fields("velocity", object.velocity);
 }
 
-template <typename Fields> void describe(Fields& fields, Rested& rested) {
-    fields("column", rested.column);
-    fields("carrying", rested.carrying);
-    fields("objects", rested.objects);
+template <typename Fields> void describe(Fields& fields, ColumnContents& contents) {
+    fields("column", contents.column);
+    fields("values", contents.values);
+    fields("objects", contents.objects);
 }
 
 template <typename Fields> void describe(Fields& fields, IdRange& range) {
@@ -230,38 +217,38 @@ template <typename Fields> void describe(Fields& fields, IdRange& range) {
     fields("end", range.end);
 }
 
-template <typename Fields> void describe(Fields& fields, ColumnKept& column) {
+template <typename Fields> void describe(Fields& fields, ColumnState& column) {
     fields("column", column.column);
-    fields("carrying", column.carrying);
+    fields("values", column.values);
     fields("ids", column.ids);
 }
 
-template <typename Fields> void describe(Fields& fields, Due& due) {
-    fields("to", due.to);
-    fields("message", due.message);
+template <typename Fields> void describe(Fields& fields, ObjectMessage& message) {
+    fields("to", message.to);
+    fields("message", message.message);
 }
 
-template <typename Fields> void describe(Fields& fields, Told& told) {
-    fields("column", told.column);
-    fields("message", told.message);
+template <typename Fields> void describe(Fields& fields, ColumnMessage& message) {
+    fields("column", message.column);
+    fields("message", message.message);
 }
 
 template <typename Fields> void describe(Fields& fields, ColumnObjects& column) {
     fields("column", column.column);
-    fields("carrying", column.carrying);
+    fields("values", column.values);
     fields("ids", column.ids);
     fields("objects", column.objects);
-    fields("due", column.due);
-    fields("told", column.told);
+    fields("object_messages", column.object_messages);
+    fields("column_messages", column.column_messages);
 }
 
-template <typename Fields> void describe(Fields& fields, ObjectsKept& objects) {
-    fields("objects", objects.objects);
-    fields("columns", objects.columns);
-    fields("due", objects.due);
-    fields("told", objects.told);
-    fields("next_id", objects.next_id);
-    fields("free_ids", objects.free_ids);
+template <typename Fields> void describe(Fields& fields, ObjectsState& state) {
+    fields("objects", state.objects);
+    fields("columns", state.columns);
+    fields("object_messages", state.object_messages);
+    fields("column_messages", state.column_messages);
+    fields("next_id", state.next_id);
+    fields("free_ids", state.free_ids);
 }
 
 template <typename Fields> void describe(Fields& fields, Snapshot& snapshot) {
@@ -270,9 +257,9 @@ template <typename Fields> void describe(Fields& fields, Snapshot& snapshot) {
     fields("characters", snapshot.characters);
 }
 
-template <typename Fields> void describe(Fields& fields, Whole& whole) {
-    fields("objects", whole.objects);
-    fields("characters", whole.characters);
+template <typename Fields> void describe(Fields& fields, ColumnSnapshot& column) {
+    fields("objects", column.objects);
+    fields("characters", column.characters);
 }
 
 } // namespace sim

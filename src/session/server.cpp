@@ -164,7 +164,7 @@ void Server::hear_input(Sitting& sitting, const Input& input) const {
     if (!sitting.stamped) {
         sitting.input = input.input;
     } else if (input.tick > sitting.taken_to &&
-               input.tick <= game_->simulation().tick() + kFurthest &&
+               input.tick <= game_->simulation().get_tick() + kFurthest &&
                sitting.ahead.size() < kMostWaiting) {
         sitting.ahead.emplace(input.tick, input.input);
     }
@@ -176,7 +176,7 @@ void Server::hear_follower(Client& client, const ClientMessage& asked) {
         // How many of its last words in a row have to come sooner than the
         // longest lately for that to be taken for a tick less.
         constexpr std::uint32_t kSooner = 16;
-        const std::uint64_t now = game_->simulation().tick();
+        const std::uint64_t now = game_->simulation().get_tick();
         client.heard_at = now;
         // How long the telling of a tick and the client's word of it took,
         // there and back: by the newest tick it has been told of, if that
@@ -216,17 +216,17 @@ void Server::hear_follower(Client& client, const ClientMessage& asked) {
 void Server::begin_following(Client& client) {
     client.follows = true;
     client.knows = changes_.size();
-    client.heard_at = game_->simulation().tick();
+    client.heard_at = game_->simulation().get_tick();
     const std::vector<std::vector<game::PartId>> held = parts_held();
     const auto before = std::ranges::find(clients_, client.id, &Client::id);
     const auto which = std::ranges::count_if(clients_.begin(), before,
                                              [](const Client& each) { return each.follows; });
     client.holds = held.at(static_cast<std::size_t>(which));
     const game::Simulation& simulation = game_->simulation();
-    const std::vector<game::PartId> occupied = simulation.occupied();
+    const std::vector<game::PartId> occupied = simulation.get_occupied_columns();
     FollowStarted began{
         .changes = game_->holding(client.id, client.holds, true),
-        .tick = simulation.tick(),
+        .tick = simulation.get_tick(),
         .held_parts = client.holds,
         .parts = {},
         .looks = {},
@@ -234,7 +234,7 @@ void Server::begin_following(Client& client) {
     // Those with anything in them, whole.
     for (const game::PartId part : client.holds) {
         if (std::ranges::binary_search(occupied, part)) {
-            began.parts.push_back(simulation.whole(part));
+            began.parts.push_back(simulation.save_column(part));
         }
     }
     // How the players of the characters in those parts look at the world:
@@ -248,11 +248,11 @@ void Server::tick() {
     hear();
     game::Simulation& simulation = game_->simulation();
     game::Inputs inputs;
-    const std::uint64_t next = simulation.tick() + 1;
+    const std::uint64_t next = simulation.get_tick() + 1;
     for (Sitting& each : seats_) {
         const game::Input asked = asked_of(each, next);
         // Not of something that is out of the simulation for now.
-        if (simulation.has(each.entity)) {
+        if (simulation.has_character(each.entity)) {
             inputs[each.entity] = asked;
         }
     }
@@ -274,7 +274,7 @@ std::vector<std::vector<game::PartId>> Server::parts_held() const {
         }
         std::vector<game::Entity>& theirs = players.emplace_back();
         for (const Sitting& each : seats_) {
-            if (each.client == client.id && game_->simulation().has(each.entity)) {
+            if (each.client == client.id && game_->simulation().has_character(each.entity)) {
                 theirs.push_back(each.entity);
             }
         }
@@ -326,7 +326,7 @@ TickUpdate Server::before_for(const Client& client, const std::vector<game::Part
         }
     }
     for (const game::PartId part : whole) {
-        ticked.full_parts.push_back(simulation.whole(part));
+        ticked.full_parts.push_back(simulation.save_column(part));
     }
     // And what goes with the parts it now holds, which is the game's.
     std::ranges::move(game_->holding(client.id, holds, false), std::back_inserter(ticked.changes));
@@ -335,12 +335,12 @@ TickUpdate Server::before_for(const Client& client, const std::vector<game::Part
 
 std::vector<TickUpdate> Server::before_tick(const game::Inputs& inputs) {
     const game::Simulation& simulation = game_->simulation();
-    const std::vector<game::PartId> occupied = simulation.occupied();
+    const std::vector<game::PartId> occupied = simulation.get_occupied_columns();
     // The part each character that is asked something is in, as the tick
     // begins.
     std::map<game::Entity, game::PartId> over;
     for (const auto& [entity, input] : inputs) {
-        if (simulation.has(entity)) {
+        if (simulation.has_character(entity)) {
             over[entity] = game::get_part(simulation, entity);
         }
     }
@@ -447,13 +447,13 @@ void Server::after_for(const Client& client, TickUpdate& ticked) const {
         }
     }
     std::vector<game::PartId> again;
-    for (const auto& [from, to] : simulation.crossed()) {
+    for (const auto& [from, to] : simulation.get_crossings()) {
         if (among(client.holds, to) && !among(client.holds, from)) {
             add_to(again, to);
         }
     }
     for (const game::PartId part : again) {
-        ticked.full_parts_after.push_back(simulation.whole(part));
+        ticked.full_parts_after.push_back(simulation.save_column(part));
     }
 }
 
@@ -462,7 +462,7 @@ std::vector<CharacterLook> Server::looks_for(Client& client) const {
     std::vector<CharacterLook> looks;
     std::map<game::Entity, game::Look> told;
     for (const Sitting& each : seats_) {
-        if (!each.look || !simulation.has(each.entity) ||
+        if (!each.look || !simulation.has_character(each.entity) ||
             !among(client.holds, game::get_part(simulation, each.entity))) {
             continue;
         }
@@ -479,7 +479,7 @@ std::vector<CharacterLook> Server::looks_for(Client& client) const {
 void Server::tell_tick(std::vector<TickUpdate> begun, const game::Rules& rules) {
     constexpr std::size_t kMostUnsaid = std::size_t{10} * game::kTicksPerSecond;
     const game::Simulation& simulation = game_->simulation();
-    const std::uint64_t tick = simulation.tick();
+    const std::uint64_t tick = simulation.get_tick();
     // Clients that hold the same parts, as those whose players are
     // together do, are told the same hash: it is worked out once.
     std::map<std::vector<game::PartId>, std::uint64_t> hashes;

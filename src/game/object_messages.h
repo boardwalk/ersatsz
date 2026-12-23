@@ -21,34 +21,34 @@
 namespace game {
 
 [[nodiscard]] inline sim::Kinds load_kinds() {
-    return sim::scripted_kinds(assets::find("kinds"));
+    return sim::load_kinds(assets::find("kinds"));
 }
 
 // Handled by assets/kinds/partition.luau.
 [[nodiscard]] inline PartitionMessage
-make_object_message(std::string kind, const world::Position& at, sim::Values carrying) {
-    sim::set_value(carrying, "at", at);
-    sim::set_value(carrying, "kind", std::move(kind));
-    return {.at = at, .what = "lay", .with = std::move(carrying)};
+make_object_message(std::string kind, const world::Position& at, sim::Values values) {
+    sim::set_value(values, "at", at);
+    sim::set_value(values, "kind", std::move(kind));
+    return {.at = at, .name = "make_object", .values = std::move(values)};
 }
 
 // Sending it again does nothing if the object is still there.
 [[nodiscard]] inline PartitionMessage make_object_message(const world::Content& content,
-                                                          std::size_t nth) {
-    sim::Values carrying;
+                                                          std::size_t index) {
+    sim::Values values;
     for (const auto& [name, value] : content.carrying) {
-        std::visit([&, &name = name](const auto& each) { sim::set_value(carrying, name, each); },
+        std::visit([&, &name = name](const auto& each) { sim::set_value(values, name, each); },
                    value);
     }
-    sim::set_value(carrying, "nth", static_cast<double>(nth));
-    return make_object_message(content.kind, content.at, std::move(carrying));
+    sim::set_value(values, "index", static_cast<double>(index));
+    return make_object_message(content.kind, content.at, std::move(values));
 }
 
 [[nodiscard]] inline std::vector<PartitionMessage> make_object_messages(const world::Level& level) {
     std::vector<PartitionMessage> messages;
     messages.reserve(level.contents.size());
-    for (std::size_t nth = 0; nth < level.contents.size(); ++nth) {
-        messages.push_back(make_object_message(level.contents.at(nth), nth));
+    for (std::size_t index = 0; index < level.contents.size(); ++index) {
+        messages.push_back(make_object_message(level.contents.at(index), index));
     }
     return messages;
 }
@@ -60,16 +60,16 @@ make_object_messages(const places::PlacedSite& site) {
     const world::Box& envelope = site.placement.site.envelope;
     const world::Position low = world::position_of(envelope.low);
     const auto number = static_cast<double>(site.number);
-    const world::Position out = world::position_of(site.placement.site.cutting.exit);
+    const world::Position exit = world::position_of(site.placement.site.cutting.exit);
     std::vector<PartitionMessage> messages;
     messages.push_back(make_object_message("site", low,
                                            {
-                                               {"out", world::from_to(low, out)},
+                                               {"exit", world::from_to(low, exit)},
                                                {"site", number},
                                                {"size", world::to_metres(envelope.size)},
                                            }));
     for (PartitionMessage& each : make_object_messages(site.dungeon)) {
-        sim::set_value(each.with, "site", number);
+        sim::set_value(each.values, "site", number);
         messages.push_back(std::move(each));
     }
     return messages;
@@ -82,8 +82,8 @@ make_removal_messages(const places::PlacedSite& site) {
     for (const world::Sector column : places::columns_over(site.placement.site)) {
         messages.push_back({
             .at = {.sector = column, .offset = {}},
-            .what = "gone",
-            .with = {{"site", static_cast<double>(site.number)}},
+            .name = "remove_site_objects",
+            .values = {{"site", static_cast<double>(site.number)}},
         });
     }
     return messages;

@@ -4,7 +4,7 @@
 
 namespace sim {
 
-const Value* value_of(const Values& values, std::string_view name) {
+const Value* find_value(const Values& values, std::string_view name) {
     const auto at = std::ranges::lower_bound(values, name, {}, &Values::value_type::first);
     return at != values.end() && at->first == name ? &at->second : nullptr;
 }

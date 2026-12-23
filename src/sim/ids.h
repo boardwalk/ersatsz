@@ -6,90 +6,64 @@
 
 namespace sim {
 
-// Which object: a number no other object in the simulation has, or ever had.
-// Nought is no object.
+// Never reused. Zero means no object.
 using ObjectId = std::uint64_t;
 
-// A run of ids, from `first` up to but not `end`.
+// `end` is not in the range.
 struct IdRange {
     ObjectId first = 0;
     ObjectId end = 0;
 
-    [[nodiscard]] std::uint64_t size() const {
+    [[nodiscard]] std::uint64_t get_size() const {
         return end - first;
     }
     bool operator==(const IdRange&) const = default;
 };
 
-// The ids one maker of objects has to give out: a partition's, or the
-// world's. It is given ranges that are nobody else's, and takes ids from
-// them one after another with nothing shared, so that whoever makes an
-// object knows its id at once, and makers that step side by side never give
-// the same one. When it is done with, what it did not use goes back.
-class Ids {
+// The ids that one partition has left to use. No other partition has them.
+class IdPool {
 public:
-    // The next id. Nought if there is none left, which there always is for
-    // a maker that is given more whenever it runs low (IdAllocator).
+    // Returns zero if there are none left.
     [[nodiscard]] ObjectId take();
-    // How many are left to take.
-    [[nodiscard]] std::uint64_t left() const;
-    // Another range to take from, after those it has.
+    [[nodiscard]] std::uint64_t count_left() const;
     void add(IdRange range);
-    // What has not been taken, in the order it was given, for saving and
-    // for giving back; and having them be these.
-    [[nodiscard]] const std::vector<IdRange>& ranges() const {
+    [[nodiscard]] const std::vector<IdRange>& get_ranges() const {
         return ranges_;
     }
     void restore(std::vector<IdRange> ranges);
-    // Gives back all it has left, and has none.
-    [[nodiscard]] std::vector<IdRange> give_back();
+    [[nodiscard]] std::vector<IdRange> take_all();
 
 private:
     std::vector<IdRange> ranges_;
 };
 
-// The ids of a whole simulation: it hands ranges of them to each maker of
-// objects, and takes back what a maker did not use, as a store of memory
-// hands out and takes back blocks. An id that has been given to an object is
-// never given again; only what was never taken comes back.
-//
-// It is part of what the simulation is, and hands out ranges only between
-// ticks, in an order that does not depend on the machine: so every machine
-// that steps the same simulation gives the same objects the same ids.
+// Hands out ranges of ids to partitions, and reuses the ranges they return. It
+// runs between ticks, so every machine gives out the same ids.
 class IdAllocator {
 public:
-    // How many ids a fresh range has, and the fewest a range may have to
-    // be worth handing out: a maker with fewer than that left is given
-    // another before the next tick, so it is also the most objects one
-    // maker may make in a tick.
-    static constexpr std::uint64_t kBlock = std::uint64_t{1} << 32U;
-    static constexpr std::uint64_t kLeast = std::uint64_t{1} << 16U;
-    // The first id it hands out. Those below are the world's to give, to
-    // what it puts in the simulation itself: the players' characters.
-    static constexpr ObjectId kFirst = kBlock;
+    static constexpr std::uint64_t kBlockSize = std::uint64_t{1} << 32U;
+    // Pools with fewer ids than this get another range before the next tick,
+    // so it is also the most objects a partition can make in one tick.
+    static constexpr std::uint64_t kMinRange = std::uint64_t{1} << 16U;
+    // Lower ids are for players' characters.
+    static constexpr ObjectId kFirstId = kBlockSize;
 
-    // A range nobody has: the first that was given back and is big
-    // enough, or else a fresh one.
-    [[nodiscard]] IdRange grant();
-    // Gives a maker another range if it is running low: the range, if it
-    // was given one.
-    std::optional<IdRange> refill(Ids& ids);
-    // Takes back ranges that were not used: each joins what lies beside
-    // it.
-    void take_back(const std::vector<IdRange>& ranges);
+    [[nodiscard]] IdRange allocate();
+    // Returns the range that was added, if the pool needed one.
+    std::optional<IdRange> refill(IdPool& ids);
+    void release(const std::vector<IdRange>& ranges);
 
-    // What it is, for saving: the first id never yet handed out, and the
-    // ranges given back, lowest first, none touching another.
-    [[nodiscard]] ObjectId next() const {
+    [[nodiscard]] ObjectId get_next() const {
         return next_;
     }
-    [[nodiscard]] const std::vector<IdRange>& free() const {
+    // The returned ranges, lowest first and joined where they touch.
+    [[nodiscard]] const std::vector<IdRange>& get_free() const {
         return free_;
     }
     void restore(ObjectId next, std::vector<IdRange> free);
 
 private:
-    ObjectId next_ = kFirst;
+    ObjectId next_ = kFirstId;
     std::vector<IdRange> free_;
 };
 

@@ -40,7 +40,7 @@ namespace game {
 struct WorldState {
     std::unique_ptr<places::Places> places;
     // As loaded, until the simulation takes them.
-    std::optional<sim::ObjectsKept> objects;
+    std::optional<sim::ObjectsState> objects;
     // Keeps other processes out. Declared before the store, so that it is
     // released after the store closes.
     std::optional<files::Claim> claim;
