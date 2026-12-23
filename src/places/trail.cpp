@@ -3,9 +3,11 @@
 #include "land/land.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <numbers>
 #include <vector>
 
@@ -30,9 +32,19 @@ constexpr float kNow = 100'000.0F;
 // and see none of the land.
 constexpr float kUnderground = 2.0F;
 
+// Where a player stayed is gone by to this many cells, seen from above, and
+// this many up and down: 64 m and 8 m. Stays in the same such place count
+// together.
+constexpr std::int32_t kSamePlace = 128;
+constexpr std::int32_t kSameLevel = 16;
+// The ground on the way to what is looked at is looked at this far apart,
+// in cells: 32 m. It is the ground as it is stood on: bigger blocks leave
+// small valleys out, and whoever is in one would be under the ground.
+constexpr std::int32_t kLookEvery = 64;
+
 // How high the ground is at a cell's corner, in metres.
 float ground_metres(const world::Land& land, std::int32_t x, std::int32_t z) {
-    return static_cast<float>(land::land_top(land, world::position_of({x, 0, z}))) /
+    return static_cast<float>(land::land_height(land, x, z, land.block)) /
            static_cast<float>(world::kStepsPerMetre);
 }
 
@@ -59,9 +71,9 @@ bool in_sight(const world::Land& land, world::Cell from, float eye, world::Cell 
     const auto dx = static_cast<float>(to.x - from.x);
     const auto dz = static_cast<float>(to.z - from.z);
     const float far = std::sqrt((dx * dx) + (dz * dz));
-    // Every 4 m, short of what is looked at itself.
-    const int looks = static_cast<int>(far / 8.0F);
-    for (int look = 1; look < looks - 2; ++look) {
+    // Short of what is looked at itself.
+    const int looks = static_cast<int>(std::ceil(far / static_cast<float>(kLookEvery)));
+    for (int look = 1; look < looks; ++look) {
         const float share = static_cast<float>(look) / static_cast<float>(looks);
         const world::Cell over = {from.x + static_cast<std::int32_t>(std::lround(dx * share)), 0,
                                   from.z + static_cast<std::int32_t>(std::lround(dz * share))};
@@ -73,14 +85,23 @@ bool in_sight(const world::Land& land, world::Cell from, float eye, world::Cell 
 }
 
 void remember(Remembered& remembered, const Trail& trail, world::Cell near, std::int32_t reach) {
+    std::map<std::array<std::int32_t, 3>, Seen> places;
     for (const Stay& stay : trail.stays) {
         const std::uint32_t ago = trail.played - (stay.since + stay.seconds);
         if (ago <= kForgotten && std::abs(stay.at.x - near.x) <= reach &&
             std::abs(stay.at.z - near.z) <= reach) {
             const float worth = std::exp2(-static_cast<float>(ago) / kHalfLife);
-            remembered.push_back(
-                {.at = stay.at, .seconds = static_cast<float>(stay.seconds) * worth});
+            const std::array<std::int32_t, 3> place = {
+                world::floor_divide(stay.at.x, kSamePlace),
+                world::floor_divide(stay.at.y, kSameLevel),
+                world::floor_divide(stay.at.z, kSamePlace),
+            };
+            Seen& seen = places.try_emplace(place, Seen{.at = stay.at}).first->second;
+            seen.seconds += static_cast<float>(stay.seconds) * worth;
         }
+    }
+    for (const auto& [place, seen] : places) {
+        remembered.push_back(seen);
     }
 }
 
@@ -88,18 +109,11 @@ void remember_now(Remembered& remembered, const world::Position& feet) {
     remembered.push_back({.at = cell_of(feet), .seconds = kNow});
 }
 
-float noticed(const world::Land& land, const Remembered& remembered,
-              const std::vector<world::Box>& tower) {
-    if (tower.empty()) {
-        return 0.0F;
-    }
-    const world::Box& cap = tower.back();
-    const world::Cell top = {cap.low.x + (cap.size.x / 2), cap.low.y + cap.size.y,
-                             cap.low.z + (cap.size.z / 2)};
+float noticed(const world::Land& land, const Remembered& remembered, world::Cell top,
+              std::int32_t high) {
     // How far off it stands out, in cells.
-    const auto high = static_cast<float>(top.y - tower.front().low.y);
-    const float within =
-        std::min(high / std::tan(kStandsOut), static_cast<float>(kStandsOutWithin));
+    const float within = std::min(static_cast<float>(high) / std::tan(kStandsOut),
+                                  static_cast<float>(kStandsOutWithin));
     float seconds = 0.0F;
     for (const Seen& seen : remembered) {
         const auto dx = static_cast<float>(top.x - seen.at.x);

@@ -48,7 +48,8 @@ constexpr std::int32_t kStandsOutWithin = 8000;
 void walked(Trail& trail, const world::Position& feet);
 
 // Whether the cell `to` can be seen from an eye over the cell `from`, `eye`
-// metres high: whether the line to it is over the ground all the way.
+// metres high: whether the line to it is over the ground all the way, as
+// looked at every 32 m.
 [[nodiscard]] bool in_sight(const world::Land& land, world::Cell from, float eye, world::Cell to);
 
 // Somewhere a player has been, or is, and how much it counts for, as
@@ -61,19 +62,18 @@ struct Seen {
 using Remembered = std::vector<Seen>;
 
 // Adds to what is remembered where a player has been within `reach` cells
-// of a cell, seen from above, as long as they would remember it.
+// of a cell, seen from above, as long as they would remember it. Stays in
+// the same 64 m of the land, at about the same height, are put together, so
+// that going to and fro for an hour is no more to look through than once.
 void remember(Remembered& remembered, const Trail& trail, world::Cell near, std::int32_t reach);
 // Adds where a player is now.
 void remember_now(Remembered& remembered, const world::Position& feet);
 
-// How much a tower, of boxes from the lowest up, put down on the land of a
-// map, would be noticed: for how many seconds, as remembered, its top was
-// in sight from near enough to stand out, and not from under the ground.
-[[nodiscard]] float noticed(const world::Land& land, const Remembered& remembered,
-                            const std::vector<world::Box>& tower);
-
-// Something noticed for less than this many seconds, as remembered, is not
-// noticed at all.
-constexpr float kHardlyNoticed = 10.0F;
+// How much something put down on the land of a map would be noticed, its top
+// at the cell `top` and `high` cells over the ground: for how many seconds,
+// as remembered, its top was in sight from near enough to stand out, and
+// not from under the ground.
+[[nodiscard]] float noticed(const world::Land& land, const Remembered& remembered, world::Cell top,
+                            std::int32_t high);
 
 } // namespace places

@@ -13,6 +13,7 @@
 #include "land/map.h"
 #include "land/map_land.h"
 #include "land/walk.h"
+#include "places/find.h"
 #include "places/journey.h"
 #include "places/kept.h"
 #include "places/places.h"
@@ -42,6 +43,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -2516,6 +2518,53 @@ void check_land_holes() {
            "a block is in a hole only if all of it is");
 }
 
+// Room found on the land: as big, as level and as far off as was wanted, and
+// clear of what is there.
+void check_finding() {
+    const land::MapLand hills(hilly_map());
+    const world::Cell hill = water(hills.map(), kSeaColumn + 1, 5);
+    const world::Level level = land::mapped_land(hills, hill, 768, 4, 11);
+    const world::Land land = level.land.value_or(world::Land{});
+    const places::Wanted wanted{
+        .from = hill,
+        .nearest = 400,
+        .furthest = 1000,
+        .size = {60, 0, 40},
+        .uneven = 30 * world::kStepsPerMetre,
+    };
+    const std::vector<places::Room> rooms = places::find(land, wanted, {});
+    bool good = !rooms.empty();
+    std::int32_t last = 0;
+    for (const places::Room& room : rooms) {
+        const Cell middle = room.over.low + Cell(30, 0, 20) - hill;
+        const double off = std::hypot(middle.x, middle.z);
+        const std::int32_t uneven = room.high - room.low;
+        const std::int32_t corner = ground_at(land, room.over.low.x, room.over.low.z);
+        good = good && room.over.size == wanted.size && room.over.low.x % 8 == 0 &&
+               room.over.low.z % 8 == 0 && off > 380.0 && off < 1020.0 && uneven >= last &&
+               uneven <= wanted.uneven && corner >= room.low && corner <= room.high;
+        last = uneven;
+    }
+    expect(good, "room found on the land is as big, as far off and as level as was wanted, the "
+                 "levelest first");
+    if (rooms.empty()) {
+        return;
+    }
+    // Something where the first was: nothing is found within 8 m of it, and
+    // what is clear of it is found all the same.
+    const world::Box there = rooms.front().over;
+    const std::vector<places::Room> clear = places::find(land, wanted, {there});
+    const bool apart = std::ranges::all_of(clear, [&](const places::Room& room) {
+        const Cell low = room.over.low - there.low;
+        return std::abs(low.x) >= there.size.x + 16 || std::abs(low.z) >= there.size.z + 16;
+    });
+    places::Wanted flat = wanted;
+    flat.uneven = -1;
+    expect(apart && !clear.empty() && clear.size() < rooms.size() &&
+               places::find(land, flat, {}).empty(),
+           "and is clear of what is there, and none is found where none will do");
+}
+
 // What has to be so of a site in the land: see places/site.h.
 bool site_is_sound(const world::Land& land, const places::Site& site) {
     const dungeon::Cutting& cutting = site.cutting;
@@ -2577,6 +2626,20 @@ void check_level_map() {
     expect(flat, "a map made level is land the same height everywhere, with no beds");
 }
 
+// A site looked for from a place, with nothing placed yet, by what players
+// remember.
+std::optional<places::SiteAndWay> site_from(const world::Land& land, world::Cell from,
+                                            places::Remembered remembered) {
+    const places::Journey::Search search{
+        .land = land,
+        .from = from,
+        .taken = {},
+        .marks = {},
+        .remembered = std::move(remembered),
+    };
+    return search.look();
+}
+
 // A site found from a place in level land, which sites are put on until
 // land is made for them, and the land it is in. Found once, for every
 // check that needs one.
@@ -2598,7 +2661,7 @@ const Found& site_found() {
             .site = {},
             .start = level.start,
         };
-        made.site = places::site_from(made.land, from, {}, {}, {});
+        made.site = site_from(made.land, from, {});
         return made;
     }();
     return found;
@@ -2613,7 +2676,7 @@ void check_sites() {
         return;
     }
     const places::Site& site = found.site->site;
-    const std::optional<places::SiteAndWay> again = places::site_from(land, found.from, {}, {}, {});
+    const std::optional<places::SiteAndWay> again = site_from(land, found.from, {});
     expect(again && again->site.envelope.low == site.envelope.low &&
                again->site.cutting.rims == site.cutting.rims &&
                again->way.size() == found.site->way.size(),
@@ -2774,9 +2837,12 @@ void check_trails() {
     const auto seen_by = [&](const places::Stay& stay) {
         return places::Seen{.at = stay.at, .seconds = static_cast<float>(stay.seconds)};
     };
-    const auto noticed_for = [&](const places::Stay& stay) {
-        return places::noticed(land, {seen_by(stay)}, site.tower);
+    const world::Box& cap = site.tower.back();
+    const Cell top = cap.low + Cell(cap.size.x / 2, cap.size.y, cap.size.z / 2);
+    const auto by_tower = [&](const places::Remembered& remembered) {
+        return places::noticed(land, remembered, top, places::kTowerHigh);
     };
+    const auto noticed_for = [&](const places::Stay& stay) { return by_tower({seen_by(stay)}); };
     places::Stay under = stay_by(land, site, 30, 60);
     under.at.y -= 40;
     places::Stay far = stay_by(land, site, 30, 60);
@@ -2786,9 +2852,31 @@ void check_trails() {
         seen_by(stay_by(land, site, 40, 6)),
     };
     expect(noticed_for(stay_by(land, site, 30, 10)) == 10.0F && noticed_for(under) == 0.0F &&
-               noticed_for(far) == 0.0F && places::noticed(land, two, site.tower) == 12.0F,
+               noticed_for(far) == 0.0F && by_tower(two) == 12.0F,
            "a tower is noticed for as long as anyone was by it, and not from under the ground or "
            "from far off");
+
+    // Something five metres high in its place, and the tower, from 500 m.
+    const places::Stay off = stay_by(land, site, 1000, 60);
+    const Cell roof = {top.x, top.y - places::kTowerHigh + 10, top.z};
+    expect(noticed_for(off) == 60.0F && places::noticed(land, {seen_by(off)}, roof, 10) == 0.0F &&
+               places::noticed(land, {seen_by(stay_by(land, site, 400, 60))}, roof, 10) == 60.0F,
+           "something low is noticed only from nearer than a tower is");
+
+    // Going to and fro over the same ground is remembered as one place, for
+    // as long as it was in all.
+    places::Trail to_and_fro;
+    for (std::uint32_t time = 0; time < 40; ++time) {
+        places::Stay stay = stay_by(land, site, 0, 1);
+        stay.at.x = (world::floor_divide(stay.at.x, 128) * 128) + (time % 2 == 0 ? 10 : 60);
+        stay.since = time;
+        to_and_fro.stays.push_back(stay);
+    }
+    to_and_fro.played = 40;
+    places::Remembered once;
+    places::remember(once, to_and_fro, found.from, places::kSitesWithin * 2);
+    expect(once.size() == 1 && std::abs(once.front().seconds - 40.0F) < 0.2F,
+           "going to and fro over the same ground is remembered as one place");
 
     // Worth less the longer ago, forgotten after long enough, and only
     // what is near.
@@ -2812,15 +2900,13 @@ void check_trails() {
     // has the least noticed found: on this land everything looked at can be
     // seen from there, so something is found all the same.
     const places::Remembered moment = {seen_by(stay_by(land, site, 30, 9))};
-    const std::optional<places::SiteAndWay> same =
-        places::site_from(land, found.from, {}, {}, moment);
+    const std::optional<places::SiteAndWay> same = site_from(land, found.from, moment);
     expect(same && same->site.envelope.low == site.envelope.low && same->noticed == 9.0F,
            "a site that would hardly be noticed is found as if nobody had been there");
     places::Remembered now = {seen_by(stay_by(land, site, 30, 60))};
     places::remember_now(now, world::position_of(stay_by(land, site, 30, 0).at));
-    const std::optional<places::SiteAndWay> least =
-        places::site_from(land, found.from, {}, {}, now);
-    expect(least && least->noticed <= places::noticed(land, now, site.tower),
+    const std::optional<places::SiteAndWay> least = site_from(land, found.from, now);
+    expect(least && least->noticed <= by_tower(now),
            "and one that would be noticed is found if there is nothing else, the least noticed");
 }
 
@@ -3026,6 +3112,7 @@ int main() {
         check_map_level();
         check_land_holes();
         check_level_map();
+        check_finding();
         check_sites();
         check_trails();
         check_ways_on_foot();

@@ -35,6 +35,15 @@ worth building, which are in `ideas.md`.
   level land it is hardly choosing. Accepted for now (2026-12-16): where a
   tower cannot go unnoticed it fades in, and changes to the land's shape
   over time are expected to give more places out of sight.
+- **By the shore of the map's own land, a site is put in the sea.** The
+  sea counts as ground, and is the most level there is, so it is found
+  first: from 8 places on the shore, all 8 sites were in the sea
+  (2026-12-22). Level land has no sea.
+- **A site is looked for all round where one player's way has got to, and
+  over hills that takes a while:** about 0.15 s on the map's own land after
+  an hour's walking, off the main thread (2026-12-22), against 3 ms on
+  level land. Nearly all of it is seeing whether each of 64 places was in
+  sight of where players have been.
 - **Only the next site counts, and nothing shows which one that is.** Two
   sites ahead are placed and both towers can be in sight, but only the
   one the player is going to counts as done, and only by coming out of

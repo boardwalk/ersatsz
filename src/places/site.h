@@ -1,7 +1,7 @@
 #pragma once
 
 #include "dungeon/made.h"
-#include "places/trail.h"
+#include "places/find.h"
 #include "world/level.h"
 #include "world/position.h"
 
@@ -13,13 +13,12 @@
 //
 // There is one kind so far: a dungeon under the ground, come into down a
 // cutting (see dungeon/made.h), with a tower beside the cutting that
-// can be seen from far off. It is found by looking at places on rings round
-// a cell, and is put where the ground is level enough for the cutting, with
-// no wall of the beds across it, where it can be walked to from the cell,
-// and where the top of the tower can be seen from there if anywhere will
-// do for that. The dungeon's envelope is put far enough down that there is
-// ground over all of it, hollows of the beds and all; the cutting goes down
-// to it from the ground at its west end, as far as that takes.
+// can be seen from far off. It is made to fit room that has been found for
+// it (places/find.h), and only where the ground is level enough for the
+// cutting, with no wall of the beds across it. The dungeon's envelope is put
+// far enough down that there is ground over all of it, hollows of the beds
+// and all; the cutting goes down to it from the ground at its west end, as
+// far as that takes.
 //
 // Everything about a site is in whole numbers and goes by the land alone, so
 // the same land gives the same site on every machine.
@@ -52,27 +51,23 @@ struct Site {
 // it reaches east and south counts.
 [[nodiscard]] world::Box site_extent(const Site& site);
 
-// A site for a dungeon of the usual size that whoever is at a cell of the
-// land of a map can see and walk to, about five hundred metres off, clear
-// of everything in `taken`; with the way there on foot from the cell, round
-// the marks of every site in `marks` and of this one. One whose tower would
-// hardly be noticed, by what players remember, if there is any, and one
-// that can be seen among those; otherwise the one that would be noticed
-// least. Nothing if no place that was looked at would do.
-struct SiteAndWay {
-    Site site;
-    std::vector<world::Position> way;
-    // How much its tower would be noticed: see noticed.
-    float noticed = 0.0F;
-};
-[[nodiscard]] std::optional<SiteAndWay> site_from(const world::Land& land, world::Cell from,
-                                                  const std::vector<world::Box>& taken,
-                                                  const std::vector<world::Box>& marks,
-                                                  const Remembered& remembered);
+// How high the tower stands over the highest ground under it, in cells.
+constexpr std::int32_t kTowerHigh = 84;
 
-// No site is put further than this from the cell it is looked for from, in
-// cells, seen from above: its tower a little more.
-constexpr std::int32_t kSitesWithin = 1100;
+// How much room to find for a site of the usual size, in cells: enough for
+// its cutting on ground that rises a little.
+[[nodiscard]] world::Cell room_for_site();
+
+// The site that fits in a room on the land of a map, all that it takes up
+// within it: nothing if the ground there will not do.
+[[nodiscard]] std::optional<Site> site_in(const world::Land& land, const Room& room);
+
+// The way on foot to the top of a site's cutting from a cell, round the
+// marks of every site in `marks` and of this one: nothing if there is none
+// that keeps within 150 m of either end.
+[[nodiscard]] std::optional<std::vector<world::Position>>
+way_to(const world::Land& land, world::Cell from, const Site& site,
+       const std::vector<world::Box>& marks);
 
 // The dungeon of a site, made from `seed`: as made_dungeon makes it, with
 // the tower among its pieces.

@@ -27,6 +27,18 @@
 // good, in the world that everyone shares.
 namespace places {
 
+// A site found for a player's way, and the way there on foot from where it
+// was looked for.
+struct SiteAndWay {
+    Site site;
+    std::vector<world::Position> way;
+    // How much its tower would be noticed: see noticed.
+    float noticed = 0.0F;
+};
+
+// No site is looked for further off than this, in cells: 550 m.
+constexpr std::int32_t kSitesWithin = 1100;
+
 class Journey {
 public:
     // How many sites are kept placed ahead of the player that they have not
@@ -57,9 +69,12 @@ public:
         std::vector<world::Box> marks;
         Remembered remembered;
 
-        [[nodiscard]] std::optional<SiteAndWay> look() const {
-            return site_from(land, from, taken, marks, remembered);
-        }
+        // One whose tower would hardly be noticed, by what players
+        // remember, and can be seen from where it is looked for, if there
+        // is one; or else one that would hardly be noticed; or else the one
+        // that would be noticed least. Nothing if there is room for none
+        // that can be walked to.
+        [[nodiscard]] std::optional<SiteAndWay> look() const;
     };
     // `others` is where the other players who are in the world are now: a
     // site is to be out of their sight as it is to be out of the player's.

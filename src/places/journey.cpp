@@ -1,12 +1,16 @@
 #include "places/journey.h"
 
+#include "land/land.h"
+#include "places/find.h"
 #include "places/site.h"
+#include "places/trail.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <ranges>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -21,6 +25,38 @@ constexpr std::int32_t kSeenWithin = kSitesWithin + kStandsOutWithin;
 // nothing to do with it: as far as a site is put, and as far again for all
 // that either takes up and the way walked between.
 constexpr std::int32_t kSitesNear = 2 * kSitesWithin;
+// A site is looked for from this far off, in cells: 400 m. That and the
+// furthest are about as far as somebody runs in two minutes, with the way
+// winding.
+constexpr std::int32_t kSitesFrom = 800;
+// The ground over all that a site takes up may rise and fall by this much,
+// in steps: 40 m. Where its cutting goes is held to less: see site_in.
+constexpr std::int32_t kUneven = 40 * world::kStepsPerMetre;
+// Something noticed for less than this many seconds, as remembered, is not
+// noticed at all.
+constexpr float kHardlyNoticed = 10.0F;
+// A cutting opens to the west. One that opens away from where it is looked
+// for from is as bad as ground this much less level, in steps: 4 m.
+constexpr std::int32_t kOpensAway = 4 * world::kStepsPerMetre;
+
+// Room for a site, and how a tower there would do.
+struct Choice {
+    Room room;
+    std::int32_t cost = 0;
+    float noticed = 0.0F;
+    bool seen = false;
+};
+
+// Whether one is to be tried before another: one that would hardly be
+// noticed and is seen, then one that would hardly be noticed, then the one
+// that would be noticed least.
+bool sooner(const Choice& a, const Choice& b) {
+    const auto rank = [](const Choice& each) {
+        const bool hardly = each.noticed < kHardlyNoticed;
+        return std::tuple(!hardly, hardly && !each.seen, hardly ? 0.0F : each.noticed, each.cost);
+    };
+    return rank(a) < rank(b);
+}
 
 } // namespace
 
@@ -83,6 +119,53 @@ std::optional<Journey::Search> Journey::wanted(const std::optional<world::Positi
         .marks = places_.marks(from - round, from + round),
         .remembered = std::move(seen),
     };
+}
+
+std::optional<SiteAndWay> Journey::Search::look() const {
+    const Wanted wanted{
+        .from = from,
+        .nearest = kSitesFrom,
+        .furthest = kSitesWithin,
+        .size = room_for_site(),
+        .uneven = kUneven,
+    };
+    const std::int32_t ground = land::land_top(land, world::position_of({from.x, 0, from.z}));
+    const float eye =
+        (static_cast<float>(ground) / static_cast<float>(world::kStepsPerMetre)) + kEye;
+    std::vector<Choice> choices;
+    for (const Room& room : find(land, wanted, taken)) {
+        const world::Cell top = {
+            room.over.low.x + (room.over.size.x / 2),
+            world::floor_divide(room.high, world::kStepsPerCell) + kTowerHigh,
+            room.over.low.z + (room.over.size.z / 2),
+        };
+        choices.push_back({
+            .room = room,
+            .cost = room.high - room.low + (top.x < from.x ? kOpensAway : 0),
+            .noticed = places::noticed(land, remembered, top, kTowerHigh),
+            .seen = in_sight(land, from, eye, top),
+        });
+    }
+    // Those that would do as well as each other stay as they were found.
+    std::ranges::stable_sort(choices, sooner);
+    for (const Choice& choice : choices) {
+        const std::optional<Site> site = site_in(land, choice.room);
+        if (!site) {
+            continue;
+        }
+        if (std::optional<std::vector<world::Position>> way = way_to(land, from, *site, marks)) {
+            // As it is noticed where it has come to stand.
+            const world::Box& cap = site->tower.back();
+            const world::Cell top =
+                cap.low + world::Cell(cap.size.x / 2, cap.size.y, cap.size.z / 2);
+            return SiteAndWay{
+                .site = *site,
+                .way = std::move(*way),
+                .noticed = places::noticed(land, remembered, top, kTowerHigh),
+            };
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<std::uint32_t> Journey::place(const std::optional<SiteAndWay>& found) {

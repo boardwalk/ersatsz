@@ -60,3 +60,4 @@
 - [Commit functional pieces](commit-functional-pieces.md) — 2026-12-21: commit only small functional pieces; notes and memory go in with real work, never alone
 - [Builds on request](builds-on-request.md) — 2026-12-21: CI builds Linux on every push, Windows and the Mac only by hand, joined in one release by commit; the Linux build to be made faster next
 - [Key bindings](key-bindings.md) — 2026-12-22: actions bound in bindings.luau, matched in C++ (src/bindings), declared in src/client/controls.h; tap, hold, held along, Add a player and the editor built; script actions wait for a panel that needs them
+- [Game planner](game-planner.md) — 2026-12-22: a planner in Lua that watches players and places cohesive content ahead of them; it searches, then places at the result directly; a settlement is the second kind; why a site search is slow, measured

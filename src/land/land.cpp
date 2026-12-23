@@ -853,6 +853,11 @@ std::int32_t land_top(const world::Land& land, const world::Position& point) {
         return static_cast<std::int32_t>(
             std::ceil(world::ridged_top(tops, within.x / across, within.z / across)));
     }
+    // At a corner of the blocks the ground is as high as it is there, cut or
+    // not: that is one height to work out, and not the sixteen of a square.
+    if (within.x == 0.0F && within.z == 0.0F) {
+        return std::max(land.map->height(corner.x, corner.z, block), 0);
+    }
     const Over over(*land.map, corner, block, true, within);
     float top = over.slope();
     if (over.cut) {
