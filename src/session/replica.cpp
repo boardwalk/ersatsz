@@ -54,7 +54,7 @@ bool Replica::ticked(const Ticked& ticked) {
         good = change(each) && good;
     }
     for (const game::Part& each : ticked.given) {
-        holds(each.things.column);
+        holds(each.objects.column);
         world_->put(each);
     }
     for (const game::Where each : ticked.coming) {

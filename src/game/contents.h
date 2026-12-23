@@ -3,8 +3,8 @@
 #include "assets/assets.h"
 #include "game/carried.h"
 #include "places/places.h"
+#include "sim/object.h"
 #include "sim/scripts.h"
-#include "sim/thing.h"
 #include "world/level.h"
 #include "world/position.h"
 
@@ -15,21 +15,21 @@
 #include <variant>
 #include <vector>
 
-// The kinds of thing there are, and what the world says to have the things
-// of a level, or of a site, lie where they are to, and be gone. What a
-// thing is and does is its kind's to know (assets/kinds), and nothing here
-// is about any one kind but the thing that stands for a site. All of it is
+// The kinds of object there are, and what the world says to have the objects
+// of a level, or of a site, lie where they are to, and be gone. What an
+// object is and does is its kind's to know (assets/kinds), and nothing here
+// is about any one kind but the object that stands for a site. All of it is
 // here in the header, for a program that has a simulation and no host to
 // say the same.
 namespace game {
 
-// The rules of the kinds of thing there are: the scripts in assets/kinds
+// The rules of the kinds of object there are: the scripts in assets/kinds
 // (sim/scripts.h). The host and whoever follows it have the same.
 [[nodiscard]] inline sim::Kinds kinds() {
     return sim::scripted_kinds(assets::find("kinds"));
 }
 
-// What the world says to have a thing lie somewhere: to the partition over
+// What the world says to have an object lie somewhere: to the partition over
 // where it is to lie, which makes it (assets/kinds/partition.luau).
 [[nodiscard]] inline Heard laid(std::string kind, const world::Position& at, sim::Values carrying) {
     sim::set_value(carrying, "at", at);
@@ -37,7 +37,7 @@ namespace game {
     return {.at = at, .what = "lay", .with = std::move(carrying)};
 }
 
-// The same of the nth thing of a level: once it lies there, saying so
+// The same of the nth object of a level: once it lies there, saying so
 // again makes no other.
 [[nodiscard]] inline Heard laid(const world::Content& content, std::size_t nth) {
     sim::Values carrying;
@@ -49,7 +49,7 @@ namespace game {
     return laid(content.kind, content.at, std::move(carrying));
 }
 
-// All there is to say of a level's own things, in order.
+// All there is to say of a level's own objects, in order.
 [[nodiscard]] inline std::vector<Heard> laid_out(const world::Level& level) {
     std::vector<Heard> said;
     said.reserve(level.contents.size());
@@ -59,7 +59,7 @@ namespace game {
     return said;
 }
 
-// And of a site's: first the thing that stands for the site, whose rule
+// And of a site's: first the object that stands for the site, whose rule
 // sees who goes into its dungeon and who comes out of it
 // (assets/kinds/site.luau), at the lowest corner of its envelope; and then
 // what is in it. Each carries the site's number.

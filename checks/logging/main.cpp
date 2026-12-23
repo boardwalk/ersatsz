@@ -28,7 +28,7 @@ using check::expect;
 
 void checks_filter() {
     expect(level_of("", "net") == Level::Info, "with nothing said, a tag is at info");
-    expect(level_of("warn", "net") == Level::Warn && level_of("off", "sim.things") == Level::Off,
+    expect(level_of("warn", "net") == Level::Warn && level_of("off", "sim.objects") == Level::Off,
            "a level alone is for every tag");
     const char* some = "warn,net=debug,net.pack=error";
     expect(level_of(some, "net") == Level::Debug && level_of(some, "net.udp") == Level::Debug,

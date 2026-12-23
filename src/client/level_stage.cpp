@@ -196,7 +196,7 @@ struct Shared {
     std::vector<const Seat*> seats;
     std::uint32_t bits = 0;
     // The characters in the simulation that are no seat's: those of players
-    // on other machines, and the things that walk. Each as the last tick
+    // on other machines, and the objects that walk. Each as the last tick
     // left it and as the one before did, and the colour it is drawn in.
     struct Stranger {
         sim::CharacterId id = 0;
@@ -778,7 +778,7 @@ private:
                 std::ranges::move(other->seen_by_others(view), std::back_inserter(instances));
             }
         }
-        // And those of players on other machines, and the things that
+        // And those of players on other machines, and the objects that
         // walk, part of the way from where the tick before left them to
         // where the last did.
         for (const Shared::Stranger& stranger : shared_.strangers) {
@@ -1160,21 +1160,21 @@ private:
     }
 
     // The doors that are shut and the keys that lie where they were put,
-    // which are things of the simulation: a slab for a door and a small
+    // which are objects of the simulation: a slab for a door and a small
     // block for a key, off the floor, each lock in a colour of its own so
     // that a key can be told for its door.
     [[nodiscard]] std::vector<render::Instance> lock_instances(const world::Position& view) const {
         std::vector<render::Instance> instances;
         const sim::Simulation& simulation = reach_->simulation();
-        for (const sim::Seen& thing : simulation.things()) {
+        for (const sim::Seen& object : simulation.objects()) {
             // One that is held lies nowhere.
-            const bool door = thing.kind == "door";
-            if ((!door && thing.kind != "key") || thing.owner != 0) {
+            const bool door = object.kind == "door";
+            if ((!door && object.kind != "key") || object.owner != 0) {
                 continue;
             }
-            const sim::Value* lock = simulation.carried(thing.id, "lock");
+            const sim::Value* lock = simulation.carried(object.id, "lock");
             const double* number = lock != nullptr ? std::get_if<double>(lock) : nullptr;
-            const sim::Value* box = simulation.carried(thing.id, sim::kBox);
+            const sim::Value* box = simulation.carried(object.id, sim::kBox);
             const auto* size = box != nullptr ? std::get_if<world::Vec3>(box) : nullptr;
             if (number == nullptr || (door && size == nullptr)) {
                 continue;
@@ -1185,7 +1185,7 @@ private:
             const world::Vec3 half =
                 door ? *size * 0.5F : world::Vec3(kKeySize, kKeySize, kKeySize);
             const world::Position middle =
-                world::moved(thing.place, door ? half : world::Vec3(0.0F, kKeyHeight, 0.0F));
+                world::moved(object.place, door ? half : world::Vec3(0.0F, kKeyHeight, 0.0F));
             instances.push_back({
                 .mesh = cube_,
                 .transform =
@@ -1855,7 +1855,7 @@ private:
 
     // Takes the characters of players on other machines as the tick left
     // them: every character in the simulation that is no seat's. And the
-    // things that walk, which have bodies as characters have.
+    // objects that walk, which have bodies as characters have.
     void meet_strangers() {
         const sim::Simulation& simulation = shared_.reach->simulation();
         std::vector<Shared::Stranger> now;
@@ -1874,9 +1874,9 @@ private:
                 meet(id, kCharacter);
             }
         }
-        for (const sim::Seen& thing : simulation.things()) {
-            if (simulation.has(thing.id)) {
-                meet(thing.id, kBaddie);
+        for (const sim::Seen& object : simulation.objects()) {
+            if (simulation.has(object.id)) {
+                meet(object.id, kBaddie);
             }
         }
         shared_.strangers = std::move(now);

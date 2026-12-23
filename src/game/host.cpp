@@ -40,10 +40,10 @@ const logging::Tag kLog("game");
 //   world/realm      the world's own number, for its accounts' passwords,
 //                    which are worked with it and with the host's key
 //   account/NAME     an account: account::Account
-//   world/things     what the simulation keeps of things beside the things
+//   world/objects    what the simulation keeps of objects beside the objects
 //                    themselves, with every column at rest: the ids not
 //                    yet given, and what the world has said that is not
-//                    heard yet: sim::ThingsKept (sim::at_rest)
+//                    heard yet: sim::ObjectsKept (sim::at_rest)
 //   column/E/S       what is over the column of sectors E east and S
 //                    south, if anything is: sim::Rested, read when the
 //                    column wakes (game/shelf.h)
@@ -53,18 +53,18 @@ const logging::Tag kLog("game");
 //                    east and S south, where it is found from
 //   player/N         player N: world::Player
 //   holding/N        what player N's character holds, all the way down:
-//                    a list of sim::Thing, read when that player comes in
+//                    a list of sim::Object, read when that player comes in
 //
 // The way of keeping the world. It goes up when what is kept can no longer
 // be read as it is, and then a world kept the old way is left where it is
 // and a new one begun; adding a field to what is kept does not need that
 // (see record/fields.h).
-constexpr std::uint64_t kFormat = 11;
+constexpr std::uint64_t kFormat = 12;
 constexpr const char* kWorldFolder = "world";
 // In that folder, claimed by the host that has the world open.
 constexpr const char* kClaimFile = "open.lock";
 constexpr std::string_view kFormatKey = "world/format";
-constexpr std::string_view kThingsKey = "world/things";
+constexpr std::string_view kObjectsKey = "world/objects";
 constexpr std::string_view kSites = "site/";
 constexpr std::string_view kSitesOver = "site_over/";
 constexpr std::string_view kNextSiteKey = "world/next_site";
@@ -72,7 +72,7 @@ constexpr std::string_view kPlayers = "player/";
 constexpr std::string_view kHolding = "holding/";
 
 // The highest number a character has, which is its id in the simulation,
-// where the ids after are things': ten digits hold it. And the most
+// where the ids after are objects': ten digits hold it. And the most
 // players one client has.
 constexpr std::uint64_t kMostNumber = sim::IdAllocator::kFirst - 1;
 constexpr std::size_t kMostSeats = 8;
@@ -198,15 +198,15 @@ private:
     store::Store& store_;
 };
 
-// Reads the world's things, and what its sites are found by, from where it
+// Reads the world's objects, and what its sites are found by, from where it
 // is kept, if anything has been: no site is read until it is wanted.
 // False, and says why, if it cannot be read.
 bool read_world(WorldState& state) {
     bool good = true;
     state.sites_kept = std::make_unique<StoredSites>(*state.store);
     state.places->kept_by(*state.sites_kept);
-    if (const std::optional<std::string> bytes = state.store->get(kThingsKey)) {
-        good = good && read_record(*bytes, state.things.emplace());
+    if (const std::optional<std::string> bytes = state.store->get(kObjectsKey)) {
+        good = good && read_record(*bytes, state.objects.emplace());
     }
     // The world's own number: made now, if this is the world's beginning.
     const std::optional<std::string> realm = state.store->get(account::kRealmKey);
@@ -258,7 +258,8 @@ bool read_player(const WorldState& state, std::uint64_t number,
 
 // What the character of the player kept as `number` holds, if anything is
 // kept of that. False, and says why, if it cannot be read.
-bool read_holding(const WorldState& state, std::uint64_t number, std::vector<sim::Thing>& holding) {
+bool read_holding(const WorldState& state, std::uint64_t number,
+                  std::vector<sim::Object>& holding) {
     const std::optional<std::string> bytes = state.store->get(numbered(kHolding, number));
     if (bytes && !read_record(*bytes, holding)) {
         logging::error(kLog, "what is kept of what player {} holds cannot be read", number);
@@ -459,7 +460,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     // that follow are told what a column wakes with.
     shelf_ = std::make_unique<Shelf>(
         world_ && world_->store ? world_->store.get() : nullptr, [this](const sim::Rested& woke) {
-            did(Woke{.column = woke.column, .carrying = woke.carrying, .things = woke.things},
+            did(Woke{.column = woke.column, .carrying = woke.carrying, .objects = woke.objects},
                 std::vector{woke.column});
         });
     simulation_->kept_by(*shelf_);
@@ -468,10 +469,10 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     simulation_->granting([this](world::Sector column, sim::IdRange range) {
         did(Granted{.column = column, .range = range}, std::vector{column});
     });
-    // The things of a world that was kept are as they were left. A level's
+    // The objects of a world that was kept are as they were left. A level's
     // own are told of once, as it begins.
     if (world_) {
-        if (const std::optional<sim::ThingsKept> kept = std::exchange(world_->things, {})) {
+        if (const std::optional<sim::ObjectsKept> kept = std::exchange(world_->objects, {})) {
             simulation_->carry(*kept);
         }
     }
@@ -680,7 +681,7 @@ void Host::through(Where column, const std::map<Where, std::size_t>& group_of,
 
 // The columns that will be awake fall into groups, each joined to the
 // next, and nothing in one has to do with another within a tick
-// (sim/things.h). Whoever plays a character holds the group it is in; and
+// (sim/objects.h). Whoever plays a character holds the group it is in; and
 // the group at the far side of any portal near it, so that what goes on
 // there is seen through the doorway, and going through finds it there.
 std::vector<std::vector<Where>> Host::parts(const std::vector<std::vector<Entity>>& players) const {
@@ -861,7 +862,7 @@ std::optional<std::string> Host::why_not(session::ClientId client, const Join& a
 }
 
 void Host::add_character(sim::CharacterId id, const world::Position& spawn,
-                         std::vector<sim::Thing> holding) {
+                         std::vector<sim::Object> holding) {
     // What it will stand on is here before it is.
     look_near(spawn);
     did(Added{.character = id, .spawn = spawn, .holding = holding},
@@ -891,7 +892,7 @@ void Host::look_round() {
     }
 }
 
-std::vector<sim::Thing> Host::remove_character(sim::CharacterId id) {
+std::vector<sim::Object> Host::remove_character(sim::CharacterId id) {
     did(Removed{.character = id}, std::vector{over(id)});
     return simulation_->remove(id);
 }
@@ -1059,7 +1060,7 @@ void Host::join(session::ClientId client, const Join& asked) {
     // One that is kept and cannot be read is not played: a new character
     // in its place would be kept over it.
     std::optional<places::Player> kept;
-    std::vector<sim::Thing> holding;
+    std::vector<sim::Object> holding;
     const bool readable =
         why || !world_ || !world_->store ||
         (read_player(*world_, number, kept) && read_holding(*world_, number, holding));
@@ -1236,7 +1237,7 @@ void Host::lay_back(sim::CharacterId character) {
         }
         // From over where its holder is to over where it is to lie.
         const world::Position& at = level_.contents.at(static_cast<std::size_t>(*nth)).at;
-        did(Laid{.thing = held.id, .at = at}, std::vector{over(character), column_over(at)});
+        did(Laid{.object = held.id, .at = at}, std::vector{over(character), column_over(at)});
         simulation_->lay(held.id, at);
     }
 }
@@ -1262,7 +1263,7 @@ void Host::keep() {
         return;
     }
     // The sites that have been placed, changed or taken away since the
-    // world was last kept, the things and the players who are in, all at
+    // world was last kept, the objects and the players who are in, all at
     // once or not at all.
     // The store takes them and writes them behind: nothing here waits for
     // the disk.
@@ -1292,10 +1293,10 @@ void Host::keep() {
         }
     }
     batch.put(std::string(kNextSiteKey), record_of(world_->places->next()));
-    // The things are kept by the column they are over, each column its
+    // The objects are kept by the column they are over, each column its
     // own; and what a character holds with its player, read when that
     // player comes in and at no other time.
-    batch.put(std::string(kThingsKey), record_of(sim::at_rest(simulation_->save().things)));
+    batch.put(std::string(kObjectsKey), record_of(sim::at_rest(simulation_->save().objects)));
     shelf_->keep(batch, simulation_->columns(), lost);
     for (const std::unique_ptr<Playing>& playing : playing_) {
         places::Player& player = playing->player;
@@ -1305,9 +1306,9 @@ void Host::keep() {
             player.feet = feet(*playing);
         }
         batch.put(numbered(kPlayers, player.number), record_of(player));
-        const std::vector<sim::Thing> holding = simulation_->has(playing->character)
-                                                    ? simulation_->holding(playing->character)
-                                                    : playing->holding;
+        const std::vector<sim::Object> holding = simulation_->has(playing->character)
+                                                     ? simulation_->holding(playing->character)
+                                                     : playing->holding;
         batch.put(numbered(kHolding, player.number), record_of(holding));
     }
     world_->store->write(std::move(batch));
@@ -1356,8 +1357,8 @@ void Host::stand_sites() {
 }
 
 // A site has been placed, or one that was there made again: it is to be
-// kept; and what is in it is told of to the simulation, once. The things of
-// a site that was kept are among the things that were.
+// kept; and what is in it is told of to the simulation, once. The objects of
+// a site that was kept are among the objects that were.
 void Host::site_placed(std::uint32_t number) {
     if (!world_) {
         return;
@@ -1457,7 +1458,7 @@ void Host::show_sites_to(session::ClientId client, Sees& sees) {
     }
 }
 
-// What was a site's is no more: the things of it that lie are taken
+// What was a site's is no more: the objects of it that lie are taken
 // away by the partitions they are over, and it is to be kept as it now is,
 // or as gone.
 void Host::forget_site(const places::PlacedSite& site) {

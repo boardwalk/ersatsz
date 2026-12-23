@@ -267,7 +267,7 @@ struct Follower {
     std::unique_ptr<session::Replica> replica;
     bool good = true;
     int ticks = 0;
-    // The rules of the kinds of thing there are, where the host was given
+    // The rules of the kinds of object there are, where the host was given
     // others than the game's own.
     std::function<sim::Kinds()> kinds;
     // Every character it has been told anything was asked of, and every
@@ -406,13 +406,13 @@ void put_lock(world::Level& level, std::uint64_t lock) {
     });
 }
 
-// How many keys of a lock there are among some things.
-std::size_t keys_of(const sim::Simulation& simulation, const std::vector<sim::Seen>& things,
+// How many keys of a lock there are among some objects.
+std::size_t keys_of(const sim::Simulation& simulation, const std::vector<sim::Seen>& objects,
                     std::uint64_t lock) {
-    return static_cast<std::size_t>(std::ranges::count_if(things, [&](const sim::Seen& thing) {
-        const sim::Value* carried = simulation.carried(thing.id, "lock");
+    return static_cast<std::size_t>(std::ranges::count_if(objects, [&](const sim::Seen& object) {
+        const sim::Value* carried = simulation.carried(object.id, "lock");
         const double* number = carried != nullptr ? std::get_if<double>(carried) : nullptr;
-        return thing.kind == "key" && number != nullptr &&
+        return object.kind == "key" && number != nullptr &&
                static_cast<std::uint64_t>(*number) == lock;
     }));
 }
@@ -420,14 +420,14 @@ std::size_t keys_of(const sim::Simulation& simulation, const std::vector<sim::Se
 // Whether the one key of a lock lies somewhere in a simulation, and
 // whether a character holds it.
 bool lies(const sim::Simulation& simulation, std::uint64_t lock) {
-    std::vector<sim::Seen> lying = simulation.things();
-    std::erase_if(lying, [](const sim::Seen& thing) { return thing.owner != 0; });
-    return keys_of(simulation, simulation.things(), lock) == 1 &&
+    std::vector<sim::Seen> lying = simulation.objects();
+    std::erase_if(lying, [](const sim::Seen& object) { return object.owner != 0; });
+    return keys_of(simulation, simulation.objects(), lock) == 1 &&
            keys_of(simulation, lying, lock) == 1;
 }
 
 bool holds(const sim::Simulation& simulation, sim::CharacterId who, std::uint64_t lock) {
-    return keys_of(simulation, simulation.things(), lock) == 1 &&
+    return keys_of(simulation, simulation.objects(), lock) == 1 &&
            keys_of(simulation, simulation.held(who), lock) == 1;
 }
 
@@ -548,7 +548,7 @@ void checks_key_kept() {
         host.tick();
         // With nobody in, the level is at rest, and nothing of it is in
         // the simulation: the key is there for the next who comes.
-        lost += host.simulation().things().empty() ? 0 : 1;
+        lost += host.simulation().objects().empty() ? 0 : 1;
         static_cast<void>(
             asked(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
         host.tick();
@@ -1396,39 +1396,39 @@ void checks_accounts(const std::shared_ptr<const land::MapLand>& map,
            "once the wait is over");
 }
 
-// The things of a simulation that lie somewhere, and those a store keeps
+// The objects of a simulation that lie somewhere, and those a store keeps
 // by the column they are over, each as text: its id and its kind.
-std::vector<std::string> things_of(const sim::Simulation& simulation) {
-    std::vector<std::string> things;
-    for (const sim::Seen& thing : simulation.things()) {
-        if (thing.owner == 0) {
-            things.push_back(std::format("{} {} ", thing.id, thing.kind));
+std::vector<std::string> objects_of(const sim::Simulation& simulation) {
+    std::vector<std::string> objects;
+    for (const sim::Seen& object : simulation.objects()) {
+        if (object.owner == 0) {
+            objects.push_back(std::format("{} {} ", object.id, object.kind));
         }
     }
-    return things;
+    return objects;
 }
 
-std::vector<std::string> kept_things(store::Store& store) {
-    std::vector<std::string> things;
+std::vector<std::string> kept_objects(store::Store& store) {
+    std::vector<std::string> objects;
     store.scan("column/", [&](std::string_view, std::string_view bytes) {
         sim::Rested column;
         const std::optional<record::Value> value = record::value_of_cbor(bytes);
         if (value && record::read(*value, column)) {
-            for (const sim::Thing& thing : column.things) {
-                things.push_back(std::format("{} {} ", thing.id, thing.kind));
+            for (const sim::Object& object : column.objects) {
+                objects.push_back(std::format("{} {} ", object.id, object.kind));
             }
         }
         return true;
     });
-    std::ranges::sort(things);
-    return things;
+    std::ranges::sort(objects);
+    return objects;
 }
 
 // A key that a player's character holds, kept as the host keeps what a
 // character holds: beside its player.
 void keep_held(store::Store& store, sim::CharacterId holder) {
-    const sim::Thing key = {
-        .id = sim::ThingId{1} << 62U,
+    const sim::Object key = {
+        .id = sim::ObjectId{1} << 62U,
         .kind = "key",
         .owner = holder,
         .place = {},
@@ -1437,18 +1437,18 @@ void keep_held(store::Store& store, sim::CharacterId holder) {
     };
     store::Batch batch;
     batch.put(std::format("holding/{:010}", holder),
-              record::cbor_of(record::value_of(std::vector<sim::Thing>{key})));
+              record::cbor_of(record::value_of(std::vector<sim::Object>{key})));
     store.write(std::move(batch));
 }
 
 // A world opened again has what the host kept as it went: its account and
-// characters, each character where it was left, and its things, which are
+// characters, each character where it was left, and its objects, which are
 // kept by the column they are over and are in the simulation only while
 // someone is near. What a character holds is kept with its player: it is
 // in the world only while the character is.
 void checks_world_again(const std::shared_ptr<const land::MapLand>& map,
                         const game::WorldSetup& setup, game::Opened again,
-                        const std::vector<std::string>& left_things,
+                        const std::vector<std::string>& left_objects,
                         const world::Position& left_at) {
     constexpr sim::CharacterId kHolder = 2;
     keep_held(*again.state.store, kHolder);
@@ -1456,7 +1456,7 @@ void checks_world_again(const std::shared_ptr<const land::MapLand>& map,
         session::Server host(
             game::host(std::move(again.level), std::move(again.state), map, false));
         Follower follower(host);
-        expect(host.simulation().things().empty(),
+        expect(host.simulation().objects().empty(),
                "nothing of a world that is opened is in its simulation until someone is in it");
         const std::vector<game::Character> kept =
             logs_in(host, 1, "ann") ? listed(host, 1) : std::vector<game::Character>();
@@ -1471,32 +1471,32 @@ void checks_world_again(const std::shared_ptr<const land::MapLand>& map,
                "one of them comes back where the host left them");
         host.tick();
         host.tick();
-        const std::vector<std::string> near = things_of(host.simulation());
+        const std::vector<std::string> near = objects_of(host.simulation());
         expect(host.simulation().held(kHolder).size() == 1 && !near.empty() &&
-                   std::ranges::includes(left_things, near),
-               "holding what was kept for it, with the things that were left near it there");
+                   std::ranges::includes(left_objects, near),
+               "holding what was kept for it, with the objects that were left near it there");
         expect(follower.in_step(host) && follower.ticks == 2,
                "and one that follows is given what wakes, and stands as the host does");
         static_cast<void>(asked(host, game::Leave{.seat = 1}));
         host.tick();
-        expect(host.simulation().things().empty(),
+        expect(host.simulation().objects().empty(),
                "when it leaves, what it holds goes with it and what was near it goes to rest");
     }
     // Opened once more: what it held was kept with its player, and the
-    // things of the world by their columns, none lost and none twice.
+    // objects of the world by their columns, none lost and none twice.
     std::optional<game::Opened> once_more = game::open_world(*map, setup);
     if (!once_more) {
         expect(false, "a world is opened a third time");
         return;
     }
-    const bool same = kept_things(*once_more->state.store) == left_things;
+    const bool same = kept_objects(*once_more->state.store) == left_objects;
     session::Server host(
         game::host(std::move(once_more->level), std::move(once_more->state), map, false));
     const bool in =
         logs_in(host, 1, "ann") &&
         asked(host, game::Join{.seat = 1, .character = kHolder, .name = {}}).welcomes.size() == 1;
     expect(same && in && host.simulation().held(kHolder).size() == 1,
-           "and what a character held when it left is kept with it, and the world's things by "
+           "and what a character held when it left is kept with it, and the world's objects by "
            "their columns, as they were");
 }
 
@@ -1556,9 +1556,9 @@ void checks_world(const std::shared_ptr<const land::MapLand>& map,
                   const std::filesystem::path& keep, const char* map_path) {
     const game::WorldSetup setup = {.start = std::nullopt, .keep = keep, .block = 4, .levels = 11};
     world::Position left_at;
-    const auto count_of = [](const std::vector<std::string>& things, std::string_view kind) {
-        return std::ranges::count_if(things, [&](const std::string& thing) {
-            return thing.find(std::format(" {} ", kind)) != std::string::npos;
+    const auto count_of = [](const std::vector<std::string>& objects, std::string_view kind) {
+        return std::ranges::count_if(objects, [&](const std::string& object) {
+            return object.find(std::format(" {} ", kind)) != std::string::npos;
         });
     };
     {
@@ -1674,12 +1674,12 @@ void checks_world(const std::shared_ptr<const land::MapLand>& map,
     bool taken = false;
     expect(!game::open_world(*map, setup, &taken) && taken,
            "a world that is open is not opened by another");
-    // What it kept of its things, by the column each is over.
-    const std::vector<std::string> left_things = kept_things(*again->state.store);
-    expect(count_of(left_things, "baddie") == 3 && count_of(left_things, "door") >= 2 &&
-               count_of(left_things, "key") == count_of(left_things, "door"),
+    // What it kept of its objects, by the column each is over.
+    const std::vector<std::string> left_objects = kept_objects(*again->state.store);
+    expect(count_of(left_objects, "baddie") == 3 && count_of(left_objects, "door") >= 2 &&
+               count_of(left_objects, "key") == count_of(left_objects, "door"),
            "a world keeps a baddie for each new character, and the keys and doors of its sites");
-    checks_world_again(map, setup, std::move(*again), left_things, left_at);
+    checks_world_again(map, setup, std::move(*again), left_objects, left_at);
 }
 
 // A client holds the parts of the simulation its own players' characters
@@ -1813,7 +1813,7 @@ void checks_parts(const std::shared_ptr<const land::MapLand>& map) {
            "otherwise than the host");
 }
 
-// A kind of thing for these checks: one that waits so many ticks, asks the
+// A kind of object for these checks: one that waits so many ticks, asks the
 // world what it carries to ask, and is gone.
 class Asks final : public sim::Kind {
 public:
@@ -1836,7 +1836,7 @@ public:
 };
 
 // What is put on the land can be changed and taken away, and only a rule
-// of the simulation asks for it: here, things of a kind of the checks' own,
+// of the simulation asks for it: here, objects of a kind of the checks' own,
 // which lie by where the player comes in.
 void checks_placed(const std::shared_ptr<const land::MapLand>& map,
                    const std::filesystem::path& keep) {
@@ -1853,9 +1853,9 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
         // seed, after a second; and one that asks for the second to be
         // taken away, a second after that.
         const world::Position by = world::moved(opened->level.start, {3.0F, 0.0F, 3.0F});
-        sim::ThingsKept things;
-        things.next_id = sim::IdAllocator::kFirst + sim::IdAllocator::kBlock;
-        things.things.push_back({
+        sim::ObjectsKept objects;
+        objects.next_id = sim::IdAllocator::kFirst + sim::IdAllocator::kBlock;
+        objects.objects.push_back({
             .id = sim::IdAllocator::kFirst,
             .kind = "asks",
             .owner = 0,
@@ -1864,7 +1864,7 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
                 {{"ask", std::string("replace")}, {"seed", kSeed}, {"site", 1.0}, {"wait", 60.0}},
             .velocity = {},
         });
-        things.things.push_back({
+        objects.objects.push_back({
             .id = sim::IdAllocator::kFirst + 1,
             .kind = "asks",
             .owner = 0,
@@ -1872,7 +1872,7 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
             .carrying = {{"ask", std::string("unplace")}, {"site", 2.0}, {"wait", 120.0}},
             .velocity = {},
         });
-        opened->state.things = std::move(things);
+        opened->state.objects = std::move(objects);
         const auto kinds = [] {
             sim::Kinds all = game::kinds();
             all.emplace("asks", std::make_unique<Asks>());
@@ -1958,11 +1958,11 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
     expect(places.next() >= 3, "and no site to come is given the number of the one that went");
     // The keys and doors there are, are those of the site there is, as it
     // now is.
-    const std::vector<std::string> things = kept_things(*again->state.store);
+    const std::vector<std::string> objects = kept_objects(*again->state.store);
     const auto count_of = [&](std::string_view kind) {
         return static_cast<std::size_t>(
-            std::ranges::count_if(things, [&](const std::string& thing) {
-                return thing.find(std::format(" {} ", kind)) != std::string::npos;
+            std::ranges::count_if(objects, [&](const std::string& object) {
+                return object.find(std::format(" {} ", kind)) != std::string::npos;
             }));
     };
     std::size_t locks = 0;
@@ -1973,7 +1973,7 @@ void checks_placed(const std::shared_ptr<const land::MapLand>& map,
     expect(one != nullptr && locks > 0 && count_of("door") == locks && count_of("key") == locks &&
                count_of("site") == places.sites().size() && count_of("asks") == 0,
            "the keys and doors of what was there went with it, and those of what is there now "
-           "are there, with the thing that stands for each site");
+           "are there, with the object that stands for each site");
 }
 
 // A world for a planner of the checks' own, with one player in it who
@@ -2069,7 +2069,7 @@ void checks_planner(const std::shared_ptr<const land::MapLand>& map,
 }
 
 // What a player has done is by what the rules of the simulation say, and by
-// nothing the host sees for itself: the thing that stands for a site says
+// nothing the host sees for itself: the object that stands for a site says
 // who goes into its dungeon, and who has come out of its way out. It
 // counts whichever site it is; and going into one has another placed near.
 void checks_done(const std::shared_ptr<const land::MapLand>& map,

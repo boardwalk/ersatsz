@@ -1,8 +1,8 @@
 #pragma once
 
 #include "land/land.h"
-#include "sim/thing.h"
-#include "sim/things.h"
+#include "sim/object.h"
+#include "sim/objects.h"
 #include "world/level.h"
 #include "world/pieces.h"
 #include "world/position.h"
@@ -34,12 +34,12 @@
 // column's partition, which steps it on the next: it loses no time at the
 // line.
 //
-// What changes is the characters and the things (sim/thing.h): whatever
+// What changes is the characters and the objects (sim/object.h): whatever
 // else is in the world, each with a rule of its kind that has a turn every
 // tick, and each partition with a rule of its own. Those are the world's,
 // the same for every character: a door that is gone is gone for all of
 // them. The ground and what has been placed follow from the world and from
-// where the characters are. What a character or a thing does to another is
+// where the characters are. What a character or an object does to another is
 // asked for in its turn and done as the tick ends, and a body comes up
 // against another as it stood when the tick began, so that it makes no
 // difference which partition anything is in.
@@ -80,9 +80,9 @@ constexpr std::uint8_t kFlying = 1;
     return later;
 }
 
-// Which character: a player's character is a thing, and has a thing's id,
+// Which character: a player's character is an object, and has an object's id,
 // given it by whoever puts it in the simulation.
-using CharacterId = ThingId;
+using CharacterId = ObjectId;
 
 // What each character is asked for on one tick. One that is asked for
 // nothing does as it would with nothing held.
@@ -187,14 +187,14 @@ struct Placed {
 // placed, but only between ticks.
 using Nearby = std::function<Placed(world::Cell low, world::Cell high)>;
 
-// Everything that changes in a simulation: its things, and its characters,
-// among them the bodies of the things that walk. The ground is not here:
+// Everything that changes in a simulation: its objects, and its characters,
+// among them the bodies of the objects that walk. The ground is not here:
 // it follows from the world's pieces and from where the characters are.
 struct Snapshot {
     std::uint64_t tick = 0;
-    // The things that are not players' characters, and all that goes with
+    // The objects that are not players' characters, and all that goes with
     // them.
-    ThingsKept things;
+    ObjectsKept objects;
     struct Character {
         CharacterId id = 0;
         // The column its partition is of, which it is measured from: a
@@ -210,17 +210,17 @@ struct Snapshot {
 };
 
 // A column of sectors, whole: all of a simulation that is over it. The
-// things there are over it (ColumnThings), and the characters, among them
-// the bodies of the things that walk, lowest id first.
+// objects there are over it (ColumnObjects), and the characters, among them
+// the bodies of the objects that walk, lowest id first.
 //
 // It is what one that holds only part of a simulation holds it in: the
 // columns that are awake fall into groups that have nothing to do with
-// each other within a tick (sim/things.h), so a simulation that has every
+// each other within a tick (sim/objects.h), so a simulation that has every
 // column of a group, as whole as the other has them, takes the group's
 // ticks as the other does. A column is put in whole (Simulation::put),
 // and is then exactly what was given; and it is dropped.
 struct Whole {
-    ColumnThings things;
+    ColumnObjects objects;
     std::vector<Snapshot::Character> characters;
 };
 
@@ -251,9 +251,9 @@ public:
     // that one leads, and goes on as it was going, turned as the portal
     // turns.
     //
-    // With `kinds`, there are things beside the characters (sim/thing.h),
+    // With `kinds`, there are objects beside the characters (sim/object.h),
     // each driven by the rule of its kind, and each partition has the
-    // rule called "partition". A thing that carries a box (kBox) is solid
+    // rule called "partition". An object that carries a box (kBox) is solid
     // and still.
     //
     // With `nearby`, what has been placed is there as well as the pieces
@@ -272,12 +272,12 @@ public:
     Simulation(Simulation&&) noexcept;
     Simulation& operator=(Simulation&&) noexcept;
 
-    // Has the things that are not players' characters be these: as a world
+    // Has the objects that are not players' characters be these: as a world
     // that was kept is taken up again. And has what is over the columns
     // at rest be kept by `keeper`, which must outlive this, and not in the
     // simulation's own memory (sim::Keeper). By whoever makes the
     // simulation, before anything else.
-    void carry(const ThingsKept& things);
+    void carry(const ObjectsKept& objects);
     void kept_by(Keeper& keeper);
 
     // Puts in what is kept of a column that is about to wake, for a
@@ -314,19 +314,19 @@ public:
     // rule hears in its next turn. Between ticks.
     void tell(const world::Position& at, std::string what, Values with = {});
 
-    // The world gives a thing to lie at a place, whoever had it. Between
+    // The world gives an object to lie at a place, whoever had it. Between
     // ticks.
-    void lay(ThingId thing, const world::Position& at);
+    void lay(ObjectId object, const world::Position& at);
 
     // Puts a character in, standing at `spawn`, holding what is given: for
     // one that comes into the world, or back into it with what it held
     // when it was taken out. Between ticks.
-    void add(CharacterId id, const world::Position& spawn, std::vector<Thing> holding = {});
+    void add(CharacterId id, const world::Position& spawn, std::vector<Object> holding = {});
     // Takes a character out, and gives everything it holds, all the way
     // down, which goes out with it. Whoever keeps that, to put in with it
     // again, has it be away; whoever does not has destroyed it, and all it
     // held. Between ticks.
-    [[nodiscard]] std::vector<Thing> remove(CharacterId id);
+    [[nodiscard]] std::vector<Object> remove(CharacterId id);
     // Has a character be in these modes and no others. Between ticks.
     void mode(CharacterId id, std::uint8_t modes);
 
@@ -342,7 +342,7 @@ public:
 
     [[nodiscard]] std::uint64_t tick() const;
     // The players' characters that are in, lowest id first; and whether a
-    // character is in, or a thing that walks has its body, which is seen
+    // character is in, or an object that walks has its body, which is seen
     // as a character is (character()).
     [[nodiscard]] std::vector<CharacterId> characters() const;
     [[nodiscard]] bool has(CharacterId id) const;
@@ -351,18 +351,18 @@ public:
     [[nodiscard]] std::uint32_t falls(CharacterId id) const;
     // Times a character has gone through a portal.
     [[nodiscard]] std::uint32_t portals(CharacterId id) const;
-    // Every thing that is not a player's character, awake or at rest,
+    // Every object that is not a player's character, awake or at rest,
     // lying or held, lowest id first: one that is held is given no place.
-    // What a thing or a character itself holds, lowest id first; and
+    // What an object or a character itself holds, lowest id first; and
     // everything it holds, all the way down, as it would go out with it.
-    // And what a thing carries by a name, if it does.
-    [[nodiscard]] std::vector<Seen> things() const;
-    [[nodiscard]] std::vector<Seen> held(ThingId by) const;
-    [[nodiscard]] std::vector<Thing> holding(ThingId by) const;
+    // And what an object carries by a name, if it does.
+    [[nodiscard]] std::vector<Seen> objects() const;
+    [[nodiscard]] std::vector<Seen> held(ObjectId by) const;
+    [[nodiscard]] std::vector<Object> holding(ObjectId by) const;
     // Every column that has anything over it, as it would go to rest: for
     // keeping those that are awake.
     [[nodiscard]] std::vector<Rested> columns() const;
-    [[nodiscard]] const Value* carried(ThingId id, std::string_view name) const;
+    [[nodiscard]] const Value* carried(ObjectId id, std::string_view name) const;
 
     // How far straight down the ground is from a point near a character,
     // in the ground gathered round it, if it is within `reach`. Zero if the

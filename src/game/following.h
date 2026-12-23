@@ -28,7 +28,7 @@ sim::Nearby placed_near(const places::Places& places);
 // a map that the level's land is made from, for as long as this is.
 class Following {
 public:
-    // With the rules of the kinds of thing there are: as the host has them.
+    // With the rules of the kinds of object there are: as the host has them.
     Following(world::Level level, sim::Kinds kinds);
 
     // One thing done between ticks. False if it cannot be: a site that is

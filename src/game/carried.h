@@ -106,7 +106,7 @@ struct Added {
     static constexpr std::string_view kName = "added";
     sim::CharacterId character = 0;
     world::Position spawn;
-    std::vector<sim::Thing> holding;
+    std::vector<sim::Object> holding;
 };
 // A character taken out, and all it holds with it. It is away, if the
 // host keeps it and what it holds to put in again, and destroyed if not:
@@ -115,20 +115,20 @@ struct Removed {
     static constexpr std::string_view kName = "removed";
     sim::CharacterId character = 0;
 };
-// A thing given to lie at a place, whoever had it.
+// An object given to lie at a place, whoever had it.
 struct Laid {
     static constexpr std::string_view kName = "laid";
-    sim::ThingId thing = 0;
+    sim::ObjectId object = 0;
     world::Position at;
 };
 // What a column of sectors that was at rest wakes with, at the next tick:
-// what its partition's rule carries, and the things over it. Whoever
+// what its partition's rule carries, and the objects over it. Whoever
 // follows keeps nothing of a column at rest, and is given it so.
 struct Woke {
     static constexpr std::string_view kName = "woke";
     world::Sector column;
     sim::Values carrying;
-    std::vector<sim::Thing> things;
+    std::vector<sim::Object> objects;
 };
 // Something the world said to the partition over a place, which its rule
 // hears in its next turn.
@@ -152,7 +152,7 @@ struct Unsited {
     static constexpr std::string_view kName = "unsited";
     std::uint32_t number = 0;
 };
-// A column of sectors handed more ids to give the things made over it,
+// A column of sectors handed more ids to give the objects made over it,
 // as a tick begins: by the host alone, which tells of each.
 struct Granted {
     static constexpr std::string_view kName = "granted";

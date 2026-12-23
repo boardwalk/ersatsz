@@ -61,9 +61,9 @@ world::Vec3 from_jolt(JPH::Vec3 value) {
     return {value.GetX(), value.GetY(), value.GetZ()};
 }
 
-// Whether a character is a thing that walks, and not a player's: by its
+// Whether a character is an object that walks, and not a player's: by its
 // id, which was a partition's to give.
-bool is_thing(CharacterId id) {
+bool is_object(CharacterId id) {
     return id >= IdAllocator::kFirst;
 }
 
@@ -200,12 +200,12 @@ struct Shared {
         JPH::Ref<JPH::CharacterVirtualSettings> settings =
             new JPH::CharacterVirtualSettings(*character);
         // The physics engine knows a character by a shorter number. Those
-        // of players' characters are low, and fit; a thing's is folded
+        // of players' characters are low, and fit; an object's is folded
         // into the upper half of them, where it is no player's.
         const std::uint64_t folded = (id ^ (id >> 32U)) * 0x9E3779B1U;
         settings->mID = JPH::CharacterID(
-            is_thing(id) ? 0x80000000U | static_cast<std::uint32_t>((folded >> 16U) & 0x7FFFFFFFU)
-                         : static_cast<std::uint32_t>(id));
+            is_object(id) ? 0x80000000U | static_cast<std::uint32_t>((folded >> 16U) & 0x7FFFFFFFU)
+                          : static_cast<std::uint32_t>(id));
         return settings;
     }
 
@@ -612,7 +612,7 @@ public:
         }
     }
 
-    // The things that are solid and still, here or beside here, are these:
+    // The objects that are solid and still, here or beside here, are these:
     // their bodies are made again if they are not the ones there were.
     void stills(std::vector<Still> stills) {
         if (stills != stills_) {
@@ -621,7 +621,7 @@ public:
         }
     }
 
-    // Makes the still things' bodies be there, and no others. Every one is
+    // Makes the still objects' bodies be there, and no others. Every one is
     // taken away and put back, in the same order and with the same IDs
     // whatever was there before, as the made ground is, so that the physics
     // engine is left the same however it got here. The IDs come after
@@ -696,15 +696,15 @@ public:
 
     // One tick for the characters here, lowest id first: each is moved,
     // as its player asks or as its own rule said.
-    void step(const Inputs& inputs, Things& things) {
+    void step(const Inputs& inputs, Objects& objects) {
         std::vector<world::Vec3> before;
         before.reserve(characters_.size());
         for (Character& character : characters_) {
             before.push_back(from_jolt(character.body->GetPosition()));
             Held held(*this, character);
-            // A thing that walks goes as its rule said in its turn.
-            if (is_thing(character.id)) {
-                step_character(character.controller, held, walking(things.going(character.id)),
+            // An object that walks goes as its rule said in its turn.
+            if (is_object(character.id)) {
+                step_character(character.controller, held, walking(objects.going(character.id)),
                                fall_ends_);
                 continue;
             }
@@ -1013,7 +1013,7 @@ private:
     std::vector<std::uint64_t> groups_;
     // How low the lowest piece of the made ground is, in cells.
     std::int32_t lowest_made_ = std::numeric_limits<std::int32_t>::max();
-    // The portals of what has been placed that are gathered; and the things
+    // The portals of what has been placed that are gathered; and the objects
     // that are solid and still, here or beside here.
     std::vector<world::Portal> placed_portals_;
     std::vector<Still> stills_;
@@ -1033,36 +1033,36 @@ public:
     State(const std::vector<world::Piece>& pieces, Ground ground,
           std::vector<world::Portal> portals, Nearby nearby, Kinds kinds)
         : shared_(pieces, std::move(ground), std::move(nearby), std::move(portals)),
-          things_(std::move(kinds)) {}
+          objects_(std::move(kinds)) {}
 
     void tell(const world::Position& at, std::string what, Values with) {
-        things_.tell(at, std::move(what), std::move(with));
+        objects_.tell(at, std::move(what), std::move(with));
     }
 
-    void carry(const ThingsKept& things) {
-        things_.restore(things);
+    void carry(const ObjectsKept& objects) {
+        objects_.restore(objects);
         gather();
     }
 
     void kept_by(Keeper& keeper) {
-        things_.kept_by(keeper);
+        objects_.kept_by(keeper);
     }
 
     void wake(Rested rested) {
-        things_.wake(std::move(rested));
+        objects_.wake(std::move(rested));
         gather();
     }
 
-    [[nodiscard]] const Things& things() const {
-        return things_;
+    [[nodiscard]] const Objects& objects() const {
+        return objects_;
     }
 
-    void lay(ThingId thing, const world::Position& at) {
-        things_.lay(thing, at);
+    void lay(ObjectId object, const world::Position& at) {
+        objects_.lay(object, at);
         gather();
     }
 
-    void add(CharacterId id, const world::Position& spawn, std::vector<Thing> holding) {
+    void add(CharacterId id, const world::Position& spawn, std::vector<Object> holding) {
         if (where_.contains(id)) {
             throw std::invalid_argument("a character is in the simulation already");
         }
@@ -1071,29 +1071,29 @@ public:
         Partition& partition = partition_of(column);
         partition.add(id, world::from_to(partition.origin(), at));
         where_[id] = column;
-        things_.hold(id, std::move(holding));
+        objects_.hold(id, std::move(holding));
         gather();
     }
 
-    std::vector<Thing> remove(CharacterId id) {
+    std::vector<Object> remove(CharacterId id) {
         const world::Sector column = where_.at(id);
         partitions_.at(column)->remove(id);
         where_.erase(id);
         drop_empty();
         gather();
-        return things_.take_held(id);
+        return objects_.take_held(id);
     }
 
     void mode(CharacterId id, std::uint8_t modes) {
         partitions_.at(where_.at(id))->character(id).controller.modes = modes;
     }
 
-    // The players' characters as they stand, for the things to see.
+    // The players' characters as they stand, for the objects to see.
     [[nodiscard]] std::vector<Seen> standing_players() const {
         std::vector<Seen> characters;
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->characters()) {
-                if (is_thing(character.id)) {
+                if (is_object(character.id)) {
                     continue;
                 }
                 const CharacterView view = partition->view(character);
@@ -1109,15 +1109,15 @@ public:
     }
 
     void given_ids() {
-        things_.given_ids();
+        objects_.given_ids();
     }
 
     void grant(world::Sector column, IdRange range) {
-        things_.grant(column, range);
+        objects_.grant(column, range);
     }
 
     void granting(std::function<void(world::Sector, IdRange)> granted) {
-        things_.granting(std::move(granted));
+        objects_.granting(std::move(granted));
     }
 
     void step(const Inputs& inputs, const Rules& rules) {
@@ -1132,15 +1132,15 @@ public:
         for (const auto& [column, partition] : partitions_) {
             partition->meet(rules.characters_collide ? &standing : nullptr);
         }
-        // The things have their turns, with the characters as they stand
+        // The objects have their turns, with the characters as they stand
         // for them to see; then the characters are moved.
         crossed_.clear();
-        things_.begin(standing_players());
-        things_.take_turns();
+        objects_.begin(standing_players());
+        objects_.take_turns();
         for (const auto& [column, partition] : partitions_) {
-            partition->step(inputs, things_);
+            partition->step(inputs, objects_);
         }
-        things_.end();
+        objects_.end();
         // Whatever has ended the tick over another column is handed to that
         // column's partition: in the order of the columns left, and of the
         // characters in each.
@@ -1158,13 +1158,13 @@ public:
                 crossed_.emplace_back(each.from, column);
             }
         }
-        std::ranges::copy(things_.crossed(), std::back_inserter(crossed_));
-        // A thing that walks is where its body has got to.
+        std::ranges::copy(objects_.crossed(), std::back_inserter(crossed_));
+        // An object that walks is where its body has got to.
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->characters()) {
-                if (is_thing(character.id)) {
+                if (is_object(character.id)) {
                     const CharacterView view = partition->view(character);
-                    things_.moved(character.id, view.feet, view.velocity);
+                    objects_.moved(character.id, view.feet, view.velocity);
                 }
             }
         }
@@ -1189,7 +1189,7 @@ public:
     [[nodiscard]] Snapshot save() const {
         Snapshot snapshot;
         snapshot.tick = tick_;
-        snapshot.things = things_.save();
+        snapshot.objects = objects_.save();
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->characters()) {
                 snapshot.characters.push_back({
@@ -1209,7 +1209,7 @@ public:
             partition->clear();
         }
         where_.clear();
-        things_.restore(snapshot.things);
+        objects_.restore(snapshot.objects);
         bool restored = true;
         for (const Snapshot::Character& character : snapshot.characters) {
             restored = partition_of(character.column).add(character) && restored;
@@ -1222,11 +1222,11 @@ public:
     }
 
     // The players' characters over a column, lowest id first.
-    [[nodiscard]] std::vector<ThingId> players_over(world::Sector column) const {
-        std::vector<ThingId> players;
+    [[nodiscard]] std::vector<ObjectId> players_over(world::Sector column) const {
+        std::vector<ObjectId> players;
         if (const auto found = partitions_.find(column); found != partitions_.end()) {
             for (const Character& character : found->second->characters()) {
-                if (!is_thing(character.id)) {
+                if (!is_object(character.id)) {
                     players.push_back(character.id);
                 }
             }
@@ -1254,7 +1254,7 @@ public:
 
     [[nodiscard]] std::vector<world::Sector> occupied() const {
         std::set<world::Sector> all;
-        for (const world::Sector column : things_.occupied()) {
+        for (const world::Sector column : objects_.occupied()) {
             all.insert(column);
         }
         for (const auto& [column, partition] : partitions_) {
@@ -1264,20 +1264,20 @@ public:
     }
 
     [[nodiscard]] std::vector<world::Sector> waking() const {
-        const std::set<world::Sector> awake = things_.waking(standing_players());
+        const std::set<world::Sector> awake = objects_.waking(standing_players());
         return {awake.begin(), awake.end()};
     }
 
     [[nodiscard]] Whole whole(world::Sector column) const {
         return {
-            .things = things_.over(column, players_over(column)),
+            .objects = objects_.over(column, players_over(column)),
             .characters = kept_over(column),
         };
     }
 
     // Takes out whatever is over a column.
     void clear(world::Sector column) {
-        things_.drop_over(column, players_over(column));
+        objects_.drop_over(column, players_over(column));
         if (const auto found = partitions_.find(column); found != partitions_.end()) {
             for (const Snapshot::Character& character : kept_over(column)) {
                 found->second->remove(character.id);
@@ -1293,20 +1293,20 @@ public:
     }
 
     void put(Whole all) {
-        const world::Sector column = all.things.column;
+        const world::Sector column = all.objects.column;
         clear(column);
-        std::vector<ThingId> players;
+        std::vector<ObjectId> players;
         for (const Snapshot::Character& character : all.characters) {
             // One that was somewhere else is there no longer.
             if (const auto was = where_.find(character.id); was != where_.end()) {
                 partitions_.at(was->second)->remove(character.id);
                 where_.erase(was);
             }
-            if (!is_thing(character.id)) {
+            if (!is_object(character.id)) {
                 players.push_back(character.id);
             }
         }
-        things_.put_over(std::move(all.things), players);
+        objects_.put_over(std::move(all.objects), players);
         for (Snapshot::Character& character : all.characters) {
             character.column = column;
             static_cast<void>(partition_of(column).add(character));
@@ -1321,7 +1321,7 @@ public:
     }
 
     [[nodiscard]] std::uint64_t hash(world::Sector column) const {
-        std::uint64_t hash = things_.hash_over(kHashBegun, column, players_over(column));
+        std::uint64_t hash = objects_.hash_over(kHashBegun, column, players_over(column));
         for (const Snapshot::Character& character : kept_over(column)) {
             const Controller& controller = character.controller;
             hash = hash_bytes(hash, character.id, 8);
@@ -1365,7 +1365,7 @@ public:
     [[nodiscard]] std::vector<CharacterId> characters() const {
         std::vector<CharacterId> ids;
         for (const auto& [id, column] : where_) {
-            if (!is_thing(id)) {
+            if (!is_object(id)) {
                 ids.push_back(id);
             }
         }
@@ -1390,17 +1390,17 @@ private:
         return *partition;
     }
 
-    // Has every thing that walks and is awake have a body, where it is,
-    // and no other thing have one: lowest id first.
+    // Has every object that walks and is awake have a body, where it is,
+    // and no other object have one: lowest id first.
     void embody() {
-        const std::vector<std::pair<ThingId, world::Position>> walking = things_.walking();
-        const auto walks = [&](ThingId id) {
+        const std::vector<std::pair<ObjectId, world::Position>> walking = objects_.walking();
+        const auto walks = [&](ObjectId id) {
             const auto at = std::ranges::lower_bound(walking, id, {},
                                                      [](const auto& each) { return each.first; });
             return at != walking.end() && at->first == id;
         };
         for (auto each = where_.begin(); each != where_.end();) {
-            if (is_thing(each->first) && !walks(each->first)) {
+            if (is_object(each->first) && !walks(each->first)) {
                 partitions_.at(each->second)->remove(each->first);
                 each = where_.erase(each);
             } else {
@@ -1443,15 +1443,15 @@ private:
             std::erase_if(shared_.groups,
                           [&](const auto& each) { return !groups.contains(each.first); });
         }
-        // And each has the still things that are near it, as they are now.
+        // And each has the still objects that are near it, as they are now.
         for (const auto& [column, partition] : partitions_) {
-            partition->stills(things_.stills_near(column));
+            partition->stills(objects_.stills_near(column));
         }
     }
 
     Shared shared_;
-    // The things that are not characters.
-    Things things_;
+    // The objects that are not characters.
+    Objects objects_;
     // The partitions there are, by column, and the column each character
     // is over.
     std::map<world::Sector, std::unique_ptr<Partition>> partitions_;
@@ -1470,8 +1470,8 @@ Simulation::~Simulation() = default;
 Simulation::Simulation(Simulation&&) noexcept = default;
 Simulation& Simulation::operator=(Simulation&&) noexcept = default;
 
-void Simulation::carry(const ThingsKept& things) {
-    state_->carry(things);
+void Simulation::carry(const ObjectsKept& objects) {
+    state_->carry(objects);
 }
 
 void Simulation::kept_by(Keeper& keeper) {
@@ -1483,22 +1483,22 @@ void Simulation::wake(Rested rested) {
 }
 
 std::vector<Rested> Simulation::columns() const {
-    return state_->things().columns();
+    return state_->objects().columns();
 }
 
 void Simulation::tell(const world::Position& at, std::string what, Values with) {
     state_->tell(at, std::move(what), std::move(with));
 }
 
-void Simulation::lay(ThingId thing, const world::Position& at) {
-    state_->lay(thing, at);
+void Simulation::lay(ObjectId object, const world::Position& at) {
+    state_->lay(object, at);
 }
 
-void Simulation::add(CharacterId id, const world::Position& spawn, std::vector<Thing> holding) {
+void Simulation::add(CharacterId id, const world::Position& spawn, std::vector<Object> holding) {
     state_->add(id, spawn, std::move(holding));
 }
 
-std::vector<Thing> Simulation::remove(CharacterId id) {
+std::vector<Object> Simulation::remove(CharacterId id) {
     return state_->remove(id);
 }
 
@@ -1538,20 +1538,20 @@ std::uint32_t Simulation::portals(CharacterId id) const {
     return state_->character(id).controller.portals;
 }
 
-std::vector<Seen> Simulation::held(ThingId by) const {
-    return state_->things().held(by);
+std::vector<Seen> Simulation::held(ObjectId by) const {
+    return state_->objects().held(by);
 }
 
-std::vector<Thing> Simulation::holding(ThingId by) const {
-    return state_->things().holding(by);
+std::vector<Object> Simulation::holding(ObjectId by) const {
+    return state_->objects().holding(by);
 }
 
-std::vector<Seen> Simulation::things() const {
-    return state_->things().all();
+std::vector<Seen> Simulation::objects() const {
+    return state_->objects().all();
 }
 
-const Value* Simulation::carried(ThingId id, std::string_view name) const {
-    return state_->things().carried(id, name);
+const Value* Simulation::carried(ObjectId id, std::string_view name) const {
+    return state_->objects().carried(id, name);
 }
 
 std::optional<float> Simulation::ground_below(CharacterId id, const world::Position& from,
@@ -1617,7 +1617,7 @@ void Simulation::drop(world::Sector column) {
 }
 
 const std::vector<Message>& Simulation::said() const {
-    return state_->things().said();
+    return state_->objects().said();
 }
 
 std::vector<std::pair<world::Sector, world::Sector>> Simulation::crossed() const {

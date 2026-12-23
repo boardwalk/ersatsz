@@ -51,7 +51,7 @@ about 0.1 ms of GPU culling.
 on the GPU, a slot each, from when something is put in the scene until it is
 taken out. The renderer's interface gains putting an instance in, changing
 it and taking it out, by an id; a frame no longer lists every instance.
-What stands still is written once. What moves (the character, things, doors)
+What stands still is written once. What moves (the character, objects, doors)
 has its slot written in the frames it moves, with where it was the frame
 before for motion. One path for everything: nothing is drawn by a list made
 afresh on the CPU each frame. A slot holds:
@@ -155,7 +155,7 @@ in Tracy in the profile build; Tracy's GPU zones gain the cull.
    As built: each seat takes two bits, its screen's and what is seen
    through its doorways, and keeps what it draws in `view::Kept` lists
    (pieces, buried ground, the character, its copy on this side of a
-   doorway, things and other characters, the copy coming out of the far
+   doorway, objects and other characters, the copy coming out of the far
    side, doorways), given whole as each frame's scene is made. A tile of
    ground is put in once, with the bits of every seat that draws it. The
    cut's boxes are the renderer's own slots, written each frame and in no

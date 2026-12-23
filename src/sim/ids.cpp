@@ -5,7 +5,7 @@
 
 namespace sim {
 
-ThingId Ids::take() {
+ObjectId Ids::take() {
     while (!ranges_.empty() && ranges_.front().size() == 0) {
         ranges_.erase(ranges_.begin());
     }
@@ -86,7 +86,7 @@ void IdAllocator::take_back(const std::vector<IdRange>& ranges) {
     }
 }
 
-void IdAllocator::restore(ThingId next, std::vector<IdRange> free) {
+void IdAllocator::restore(ObjectId next, std::vector<IdRange> free) {
     next_ = next;
     free_ = std::move(free);
 }

@@ -48,4 +48,4 @@ metadata:
 - Agreed: any dungeon counts, in any order, whoever it was placed for, so players together share what is near. I said `AHEAD` might have to grow with the players near if a group runs out.
 - Added by me beyond the draft: `player.flying` (no turns while flying, or an admin would leave dungeons all along), `spot.faces`, and the seconds to wait.
 - Measured, level land: walking 4.2 km past everything, 4 more were placed, all in plain sight; worst tick 3.2 ms.
-- Next: a small settlement as the second kind.
+- A small settlement as the second kind was next; paused by the user 2026-12-23 until it has a reason ([[objects-and-inventory]]).

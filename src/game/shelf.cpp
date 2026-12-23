@@ -25,7 +25,7 @@ std::string key_of(world::Sector column) {
 }
 
 bool empty(const sim::Rested& rested) {
-    return rested.carrying.empty() && rested.things.empty();
+    return rested.carrying.empty() && rested.objects.empty();
 }
 
 } // namespace
@@ -37,7 +37,7 @@ sim::Rested Shelf::kept_of(world::Sector column) {
     if (const auto here = resting_.find(column); here != resting_.end()) {
         return here->second;
     }
-    sim::Rested kept{.column = column, .carrying = {}, .things = {}};
+    sim::Rested kept{.column = column, .carrying = {}, .objects = {}};
     const std::optional<std::string> bytes =
         store_ != nullptr ? store_->get(key_of(column)) : std::nullopt;
     if (!bytes) {
@@ -46,9 +46,9 @@ sim::Rested Shelf::kept_of(world::Sector column) {
     stored_.insert(column);
     const std::optional<record::Value> value = record::value_of_cbor(*bytes);
     if (!value || !record::read(*value, kept)) {
-        logging::error(kLog, "what is kept of the things at {} east, {} south cannot be read",
+        logging::error(kLog, "what is kept of the objects at {} east, {} south cannot be read",
                        column.x, column.z);
-        return {.column = column, .carrying = {}, .things = {}};
+        return {.column = column, .carrying = {}, .objects = {}};
     }
     kept.column = column;
     return kept;
@@ -69,11 +69,11 @@ sim::Rested Shelf::wake(world::Sector column) {
 void Shelf::rest(sim::Rested rested, bool whole) {
     const world::Sector column = rested.column;
     if (!whole) {
-        // Things that have come to be over a column at rest, beside what
+        // Objects that have come to be over a column at rest, beside what
         // is kept of it.
         sim::Rested kept = kept_of(column);
-        std::ranges::move(rested.things, std::back_inserter(kept.things));
-        std::ranges::sort(kept.things, {}, &sim::Thing::id);
+        std::ranges::move(rested.objects, std::back_inserter(kept.objects));
+        std::ranges::sort(kept.objects, {}, &sim::Object::id);
         resting_[column] = std::move(kept);
         unkept_.insert(column);
         return;
@@ -112,18 +112,18 @@ void Shelf::keep(store::Batch& batch, const std::vector<sim::Rested>& in_simulat
             put(each);
             continue;
         }
-        // Things that have come to be over a column at rest, and are not
+        // Objects that have come to be over a column at rest, and are not
         // yet handed over: written with what is kept of it. What is here
         // of it changes when they are handed over, and is put down then.
         sim::Rested kept = kept_of(each.column);
-        std::ranges::copy(each.things, std::back_inserter(kept.things));
-        std::ranges::sort(kept.things, {}, &sim::Thing::id);
+        std::ranges::copy(each.objects, std::back_inserter(kept.objects));
+        std::ranges::sort(kept.objects, {}, &sim::Object::id);
         put(kept);
         merged.insert(each.column);
     }
     for (const world::Sector column : awake_) {
         if (!seen.contains(column)) {
-            put({.column = column, .carrying = {}, .things = {}});
+            put({.column = column, .carrying = {}, .objects = {}});
         }
     }
     for (const world::Sector column : std::exchange(unkept_, {})) {

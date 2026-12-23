@@ -77,15 +77,15 @@ Turn& turn_of(lua_State* L) {
     return *turn;
 }
 
-// A thing's handle is its id, as a pointer that points nowhere.
-void push_thing(lua_State* L, ThingId id) {
+// An object's handle is its id, as a pointer that points nowhere.
+void push_object(lua_State* L, ObjectId id) {
     // NOLINTNEXTLINE(performance-no-int-to-ptr): the id is carried, not pointed at.
     lua_pushlightuserdata(L, reinterpret_cast<void*>(static_cast<std::uintptr_t>(id)));
 }
 
-ThingId thing_at(lua_State* L, int index) {
+ObjectId object_at(lua_State* L, int index) {
     luaL_checktype(L, index, LUA_TLIGHTUSERDATA);
-    return static_cast<ThingId>(reinterpret_cast<std::uintptr_t>(lua_tolightuserdata(L, index)));
+    return static_cast<ObjectId>(reinterpret_cast<std::uintptr_t>(lua_tolightuserdata(L, index)));
 }
 
 void push_value(lua_State* L, const Value& value) {
@@ -97,8 +97,8 @@ void push_value(lua_State* L, const Value& value) {
         lua_pushlstring(L, text->data(), text->size());
     } else if (const auto* metres = std::get_if<world::Vec3>(&value)) {
         lua_pushvector(L, metres->x, metres->y, metres->z);
-    } else if (const Ref* thing = std::get_if<Ref>(&value)) {
-        push_thing(L, thing->id);
+    } else if (const Ref* object = std::get_if<Ref>(&value)) {
+        push_object(L, object->id);
     } else if (const auto* place = std::get_if<world::Position>(&value)) {
         void* made = lua_newuserdatatagged(L, sizeof(world::Position), kPlaceTag);
         new (made) world::Position(*place);
@@ -107,8 +107,8 @@ void push_value(lua_State* L, const Value& value) {
     }
 }
 
-// What a script gave, as a value: an error if it is none of the things a
-// thing may carry.
+// What a script gave, as a value: an error if it is none of the things an
+// object may carry.
 Value value_at(lua_State* L, int index) {
     switch (lua_type(L, index)) {
     case LUA_TNIL:
@@ -127,7 +127,7 @@ Value value_at(lua_State* L, int index) {
         return world::Vec3(metres[0], metres[1], metres[2]); // NOLINT(*-pointer-arithmetic)
     }
     case LUA_TLIGHTUSERDATA:
-        return Ref{.id = thing_at(L, index)};
+        return Ref{.id = object_at(L, index)};
     case LUA_TUSERDATA:
         if (const void* place = lua_touserdatatagged(L, index, kPlaceTag)) {
             return *static_cast<const world::Position*>(place);
@@ -136,7 +136,7 @@ Value value_at(lua_State* L, int index) {
     default:
         break;
     }
-    luaL_error(L, "a thing carries a truth, a number, text, a vector, a thing or a place");
+    luaL_error(L, "an object carries a truth, a number, text, a vector, an object or a place");
 }
 
 // A table of values by name, as values: nothing for no table.
@@ -157,23 +157,23 @@ Values values_at(lua_State* L, int index) {
 }
 
 // self:go(velocity)
-int thing_go(lua_State* L) {
+int object_go(lua_State* L) {
     Turn& turn = turn_of(L);
-    if (thing_at(L, 1) != turn.self()) {
-        luaL_error(L, "a thing moves only itself");
+    if (object_at(L, 1) != turn.self()) {
+        luaL_error(L, "an object moves only itself");
     }
     const float* metres = luaL_checkvector(L, 2);
     turn.go(world::Vec3(metres[0], metres[1], metres[2])); // NOLINT(*-pointer-arithmetic)
     return 0;
 }
 
-// thing.NAME
-int thing_index(lua_State* L) {
+// object.NAME
+int object_index(lua_State* L) {
     const Turn& turn = turn_of(L);
-    const ThingId id = thing_at(L, 1);
+    const ObjectId id = object_at(L, 1);
     const std::string_view name = luaL_checkstring(L, 2);
     if (name == "go") {
-        lua_pushcfunction(L, thing_go, "go");
+        lua_pushcfunction(L, object_go, "go");
         return 1;
     }
     if (name == "kind" || name == "velocity" || name == "owner") {
@@ -183,7 +183,7 @@ int thing_index(lua_State* L) {
         } else if (name == "kind") {
             lua_pushlstring(L, seen->kind.data(), seen->kind.size());
         } else if (name == "owner") {
-            push_thing(L, seen->owner);
+            push_object(L, seen->owner);
         } else {
             lua_pushvector(L, seen->velocity.x, seen->velocity.y, seen->velocity.z);
         }
@@ -194,52 +194,52 @@ int thing_index(lua_State* L) {
     return 1;
 }
 
-// thing.NAME = value
-int thing_newindex(lua_State* L) {
+// object.NAME = value
+int object_newindex(lua_State* L) {
     Turn& turn = turn_of(L);
-    const ThingId id = thing_at(L, 1);
+    const ObjectId id = object_at(L, 1);
     const char* name = luaL_checkstring(L, 2);
     const std::string_view given = name;
     if (given == "go" || given == "kind" || given == "velocity" || given == "owner") {
-        luaL_error(L, "a thing's %s is not something it carries", name);
+        luaL_error(L, "an object's %s is not something it carries", name);
     }
     turn.carry(id, given, value_at(L, 3));
     return 0;
 }
 
-int thing_tostring(lua_State* L) {
-    const std::string digits = std::to_string(thing_at(L, 1));
+int object_tostring(lua_State* L) {
+    const std::string digits = std::to_string(object_at(L, 1));
     lua_pushlstring(L, digits.data(), digits.size());
     return 1;
 }
 
-// The thing whose turn it is, given as it must be.
+// The object whose turn it is, given as it must be.
 void check_self(lua_State* L, const Turn& turn, int index) {
-    if (thing_at(L, index) != turn.self()) {
-        luaL_error(L, "a script acts for the thing whose turn it is");
+    if (object_at(L, index) != turn.self()) {
+        luaL_error(L, "a script acts for the object whose turn it is");
     }
 }
 
-// Whose a thing is to be, as a script says it: a place for it to lie at,
-// or the thing to hold it.
+// Whose an object is to be, as a script says it: a place for it to lie at,
+// or the object to hold it.
 Where where_at(lua_State* L, int index) {
     if (lua_type(L, index) == LUA_TLIGHTUSERDATA) {
-        return thing_at(L, index);
+        return object_at(L, index);
     }
     if (const void* given = lua_touserdatatagged(L, index, kPlaceTag)) {
         return *static_cast<const world::Position*>(given);
     }
-    luaL_error(L, "a thing lies at a place, or is held by a thing");
+    luaL_error(L, "an object lies at a place, or is held by an object");
 }
 
 // sim:near(self, metres)
 int sim_near(lua_State* L) {
     const Turn& turn = turn_of(L);
     check_self(L, turn, 2);
-    const std::vector<ThingId> near = turn.near(static_cast<float>(luaL_checknumber(L, 3)));
+    const std::vector<ObjectId> near = turn.near(static_cast<float>(luaL_checknumber(L, 3)));
     lua_createtable(L, static_cast<int>(near.size()), 0);
     for (std::size_t i = 0; i < near.size(); ++i) {
-        push_thing(L, near[i]);
+        push_object(L, near[i]);
         lua_rawseti(L, -2, static_cast<int>(i) + 1);
     }
     return 1;
@@ -249,17 +249,17 @@ int sim_near(lua_State* L) {
 int sim_toward(lua_State* L) {
     const Turn& turn = turn_of(L);
     check_self(L, turn, 2);
-    const world::Vec3 to = turn.toward(thing_at(L, 3));
+    const world::Vec3 to = turn.toward(object_at(L, 3));
     lua_pushvector(L, to.x, to.y, to.z);
     return 1;
 }
 
 // sim:held(by)
 int sim_held(lua_State* L) {
-    const std::vector<ThingId> held = turn_of(L).held(thing_at(L, 2));
+    const std::vector<ObjectId> held = turn_of(L).held(object_at(L, 2));
     lua_createtable(L, static_cast<int>(held.size()), 0);
     for (std::size_t i = 0; i < held.size(); ++i) {
-        push_thing(L, held[i]);
+        push_object(L, held[i]);
         lua_rawseti(L, -2, static_cast<int>(i) + 1);
     }
     return 1;
@@ -281,7 +281,7 @@ int sim_messages(lua_State* L) {
         lua_pushlstring(L, message.what.data(), message.what.size());
         lua_setfield(L, -2, "what");
         if (message.from != 0) {
-            push_thing(L, message.from);
+            push_object(L, message.from);
             lua_setfield(L, -2, "from");
         }
         lua_rawseti(L, -2, static_cast<int>(i) + 1);
@@ -292,7 +292,7 @@ int sim_messages(lua_State* L) {
 // sim:send(to, what, with)
 int sim_send(lua_State* L) {
     Turn& turn = turn_of(L);
-    const ThingId to = thing_at(L, 2);
+    const ObjectId to = object_at(L, 2);
     std::string what = luaL_checkstring(L, 3);
     turn.send(to, std::move(what), values_at(L, 4));
     return 0;
@@ -310,24 +310,24 @@ int sim_world(lua_State* L) {
 int sim_make(lua_State* L) {
     Turn& turn = turn_of(L);
     const std::string_view kind = luaL_checkstring(L, 2);
-    const ThingId made = turn.make(kind, where_at(L, 3), values_at(L, 4));
+    const ObjectId made = turn.make(kind, where_at(L, 3), values_at(L, 4));
     if (made == 0) {
         lua_pushnil(L);
     } else {
-        push_thing(L, made);
+        push_object(L, made);
     }
     return 1;
 }
 
-// sim:give(thing, where)
+// sim:give(object, where)
 int sim_give(lua_State* L) {
-    turn_of(L).give(thing_at(L, 2), where_at(L, 3));
+    turn_of(L).give(object_at(L, 2), where_at(L, 3));
     return 0;
 }
 
-// sim:destroy(thing)
+// sim:destroy(object)
 int sim_destroy(lua_State* L) {
-    turn_of(L).destroy(thing_at(L, 2));
+    turn_of(L).destroy(object_at(L, 2));
     return 0;
 }
 
@@ -340,7 +340,7 @@ public:
         lua_State* L = vm_->state;
         vm_->turn = &turn;
         lua_getref(L, step_);
-        push_thing(L, turn.self());
+        push_object(L, turn.self());
         lua_getref(L, vm_->sim_ref);
         if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
             const char* said = lua_tostring(L, -1);
@@ -374,15 +374,15 @@ void open(Vm& vm) {
         lua_setfield(L, -2, gone);
     }
     lua_pop(L, 1);
-    // Every thing's handle is of the one kind of value, and they share
+    // Every object's handle is of the one kind of value, and they share
     // what is done with them.
     lua_pushlightuserdata(L, nullptr);
     lua_createtable(L, 0, 3);
-    lua_pushcfunction(L, thing_index, "index");
+    lua_pushcfunction(L, object_index, "index");
     lua_setfield(L, -2, "__index");
-    lua_pushcfunction(L, thing_newindex, "newindex");
+    lua_pushcfunction(L, object_newindex, "newindex");
     lua_setfield(L, -2, "__newindex");
-    lua_pushcfunction(L, thing_tostring, "tostring");
+    lua_pushcfunction(L, object_tostring, "tostring");
     lua_setfield(L, -2, "__tostring");
     lua_setmetatable(L, -2);
     lua_pop(L, 1);
@@ -454,7 +454,7 @@ Kinds scripted_kinds(const std::filesystem::path& folder) {
     }
     if (files.empty()) {
         logging::warn(kLog,
-                      "there are no kinds of thing in {}: nothing in the world will have a rule",
+                      "there are no kinds of object in {}: nothing in the world will have a rule",
                       folder.string());
         return kinds;
     }

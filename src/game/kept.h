@@ -105,14 +105,14 @@ template <typename Fields> void describe(Fields& fields, Removed& removed) {
 }
 
 template <typename Fields> void describe(Fields& fields, Laid& laid) {
-    fields("thing", laid.thing);
+    fields("object", laid.object);
     fields("at", laid.at);
 }
 
 template <typename Fields> void describe(Fields& fields, Woke& woke) {
     fields("column", woke.column);
     fields("carrying", woke.carrying);
-    fields("things", woke.things);
+    fields("objects", woke.objects);
 }
 
 template <typename Fields> void describe(Fields& fields, Heard& heard) {

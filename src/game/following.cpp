@@ -87,9 +87,9 @@ bool Following::change(const Change& change) {
         static_cast<void>(simulation_->remove(removed->character));
     } else if (const auto* woke = std::get_if<Woke>(&change)) {
         simulation_->wake(
-            {.column = woke->column, .carrying = woke->carrying, .things = woke->things});
+            {.column = woke->column, .carrying = woke->carrying, .objects = woke->objects});
     } else if (const auto* laid = std::get_if<Laid>(&change)) {
-        simulation_->lay(laid->thing, laid->at);
+        simulation_->lay(laid->object, laid->at);
     } else if (const auto* heard = std::get_if<Heard>(&change)) {
         simulation_->tell(heard->at, heard->what, heard->with);
     } else if (const auto* moded = std::get_if<Moded>(&change)) {
@@ -113,7 +113,7 @@ void Following::step(const Inputs& inputs, const Rules& rules) {
 }
 
 void Following::begin(std::uint64_t tick) {
-    static_cast<void>(simulation_->restore({.tick = tick, .things = {}, .characters = {}}));
+    static_cast<void>(simulation_->restore({.tick = tick, .objects = {}, .characters = {}}));
 }
 
 void Following::put(Part part) {

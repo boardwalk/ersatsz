@@ -50,8 +50,8 @@ namespace game {
 // for. Each is where it is for as long as the host is.
 struct WorldState {
     std::unique_ptr<places::Places> places;
-    // The things as they were kept, until the simulation has them.
-    std::optional<sim::ThingsKept> things;
+    // The objects as they were kept, until the simulation has them.
+    std::optional<sim::ObjectsKept> objects;
     // What keeps every other host out of the store, given up after it is
     // closed.
     std::optional<files::Claim> claim;
@@ -107,7 +107,7 @@ public:
     // `made_from` is what the level was made from, if something that
     // makes levels made it: a client on another machine is told that, and
     // makes the level itself.
-    // `kinds` are the rules of the kinds of thing there are: the game's own
+    // `kinds` are the rules of the kinds of object there are: the game's own
     // unless told otherwise.
     Host(world::Level level, std::optional<WorldState> world,
          std::shared_ptr<const land::MapLand> map, bool bot, Recipe made_from = {},
@@ -174,7 +174,7 @@ private:
         bool lifted = false;
         // What the character holds: as it was kept, until the character
         // is put in; and as it went out with it, while it is lifted.
-        std::vector<sim::Thing> holding;
+        std::vector<sim::Object> holding;
         std::optional<bot::Walker> walker;
         // How many ticks it has been followed for.
         std::uint64_t ticks = 0;
@@ -232,8 +232,8 @@ private:
     void through(Where column, const std::map<Where, std::size_t>& group_of,
                  std::set<std::size_t>& groups) const;
     void add_character(sim::CharacterId id, const world::Position& spawn,
-                       std::vector<sim::Thing> holding);
-    [[nodiscard]] std::vector<sim::Thing> remove_character(sim::CharacterId id);
+                       std::vector<sim::Object> holding);
+    [[nodiscard]] std::vector<sim::Object> remove_character(sim::CharacterId id);
     void mode_character(sim::CharacterId id, std::uint8_t modes);
     // Says something to the partition over a place; and several things, in
     // order.
@@ -257,14 +257,14 @@ private:
     // one to be put there.
     [[nodiscard]] bool clear_of_others(const Playing& playing, const world::Position& at) const;
     // In a level on its own, gives what a character holds of the level's own
-    // things back to it, to lie where they lay as it began.
+    // objects back to it, to lie where they lay as it began.
     void lay_back(sim::CharacterId character);
     // Puts a player's character down at `feet` as one new to the world: in
     // the world scene, holding what it held; in a level on its own, with
     // what it held back where it lay, and with nobody else in, everything
     // the level began with there again.
     void start_again(Playing& playing, const world::Position& feet);
-    // In the world scene, keeps what has been placed, the things and every
+    // In the world scene, keeps what has been placed, the objects and every
     // player who is in, if they are kept: gives them to the store, which
     // writes them behind.
     void keep();

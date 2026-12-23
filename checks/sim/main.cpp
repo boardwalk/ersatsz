@@ -108,7 +108,7 @@ Site site_at(world::Cell base) {
 }
 
 // Has the world say something to a simulation, as the game's host does; and
-// all there is to say of a level's own things.
+// all there is to say of a level's own objects.
 void tell(sim::Simulation& simulation, game::Heard heard) {
     simulation.tell(heard.at, std::move(heard.what), std::move(heard.with));
 }
@@ -119,30 +119,30 @@ void lay_out(sim::Simulation& simulation, const world::Level& level) {
     }
 }
 
-// How many of a level's own things are of a kind.
+// How many of a level's own objects are of a kind.
 std::size_t count_of(const world::Level& level, std::string_view kind) {
     return static_cast<std::size_t>(
         std::ranges::count(level.contents, kind, &world::Content::kind));
 }
 
-// How many things of a kind there are in a snapshot.
+// How many objects of a kind there are in a snapshot.
 std::size_t count_of(const sim::Snapshot& snapshot, std::string_view kind) {
     return static_cast<std::size_t>(
-        std::ranges::count(snapshot.things.things, kind, &sim::Thing::kind));
+        std::ranges::count(snapshot.objects.objects, kind, &sim::Object::kind));
 }
 
-// How many things of a kind lie somewhere, and how many things something
+// How many objects of a kind lie somewhere, and how many objects something
 // holds.
 std::size_t lying(const sim::Snapshot& snapshot, std::string_view kind) {
     return static_cast<std::size_t>(
-        std::ranges::count_if(snapshot.things.things, [&](const sim::Thing& thing) {
-            return thing.kind == kind && thing.owner == 0;
+        std::ranges::count_if(snapshot.objects.objects, [&](const sim::Object& object) {
+            return object.kind == kind && object.owner == 0;
         }));
 }
 
-std::size_t held_by(const sim::Snapshot& snapshot, sim::ThingId holder) {
+std::size_t held_by(const sim::Snapshot& snapshot, sim::ObjectId holder) {
     return static_cast<std::size_t>(
-        std::ranges::count(snapshot.things.things, holder, &sim::Thing::owner));
+        std::ranges::count(snapshot.objects.objects, holder, &sim::Object::owner));
 }
 
 // The first character of each run: any others are numbered on from it.
@@ -801,7 +801,7 @@ bool plays_meeting(const Journal& met) {
     return good;
 }
 
-// The ids of things: makers that take from ranges of their own never give
+// The ids of objects: makers that take from ranges of their own never give
 // the same id, what a maker does not use comes back and is handed out
 // again, what it used never is, and one that runs low is given more.
 bool ids_hold() {
@@ -810,7 +810,7 @@ bool ids_hold() {
     sim::Ids two;
     one.add(all.grant());
     two.add(all.grant());
-    std::set<sim::ThingId> given;
+    std::set<sim::ObjectId> given;
     bool good = true;
     for (int i = 0; i < 1000; ++i) {
         good = given.insert(one.take()).second && given.insert(two.take()).second && good;
@@ -838,26 +838,26 @@ bool ids_hold() {
     // between the ids the two used, and all above the second's untouched.
     all.take_back(low.give_back());
     all.take_back(two.give_back());
-    const sim::ThingId first = sim::IdAllocator::kFirst;
-    const sim::ThingId second = first + sim::IdAllocator::kBlock;
+    const sim::ObjectId first = sim::IdAllocator::kFirst;
+    const sim::ObjectId second = first + sim::IdAllocator::kBlock;
     good = *given.begin() == first &&
            all.free() == std::vector<sim::IdRange>{{.first = first + 2000, .end = second}} &&
            all.next() == second + 1000 && good;
     if (!good) {
         std::fprintf(stderr,
-                     "ersatsz-simcheck: the ids of things are not given as they should be\n");
+                     "ersatsz-simcheck: the ids of objects are not given as they should be\n");
     }
     return good;
 }
 
 // The baddies there are in a simulation.
 std::vector<sim::Seen> baddies_of(const sim::Simulation& simulation) {
-    std::vector<sim::Seen> baddies = simulation.things();
-    std::erase_if(baddies, [](const sim::Seen& thing) { return thing.kind != "baddie"; });
+    std::vector<sim::Seen> baddies = simulation.objects();
+    std::erase_if(baddies, [](const sim::Seen& object) { return object.kind != "baddie"; });
     return baddies;
 }
 
-// A thing that a script drives and that walks: a baddie ten metres off,
+// An object that a script drives and that walks: a baddie ten metres off,
 // over a sector's line, comes up to a character that stands still, stops
 // short of it and does not shove it; the same comes of going on from a
 // snapshot in a new simulation; and a character that lands on the baddie's
@@ -930,7 +930,7 @@ bool baddie_chases() {
     return good;
 }
 
-// A number a thing carries by a name, or nought.
+// A number an object carries by a name, or nought.
 double number_of(const sim::Value* carried) {
     const double* number = carried != nullptr ? std::get_if<double>(carried) : nullptr;
     return number != nullptr ? *number : 0.0;
@@ -948,7 +948,7 @@ public:
 class Grabber final : public sim::Kind {
 public:
     void step(sim::Turn& turn) const override {
-        for (const sim::ThingId other : turn.near(4.0F)) {
+        for (const sim::ObjectId other : turn.near(4.0F)) {
             const std::optional<sim::Seen> seen = turn.seen(other);
             if (seen && seen->kind == "pile") {
                 turn.carry(turn.self(), "coins",
@@ -990,9 +990,9 @@ bool turns_are_whole(const std::vector<world::Piece>& floor, const world::Positi
     }
     double coins = 0.0;
     std::size_t piles = 0;
-    for (const sim::Seen& thing : simulation.things()) {
-        coins += number_of(simulation.carried(thing.id, "coins"));
-        piles += thing.kind == "pile" ? 1 : 0;
+    for (const sim::Seen& object : simulation.objects()) {
+        coins += number_of(simulation.carried(object.id, "coins"));
+        piles += object.kind == "pile" ? 1 : 0;
     }
     if (piles != 0 || coins != 5.0) {
         std::fprintf(stderr,
@@ -1022,10 +1022,10 @@ bool columns_rest(const std::vector<world::Piece>& floor, const world::Position&
     };
     simulation.step({});
     simulation.step({});
-    const std::vector<sim::Seen> near = simulation.things();
+    const std::vector<sim::Seen> near = simulation.objects();
     const std::vector<sim::Rested> columns = simulation.columns();
     put_at(simulation, far);
-    const bool rests = simulation.things().empty();
+    const bool rests = simulation.objects().empty();
     // One that keeps nothing: the same as far as here, and then given
     // the column, or not.
     sim::Simulation following(floor, {}, {}, {}, game::kinds());
@@ -1033,9 +1033,9 @@ bool columns_rest(const std::vector<world::Piece>& floor, const world::Position&
     const bool followed =
         following.restore(simulation.save()) && following.hash() == simulation.hash();
     put_at(simulation, world::moved(at, {3.0F, 0.0F, 0.0F}));
-    const std::vector<sim::Seen> back = simulation.things();
+    const std::vector<sim::Seen> back = simulation.objects();
     put_at(following, world::moved(at, {3.0F, 0.0F, 0.0F}));
-    const bool without = following.things().empty();
+    const bool without = following.objects().empty();
     put_at(following, far);
     static_cast<void>(following.remove(kWho));
     following.add(kWho, world::moved(at, {3.0F, 0.0F, 0.0F}));
@@ -1044,7 +1044,7 @@ bool columns_rest(const std::vector<world::Piece>& floor, const world::Position&
     }
     following.step({});
     following.step({});
-    const bool given = following.things().size() == 1 && following.things().front().kind == "key";
+    const bool given = following.objects().size() == 1 && following.objects().front().kind == "key";
     if (near.size() != 1 || columns.size() != 1 || !rests || back.size() != 1 ||
         back.front().id != near.front().id || back.front().kind != "key" || !followed || !without ||
         !given) {
@@ -1059,12 +1059,12 @@ bool columns_rest(const std::vector<world::Piece>& floor, const world::Position&
     return true;
 }
 
-// Things are owned, and are not lost: of two characters that come to a key
+// Objects are owned, and are not lost: of two characters that come to a key
 // in one tick, one holds it; it goes out of the simulation with that
 // character, and is held again when the character is back with it; laid
 // down, it is there for another to take; and it is gone with whoever
 // holds it, and not before.
-bool things_are_owned() {
+bool objects_are_owned() {
     const world::Cell base(4096 - 12, 40, -1900);
     const std::vector<world::Piece> floor = {
         world::on_grid(world::Shape::Box,
@@ -1096,7 +1096,7 @@ bool things_are_owned() {
     // Away, the first has taken it out with it: it is nowhere in the
     // simulation, a snapshot of which stands the same, and it is held
     // again when the character is back with it.
-    std::vector<sim::Thing> held = simulation.remove(kWho);
+    std::vector<sim::Object> held = simulation.remove(kWho);
     steps(4);
     sim::Simulation again(floor, {}, {}, {}, game::kinds());
     expect(held.size() == 1 && held.front().kind == "key" && held.front().owner == kWho &&
@@ -1105,7 +1105,7 @@ bool things_are_owned() {
            "what a character holds does not go out of the simulation with it");
     // Given with what is not its own, and with the key twice, it holds the
     // key once.
-    sim::Thing others = held.front();
+    sim::Object others = held.front();
     others.id += 1;
     others.owner = kOther;
     held.push_back(others);
@@ -1117,7 +1117,7 @@ bool things_are_owned() {
     // Laid down, it is the other's to take.
     simulation.lay(simulation.held(kWho).front().id, world::moved(at, {12.0F, 0.0F, 0.0F}));
     steps(2);
-    expect(lying(simulation.save(), "key") == 1, "a thing laid down does not lie there");
+    expect(lying(simulation.save(), "key") == 1, "an object laid down does not lie there");
     static_cast<void>(simulation.remove(kOther));
     simulation.add(kOther, world::moved(at, {12.0F, 0.0F, 0.0F}));
     steps(2);
@@ -1133,11 +1133,11 @@ bool things_are_owned() {
 }
 
 // What is laid is its site's: of two sites with a door of the same number, a
-// key opens only its own site's; one of a site's things that lies there
+// key opens only its own site's; one of a site's objects that lies there
 // already is not laid again; and when a site is gone, or made again, what
 // lies there of it goes, what is new of it is there, and what is another
 // site's is left.
-bool things_are_a_sites() {
+bool objects_are_a_sites() {
     // All of it over one column of sectors.
     const world::Cell base(600, 40, -1900);
     const std::vector<world::Piece> floor = {
@@ -1181,12 +1181,12 @@ bool things_are_a_sites() {
     steps(2);
     lay("door", 1.0, 1.0, 10.0F);
     steps(2);
-    expect(count("door") == 2, "a thing of a site that lies there already was laid again");
+    expect(count("door") == 2, "an object of a site that lies there already was laid again");
     // Made again: gone, and laid anew, all in one tick.
     simulation.tell(at, "gone", {{"site", 1.0}});
     lay("door", 1.0, 1.0, 12.0F);
     steps(2);
-    expect(count("door") == 2, "a site made again has not its new things in place of its old");
+    expect(count("door") == 2, "a site made again has not its new objects in place of its old");
     simulation.tell(at, "gone", {{"site", 1.0}});
     steps(2);
     expect(count("door") == 1 && simulation.held(kWho).size() == 1,
@@ -1262,8 +1262,8 @@ int run(std::size_t ticks) {
     }
     good = ids_hold() && good;
     good = baddie_chases() && good;
-    good = things_are_owned() && good;
-    good = things_are_a_sites() && good;
+    good = objects_are_owned() && good;
+    good = objects_are_a_sites() && good;
     good = stands_on_turned() && good;
     good = plays_made_dungeons() && good;
     return good ? 0 : 1;

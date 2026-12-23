@@ -1,4 +1,4 @@
-#include "sim/thing.h"
+#include "sim/object.h"
 
 #include <algorithm>
 

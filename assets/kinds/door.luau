@@ -8,8 +8,8 @@
 local REACH = 0.7 -- metres, from any side of it
 
 local function holds_key(self, sim, who)
-    for _, thing in sim:held(who) do
-        if thing.kind == "key" and thing.lock == self.lock and thing.site == self.site then
+    for _, object in sim:held(who) do
+        if object.kind == "key" and object.lock == self.lock and object.site == self.site then
             return true
         end
     end

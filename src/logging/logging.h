@@ -15,7 +15,7 @@
 // environment's ERSATSZ_LOG, as Rust's RUST_LOG is: levels and names with
 // commas between,
 //
-//     ERSATSZ_LOG=warn,net=debug,sim.things=trace
+//     ERSATSZ_LOG=warn,net=debug,sim.objects=trace
 //
 // A level alone is for everything; NAME=LEVEL is for the tag of that name
 // and those under it (net.pack is under net), and the longest name that

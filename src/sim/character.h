@@ -16,7 +16,7 @@ namespace sim {
 // the physics engine.
 void step_character(Controller& controller, Body& body, const Input& input, float fall_ends);
 
-// What a thing that walks asks of its body, to go over the ground at a
+// What an object that walks asks of its body, to go over the ground at a
 // velocity: as a player asks of a character, and so no faster than one
 // runs.
 [[nodiscard]] Input walking(world::Vec3 velocity);

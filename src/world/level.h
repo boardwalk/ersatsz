@@ -102,8 +102,8 @@ constexpr float kPortalHigh = 3.0F;
 // faces: what has to be near for it to be.
 [[nodiscard]] Box portal_reach(const Portal& portal);
 
-// A thing that is to lie in a level when it is begun, or put in a world:
-// its kind, by name, where, and what it carries, by name. What such a thing
+// An object that is to lie in a level when it is begun, or put in a world:
+// its kind, by name, where, and what it carries, by name. What such an object
 // is, and what it does, is for the rule of its kind to say
 // (assets/kinds): to whatever makes a level, it is something to put
 // somewhere.
@@ -132,7 +132,7 @@ struct Level {
     std::optional<Land> land;
     // The ways out of it, or on from it, that there are.
     std::vector<Portal> portals;
-    // The things that lie in it as it begins.
+    // The objects that lie in it as it begins.
     std::vector<Content> contents;
     // Where a player's feet start.
     Position start;

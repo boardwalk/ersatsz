@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sim/things.h"
+#include "sim/objects.h"
 #include "store/store.h"
 #include "world/position.h"
 
@@ -36,7 +36,7 @@ public:
 
     // Puts down to be written what is over each column, given what the
     // simulation has now (sim::Simulation::columns): those that are
-    // awake, as they are; and those that have gone to rest, or had things
+    // awake, as they are; and those that have gone to rest, or had objects
     // come to be over them, since they were last put down. With `lost`,
     // something given to the store before could not be written: every
     // column here is put down again.

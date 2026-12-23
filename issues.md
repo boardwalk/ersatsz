@@ -17,7 +17,7 @@ worth building, which are in `ideas.md`.
 - **The sites of a column are read on the main thread,** the first time
   a character comes within two columns of it, a client is to be shown
   that far (2.2 km), or a site is looked for near it: the tick waits
-  for the disk, as it does for a column's things, and each site read is
+  for the disk, as it does for a column's objects, and each site read is
   made then, 0.2 ms apiece. The same reading ahead would serve both.
 - **A site that has been read stays in memory** until the host stops, as
   a column at rest does.
@@ -98,10 +98,10 @@ worth building, which are in `ideas.md`.
   surroundings needs each column to keep copies of what is beside it,
   as was first drawn up; not seen to cost anything yet.
 - **A column is sent whole again when anything comes into it from a
-  part the client does not hold:** something said to a thing there from
+  part the client does not hold:** something said to an object there from
   far off, a character through a portal. Right, and simple, but all
   that is over the column goes for one message.
-- **Nothing says anything to a thing far off yet,** so that way across
+- **Nothing says anything to an object far off yet,** so that way across
   is checked only by a character through a portal.
 - **A crowd's cameras all go to each of the crowd.** A client is told how
   the player of every character it holds looks at the world, each tick
@@ -127,7 +127,7 @@ worth building, which are in `ideas.md`.
 - **Two builds are told apart by a number changed by hand**
   (`session::kBuild`). Nothing changes it when the simulation or what is
   sent changes, and nothing compares the maps the two ends have, nor the
-  rules of the kinds of thing, which each end reads from its own
+  rules of the kinds of object, which each end reads from its own
   `assets/kinds`: a client with other scripts than its host no longer
   stands as the host does, and nothing says so.
 - **When the host is not heard from, the world stops** and only the
@@ -340,18 +340,18 @@ names anything else. These are the places where the line is still not
 clean.
 
 - **The player's character and portals are still built into the
-  partitions.** Since 2026-12-19 keys, doors and baddies are things with
-  rules in scripts (`assets/kinds`), on machinery that knows none of them
-  (`sim/things.*`), and the character's rule is apart from the physics
+  partitions.** Since 2026-12-19 keys, doors and baddies are objects
+  with rules in scripts (`assets/kinds`), on machinery that knows none of them
+  (`sim/objects.*`), and the character's rule is apart from the physics
   engine (`sim/character.*` behind `sim/body.h`). But `sim/sim.cpp` still
   makes the character's body, steps it and carries it through portals
   itself, and the character's rule names keys and doors by their kinds. A
-  character owns things, by its id, and is not itself among them: it is
+  character owns objects, by its id, and is not itself among them: it is
   taken out and destroyed by the host, not by a turn.
 - **The client's ways to a host and its tape are machinery kept in the
   client's folder** (`client/reach.*`, `client/tape.*`), since they are
   made from what the client is started with.
-- **A welcome says which thing in the simulation is the player's, and so
+- **A welcome says which object in the simulation is the player's, and so
   does being seated:** the game's message and the machinery's each carry
   it. And since a character's id in the simulation is its number
   (2026-12-19), a welcome says that number twice.
@@ -491,43 +491,39 @@ clean.
   stood when the tick began. But the scratch memory the physics engine is
   given is shared, and the ground's shapes are made as they are gathered;
   stepping them on several threads needs scratch memory for each thread.
-- **Characters are solid to each other, and to the things that walk, and
+- **Characters are solid to each other, and to the objects that walk, and
   none can shove another.** Whether one should, or should stand on
   another, has not been tried by anyone playing.
 - **Baddies come from one line in the host:** one for each new character,
   a few metres from where it begins on the land (`Host::put_baddie`), to
-  show that a scripted thing works. Nothing puts them where a site's
+  show that a scripted object works. Nothing puts them where a site's
   content would, and a level on its own has none.
-- **A thing has one of two bodies or none:** a still box, or one that
+- **An object has one of two bodies or none:** a still box, or one that
   walks, which is a character's capsule moved by the character's own rule
   and no faster than a run. Nothing says how a kind looks either: the
   client draws whatever walks as a red character, with no shadow, and keys
   and doors as it always drew them.
-- **How far things are stepped and seen is by whole columns of sectors,**
+- **How far objects are stepped and seen is by whole columns of sectors,**
   not by distance: everything over the nine columns round a character has
   its turn, and a rule may look as far as those reach, 256 m to 512 m. The
   100 m or so that was talked of is not a limit anywhere.
-- **Every thing in the world is gone through to draw a frame,** once for
-  each pane, to find the keys and doors (`Simulation::things`); and the
-  things of nine columns are gone through each tick for each partition, to
+- **Every object in the world is gone through to draw a frame,** once for
+  each pane, to find the keys and doors (`Simulation::objects`); and the
+  objects of nine columns are gone through each tick for each partition, to
   find the still ones. Fine with a few sites; to be found by where they
   are when there are many.
-- **The world hears nothing back from the things.** The host speaks to a
-  partition (`game::Heard`), and reads what it wants from the simulation;
-  there is no message from a thing to the world yet, since nothing needs
-  one.
 - **The rules of kinds are read from `assets/kinds` under the folder the
   game is run from.** Run from anywhere else there are no keys, doors or
   baddies, and one line on the terminal says so.
-- **A thing that some turn changes every tick shuts out the turns after
-  it.** A thing is changed by one turn in a tick, the first in the order
-  they are taken (`sim/thing.h`), and a turn that comes after and would
+- **An object that some turn changes every tick shuts out the turns after
+  it.** An object is changed by one turn in a tick, the first in the order
+  they are taken (`sim/object.h`), and a turn that comes after and would
   change it comes to nothing, all of it. That is what keeps two from
-  having the same coins. But a thing whose own rule sets something on it
+  having the same coins. But an object whose own rule sets something on it
   each tick is then never changed by a character, whose turn is after the
-  things'. Knowing what each turn read, and failing it only if that has
+  objects'. Knowing what each turn read, and failing it only if that has
   changed, would put it right.
-- **A thing that is held has no turn and hears nothing.** What is said to
+- **An object that is held has no turn and hears nothing.** What is said to
   it goes unheard. Nothing held has anything to do yet.
 - **A key held by a character that is away is out of the world.** In a
   kept world the door it opens stays shut for everyone until its holder is
@@ -550,7 +546,7 @@ clean.
   was not foreseen: through a portal, or as a player comes in.
 - **A column whose record cannot be read wakes with nothing,** with a line
   on the terminal, and is kept over as it then stands.
-- **What is said to a thing at rest goes unheard,** and nothing tells the
+- **What is said to an object at rest goes unheard,** and nothing tells the
   sender. Only the world, speaking to a partition by its place, wakes
   one.
 - **The character sometimes stops dead on the made-up land,** on the
@@ -603,7 +599,7 @@ clean.
 ## Luau types
 
 - **The scripts of kinds are not checked at all** (`assets/kinds`): no
-  types are written for a thing or for the simulation as a script sees
+  types are written for an object or for the simulation as a script sees
   them, and `ersatsz-luaucheck` does not read them. A mistake shows as a
   line on the terminal when the script runs.
 - **A request's fields that are left out are not refused where it is

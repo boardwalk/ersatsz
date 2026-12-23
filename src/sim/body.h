@@ -4,13 +4,13 @@
 
 namespace sim {
 
-// What a thing that moves about has of the physics engine, as the rule that
+// What an object that moves about has of the physics engine, as the rule that
 // moves it is given it: where it is and how fast it goes, what it stands
 // on, and being moved against whatever is solid round it. The rule needs
 // nothing more of the engine than this, and nothing of how the simulation
 // is kept in partitions.
 //
-// Places are measured from the origin of the partition the thing is in,
+// Places are measured from the origin of the partition the object is in,
 // which a rule has no need to know: it only ever moves from where it is.
 class Body {
 public:

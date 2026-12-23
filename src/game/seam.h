@@ -40,7 +40,7 @@ namespace game {
 
 // The world as one that follows begins with it, if something told is what
 // a world begins from: nothing if it is not. With the rules of the kinds
-// of thing there are, which are the host's: the game's own, which are read
+// of object there are, which are the host's: the game's own, which are read
 // only when a world does begin, or those given.
 [[nodiscard]] std::unique_ptr<Following> begins(const session::Told& told);
 [[nodiscard]] std::unique_ptr<Following> begins(const session::Told& told, sim::Kinds kinds);

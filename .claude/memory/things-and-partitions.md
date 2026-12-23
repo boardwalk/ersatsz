@@ -5,6 +5,8 @@ metadata:
   type: project
 ---
 
+(Called objects since 2026-12-23: `sim/thing.*` is `sim/object.h`, `sim/things.*` is `sim/objects.*`. See [[objects-and-inventory]].)
+
 Asked on 2026-12-19 what I needed to split `sim::Simulation`'s partition machinery from the game's rules; the user answered six questions. Not built when written; it is step 4 of the netcode-and-game split ([[game-apart-from-netcode]]), after the message and host split.
 
 1. **Local things and world facts both exist.** "I think we'd have both local and global facts. but I don't know what would be a global fact right now. I'd think everything about keys and doors would be local to a single partition. I suppose an example of a world fact might be time of day or global weather patterns or something like that. but most things would be local." So keys and doors become things at a place in a partition, not the world-wide sets (`taken`, `opened`) they are now.
