@@ -494,7 +494,7 @@ RENDER_CHECK_REFERENCES = ROOT / "checks" / "pictures"
 # put in the same places beside the program (src/assets). The big ones are
 # not carried but fetched by the game: the manifest says which, and from
 # where (build.py publish).
-SHIPPED_ASSETS = ("interface/*.luau", "kinds/*.luau", "fetched.txt")
+SHIPPED_ASSETS = ("interface/*.luau", "kinds/*.luau", "planner.luau", "fetched.txt")
 # What the game fetches rather than carries, under assets/; where publish
 # puts them, sealed, and where the game fetches them from; and for how long
 # one no longer fetched is kept there, for the releases that still do.
@@ -589,7 +589,7 @@ MODULES = [
     Module("account", libraries=("monocypher",)),
     # The game's own side of a session: what it says, what it does to its
     # simulation, and how one that follows makes its world.
-    Module("game"),
+    Module("game", libraries=("Luau",)),
     # The machinery of a session: links, following, looking ahead, carrying.
     Module("session"),
     # The transport: how bytes get between machines.

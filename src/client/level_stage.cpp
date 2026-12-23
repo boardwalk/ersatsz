@@ -695,10 +695,7 @@ public:
                                     : 0;
         const bool out = in && simulation.portals(who_) > 0;
         const std::string keys = "keys held: " + std::to_string(held);
-        if (going_) {
-            status.push_back(going_->site ? "going to site " + std::to_string(*going_->site) +
-                                                ", " + std::to_string(going_->done) + " done"
-                                          : "nowhere to go");
+        if (level_.land) {
             status.push_back(keys);
         } else {
             if (out) {
@@ -726,11 +723,6 @@ public:
         if (!mapped_) {
             toggle_map();
         }
-    }
-
-    // Where the player's way through the world has got to.
-    void going(const game::Going& going) {
-        going_ = going;
     }
 
     // Puts the sites that have been placed and are not among the seat's
@@ -1419,7 +1411,6 @@ private:
     const std::deque<world::Portal>& portals_;
     // The device the player plays with: see device().
     std::optional<Device> device_;
-    std::optional<game::Going> going_;
     session::Seat seat_;
     sim::CharacterId who_;
     // How many portals the character had gone through, and where its feet
@@ -2575,9 +2566,7 @@ private:
 
     void hear(const std::vector<session::Told>& told, std::vector<world::Box>& holes, bool aside) {
         for (const session::Told& each : told) {
-            if (const auto* going = std::get_if<game::Going>(&each)) {
-                goings_.push_back(*going);
-            } else if (const auto* welcome = std::get_if<game::Welcome>(&each)) {
+            if (const auto* welcome = std::get_if<game::Welcome>(&each)) {
                 welcomed(*welcome);
             } else if (const auto* no = std::get_if<game::Refused>(&each)) {
                 refused(*no);
@@ -2611,8 +2600,7 @@ private:
     }
 
     // The sites newly told come into view, with the land's surface taken
-    // away over their cuttings; and what was told of players' ways is
-    // given to their seats.
+    // away over their cuttings.
     void show_holes(const std::vector<world::Box>& holes, bool fade) {
         if (!holes.empty()) {
             // Every seat draws the new sites, and the land with their
@@ -2626,16 +2614,6 @@ private:
                 view::remake_land(shared_.renderer, shared_.level, views, hole);
             }
         }
-        // Where a player's way has got to may be told before their seat is
-        // made: it is given to them once it is.
-        std::erase_if(goings_, [&](const game::Going& going) {
-            const auto seat = std::ranges::find_if(
-                seats_, [&](const auto& each) { return each->seat() == going.seat; });
-            if (seat != seats_.end()) {
-                (*seat)->going(going);
-            }
-            return seat != seats_.end();
-        });
     }
 
     Shared shared_;
@@ -2693,12 +2671,10 @@ private:
     // all.
     bool over_ = false;
     // The players who have asked to join and have not been answered, by
-    // the seat asked for, each with the device they are to play with; what
-    // the host has told that has not been taken; and what it has told of
-    // players' ways that no seat has taken yet.
+    // the seat asked for, each with the device they are to play with; and
+    // what the host has told that has not been taken.
     std::map<session::Seat, std::optional<Device>> joining_;
     std::vector<session::Told> told_;
-    std::vector<game::Going> goings_;
     bool wires_ = false;
 };
 
@@ -2756,8 +2732,8 @@ std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldS
     if (!host) {
         return nullptr;
     }
-    return stage_of(renderer, reach_to(std::move(host), setup.how), setup.who, setup.how.own,
-                    setup.bot, setup.steady);
+    return stage_of(renderer, reach_to(std::move(host), setup.how), setup.who, setup.how.own, false,
+                    setup.steady);
 }
 
 std::unique_ptr<Stage> make_reached_stage(render::Renderer& renderer, std::unique_ptr<Reach> reach,

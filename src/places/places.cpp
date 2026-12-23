@@ -241,12 +241,38 @@ std::vector<world::Box> Places::marks(world::Cell low, world::Cell high) {
     return marks;
 }
 
+namespace {
+
+bool has(const std::vector<std::uint32_t>& sites, std::uint32_t site) {
+    return std::ranges::find(sites, site) != sites.end();
+}
+
+} // namespace
+
+bool went_in(Player& player, std::uint32_t site) {
+    if (has(player.been, site)) {
+        return false;
+    }
+    player.been.push_back(site);
+    return true;
+}
+
+bool came_out(Player& player, std::uint32_t site) {
+    // Gone through it, so gone into it, whether or not that was seen.
+    static_cast<void>(went_in(player, site));
+    if (has(player.through, site)) {
+        return false;
+    }
+    player.through.push_back(site);
+    return true;
+}
+
 bool sound(const Player& player) {
-    return player.done <= player.entered && player.entered <= player.sites.size() &&
-           std::ranges::none_of(player.sites, [](std::uint32_t site) { return site == 0; }) &&
-           std::ranges::all_of(player.trail.stays, [&](const Stay& stay) {
-               return stay.since + std::uint64_t{stay.seconds} <= player.trail.played;
-           });
+    return !has(player.been, 0) && std::ranges::all_of(player.through, [&](std::uint32_t site) {
+        return has(player.been, site);
+    }) && std::ranges::all_of(player.trail.stays, [&](const Stay& stay) {
+        return stay.since + std::uint64_t{stay.seconds} <= player.trail.played;
+    });
 }
 
 } // namespace places

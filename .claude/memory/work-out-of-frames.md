@@ -30,7 +30,7 @@ metadata:
 **A run in a window, by hand, not as a regular thing** (the user's condition: slow and disruptive, a window opens on their desktop)
 - My shell has no display. The desktop is KWin on Wayland: `XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 SDL_VIDEODRIVER=wayland`.
 - Keep everything out of the user's folders: `XDG_DATA_HOME=SCRATCH/data`, `--keep - --settings - --log SCRATCH/x.log --record SCRATCH/x.rec`. `--keep -` also means no account, so the bot needs no login.
-- `ERSATSZ_LOG=info,work=debug`, `--scene world --bot`, stopped with `timeout -s INT 160` (the bot's first new site comes at about 87 s).
+- `ERSATSZ_LOG=info,work=debug`, `--scene world --bot` (no bot in the world since 2026-12-22: walk by hand), stopped with `timeout -s INT 160` (the bot's first new site comes at about 87 s).
 - Both such runs came up at 50 ms a frame, waiting 49: the "flat 20 fps" issue, probably a window without focus. So they showed what frames are made of, not the 120 Hz pacing. A properly paced run needs the user to give the window focus, or that issue solved.
 - Do one only when a change needs it, and say so first.
 

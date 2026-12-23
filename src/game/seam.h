@@ -32,7 +32,7 @@ using Asked = std::variant<Input, Looked, Follow, Reached, game::List, game::Joi
                            game::Mode, game::Place, game::Login>;
 using Told = std::variant<Began, Ticked, Dropped, Seated, Unseated, game::World, game::Accounts,
                           game::LoggedIn, game::Denied, game::Characters, game::Welcome,
-                          game::Refused, game::Placed, game::Unplaced, game::Going>;
+                          game::Refused, game::Placed, game::Unplaced>;
 
 } // namespace session
 

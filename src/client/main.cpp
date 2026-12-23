@@ -10,8 +10,7 @@
 //                   from building it, dungeon, one dungeon; made, a dungeon
 //                   made by rule, from seed 1 unless given as made:SEED;
 //                   or land, a made-up stretch of ground to try its shapes on
-//   --bot           let a bot play the dungeon; in the world scene, walk the
-//                   player's way from site to site
+//   --bot           let a bot play the dungeon, or the one made
 //   --map-land      in the world scene, the land as the map makes it, hills,
 //                   cliffs and sea, and not level everywhere, as it is unless
 //                   asked: the land is for the game to be put on, and is
@@ -443,6 +442,10 @@ Options parse_options(int argc, char** argv) {
             std::fprintf(stderr, "ersatsz: unknown option %s\n", argv[i]);
             std::exit(2);
         }
+    }
+    if (options.bot && options.scene != "dungeon" && options.scene != "made") {
+        std::fprintf(stderr, "ersatsz: a bot plays only the scenes dungeon and made\n");
+        std::exit(2);
     }
     return options;
 }
@@ -886,7 +889,6 @@ client::WorldSetup world_setup(const Options& options,
         .start = world_start(options),
         .level = !options.map_land,
         .steady = options.headless,
-        .bot = options.bot,
     };
 }
 

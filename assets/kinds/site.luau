@@ -2,10 +2,9 @@
 -- corner of the dungeon's envelope, and carries the site's number, how big
 -- the envelope is, and how far off its way out leads, each in metres.
 --
--- When a character goes into the dungeon, it asks the world for one more
--- site further along that character's way; and when one that was in it
--- is put at its way out, as its portal puts them, it tells the world that
--- character has been through it.
+-- It tells the world when a character goes into the dungeon, and when one
+-- that was in it is put at its way out, as its portal puts them, that they
+-- have been through it. What comes of either is not its business.
 --
 --   site     the site's number
 --   size     the envelope, in metres, from where this lies
@@ -37,7 +36,7 @@ return {
                 if inside(to, size) then
                     now = if now then now .. "," .. id else id
                     if not listed(was, id) then
-                        sim:world("place", { kind = "site", along = other, after = self.site })
+                        sim:world("inside", { site = self.site, who = other })
                     end
                 elseif listed(was, id) then
                     local off = to - out

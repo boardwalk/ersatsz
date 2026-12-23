@@ -19,6 +19,9 @@
 // same land gives the same rooms on every machine.
 namespace places {
 
+// Things are kept this far apart, in cells: 8 m.
+constexpr std::int32_t kApart = 16;
+
 struct Wanted {
     // Where it is looked for from, and how far off the middle of the room
     // is to be, seen from above, in cells.
@@ -40,7 +43,7 @@ struct Room {
     std::int32_t high = 0;
 };
 
-// Rooms on the land of a map, each at least 8 m clear of everything in
+// Rooms on the land of a map, each at least kApart clear of everything in
 // `taken`, seen from above: the levelest first, and of those as level as
 // each other, as on level land, as chance has it, by where they are. They
 // are found at places on rings, 64 in all, and one may lie over another.

@@ -217,11 +217,10 @@ struct WorldSetup {
     // asked for.
     std::optional<world::Cell> start;
     // Whether the land is made level everywhere, 100 m above the sea, and
-    // not as the map makes it; whether its drawing keeps in step, as
-    // make_land_stage has it; and whether a bot plays.
+    // not as the map makes it; and whether its drawing keeps in step, as
+    // make_land_stage has it.
     bool level = true;
     bool steady = false;
-    bool bot = false;
 };
 
 // A host on another machine, or run by another program on this one, found
@@ -296,13 +295,12 @@ public:
 std::unique_ptr<MenuStage> make_menu_stage(render::Renderer& renderer, const JoinSetup& join);
 
 // The game: the land of a map, with what has been placed in it, and a
-// player with their way through it. What has been placed and the players'
+// player. What has been placed and the players'
 // characters are read from where they are kept, if they are; a new one comes in at
 // `start`, or if that is nothing the first at a place chosen on the world
 // that is kept in assets and every other somewhere chosen by chance.
-// Whenever the player goes into the dungeon of the site they are going to,
-// the next is placed, and the world is kept. With `bot`, a bot walks the
-// way. Nothing if there is no map, or what is kept cannot be read; `taken`
+// More is placed as they go (game/planner.h), and the world is kept.
+// Nothing if there is no map, or what is kept cannot be read; `taken`
 // is then whether it is open already (game::open_world).
 std::unique_ptr<Stage> make_world_stage(render::Renderer& renderer, const WorldSetup& setup,
                                         bool* taken = nullptr);

@@ -4,19 +4,18 @@
 #include "bot/walker.h"
 #include "files/files.h"
 #include "game/contents.h"
+#include "game/planner.h"
 #include "game/seam.h"
 #include "game/shelf.h"
 #include "land/land.h"
 #include "land/map_land.h"
 #include "physics/runtime.h"
-#include "places/journey.h"
 #include "places/places.h"
 #include "places/site.h"
 #include "places/trail.h"
 #include "session/server.h"
 #include "sim/sim.h"
 #include "store/store.h"
-#include "work/work.h"
 #include "world/level.h"
 #include "world/position.h"
 
@@ -102,8 +101,8 @@ class Host final : public session::Game {
 public:
     // The game of a host of `level`, with nobody in it yet; in the world
     // scene with `world` round it, its land made from `map`, which is kept
-    // for as long as this is. With `bot`, a bot plays for every player, and
-    // what they ask of their characters is not heard.
+    // for as long as this is. With `bot`, in a level on its own, a bot plays
+    // for every player, and what they ask of their characters is not heard.
     //
     // `made_from` is what the level was made from, if something that
     // makes levels made it: a client on another machine is told that, and
@@ -159,13 +158,11 @@ public:
     void ticked() override;
 
 private:
-    // A player who is in: the character they play, as it is kept, and
-    // their way through the world, in a world; their seat and which
-    // character of the simulation is theirs; what they ask of it in the
-    // next tick; and what is followed of it from tick to tick.
+    // A player who is in: the character they play, as it is kept; their
+    // seat and which character of the simulation is theirs; and what is
+    // followed of it from tick to tick.
     struct Playing {
         places::Player player;
-        std::unique_ptr<places::Journey> journey;
         // Whose player it is, and their seat there.
         session::ClientId client = 0;
         Seat seat = 0;
@@ -179,10 +176,6 @@ private:
         // is put in; and as it went out with it, while it is lifted.
         std::vector<sim::Thing> holding;
         std::optional<bot::Walker> walker;
-        // Where their way had got to when the client was last told.
-        std::optional<Going> going;
-        // The next site of their way, while it is being looked for.
-        work::Aside<std::optional<places::SiteAndWay>> searching;
         // How many ticks it has been followed for.
         std::uint64_t ticks = 0;
     };
@@ -250,11 +243,11 @@ private:
     // there is land. For now this is all that puts one in the world: one
     // for each new character, near where it begins.
     void put_baddie(const world::Position& near);
-    [[nodiscard]] std::unique_ptr<places::Journey> journey_of(places::Player& player);
-    // A new character's place in the world, with its way placed ahead of
-    // it: beside whoever has been in longest, or where the world begins.
-    // The numbers of the sites placed for it.
-    [[nodiscard]] std::vector<std::uint32_t> begin(Playing& playing);
+    // A new character's place in the world: beside whoever has been in
+    // longest; or with nobody in, where the world begins, with something
+    // placed near it to do.
+    void begin(Playing& playing);
+    [[nodiscard]] world::Position beside(const Playing& playing) const;
     void leave(session::ClientId client, Seat seat);
     // Takes a player's character out of the simulation, if it is in it.
     void lift(Playing& playing);
@@ -299,16 +292,10 @@ private:
     void take_site(std::uint32_t number);
     void forget_site(const places::PlacedSite& site);
     // What the rules of the simulation said to the world in the tick just
-    // taken; and of that, one more site asked for along a player's way,
-    // and a player's character said to have been through a site.
+    // taken.
     void hear_rules();
     [[nodiscard]] Playing* named_in(const sim::Message& message, std::string_view name);
-    void place_along(const sim::Message& asked);
-    void went_through(const sim::Message& said);
-    void tell_going(Playing& playing);
     void follow(Playing& playing);
-    void look_for_next(Playing& playing);
-    void place_what_was_found(Playing& playing);
 
     // The land of the map that the level's land is made from, if it is made
     // from one. It comes before everything that uses it, so that it is the
@@ -361,13 +348,17 @@ private:
     std::map<std::string, Slowed, std::less<>> slowed_;
     std::unique_ptr<Shelf> shelf_;
     std::unique_ptr<sim::Simulation> simulation_;
-    // The players who are in, in the order they joined: each stays where it
-    // is, since its way through the world is told which player it is for.
+    // The players who are in, in the order they joined.
     std::vector<std::unique_ptr<Playing>> playing_;
-    // Sites still being looked for, for players who have left: what they
-    // find is not placed. They are let go once they are done, since letting
-    // go of one that is being done waits for it.
-    std::vector<work::Aside<std::optional<places::SiteAndWay>>> abandoned_;
+    // Where the other players of the world have been, by number, as they
+    // were when last kept.
+    std::map<std::uint64_t, places::Trail> away_;
+    // In a world, what puts things in it, and the world as it is given
+    // that. It goes first, since what it is having done aside reads the
+    // land.
+    class Planned;
+    std::unique_ptr<Planned> planned_;
+    std::unique_ptr<Planner> planner_;
 };
 
 // The game's half of a host, for a server to run.

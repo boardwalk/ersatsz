@@ -1,5 +1,6 @@
 #include "game/host.h"
 
+#include "assets/assets.h"
 #include "chance/chance.h"
 #include "game/contents.h"
 #include "land/map.h"
@@ -58,7 +59,7 @@ const logging::Tag kLog("game");
 // be read as it is, and then a world kept the old way is left where it is
 // and a new one begun; adding a field to what is kept does not need that
 // (see record/fields.h).
-constexpr std::uint64_t kFormat = 10;
+constexpr std::uint64_t kFormat = 11;
 constexpr const char* kWorldFolder = "world";
 // In that folder, claimed by the host that has the world open.
 constexpr const char* kClaimFile = "open.lock";
@@ -246,7 +247,7 @@ bool read_player(const WorldState& state, std::uint64_t number,
     }
     places::Player player;
     if (!read_record(*bytes, player) || !places::sound(player) ||
-        std::ranges::any_of(player.sites,
+        std::ranges::any_of(player.been,
                             [&](std::uint32_t site) { return site >= state.places->next(); })) {
         logging::error(kLog, "what is kept of player {} cannot be read", number);
         return false;
@@ -266,13 +267,14 @@ bool read_holding(const WorldState& state, std::uint64_t number, std::vector<sim
     return true;
 }
 
-// The trails of every other player that is kept: those that can be read.
-std::vector<places::Trail> others_trails(store::Store& store, std::uint64_t number) {
-    std::vector<places::Trail> trails;
-    store.scan(kPlayers, [&](std::string_view key, std::string_view bytes) {
-        places::Player other;
-        if (key != numbered(kPlayers, number) && read_record(bytes, other)) {
-            trails.push_back(std::move(other.trail));
+// The trails of every player that is kept, by number: those that can be
+// read.
+std::map<std::uint64_t, places::Trail> kept_trails(store::Store& store) {
+    std::map<std::uint64_t, places::Trail> trails;
+    store.scan(kPlayers, [&](std::string_view, std::string_view bytes) {
+        places::Player player;
+        if (read_record(bytes, player) && places::sound(player)) {
+            trails.insert_or_assign(player.number, std::move(player.trail));
         }
         return true;
     });
@@ -282,6 +284,8 @@ std::vector<places::Trail> others_trails(store::Store& store, std::uint64_t numb
 // How many places a new player is tried at before there is given up on
 // them, when nobody said where they come in.
 constexpr int kStartTries = 8;
+// A place will do if there is something to do this near it, in cells.
+constexpr std::int32_t kSomethingWithin = 800 * world::kCellsPerMetre;
 
 // Where a new player comes into the world, when nobody says where: the
 // first at the usual start of the world scene, and every other somewhere
@@ -377,6 +381,68 @@ std::optional<Opened> open_world(const land::MapLand& map, const WorldSetup& set
     return Opened{.state = std::move(state), .level = std::move(level)};
 }
 
+// The world as the planner is given it: what is on its land, and the
+// players who are in.
+class Host::Planned final : public Planner::Given {
+public:
+    Planned(Host& host, const world::Land& land, places::Places& places)
+        : host_(host), land_(land), places_(places) {}
+
+    [[nodiscard]] const world::Land& land() const override {
+        return land_;
+    }
+    [[nodiscard]] places::Places& places() override {
+        return places_;
+    }
+    [[nodiscard]] std::vector<std::uint64_t> players() const override {
+        std::vector<std::uint64_t> numbers;
+        for (const std::unique_ptr<Playing>& playing : host_.playing_) {
+            // One that is out of the world goes nowhere in it.
+            if (!playing->lifted) {
+                numbers.push_back(playing->player.number);
+            }
+        }
+        return numbers;
+    }
+    [[nodiscard]] std::optional<Planner::Player> player(std::uint64_t number) const override {
+        for (const std::unique_ptr<Playing>& playing : host_.playing_) {
+            if (playing->player.number == number) {
+                return Planner::Player{
+                    .kept = &playing->player,
+                    .at = host_.feet(*playing),
+                    .flying = !playing->lifted &&
+                              (host_.simulation_->character(playing->character).modes &
+                               sim::kFlying) != 0,
+                };
+            }
+        }
+        return std::nullopt;
+    }
+    [[nodiscard]] places::Remembered remembered(world::Cell near,
+                                                std::int32_t reach) const override {
+        places::Remembered seen;
+        for (const auto& [number, trail] : host_.away_) {
+            places::remember(seen, trail, near, reach);
+        }
+        for (const std::unique_ptr<Playing>& playing : host_.playing_) {
+            places::remember(seen, playing->player.trail, near, reach);
+            if (!playing->lifted) {
+                places::remember_now(seen, host_.feet(*playing));
+            }
+        }
+        return seen;
+    }
+    void placed(std::uint32_t number) override {
+        host_.site_placed(number);
+        host_.keep();
+    }
+
+private:
+    Host& host_;
+    const world::Land& land_;
+    places::Places& places_;
+};
+
 Host::Host(world::Level level, std::optional<WorldState> world,
            std::shared_ptr<const land::MapLand> map, bool bot, Recipe made_from, sim::Kinds kinds)
     : map_(std::move(map)), level_(std::move(level)), made_from_(std::move(made_from)),
@@ -410,6 +476,13 @@ Host::Host(world::Level level, std::optional<WorldState> world,
         }
     }
     hear_all(laid_out(level_));
+    if (world_ && level_.land) {
+        if (world_->store) {
+            away_ = kept_trails(*world_->store);
+        }
+        planned_ = std::make_unique<Planned>(*this, *level_.land, *world_->places);
+        planner_ = std::make_unique<Planner>(*planned_, assets::find("planner.luau"));
+    }
 }
 
 void Host::run_by(session::Server& server) {
@@ -505,11 +578,10 @@ Rules Host::rules() const {
     return {.characters_collide = true};
 }
 
-// After a tick. What the rules said to the world in it is done: that is
-// how anything is placed, changed or taken away. In the world scene, a
-// second at a time, where each character is goes on its player's trail;
-// and once a site that was looked for has been found, it is placed, and
-// the clients told.
+// After a tick. What the rules said to the world in it is done. In the
+// world scene, a second at a time, where each character is goes on its
+// player's trail; and the planner puts what it will on the land, and the
+// clients are told.
 void Host::ticked() {
     hear_rules();
     for (const std::unique_ptr<Playing>& playing : playing_) {
@@ -517,13 +589,13 @@ void Host::ticked() {
         if (!playing->lifted) {
             follow(*playing);
         }
-        place_what_was_found(*playing);
-        tell_going(*playing);
+    }
+    if (planner_) {
+        planner_->ticked();
     }
     stand_sites();
     look_round();
     show_sites();
-    std::erase_if(abandoned_, [](const auto& search) { return search.ready(); });
 }
 
 // Something done to the simulation between ticks is put down for those
@@ -896,7 +968,7 @@ std::vector<Character> Host::characters() const {
                 all.push_back({
                     .number = kept.number,
                     .name = kept.name,
-                    .done = kept.done,
+                    .done = kept.through.size(),
                     .played = kept.trail.played,
                     .playing = false,
                 });
@@ -912,7 +984,7 @@ std::vector<Character> Host::characters() const {
             found->number = player.number;
         }
         found->name = player.name;
-        found->done = player.done;
+        found->done = player.through.size();
         found->played = player.trail.played;
         found->playing = true;
     }
@@ -1012,8 +1084,6 @@ void Host::join(session::ClientId client, const Join& asked) {
         joined.player = std::move(*kept);
     }
     places::Player& player = joined.player;
-    // The sites placed for a new character, as its way begins.
-    std::vector<std::uint32_t> placed;
     if (!world_) {
         // At the start, or as little east of it as is clear of the others.
         constexpr float kApart = 1.2F;
@@ -1024,18 +1094,15 @@ void Host::join(session::ClientId client, const Join& asked) {
             player.feet =
                 world::moved(level_.start, {kApart * static_cast<float>(east), 0.0F, 0.0F});
         }
-    } else if (kept) {
-        joined.journey = journey_of(player);
-    } else {
-        placed = begin(joined);
+    } else if (!kept) {
+        begin(joined);
         put_baddie(player.start);
     }
+    away_.erase(number);
     const world::Position at = player.feet.value_or(player.start);
     add_character(joined.character, at, std::exchange(joined.holding, {}));
-    const std::vector<world::Position>& circuit =
-        joined.journey ? joined.journey->circuit() : level_.circuit;
-    if (bot_ && !circuit.empty()) {
-        joined.walker.emplace(circuit);
+    if (bot_ && !world_ && !level_.circuit.empty()) {
+        joined.walker.emplace(level_.circuit);
     }
     server_->seat(client, joined.seat, joined.character);
     server_->tell(client, Welcome{
@@ -1052,90 +1119,74 @@ void Host::join(session::ClientId client, const Join& asked) {
         account->characters.push_back(number);
         keep_account(*account);
     }
-    for (const std::uint32_t site : placed) {
-        site_placed(site);
-    }
     stand_sites();
     show_sites();
-    tell_going(joined);
-    look_for_next(joined);
     keep();
 }
 
-// A player's way through the world, on its land, kept clear of where the
-// other characters that are kept have been. None outside a world.
-std::unique_ptr<places::Journey> Host::journey_of(places::Player& player) {
-    if (!world_ || !level_.land) {
-        return nullptr;
+// Beside whoever has been in longest and is on the ground: to their right,
+// or their left, or behind them, and further off if someone is already
+// there.
+world::Position Host::beside(const Playing& playing) const {
+    const auto standing = std::ranges::find_if(
+        playing_, [&](const auto& each) { return each.get() != &playing && !each->lifted; });
+    sim::CharacterView first;
+    if (standing != playing_.end()) {
+        first = simulation_->character((*standing)->character);
+    } else {
+        // All the others are flying: where the first of them took off.
+        first.feet = feet(*playing_.front());
+        first.facing = {0.0F, 0.0F, 1.0F};
     }
-    return std::make_unique<places::Journey>(*level_.land, *world_->places, player,
-                                             world_->store
-                                                 ? others_trails(*world_->store, player.number)
-                                                 : std::vector<places::Trail>());
-}
-
-std::vector<std::uint32_t> Host::begin(Playing& playing) {
-    if (!world_ || !level_.land) {
-        return {};
-    }
-    const std::optional<world::Cell> asked = world_->start;
-    places::Player& player = playing.player;
-    const std::uint64_t number = player.number;
-    if (playing_.size() > 1) {
-        // Beside whoever has been in longest and is on the ground: to their
-        // right, or their left, or behind them, and further off if someone
-        // is already there. Its way is looked for as the world goes on.
-        const auto standing = std::ranges::find_if(
-            playing_, [&](const auto& each) { return each.get() != &playing && !each->lifted; });
-        sim::CharacterView first;
-        if (standing != playing_.end()) {
-            first = simulation_->character((*standing)->character);
-        } else {
-            // All the others are flying: where the first of them took off.
-            first.feet = feet(*playing_.front());
-            first.facing = {0.0F, 0.0F, 1.0F};
-        }
-        const world::Vec3 right = world::quarter_turned(first.facing, 1);
-        constexpr float kApart = 1.2F;
-        world::Position beside = first.feet;
-        bool found = false;
-        for (int ring = 1; ring <= 4 && !found; ++ring) {
-            const float out = kApart * static_cast<float>(ring);
-            for (const world::Vec3 way : {right * out, right * -out, first.facing * -out}) {
-                beside = world::moved(first.feet, way + world::Vec3(0.0F, 0.3F, 0.0F));
-                found = clear_of_others(playing, beside);
-                if (found) {
-                    break;
-                }
+    const world::Vec3 right = world::quarter_turned(first.facing, 1);
+    constexpr float kApart = 1.2F;
+    world::Position at = first.feet;
+    for (int ring = 1; ring <= 4; ++ring) {
+        const float out = kApart * static_cast<float>(ring);
+        for (const world::Vec3 way : {right * out, right * -out, first.facing * -out}) {
+            at = world::moved(first.feet, way + world::Vec3(0.0F, 0.3F, 0.0F));
+            if (clear_of_others(playing, at)) {
+                return at;
             }
         }
-        player.start = beside;
-        playing.journey = journey_of(player);
-        return {};
     }
-    std::vector<std::uint32_t> placed;
+    return at;
+}
+
+void Host::begin(Playing& playing) {
+    if (!planner_ || !world_ || !level_.land) {
+        return;
+    }
+    places::Player& player = playing.player;
+    if (playing_.size() > 1) {
+        // What there is to do there is what there is for whoever they come
+        // in beside, and the planner sees to more as the world goes on.
+        player.start = beside(playing);
+        return;
+    }
+    // They are not in the world until where they come in is settled, and
+    // see nothing of what is placed round it.
+    playing.lifted = true;
+    const std::optional<world::Cell> asked = world_->start;
     for (int attempt = 0; attempt < kStartTries; ++attempt) {
-        const world::Cell from = asked.value_or(new_start(*map_, number, attempt));
+        const world::Cell from = asked.value_or(new_start(*map_, player.number, attempt));
         const std::int32_t ground =
             land::land_top(*level_.land, world::position_of({from.x, 0, from.z}));
-        const std::string name = player.name;
-        player = places::Player{};
-        player.number = number;
-        player.name = name;
         player.start = world::position_of(
             {from.x, world::floor_divide(ground, world::kStepsPerCell) + 1, from.z});
-        playing.journey = journey_of(player);
-        placed = playing.journey->place_ahead();
-        if (asked || !player.sites.empty()) {
+        // Something may be there already, placed for another.
+        const world::Cell near(kSomethingWithin, 0, kSomethingWithin);
+        if (planner_->settle(player.number) > 0 || asked ||
+            !world_->places->extents(from - near, from + near).empty()) {
             break;
         }
         logging::info(kLog,
-                      "no way could be placed for player {} at {:.3f} km east, {:.3f} km south; "
+                      "nothing could be placed for player {} at {:.3f} km east, {:.3f} km south; "
                       "trying somewhere else",
-                      number, from.x / (1000.0 * world::kCellsPerMetre),
+                      player.number, from.x / (1000.0 * world::kCellsPerMetre),
                       from.z / (1000.0 * world::kCellsPerMetre));
     }
-    return placed;
+    playing.lifted = false;
 }
 
 void Host::leave(session::ClientId client, Seat seat) {
@@ -1157,18 +1208,12 @@ void Host::leave(session::ClientId client, Seat seat) {
     // back.
     keep();
     lift(*playing);
-    // What is being looked for for them is not waited for: and whoever
-    // waited for it to be done, to have their own looked for, waits no
-    // longer.
-    const bool looking = playing->searching.valid();
-    if (looking) {
-        abandoned_.push_back(std::move(playing->searching));
+    if (planner_) {
+        planner_->left(playing->player.number);
+        away_.insert_or_assign(playing->player.number, playing->player.trail);
     }
     std::erase_if(playing_, [&](const auto& each) { return each.get() == playing; });
     server_->unseat(client, seat);
-    for (std::size_t next = 0; looking && next < playing_.size(); ++next) {
-        look_for_next(*playing_.at(next));
-    }
 }
 
 bool Host::clear_of_others(const Playing& playing, const world::Position& at) const {
@@ -1273,23 +1318,6 @@ const std::map<std::uint32_t, places::PlacedSite>& Host::sites() const {
     return world_ ? world_->places->sites() : kNone;
 }
 
-// Tells the client where a player's way has got to, if it has not been
-// told as much already.
-void Host::tell_going(Playing& playing) {
-    if (!playing.journey) {
-        return;
-    }
-    const Going going{
-        .seat = playing.seat,
-        .site = playing.journey->going_to(),
-        .done = playing.player.done,
-    };
-    if (playing.going != going) {
-        playing.going = going;
-        server_->tell(playing.client, going);
-    }
-}
-
 // The ground is made with the land's surface taken away over the cutting
 // of each site there is.
 void Host::hole_land() {
@@ -1305,8 +1333,9 @@ void Host::hole_land() {
 // The sites that are here and are not standing yet, placed just now or
 // read from where they were kept: the land has its hole over each, and the
 // simulation its ground. Each has a stamp no site has had, by which a
-// client that has it as it was is known to. A player's way reads the sites
-// of it for itself, so this is done wherever what stands is gone by.
+// client that has it as it was is known to. The planner reads the sites
+// round a player for itself, so this is done wherever what stands is gone
+// by.
 void Host::stand_sites() {
     // Every site that stands is here: with as many standing as are here,
     // there is none to do.
@@ -1482,12 +1511,6 @@ void Host::take_site(std::uint32_t number) {
     static_cast<void>(places.remove(number));
     standing_.erase(number);
     last_stamp_ += 1;
-    // A way it was on goes on past it.
-    for (const std::unique_ptr<Playing>& playing : playing_) {
-        if (playing->journey) {
-            playing->journey->pass_over();
-        }
-    }
     hole_land();
     if (simulation_) {
         simulation_->placed();
@@ -1496,30 +1519,38 @@ void Host::take_site(std::uint32_t number) {
 }
 
 // What the rules of the simulation said to the world in the tick just
-// taken (sim::Turn::world), which is how anything is done to what is on the
-// land: only a rule asks, and rules are the game's own.
+// taken (sim::Turn::world). What they tell of what a player has done is
+// kept with the player:
 //
-//   place     kind ("site"), along (a character), after (a site): one more
-//             site is wanted further along the way of that character,
-//             which has gone into the dungeon of the site of that number
+//   inside    site, who (a character): that character has gone into the
+//             dungeon of the site of that number
+//   through   site, who: and has come out of its way out
+//
+// And they may ask for what is on the land to be changed. What is put
+// there is for the planner to say.
+//
 //   replace   site, seed: the site of that number is made again from
 //             another seed, where it is
 //   unplace   site: the site of that number is taken away
-//
-// And what a rule tells of a player's way, which is kept here:
-//
-//   through   site, who (a character): that character has come out of the
-//             way out of the site of that number
 void Host::hear_rules() {
     // What is asked may bring more to be said: what was said is taken first.
     const std::vector<sim::Message> said = simulation_->said();
     for (const sim::Message& message : said) {
         const std::optional<double> site = number_in(message, "site");
         const std::optional<double> seed = number_in(message, "seed");
-        if (message.what == "place") {
-            place_along(message);
-        } else if (message.what == "through") {
-            went_through(message);
+        if (message.what == "inside" || message.what == "through") {
+            Playing* playing = named_in(message, "who");
+            if (playing == nullptr || !site || !world_) {
+                continue;
+            }
+            const auto number = static_cast<std::uint32_t>(*site);
+            const bool out = message.what == "through";
+            if (out ? places::came_out(playing->player, number)
+                    : places::went_in(playing->player, number)) {
+                logging::debug(kLog, "player {} has {} site {}", playing->player.number,
+                               out ? "been through" : "gone into", number);
+                keep();
+            }
         } else if (message.what == "unplace" && site) {
             take_site(static_cast<std::uint32_t>(*site));
         } else if (message.what == "replace" && site && seed) {
@@ -1541,94 +1572,13 @@ Host::Playing* Host::named_in(const sim::Message& message, std::string_view name
     return found != playing_.end() ? found->get() : nullptr;
 }
 
-// A rule has asked for one more site along a player's way, their character
-// having gone into the dungeon of a site: if that was the site they were to
-// go into next, it is looked for, aside while the world goes on, and the
-// world is kept.
-void Host::place_along(const sim::Message& asked) {
-    const sim::Value* kind = sim::value_of(asked.with, "kind");
-    const auto* named = kind != nullptr ? std::get_if<std::string>(kind) : nullptr;
-    Playing* playing = named_in(asked, "along");
-    const std::optional<double> after = number_in(asked, "after");
-    if (named == nullptr || *named != "site" || playing == nullptr || !playing->journey || !after) {
-        return;
-    }
-    const auto site = static_cast<std::uint32_t>(*after);
-    if (playing->journey->went_in(site)) {
-        logging::debug(kLog, "player {} has gone into site {}", playing->player.number, site);
-        look_for_next(*playing);
-        keep();
-    }
-}
-
-// A rule has said a player's character came out of the way out of a site:
-// if that was the site they were going to, they go on to the next, and the
-// world is kept.
-void Host::went_through(const sim::Message& said) {
-    Playing* playing = named_in(said, "who");
-    const std::optional<double> number = number_in(said, "site");
-    if (playing == nullptr || !playing->journey || !number) {
-        return;
-    }
-    const auto site = static_cast<std::uint32_t>(*number);
-    if (playing->journey->came_out(site)) {
-        logging::debug(kLog, "player {} has been through site {}", playing->player.number, site);
-        look_for_next(*playing);
-        keep();
-    }
-}
-
 void Host::follow(Playing& playing) {
-    if (!playing.journey) {
+    if (!world_) {
         return;
     }
     playing.ticks += 1;
     if (playing.ticks % sim::kTicksPerSecond == 0) {
         places::walked(playing.player.trail, feet(playing));
-    }
-}
-
-// Looks for the next site of a player's way, if one is wanted and none is
-// being looked for: one at a time, for all the players, since each is
-// looked for clear of the sites there are when the looking starts.
-void Host::look_for_next(Playing& playing) {
-    if (!playing.journey ||
-        std::ranges::any_of(playing_, [](const auto& each) { return each->searching.valid(); })) {
-        return;
-    }
-    std::vector<world::Position> others;
-    for (const std::unique_ptr<Playing>& other : playing_) {
-        if (other.get() != &playing) {
-            others.push_back(feet(*other));
-        }
-    }
-    if (std::optional<places::Journey::Search> search =
-            playing.journey->wanted(feet(playing), others)) {
-        playing.searching = work::aside([search = std::move(*search)] { return search.look(); });
-    }
-}
-
-// Once a site that was being looked for has been found, places it, with a
-// hole in the land over its cutting, and keeps the world; and looks for the
-// one after for whoever wants one, the others before this player.
-void Host::place_what_was_found(Playing& playing) {
-    if (!playing.searching.ready()) {
-        return;
-    }
-    if (const std::optional<std::uint32_t> placed =
-            playing.journey->place(playing.searching.take())) {
-        logging::info(kLog, "site {} placed, where it would be noticed for {:.0f} s", *placed,
-                      playing.journey->noticed());
-        site_placed(*placed);
-    } else {
-        logging::info(kLog, "no site could be placed next");
-    }
-    keep();
-    const auto self =
-        std::ranges::find(playing_, &playing, [](const auto& each) { return each.get(); });
-    const std::size_t at = static_cast<std::size_t>(self - playing_.begin());
-    for (std::size_t next = 1; next <= playing_.size(); ++next) {
-        look_for_next(*playing_.at((at + next) % playing_.size()));
     }
 }
 

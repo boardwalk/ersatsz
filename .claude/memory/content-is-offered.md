@@ -1,6 +1,6 @@
 ---
 name: content-is-offered
-description: 2026-12-16: placed content gives players things to do, not an order to do them in; the journey should not be strict about sequence
+description: 2026-12-16: placed content gives players things to do, not an order to do them in; not strict about sequence; built 2026-12-22
 metadata:
   type: project
 ---
@@ -9,4 +9,4 @@ On 2026-12-16, after finding that only the next site of a journey counts as done
 
 **Why:** the world is placed just in time per player ([[world-as-pipeline]]); placing is an offer, and the player chooses.
 
-**How to apply:** when the journey is reworked, count whichever site is finished and place ahead of where the player actually is, rather than holding them to a queue. Don't design placement around a single expected path; strict order belongs only to quests that need it. Not yet built: the user said "we'll tackle that part later".
+**How to apply:** whichever site is finished counts, and content is placed near where the player actually is ([[game-planner]], built 2026-12-22, which replaced the journey). Don't design placement around a single expected path; strict order belongs only to quests that need it.

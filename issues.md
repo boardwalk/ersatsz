@@ -10,12 +10,8 @@ worth building, which are in `ideas.md`.
 
 ## The world as players come to it
 
-- **A journey that finds nothing stays stuck.** If no site can be found,
-  that player gets no more for the rest of the session, and nothing tells
-  them. Not seen on level land.
 - **More than one player works only by sharing a store, one game at a
-  time.** Other players' trails are read once, when the game starts, and
-  each game has the whole world in memory: two games at once on one store
+  time.** Each game has the whole world in memory: two games at once on one store
   would each place a site under the same number, and the later would write
   over the earlier. The server is meant to replace this.
 - **The sites of a column are read on the main thread,** the first time
@@ -28,30 +24,26 @@ worth building, which are in `ideas.md`.
 - **A kept site whose dungeon can no longer be made is passed over
   without a word,** as a newer rule might have it. Before 2026-12-20
   the world would not open.
-- **On level land, sites get more and more noticed.** With nothing to hide
-  behind, a tower is in sight from everywhere near. In a ten-minute bot run
-  sites 3 to 5 were placed where they would be noticed for 79, 156 and
-  265 s. The ranking falls back to the least noticed, as meant, but on
-  level land it is hardly choosing. Accepted for now (2026-12-16): where a
-  tower cannot go unnoticed it fades in, and changes to the land's shape
-  over time are expected to give more places out of sight.
+- **On level land, a dungeon is put where the player sees it come.** With
+  nothing to hide behind, a tower is in sight from everywhere near. The
+  planner waits until they are under the ground while there is something
+  near still to do, but someone who walks past everything gets one in
+  front of them, 400 to 550 m off: 4 in a walk of 4.2 km (2026-12-22). It
+  fades in. Accepted for now (2026-12-16): changes to the land's shape
+  are expected to give more places out of sight.
 - **By the shore of the map's own land, a site is put in the sea.** The
   sea counts as ground, and is the most level there is, so it is found
   first: from 8 places on the shore, all 8 sites were in the sea
   (2026-12-22). Level land has no sea.
-- **A site is looked for all round where one player's way has got to, and
-  over hills that takes a while:** about 0.15 s on the map's own land after
-  an hour's walking, off the main thread (2026-12-22), against 3 ms on
-  level land. Nearly all of it is seeing whether each of 64 places was in
-  sight of where players have been.
-- **Only the next site counts, and nothing shows which one that is.** Two
-  sites ahead are placed and both towers can be in sight, but only the
-  one the player is going to counts as done, and only by coming out of
-  its portal. Doing the other first counts for nothing and is not
-  remembered. Found 2026-12-16 when the count would not go up in play.
-  The direction (2026-12-16): placed content offers things to do rather
-  than an order to do them in, so the journey should count whichever site
-  is finished; strict order is only for quests that need it. Later.
+- **Looking for spots over hills takes a while:** about 0.15 s on the
+  map's own land after an hour's walking, off the main thread
+  (2026-12-22), against 3 ms on level land. Nearly all of it is seeing
+  whether each of 64 places was in sight of where players have been. A
+  player with one thing left to do and in the open has it done again
+  every ten seconds, and what it finds is not used.
+- **A group shares what is near.** Two places nobody in it has been to are
+  two for all of them, however many they are. If they run out, the planner
+  would have to keep more the more players there are near.
 
 ## Several players on one screen
 
@@ -286,22 +278,15 @@ worth building, which are in `ideas.md`.
   own number, and only a rule of the simulation asks for it
   (`sim:world`); but a site can be changed only to another dungeon in
   the same place.
-- **A rule can ask for a site only along a character's way.** Since
-  2026-12-20 the thing that stands for a site (`assets/kinds/site.luau`)
-  sees who goes into its dungeon and who comes out, and asks the world
-  for the next site; the host no longer watches where characters are.
-  But which sites are a player's, and how far along they are, is still
-  kept by the host, so the rule cannot say where the next one goes: it
-  says whose way, and the host knows where that has got to. Nothing can
-  ask for a site near a place yet.
-- **The first sites of a way are placed by the host, with no rule
-  asking.** A new character's start is chosen where two sites can be
-  placed ahead, before the character is in the simulation, so that they
-  are there when the player first looks; and a character that comes in
-  with fewer than two ahead has them looked for as it joins.
+- **A new character's first sites are waited for.** Where they come in is
+  chosen where something can be placed near, before they are in the
+  simulation, so that it is there when they first look: the host's tick
+  waits for the planner then, a few ms on level land and well under a
+  second on the map's own.
 - **A site's rule looks at everything near it every tick** to find the
-  characters among them, and so does each key and each shut door. For two sites that is about a
-  microsecond a simulated tick, too little to show in a local run
+  characters among them, and so does each key and each shut door. For two
+  sites that is about a microsecond a simulated tick, too little to show in
+  a local run
   (0.015 ms a tick with the rule or without). It shows on a client some
   way from its host, which simulates about nine ticks for each one it
   is told: 0.125 to 0.133 ms at 80 ms. Every rule that wants only the
@@ -311,10 +296,8 @@ worth building, which are in `ideas.md`.
   later, as only an admin can be, counts as having come through.
 - **A key that someone holds outlives its lock.** When a site is changed
   or taken away its keys and doors that lie go with it, and a key in a
-  character's hand is left: a site made again has the same
-  number and locks numbered the same, so such a key opens the new door.
-- **A journey passes over a site that has been taken away** as if the
-  player had been through it, and says nothing of it.
+  character's hand is left: a site made again has the same number and
+  locks numbered the same, so such a key opens the new door.
 
 ## The transport
 
@@ -373,7 +356,7 @@ clean.
   it. And since a character's id in the simulation is its number
   (2026-12-19), a welcome says that number twice.
 - **The game's half of a host is one class** (`game::Host`): accounts,
-  who plays as what, journeys and sites, where a new player stands,
+  who plays as what, sites, where a new player stands,
   modes, the bot and keeping the world. It is all the game's, but it is
   a great deal in one place.
 - **The stage waits for the game's own answers by name:** a seat knows
@@ -546,12 +529,6 @@ clean.
   changed, would put it right.
 - **A thing that is held has no turn and hears nothing.** What is said to
   it goes unheard. Nothing held has anything to do yet.
-- **The bot starts its way again when its player comes back.** Its way is
-  the places of each site not yet done, from the first (`places::Journey`),
-  and it goes straight for that one from wherever the character was
-  kept: from inside a dungeon, that is into a wall, where it stays. Seen
-  2026-12-19 reopening a kept world with `--bot`; in one unbroken session
-  it went through three sites.
 - **A key held by a character that is away is out of the world.** In a
   kept world the door it opens stays shut for everyone until its holder is
   back. A level on its own gives a leaver's keys back; a kept world does

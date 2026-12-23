@@ -28,7 +28,7 @@
 - [Issues list](issues-list.md) — issues.md is only for things someone would want put right (2026-12-19); ideas go in ideas.md; decisions, test status and tool notes stay in memory
 - [Portals](portals.md) — 2026-12-16: see-through doorways for fast travel; one-way, two-sided, 2x3 m; fixed-facing chosen; all 3 steps built, the camera crossing with the character
 - [No unused support](no-unused-support.md) — 2026-12-16: when a variant loses out, remove it everywhere, not just its switch
-- [Content is offered](content-is-offered.md) — 2026-12-16: placed content gives things to do, not an order; journey not strict about sequence; reworking it is for later
+- [Content is offered](content-is-offered.md) — 2026-12-16: placed content gives things to do, not an order; not strict about sequence; built with the planner 2026-12-22
 - [bzr camera source](bzr-camera-source.md) — the camera and settings to port live in /home/boardwalk/Code/bzr: files, branches, which defaults count
 - [Camera rework](camera-rework.md) — 2026-12-16: camera rebuilt from bzr's world rig with live Luau settings; decisions and order in docs/camera.md; all 7 steps built
 - [No development gates as checks](no-development-gates-as-checks.md) — 2026-12-16: measures used while building stay in the scratchpad; a permanent check must catch a real regression
@@ -60,4 +60,4 @@
 - [Commit functional pieces](commit-functional-pieces.md) — 2026-12-21: commit only small functional pieces; notes and memory go in with real work, never alone
 - [Builds on request](builds-on-request.md) — 2026-12-21: CI builds Linux on every push, Windows and the Mac only by hand, joined in one release by commit; the Linux build to be made faster next
 - [Key bindings](key-bindings.md) — 2026-12-22: actions bound in bindings.luau, matched in C++ (src/bindings), declared in src/client/controls.h; tap, hold, held along, Add a player and the editor built; script actions wait for a panel that needs them
-- [Game planner](game-planner.md) — 2026-12-22: a planner in Lua that watches players and places cohesive content ahead of them; it searches, then places at the result directly; a settlement is the second kind; why a site search is slow, measured
+- [Game planner](game-planner.md) — 2026-12-22: a planner in Lua that places content near players: built (assets/planner.luau, src/game/planner), replacing the journey; it searches, then places at the result directly; a settlement is the second kind, next; reshaping land later

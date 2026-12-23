@@ -83,12 +83,6 @@ template <typename Fields> void describe(Fields& fields, Refused& refused) {
     fields("why", refused.why);
 }
 
-template <typename Fields> void describe(Fields& fields, Going& going) {
-    fields("seat", going.seat);
-    fields("site", going.site);
-    fields("done", going.done);
-}
-
 template <typename Fields> void describe(Fields& fields, Denied& denied) {
     fields("seat", denied.seat);
     fields("wait", denied.wait);

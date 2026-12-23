@@ -67,7 +67,7 @@ std::unique_ptr<session::Server> world_host(const WorldSetup& setup, bool* taken
     // The level as the recipe makes it, which is how a client that is told
     // the recipe has it.
     return std::make_unique<session::Server>(game::host(
-        std::move(made->level), std::move(opened->state), std::move(made->map), setup.bot, recipe));
+        std::move(made->level), std::move(opened->state), std::move(made->map), false, recipe));
 }
 
 net::KeyPair kept_keys(const std::optional<std::filesystem::path>& file) {

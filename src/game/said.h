@@ -190,16 +190,4 @@ struct Unplaced {
     std::uint32_t number = 0;
 };
 
-// Where a player's way through the world has got to: the site they are
-// going to, if there is one, and how many they have been through. Told in
-// a world as they join, and again whenever it changes.
-struct Going {
-    static constexpr std::string_view kName = "going";
-    Seat seat = 0;
-    std::optional<std::uint32_t> site;
-    std::size_t done = 0;
-
-    bool operator==(const Going&) const = default;
-};
-
 } // namespace game

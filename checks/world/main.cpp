@@ -14,10 +14,10 @@
 #include "land/map_land.h"
 #include "land/walk.h"
 #include "places/find.h"
-#include "places/journey.h"
 #include "places/kept.h"
 #include "places/places.h"
 #include "places/site.h"
+#include "places/spots.h"
 #include "record/cbor.h"
 #include "record/fields.h"
 #include "record/text.h"
@@ -2647,18 +2647,46 @@ void check_level_map() {
     expect(flat, "a map made level is land the same height everywhere, with no beds");
 }
 
-// A site looked for from a place, with nothing placed yet, by what players
-// remember.
-std::optional<places::SiteAndWay> site_from(const world::Land& land, world::Cell from,
-                                            places::Remembered remembered) {
-    const places::Journey::Search search{
+// How far off sites are looked for, in cells, as the planner has it.
+constexpr std::int32_t kNearest = 800;
+constexpr std::int32_t kFurthest = 1100;
+
+// A site, the way there on foot, and for how long it would be noticed.
+struct SiteAndWay {
+    places::Site site;
+    std::vector<world::Position> way;
+    float noticed = 0.0F;
+};
+
+// A site looked for from a place, by what players remember, clear of what
+// is taken: of the spots there are, the one that would be noticed least, if
+// for more than ten seconds, and of those that would not be, the first.
+std::optional<SiteAndWay> site_from(const world::Land& land, world::Cell from,
+                                    places::Remembered remembered,
+                                    std::vector<world::Box> taken = {}) {
+    const places::Search search{
         .land = land,
+        .kinds = {places::kind_of("dungeon")},
         .from = from,
-        .taken = {},
-        .marks = {},
+        .nearest = kNearest,
+        .furthest = kFurthest,
+        .taken = std::move(taken),
         .remembered = std::move(remembered),
     };
-    return search.look();
+    std::vector<places::Spot> spots = search.look();
+    std::ranges::stable_sort(
+        spots, {}, [](const places::Spot& spot) { return std::max(spot.noticed, 10.0F); });
+    for (const places::Spot& spot : spots) {
+        const std::optional<places::Site> site = places::site_in(land, spot.room);
+        if (!site) {
+            continue;
+        }
+        if (std::optional<std::vector<world::Position>> way =
+                places::way_to(land, from, *site, {})) {
+            return SiteAndWay{.site = *site, .way = std::move(*way), .noticed = spot.noticed};
+        }
+    }
+    return std::nullopt;
 }
 
 // A site found from a place in level land, which sites are put on until
@@ -2667,7 +2695,7 @@ std::optional<places::SiteAndWay> site_from(const world::Land& land, world::Cell
 struct Found {
     world::Land land;
     world::Cell from;
-    std::optional<places::SiteAndWay> site;
+    std::optional<SiteAndWay> site;
     world::Position start;
 };
 
@@ -2697,7 +2725,7 @@ void check_sites() {
         return;
     }
     const places::Site& site = found.site->site;
-    const std::optional<places::SiteAndWay> again = site_from(land, found.from, {});
+    const std::optional<SiteAndWay> again = site_from(land, found.from, {});
     expect(again && again->site.envelope.low == site.envelope.low &&
                again->site.cutting.rims == site.cutting.rims &&
                again->way.size() == found.site->way.size(),
@@ -2895,7 +2923,7 @@ void check_trails() {
     }
     to_and_fro.played = 40;
     places::Remembered once;
-    places::remember(once, to_and_fro, found.from, places::kSitesWithin * 2);
+    places::remember(once, to_and_fro, found.from, kFurthest * 2);
     expect(once.size() == 1 && std::abs(once.front().seconds - 40.0F) < 0.2F,
            "going to and fro over the same ground is remembered as one place");
 
@@ -2905,13 +2933,13 @@ void check_trails() {
     trail_by.stays = {stay_by(land, site, 30, 60)};
     trail_by.played = 60 + (60 * 60);
     places::Remembered an_hour_ago;
-    places::remember(an_hour_ago, trail_by, found.from, places::kSitesWithin);
+    places::remember(an_hour_ago, trail_by, found.from, kFurthest);
     places::Remembered not_near;
     places::remember(not_near, trail_by, found.from, 10);
     places::Trail long_ago = trail_by;
     long_ago.played = 61 + (8 * 60 * 60);
     places::Remembered forgotten;
-    places::remember(forgotten, long_ago, found.from, places::kSitesWithin);
+    places::remember(forgotten, long_ago, found.from, kFurthest);
     expect(an_hour_ago.size() == 1 && std::abs(an_hour_ago.front().seconds - 30.0F) < 0.01F &&
                not_near.empty() && forgotten.empty(),
            "what was seen is worth half as much an hour on, and is forgotten in the end");
@@ -2921,12 +2949,12 @@ void check_trails() {
     // has the least noticed found: on this land everything looked at can be
     // seen from there, so something is found all the same.
     const places::Remembered moment = {seen_by(stay_by(land, site, 30, 9))};
-    const std::optional<places::SiteAndWay> same = site_from(land, found.from, moment);
+    const std::optional<SiteAndWay> same = site_from(land, found.from, moment);
     expect(same && same->site.envelope.low == site.envelope.low && same->noticed == 9.0F,
            "a site that would hardly be noticed is found as if nobody had been there");
     places::Remembered now = {seen_by(stay_by(land, site, 30, 60))};
     places::remember_now(now, world::position_of(stay_by(land, site, 30, 0).at));
-    const std::optional<places::SiteAndWay> least = site_from(land, found.from, now);
+    const std::optional<SiteAndWay> least = site_from(land, found.from, now);
     expect(least && least->noticed <= by_tower(now),
            "and one that would be noticed is found if there is nothing else, the least noticed");
 }
@@ -2941,22 +2969,18 @@ void check_places() {
     places::Player player;
     player.number = 7;
     player.start = found.start;
-    places::Journey journey(land, places, player);
-    const std::vector<std::uint32_t> placed = journey.place_ahead();
-    expect(placed == std::vector<std::uint32_t>{1, 2} && player.sites == placed &&
-               places.sites().size() == 2 && journey.going_to() == 1U &&
-               !journey.wanted(std::nullopt),
-           "a journey places two sites ahead of a new player, the first to go to first, and "
-           "wants no more yet");
+    const Cell about(2 * kFurthest, 0, 2 * kFurthest);
+    for (int wanted = 0; wanted < 2; ++wanted) {
+        if (const std::optional<SiteAndWay> next =
+                site_from(land, hill, {}, places.extents(hill - about, hill + about))) {
+            places.add({.site = next->site, .seed = places::site_seed(next->site)});
+        }
+    }
+    expect(places.sites().size() == 2 && places.find(1) != nullptr && places.find(2) != nullptr,
+           "a second site is found clear of the first, and they are numbered as they are placed");
     if (places.sites().size() < 2) {
         return;
     }
-    // Going into it, and not into the one after.
-    const bool other_not = !journey.went_in(2);
-    const bool first_is = journey.went_in(1);
-    expect(other_not && first_is && player.entered == 1 && journey.wanted(std::nullopt) &&
-               journey.place_ahead() == std::vector<std::uint32_t>{3} && !journey.went_in(1),
-           "going into the dungeon of the site gone to wants the next, and it is placed");
     const places::PlacedSite& first = *places.find(1);
     const places::PlacedSite& second = *places.find(2);
     const world::Box a = first.extent;
@@ -3024,12 +3048,13 @@ void check_places() {
                none.portals.empty(),
            "what is placed over a square is everything there and nothing else");
 
-    // Coming out of a way out.
-    expect(!journey.came_out(2) && player.done == 0,
-           "coming out of the way out of a site not yet gone to does not count");
-    expect(journey.came_out(1) && player.done == 1 && journey.going_to() == 2U &&
-               journey.place_ahead().empty(),
-           "coming out of the way out of the site gone to does, and the next is gone to");
+    // What a player has done of it, in any order, and each once.
+    expect(places::went_in(player, 2) && !places::went_in(player, 2) &&
+               places::came_out(player, 1) && !places::came_out(player, 1) &&
+               player.been == std::vector<std::uint32_t>{2, 1} &&
+               player.through == std::vector<std::uint32_t>{1},
+           "a player has been to a site once they have gone into it, whichever it is, and one "
+           "they have been through they have been to");
     // A trail kept with the player.
     places::walked(player.trail, world::position_of(site.cutting.out));
     places::walked(player.trail, world::position_of(site.cutting.out));
@@ -3078,8 +3103,8 @@ void check_kept(const places::Places& places, places::Player player) {
            "and what is not a site as kept does not read as one");
     player.feet = world::moved(player.start, {0.25F, 0.0F, -0.125F});
     const std::optional<places::Player> again = kept_and_read(player);
-    expect(again && again->number == 7 && again->sites == player.sites && again->done == 1 &&
-               again->entered == player.entered && again->feet &&
+    expect(again && again->number == 7 && again->been == player.been &&
+               again->through == player.through && again->feet &&
                again->feet->offset == player.feet->offset &&
                again->trail.played == player.trail.played &&
                again->trail.stays.size() == player.trail.stays.size() &&
@@ -3089,11 +3114,12 @@ void check_kept(const places::Places& places, places::Player player) {
                places::sound(*again) && record::value_of(*again) == record::value_of(player),
            "a player reads back as they were kept, trail and all");
     places::Player unsound = player;
-    unsound.done = unsound.entered + 1;
+    unsound.through.push_back(3);
     places::Player overlong = player;
     overlong.trail.stays.back().seconds = overlong.trail.played + 1;
     expect(!places::sound(unsound) && !places::sound(overlong),
-           "a player with more done than gone into, or a stay longer than they have played, is "
+           "a player who has been through what they have not gone into, or a stay longer than they "
+           "have played, is "
            "not a sound one");
 }
 

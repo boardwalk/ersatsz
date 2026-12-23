@@ -23,8 +23,6 @@ constexpr std::int32_t kRings = 4;
 constexpr std::int32_t kAround = 16;
 // How far apart the ground of a room is looked at.
 constexpr std::int32_t kEvery = 32;
-// Things are kept this far apart: 8 m.
-constexpr std::int32_t kApart = 16;
 
 // Whether a room is clear of something, seen from above.
 bool clear_of(const world::Box& room, const world::Box& taken) {

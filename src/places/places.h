@@ -175,28 +175,33 @@ private:
     std::uint32_t next_ = 1;
 };
 
-// A player: where they came into the world, and their way through it so
-// far, which is the simplest there can be: one site after another, each
-// placed ahead of them as they go, from the way out of the one before.
+// A player: where they came into the world, and what they have done in it.
+// What is placed is there for everyone, and this says which of it each has
+// been to, whoever it was placed for and in whatever order.
 struct Player {
     std::uint64_t number = 0;
     // What the character is called, where characters have names.
     std::string name;
     world::Position start;
-    // The numbers of the sites of their way, in order; how many of them
-    // they have gone into, and how many they have been through and out of.
-    std::vector<std::uint32_t> sites;
-    std::size_t entered = 0;
-    std::size_t done = 0;
+    // The numbers of the sites whose dungeons they have gone into, and of
+    // those they have been through and out of, each once, in the order
+    // they first did.
+    std::vector<std::uint32_t> been;
+    std::vector<std::uint32_t> through;
     // Where they have been.
     Trail trail;
     // Where they were when last kept.
     std::optional<world::Position> feet;
 };
 
+// To be told that a player has gone into the dungeon of a site, and that
+// they have come out of its way out. Whether they had not before.
+bool went_in(Player& player, std::uint32_t site);
+bool came_out(Player& player, std::uint32_t site);
+
 // Whether a player that has been read back is one a player can be: with
-// no more sites done than gone into, nor gone into than there are, and a
-// trail that keeps within how long they have played.
+// nothing been through that they have not gone into, and a trail that keeps
+// within how long they have played.
 [[nodiscard]] bool sound(const Player& player);
 
 } // namespace places
