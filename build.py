@@ -1972,14 +1972,19 @@ def list_scripts() -> list[str]:
     return sorted(path.as_posix() for path in scripts if "types" not in path.parts)
 
 
+def list_shaders() -> list[str]:
+    return sorted(path.relative_to(ROOT).as_posix() for path in SRC.rglob("*.slang"))
+
+
 def check_comments() -> None:
     files = [path.relative_to(ROOT).as_posix() for path in source_files(".cpp", ".h")]
     plain = [file for file in files if file.startswith(PLAIN_CODE)]
-    run([sys.executable, "tools/check_comments.py", *plain, *list_scripts()])
+    run([sys.executable, "tools/check_comments.py", *plain, *list_scripts(), *list_shaders()])
 
 
-def check_script_names() -> None:
-    run([sys.executable, "tools/check_script_names.py", *list_scripts()])
+def check_function_names() -> None:
+    """Check the names in scripts and shaders. clang-tidy checks those in C++."""
+    run([sys.executable, "tools/check_function_names.py", *list_scripts(), *list_shaders()])
 
 
 def check_saved_names() -> None:
@@ -1992,7 +1997,7 @@ def command_lint(args: argparse.Namespace) -> None:
     require_host(args)
     check_seam()
     check_comments()
-    check_script_names()
+    check_function_names()
     check_saved_names()
     toolchain, plan = prepare(args.config, host_target())
     tidy = str(toolchain.tool("clang-tidy"))

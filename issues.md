@@ -631,7 +631,7 @@ clean.
 - **How heavy text looks was judged by eye from one picture**, on one
   screen: 0.1 px of added weight at 10 px to the em, none from 24 px, and
   the coverage adjusted by the text's brightness (overlay.slang's
-  `as_usual`). To be looked at again with real interface text.
+  `adjust_coverage`). To be looked at again with real interface text.
 - **A glyph not made ahead is made on the drawing thread** the first time
   it is drawn, which costs a little time in that frame. Only printable
   ASCII and Latin-1 are made ahead.

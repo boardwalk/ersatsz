@@ -19,19 +19,38 @@
 - Instances are in one of three groups. Scenery is the pieces and the ground, and the only group that `wires` shows. Doorways show the view behind them, or the background. Others is everything else.
 - Positions are relative to an origin in whole metres. Instances and scenes have one each, so the numbers stay small far away from the start of the world.
 
+## Culling
+
+`cull.slang` runs three passes over the slots of the instances, in groups of 64:
+
+1. `count` counts the draws that each group has for each list.
+2. `scan` turns the counts into the place where each group's part of a list starts.
+3. `write` writes the draws there.
+
+So a list is in the order of the slots, and the same instances are drawn in the same order in every frame.
+
+An instance is left out if its box is outside one side of the camera's view, or on the near side of the doorway it is seen through. The box is made wider by the sideways shift of the ground's far form, and lower by the curve of the world. Nothing is left out for being too near or too far.
+
 ## The ground
 
 Ground is drawn in several block sizes, and changes from one to the next with distance. Each size is a ring. A mesh for a ring stores its shape in the next size too, which is its far form. `docs/land-drawing.md` explains how these meshes are made.
 
+## Text
+
+The interface is blended in linear light. Fonts are made to look right when blended in sRGB, and in linear light the same glyph is heavier if it is light on dark, and thinner if it is dark on light. `adjust_coverage()` in `overlay.slang` corrects this from the brightness of the text. It assumes a background of the opposite brightness, where the difference is easiest to see. Shadows and glows are not corrected.
+
 ## Movement between frames
 
 FSR 3 needs to know how far each pixel moved. The renderer keeps the camera of the last frame for each view, and an instance that moves has its transform from the last frame. When a camera jumps, such as through a portal, FSR 3 starts again.
+
+The passes of FSR 3 run in the order of the entry points in `fsr3.slang`. They find the motion and depth of the nearest neighbour of each pixel, make mip pyramids of the luma and the farthest depth, find where the shading changed or something came into view, and then add the frame to the ones before it.
 
 ## Colours and HDR
 
 - Scenes are drawn in linear light, where 1 is white and more is brighter.
 - Without HDR, white is the brightest, and the swapchain's format converts to sRGB.
 - With HDR, the picture is sent as HDR10. White is as bright as the desktop's white, and brighter light uses what the screen has left.
+- Light above white is bent towards the brightest the screen can show. This is simple for now, since nothing in the world is brighter than white yet.
 - HDR is used if it is on in the settings and on the desktop, and if the screen supports HDR10. The log has a line whenever this changes.
 
 ## Differences between machines

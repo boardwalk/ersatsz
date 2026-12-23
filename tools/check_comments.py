@@ -1,8 +1,8 @@
-"""Check that comments in C++ and Luau are short, few and plainly worded.
+"""Check that comments in C++, Luau and Slang are short, few and plainly worded.
 
     python tools/check_comments.py FILE...
 
-Run by `build.py lint` on the game's code and scripts.
+Run by `build.py lint` on the code that PLAIN_CODE in build.py lists.
 """
 
 import re

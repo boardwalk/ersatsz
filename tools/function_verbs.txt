@@ -3,6 +3,7 @@
 # (place, record, state): they are why the list exists.
 acquire
 add
+adjust
 advance
 align
 allocate
@@ -54,6 +55,7 @@ end
 ensure
 enter
 erase
+expand
 expect
 fail
 fetch
@@ -84,10 +86,12 @@ interpolate
 join
 keep
 leave
+limit
 listen
 load
 log
 make
+match
 measure
 merge
 mix
@@ -141,6 +145,7 @@ scroll
 seal
 send
 set
+shade
 show
 shuffle
 skip
