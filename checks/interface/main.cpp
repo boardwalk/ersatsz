@@ -126,11 +126,11 @@ return {
 
     write(folder / "shapes.luau", "return { box = function() error({ code = 1 }) end }\n");
     drawn = draw_frame(host, facts);
-    expect(has_text(host.get_error(), "an error that is a table"),
+    expect(has_text(host.get_error(), "raised a table"),
            "an error that is not text is reported with its type");
     write(folder / "shapes.luau", "error()\nreturn {}\n");
     drawn = draw_frame(host, facts);
-    expect(has_text(host.get_error(), "an error that is a nil"),
+    expect(has_text(host.get_error(), "raised a nil"),
            "a nil error is reported, also while the scripts load");
 
     write(folder / "shapes.luau", "return { box = function() while true do end end }\n");
@@ -300,7 +300,7 @@ local host = require("@host")
 return { frame = function() host.draw_text(0, 30, "Hi", 12, { 1, 1, 1 }, { outline = { width = 1 } }) end }
 )");
     drawn = draw_frame(host);
-    expect(has_text(host.get_error(), "an effect has a color"),
+    expect(has_text(host.get_error(), "an effect needs a color"),
            "an effect without a colour is an error");
 
     write(folder / "main.luau", R"(
@@ -332,14 +332,14 @@ local host = require("@host")
 return { frame = function() host.request({ what = "jion", character = 4 }) end }
 )");
     drawn = draw_frame(host);
-    expect(has_text(host.get_error(), "nothing there is to ask") && host.take_requests().empty(),
+    expect(has_text(host.get_error(), "unknown request") && host.take_requests().empty(),
            "a request that does not exist is an error");
     write(folder / "main.luau", R"(
 local host = require("@host")
 return { frame = function() host.request({ what = "join", character = "four" }) end }
 )");
     drawn = draw_frame(host);
-    expect(has_text(host.get_error(), "nothing there is to ask") && host.take_requests().empty(),
+    expect(has_text(host.get_error(), "unknown request") && host.take_requests().empty(),
            "a request with a field of the wrong type is an error");
 
     write(folder / "main.luau", R"(
@@ -347,12 +347,12 @@ local host = require("@host")
 return { frame = function() host.unclip() end }
 )");
     drawn = draw_frame(host);
-    expect(has_text(host.get_error(), "nothing is clipped"),
+    expect(has_text(host.get_error(), "no clip to remove"),
            "removing a clip that was not set is an error");
 
     write(folder / "main.luau", "return {}\n");
     drawn = draw_frame(host, facts);
-    expect(has_text(host.get_error(), "no frame function"),
+    expect(has_text(host.get_error(), "without a frame function"),
            "an entry script without a frame function is an error");
 }
 
@@ -717,7 +717,7 @@ end
 assert(found and #found.settings == 3, "the section is listed, with its settings")
 local size, shown, shape = found.settings[1], found.settings[2], found.settings[3]
 assert(size.kind == "number" and size.value == 2.5 and size.min == 0 and size.max == 10, "a number")
-assert(shown.kind == "truth" and shown.value == true, "a truth")
+assert(shown.kind == "boolean" and shown.value == true, "a boolean")
 assert(shape.kind == "choice" and shape.names[2] == "square", "a choice")
 local before = settings.count_changes()
 assert(settings.set("shapes", "size", 4, false), "a number is set")

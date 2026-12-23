@@ -599,7 +599,7 @@ bool can_make_land(const Map& map) {
 
 MapLand::MapLand(Map map) : map_(std::move(map)), tile_cache_(std::make_unique<TileCache>()) {
     if (!can_make_land(map_)) {
-        throw std::invalid_argument("the map does not have what land is made from");
+        throw std::invalid_argument("the map does not have the data to make land from");
     }
     square_bits_ =
         kWorldBits - static_cast<unsigned>(std::countr_zero(static_cast<std::uint32_t>(map_.size)));

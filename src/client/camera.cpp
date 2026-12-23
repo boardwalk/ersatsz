@@ -12,187 +12,188 @@ namespace {
 
 constexpr float kDegree = std::numbers::pi_v<float> / 180.0F;
 
-const settings::Section
-    kSection("camera", "How the player turns the camera, and how near and far it can go.");
+const settings::Section kSection("camera",
+                                 "How the player turns the camera and moves it in and out.");
 const settings::Number kMouseTurn(kSection, "mouse_turn", 0.1F, 0.001F, 5.0F,
-                                  "degrees the camera turns for each pixel the mouse is dragged");
-const settings::Number
-    kStickTurn(kSection, "stick_turn", 150.0F, 1.0F, 1000.0F,
-               "degrees a second the right stick turns the camera round, pushed\n"
-               "all the way (up and down at 0.6 of that)");
-const settings::Number
-    kStickCurve(kSection, "stick_curve", 1.8F, 1.0F, 4.0F,
-                "how the right stick's speed grows with how far it is pushed: 1\n"
-                "in proportion, higher slower near the middle for fine aim and as\n"
-                "fast all the way");
+                                  "degrees the camera turns for each pixel of mouse movement");
+const settings::Number kStickTurn(kSection, "stick_turn", 150.0F, 1.0F, 1000.0F,
+                                  "how fast the right stick turns the camera at full push, in\n"
+                                  "degrees a second (0.6 of that up and down)");
+const settings::Number kStickCurve(kSection, "stick_curve", 1.8F, 1.0F, 4.0F,
+                                   "how the right stick's speed grows as it is pushed: 1 is even,\n"
+                                   "and higher values are slower near the middle, for fine aim");
 const settings::Boolean kStickInvert(kSection, "stick_invert", false,
-                                     "true: pushing the right stick up looks down");
+                                     "push the right stick up to look down");
 const settings::Number kWheelStep(kSection, "wheel_step", 0.15F, 0.01F, 0.9F,
-                                  "how much nearer or farther a notch of the wheel takes the\n"
-                                  "camera, as a share of how far out it is");
+                                  "how far one notch of the wheel moves the camera, as a share of\n"
+                                  "its distance");
 const settings::Number kSwing(kSection, "swing", 0.15F, 0.0F, 5.0F,
-                              "half-life in seconds of the camera swinging back behind the\n"
-                              "character, when asked to by look_behind");
+                              "how fast look_behind swings the camera behind the character:\n"
+                              "half-life in seconds");
 const settings::Number kStartPitch(kSection, "start_pitch", 10.0F, -89.0F, 89.0F,
-                                   "degrees above what it looks at that the camera starts at, and\n"
-                                   "swings back to");
+                                   "the camera's starting angle above the character, in degrees;\n"
+                                   "look_behind returns to it");
 const settings::Number kLowest(kSection, "lowest", -30.0F, -89.0F, 89.0F,
-                               "degrees above what it looks at that the camera can go down to");
+                               "the camera's lowest angle above the character, in degrees");
 const settings::Number kHighest(kSection, "highest", 80.0F, -89.0F, 89.0F,
-                                "degrees above what it looks at that the camera can go up to");
+                                "the camera's highest angle above the character, in degrees");
 const settings::Number kNearest(kSection, "nearest", 1.0F, 0.1F, 100.0F,
-                                "the nearest the wheel brings the camera, in metres out with the\n"
+                                "the closest the wheel can bring the camera, in metres, with the\n"
                                 "character standing still");
 const settings::Number kFarthest(kSection, "farthest", 15.0F, 0.1F, 500.0F,
-                                 "the farthest the wheel takes the camera, in metres out with the\n"
+                                 "the furthest the wheel can move the camera, in metres, with the\n"
                                  "character standing still");
 
 const settings::Number kWallRoom(kSection, "wall_room", 0.3F, 0.0F, 2.0F,
-                                 "metres the camera keeps clear of walls and the ground, which\n"
-                                 "bring it in along its line out from the character");
+                                 "how far the camera stays from walls and the ground, in metres");
 const settings::Number kWallEase(kSection, "wall_ease", 0.1F, 0.0F, 2.0F,
-                                 "half-life in seconds of the camera coming in ahead of a wall\n"
-                                 "it is heading for; one that cuts in all the same brings it in\n"
-                                 "at once");
-const settings::Number kWallRelease(kSection, "wall_release", 0.4F, 0.0F, 5.0F,
-                                    "half-life in seconds of the camera going back out as a wall\n"
-                                    "lets it");
-const settings::Number kWallRiseRoom(kSection, "wall_rise_room", 1.5F, 0.0F, 20.0F,
-                                     "metres of room out from the character the camera rises to\n"
-                                     "find, when a wall behind the character leaves it less");
+                                 "how fast the camera moves in before it reaches a wall:\n"
+                                 "half-life in seconds; if a wall is suddenly in the way, the\n"
+                                 "camera moves in at once");
+const settings::Number
+    kWallRelease(kSection, "wall_release", 0.4F, 0.0F, 5.0F,
+                 "how fast the camera moves back out after a wall: half-life in\n"
+                 "seconds");
+const settings::Number
+    kWallRiseRoom(kSection, "wall_rise_room", 1.5F, 0.0F, 20.0F,
+                  "if a wall behind the character leaves less room than this, in\n"
+                  "metres, the camera rises to find more");
 const settings::Number kWallRiseMost(kSection, "wall_rise_most", 45.0F, 0.0F, 90.0F,
-                                     "the most degrees the camera rises for it");
+                                     "how far the camera can rise for a wall, in degrees");
 const settings::Number kWallRiseEase(kSection, "wall_rise_ease", 0.15F, 0.0F, 5.0F,
-                                     "half-life in seconds of the camera rising");
+                                     "how fast the camera rises for a wall: half-life in seconds");
 const settings::Number
     kWallRiseRelease(kSection, "wall_rise_release", 0.6F, 0.0F, 5.0F,
-                     "half-life in seconds of the camera going back down as the\n"
-                     "wall lets it");
-const settings::Number
-    kWallAhead(kSection, "wall_ahead", 0.25F, 0.0F, 2.0F,
-               "seconds ahead the camera looks for walls, the character carried\n"
-               "on as it is going; 0 not at all");
+                     "how fast the camera comes back down after a wall: half-life in\n"
+                     "seconds");
+const settings::Number kWallAhead(kSection, "wall_ahead", 0.25F, 0.0F, 2.0F,
+                                  "how many seconds ahead the camera looks for walls in the\n"
+                                  "character's path; 0 turns this off");
 
-const settings::Number
-    kSteerAgain(kSection, "steer_again", 25.0F, 1.0F, 180.0F,
-                "degrees the way the keys or the left stick push must swing\n"
-                "before it is taken from the camera afresh; within that, it keeps\n"
-                "its way across the ground as the camera turns by itself");
+const settings::Number kSteerAgain(kSection, "steer_again", 25.0F, 1.0F, 180.0F,
+                                   "the character keeps its direction while the camera turns by\n"
+                                   "itself, until the keys or the left stick change direction by\n"
+                                   "more than this many degrees");
 
-const settings::Section kMapSection("camera_map",
-                                    "How the map's camera looks down on the character.");
+const settings::Section kMapSection("camera_map", "The camera of the map view.");
 const settings::Number kMapPitch(kMapSection, "start_pitch", 55.0F, 0.0F, 89.0F,
-                                 "degrees above the character that the map's camera starts at");
+                                 "the map camera's starting angle above the character, in degrees");
 const settings::Number kMapLowest(kMapSection, "lowest", 15.0F, 0.0F, 89.0F,
-                                  "degrees above the character that it can go down to");
+                                  "the map camera's lowest angle, in degrees");
 const settings::Number kMapHighest(kMapSection, "highest", 89.0F, 0.0F, 89.0F,
-                                   "degrees above the character that it can go up to");
+                                   "the map camera's highest angle, in degrees");
 const settings::Number kMapDistance(kMapSection, "start_distance", 40.0F, 1.0F, 5000.0F,
-                                    "metres out from the character that it starts at");
+                                    "the map camera's starting distance, in metres");
 const settings::Number kMapNearest(kMapSection, "nearest", 10.0F, 1.0F, 5000.0F,
-                                   "the nearest the wheel brings it, in metres");
+                                   "the closest the wheel can bring the map camera, in metres");
 const settings::Number kMapFarthest(kMapSection, "farthest", 400.0F, 1.0F, 5000.0F,
-                                    "the farthest the wheel takes it, in metres");
+                                    "the furthest the wheel can move the map camera, in metres");
 
 const settings::Section
     kFollowSection("camera_follow",
-                   "How the camera frames the character and follows it about: one way\n"
-                   "walking and another running, blended by how fast it goes.");
+                   "How the camera frames and follows the character. Walking and running\n"
+                   "have their own framing, blended by speed.");
 const settings::Number kWalkDistance(kFollowSection, "walk_distance", 4.0F, 0.5F, 50.0F,
-                                     "metres out from the point it aims at, standing and walking");
+                                     "the camera's distance when standing or walking, in metres");
 const settings::Number kWalkHeight(kFollowSection, "walk_height", 0.25F, -2.0F, 3.0F,
-                                   "metres above the point followed, 1.3 m up the character, that\n"
-                                   "it aims at, standing and walking");
+                                   "how far the camera aims above the followed point, which is\n"
+                                   "1.3 m up the character, when standing or walking, in metres");
 const settings::Number kRunDistance(kFollowSection, "run_distance", 5.0F, 0.5F, 50.0F,
-                                    "metres out from the point it aims at, running");
+                                    "the camera's distance when running, in metres");
 const settings::Number kRunHeight(kFollowSection, "run_height", 0.3F, -2.0F, 3.0F,
-                                  "metres above the point followed that it aims at, running");
+                                  "how far the camera aims above the followed point when running,\n"
+                                  "in metres");
 const settings::Number
     kOutdoorWalkDistance(kFollowSection, "outdoor_walk_distance", 5.0F, 0.5F, 50.0F,
-                         "metres out from the point it aims at, outdoors, standing and\n"
-                         "walking");
+                         "the camera's distance when standing or walking outdoors, in\n"
+                         "metres");
 const settings::Number
     kOutdoorWalkHeight(kFollowSection, "outdoor_walk_height", 0.45F, -2.0F, 3.0F,
-                       "metres above the point followed that it aims at, outdoors,\n"
-                       "standing and walking: higher puts the character lower in the\n"
-                       "view, with more of the sky above it");
+                       "how far the camera aims above the followed point when standing\n"
+                       "or walking outdoors, in metres; higher values put the character\n"
+                       "lower in the picture, with more sky");
 const settings::Number
     kOutdoorWalkPitch(kFollowSection, "outdoor_walk_pitch", -3.0F, -30.0F, 30.0F,
-                      "degrees added to the camera's pitch outdoors, standing and\n"
-                      "walking: below 0 lower, looking more along the ground");
+                      "degrees added to the camera's angle when standing or walking\n"
+                      "outdoors; below 0 it looks more along the ground");
 const settings::Number
     kOutdoorWalkWider(kFollowSection, "outdoor_walk_wider", 3.0F, -30.0F, 30.0F,
-                      "degrees wider, top to bottom, that the camera sees outdoors,\n"
-                      "standing and walking");
+                      "degrees added to the vertical field of view when standing or\n"
+                      "walking outdoors");
 const settings::Number
     kOutdoorRunDistance(kFollowSection, "outdoor_run_distance", 6.5F, 0.5F, 50.0F,
-                        "metres out from the point it aims at, outdoors, running");
+                        "the camera's distance when running outdoors, in metres");
 const settings::Number
     kOutdoorRunHeight(kFollowSection, "outdoor_run_height", 0.55F, -2.0F, 3.0F,
-                      "metres above the point followed that it aims at, outdoors,\n"
-                      "running");
-const settings::Number kOutdoorRunPitch(kFollowSection, "outdoor_run_pitch", -5.0F, -30.0F, 30.0F,
-                                        "degrees added to the camera's pitch outdoors, running");
+                      "how far the camera aims above the followed point when running\n"
+                      "outdoors, in metres");
 const settings::Number
-    kOutdoorRunWider(kFollowSection, "outdoor_run_wider", 6.0F, -30.0F, 30.0F,
-                     "degrees wider, top to bottom, that the camera sees outdoors,\n"
-                     "running");
+    kOutdoorRunPitch(kFollowSection, "outdoor_run_pitch", -5.0F, -30.0F, 30.0F,
+                     "degrees added to the camera's angle when running outdoors");
+const settings::Number kOutdoorRunWider(kFollowSection, "outdoor_run_wider", 6.0F, -30.0F, 30.0F,
+                                        "degrees added to the vertical field of view when running\n"
+                                        "outdoors");
 const settings::Number
     kOutdoorWiden(kFollowSection, "outdoor_widen", 1.5F, 0.0F, 10.0F,
-                  "half-life in seconds of going over to the outdoor framings on\n"
-                  "stepping outside");
+                  "how fast the framing changes when the character goes outdoors:\n"
+                  "half-life in seconds");
 const settings::Number
     kOutdoorNarrow(kFollowSection, "outdoor_narrow", 0.3F, 0.0F, 10.0F,
-                   "half-life in seconds of coming back from them on stepping\n"
-                   "inside, quick so that the camera is in before the walls are");
+                   "how fast the framing changes when the character goes indoors:\n"
+                   "half-life in seconds; short, so that the camera is in before\n"
+                   "the walls are");
 const settings::Number kRunFrom(kFollowSection, "run_from", 3.3F, 0.0F, 30.0F,
-                                "metres a second up to which it is framed for walking");
+                                "the framing for walking is used up to this speed, in metres a\n"
+                                "second");
 const settings::Number kRunFull(kFollowSection, "run_full", 6.0F, 0.0F, 30.0F,
-                                "metres a second from which it is framed for running");
+                                "the framing for running is used from this speed, in metres a\n"
+                                "second");
 const settings::Number kBlend(kFollowSection, "blend", 0.4F, 0.0F, 5.0F,
-                              "half-life in seconds of going from the one framing to the other");
+                              "how fast the framing changes between walking and running:\n"
+                              "half-life in seconds");
 const settings::Number kFollow(kFollowSection, "follow", 0.15F, 0.0F, 5.0F,
-                               "half-life in seconds of following the character across the\n"
-                               "ground");
+                               "how fast the camera follows the character across the ground:\n"
+                               "half-life in seconds");
 const settings::Number kFollowUp(kFollowSection, "follow_up", 0.2F, 0.0F, 5.0F,
-                                 "half-life in seconds of following the character up and down");
+                                 "how fast the camera follows the character up and down:\n"
+                                 "half-life in seconds");
 
 const settings::Number kSettle(kFollowSection, "settle", 0.25F, 0.0F, 10.0F,
-                               "half-life in seconds of the camera settling in behind the\n"
-                               "character by itself while it moves or turns and the camera is\n"
-                               "left alone; 0 never");
-const settings::Number kSettleDelay(kFollowSection, "settle_delay", 0.5F, 0.0F, 60.0F,
-                                    "seconds after the player last turned the camera before it\n"
-                                    "settles in behind");
+                               "how fast the camera turns behind a moving character by itself:\n"
+                               "half-life in seconds; 0 turns this off");
+const settings::Number
+    kSettleDelay(kFollowSection, "settle_delay", 0.5F, 0.0F, 60.0F,
+                 "how many seconds after the player turned the camera it may turn\n"
+                 "by itself again");
 const settings::Number
     kSettleWithin(kFollowSection, "settle_within", 170.0F, 0.0F, 180.0F,
-                  "degrees from the way the camera looks that the character must\n"
-                  "be going for it to settle in behind: going straight at it, it\n"
-                  "stays");
+                  "the camera turns by itself only while the character moves\n"
+                  "within this many degrees of the way the camera looks; walking\n"
+                  "straight at the camera does not turn it");
 const settings::Number
     kSettleSpeed(kFollowSection, "settle_speed", 0.1F, 0.0F, 30.0F,
-                 "metres a second the character must be going for the camera to\n"
-                 "settle in behind it (turning where it stands settles it too)");
-const settings::Number kSettleTurnAround(kFollowSection, "settle_turn_around", 0.6F, 0.0F, 10.0F,
-                                         "seconds of going straight at the camera before it turns\n"
-                                         "round behind all the same; 0 never");
+                 "the camera turns by itself only above this speed, in metres a\n"
+                 "second, or when the character turns on the spot");
 const settings::Number
-    kSettleMost(kFollowSection, "settle_most", 150.0F, 0.0F, 2000.0F,
-                "the fastest the camera turns round behind by itself, in degrees\n"
-                "a second; 0 no limit");
-const settings::Number kSettlePitch(kFollowSection, "settle_pitch", 0.5F, 0.0F, 10.0F,
-                                    "half-life in seconds of the camera's pitch settling back to\n"
-                                    "camera.start_pitch while the character moves and the camera\n"
-                                    "is left alone; 0 never");
+    kSettleTurnAround(kFollowSection, "settle_turn_around", 0.6F, 0.0F, 10.0F,
+                      "the camera turns round after the character has walked straight\n"
+                      "at it for this many seconds; 0 turns this off");
+const settings::Number kSettleMost(kFollowSection, "settle_most", 150.0F, 0.0F, 2000.0F,
+                                   "the fastest the camera turns by itself, in degrees a second;\n"
+                                   "0 for no limit");
+const settings::Number
+    kSettlePitch(kFollowSection, "settle_pitch", 0.5F, 0.0F, 10.0F,
+                 "how fast the camera's angle returns to camera.start_pitch while\n"
+                 "the character moves: half-life in seconds; 0 turns this off");
 
 const settings::Number kSlope(kFollowSection, "slope", 0.6F, 0.0F, 2.0F,
-                              "degrees the camera tilts down for each degree the ground the\n"
-                              "character stands on falls away ahead of it, and up for each it\n"
-                              "rises");
+                              "how much the camera tilts with the slope ahead of the\n"
+                              "character, in degrees for each degree of slope");
 const settings::Number kSlopeMost(kFollowSection, "slope_most", 25.0F, 0.0F, 60.0F,
-                                  "the most degrees the camera tilts for the ground");
+                                  "how far the camera can tilt for a slope, in degrees");
 const settings::Number kSlopeEase(kFollowSection, "slope_ease", 0.3F, 0.0F, 5.0F,
-                                  "half-life in seconds of the camera's tilt following the ground");
+                                  "how fast the camera's tilt follows the slope: half-life in\n"
+                                  "seconds");
 
 // Distance and height in metres, pitch and extra field of view in degrees.
 struct Framing {

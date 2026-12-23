@@ -64,7 +64,7 @@ bool load_dump(Store& store, std::string_view text, std::string* error) {
         }
         skip_space(text);
         if (!text.starts_with(':')) {
-            return fail("no colon after a key");
+            return fail("missing colon after a key");
         }
         text.remove_prefix(1);
         skip_space(text);
@@ -75,7 +75,7 @@ bool load_dump(Store& store, std::string_view text, std::string* error) {
         const std::optional<record::Value> value = record::take_value(text);
         const record::Bytes* bytes = value ? value->get_if<record::Bytes>() : nullptr;
         if (!value || (is_raw && bytes == nullptr)) {
-            return fail("no value for a key");
+            return fail("missing value for a key");
         }
         batch.put(*key_text, is_raw ? bytes->bytes : record::write_cbor(*value));
         skip_space(text);

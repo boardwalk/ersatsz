@@ -603,8 +603,7 @@ public:
             slot_frames_.push_back(0);
         } else {
             if (!warned_instances_) {
-                logging::log_warning(kLog,
-                                     "more to draw than there is room for: some of it is left out");
+                logging::log_warning(kLog, "too many objects to draw; some are left out");
                 warned_instances_ = true;
             }
             return {kNoSlot};
@@ -722,7 +721,8 @@ public:
     bool draw(const Picture& picture) {
         wait_times_ = {};
         if (picture.panes.empty() || picture.panes.size() > kMaxPanes) {
-            return fail("a picture has from one pane to " + std::to_string(kMaxPanes));
+            return fail("the number of panes in a picture must be from 1 to " +
+                        std::to_string(kMaxPanes));
         }
         if (options_.window) {
             const SwapchainState fit = update_swapchain(*options_.window);
@@ -792,7 +792,7 @@ public:
             VkImage image = images_.at(screen_image);
             convert_layout(frame.commands, image, VK_IMAGE_LAYOUT_UNDEFINED,
                            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            TracyVkZone(gpu_zones_, frame.commands, "to the screen");
+            TracyVkZone(gpu_zones_, frame.commands, "drawing to the screen");
             compose_picture(frame.commands, views_.at(screen_image), screen_pipeline_,
                             hdr10_ ? Encoding::Hdr10 : Encoding::Srgb);
             convert_layout(frame.commands, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -824,7 +824,7 @@ public:
                 doorway.camera.position, doorway.origin, scene.jumped);
             const ViewDraws doorway_draws = write_frame_data(
                 frame, scene, doorway.camera, previous, doorway.view, doorway.origin, doorway_view);
-            TracyVkZone(gpu_zones_, frame.commands, "seen through doorways");
+            TracyVkZone(gpu_zones_, frame.commands, "view through doorways");
             draw_view(frame, scene, doorway_draws, doorway_view, false);
         } else {
             // The next one may be another doorway.
@@ -997,7 +997,7 @@ private:
         if (options_.window) {
             surface_ = options_.window->create_surface(instance_.instance);
             if (surface_ == VK_NULL_HANDLE) {
-                return fail("the window gave no surface to draw on");
+                return fail("the window has no surface to draw on");
             }
         }
         return true;
@@ -1045,7 +1045,7 @@ private:
         }
         auto chosen = selector.select();
         if (!chosen) {
-            return fail("no graphics device here supports what the renderer needs: " +
+            return fail("no graphics device on this machine has what the renderer needs: " +
                         chosen.error().message());
         }
         device_name_ = chosen->name;
@@ -1057,7 +1057,7 @@ private:
         edges.fillModeNonSolid = VK_TRUE;
         can_draw_wires_ = chosen->enable_features_if_present(edges);
         if (!can_draw_wires_) {
-            logging::log_info(kLog, "{} cannot draw edges alone, so wires are not shown",
+            logging::log_info(kLog, "{} cannot draw only edges, so wireframes are not shown",
                               device_name_);
         }
 
@@ -1075,12 +1075,12 @@ private:
         constexpr VkFormatFeatureFlags kDepthNeeds =
             VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
         if ((depth_format.optimalTilingFeatures & kDepthNeeds) != kDepthNeeds) {
-            return fail("this graphics device cannot keep depth in a format it can read");
+            return fail("this graphics device has no depth format that shaders can read");
         }
         const auto* const world_format = std::ranges::find_if(
             kWorldFormats, [this](VkFormat format) { return can_draw_world_in(format); });
         if (world_format == kWorldFormats.end()) {
-            return fail("this graphics device cannot draw the world in a format that keeps light");
+            return fail("this graphics device cannot draw to the format used for light");
         }
         world_format_ = *world_format;
         volkLoadDevice(device_.device);
@@ -1964,7 +1964,7 @@ private:
         }
         if (created.mapped == nullptr) {
             destroy_buffer(created);
-            return fail("the meshes' table could not be mapped");
+            return fail("could not map the table of meshes");
         }
         std::memset(created.mapped, 0, capacity * sizeof(MeshRecord));
         if (mesh_table_.buffer != VK_NULL_HANDLE) {
@@ -2077,7 +2077,7 @@ private:
             return false;
         }
         if (frame.instances.mapped == nullptr) {
-            return fail("the instances could not be mapped");
+            return fail("could not map the instances");
         }
         std::memset(frame.instances.mapped, 0, sizeof(InstanceData) * kMaxInstances);
         vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
@@ -2242,7 +2242,7 @@ private:
                                           VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
             if (frame.staging.buffer == VK_NULL_HANDLE || frame.staging.mapped == nullptr) {
                 frame.staging_size = 0;
-                return fail("the buffer for glyphs' fields could not be made");
+                return fail("could not create the buffer for the glyphs' distance fields");
             }
             frame.staging_size = needed;
         }
@@ -2304,8 +2304,8 @@ private:
         std::size_t count = overlay.size();
         if (count > kMaxQuads) {
             if (!warned_quads_) {
-                logging::log_warning(kLog, "{} quads over the picture; only {} are drawn", count,
-                                     kMaxQuads);
+                logging::log_warning(kLog, "the interface has {} quads, but only {} are drawn",
+                                     count, kMaxQuads);
                 warned_quads_ = true;
             }
             count = kMaxQuads;
@@ -2561,7 +2561,7 @@ private:
             const std::optional<VkSurfaceFormatKHR> srgb =
                 find_surface_format(kSrgbFormats, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR);
             if (!hdr10 && !srgb) {
-                return fail("the screen takes no gamma-encoded colours");
+                return fail("the screen has no sRGB format");
             }
             const VkSurfaceFormatKHR format = hdr10.value_or(srgb.value_or(VkSurfaceFormatKHR{}));
             auto swapchain = vkb::SwapchainBuilder(device_)
@@ -2571,7 +2571,7 @@ private:
                                  .set_desired_present_mode(VK_PRESENT_MODE_FIFO_KHR)
                                  .build();
             if (!swapchain) {
-                return fail("could not make a swapchain: " + swapchain.error().message());
+                return fail("could not create a swapchain: " + swapchain.error().message());
             }
             swapchain_.destroy_image_views(views_);
             views_.clear();
@@ -2579,14 +2579,15 @@ private:
             swapchain_ = swapchain.value();
             if (swapchain_.image_format != format.format ||
                 swapchain_.color_space != format.colorSpace) {
-                return fail("the swapchain did not take the format asked for (" +
+                return fail("the swapchain did not use the requested format (" +
                             std::to_string(swapchain_.image_format) + ")");
             }
             needs_swapchain_ = false;
             images_ = swapchain_.get_images().value();
             auto views = swapchain_.get_image_views();
             if (!views) {
-                return fail("could not view the swapchain's images: " + views.error().message());
+                return fail("could not create views of the swapchain's images: " +
+                            views.error().message());
             }
             views_ = views.value();
             screen_pipeline_ = get_present_pipeline(format.format);
@@ -2767,12 +2768,13 @@ private:
         std::string message = kSentSrgb;
         if (hdr10_) {
             std::array<char, 96> text{};
-            std::snprintf(text.data(), text.size(), "HDR10, white at %.0f nits, up to %.0f",
+            std::snprintf(text.data(), text.size(),
+                          "HDR10, with white at %.0f nits and a peak of %.0f",
                           static_cast<double>(get_white_nits()),
                           static_cast<double>(get_white_nits() * get_headroom()));
             message = text.data();
         } else if (hdr_.enabled) {
-            message += ": HDR is on, but the screen's surface offers no HDR10";
+            message += ": HDR is on, but the window's surface has no HDR10 format";
         }
         if (message != logged_hdr_) {
             logging::log_info(kLog, "sending {}", message);
@@ -2845,7 +2847,7 @@ private:
         }
         if (created.mapped == nullptr) {
             destroy_buffer(created);
-            return fail("mesh buffers could not be mapped");
+            return fail("could not map the mesh buffers");
         }
         if (buffer.buffer != VK_NULL_HANDLE && used > 0) {
             run_once([&](VkCommandBuffer commands) {
@@ -2963,8 +2965,7 @@ private:
                 std::uint32_t capacity = is_drawn ? group_counts_.at(bit).at(group) : 0;
                 if (first + capacity > kMaxDraws) {
                     if (!warned_draws_) {
-                        logging::log_warning(
-                            kLog, "more draws than there is room for: some are left out");
+                        logging::log_warning(kLog, "too many draws; some are left out");
                         warned_draws_ = true;
                     }
                     capacity = kMaxDraws - first;
@@ -3209,10 +3210,10 @@ private:
                 draws.at(view) += counts.at(list);
                 triangles.at(view) += counts.at(kMaxLists + list);
             }
-            TracyPlot("draws on the screen", draws.at(kScreenView));
-            TracyPlot("triangles on the screen", triangles.at(kScreenView));
-            TracyPlot("draws through doorways", draws.at(kDoorwayView));
-            TracyPlot("triangles through doorways", triangles.at(kDoorwayView));
+            TracyPlot("draws for the screen", draws.at(kScreenView));
+            TracyPlot("triangles for the screen", triangles.at(kScreenView));
+            TracyPlot("draws for doorways", draws.at(kDoorwayView));
+            TracyPlot("triangles for doorways", triangles.at(kDoorwayView));
         } else {
             static_cast<void>(frame);
         }

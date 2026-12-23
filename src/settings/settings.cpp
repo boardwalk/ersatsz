@@ -22,11 +22,11 @@
 namespace settings {
 
 constinit const File kSettings(
-    "The client's own tuning. Read when the client starts, and again whenever this file\n"
-    "changes; a setting marked (at start) keeps the value the client started with. A\n"
-    "setting commented out is at its default, which it shows: take the -- away to set it.\n"
-    "The client writes this file afresh each time it starts, with every setting it has\n"
-    "and what each does, keeping the values set here; other comments are not kept.");
+    "The game's settings. The game reads this file when it starts, and again whenever the\n"
+    "file changes; settings marked (at start) only change at the next start. A line that\n"
+    "starts with -- shows a setting's default: remove the -- to change it. The game\n"
+    "rewrites this file each time it starts. It keeps the values set here, but not other\n"
+    "comments.");
 
 // Has access to the declarations in a file.
 struct Reader {
@@ -67,7 +67,9 @@ bool is_plain_name(const char* name) {
 
 void require_plain_name(const char* what, const char* name) noexcept {
     if (!is_plain_name(name)) {
-        logging::log_error(kLog, "the {} \"{}\" is not a plain name", what, name);
+        logging::log_error(kLog,
+                           "the {} \"{}\" must start with a letter and have only a-z, 0-9 and _",
+                           what, name);
         std::abort();
     }
 }
@@ -204,7 +206,7 @@ Value read_table(lua_State* state, int index) {
         lua_pop(state, 1);
     }
     if (texts.size() != entries) {
-        return {Value::Other{"table that is not a list of texts"}};
+        return {Value::Other{"table that is not a list of strings"}};
     }
     return {std::move(texts)};
 }
@@ -250,14 +252,15 @@ std::variant<Document, std::string> run_script(const std::string& name, const st
     lua_callbacks(state)->interrupt = nullptr;
     lua_callbacks(state)->userdata = nullptr;
     if (!lua_istable(state, -1)) {
-        return std::string("it gives back ") + luaL_typename(state, -1) + ", not a table";
+        return std::string("the file returned a ") + luaL_typename(state, -1) + ", not a table";
     }
     // From the last time the script worked.
     Document document;
     lua_pushnil(state);
     while (lua_next(state, -2) != 0) {
         if (lua_type(state, -2) != LUA_TSTRING) {
-            report(std::string("a ") + luaL_typename(state, -2), "not the name of a section");
+            report(std::string("a ") + luaL_typename(state, -2),
+                   "the name of a section must be a string");
         } else if (!lua_istable(state, -1)) {
             report(lua_tostring(state, -2),
                    std::string("a ") + luaL_typename(state, -1) + ", not a table of settings");
@@ -270,7 +273,7 @@ std::variant<Document, std::string> run_script(const std::string& name, const st
                 } else {
                     report(std::string("a ") + luaL_typename(state, -2) + " in " +
                                lua_tostring(state, -4),
-                           "not the name of a setting");
+                           "the name of a setting must be a string");
                 }
                 lua_pop(state, 1);
             }
@@ -328,7 +331,7 @@ std::optional<Document> read_document(const std::filesystem::path& path, bool& m
     }
     const std::optional<std::string> source = files::read(path);
     if (!source) {
-        report(path.string(), "it could not be read");
+        report(path.string(), "the file could not be read");
         return std::nullopt;
     }
     std::variant<Document, std::string> result = run_script(path.filename().string(), *source);
@@ -353,7 +356,7 @@ void prepare_settings(const File& file, const Document* document) {
     for (const auto& [name, body] : *document) {
         const Section* section = find_section(file, name);
         if (section == nullptr) {
-            report(name, "not a section");
+            report(name, "unknown section");
             continue;
         }
         for (const auto& [key, value] : body) {
@@ -362,7 +365,7 @@ void prepare_settings(const File& file, const Document* document) {
             where += '.';
             where += key;
             if (setting == nullptr) {
-                report(where, "not a setting");
+                report(where, "unknown setting");
                 continue;
             }
             if (!setting->prepare(value)) {
@@ -426,7 +429,7 @@ void write_setting(std::string& out, const Setting& setting,
     out += ", -- default ";
     out += default_value;
     if (why != refused.end()) {
-        out += "; not used, not ";
+        out += "; ignored: must be ";
         out += why->second;
     }
     out += '\n';
@@ -468,10 +471,10 @@ void update_file(const File& file, const std::filesystem::path& path, const Docu
         return;
     }
     if (!files::write(path, text)) {
-        logging::log_error(kLog, "could not be written to {}", path.string());
+        logging::log_error(kLog, "could not write {}", path.string());
         return;
     }
-    logging::log_info(kLog, "written to {}", path.string());
+    logging::log_info(kLog, "wrote {}", path.string());
 }
 
 void log_changed_settings(const File& file) {
@@ -548,7 +551,7 @@ Setting::Setting(const Section& section, const char* key, const char* help, Relo
 }
 
 void fail_too_many_names(const char* key) noexcept {
-    logging::log_error(kLog, "the setting \"{}\" has more names than a choice can hold", key);
+    logging::log_error(kLog, "the setting \"{}\" has too many choices", key);
     std::abort();
 }
 
@@ -684,11 +687,11 @@ std::optional<std::string> set(const Setting& setting, const Value& value, bool 
         return std::nullopt;
     }
     if (!reading.can_write) {
-        return "in force, but not kept: the settings file could not be run when it was last "
-               "read, so it is left as it is";
+        return "changed for now, but not saved: the settings file has an error";
     }
     if (get_stamp(*reading.path) != reading.stamp) {
-        return "in force, but not kept: the settings file has changed since it was last read";
+        return "changed for now, but not saved: the settings file has changed since it was last "
+               "read";
     }
     reading.document[setting.get_section().get_name()][setting.get_key()] = value;
     // Writing uses the prepared values. The new stamp keeps it from being read

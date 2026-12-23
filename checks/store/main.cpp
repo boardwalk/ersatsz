@@ -435,7 +435,7 @@ void check_store(const std::filesystem::path& folder) {
                copy->get("odd \"key\"") == "\xff not CBOR",
            "a store loaded from that text has the same contents");
     expect(copy && !store::load_dump(*copy, "\"a\": 1\n\"b\" 2\n", &where) && !copy->get("a") &&
-               where == "no colon after a key at line 2" && !store::load_dump(*copy, "1: 2") &&
+               where == "missing colon after a key at line 2" && !store::load_dump(*copy, "1: 2") &&
                !store::load_dump(*copy, "\"a\": raw 1"),
            "text that is not a store's is refused as a whole, and the error says where");
     const std::filesystem::path file = folder / "not-a-folder";

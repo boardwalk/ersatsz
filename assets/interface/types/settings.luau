@@ -13,8 +13,8 @@ export type NumberSetting = {
     min: number,
     max: number,
 }
-export type TruthSetting = {
-    kind: "truth",
+export type BooleanSetting = {
+    kind: "boolean",
     key: string,
     help: string,
     at_start: boolean,
@@ -30,7 +30,7 @@ export type ChoiceSetting = {
     default: string,
     names: { string },
 }
-export type Setting = NumberSetting | TruthSetting | ChoiceSetting
+export type Setting = NumberSetting | BooleanSetting | ChoiceSetting
 export type Section = { name: string, help: string, settings: { Setting } }
 
 export type Settings = {

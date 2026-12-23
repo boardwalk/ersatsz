@@ -14,9 +14,9 @@ namespace detail {
 template <std::size_t Size>
 consteval std::array<std::uint32_t, Size / 4>
 convert_to_words(const unsigned char (&bytes)[Size]) { // NOLINT(modernize-avoid-c-arrays)
-    static_assert(Size % 4 == 0, "a SPIR-V module is whole words");
+    static_assert(Size % 4 == 0, "the size of a SPIR-V module must be a multiple of 4");
     static_assert(std::endian::native == std::endian::little,
-                  "SPIR-V is stored little-endian, as these words are read");
+                  "SPIR-V is stored in little-endian order");
     return std::bit_cast<std::array<std::uint32_t, Size / 4>>(bytes);
 }
 

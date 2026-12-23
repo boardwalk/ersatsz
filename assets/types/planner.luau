@@ -54,8 +54,8 @@ export type World = {
     read find: (self: World, kinds: { string }, from: At, nearest: number, furthest: number) -> { Spot },
     -- Returns true if the player could walk to the spot. Slow, like find.
     read can_walk: (self: World, from: At, spot: Spot) -> boolean,
-    -- Places what fits in the spot. Returns nil if the ground is unsuitable
-    -- or something else is there by now.
+    -- Places the spot's kind there. Returns nil if the ground is unsuitable or
+    -- something else has been placed there since.
     read place: (self: World, spot: Spot) -> Place?,
 }
 

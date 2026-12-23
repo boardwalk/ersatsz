@@ -55,35 +55,35 @@ struct Options {
 
 const char* const kUsage =
     "usage: ersatsz-mapgen [options]\n"
-    "  --seed N          which world to make (1)\n"
-    "  --across N        squares in the grid each way, a power of two (1024)\n"
+    "  --seed N          the world's seed (1)\n"
+    "  --across N        squares along each side of the grid, a power of two (1024)\n"
     "  --plates N        plates in the crust, up to 64 (40)\n"
-    "  --land F          how much of the world is land in the end (0.29)\n"
+    "  --land F          share of the finished world that is land (0.29)\n"
     "  --uplift F        fastest rise of the land, metres a year (0.0004)\n"
-    "  --steps N         steps of wearing (150)\n"
+    "  --steps N         erosion steps (150)\n"
     "  --years F         years in a step (200000)\n"
-    "  --late N          how many of the last steps the late lift takes (30)\n"
-    "  --wear F          how easily rivers cut (1e-6)\n"
-    "  --high F          a hundredth of the land is higher than this, metres (4000)\n"
-    "  --icewear F       how hard ice wears ground above the snow line (1.2e-7)\n"
-    "  --settle F        how readily rivers drop what they carry (1)\n"
-    "  --passes N        times a step goes over the land to settle it (2)\n"
-    "  --silt F          how fast still water fills a lake, metres a year (1e-5)\n"
-    "  --dig F           how deep the ice dug along valleys, metres (300)\n"
-    "  --scour F         how deep it scoured between them, metres (45)\n"
-    "  --sag F           how far the ground still sags under it, metres (60)\n"
-    "  --puddle F        water shallower than this is not a lake, metres (5)\n"
-    "  --rivers F        least land a mapped river drains, square km with\n"
-    "                    a metre of rain a year (5000)\n"
-    "  --relief F        how high the ridges in a square stand, against how\n"
-    "                    far the squares round it stand above or below (3)\n"
-    "  --laid F          least depth laid on the rock for ground to count as laid\n"
+    "  --late N          number of steps at the end with the late uplift (30)\n"
+    "  --wear F          how easily rivers cut into rock (1e-6)\n"
+    "  --high F          height that 1% of the land is above, metres (4000)\n"
+    "  --icewear F       how strongly ice erodes above the snow line (1.2e-7)\n"
+    "  --settle F        how quickly rivers drop their sediment (1)\n"
+    "  --passes N        passes over the land in each step (2)\n"
+    "  --silt F          how fast lakes fill with sediment, metres a year (1e-5)\n"
+    "  --dig F           depth that ice dug along valleys, metres (300)\n"
+    "  --scour F         depth that ice scoured between valleys, metres (45)\n"
+    "  --sag F           how far the ground still sags from the ice, metres (60)\n"
+    "  --puddle F        minimum depth of a lake, metres (5)\n"
+    "  --rivers F        minimum area that a river on the map drains, square km\n"
+    "                    with a metre of rain a year (5000)\n"
+    "  --relief F        height of the ridges in a square, relative to the height\n"
+    "                    difference with the squares around it (3)\n"
+    "  --laid F          minimum depth of sediment for ground to count as laid\n"
     "                    down, metres (10)\n"
     "  --pixels N        size of the pictures (2048)\n"
-    "  --closer E,S,W    also draw the part W km across whose middle is E km\n"
-    "                    east and S km south of the middle of the world\n"
-    "  --out DIR         where to write (build/map)\n"
-    "  --look FILE       make no map: draw the ground the game makes from\n"
+    "  --closer E,S,W    also draw a part W km wide, centred E km east and S km\n"
+    "                    south of the middle of the world\n"
+    "  --out DIR         output folder (build/map)\n"
+    "  --look FILE       do not make a map: draw the ground that the game makes from\n"
     "                    this one, for each part given with --closer\n";
 
 // Reads three numbers separated by commas.
@@ -253,10 +253,11 @@ void report_shapes(const land::Map& map) {
     const auto ridges = [&](std::size_t part) {
         return reliefs[(reliefs.size() - 1) * part / 100];
     };
-    std::printf("shaped by water %.0f%%, by ice %.0f%%, laid down %.0f%% of land; ridges stand "
-                "%d m over the water at the middle square, %d m at nine in ten, %d m at most\n",
-                share(land::Map::ShapedBy::Water), share(land::Map::ShapedBy::Ice),
-                share(land::Map::ShapedBy::Sediment), ridges(50), ridges(90), ridges(100));
+    std::printf(
+        "shaped by water %.0f%%, by ice %.0f%%, by sediment %.0f%% of land; ridges are %d m above "
+        "the water in the median square, %d m at the 90th percentile, %d m at most\n",
+        share(land::Map::ShapedBy::Water), share(land::Map::ShapedBy::Ice),
+        share(land::Map::ShapedBy::Sediment), ridges(50), ridges(90), ridges(100));
 }
 
 bool write_pictures(const Options& options, const mapgen::Grid& grid, const mapgen::Sketch& sketch,
@@ -288,13 +289,12 @@ bool write_map(const Options& options, const land::Map& map) {
     }
     const std::optional<land::Map> back = land::load_map(path.c_str());
     if (!back || !(*back == map)) {
-        std::fprintf(stderr, "ersatsz-mapgen: %s does not read back as it was written\n",
-                     path.c_str());
+        std::fprintf(stderr, "ersatsz-mapgen: %s reads back differently\n", path.c_str());
         return false;
     }
     const std::vector<std::string> faults = land::find_map_faults(*back);
     for (const std::string& fault : faults) {
-        std::fprintf(stderr, "ersatsz-mapgen: the map is wrong: %s\n", fault.c_str());
+        std::fprintf(stderr, "ersatsz-mapgen: fault in the map: %s\n", fault.c_str());
     }
     std::printf("map: %zu river nodes, %zu lakes, %s\n", map.rivers.size(), map.lakes.size(),
                 faults.empty() ? "sound" : "WRONG");
@@ -305,7 +305,7 @@ bool write_map(const Options& options, const land::Map& map) {
 int draw_existing_map(const Options& options) {
     std::optional<land::Map> map = land::load_map(options.look.c_str());
     if (!map || !land::can_make_land(*map)) {
-        std::fprintf(stderr, "ersatsz-mapgen: %s is not a map that land is made from\n",
+        std::fprintf(stderr, "ersatsz-mapgen: %s is not a map that can make land\n",
                      options.look.c_str());
         return 1;
     }
@@ -335,7 +335,7 @@ int run(const Options& options) {
                 static_cast<unsigned long long>(options.sketch.seed), options.across,
                 double{grid.get_square_size()} / 1000.0);
     const mapgen::Sketch sketch = mapgen::make_sketch(grid, options.sketch);
-    std::printf("sketched in %.1f s\n", get_seconds_since(start));
+    std::printf("sketch finished in %.1f s\n", get_seconds_since(start));
 
     std::vector<float> ground = sketch.ground;
     // The late lift is spread over the last steps.

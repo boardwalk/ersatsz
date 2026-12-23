@@ -23,24 +23,24 @@ int run(int argc, char** argv) {
     const std::filesystem::path folder = argv[2];
     const std::optional<std::string> plain = files::read(file);
     if (!plain) {
-        std::fprintf(stderr, "ersatsz-seal: %s cannot be read\n", file.string().c_str());
+        std::fprintf(stderr, "ersatsz-seal: could not read %s\n", file.string().c_str());
         return 1;
     }
     const std::string hash = seal::compute_hash(*plain);
     std::error_code error;
     if (std::filesystem::exists(folder / hash, error)) {
-        std::printf("%s %zu there\n", hash.c_str(), plain->size());
+        std::printf("%s %zu already there\n", hash.c_str(), plain->size());
         return 0;
     }
     const std::string sealed = seal::seal(*plain);
     // Makes sure that it opens again.
     if (sealed.empty() || seal::unseal(sealed) != plain) {
-        std::fprintf(stderr, "ersatsz-seal: %s did not open as it was sealed\n",
+        std::fprintf(stderr, "ersatsz-seal: %s does not open again after sealing\n",
                      file.string().c_str());
         return 1;
     }
     if (!files::write(folder / hash, sealed)) {
-        std::fprintf(stderr, "ersatsz-seal: %s cannot be written\n",
+        std::fprintf(stderr, "ersatsz-seal: could not write %s\n",
                      (folder / hash).string().c_str());
         return 1;
     }

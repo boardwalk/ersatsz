@@ -286,11 +286,11 @@ void check_direction(const Map& map, std::int64_t column, std::int64_t row,
     const std::size_t square = get_square_index(map, column, row);
     const std::uint8_t way = map.down[square];
     if (map.shaped[square] > Map::ShapedBy::Sediment) {
-        add_fault(faults, "the shape of a square is not one that is known", square, "square");
+        add_fault(faults, "a square has an unknown shape", square, "square");
     }
     if (way > Map::kNoDirection || (way < Map::kNoDirection) != (map.heights[square] > 0)) {
-        add_fault(faults, "the water of a square of land goes nowhere, or the sea's goes somewhere",
-                  square, "square");
+        add_fault(faults, "a square of land has no outflow, or a square of sea has one", square,
+                  "square");
         return;
     }
     if (way == Map::kNoDirection) {
@@ -302,7 +302,7 @@ void check_direction(const Map& map, std::int64_t column, std::int64_t row,
     if (east != 0 && south != 0 &&
         (has_direction(map, column + east, row, -east, south) ||
          has_direction(map, column, row + south, east, -south))) {
-        add_fault(faults, "the water of a square crosses the water of another", square, "square");
+        add_fault(faults, "the water of a square crosses that of another", square, "square");
     }
 }
 
@@ -327,7 +327,7 @@ void check_directions(const Map& map, std::vector<std::string>& faults) {
                                       static_cast<std::int64_t>(square / across) + way.south);
         }
         if (states[square] == State::Now) {
-            add_fault(faults, "the water of a square runs in a ring", square, "square");
+            add_fault(faults, "the water of some squares flows in a circle", square, "square");
         }
         for (const std::size_t visited : path) {
             states[visited] = State::Done;
@@ -342,7 +342,7 @@ void check_node(const Map& map, std::size_t index, std::vector<std::string>& fau
         return;
     }
     if (node.height < 0 || get_height_below(map, node) <= 0) {
-        add_fault(faults, "a river is not on land", index);
+        add_fault(faults, "a river is not above land", index);
     }
     const std::int64_t square = get_square_size(map);
     const std::int64_t column = (node.x + (kWorldCells / 2)) / square;
@@ -352,17 +352,17 @@ void check_node(const Map& map, std::size_t index, std::vector<std::string>& fau
                                static_cast<std::int32_t>(at_row));
     };
     if (water(column, row) != MapPlace{.x = node.x, .z = node.z}) {
-        add_fault(faults, "a river is not at the water of its square", index);
+        add_fault(faults, "a river is not at the water point of its square", index);
     }
     if (node.lake != Map::kNone &&
         (node.lake >= map.lakes.size() || map.lakes[node.lake].level != node.height)) {
-        add_fault(faults, "a river under a lake is not at the lake's level", index);
+        add_fault(faults, "a river in a lake is not at the lake's level", index);
     }
     if (node.down == Map::kNone) {
         return;
     }
     if (node.down >= map.rivers.size() || node.down == index) {
-        add_fault(faults, "a river goes nowhere", index);
+        add_fault(faults, "a river leads to an invalid node", index);
         return;
     }
     const Map::Node& next = map.rivers[node.down];
@@ -370,10 +370,10 @@ void check_node(const Map& map, std::size_t index, std::vector<std::string>& fau
     if (way >= Map::kNoDirection ||
         water(column + Map::kDirections.at(way).east, row + Map::kDirections.at(way).south) !=
             MapPlace{.x = next.x, .z = next.z}) {
-        add_fault(faults, "a river does not go the way the water of its square goes", index);
+        add_fault(faults, "a river does not follow the water of its square", index);
     }
     if (next.height > node.height) {
-        add_fault(faults, "a river runs uphill", index);
+        add_fault(faults, "a river flows uphill", index);
     }
     if (next.flow < node.flow) {
         add_fault(faults, "a river loses water", index);
@@ -383,7 +383,7 @@ void check_node(const Map& map, std::size_t index, std::vector<std::string>& fau
     const bool is_near = std::abs(get_shortest_distance(node.x, next.x)) <= reach &&
                          std::abs(get_shortest_distance(node.z, next.z)) <= reach;
     if (!is_near) {
-        add_fault(faults, "a river jumps", index);
+        add_fault(faults, "a river has a gap", index);
     }
 }
 
@@ -455,7 +455,7 @@ void check_crossings(const Map& map, std::vector<std::string>& faults) {
                 starts.equal_range(square_of(column + (beside % 5) - 2, row + (beside / 5) - 2));
             for (auto other = first; other != last; ++other) {
                 if (other->second > node && is_crossing(map, node, other->second)) {
-                    add_fault(faults, "a river crosses another without meeting it", node);
+                    add_fault(faults, "a river crosses another without joining it", node);
                 }
             }
         }
@@ -475,7 +475,7 @@ void check_loops(const Map& map, std::vector<std::string>& faults) {
             node = map.rivers[node].down;
         }
         if (node < map.rivers.size() && states[node] == State::Now) {
-            add_fault(faults, "a river runs in a ring", node);
+            add_fault(faults, "a river flows in a circle", node);
         }
         for (const std::size_t visited : path) {
             states[visited] = State::Done;
@@ -500,7 +500,7 @@ void check_edge(const Map& map, std::vector<std::string>& faults) {
     const std::int64_t at_edge = compute_difference(map, last);
     const std::int64_t near_edge = compute_difference(map, last - 1) + compute_difference(map, 0);
     if (at_edge > near_edge) {
-        faults.emplace_back("the heights do not meet across the edge of the grid");
+        faults.emplace_back("the heights do not match across the edge of the grid");
     }
 }
 
@@ -631,19 +631,19 @@ std::vector<std::string> find_map_faults(const Map& map) {
                        map.heights.size() ==
                            static_cast<std::size_t>(map.size) * static_cast<std::size_t>(map.size);
     if (!sized) {
-        faults.emplace_back("the grid of heights is not a power of two each way");
+        faults.emplace_back("the grid of heights is not square, or its size is not a power of two");
         return faults;
     }
     if (map.down.size() != map.heights.size() || map.relief.size() != map.heights.size() ||
         map.shaped.size() != map.heights.size()) {
-        faults.emplace_back("there is not a way, a relief and a shape for every square");
+        faults.emplace_back("some squares have no direction, relief or shape");
         return faults;
     }
     if (map.raised.size() != map.heights.size() || map.cover.size() != map.heights.size() ||
         map.sediment.size() != map.heights.size() || map.rain.size() != map.heights.size() ||
         map.bed_scale == 0) {
-        faults.emplace_back("there is not rock, sediment and rain for every square, or the beds "
-                            "have no size");
+        faults.emplace_back(
+            "some squares have no rock, sediment or rain, or the beds have no size");
         return faults;
     }
     check_directions(map, faults);

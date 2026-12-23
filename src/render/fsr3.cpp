@@ -43,7 +43,7 @@ static_assert(offsetof(Constants, device_to_view_depth) == 48 &&
                   offsetof(Constants, clip_to_world) == 112 &&
                   offsetof(Constants, previous_view_projection) == 176 &&
                   offsetof(Constants, eye) == 240 && sizeof(Constants) == 272,
-              "Constants is not laid out as fsr3.slang reads it");
+              "the layout of Constants does not match fsr3.slang");
 
 // The entry points, in order.
 constexpr std::array kPasses = {

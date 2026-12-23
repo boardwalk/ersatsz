@@ -122,11 +122,11 @@ struct Fatal {
     std::string_view meaning;
 };
 constexpr std::array kFatal = {
-    Fatal{.number = SIGSEGV, .name = "SIGSEGV", .meaning = "memory it may not touch"},
-    Fatal{.number = SIGBUS, .name = "SIGBUS", .meaning = "memory that is not there"},
-    Fatal{.number = SIGILL, .name = "SIGILL", .meaning = "an instruction it cannot run"},
-    Fatal{.number = SIGFPE, .name = "SIGFPE", .meaning = "arithmetic that cannot be done"},
-    Fatal{.number = SIGABRT, .name = "SIGABRT", .meaning = "it was stopped by abort"},
+    Fatal{.number = SIGSEGV, .name = "SIGSEGV", .meaning = "invalid memory access"},
+    Fatal{.number = SIGBUS, .name = "SIGBUS", .meaning = "memory that does not exist"},
+    Fatal{.number = SIGILL, .name = "SIGILL", .meaning = "invalid instruction"},
+    Fatal{.number = SIGFPE, .name = "SIGFPE", .meaning = "invalid arithmetic"},
+    Fatal{.number = SIGABRT, .name = "SIGABRT", .meaning = "abort was called"},
 };
 
 std::uintptr_t get_crash_address(const void* context) {
@@ -156,7 +156,7 @@ void write_trace(int log, std::uintptr_t stopped) {
         first = 0;
     }
     Line line;
-    line << "crash: where it was, innermost first:";
+    line << "crash: call stack, innermost first:";
     line.write_to(log);
     for (std::size_t frame = first; frame < count; ++frame) {
         const auto address = reinterpret_cast<std::uintptr_t>(frames.at(frame));
@@ -215,28 +215,28 @@ struct Fatal {
 constexpr std::array kFatal = {
     Fatal{.code = EXCEPTION_ACCESS_VIOLATION,
           .name = "EXCEPTION_ACCESS_VIOLATION",
-          .meaning = "memory it may not touch"},
+          .meaning = "invalid memory access"},
     Fatal{.code = EXCEPTION_IN_PAGE_ERROR,
           .name = "EXCEPTION_IN_PAGE_ERROR",
-          .meaning = "memory that is not there"},
+          .meaning = "memory that could not be loaded"},
     Fatal{.code = EXCEPTION_ILLEGAL_INSTRUCTION,
           .name = "EXCEPTION_ILLEGAL_INSTRUCTION",
-          .meaning = "an instruction it cannot run"},
+          .meaning = "invalid instruction"},
     Fatal{.code = EXCEPTION_PRIV_INSTRUCTION,
           .name = "EXCEPTION_PRIV_INSTRUCTION",
-          .meaning = "an instruction it may not run"},
+          .meaning = "forbidden instruction"},
     Fatal{.code = EXCEPTION_INT_DIVIDE_BY_ZERO,
           .name = "EXCEPTION_INT_DIVIDE_BY_ZERO",
-          .meaning = "arithmetic that cannot be done"},
+          .meaning = "division by zero"},
     Fatal{.code = EXCEPTION_STACK_OVERFLOW,
           .name = "EXCEPTION_STACK_OVERFLOW",
-          .meaning = "its stack ran out"},
+          .meaning = "stack overflow"},
 };
 
 // Writes the same format as on other systems.
 void write_trace(int log, CONTEXT context) {
     Line line;
-    line << "crash: where it was, innermost first:";
+    line << "crash: call stack, innermost first:";
     line.write_to(log);
     for (unsigned frame = 0; frame < kMaxFrames && context.Rip != 0; ++frame) {
         const std::uintptr_t address = context.Rip;
@@ -307,7 +307,7 @@ LONG WINAPI handle_exception(EXCEPTION_POINTERS* failure) {
 void handle_abort(int /*number*/) {
     const int log = begin_report();
     Line line;
-    line << "crash: the program crashed: it was stopped by abort (SIGABRT)";
+    line << "crash: the program crashed: abort was called (SIGABRT)";
     line.write_to(log);
     CONTEXT context{};
     RtlCaptureContext(&context);
@@ -323,12 +323,12 @@ void handle_terminate() noexcept {
         try {
             std::rethrow_exception(thrown);
         } catch (const std::exception& error) {
-            logging::log_error(get_tag(), "an exception was not caught: {}", error.what());
+            logging::log_error(get_tag(), "uncaught exception: {}", error.what());
         } catch (...) {
-            logging::log_error(get_tag(), "an exception was not caught");
+            logging::log_error(get_tag(), "uncaught exception");
         }
     } else {
-        logging::log_error(get_tag(), "the program was ended by std::terminate");
+        logging::log_error(get_tag(), "the program called std::terminate");
     }
     std::abort();
 }
@@ -365,8 +365,8 @@ void install_crash_handlers() {
 
 void fail_assertion(std::string_view condition, std::source_location where,
                     std::string_view why) noexcept {
-    logging::log_error(get_tag(), "{}:{}: {} does not hold: {}", where.file_name(), where.line(),
-                       condition, why);
+    logging::log_error(get_tag(), "{}:{}: assertion failed: {}: {}", where.file_name(),
+                       where.line(), condition, why);
     std::abort();
 }
 

@@ -287,7 +287,7 @@ bool check_marks(const Luau::Frontend& frontend, const std::string& name,
     for (const auto& [at, field] : reported) {
         if (!marked.contains({at, field})) {
             same = false;
-            std::printf("%s:%u: '%s' was reported, unmarked\n", name.c_str(), at + 1,
+            std::printf("%s:%u: '%s' was reported, but is not marked\n", name.c_str(), at + 1,
                         field.c_str());
         }
     }
@@ -339,7 +339,7 @@ PartResult check_part(const std::string& folder) {
     const std::string rc_name = rc.generic_string();
     const std::optional<std::string> rc_text = files::read(rc);
     if (!rc_text) {
-        std::printf("FAILED: there is no %s\n", rc_name.c_str());
+        std::printf("FAILED: %s does not exist\n", rc_name.c_str());
         return {.scripts = 0, .failures = 1};
     }
     Luau::Config config;
@@ -396,7 +396,7 @@ int run(bool write) {
         }
         if (files::read(path) != text) {
             ++failures;
-            std::printf("%s: not what the C++ gives the scripts; run ersatsz-luaucheck --write\n",
+            std::printf("%s: out of date with the C++; run ersatsz-luaucheck --write\n",
                         path.generic_string().c_str());
         }
     }
@@ -411,7 +411,9 @@ int run(bool write) {
         std::printf("ersatsz-luaucheck: problems in %d of %zu scripts\n", failures, scripts);
         return 1;
     }
-    std::printf("ersatsz-luaucheck: %zu scripts clean, the checker's own among them\n", scripts);
+    std::printf(
+        "ersatsz-luaucheck: %zu scripts without problems, including the checker's own samples\n",
+        scripts);
     return 0;
 }
 

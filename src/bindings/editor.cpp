@@ -312,7 +312,7 @@ void Editor::bind(const Action& action, const std::vector<Binding>& to) {
     if (const std::optional<std::string> why = settings::set(action, {texts}, true)) {
         logging::log_warning(kLog, "{}.{}: {}", action.get_layer().get_name(), action.get_key(),
                              *why);
-        message_ = "This couldn't be saved.";
+        message_ = "This could not be saved.";
     }
 }
 

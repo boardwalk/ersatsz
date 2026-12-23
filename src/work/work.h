@@ -64,7 +64,7 @@ public:
         }
         std::optional<Made> made = std::move(state->result);
         if (!made) {
-            throw std::logic_error("a background task made no result");
+            throw std::logic_error("a background task has no result");
         }
         return std::move(*made);
     }

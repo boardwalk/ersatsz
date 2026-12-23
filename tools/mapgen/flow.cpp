@@ -48,7 +48,7 @@ std::vector<std::uint8_t> find_open_sea(const Grid& grid, std::span<const float>
         sizes.push_back(size);
     }
     if (sizes.empty()) {
-        throw std::invalid_argument("a world with no sea has nowhere for water to go");
+        throw std::invalid_argument("a world needs a sea for its water to flow into");
     }
     const std::size_t least = std::min(grid.count() / 200, *std::ranges::max_element(sizes));
     std::vector<std::uint8_t> sea(grid.count());
@@ -139,7 +139,7 @@ std::vector<Index> sort_upstream(std::span<const Index> to) {
         order.insert(order.end(), from.begin() + starts[square], from.begin() + starts[square + 1]);
     }
     if (order.size() != count) {
-        throw std::logic_error("water runs in a ring");
+        throw std::logic_error("the water flows in a circle");
     }
     return order;
 }
@@ -228,7 +228,7 @@ std::vector<Pass> choose_passes(std::span<const Pass> passes, std::span<const In
         }
     }
     if (used.size() != hollows - 1) {
-        throw std::logic_error("a hollow has no way out");
+        throw std::logic_error("a hollow has no outflow");
     }
     return used;
 }

@@ -81,8 +81,8 @@ render::Color brighten(const render::Color& color) {
 constexpr float kKeyHeight = 0.8F;
 
 std::string format_value(const sim::Value& value) {
-    if (const bool* truth = std::get_if<bool>(&value)) {
-        return *truth ? "yes" : "no";
+    if (const bool* boolean = std::get_if<bool>(&value)) {
+        return *boolean ? "yes" : "no";
     }
     if (const double* number = std::get_if<double>(&value)) {
         return std::format("{}", *number);
@@ -687,7 +687,7 @@ public:
             status.push_back(keys);
         } else {
             if (out) {
-                status.emplace_back("out by the way out: done");
+                status.emplace_back("you left by the way out: done");
             }
             const auto there = std::ranges::count(level_.objects, "key", &world::LevelObject::kind);
             if (there > 0) {

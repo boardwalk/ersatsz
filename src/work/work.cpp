@@ -155,7 +155,7 @@ struct State {
 
 State& get_state() {
     ERSATSZ_ASSERT(fault::is_on_main_thread(),
-                   "the allowance and the kinds are the main thread's alone");
+                   "the allowance and the kinds of work can only be used on the main thread");
     static State all;
     return all;
 }
@@ -188,15 +188,14 @@ void log_totals(State& all) {
         std::string kinds;
         for (const KindTimes& kind : all.kinds) {
             if (kind.total > 0.0) {
-                kinds += std::format("; {} {:.2f}, at most {:.1f}", kind.name,
+                kinds += std::format("; {} {:.2f}, maximum {:.1f}", kind.name,
                                      get_average(kind.total), kind.max);
             }
         }
         logging::log_debug(
             kLog,
-            "{} frames of {:.1f} ms: the main thread's own work {:.1f}, waiting {:.1f}, "
-            "work spread over frames {:.2f}, at most {:.1f}, of {:.1f} allowed, and "
-            "over that {} times{}",
+            "{} frames of {:.1f} ms: other work on the main thread {:.1f}, waiting {:.1f}, work "
+            "spread over frames {:.2f}, maximum {:.1f}, allowance {:.1f}, exceeded {} times{}",
             totals.frames, get_average(totals.length), get_average(totals.own_work),
             get_average(totals.waiting), get_average(totals.spread_work), totals.max_spread_work,
             get_average(totals.allowance), totals.frames_over_allowance, kinds);
@@ -206,8 +205,8 @@ void log_totals(State& all) {
     if (longest.period > 0.0 &&
         longest.length > kLongFrameRatio * std::max(longest.period, get_average(totals.length))) {
         logging::log_info(kLog,
-                          "frame {} took {:.1f} ms: work spread over frames {:.1f}{}{}{}, the main "
-                          "thread's other work {:.1f}, waiting {:.1f}; the ticks in it took {:.1f}",
+                          "frame {} took {:.1f} ms: work spread over frames {:.1f}{}{}{}, other "
+                          "work on the main thread {:.1f}, waiting {:.1f}; its ticks took {:.1f}",
                           longest.number, longest.length, totals.longest_spread_work,
                           totals.longest_kinds.empty() ? "" : " (", totals.longest_kinds,
                           totals.longest_kinds.empty() ? "" : ")", totals.longest_own_work,

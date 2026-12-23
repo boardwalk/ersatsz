@@ -44,8 +44,8 @@ export type Message = { read what: string, read from: Object?, read [string]: an
 -- The simulation. The changes that a turn asks for are applied together when
 -- the tick ends, or not at all.
 export type Sim = {
-    -- Returns the characters, and the objects that lie in the world, within a
-    -- distance of this one, lowest id first. A partition gets everything in it.
+    -- Returns the characters, and the objects on the ground, within a distance of
+    -- this one, lowest id first. A partition gets everything in it.
     read find_near: (self: Sim, me: Handle, metres: number) -> { Object },
     -- Returns the offset in metres from this object to the other.
     read get_offset: (self: Sim, me: Handle, other: Handle) -> vector,
@@ -57,8 +57,8 @@ export type Sim = {
     read send: (self: Sim, to: Handle, what: string, with: Values?) -> (),
     -- Sends a message to the host, which reads it after the tick.
     read send_to_world: (self: Sim, what: string, with: Values?) -> (),
-    -- Makes an object, which exists from the next tick. Returns nil if there is
-    -- no such kind.
+    -- Creates an object, which exists from the next tick. Returns nil if the kind
+    -- does not exist.
     read make: (self: Sim, kind: string, where: Where, carrying: Values?) -> Object?,
     -- Gives an object to another holder, or puts it down at a place.
     read give: (self: Sim, object: Handle, where: Where) -> (),

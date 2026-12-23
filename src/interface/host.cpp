@@ -120,7 +120,7 @@ std::string get_error_text(lua_State* L) {
     if (const char* message = lua_tostring(L, -1); message != nullptr) {
         return message;
     }
-    return std::string("an error that is a ") + luaL_typename(L, -1) + ", not a message";
+    return std::string("a script raised a ") + luaL_typename(L, -1) + " instead of a message";
 }
 
 // A copy of the text that is drawn under it.
@@ -167,7 +167,7 @@ const EventKind* find_event_kind(std::string_view kind) {
 // Empty fields are left out.
 // NOLINTNEXTLINE(misc-no-recursion): a value is made of values.
 void push_value(lua_State* L, const record::Value& value) {
-    luaL_checkstack(L, 4, "a value too deep to give the scripts");
+    luaL_checkstack(L, 4, "a value is nested too deeply to pass to a script");
     if (const bool* boolean = value.get_if<bool>()) {
         lua_pushboolean(L, *boolean ? 1 : 0);
     } else if (const auto* unsigned_number = value.get_if<std::uint64_t>()) {
@@ -231,7 +231,7 @@ record::Value read_value(lua_State* L, int index, int depth = 0) {
     if (depth >= kDeepest) {
         return {};
     }
-    luaL_checkstack(L, 4, "a value too deep to take from the scripts");
+    luaL_checkstack(L, 4, "a value from a script is nested too deeply");
     if (const int count = lua_objlen(L, absolute); count > 0) {
         record::List list;
         for (int i = 1; i <= count; ++i) {
@@ -444,7 +444,7 @@ struct Host::Scripts {
             return;
         }
         if (!lua_istable(L, -1)) {
-            fail(entry + ".luau gives back " + luaL_typename(L, -1) + ", not a table");
+            fail(entry + ".luau returned a " + luaL_typename(L, -1) + ", not a table");
             state.reset();
             return;
         }
@@ -452,7 +452,7 @@ struct Host::Scripts {
         const bool has_frame = lua_isfunction(L, -1);
         lua_pop(L, 1);
         if (!has_frame) {
-            fail(entry + ".luau gives back no frame function");
+            fail(entry + ".luau returned a table without a frame function");
             state.reset();
             return;
         }
@@ -596,7 +596,7 @@ struct Host::Scripts {
         }
         const Scripts& running = get_scripts(L);
         if (running.deadline && Clock::now() > *running.deadline) {
-            luaL_error(L, "a script ran too long, and was stopped");
+            luaL_error(L, "the script ran too long and was stopped");
         }
     }
 
@@ -609,15 +609,15 @@ struct Host::Scripts {
         if (path.starts_with('@')) {
             lua_getfield(L, -1, std::string(path).c_str());
             if (lua_isnil(L, -1)) {
-                luaL_error(L, "require: there is no %s; the game gives @host and @settings",
+                luaL_error(L, "require: %s does not exist; use @host or @settings",
                            std::string(path).c_str());
             }
             return 1;
         }
         if (!path.starts_with("./") || !is_plain_name(path.substr(2))) {
             luaL_error(L,
-                       "require: \"%s\" is not ./NAME, for NAME.luau beside the script, nor "
-                       "@host or @settings",
+                       "require: \"%s\" must be ./NAME for a script in the same folder, @host or "
+                       "@settings",
                        std::string(path).c_str());
         }
         const std::string name(path.substr(2));
@@ -634,7 +634,7 @@ struct Host::Scripts {
         const std::string file = name + ".luau";
         const std::optional<std::string> source = files::read(running.folder / file);
         if (!source) {
-            luaL_error(L, "require: there is no %s in %s", file.c_str(),
+            luaL_error(L, "require: %s does not exist in %s", file.c_str(),
                        running.folder.string().c_str());
         }
         std::size_t size = 0;
@@ -704,7 +704,7 @@ struct Host::Scripts {
                 parts.at(static_cast<std::size_t>(i)) =
                     std::clamp(static_cast<float>(lua_tonumber(L, -1)), 0.0F, 1.0F);
             } else if (!lua_isnil(L, -1) || i < 3) {
-                luaL_error(L, "a colour is {r, g, b, a}, each a number from 0 to 1");
+                luaL_error(L, "a colour must be {r, g, b, a}, with numbers from 0 to 1");
             }
             lua_pop(L, 1);
         }
@@ -790,7 +790,7 @@ struct Host::Scripts {
     static int pop_clip(lua_State* L) {
         Scripts& running = get_scripts(L);
         if (running.clips.empty()) {
-            luaL_error(L, "host.unclip: nothing is clipped");
+            luaL_error(L, "host.unclip: there is no clip to remove");
         }
         running.clips.pop_back();
         return 0;
@@ -811,8 +811,8 @@ struct Host::Scripts {
             name != nullptr ? parse_request(static_cast<const Request*>(nullptr), *name, fields)
                             : std::nullopt;
         if (!request) {
-            luaL_error(L, "host.request: that is nothing there is to ask, or not all that goes "
-                          "with it: see interface/requests.h");
+            luaL_error(L, "host.request: unknown request, or a field is missing or wrong: see "
+                          "interface/requests.h");
         }
         get_scripts(L).requests.push_back(std::move(*request));
         return 0;
@@ -821,7 +821,7 @@ struct Host::Scripts {
     static render::Rgba read_effect_color(lua_State* L, int index) {
         lua_getfield(L, index, "color");
         if (lua_isnil(L, -1)) {
-            luaL_error(L, "an effect has a color");
+            luaL_error(L, "an effect needs a color");
         }
         const render::Rgba color = read_color(L, -1);
         lua_pop(L, 1);
@@ -836,7 +836,7 @@ struct Host::Scripts {
         if (lua_isnumber(L, -1) != 0) {
             value = static_cast<float>(lua_tonumber(L, -1)) * scale;
         } else if (!lua_isnil(L, -1)) {
-            luaL_error(L, "an effect's %s is a number", name);
+            luaL_error(L, "an effect's %s must be a number", name);
         }
         lua_pop(L, 1);
         return value;

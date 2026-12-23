@@ -55,7 +55,7 @@ They can reach a quarter of the text size, or an eighth for text of 40 pixels an
 
 | Function | What it does |
 |---|---|
-| `list()` | Returns the sections: `{name, help, settings}`. Each setting has `key`, `help`, `kind`, `value`, `default` and `at_start`. The kind is `"number"` (with `min` and `max`), `"truth"`, or `"choice"` (with `names`). |
+| `list()` | Returns the sections: `{name, help, settings}`. Each setting has `key`, `help`, `kind`, `value`, `default` and `at_start`. The kind is `"number"` (with `min` and `max`), `"boolean"`, or `"choice"` (with `names`). |
 | `set(section, key, value, keep)` | Changes a setting, and saves it if `keep` is true. Returns true, or false and a message. |
 | `count_changes()` | Returns a number that goes up when a setting changes. |
 

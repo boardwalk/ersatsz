@@ -74,7 +74,7 @@ PlacedSite build_placed_site(std::uint32_t number, const Placement& placement, w
 
 void check_site(const Site& site) {
     if (!is_valid(site)) {
-        throw std::invalid_argument("a site is not one that could have been placed");
+        throw std::invalid_argument("invalid site");
     }
 }
 

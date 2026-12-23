@@ -136,7 +136,7 @@ void add_shape(JPH::StaticCompoundShapeSettings& shapes, const world::Piece& pie
     }
     const JPH::ShapeSettings::ShapeResult hull = JPH::ConvexHullShapeSettings(points).Create();
     if (hull.HasError()) {
-        throw std::runtime_error("a piece has no solid shape: " +
+        throw std::runtime_error("could not make a collision shape for a piece: " +
                                  std::string(std::string_view(hull.GetError())));
     }
     shapes.AddShape(convert_to_jolt(at), JPH::Quat::sIdentity(), hull.Get());
@@ -152,7 +152,7 @@ void add_surface(JPH::StaticCompoundShapeSettings& shapes, const land::LandFaces
     }
     const JPH::ShapeSettings::ShapeResult mesh = JPH::MeshShapeSettings(triangles).Create();
     if (mesh.HasError()) {
-        throw std::runtime_error("a surface of ground cannot be stood on: " +
+        throw std::runtime_error("could not make a collision shape for the ground: " +
                                  std::string(std::string_view(mesh.GetError())));
     }
     shapes.AddShape(convert_to_jolt(at), JPH::Quat::sIdentity(), mesh.Get());
@@ -488,7 +488,7 @@ public:
     [[nodiscard]] const Character& get_character(CharacterId id) const {
         const auto at = std::ranges::lower_bound(characters_, id, {}, &Character::id);
         if (at == characters_.end() || at->id != id) {
-            throw std::out_of_range("no such character in the partition");
+            throw std::out_of_range("the partition does not have this character");
         }
         return *at;
     }
@@ -862,7 +862,7 @@ private:
                                                  JPH::EMotionType::Static, physics::kLayerStill);
         const JPH::Body* body = bodies.CreateBodyWithID(physics::make_body_id(id), settings);
         if (body == nullptr) {
-            throw std::runtime_error("a partition has more ground than it can hold");
+            throw std::runtime_error("a partition has too much ground");
         }
         bodies.AddBody(body->GetID(), JPH::EActivation::DontActivate);
         return body->GetID();
@@ -1006,7 +1006,7 @@ public:
     void add_character(CharacterId id, const world::Position& spawn,
                        std::vector<Object> held_objects) {
         if (column_of_character_.contains(id)) {
-            throw std::invalid_argument("a character is in the simulation already");
+            throw std::invalid_argument("the character is already in the simulation");
         }
         const world::Position at = world::normalize(spawn);
         const world::Sector column = get_column(at.sector);

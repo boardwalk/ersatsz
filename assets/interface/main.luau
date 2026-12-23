@@ -59,7 +59,7 @@ local function should_show_readout(): boolean
     for _, section in settings.list() do
         if section.name == "interface" then
             for _, setting in section.settings do
-                if setting.kind == "truth" and setting.key == "readout" then
+                if setting.kind == "boolean" and setting.key == "readout" then
                     return setting.value
                 end
             end

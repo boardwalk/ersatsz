@@ -29,7 +29,7 @@ local function is_inverted(): boolean
     for _, section in settings.list() do
         if section.name == "camera" then
             for _, setting in section.settings do
-                if setting.kind == "truth" and setting.key == "stick_invert" then
+                if setting.kind == "boolean" and setting.key == "stick_invert" then
                     return setting.value
                 end
             end

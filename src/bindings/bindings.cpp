@@ -16,41 +16,40 @@
 namespace bindings {
 
 constinit const settings::File kBindings(
-    "Which button, stick or key does what. Read when the client starts, and again whenever\n"
-    "this file changes. An action commented out is bound as it is unless told otherwise,\n"
-    "which it shows: take the -- away to bind it to something else. Each is bound to\n"
-    "everything in its list, and to nothing if that is empty: {}. The client writes this file\n"
-    "afresh each time it starts, with everything that can be bound, keeping the bindings set\n"
-    "here; other comments are not kept.\n"
+    "The game's controls. The game reads this file when it starts, and again whenever the\n"
+    "file changes. A line that starts with -- shows an action's default binding: remove\n"
+    "the -- to change it. An action can have several bindings, or none: {}. The game\n"
+    "rewrites this file each time it starts. It keeps the bindings set here, but not other\n"
+    "comments.\n"
     "\n"
-    "A button is one of\n"
+    "Buttons:\n"
     "    \"key:space\", \"key:a\", \"key:left_shift\", \"key:f5\", \"key:keypad_1\"\n"
-    "        a key by where it is, named as on a US keyboard; the comma is \"key:comma\"\n"
+    "        keys, named by their position on a US keyboard; the comma is \"key:comma\"\n"
     "    \"pad:south\", \"pad:east\", \"pad:west\", \"pad:north\"\n"
-    "        a gamepad's face buttons by where they are: south is Cross, or A\n"
+    "        the gamepad's face buttons, named by their position: south is Cross, or A\n"
     "    \"pad:l1\", \"pad:r1\", \"pad:l2\", \"pad:r2\", \"pad:l3\", \"pad:r3\"\n"
-    "        its bumpers, its triggers, and its sticks pressed in\n"
+    "        the bumpers, the triggers, and clicking the sticks\n"
     "    \"pad:dpad_up\", \"pad:dpad_left\", \"pad:dpad_down\", \"pad:dpad_right\"\n"
     "    \"pad:start\", \"pad:back\", \"pad:guide\", \"pad:touchpad\"\n"
     "    \"pad:left_paddle1\", \"pad:left_paddle2\", \"pad:right_paddle1\", \"pad:right_paddle2\"\n"
     "    \"pad:misc1\" to \"pad:misc6\"\n"
     "    \"mouse:left\", \"mouse:middle\", \"mouse:right\", \"mouse:x1\", \"mouse:x2\"\n"
     "    \"mouse:wheel_up\", \"mouse:wheel_down\"\n"
-    "and a direction one of\n"
+    "Directions:\n"
     "    \"pad:left_stick\", \"pad:right_stick\", \"pad:dpad\"\n"
     "    \"keys:w,a,s,d\"\n"
     "        four keys: up, left, down and right\n"
     "    \"mouse:right+motion\"\n"
-    "        moving the mouse, only for looking and only with a button held\n"
+    "        moving the mouse with a button held, only for looking\n"
     "\n"
-    "Buttons before a + must be held for what is after it: \"pad:l1+south\",\n"
-    "\"key:left_shift+mouse:left\". Of what is bound to the same button, the one with the\n"
-    "most held is done. After a button can be how it is pressed:\n"
-    "    \"pad:back (tap)\"     let go soon\n"
-    "    \"pad:back (hold)\"    held for 0.35 seconds\n"
-    "    \"pad:back (hold 1)\"  held for so many seconds, from 0.1 to 5\n"
-    "A button that is also bound to being held, or is held for something else, does what it\n"
-    "is bound to by itself when it is let go.");
+    "Use + for combinations: \"pad:l1+south\", \"key:left_shift+mouse:left\". If several\n"
+    "combinations match, the one with the most buttons wins. A button can also say how it is\n"
+    "pressed:\n"
+    "    \"pad:back (tap)\"     release it quickly\n"
+    "    \"pad:back (hold)\"    hold it for 0.35 seconds\n"
+    "    \"pad:back (hold 1)\"  hold it for this many seconds, from 0.1 to 5\n"
+    "If a button also has a hold or is part of a combination, its own action happens when it\n"
+    "is released.");
 
 namespace {
 
@@ -375,7 +374,7 @@ Action::Action(const Layer& layer, const char* name, Kind kind,
     : Setting(layer, name, help, settings::Reload::Live), layer_(layer), kind_(kind) {
     std::optional<BoundTexts> bound = parse_texts({default_value.begin(), default_value.end()});
     if (!bound) {
-        logging::log_error(kLog, "the action \"{}\" is declared bound to what it cannot be", name);
+        logging::log_error(kLog, "the action \"{}\" has an invalid default binding", name);
         std::abort();
     }
     default_ = *std::move(bound);

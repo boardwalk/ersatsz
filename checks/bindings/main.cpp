@@ -343,7 +343,7 @@ void check_file(const std::filesystem::path& file) {
                has_text(kept, "        open = {}, -- default") && !has_text(kept, "fly"),
            "a rewrite keeps the file's bindings and removes unknown actions");
     expect(has_text(kept, R"(move = { "pad:left_stick", "key:w" }, -- default)") &&
-               has_text(kept, "not used, not a list of directions") &&
+               has_text(kept, "ignored: must be a list of directions") &&
                kMove.get_bindings().size() == 2 &&
                std::holds_alternative<bindings::FourButtons>(kMove.get_bindings().at(1).input),
            "a direction bound to a button is marked as wrong, and keeps its default");

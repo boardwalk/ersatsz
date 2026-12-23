@@ -104,7 +104,7 @@ const Cell& Fonts::add_field(std::uint64_t key, const std::optional<Field>& fiel
         if (pages_.size() == kMaxPages) {
             if (!was_full_logged_) {
                 logging::log_warning(kLog,
-                                     "every page of glyphs is full; new glyphs are not drawn");
+                                     "the pages for glyphs are full; new glyphs are not drawn");
                 was_full_logged_ = true;
             }
             return cells_[key] = cell;

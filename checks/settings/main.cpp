@@ -88,8 +88,8 @@ void check_file(const std::filesystem::path& folder) {
     settings::load(file);
     const std::string wrong = read_file(file);
     expect(has_defaults(), "wrong values in the file are not used");
-    expect(has_text(wrong, "size = 12, -- default 2.5; not used, not a number from 0 to 10") &&
-               has_text(wrong, R"(shape = "oval", -- default "round"; not used)") &&
+    expect(has_text(wrong, "size = 12, -- default 2.5; ignored: must be a number from 0 to 10") &&
+               has_text(wrong, R"(shape = "oval", -- default "round"; ignored: must be )") &&
                !has_text(wrong, "colour") && !has_text(wrong, "sizes"),
            "a rewrite keeps a wrong value and marks it as wrong, and removes unknown settings");
 

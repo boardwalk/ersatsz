@@ -70,7 +70,7 @@ ScriptState& get_script_state(lua_State* L) {
 Turn& get_turn(lua_State* L) {
     Turn* turn = get_script_state(L).turn;
     if (turn == nullptr) {
-        luaL_error(L, "only a kind's step and used functions can do this");
+        luaL_error(L, "only the step and used functions of a kind can do this");
     }
     return *turn;
 }
@@ -197,7 +197,7 @@ int write_object_field(lua_State* L) {
     const char* name = luaL_checkstring(L, 2);
     const std::string_view field = name;
     if (field == "go" || field == "kind" || field == "velocity" || field == "owner") {
-        luaL_error(L, "an object's %s cannot be set", name);
+        luaL_error(L, "an object's %s cannot be changed", name);
     }
     turn.set_value(id, field, get_value(L, 3));
     return 0;
@@ -222,7 +222,7 @@ Destination get_destination(lua_State* L, int index) {
     if (const void* position = lua_touserdatatagged(L, index, kPlaceTag)) {
         return *static_cast<const world::Position*>(position);
     }
-    luaL_error(L, "expected a place, or an object to hold it");
+    luaL_error(L, "expected a place, or an object that will hold it");
 }
 
 // sim:find_near(self, metres)
@@ -389,8 +389,8 @@ constexpr std::array<ScriptFunction, 9> kFunctions = {
         .name = "find_near",
         .function = find_near,
         .type = "(self: Sim, me: Handle, metres: number) -> { Object }",
-        .about = "Returns the characters, and the objects that lie in the world, within a\n"
-                 "distance of this one, lowest id first. A partition gets everything in it.",
+        .about = "Returns the characters, and the objects on the ground, within a distance of\n"
+                 "this one, lowest id first. A partition gets everything in it.",
     },
     ScriptFunction{
         .name = "get_offset",
@@ -426,8 +426,8 @@ constexpr std::array<ScriptFunction, 9> kFunctions = {
         .name = "make",
         .function = make_object,
         .type = "(self: Sim, kind: string, where: Where, carrying: Values?) -> Object?",
-        .about = "Makes an object, which exists from the next tick. Returns nil if there is\n"
-                 "no such kind.",
+        .about = "Creates an object, which exists from the next tick. Returns nil if the kind\n"
+                 "does not exist.",
     },
     ScriptFunction{
         .name = "give",
@@ -447,7 +447,7 @@ constexpr std::array<ScriptFunction, 9> kFunctions = {
 int require(lua_State* L) {
     const char* path = luaL_checkstring(L, 1);
     if (std::string_view(path) != "@sim") {
-        luaL_error(L, "require: there is no %s, only @sim", path);
+        luaL_error(L, "require: %s does not exist; use @sim", path);
     }
     lua_pushnil(L);
     return 1;
@@ -523,7 +523,7 @@ std::optional<Functions> load_functions(ScriptState& vm, const std::filesystem::
     const Functions functions{.step = get_function("step"), .use = get_function("used")};
     lua_pop(L, 1);
     if (!functions.step && !functions.use) {
-        vm.report(file.filename().string() + " has neither a step nor a used function");
+        vm.report(file.filename().string() + " has no step or used function");
         return std::nullopt;
     }
     return functions;
@@ -623,7 +623,7 @@ Kinds load_kinds(const std::filesystem::path& folder) {
         }
     }
     if (files.empty()) {
-        logging::log_warning(kLog, "found no kinds of object in {}, so objects will do nothing",
+        logging::log_warning(kLog, "no kinds of object found in {}, so objects will do nothing",
                              folder.string());
         return kinds;
     }

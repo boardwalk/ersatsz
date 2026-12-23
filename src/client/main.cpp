@@ -71,42 +71,36 @@ constexpr Uint64 kMaxCatchUpNanoseconds = kNanosecondsPerSecond / 4;
 constexpr std::size_t kMaxRecordings = 20;
 constexpr std::size_t kMaxLogs = 20;
 
-const settings::Section kScreen("screen", "How the game is shown.");
+const settings::Section kScreen("screen", "The window and the picture.");
 // A borderless window at the desktop's size, or a separate space on a Mac.
 const settings::Boolean kFullscreen(kScreen, "fullscreen", true,
-                                    "fill the screen; false for a window");
+                                    "fill the screen instead of using a window");
 const settings::Number kMaxFrameRate(kScreen, "max_frame_rate", 0.0F, 0.0F, 1000.0F,
-                                     "the most frames a second drawn; 0 for as many as the "
-                                     "screen shows");
-const settings::Number kRenderScale(kScreen, "render_scale", 1.0F, 1.0F / 3.0F, 1.0F,
-                                    "how much of the window's size, each way, the world is\n"
-                                    "drawn at before FSR 3 brings it up to fill it; the\n"
-                                    "interface is drawn at the window's own size");
+                                     "the highest frame rate; 0 follows the screen");
+const settings::Number
+    kRenderScale(kScreen, "render_scale", 1.0F, 1.0F / 3.0F, 1.0F,
+                 "the resolution of the world, as a share of the window's width\n"
+                 "and height; FSR 3 scales it up, and the interface always has the\n"
+                 "full resolution");
 const settings::Number kSharpening(kScreen, "sharpening", 0.8F, 0.0F, 1.0F,
-                                   "how much the world is sharpened once it fills the window,\n"
-                                   "as AMD's FSR 3 measures it: 1 the most, 0 the least,\n"
-                                   "which is still a little");
+                                   "how much AMD's FSR 3 sharpens the world, from 0 to 1; 0 still\n"
+                                   "sharpens a little");
 const settings::Boolean kHdr(kScreen, "hdr", true,
-                             "send the screen HDR where the desktop has HDR on for it;\n"
-                             "false for 8-bit sRGB always");
+                             "use HDR if the desktop has it on; false always uses 8-bit sRGB");
 const settings::Number kLandLevels(kScreen, "land_levels", static_cast<float>(land::kLandLevels),
                                    1.0F, static_cast<float>(land::kMaxLandLevels),
-                                   "how far the land is drawn, in sizes of block: the first\n"
-                                   "reaches 384 m and each after it twice as far, so 11\n"
-                                   "reaches 393 km and each one fewer half as far",
+                                   "how far the land is drawn: 1 is 384 m, and each step doubles\n"
+                                   "it, so 11 is 393 km",
                                    settings::Reload::AtStart);
-const settings::Boolean kWireframe(kScreen, "wires", false,
-                                   "draw the edges of every triangle over the picture, to show\n"
-                                   "how the world is made");
+const settings::Boolean kWireframe(kScreen, "wires", false, "draw the edges of every triangle");
 const settings::Section kInterfaceSection("interface", "The interface drawn over the game.");
-const settings::Number kInterfaceScale(kInterfaceSection, "scale", 1.0F, 0.5F, 3.0F,
-                                       "how big the interface is drawn, beside the size the\n"
-                                       "screen asks for");
+const settings::Number
+    kInterfaceScale(kInterfaceSection, "scale", 1.0F, 0.5F, 3.0F,
+                    "the size of the interface; 1 is the size the screen asks for");
 // Drawn by the interface's main.luau.
 const settings::Boolean kReadout(kInterfaceSection, "readout", false,
-                                 "show how things stand at the top left: frames a second, how\n"
-                                 "long a frame takes to draw and a tick to run, and where the\n"
-                                 "character is");
+                                 "show the frame rate, the time for each frame and tick, and the\n"
+                                 "character's position");
 
 struct Options {
     Uint64 max_frames = 0; // zero means run until the window is closed
@@ -262,7 +256,7 @@ Options parse_options(int argc, char** argv) {
         }
     }
     if (options.bot && options.scene != "dungeon" && options.scene != "made") {
-        std::fprintf(stderr, "ersatsz: a bot plays only the scenes dungeon and made\n");
+        std::fprintf(stderr, "ersatsz: a bot only plays the scenes dungeon and made\n");
         std::exit(2);
     }
     return options;
@@ -485,7 +479,7 @@ void save_screenshot(render::Renderer& renderer) {
     ZoneScopedN("screenshot");
     const std::optional<std::filesystem::path> user_folder = get_user_folder();
     if (!user_folder) {
-        logging::log_error(kLog, "could not find the user's folder to save in");
+        logging::log_error(kLog, "could not find the user's folder for screenshots");
         return;
     }
     const std::filesystem::path screenshots = *user_folder / "screenshots";
@@ -761,7 +755,7 @@ create_configured_stage(const Options& options, render::Renderer& renderer,
     } else if (stage == nullptr && options.scene == "world") {
         logging::log_error(kLog, "could not start the world");
     } else if (stage == nullptr) {
-        logging::log_error(kLog, "there is no scene called {}", options.scene);
+        logging::log_error(kLog, "unknown scene {}", options.scene);
     } else {
         if (options.has_camera) {
             stage->set_camera(static_cast<float>(options.camera[0]),
@@ -1108,7 +1102,7 @@ bool start_interface(const Options& options, Interface& interface) {
 void update_facts(const Options& options, const client::Stage& stage, const TickTimer& timer,
                   Uint64 frame, FrameTimer& frames, std::optional<Readout>& readout,
                   const bindings::Editor& editor, const Session& session, Interface& interface) {
-    ZoneScopedN("telling the interface");
+    ZoneScopedN("updating the interface");
     if (!options.headless) {
         update_readout(frames, readout);
     }
@@ -1167,7 +1161,7 @@ void update_fullscreen(SDL_Window* window, const WindowRequests& requests, bool&
     if (kFullscreen.get() != fullscreen) {
         fullscreen = kFullscreen.get();
         if (!SDL_SetWindowFullscreen(window, fullscreen)) {
-            logging::log_warning(kLog, "the window could not {} the screen: {}",
+            logging::log_warning(kLog, "could not {} the screen: {}",
                                  fullscreen ? "fill" : "stop filling", SDL_GetError());
         }
     }

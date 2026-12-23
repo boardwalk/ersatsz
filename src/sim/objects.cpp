@@ -41,8 +41,8 @@ std::uint64_t hash_values(std::uint64_t hash, const Values& values, world::Secto
     for (const auto& [name, value] : values) {
         hash = hash_text(hash, name);
         hash = hash_bytes(hash, value.index(), 1);
-        if (const bool* truth = std::get_if<bool>(&value)) {
-            hash = hash_bytes(hash, *truth ? 1 : 0, 1);
+        if (const bool* boolean = std::get_if<bool>(&value)) {
+            hash = hash_bytes(hash, *boolean ? 1 : 0, 1);
         } else if (const double* number = std::get_if<double>(&value)) {
             hash = hash_bytes(hash, std::bit_cast<std::uint64_t>(*number), 8);
         } else if (const auto* text = std::get_if<std::string>(&value)) {

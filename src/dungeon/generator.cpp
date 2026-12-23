@@ -858,7 +858,7 @@ void check_cutting(const world::Box& envelope, const Cutting& cutting) {
         std::ranges::all_of(cutting.wall_tops,
                             [&entrance](std::int32_t wall_top) { return wall_top > entrance.y; });
     if (fall <= 0 || cutting.length < 2 * fall || !has_walls) {
-        throw std::invalid_argument("a dungeon's cutting is too short or too steep, or unwalled");
+        throw std::invalid_argument("a dungeon's cutting is too short, too steep or has no walls");
     }
 }
 
@@ -1345,7 +1345,7 @@ GeneratedDungeon generate(std::uint64_t seed, const world::Box& envelope,
     // tried until it fits.
     for (std::uint32_t plan_index = 0;; ++plan_index) {
         if (plan_index > kRandomPlans + 64) {
-            throw std::logic_error("the smallest plan of a dungeon did not layout_index");
+            throw std::logic_error("the smallest plan of a dungeon has no layout");
         }
         const std::size_t rooms =
             max_rooms - (((max_rooms - min_rooms) * std::min(plan_index, kRandomPlans - 1)) /

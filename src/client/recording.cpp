@@ -15,7 +15,7 @@ namespace client {
 namespace {
 
 static_assert(std::endian::native == std::endian::little,
-              "recordings are written as the machine holds numbers, which is little-endian");
+              "recordings use the machine's byte order, which must be little-endian");
 
 constexpr std::string_view kMagic = "ersatsz recording 21\n";
 // Limits how much is lost if the game crashes.

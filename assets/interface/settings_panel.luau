@@ -66,7 +66,7 @@ local function make_control(section: string, setting: settings.Setting): ui.Node
             }),
             ui.text({ format_number(setting.value), width = VALUE_WIDTH, align = "right" }),
         })
-    elseif setting.kind == "truth" then
+    elseif setting.kind == "boolean" then
         return ui.checkbox({
             if setting.value then "on" else "off",
             checked = setting.value,
@@ -144,7 +144,7 @@ local function make_view(): ui.Node
     end
     table.insert(top, ui.column(about))
     table.insert(top, ui.list(rows))
-    table.insert(top, ui.text({ "* not as it is by default", size = HELP_SIZE, color = ui.theme.dim }))
+    table.insert(top, ui.text({ "* changed from the default", size = HELP_SIZE, color = ui.theme.dim }))
     return ui.column(top)
 end
 

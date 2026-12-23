@@ -245,12 +245,12 @@ void check_long_frame_log(const std::filesystem::path& file) {
     expect(at != std::string::npos, "the longest frame is logged if it was long");
     const std::string rest =
         at == std::string::npos ? "" : text.substr(at, text.find('\n', at) - at);
-    expect(
-        rest.find("other work 156.5") != std::string::npos &&
-            rest.find("took 140.0") != std::string::npos &&
-            rest.find("check.light 2.5") != std::string::npos &&
-            rest.find("waiting 1.0") != std::string::npos,
-        "the log lists each kind of work, the main thread's other work, the waiting and the ticks");
+    expect(rest.find("other work on the main thread 156.5") != std::string::npos &&
+               rest.find("took 140.0") != std::string::npos &&
+               rest.find("check.light 2.5") != std::string::npos &&
+               rest.find("waiting 1.0") != std::string::npos,
+           "the log lists each kind of work, other work on the main thread, the waiting and the "
+           "ticks");
     const std::size_t lines = static_cast<std::size_t>(std::ranges::count(text, '\n'));
     for (int i = 0; i < 400; ++i) {
         finish_frame(5.0);

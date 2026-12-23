@@ -50,7 +50,7 @@ struct State {
             static_cast<void>(find_level(filter, "", &invalid_parts));
             if (!invalid_parts.empty()) {
                 static_cast<void>(std::fprintf(
-                    stderr, "ersatsz: ERSATSZ_LOG: \"%s\" is not understood, and is left out\n",
+                    stderr, "ersatsz: ERSATSZ_LOG: ignored \"%s\", which is not valid\n",
                     invalid_parts.c_str()));
             }
         }

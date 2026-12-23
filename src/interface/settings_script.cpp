@@ -32,7 +32,7 @@ const char* get_kind_name(settings::Description::Kind kind) {
     case settings::Description::Kind::Number:
         return "number";
     case settings::Description::Kind::Boolean:
-        return "truth";
+        return "boolean";
     case settings::Description::Kind::Choice:
         return "choice";
     case settings::Description::Kind::Texts:
@@ -181,8 +181,8 @@ export type NumberSetting = {
     min: number,
     max: number,
 }
-export type TruthSetting = {
-    kind: "truth",
+export type BooleanSetting = {
+    kind: "boolean",
     key: string,
     help: string,
     at_start: boolean,
@@ -198,7 +198,7 @@ export type ChoiceSetting = {
     default: string,
     names: { string },
 }
-export type Setting = NumberSetting | TruthSetting | ChoiceSetting
+export type Setting = NumberSetting | BooleanSetting | ChoiceSetting
 export type Section = { name: string, help: string, settings: { Setting } }
 
 export type Settings = {

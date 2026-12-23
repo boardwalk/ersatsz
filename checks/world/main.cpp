@@ -1395,10 +1395,10 @@ void check_map() {
         node.flow = 10;
     }
     map.rivers[2].down = 0;
-    expect(has_fault(map, "ring"), "a river that returns to itself is reported");
+    expect(has_fault(map, "in a circle"), "a river that returns to itself is reported");
     map = good;
     map.rivers[0].x += 5 * land::get_square_size(map);
-    expect(has_fault(map, "jumps"), "a river with a gap is reported");
+    expect(has_fault(map, "has a gap"), "a river with a gap is reported");
     map = good;
     map.lakes.push_back({.x = 0, .z = 0, .level = map.rivers[0].height, .square_count = 1});
     map.rivers[0].lake = 0;
@@ -1409,10 +1409,10 @@ void check_map() {
     map = good;
     // The square of the river's first node.
     map.heights[(8 * 16) + 8] = -5;
-    expect(has_fault(map, "not on land"), "a river under the sea is reported");
+    expect(has_fault(map, "not above land"), "a river under the sea is reported");
     map = good;
     map.rivers[0].down = 9;
-    expect(has_fault(map, "nowhere"), "a river that leads to no node is reported");
+    expect(has_fault(map, "invalid node"), "a river that leads to no node is reported");
 
     map = good;
     // A second river that crosses the first between two nodes.
@@ -1439,29 +1439,30 @@ void check_map() {
     expect(!land::find_map_faults(map).empty(), "a grid of the wrong size is reported");
     map = good;
     map.relief.clear();
-    expect(has_fault(map, "for every square"), "a map without relief for each square is reported");
+    expect(has_fault(map, "squares have no direction"),
+           "a map without relief for each square is reported");
 
     const auto square = [](std::int32_t column, std::int32_t row) {
         return (static_cast<std::size_t>(row) * 16) + static_cast<std::size_t>(column);
     };
     map = good;
     map.down[square(kSeaColumn + 1, 3)] = 0;
-    expect(has_fault(map, "in a ring"), "water that flows in a ring is reported");
+    expect(has_fault(map, "flows in a circle"), "water that flows in a circle is reported");
     map = good;
     map.down[square(kSeaColumn, 3)] = kWest;
-    expect(has_fault(map, "the sea's goes somewhere"), "sea with an outflow is reported");
+    expect(has_fault(map, "a square of sea has one"), "sea with an outflow is reported");
     map = good;
     map.down[square(4, 4)] = 3;
     map.down[square(3, 4)] = 1;
-    expect(has_fault(map, "crosses the water of another"),
+    expect(has_fault(map, "crosses that of another"),
            "water that crosses other water diagonally is reported");
     map = good;
     map.rivers[1].x += 1;
-    expect(has_fault(map, "not at the water of its square"),
+    expect(has_fault(map, "not at the water point of its square"),
            "a river that is not at the water level of its square is reported");
     map = good;
     map.down[square(8, 8)] = 2;
-    expect(has_fault(map, "does not go the way"),
+    expect(has_fault(map, "does not follow the water"),
            "a river that does not follow its square's water is reported");
 
     const check::Folder folder("worldcheck");

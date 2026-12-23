@@ -61,13 +61,13 @@ template <typename T> void push(lua_State* L, int tag, T value) {
 template <typename T> T& get_value(lua_State* L, int index, int tag, const char* what) {
     void* data = lua_touserdatatagged(L, index, tag);
     if (data == nullptr) {
-        luaL_error(L, "this is given %s", what);
+        luaL_error(L, "expected %s as an argument", what);
     }
     return *static_cast<T*>(data);
 }
 
 const world::Position& get_position_at(lua_State* L, int index) {
-    return get_value<world::Position>(L, index, kAtTag, "where something is");
+    return get_value<world::Position>(L, index, kAtTag, "a position");
 }
 
 void push_position(lua_State* L, const world::Position& at) {
@@ -111,7 +111,7 @@ bool is_inside(const world::Box& box, world::Cell at) {
 int require(lua_State* L) {
     const char* path = luaL_checkstring(L, 1);
     if (std::string_view(path) != "@planner") {
-        luaL_error(L, "require: there is no %s; the planner is given @planner", path);
+        luaL_error(L, "require: %s does not exist; the planner can use @planner", path);
     }
     lua_pushnil(L);
     return 1;
@@ -178,7 +178,7 @@ struct Planner::ScriptApi {
         const places::PlacedSite* site =
             get_planner(L).access_.get_placed_sites().find_or_load(number);
         if (site == nullptr) {
-            luaL_error(L, "place %u is there no longer", number);
+            luaL_error(L, "place %u does not exist any more", number);
         }
         if (name == "kind") {
             lua_pushstring(L, "dungeon");
@@ -248,7 +248,7 @@ struct Planner::ScriptApi {
             const char* name = luaL_checkstring(L, -1);
             const places::SiteKind* kind = places::find_kind(name);
             if (kind == nullptr) {
-                luaL_error(L, "there is no kind of place called %s", name);
+                luaL_error(L, "unknown kind of place: %s", name);
             }
             kinds.push_back(kind);
             lua_pop(L, 1);
@@ -340,8 +340,8 @@ struct Planner::ScriptApi {
             .name = "place",
             .function = fill_spot,
             .type = "(self: World, spot: Spot) -> Place?",
-            .about = "Places what fits in the spot. Returns nil if the ground is unsuitable\n"
-                     "or something else is there by now.",
+            .about = "Places the spot's kind there. Returns nil if the ground is unsuitable or\n"
+                     "something else has been placed there since.",
         },
     };
 };
@@ -464,8 +464,8 @@ std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
         logging::log_warning(kLog, "could not make a dungeon in a spot: {}", error.what());
         return std::nullopt;
     }
-    logging::log_info(kLog, "placed {} {}, on ground seen for {:.0f} s", held.spot.kind->name,
-                      number, held.spot.noticed_seconds);
+    logging::log_info(kLog, "placed {} {}, on ground that was in view for {:.0f} s",
+                      held.spot.kind->name, number, held.spot.noticed_seconds);
     if (turn_) {
         turn_->placed_count += 1;
     }
@@ -515,7 +515,7 @@ void Planner::load_script(const std::filesystem::path& file) {
 
     const std::optional<std::string> source_text = files::read(file);
     if (!source_text) {
-        report_once(file.string() + " cannot be read, so nothing will be placed");
+        report_once(file.string() + " could not be read, so nothing will be placed");
         return;
     }
     const std::string& source = *source_text;

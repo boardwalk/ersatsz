@@ -24,7 +24,7 @@ enum class Reload : std::uint8_t { Live, AtStart };
 
 // Settings have no locks.
 inline void require_main_thread() {
-    ERSATSZ_ASSERT(fault::is_on_main_thread(), "the settings are the main thread's alone");
+    ERSATSZ_ASSERT(fault::is_on_main_thread(), "settings can only be read on the main thread");
 }
 
 class Section;

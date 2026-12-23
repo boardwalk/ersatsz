@@ -72,7 +72,7 @@ void expect_told(const std::filesystem::path& log, int status, int signal, std::
     expect(has_text(text, "a line waiting to be written"),
            "the log of a program that fails has the lines that were waiting");
     expect(has_text(text, said), "the log says what failed");
-    expect(has_text(text, "crash: where it was, innermost first:") &&
+    expect(has_text(text, "crash: call stack, innermost first:") &&
                has_text(text, "crash:   #0 \""),
            "the log says where it failed");
 }
@@ -85,12 +85,12 @@ int run() {
 
     const std::filesystem::path crashed = folder / "crashed.log";
     expect_told(crashed, run_in_child(crashed, [] { read_through(nullptr); }), SIGSEGV,
-                "crash: the program crashed: memory it may not touch (SIGSEGV), at 0x0",
+                "crash: the program crashed: invalid memory access (SIGSEGV), at 0x0",
                 "a program that crashes is stopped by the signal");
 
     const std::filesystem::path thrown = folder / "thrown.log";
     expect_told(thrown, run_in_child(thrown, [] { throw std::runtime_error("nobody wants this"); }),
-                SIGABRT, "fault: an exception was not caught: nobody wants this",
+                SIGABRT, "fault: uncaught exception: nobody wants this",
                 "a program with an uncaught exception is stopped by abort");
 
     bool elsewhere = true;
@@ -109,7 +109,7 @@ int run() {
                                  const int rooms = 2;
                                  ERSATSZ_ASSERT(rooms > 3, std::to_string(rooms) + " rooms");
                              }),
-                SIGABRT, "rooms > 3 does not hold: 2 rooms",
+                SIGABRT, "assertion failed: rooms > 3: 2 rooms",
                 "a program with a failed assertion is stopped by abort");
     expect(has_text(files::read(held).value_or(""), "checks/fault/main.cpp:"),
            "the log says where the assertion is");
@@ -119,7 +119,7 @@ int run() {
     expect_told(
         read,
         run_in_child(read, [] { std::thread([] { static_cast<void>(kShown.get()); }).join(); }),
-        SIGABRT, "the settings are the main thread's alone",
+        SIGABRT, "settings can only be read on the main thread",
         "a program that reads a setting on another thread is stopped by abort");
 #endif
     return check::print_summary("ersatsz-faultcheck");
