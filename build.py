@@ -1966,10 +1966,20 @@ def write_tidy_config(folder: Path) -> Path:
     return config
 
 
+def list_scripts() -> list[str]:
+    """The game's own scripts, without the type files, which are generated."""
+    scripts = (path.relative_to(ROOT) for path in (ROOT / "assets").rglob("*.luau"))
+    return sorted(path.as_posix() for path in scripts if "types" not in path.parts)
+
+
 def check_comments() -> None:
     files = [path.relative_to(ROOT).as_posix() for path in source_files(".cpp", ".h")]
-    converted = [file for file in files if file.startswith(PLAIN_CODE)]
-    run([sys.executable, "tools/check_comments.py", *converted])
+    plain = [file for file in files if file.startswith(PLAIN_CODE)]
+    run([sys.executable, "tools/check_comments.py", *plain, *list_scripts()])
+
+
+def check_script_names() -> None:
+    run([sys.executable, "tools/check_script_names.py", *list_scripts()])
 
 
 def check_saved_names() -> None:
@@ -1982,6 +1992,7 @@ def command_lint(args: argparse.Namespace) -> None:
     require_host(args)
     check_seam()
     check_comments()
+    check_script_names()
     check_saved_names()
     toolchain, plan = prepare(args.config, host_target())
     tidy = str(toolchain.tool("clang-tidy"))

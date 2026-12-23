@@ -1,11 +1,10 @@
--- A site with a dungeon. It lies at the lowest corner of the dungeon's
--- envelope, and tells the host when a character enters the dungeon and when
--- one leaves by its exit.
+-- A site with a dungeon, at the lowest corner of the dungeon's envelope. It
+-- tells the host when a character enters the dungeon and when one leaves by
+-- its exit.
 
 local types = require("@sim")
 
 type Site = {
-    -- The site's number.
     site: number,
     -- The size of the envelope, in metres.
     size: vector,

@@ -1,13 +1,6 @@
--- What a player's character holds, while its player looks at that: each
--- object with its kind, its id and all it carries, to be used or put down.
--- The game goes on behind it, and the window stays until its player closes
--- it.
---
---   local panel = require("./inventory_panel")
---   panel.frame(facts.inventory)   once a frame: open while there is one, and
---                                  as it says
---   panel.close()                  asks for it to be closed, and gives whether
---                                  it was open
+-- The window that lists what a player's character holds, with buttons to use
+-- or drop each object. It is open while the game gives it an inventory, and
+-- the game goes on behind it.
 
 local host = require("@host")
 local ui = require("./ui")
@@ -18,20 +11,18 @@ local WIDTH = 230
 local BUTTON_WIDTH = 110
 local DETAIL_SIZE = 12
 
--- What the game last said of it.
-local now: host.Inventory = { whose = "", before = "", objects = {} }
+local current: host.Inventory = { whose = "", before = "", objects = {} }
 
 local window: ui.Window
 
--- The keys of an object's buttons, by which one is given the focus.
-local function use_key(object: host.HeldObject): string
+local function get_use_key(object: host.HeldObject): string
     return `use {object.id}`
 end
-local function drop_key(object: host.HeldObject): string
+local function get_drop_key(object: host.HeldObject): string
     return `drop {object.id}`
 end
 
-local function row(object: host.HeldObject): ui.Node
+local function make_row(object: host.HeldObject): ui.Node
     local about: ui.GroupProps = {
         gap = 2,
         width = WIDTH,
@@ -50,8 +41,8 @@ local function row(object: host.HeldObject): ui.Node
         gap = 8,
         ui.column(about),
         ui.button({
-            if now.before ~= "" then `Use on {now.before}` else "Use",
-            key = use_key(object),
+            if current.before ~= "" then `Use on {current.before}` else "Use",
+            key = get_use_key(object),
             width = BUTTON_WIDTH,
             on_click = function()
                 host.request({ what = "use_object", id = object.id })
@@ -59,7 +50,7 @@ local function row(object: host.HeldObject): ui.Node
         }),
         ui.button({
             "Drop",
-            key = drop_key(object),
+            key = get_drop_key(object),
             on_click = function()
                 host.request({ what = "drop_object", id = object.id })
             end,
@@ -67,13 +58,13 @@ local function row(object: host.HeldObject): ui.Node
     })
 end
 
-local function view(): ui.Node
-    if #now.objects == 0 then
+local function make_view(): ui.Node
+    if #current.objects == 0 then
         return ui.text({ "Nothing", width = WIDTH, color = ui.theme.dim })
     end
     local rows: ui.ListProps = { max_height = 420, gap = 10 }
-    for _, object in now.objects do
-        table.insert(rows, row(object))
+    for _, object in current.objects do
+        table.insert(rows, make_row(object))
     end
     return ui.list(rows)
 end
@@ -84,16 +75,17 @@ end
 
 window = ui.window({
     title = "Inventory",
-    -- To one side, so that the character can be seen.
+    -- Off centre, so that the character can be seen.
     anchor = "right",
     margin = 24,
     modal = true,
     level = 15,
-    view = view,
+    view = make_view,
     on_close = ask_to_close,
     on_back = ask_to_close,
 })
 
+-- Returns false if it was not open.
 function panel.close(): boolean
     if not window:is_open() then
         return false
@@ -102,7 +94,7 @@ function panel.close(): boolean
     return true
 end
 
-function panel.frame(inventory: host.Inventory?)
+function panel.update(inventory: host.Inventory?)
     if inventory == nil then
         if window:is_open() then
             window:close()
@@ -110,12 +102,12 @@ function panel.frame(inventory: host.Inventory?)
         return
     end
     local opening = not window:is_open()
-    if not opening and ui.same(inventory, now) then
+    if not opening and ui.is_equal(inventory, current) then
         return
     end
-    local fewer = #inventory.objects < #now.objects
-    now = inventory
-    window.title = if now.whose ~= "" then `{now.whose}'s inventory` else "Inventory"
+    local fewer = #inventory.objects < #current.objects
+    current = inventory
+    window.title = if current.whose ~= "" then `{current.whose}'s inventory` else "Inventory"
     if opening then
         window:open()
         window:focus_first()
@@ -123,7 +115,6 @@ function panel.frame(inventory: host.Inventory?)
     end
     window:refresh()
     if fewer then
-        -- What had the focus may be what has gone.
         window:focus_first()
     end
 end

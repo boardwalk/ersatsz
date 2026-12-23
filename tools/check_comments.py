@@ -1,8 +1,8 @@
-"""Check that C++ comments are short, few and plainly worded.
+"""Check that comments in C++ and Luau are short, few and plainly worded.
 
     python tools/check_comments.py FILE...
 
-Run by `build.py lint` on the folders converted so far.
+Run by `build.py lint` on the game's code and scripts.
 """
 
 import re
@@ -25,18 +25,19 @@ WORDS = ("begun", "nought", "but for", "let go")
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 OPENER = re.compile(rf"(?:^|[.:;] )({'|'.join(OPENERS)})\b(?![^.]*\?)")
 WORD = re.compile(rf"\b({'|'.join(WORDS)})\b", re.IGNORECASE)
-IGNORED = re.compile(r"//\s*(NOLINT|clang-format )")
+IGNORED = re.compile(r"//\s*(NOLINT|clang-format )|--!")
 
 
-def find_comments(lines: list[str]) -> list[tuple[int, list[str], bool]]:
-    """The comments of a file: the line each starts on, its text, and whether
-    it has lines of its own rather than following code."""
+def find_comments(lines: list[str], marker: str) -> list[tuple[int, list[str], bool]]:
+    """The comments of a file, which start with a marker: the line each starts
+    on, its text, and whether it has lines of its own rather than following
+    code."""
     comments: list[tuple[int, list[str], bool]] = []
     continues = False
     for number, line in enumerate(lines, start=1):
-        code, slashes, text = STRING.sub('""', line).partition("//")
-        alone = bool(slashes) and not code.strip()
-        if not slashes or IGNORED.match(slashes + text):
+        code, start, text = STRING.sub('""', line).partition(marker)
+        alone = bool(start) and not code.strip()
+        if not start or IGNORED.match(start + text):
             continues = False
         elif alone and continues:
             comments[-1][1].append(text.strip())
@@ -55,7 +56,8 @@ def check_file(path: str) -> list[str]:
     problems = []
     counted = 0
     total = sum(bool(line.strip()) for line in lines)
-    for start, text, alone in find_comments(lines):
+    marker = "--" if path.endswith(".luau") else "//"
+    for start, text, alone in find_comments(lines, marker):
         longest = MAX_LINES
         if alone and is_introduction(lines, start):
             longest = MAX_INTRODUCTION_LINES

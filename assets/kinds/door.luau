@@ -12,13 +12,13 @@ type Door = {
     site: number?,
 }
 
-local function fits(self: Door, object: types.Object): boolean
+local function is_matching_key(self: Door, object: types.Object): boolean
     return object.kind == "key" and object.lock == self.lock and object.site == self.site
 end
 
 local function find_key(self: Door, sim: types.Sim, who: types.Object): types.Object?
     for _, object in sim:get_held(who) do
-        if fits(self, object) then
+        if is_matching_key(self, object) then
             return object
         end
     end
@@ -28,7 +28,7 @@ end
 local door: types.Kind<Door> = {
     used = function(self, sim, who, with)
         local key = with or find_key(self, sim, who)
-        if key and fits(self, key) then
+        if key and is_matching_key(self, key) then
             sim:destroy(key)
             sim:destroy(self)
         end

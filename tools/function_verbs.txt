@@ -9,6 +9,7 @@ allocate
 append
 apply
 approach
+arrange
 ask
 assign
 begin
@@ -63,6 +64,7 @@ finish
 flatten
 flush
 fly
+focus
 follow
 forget
 format
@@ -70,6 +72,7 @@ gather
 generate
 get
 give
+go
 grant
 handle
 hash
@@ -111,6 +114,7 @@ rebuild
 receive
 redo
 refill
+refresh
 release
 reload
 remove
@@ -133,6 +137,7 @@ save
 say
 scan
 scramble
+scroll
 seal
 send
 set

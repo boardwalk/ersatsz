@@ -1,13 +1,11 @@
--- The rule of each partition of the world. It handles the host's messages:
---
---   make_object          kind, at, and the values the object starts with.
---                        One with an index is not made if the object with
---                        that index, of the same site, is here already.
---   remove_site_objects  site: removes the objects of that site.
+-- The rule of each partition of the world. It handles two messages from the
+-- host. make_object has the object's kind, its place `at`, and its values, and
+-- is ignored if its site already has an object with the same index here.
+-- remove_site_objects removes the objects of a site.
 
 local types = require("@sim")
 
--- The parts of a make_object message that are not values of the object.
+-- The parts of a make_object message that are not values.
 local NOT_VALUES = { what = true, from = true, kind = true, at = true }
 
 local function is_here(self: types.Handle, sim: types.Sim, site: number?, index: number): boolean
@@ -21,9 +19,8 @@ end
 
 local partition: types.Kind = {
     step = function(self, sim)
-        -- Changes take effect after the turn, so this turn's are remembered:
-        -- a site may be removed and made again in one turn, and a message
-        -- may come twice.
+        -- Changes take effect after the turn, so this turn's are remembered: a
+        -- message may come twice, or a site be removed and made again.
         local removed, made = {}, {}
         for _, message in sim:get_messages(self) do
             local site, index = message.site, message.index

@@ -1,6 +1,6 @@
 # The interface's scripts
 
-The menus and everything else that is drawn flat over the world come from Luau scripts in `assets/interface`. `src/interface` runs them. They are type-checked by `build.py lint`, with types in `assets/interface/types` that are generated from the C++ code by `ersatsz-luaucheck --write`.
+The menus and everything else that is drawn flat over the world come from Luau scripts in `assets/interface`. `src/interface` runs them. They are type-checked by `build.py lint`, with types in `assets/interface/types` that are generated from the C++ code by `ersatsz-luaucheck --write`. The windows and widgets are described in [toolkit.md](toolkit.md).
 
 ## The entry script
 

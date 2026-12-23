@@ -1,7 +1,6 @@
--- Display text and the effects text can be drawn with, over the world, to
--- see and check how they are drawn: the "display" picture check draws it
--- (build.py), with --interface display_sample. Text from 40 pixels to the em
--- is drawn from finer fields (text/field.h); the effects are host.draw_text's.
+-- Large text and text effects. The "display" picture check in build.py draws
+-- it, with --interface display_sample. Text from 40 pixels up is drawn from
+-- finer fields: see src/text/field.h.
 
 local host = require("@host")
 local ui = require("./ui")
@@ -36,7 +35,7 @@ sample:open()
 
 local entry: host.Entry = {
     frame = function(_facts: host.Facts, width: number, height: number)
-        ui.frame(width, height)
+        ui.draw(width, height)
     end,
 }
 

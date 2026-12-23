@@ -1,21 +1,16 @@
--- The planner: it has there be things to do near every player, and puts
--- them on the land where they will not be noticed coming.
---
--- Only the host runs it. A player has a turn about once a second, one
--- player's at a time, and the turn after sees what this one placed. What is
--- placed is there for good and for everyone, so what is near counts whoever
--- it was placed for, and in whatever order it is done.
---
--- Nothing is kept here from turn to turn. What a turn is given, and what it
--- gives back, is in types/planner.luau.
+-- Decides when to place something to do near a player, and which spot is best.
+-- Only the host runs it. Each player has a turn about once a second, one
+-- player at a time. Everything placed is there for good and for everyone, so
+-- places near a player count whoever they were placed for. Nothing is
+-- remembered between turns.
 
 local types = require("@planner")
 
-local AHEAD = 2 -- places they have not been to, kept near each player
+local AHEAD = 2 -- places near each player that they have not entered
 local NEAR = 800 -- metres
-local HARDLY = 10 -- seconds: noticed for less is not noticed
+local HARDLY = 10 -- seconds that ground can be seen without being noticed
 
-local function cost(spot: types.Spot): number
+local function get_cost(spot: types.Spot): number
     return math.max(spot.noticed - HARDLY, 0) * 100
         + (if spot.seen then 0 else 50)
         + (if spot.faces then 0 else 4)
@@ -24,7 +19,7 @@ end
 
 local planner: types.Planner = {
     step = function(player, world)
-        -- One who flies is looking the world over, not playing in it.
+        -- Someone who flies is looking round, not playing.
         if player.flying then
             return nil
         end
@@ -42,11 +37,10 @@ local planner: types.Planner = {
         local from = if inside then inside.out else player.at
         local spots = world:find({ "dungeon" }, from, 400, 550)
         table.sort(spots, function(a, b)
-            return cost(a) < cost(b)
+            return get_cost(a) < get_cost(b)
         end)
         for _, spot in spots do
-            -- With something still to do, one in the open is let be until
-            -- they are under the ground.
+            -- With something left to do, wait until the player is underground.
             if spot.noticed > HARDLY and not player.inside and untried > 0 then
                 return 10
             end

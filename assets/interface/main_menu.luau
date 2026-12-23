@@ -1,16 +1,6 @@
--- The menu the game begins with: play alone, host a server that others
--- connect to, or connect to someone else's, which asks where it is; the
--- controls and the settings, as the menu of a game has them; or quit. Who
--- plays is asked after it, by the game that is gone on to.
--- It is open while the client says the game is at its menu (the fact
--- menu), and what is chosen is asked of the game, which goes on to it or
--- says why it cannot.
---
---   local menu = require("./main_menu")
---   menu.frame(facts.menu, away)   once a frame: opens it, brings it up to
---                                  date, and closes it, as the fact says;
---                                  and hides it while something chosen from
---                                  it is shown (`away`)
+-- The menu that the game starts with: play, host a server, connect to one,
+-- controls, settings or quit. It is open while the game says it is at its
+-- menu, and hidden while a window opened from it shows.
 
 local host = require("@host")
 local ui = require("./ui")
@@ -19,48 +9,42 @@ local settings_panel = require("./settings_panel")
 
 local menu = {}
 
--- Which of its pages is shown: the choices, or what hosting or connecting
--- asks for first.
+-- Or "host" or "connect".
 local page = "choices"
--- What the game has to say of what was last asked, and whether it is busy
--- with it; and what the fields hold.
 local told = ""
 local busy = false
 local where = "24642"
 local address = ""
 local shown: host.Menu? = nil
--- Whether the game has said where a host was last joined.
+-- True once the address of the last server has been filled in.
 local offered = false
--- The choice that hid the menu, to be in focus when it is back.
+-- The choice that hid the menu, which gets the focus when it is back.
 local chosen: string? = nil
 
 local window: ui.Window
 
--- Turns to a page, which the window's title says: the game's name over
--- the choices, and over the others what is done there.
-local function turn(to: string)
+local function set_page(to: string)
     page = to
     window.title = if to == "host" then "Host a server" elseif to == "connect" then "Connect to a server" else "ersatsz"
 end
 
-local function go(to: string)
-    turn(to)
+local function open_page(to: string)
+    set_page(to)
     told = ""
     window:refresh()
 end
 
-local function back(): ui.Node
+local function make_back_button(): ui.Node
     return ui.button({
         "Back",
         key = "back",
         on_click = function()
-            go("choices")
+            open_page("choices")
         end,
     })
 end
 
--- A line of words before a field.
-local function asked(words: string, field: ui.Node): ui.Node
+local function make_field_row(words: string, field: ui.Node): ui.Node
     return ui.row({ gap = 8, ui.text({ words, width = 90, color = ui.theme.dim }), field })
 end
 
@@ -68,7 +52,7 @@ local function connect()
     host.request({ what = "connect", address = address })
 end
 
-local function choices(): { ui.Node }
+local function make_choices_page(): { ui.Node }
     return {
         ui.button({
             "Play",
@@ -83,7 +67,7 @@ local function choices(): { ui.Node }
             key = "host",
             width = 220,
             on_click = function()
-                go("host")
+                open_page("host")
             end,
         }),
         ui.button({
@@ -91,7 +75,7 @@ local function choices(): { ui.Node }
             key = "connect",
             width = 220,
             on_click = function()
-                go("connect")
+                open_page("connect")
             end,
         }),
         ui.button({
@@ -123,9 +107,9 @@ local function choices(): { ui.Node }
     }
 end
 
-local function hosting(): { ui.Node }
+local function make_host_page(): { ui.Node }
     return {
-        asked(
+        make_field_row(
             "Address",
             ui.field({
                 key = "where",
@@ -144,12 +128,12 @@ local function hosting(): { ui.Node }
                     host.request({ what = "host", address = where })
                 end,
             }),
-            back(),
+            make_back_button(),
         }),
     }
 end
 
-local function connecting(): { ui.Node }
+local function make_connect_page(): { ui.Node }
     if busy then
         return {
             ui.button({
@@ -162,7 +146,7 @@ local function connecting(): { ui.Node }
         }
     end
     return {
-        asked(
+        make_field_row(
             "Address",
             ui.field({
                 key = "address",
@@ -175,14 +159,14 @@ local function connecting(): { ui.Node }
         ui.row({
             gap = 8,
             ui.button({ "Connect", key = "go", on_click = connect }),
-            back(),
+            make_back_button(),
         }),
     }
 end
 
-local function view(): ui.Node
+local function make_view(): ui.Node
     local column: ui.GroupProps = { gap = 8 }
-    local rows = if page == "host" then hosting() elseif page == "connect" then connecting() else choices()
+    local rows = if page == "host" then make_host_page() elseif page == "connect" then make_connect_page() else make_choices_page()
     for _, row in rows do
         table.insert(column, row)
     end
@@ -196,15 +180,15 @@ window = ui.window({
     title = "ersatsz",
     modal = true,
     level = 20,
-    view = view,
+    view = make_view,
     on_back = function()
         if page ~= "choices" and not busy then
-            go("choices")
+            open_page("choices")
         end
     end,
 })
 
-function menu.frame(given: host.Menu?, away: boolean)
+function menu.update(given: host.Menu?, away: boolean)
     if given == nil then
         if window:is_open() then
             window:close()
@@ -212,20 +196,17 @@ function menu.frame(given: host.Menu?, away: boolean)
         shown = nil
         return
     end
-    -- Not where, which the field has as it is typed.
+    -- The address is left out, since the field has it as the player types.
     if shown == nil or given.told ~= shown.told or given.busy ~= shown.busy then
         shown = given
         told = given.told
         busy = given.busy
-        -- Where a server was last connected to, the first time it is said:
-        -- what is typed after that is the player's.
         if not offered then
             offered = true
             address = given.address
         end
-        -- Something said of connecting is said where it is asked for.
         if busy then
-            turn("connect")
+            set_page("connect")
         end
         if window:is_open() then
             window:refresh()

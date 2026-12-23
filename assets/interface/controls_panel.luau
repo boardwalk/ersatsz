@@ -1,16 +1,6 @@
--- A window to see which button does what, on the keyboard and mouse or on a
--- gamepad, and to change it: everything the player can do, and then the one
--- of them they choose. It is open while the client says so (the fact
--- controls), and what is chosen is asked of the game, which hears for itself
--- what is pressed to be bound (src/bindings/editor.h).
---
---   local controls = require("./controls_panel")
---   controls.frame(facts.controls)   once a frame: opens it, brings it up to
---                                    date, and closes it, as the fact says
---   controls.open()                  asks for it
---   controls.is_open()
---   controls.close()                 has done with it, and gives whether it
---                                    was open
+-- The window that shows what each button does and lets the player change it.
+-- It is open while the game gives it controls to show. The game itself listens
+-- for the buttons to bind: see src/bindings/editor.h.
 
 local host = require("@host")
 local settings = require("@settings")
@@ -30,12 +20,12 @@ local DEVICES = { "Keyboard and mouse", "Gamepad" }
 local WAYS = { "Press", "Tap", "Hold" }
 local WAY_NAMES = { "press", "tap", "hold" }
 
-local now: host.Controls? = nil
+local current: host.Controls? = nil
 
 local window: ui.Window
 
--- The setting that turns looking up and down the other way round.
-local function inverted(): boolean
+-- Reads the setting that turns looking up and down round.
+local function is_inverted(): boolean
     for _, section in settings.list() do
         if section.name == "camera" then
             for _, setting in section.settings do
@@ -48,7 +38,7 @@ local function inverted(): boolean
     return false
 end
 
-local function row_of(control: host.Control): ui.Node
+local function make_control_row(control: host.Control): ui.Node
     return ui.row({
         gap = 8,
         key = `{control.layer}.{control.name}`,
@@ -65,13 +55,12 @@ local function row_of(control: host.Control): ui.Node
     })
 end
 
--- Everything there is to do, by where it is done.
-local function all_page(controls: host.Controls): { ui.Node }
+local function make_list_page(controls: host.Controls): { ui.Node }
     local rows: ui.ListProps = { key = "all", max_height = 400, gap = 4 }
     for _, group in controls.groups do
         table.insert(rows, ui.text({ group.name, key = group.name, color = ui.theme.dim }))
         for _, control in group.controls do
-            table.insert(rows, row_of(control))
+            table.insert(rows, make_control_row(control))
         end
     end
     local gamepad = controls.device == "gamepad"
@@ -115,7 +104,7 @@ local function all_page(controls: host.Controls): { ui.Node }
             ui.checkbox({
                 "Invert look",
                 key = "invert",
-                checked = inverted(),
+                checked = is_inverted(),
                 on_change = function(on: boolean)
                     settings.set("camera", "stick_invert", on, true)
                     window:refresh()
@@ -127,9 +116,7 @@ local function all_page(controls: host.Controls): { ui.Node }
     return nodes
 end
 
--- One of the things a control is bound to: what it is, how it is pressed,
--- and what else it does.
-local function bound_row(which: number, bound: host.Bound): ui.Node
+local function make_binding_row(which: number, bound: host.Bound): ui.Node
     local row: ui.GroupProps = {
         gap = 8,
         ui.button({
@@ -174,11 +161,10 @@ local function bound_row(which: number, bound: host.Bound): ui.Node
     return ui.column(lines)
 end
 
--- The control being changed.
-local function one_page(edited: host.EditedControl): { ui.Node }
+local function make_edit_page(edited: host.EditedControl): { ui.Node }
     local nodes: { ui.Node } = { ui.text({ edited.help, key = "help", color = ui.theme.dim }) }
     for which, bound in edited.bound do
-        table.insert(nodes, bound_row(which, bound))
+        table.insert(nodes, make_binding_row(which, bound))
     end
     local buttons: ui.GroupProps = {
         key = "buttons",
@@ -217,25 +203,25 @@ local function one_page(edited: host.EditedControl): { ui.Node }
     return nodes
 end
 
--- Waiting for something to be pressed, which nothing here hears.
-local function asked_page(edited: host.EditedControl): { ui.Node }
+-- Shown while the game waits for a button.
+local function make_waiting_page(edited: host.EditedControl): { ui.Node }
     return {
         ui.text({ edited.asked, key = "asked" }),
         ui.text({ `Hold others first to use them together. Cancels in {edited.left}.`, key = "left", size = SMALL, color = ui.theme.dim }),
     }
 end
 
-local function view(): ui.Node
+local function make_view(): ui.Node
     local column: ui.GroupProps = { gap = 10 }
-    local controls = now
+    local controls = current
     if controls == nil then
         return ui.column(column)
     end
     local edited = controls.editing
     local nodes = if edited == nil
-        then all_page(controls)
-        elseif edited.asked ~= "" then asked_page(edited)
-        else one_page(edited)
+        then make_list_page(controls)
+        elseif edited.asked ~= "" then make_waiting_page(edited)
+        else make_edit_page(edited)
     for _, node in nodes do
         table.insert(column, node)
     end
@@ -245,8 +231,8 @@ local function view(): ui.Node
     return ui.column(column)
 end
 
-local function back()
-    local edited = if now then now.editing else nil
+local function go_back()
+    local edited = if current then current.editing else nil
     if edited == nil then
         panel.close()
         panel.on_back()
@@ -262,13 +248,14 @@ window = ui.window({
     width = WIDTH,
     modal = true,
     level = 20,
-    view = view,
+    view = make_view,
     on_close = function()
         panel.close()
     end,
-    on_back = back,
+    on_back = go_back,
 })
 
+-- Asks the game, which then gives this window its controls.
 function panel.open()
     host.request({ what = "show_controls" })
 end
@@ -277,36 +264,36 @@ function panel.is_open(): boolean
     return window:is_open()
 end
 
+-- Returns false if it was not open.
 function panel.close(): boolean
     if not window:is_open() then
         return false
     end
     window:close()
-    now = nil
+    current = nil
     host.request({ what = "close_controls" })
     return true
 end
 
--- Which page the window is at, to give the first thing in one just turned to
--- the focus.
-local function page_of(controls: host.Controls): string
+-- Tells pages apart, to focus the first widget on a new one.
+local function get_page_key(controls: host.Controls): string
     local edited = controls.editing
     return if edited then `{edited.title}{edited.asked ~= ""}` else ""
 end
 
-function panel.frame(controls: host.Controls?)
+function panel.update(controls: host.Controls?)
     if controls == nil then
         if window:is_open() then
             window:close()
         end
-        now = nil
+        current = nil
         return
     end
-    local was = now
-    if was ~= nil and ui.same(controls, was) then
+    local was = current
+    if was ~= nil and ui.is_equal(controls, was) then
         return
     end
-    now = controls
+    current = controls
     local edited = controls.editing
     window.title = if edited then edited.title else "Controls"
     if window:is_open() then
@@ -314,7 +301,7 @@ function panel.frame(controls: host.Controls?)
     else
         window:open()
     end
-    if was == nil or page_of(was) ~= page_of(controls) then
+    if was == nil or get_page_key(was) ~= get_page_key(controls) then
         window:focus_first()
     end
 end

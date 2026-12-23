@@ -1,16 +1,5 @@
--- The menu of a game being played, which F1 or whatever is bound to
--- show_menu opens and closes: back to the game, another player when there is
--- room for one, the controls, the settings, the menu the game begins with if
--- it began there, and to quit. The game goes on behind it.
---
---   local menu = require("./game_menu")
---   menu.toggle()                      opens it, or closes it
---   menu.open(key)                     opens it with a choice in focus: the
---                                      first, or the one with that key
---   menu.frame(facts, away)            once a frame: brings it up to date
---                                      when what may be chosen changes, and
---                                      closes it once something chosen from
---                                      it is shown (`away`)
+-- The menu of a game being played, opened and closed with F1 or the button
+-- bound to show_menu. The game goes on behind it.
 
 local host = require("@host")
 local ui = require("./ui")
@@ -26,43 +15,43 @@ local may_leave = false
 
 local window: ui.Window
 
-local function choice(words: string, key: string, on_click: (node: ui.Node) -> ()): ui.Node
+local function make_choice(words: string, key: string, on_click: (node: ui.Node) -> ()): ui.Node
     return ui.button({ words, key = key, width = WIDTH, on_click = on_click })
 end
 
-local function view(): ui.Node
+local function make_view(): ui.Node
     local column: ui.GroupProps = {
         gap = 8,
-        choice("Resume", "resume", function()
+        make_choice("Resume", "resume", function()
             window:close()
         end),
     }
     if may_add then
         table.insert(
             column,
-            choice("Add a player", "add_player", function()
+            make_choice("Add a player", "add_player", function()
                 window:close()
                 host.request({ what = "add_player" })
             end)
         )
     end
-    table.insert(column, choice("Controls", "controls", function()
+    table.insert(column, make_choice("Controls", "controls", function()
         controls_panel.open()
     end))
-    table.insert(column, choice("Settings", "settings", function()
+    table.insert(column, make_choice("Settings", "settings", function()
         settings_panel.open()
     end))
     if may_leave then
         table.insert(
             column,
-            choice("Main menu", "main_menu", function()
+            make_choice("Main menu", "main_menu", function()
                 host.request({ what = "main_menu" })
             end)
         )
     end
     table.insert(
         column,
-        choice("Quit", "quit", function()
+        make_choice("Quit", "quit", function()
             host.request({ what = "quit" })
         end)
     )
@@ -73,7 +62,7 @@ window = ui.window({
     title = "Menu",
     modal = true,
     level = 20,
-    view = view,
+    view = make_view,
     on_close = function(w: ui.Window)
         w:close()
     end,
@@ -82,6 +71,7 @@ window = ui.window({
     end,
 })
 
+-- The choice with the key gets the focus, or else the first.
 function menu.open(key: string?)
     window:open()
     window:focus_first(key)
@@ -95,7 +85,8 @@ function menu.toggle()
     end
 end
 
-function menu.frame(facts: host.Facts, away: boolean)
+-- Closes the menu once a window opened from it shows (`away`).
+function menu.update(facts: host.Facts, away: boolean)
     local changed = facts.may_add_player ~= may_add or facts.may_leave ~= may_leave
     may_add, may_leave = facts.may_add_player, facts.may_leave
     if not window:is_open() then

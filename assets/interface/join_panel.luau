@@ -1,23 +1,13 @@
--- A window for a player who is joining: one who is added presses something on
--- the device they will play with; and in a world that is kept they say who
--- they are, by choosing an account that is remembered on this machine or
--- by its name and password, and then choose which of that account's
--- characters to play, or name a new one. It is open while the client says
--- a player is choosing (the fact joining), and what they choose is asked
--- of the game, which goes on or tells them why not.
---
---   local join = require("./join_panel")
---   join.frame(facts.joining)      once a frame: opens it, brings it up to
---                                  date, and closes it, as the fact says
+-- The window for a player who is joining. They press a button on their device,
+-- log in, and choose or make a character. It is open while the game says
+-- someone is joining, and asks the game for everything they choose.
 
 local host = require("@host")
 local ui = require("./ui")
 
 local panel = {}
 
--- What the window shows, as the game last said it; and whether it has said
--- anything since the window was last closed.
-local now: host.Joining = {
+local current: host.Joining = {
     device = "",
     told = "",
     page = "",
@@ -27,16 +17,17 @@ local now: host.Joining = {
     accounts = {},
     characters = {},
 }
+-- False until the game has said something since the window closed.
 local said = false
--- What the fields hold, and whether the player is to be remembered here.
 local name = ""
 local password = ""
 local remember = false
+-- The new character's name.
 local called = ""
 
 local window: ui.Window
 
-local function played(seconds: number): string
+local function format_played_time(seconds: number): string
     if seconds < 60 then
         return `{seconds} s`
     elseif seconds < 3600 then
@@ -45,54 +36,51 @@ local function played(seconds: number): string
     return `{seconds // 3600} h {seconds % 3600 // 60} min`
 end
 
-local function stay_out()
+local function cancel_joining()
     host.request({ what = "stay_out" })
 end
 
-local function back(): ui.Node
+local function make_back_button(): ui.Node
     return ui.button({
         "Back",
         key = "back",
-        disabled = now.busy,
+        disabled = current.busy,
         on_click = function()
             host.request({ what = "back" })
         end,
     })
 end
 
--- A line of words before a field.
-local function asked(words: string, field: ui.Node): ui.Node
+local function make_field_row(words: string, field: ui.Node): ui.Node
     return ui.row({ gap = 8, ui.text({ words, width = 90, color = ui.theme.dim }), field })
 end
 
-local function log_in()
+local function send_login()
     host.request({ what = "login", name = name, password = password, remember = remember })
     password = ""
 end
 
-local function create()
+local function create_character()
     host.request({ what = "join_new", name = called })
 end
 
--- What the player will play with, which the game hears for itself.
-local function device_page(): { ui.Node }
+local function make_device_page(): { ui.Node }
     return {
         ui.text({ "Press a button on the device to use." }),
-        ui.button({ "Cancel", key = "cancel", on_click = stay_out }),
+        ui.button({ "Cancel", key = "cancel", on_click = cancel_joining }),
     }
 end
 
--- The accounts remembered on this machine, to choose one of.
-local function accounts_page(): { ui.Node }
+local function make_accounts_page(): { ui.Node }
     local rows: ui.ListProps = { max_height = 200 }
-    for _, each in now.accounts do
+    for _, each in current.accounts do
         table.insert(
             rows,
             ui.button({
                 each,
                 key = each,
                 width = 300,
-                disabled = now.busy,
+                disabled = current.busy,
                 on_click = function()
                     host.request({ what = "login_saved", name = each })
                 end,
@@ -106,37 +94,36 @@ local function accounts_page(): { ui.Node }
             ui.button({
                 "Use another account",
                 key = "other",
-                disabled = now.busy,
+                disabled = current.busy,
                 on_click = function()
                     host.request({ what = "login_page" })
                 end,
             }),
-            back(),
+            make_back_button(),
         }),
     }
 end
 
--- An account's name and its password.
-local function login_page(): { ui.Node }
+local function make_login_page(): { ui.Node }
     return {
-        asked(
+        make_field_row(
             "Name",
             ui.field({
                 key = "name",
                 text = name,
-                disabled = now.busy,
+                disabled = current.busy,
                 on_edit = function(text: string)
                     name = text
                 end,
             })
         ),
-        asked(
+        make_field_row(
             "Password",
             ui.field({
                 key = "password",
                 text = password,
                 secret = true,
-                disabled = now.busy,
+                disabled = current.busy,
                 on_edit = function(text: string)
                     password = text
                 end,
@@ -146,7 +133,7 @@ local function login_page(): { ui.Node }
             "Remember me",
             key = "remember",
             checked = remember,
-            disabled = now.busy,
+            disabled = current.busy,
             on_change = function(checked: boolean)
                 remember = checked
                 window:refresh()
@@ -154,24 +141,23 @@ local function login_page(): { ui.Node }
         }),
         ui.row({
             gap = 8,
-            ui.button({ "Log in", key = "go", disabled = now.busy, on_click = log_in }),
-            back(),
+            ui.button({ "Log in", key = "go", disabled = current.busy, on_click = send_login }),
+            make_back_button(),
         }),
     }
 end
 
--- The account's characters, to choose one of.
-local function characters_page(): { ui.Node }
+local function make_characters_page(): { ui.Node }
     local rows: ui.ListProps = { max_height = 200 }
-    for _, character in now.characters do
-        local about = `{character.done} {if character.done == 1 then "site" else "sites"} done, played {played(character.played)}`
+    for _, character in current.characters do
+        local about = `{character.done} {if character.done == 1 then "site" else "sites"} done, played {format_played_time(character.played)}`
         table.insert(
             rows,
             ui.button({
                 if character.playing then `{character.name}: being played` else `{character.name}: {about}`,
                 key = character.number,
                 width = 300,
-                disabled = now.busy or character.playing,
+                disabled = current.busy or character.playing,
                 on_click = function()
                     host.request({ what = "join", character = character.number })
                 end,
@@ -179,7 +165,7 @@ local function characters_page(): { ui.Node }
         )
     end
     local nodes: { ui.Node } = {}
-    if #now.characters > 0 then
+    if #current.characters > 0 then
         table.insert(nodes, ui.list(rows))
     end
     table.insert(
@@ -189,26 +175,25 @@ local function characters_page(): { ui.Node }
             ui.button({
                 "New character",
                 key = "new",
-                disabled = now.busy,
+                disabled = current.busy,
                 on_click = function()
                     host.request({ what = "name_page" })
                 end,
             }),
-            back(),
+            make_back_button(),
         })
     )
     return nodes
 end
 
--- What a new character is called.
-local function name_page(): { ui.Node }
+local function make_name_page(): { ui.Node }
     return {
-        asked(
+        make_field_row(
             "Name",
             ui.field({
                 key = "called",
                 text = called,
-                disabled = now.busy,
+                disabled = current.busy,
                 on_edit = function(text: string)
                     called = text
                 end,
@@ -216,44 +201,42 @@ local function name_page(): { ui.Node }
         ),
         ui.row({
             gap = 8,
-            ui.button({ "Create", key = "go", disabled = now.busy, on_click = create }),
-            back(),
+            ui.button({ "Create", key = "go", disabled = current.busy, on_click = create_character }),
+            make_back_button(),
         }),
     }
 end
 
--- What the window's title says, which is what is done at its page.
-local function title(): string
-    if now.page == "characters" then
-        return `{now.account}'s characters`
-    elseif now.page == "name" then
+local function get_title(): string
+    if current.page == "characters" then
+        return `{current.account}'s characters`
+    elseif current.page == "name" then
         return "New character"
-    elseif now.page == "accounts" then
+    elseif current.page == "accounts" then
         return "Choose an account"
-    elseif now.page == "device" then
+    elseif current.page == "device" then
         return "Add a player"
     end
     return "Log in"
 end
 
-local function view(): ui.Node
+local function make_view(): ui.Node
     local column: ui.GroupProps = { gap = 8 }
-    -- What a player who is dropping in plays with, which says whose
-    -- window this is.
-    if now.device ~= "" and (now.page == "accounts" or now.page == "login") then
-        table.insert(column, ui.text({ `Log in to play with {now.device}.`, color = ui.theme.dim }))
+    -- Tells players apart when several join.
+    if current.device ~= "" and (current.page == "accounts" or current.page == "login") then
+        table.insert(column, ui.text({ `Log in to play with {current.device}.`, color = ui.theme.dim }))
     end
-    local rows = if now.page == "accounts"
-        then accounts_page()
-        elseif now.page == "characters" then characters_page()
-        elseif now.page == "name" then name_page()
-        elseif now.page == "device" then device_page()
-        else login_page()
+    local rows = if current.page == "accounts"
+        then make_accounts_page()
+        elseif current.page == "characters" then make_characters_page()
+        elseif current.page == "name" then make_name_page()
+        elseif current.page == "device" then make_device_page()
+        else make_login_page()
     for _, row in rows do
         table.insert(column, row)
     end
-    if now.told ~= "" then
-        table.insert(column, ui.text({ now.told, color = { 0.95, 0.7, 0.4 } }))
+    if current.told ~= "" then
+        table.insert(column, ui.text({ current.told, color = { 0.95, 0.7, 0.4 } }))
     end
     return ui.column(column)
 end
@@ -262,16 +245,16 @@ window = ui.window({
     title = "Log in",
     modal = true,
     level = 30,
-    view = view,
-    on_close = stay_out,
+    view = make_view,
+    on_close = cancel_joining,
     on_back = function()
-        if not now.busy then
+        if not current.busy then
             host.request({ what = "back" })
         end
     end,
 })
 
-function panel.frame(joining: host.Joining?)
+function panel.update(joining: host.Joining?)
     if joining == nil then
         if window:is_open() then
             window:close()
@@ -280,18 +263,17 @@ function panel.frame(joining: host.Joining?)
         return
     end
     local turned = false
-    if not said or not ui.same(joining, now) then
+    if not said or not ui.is_equal(joining, current) then
         said = true
-        turned = now.page ~= joining.page
+        turned = current.page ~= joining.page
         if turned and joining.page == "login" then
-            -- The name it was last asked by, to be typed over.
             name = joining.name
             password = ""
         elseif turned and joining.page == "name" then
             called = ""
         end
-        now = joining
-        window.title = title()
+        current = joining
+        window.title = get_title()
         if window:is_open() then
             window:refresh()
         end

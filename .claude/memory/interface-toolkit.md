@@ -39,7 +39,7 @@ interface toolkit, for debugging and for polished game interfaces alike.
 3. Toolkit core in Luau: row, column, stack, text, space, layout, keyed
    refresh, windows. **Built and committed 2026-12-17.**
    - `assets/interface/ui.luau`; trees are kept and drawn every frame.
-   - `ui.state(node)` carries across refreshes by key or by place.
+   - `ui.get_state(node)` carries across refreshes by key or by place.
    - Windows are anchored or placed, and have levels. No chrome or
      clipping yet.
    - Tests are in `checks/interface/ui_check.luau`, run by interfacecheck.

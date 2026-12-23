@@ -1,7 +1,6 @@
--- Every widget of the toolkit (ui.luau) in a window, to see how they look and
--- check that they still do: the "widgets" picture check draws it (build.py),
--- with --interface gallery. The window is modal, and the focus is moved to
--- its first widget as the keyboard would, to show it.
+-- Every widget of the toolkit in one window. The "widgets" picture check in
+-- build.py draws it, with --interface gallery. It is modal, so that the first
+-- widget shows its focus.
 
 local host = require("@host")
 local ui = require("./ui")
@@ -51,10 +50,10 @@ gallery:focus_first()
 
 local entry: host.Entry = {
     frame = function(_facts: host.Facts, width: number, height: number)
-        ui.frame(width, height)
+        ui.draw(width, height)
     end,
     event = function(e: host.Event): boolean
-        return ui.event(e)
+        return ui.handle_event(e)
     end,
 }
 

@@ -1,15 +1,6 @@
--- A window to see the client's settings and change them while the game
--- runs: a section at a time, each setting with what it does, a slider for a
--- number, a checkbox for true or false, and a menu for a choice. A change is
--- in force at once (at the next start for a setting read only then) and is
--- written to the settings file; a slider's is written once it is let go.
---
---   local panel = require("./settings_panel")
---   panel.open()                   opens it
---   panel.close()                  closes it, and gives whether it was open
---   panel.is_open()
---   panel.frame()                  once a frame: brings it up to date when
---                                  the settings change by their file
+-- The window that shows and changes the client's settings, one section at a
+-- time. A change takes effect at once, unless the setting is only read at the
+-- start, and is saved. A slider's is saved when it is released.
 
 local ui = require("./ui")
 local settings = require("@settings")
@@ -24,12 +15,12 @@ local CONTROL_WIDTH = 200
 local VALUE_WIDTH = 56
 local HELP_SIZE = 12
 
--- The section shown, by name; and the settings' count of changes when the
--- window was last brought up to date.
+-- The name of the section shown.
 local shown: string? = nil
+-- The count of changes when the window was last refreshed.
 local seen = -1
 
--- The window, once it is made: what changes a setting shows it again.
+-- Set once the window is made, further down.
 local win: ui.Window? = nil
 
 local function refresh()
@@ -38,20 +29,19 @@ local function refresh()
     end
 end
 
-local function words_of(key: string): string
+local function format_name(key: string): string
     return (string.gsub(key, "_", " "))
 end
 
-local function number_text(value: number): string
+local function format_number(value: number): string
     return string.format("%.3g", value)
 end
 
-local function index_of(list: { string }, value: string?): number
+local function find_index(list: { string }, value: string?): number
     return if value then table.find(list, value) or 1 else 1
 end
 
--- The control that changes a setting, by its kind.
-local function control(section: string, setting: settings.Setting): ui.Node
+local function make_control(section: string, setting: settings.Setting): ui.Node
     local function set(value: number | boolean | string, keep: boolean)
         local ok, why = settings.set(section, setting.key, value, keep)
         if not ok then
@@ -74,7 +64,7 @@ local function control(section: string, setting: settings.Setting): ui.Node
                     set(value, true)
                 end,
             }),
-            ui.text({ number_text(setting.value), width = VALUE_WIDTH, align = "right" }),
+            ui.text({ format_number(setting.value), width = VALUE_WIDTH, align = "right" }),
         })
     elseif setting.kind == "truth" then
         return ui.checkbox({
@@ -88,7 +78,7 @@ local function control(section: string, setting: settings.Setting): ui.Node
     end
     return ui.menu({
         choices = setting.names,
-        selected = index_of(setting.names, setting.value),
+        selected = find_index(setting.names, setting.value),
         width = CONTROL_WIDTH,
         on_change = function(_: number, choice: string)
             set(choice, true)
@@ -96,9 +86,8 @@ local function control(section: string, setting: settings.Setting): ui.Node
     })
 end
 
--- A setting: its name and its control, and under them what it does.
-local function row(section: string, setting: settings.Setting): ui.Node
-    local name = words_of(setting.key)
+local function make_row(section: string, setting: settings.Setting): ui.Node
+    local name = format_name(setting.key)
     if setting.value ~= setting.default then
         name ..= " *"
     end
@@ -108,7 +97,7 @@ local function row(section: string, setting: settings.Setting): ui.Node
         ui.row({
             gap = 8,
             ui.text({ name, width = LABEL_WIDTH }),
-            control(section, setting),
+            make_control(section, setting),
         }),
     }
     local help = setting.help
@@ -122,18 +111,18 @@ local function row(section: string, setting: settings.Setting): ui.Node
     return ui.column(lines)
 end
 
-local function view(): ui.Node
+local function make_view(): ui.Node
     local sections = settings.list()
     local names: { string } = {}
     for _, section in sections do
         table.insert(names, section.name)
     end
-    local index = index_of(names, shown)
+    local index = find_index(names, shown)
     local section = sections[index]
     shown = section.name
     local rows: ui.ListProps = { max_height = 420, gap = 0 }
     for _, setting in section.settings do
-        table.insert(rows, row(section.name, setting))
+        table.insert(rows, make_row(section.name, setting))
     end
     local top: ui.GroupProps = { gap = 10 }
     table.insert(
@@ -164,7 +153,7 @@ local window = ui.window({
     width = 580,
     modal = true,
     level = 20,
-    view = view,
+    view = make_view,
     on_close = function(w: ui.Window)
         w:close()
     end,
@@ -181,6 +170,7 @@ function panel.open()
     window:focus_first()
 end
 
+-- Returns false if it was not open.
 function panel.close(): boolean
     if not window:is_open() then
         return false
@@ -193,7 +183,8 @@ function panel.is_open(): boolean
     return window:is_open()
 end
 
-function panel.frame()
+-- Shows changes made in the settings file.
+function panel.update()
     if window:is_open() and settings.count_changes() ~= seen then
         seen = settings.count_changes()
         window:refresh()

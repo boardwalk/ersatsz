@@ -1,14 +1,6 @@
--- The interface in the game's window: how things stand, in a panel at the
--- top left, shown while the setting interface.readout says so; the
--- menu the game begins with (main_menu.luau), and that of a game being
--- played (game_menu.luau), which F1 or whatever is bound to show_menu opens
--- and closes; what both open, the controls (controls_panel.luau) and the
--- settings (settings_panel.luau); what a player's character holds
--- (inventory_panel.luau); and the window a player who is joining chooses a
--- character in (join_panel.luau).
---
--- What the client gives each frame is host.Facts (types/host.luau, written
--- from src/interface/facts.h).
+-- The game's interface: the readout at the top left, and the menus and
+-- windows, which each have a file. host.Facts, from src/interface/facts.h, is
+-- what the game tells it each frame.
 
 local host = require("@host")
 local settings = require("@settings")
@@ -22,10 +14,9 @@ local settings_panel = require("./settings_panel")
 
 local SIZE = 13
 
--- What the client last told the interface.
 local facts: host.Facts = { frame = 0, status = {}, may_add_player = false, may_leave = false }
 
-local function lines_of(): { string }
+local function make_readout_lines(): { string }
     local lines: { string } = {}
     local timing = facts.timing
     if timing then
@@ -57,16 +48,14 @@ local readout = ui.window({
     ground = { 0.05, 0.06, 0.08, 0.72 },
     view = function(): ui.Node
         local column: ui.GroupProps = { gap = 0 }
-        for _, line in lines_of() do
+        for _, line in make_readout_lines() do
             table.insert(column, ui.text({ line, size = SIZE, color = { 0.88, 0.89, 0.86 } }))
         end
         return ui.column(column)
     end,
 })
 
--- Whether the setting interface.readout asks for the readout: not unless
--- it is set true.
-local function readout_wanted(): boolean
+local function should_show_readout(): boolean
     for _, section in settings.list() do
         if section.name == "interface" then
             for _, setting in section.settings do
@@ -79,15 +68,15 @@ local function readout_wanted(): boolean
     return false
 end
 
--- The readout shown or hidden as the settings were when last looked at.
+-- The settings' count of changes when the readout was last updated.
 local seen: number? = nil
-local function follow_readout()
+local function update_readout()
     local changes = settings.count_changes()
     if changes == seen then
         return
     end
     seen = changes
-    if readout_wanted() then
+    if should_show_readout() then
         if not readout:is_open() then
             readout:open()
         end
@@ -96,19 +85,18 @@ local function follow_readout()
     end
 end
 
--- Going back from what a menu opened is to that menu. The one the game begins
--- with comes back by itself.
-local function back_to(key: string): () -> ()
+-- The main menu comes back by itself.
+local function make_back_handler(key: string): () -> ()
     return function()
         if facts.menu == nil then
             game_menu.open(key)
         end
     end
 end
-controls_panel.on_back = back_to("controls")
-settings_panel.on_back = back_to("settings")
+controls_panel.on_back = make_back_handler("controls")
+settings_panel.on_back = make_back_handler("settings")
 
--- Opens the menu of the game, or closes it or whatever it opened.
+-- Closes whatever the menu opened, if anything.
 local function toggle_menu()
     if controls_panel.close() or settings_panel.close() then
         return
@@ -121,16 +109,16 @@ end
 local entry: host.Entry = {
     frame = function(given: host.Facts, width: number, height: number)
         facts = given
-        follow_readout()
+        update_readout()
         readout:refresh()
-        settings_panel.frame()
-        controls_panel.frame(given.controls)
+        settings_panel.update()
+        controls_panel.update(given.controls)
         local away = settings_panel.is_open() or controls_panel.is_open()
-        game_menu.frame(given, away)
-        inventory_panel.frame(given.inventory)
-        join_panel.frame(given.joining)
-        main_menu.frame(given.menu, away)
-        ui.frame(width, height)
+        game_menu.update(given, away)
+        inventory_panel.update(given.inventory)
+        join_panel.update(given.joining)
+        main_menu.update(given.menu, away)
+        ui.draw(width, height)
     end,
     event = function(e: host.Event): boolean
         if e.kind == "key_down" and not e.repeated then
@@ -144,7 +132,7 @@ local entry: host.Entry = {
         elseif e.kind == "action" and e.name == "close_inventory" then
             return inventory_panel.close()
         end
-        return ui.event(e)
+        return ui.handle_event(e)
     end,
 }
 
