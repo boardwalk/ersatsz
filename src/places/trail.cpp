@@ -33,7 +33,7 @@ constexpr std::int32_t kGroupHeight = 16;
 constexpr std::int32_t kSightStep = 64;
 
 float get_ground_height(const world::Land& land, std::int32_t x, std::int32_t z) {
-    return static_cast<float>(land::land_height(land, x, z, land.block_size)) /
+    return static_cast<float>(land::get_height(land, x, z, land.block_size)) /
            static_cast<float>(world::kStepsPerMetre);
 }
 

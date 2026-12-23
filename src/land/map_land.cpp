@@ -26,60 +26,43 @@ constexpr unsigned kWorldBits = 26;
 constexpr std::int64_t kWorldCells = std::int64_t{world::kWorldSectors} * world::kSectorCells;
 static_assert(static_cast<std::uint64_t>(kWorldCells) == std::uint64_t{1} << kWorldBits);
 
-// The smallest valleys are two to this many cells apart: 32 m.
+// The smallest valleys are 32 m apart.
 constexpr unsigned kFinestBits = 6;
-// The most sizes of valley there can be below the map's own.
-constexpr std::int32_t kMostSmaller = 10;
-// Places are worked out in units that make the spacing of a lattice two to
-// this at the most, so that the sums below have room: a cell, for any
-// lattice finer than 8 km.
+constexpr std::int32_t kMaxSmallerSizes = 10;
+// Places use units that make a lattice's spacing at most two to this, so that
+// the sums have room.
 constexpr unsigned kWorkedBits = 14;
 // Distances are in this many parts of a unit.
 constexpr std::int64_t kParts = 256;
-// A line counts towards the floor from nearer than this, in parts of a
-// spacing of two to the twenty-second: 1.1 spacings. Every line that is left
-// out of the looking is further off than that. Lines are looked for among
-// those that start or end in the three squares by three round a place; any
-// other lies wholly in squares further out, and comes no nearer the three by
-// three than 0.2 of a square, which is 1.2 from the place.
-constexpr std::int64_t kOutOfReach = 4'613'734;
+// 1.1 spacings, in parts of a spacing of 2^22. Every line that is not looked
+// at is further off.
+constexpr std::int64_t kMaxReach = 4'613'734;
 constexpr auto kWeight = static_cast<std::int64_t>(std::uint64_t{1} << 42U);
-// Nothing is nearer a line than this for the weighing, in the same parts: so
-// that no weight is too big for the sums.
+// Keeps weights small enough for the sums.
 constexpr std::int64_t kNearest = 64;
-// How far it is to a line when there is none.
 constexpr auto kNoLine = static_cast<std::int64_t>(std::uint64_t{1} << 60U);
 
-// What has been worked out is kept in tiles of this many cells of a lattice
-// each way, with what is needed of the cells round them.
-constexpr std::int32_t kCore = 32;
-constexpr std::int32_t kRim = 2;
-constexpr std::size_t kMostKept = 1024;
+// In cells of a lattice, with a margin of the cells round them.
+constexpr std::int32_t kTileSize = 32;
+constexpr std::int32_t kTileMargin = 2;
+constexpr std::size_t kMaxTiles = 1024;
 
-// How steep the sides of the valleys of each size are, against those of the
-// map's own, in parts of 256: the map's own first. The side of a big valley
-// is gentler on the whole than the sides of the valleys cut into it, down to
-// valleys a few hundred metres apart; below that the ground is smooth more
-// than it is cut.
-constexpr std::array<std::int64_t, kMostSmaller + 1> kSteep = {
+// In 256ths, the map's own valleys first.
+constexpr std::array<std::int64_t, kMaxSmallerSizes + 1> kSteepness = {
     256, 384, 448, 384, 256, 180, 128, 90, 64, 45, 32,
 };
-// Rounded ground stops rising this far from a valley line, in parts of 256
-// of the way to the next line; and it rises this much faster to begin with
-// than ground that rises evenly, in parts of 256, so that half way to the
-// next line the two are as high as each other.
+// Rounded ground stops rising this far towards the next line, in 256ths, and
+// starts out steeper so that it reaches the same height half way.
 constexpr std::int64_t kLevelsOff = 154;
 constexpr std::int64_t kRoundSteeper = 439;
-// The floor between valleys has all its ridges where it is this far above
-// the sea, in steps, and fewer below.
+// Ridges are full height from here up, and lower towards the sea.
 constexpr std::int64_t kDryAt = std::int64_t{40} * world::kStepsPerMetre;
-// Ridges lower than the first of these are all rounded, in steps, and
-// ridges higher than the second all sharp, where water cut the ground.
+// Ridges below the first are all rounded, and above the second all sharp.
 constexpr std::int64_t kRoundBelow = std::int64_t{600} * world::kStepsPerMetre;
 constexpr std::int64_t kSharpAbove = std::int64_t{1500} * world::kStepsPerMetre;
 
-// Where the water of a place of a smaller lattice goes, besides the eight
-// ways of Map::kWays: straight to the nearest bigger valley, or nowhere.
+// Directions besides the eight of Map::kDirections: to the nearest bigger
+// valley, or nowhere.
 constexpr std::uint8_t kToValley = 8;
 constexpr std::uint8_t kNowhere = 9;
 
@@ -88,129 +71,113 @@ struct Spot {
     std::int64_t z = 0;
 };
 
-constexpr std::int64_t two_to(unsigned bits) {
+constexpr std::int64_t get_power_of_two(unsigned bits) {
     return static_cast<std::int64_t>(std::uint64_t{1} << bits);
 }
 
-// The whole number that is the square root of another, rounded down.
-std::int64_t root(std::int64_t square) {
-    // The machine's square root is near enough to start from, wherever it is
-    // run; what is given back is put right exactly.
-    auto found = static_cast<std::int64_t>(std::sqrt(static_cast<double>(square)));
-    while (found * found > square) {
-        found -= 1;
+// Exact on every machine: the floating-point root is only a first guess.
+std::int64_t compute_root(std::int64_t square) {
+    auto result = static_cast<std::int64_t>(std::sqrt(static_cast<double>(square)));
+    while (result * result > square) {
+        result -= 1;
     }
-    while ((found + 1) * (found + 1) <= square) {
-        found += 1;
+    while ((result + 1) * (result + 1) <= square) {
+        result += 1;
     }
-    return found;
+    return result;
 }
 
-std::int64_t floor_div(std::int64_t value, std::int64_t by) {
+std::int64_t divide_down(std::int64_t value, std::int64_t by) {
     const std::int64_t whole = value / by;
     return (value % by != 0 && (value < 0) != (by < 0)) ? whole - 1 : whole;
 }
 
-// How far a place is from a stretch of line, in parts of a unit, and how far
-// along the stretch the nearest of it is: in parts of kAlong.
 constexpr std::int64_t kAlong = 1'048'576;
+// The distance to a stretch of line, and how far along it the nearest place
+// is, in parts of kAlong.
 struct Reach {
-    std::int64_t far = 0;
+    std::int64_t distance = 0;
     std::int64_t along = 0;
 };
-// `length` is how long the stretch is, in parts of a unit.
-Reach reach(Spot from, Spot start, Spot stretch, std::int64_t length) {
+Reach measure_reach(Spot from, Spot start, Spot stretch, std::int64_t length) {
     const Spot out = {.x = from.x - start.x, .z = from.z - start.z};
     const std::int64_t whole = (stretch.x * stretch.x) + (stretch.z * stretch.z);
     const std::int64_t along = (out.x * stretch.x) + (out.z * stretch.z);
     if (whole == 0 || along <= 0) {
-        return {.far = root(((out.x * out.x) + (out.z * out.z)) * kParts * kParts), .along = 0};
+        return {
+            .distance = compute_root(((out.x * out.x) + (out.z * out.z)) * kParts * kParts),
+            .along = 0,
+        };
     }
     if (along >= whole) {
         const Spot past = {.x = out.x - stretch.x, .z = out.z - stretch.z};
         return {
-            .far = root(((past.x * past.x) + (past.z * past.z)) * kParts * kParts),
+            .distance = compute_root(((past.x * past.x) + (past.z * past.z)) * kParts * kParts),
             .along = kAlong,
         };
     }
     const std::int64_t aside = std::abs((out.x * stretch.z) - (out.z * stretch.x));
-    return {.far = (aside * kParts * kParts) / length, .along = (along * kAlong) / whole};
+    return {.distance = (aside * kParts * kParts) / length, .along = (along * kAlong) / whole};
 }
 
-std::int64_t length_of(Spot stretch) {
-    return root(((stretch.x * stretch.x) + (stretch.z * stretch.z)) * kParts * kParts);
+std::int64_t get_length(Spot stretch) {
+    return compute_root(((stretch.x * stretch.x) + (stretch.z * stretch.z)) * kParts * kParts);
 }
 
-// How far up the ground is at a distance from a valley line, as the distance
-// from a line that ground rising evenly would be as high at: both in parts
-// of a cell. `apart` is how far apart the lines are, in cells, and `sharp`
-// how much of the ground is sharp, in parts of kOne. Sharp ground rises
-// evenly all the way to a crest. Rounded ground rises steeply from the line
-// and less and less steeply after, as a hill does that soil creeps down, and
-// is level from six tenths of the way to the next line.
-std::int64_t rounded(std::int64_t far, std::int64_t apart, std::int64_t sharp) {
-    const std::int64_t level = (apart * kParts * kLevelsOff) / 256;
-    const std::int64_t within = std::min(far, level);
-    const std::int64_t round = ((within - ((within * within) / (2 * level))) * kRoundSteeper) / 256;
-    return round + (((far - round) * sharp) / 65536);
+// Sharp ground rises evenly to a crest. Rounded ground rises steeply, then
+// levels off as soil does.
+std::int64_t compute_round_rise(std::int64_t far, std::int64_t spacing, std::int64_t sharpness) {
+    const std::int64_t level_distance = (spacing * kParts * kLevelsOff) / 256;
+    const std::int64_t curved = std::min(far, level_distance);
+    const std::int64_t rise =
+        ((curved - ((curved * curved) / (2 * level_distance))) * kRoundSteeper) / 256;
+    return rise + (((far - rise) * sharpness) / 65536);
 }
 
-// A change that starts and ends gently: nothing below `from`, kOne above
-// `to`, and smoothly between. All in parts of kOne.
+// One, for shares.
 constexpr std::int64_t kOne = 65536;
-std::int64_t eased(std::int64_t from, std::int64_t to, std::int64_t at) {
+std::int64_t ease_between(std::int64_t from, std::int64_t to, std::int64_t at) {
     const std::int64_t part = std::clamp(((at - from) * kOne) / (to - from), std::int64_t{0}, kOne);
     return (((part * part) / kOne) * ((3 * kOne) - (2 * part))) / kOne;
 }
 
-// How the ground rises from a valley line, for ground that was not cut by
-// running water: how far up it is, against how far from the line, both in
-// parts of kOne of what they are half way to the next line.
-//
-// Ice leaves a floor that is nearly level, walls that steepen and ease off
-// again, and slopes above them that go on up to a crest.
-std::int64_t iced_rise(std::int64_t out) {
-    const std::int64_t walls = (40632 * eased(1311, 27525, out)) / kOne;
-    const std::int64_t above = (((39322 * out) / kOne) * eased(0, 32768, out)) / kOne;
+// A nearly level floor, steep walls, then slopes up to a crest. Distance and
+// rise are shares of the values half way to the next line.
+std::int64_t compute_ice_rise(std::int64_t distance) {
+    const std::int64_t walls = (40632 * ease_between(1311, 27525, distance)) / kOne;
+    const std::int64_t above =
+        (((39322 * distance) / kOne) * ease_between(0, 32768, distance)) / kOne;
     return walls + above;
 }
 
-// What was laid down lies level near the line, and rises beyond.
-std::int64_t laid_rise(std::int64_t out) {
-    return (out * eased(19661, 58982, out)) / kOne;
+std::int64_t compute_sediment_rise(std::int64_t distance) {
+    return (distance * ease_between(19661, 58982, distance)) / kOne;
 }
 
-// The valley line that starts at the place of a cell of a lattice: a curve,
-// kept as a few straight stretches end to end.
 constexpr std::size_t kStretches = 3;
+// A valley line as a few straight stretches, starting at the place of a cell.
 struct Line {
-    // Where it starts, from the corner of its cell.
     std::int32_t x = 0;
     std::int32_t z = 0;
-    // How far each stretch goes, and how long it is in parts of a unit.
     struct Stretch {
         std::int32_t east = 0;
         std::int32_t south = 0;
         std::int64_t length = 0;
     };
     std::array<Stretch, kStretches> stretches;
-    // For a valley of the map: how high it is where it starts and at the
-    // end of each stretch, in steps.
+    // Only for the map's own valleys.
     std::array<std::int32_t, kStretches + 1> heights{};
-    // Which way it goes: one of Map::kWays, kToValley or kNowhere. For a
-    // valley of the map, one of Map::kWays, or Map::kNoWay for a square of
-    // sea, which has a place and no line.
-    std::uint8_t way = kNowhere;
+    std::uint8_t direction = kNowhere;
 };
 
-// The cells round a place, five each way, nearest first: so that the nearest
-// line is found early and most of the others need no working out.
-struct Beside {
+struct Neighbour {
     std::int32_t east = 0;
     std::int32_t south = 0;
 };
-constexpr std::array<Beside, 25> kBeside = [] {
-    std::array<Beside, 25> beside{};
+// Nearest first, so that the closest line is found early and most others can
+// be skipped.
+constexpr std::array<Neighbour, 25> kNeighbours = [] {
+    std::array<Neighbour, 25> beside{};
     std::size_t next = 0;
     for (std::int32_t ring = 0; ring <= 2; ++ring) {
         for (std::int32_t south = -2; south <= 2; ++south) {
@@ -227,66 +194,56 @@ constexpr std::array<Beside, 25> kBeside = [] {
     return beside;
 }();
 
-// Where the place of a cell of one of the smaller lattices is: from a tenth
-// to nine tenths of the way across the cell each way, in cells east and
-// south of the world's north-west corner. `cells` is how many cells the
-// lattice has each way, and the column and row may be off its edge.
-MapPlace smaller_place(std::uint64_t seed, std::int32_t cells, std::int32_t column,
-                       std::int32_t row) {
+// From a tenth to nine tenths of the way across its cell.
+MapPlace get_smaller_place(std::uint64_t seed, std::int32_t cells, std::int32_t column,
+                           std::int32_t row) {
     const auto mask = static_cast<std::uint32_t>(cells - 1);
     const std::uint64_t east = static_cast<std::uint32_t>(column) & mask;
     const std::uint64_t south = static_cast<std::uint32_t>(row) & mask;
-    const std::uint64_t mixed = chance::scramble(seed ^ chance::scramble((south << 32U) | east));
-    const std::int64_t apart = kWorldCells / cells;
-    const auto within = [apart](std::uint64_t chance) {
-        return (apart / 10) + ((((apart * 8) / 10) * static_cast<std::int64_t>(chance)) / 65536);
+    const std::uint64_t random = chance::scramble(seed ^ chance::scramble((south << 32U) | east));
+    const std::int64_t spacing = kWorldCells / cells;
+    const auto within = [spacing](std::uint64_t chance) {
+        return (spacing / 10) +
+               ((((spacing * 8) / 10) * static_cast<std::int64_t>(chance)) / 65536);
     };
     return {
-        .x = static_cast<std::int32_t>((static_cast<std::int64_t>(east) * apart) +
-                                       within(mixed & 0xffffU)),
-        .z = static_cast<std::int32_t>((static_cast<std::int64_t>(south) * apart) +
-                                       within((mixed >> 16U) & 0xffffU)),
+        .x = static_cast<std::int32_t>((static_cast<std::int64_t>(east) * spacing) +
+                                       within(random & 0xffffU)),
+        .z = static_cast<std::int32_t>((static_cast<std::int64_t>(south) * spacing) +
+                                       within((random >> 16U) & 0xffffU)),
     };
 }
 
-// What a map says of its squares at a place between the middles of the four
-// nearest, eased from each middle to the next so that there is no crease
-// along the lines between middles.
+// The four squares whose middles surround a place, eased so that there is no
+// crease between them.
 struct Blend {
     std::array<std::size_t, 4> squares{};
-    // How far the place is from the western two towards the eastern, and
-    // from the northern two towards the southern, in parts of kOne.
     std::int64_t along = 0;
     std::int64_t down = 0;
 
-    // `of` gives what the map says of a square, which may be up to two to
-    // the thirty-sixth.
-    template <typename Of> [[nodiscard]] std::int64_t between(Of&& of) const {
+    template <typename Of> [[nodiscard]] std::int64_t interpolate(Of&& of) const {
         const std::int64_t north = (of(squares[0]) * (kOne - along)) + (of(squares[1]) * along);
         const std::int64_t further = (of(squares[2]) * (kOne - along)) + (of(squares[3]) * along);
         return (((north / kOne) * (kOne - down)) + ((further / kOne) * down)) / kOne;
     }
 };
 
-// The square of a map that a column and row come to, which may be off its
-// edge.
-std::size_t square_of(const Map& map, std::int64_t column, std::int64_t row) {
-    const std::int64_t across = map.across;
+std::size_t get_square_index(const Map& map, std::int64_t column, std::int64_t row) {
+    const std::int64_t across = map.size;
     return static_cast<std::size_t>(((((row % across) + across) % across) * across) +
                                     (((column % across) + across) % across));
 }
 
-// Where a place is among the middles of a map's squares: the column and row
-// of the square whose middle is next to the north-west, and how far on from
-// that middle the place is each way, in parts of kOne.
-struct Among {
+// The square whose middle is next to the north-west, and the distance on from
+// there.
+struct GridPlace {
     std::int64_t column = 0;
     std::int64_t row = 0;
     std::int64_t along = 0;
     std::int64_t down = 0;
 };
-Among among(unsigned bits, std::uint32_t east, std::uint32_t south) {
-    const std::int64_t square = two_to(bits);
+GridPlace find_grid_place(unsigned bits, std::uint32_t east, std::uint32_t south) {
+    const std::int64_t square = get_power_of_two(bits);
     const auto mask = static_cast<std::uint32_t>(kWorldCells - 1);
     const std::uint32_t from_east = (east - static_cast<std::uint32_t>(square / 2)) & mask;
     const std::uint32_t from_south = (south - static_cast<std::uint32_t>(square / 2)) & mask;
@@ -298,26 +255,23 @@ Among among(unsigned bits, std::uint32_t east, std::uint32_t south) {
     };
 }
 
-Blend blend_at(const Map& map, unsigned bits, std::uint32_t east, std::uint32_t south) {
-    const Among place = among(bits, east, south);
+Blend make_blend(const Map& map, unsigned bits, std::uint32_t east, std::uint32_t south) {
+    const GridPlace place = find_grid_place(bits, east, south);
     return {
         .squares =
             {
-                square_of(map, place.column, place.row),
-                square_of(map, place.column + 1, place.row),
-                square_of(map, place.column, place.row + 1),
-                square_of(map, place.column + 1, place.row + 1),
+                get_square_index(map, place.column, place.row),
+                get_square_index(map, place.column + 1, place.row),
+                get_square_index(map, place.column, place.row + 1),
+                get_square_index(map, place.column + 1, place.row + 1),
             },
-        .along = eased(0, kOne, place.along),
-        .down = eased(0, kOne, place.down),
+        .along = ease_between(0, kOne, place.along),
+        .down = ease_between(0, kOne, place.down),
     };
 }
 
-// How much each of four values in a row counts for at a place between the
-// middle two, `at` parts of kOne of the way from the second to the third:
-// in parts of kOne, which they add up to. The curve through the values that
-// this makes passes through every one of them and has no corner at any.
-std::array<std::int64_t, 4> shares(std::int64_t at) {
+// A smooth curve through all four values, with no corner at any.
+std::array<std::int64_t, 4> compute_shares(std::int64_t at) {
     const std::int64_t squared = (at * at) / kOne;
     const std::int64_t cubed = (squared * at) / kOne;
     std::array<std::int64_t, 4> share = {
@@ -330,182 +284,151 @@ std::array<std::int64_t, 4> shares(std::int64_t at) {
     return share;
 }
 
-// How high the top of the old rock would stand at a place, in steps: what
-// the map says for each square at its middle, and smoothly between, with no
-// crease anywhere, since a crease in the beds would show in every cliff.
-std::int64_t raised_at(const Map& map, unsigned bits, std::uint32_t east, std::uint32_t south) {
-    const Among place = among(bits, east, south);
-    const std::array<std::int64_t, 4> across = shares(place.along);
-    const std::array<std::int64_t, 4> down = shares(place.down);
+// Smooth everywhere, since a crease in the beds would show in every cliff.
+std::int64_t get_rock_top(const Map& map, unsigned bits, std::uint32_t east, std::uint32_t south) {
+    const GridPlace place = find_grid_place(bits, east, south);
+    const std::array<std::int64_t, 4> across = compute_shares(place.along);
+    const std::array<std::int64_t, 4> down = compute_shares(place.down);
     std::int64_t metres = 0;
     for (std::size_t k = 0; k < 4; ++k) {
         std::int64_t in_row = 0;
         for (std::size_t i = 0; i < 4; ++i) {
-            in_row += across.at(i) *
-                      map.raised[square_of(map, place.column + static_cast<std::int64_t>(i) - 1,
-                                           place.row + static_cast<std::int64_t>(k) - 1)];
+            in_row +=
+                across.at(i) *
+                map.raised[get_square_index(map, place.column + static_cast<std::int64_t>(i) - 1,
+                                            place.row + static_cast<std::int64_t>(k) - 1)];
         }
         metres += down.at(k) * in_row;
     }
-    return floor_div(metres * world::kStepsPerMetre, kOne * kOne);
+    return divide_down(metres * world::kStepsPerMetre, kOne * kOne);
 }
 
-// The beds show in blocks no bigger than these, in cells: the small beds
-// and the great. In bigger blocks a wall would be told from heights further
-// apart than the walls are, and would come out as a jumble.
+// In cells. In bigger blocks the walls would come out as a jumble.
 constexpr std::int32_t kSmallBedsShow = 16;
-// Whether a bed stands at a place goes by the ground with valleys of this
-// many sizes below the map's own in it, and none smaller: on a map of 8 km
-// squares, valleys down to 128 m apart.
-constexpr std::int32_t kBedSizes = 3;
+// Beds go by the ground with this many smaller sizes of valley.
+constexpr std::int32_t kBedValleySizes = 3;
 constexpr std::int32_t kGreatBedsShow = 1024;
-// Rain, in the map's fiftieths of a metre a year: with this little or less
-// the rock is bare, and with this much or more there is soil over it.
+// In fiftieths of a metre a year: bare rock up to the first, soil from the
+// second.
 constexpr std::int64_t kBareRain = 15;
 constexpr std::int64_t kSoilRain = 40;
-// Under soil the beds show a quarter as much as in bare rock.
 constexpr std::int64_t kUnderSoil = kOne / 4;
-// What was laid down hides the beds: not at all up to the first of these
-// depths, in metres, and altogether from the second.
-constexpr std::int64_t kThinLaid = 2;
-constexpr std::int64_t kDeepLaid = 12;
-// The beds fade out over this far below where they end and above the top of
-// the old rock, in steps.
+// In metres: beds show in full up to the first and not at all from the second.
+constexpr std::int64_t kThinSediment = 2;
+constexpr std::int64_t kDeepSediment = 12;
+// In steps.
 constexpr std::int64_t kBedsFade = std::int64_t{30} * world::kStepsPerMetre;
-// The lowest and the highest a hollow is from floor to roof, in steps.
 constexpr std::int64_t kLowHollow = (std::int64_t{5} * world::kStepsPerMetre) / 2;
 constexpr std::int64_t kHighHollow = std::int64_t{8} * world::kStepsPerMetre;
 
-// Where a valley's line runs under the edge of a bed, its water hollows the
-// wall out: an alcove. For each size of valley that has one, the map's own
-// first: how far from the line the alcove reaches along the wall, in cells,
-// and how far in it goes at the line itself, in parts of 256 of a cell: 20,
-// 14, 10 and 6 cells. The
-// map's rivers make alcoves 48 m either way and 10 m deep, and valleys 128 m
-// apart, alcoves 10 m either way and 3 m deep. The smallest valleys of all
-// make none: they are so close together that their alcoves ran into one
-// another all along a wall.
-constexpr std::array<std::int64_t, 4> kAlcoveWide = {96, 64, 40, 20};
-constexpr std::array<std::int64_t, 4> kAlcoveDeep = {5120, 3584, 2560, 1536};
+// By size of valley, the map's own first: the reach along the wall in cells,
+// and the depth in 256ths of a cell.
+constexpr std::array<std::int64_t, 4> kAlcoveWidths = {96, 64, 40, 20};
+constexpr std::array<std::int64_t, 4> kAlcoveDepths = {5120, 3584, 2560, 1536};
 
-// How far in the water of a valley of a size has worked at a place that is
-// `far` from the valley's line, in parts of 256 of a cell both: all the way
-// at the line, easing to nothing at the alcove's end.
-std::int64_t alcove_by(std::int32_t size, std::int64_t far) {
+std::int64_t get_alcove_depth(std::int32_t size, std::int64_t far) {
     const auto which = static_cast<std::size_t>(size);
-    if (which >= kAlcoveWide.size() || far >= kAlcoveWide.at(which) * 256) {
+    if (which >= kAlcoveWidths.size() || far >= kAlcoveWidths.at(which) * 256) {
         return 0;
     }
-    return (kAlcoveDeep.at(which) * (kOne - eased(0, kAlcoveWide.at(which) * 256, far))) / kOne;
+    return (kAlcoveDepths.at(which) *
+            (kOne - ease_between(0, kAlcoveWidths.at(which) * 256, far))) /
+           kOne;
 }
 
-// Numbers each land as it is made.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): any thread may add to it.
 std::atomic<std::uint64_t> lands_made{0};
 
 } // namespace
 
-// How the land lies at a place, as far as the valleys of some size.
-struct MapLand::Lie {
-    // How high the ground is, in steps.
+// The ground at a place with valleys down to some size.
+struct MapLand::Terrain {
     std::int64_t height = 0;
-    // How high the ridges stand hereabouts, in steps, and how much of the
-    // ground is sharp, in parts of kOne.
     std::int64_t ridges = 0;
     std::int64_t sharp = 0;
-    // How far it is to the nearest valley line, in parts of a cell, and no
-    // more than the lines of the smallest size so far are apart.
-    std::int64_t near = 0;
-    // Where the nearest of that line is, in cells from the place, and how
-    // far that is, in parts of a cell: kNoLine if there is none in reach.
+    // To the nearest valley line, in parts of a cell, at most the smallest
+    // spacing so far.
+    std::int64_t line_distance = 0;
+    // The nearest place on that line, in cells from here.
     Spot foot;
-    std::int64_t foot_far = kNoLine;
-    // Which way that line runs there, downstream: of any length, or nothing
-    // if it is a place on its own.
-    Spot foot_way;
+    std::int64_t foot_distance = kNoLine;
+    // Downstream along that line, of any length.
+    Spot foot_direction;
 };
 
 struct MapLand::Tile {
-    // The first cell of its core.
     std::uint32_t column = 0;
     std::uint32_t row = 0;
-    // How many cells it has each way, rims and all.
-    std::int32_t across = 0;
+    std::int32_t width = 0;
     std::vector<Line> lines;
 
-    // The line of the cell that is `east` and `south` of a cell of the core.
-    [[nodiscard]] const Line& line(std::uint32_t from_column, std::uint32_t from_row,
-                                   std::int32_t east, std::int32_t south) const {
-        const auto at_column = static_cast<std::int32_t>(from_column - column) + east + kRim;
-        const auto at_row = static_cast<std::int32_t>(from_row - row) + south + kRim;
-        return lines[(static_cast<std::size_t>(at_row) * static_cast<std::size_t>(across)) +
+    [[nodiscard]] const Line& get_line(std::uint32_t from_column, std::uint32_t from_row,
+                                       std::int32_t east, std::int32_t south) const {
+        const auto at_column = static_cast<std::int32_t>(from_column - column) + east + kTileMargin;
+        const auto at_row = static_cast<std::int32_t>(from_row - row) + south + kTileMargin;
+        return lines[(static_cast<std::size_t>(at_row) * static_cast<std::size_t>(width)) +
                      static_cast<std::size_t>(at_column)];
     }
 };
 
-struct MapLand::Kept {
+struct MapLand::TileCache {
     std::mutex mutex;
     std::unordered_map<std::uint64_t, std::shared_ptr<const Tile>> tiles;
 };
 
 namespace {
 
-// The place of a cell of one of the smaller lattices, while the lines of a
-// tile are made: where it is in its cell, how the land lies there as far as
-// the valleys of the size above, and where its water goes from there.
 struct Place {
     Spot at;
-    MapLand::Lie lie;
-    Spot goes;
-    std::uint8_t way = kNowhere;
+    MapLand::Terrain terrain;
+    Spot stretch;
+    std::uint8_t direction = kNowhere;
 };
 
-// A lattice, as places are worked out on it: how far apart its places are in
-// cells, and in the units they are worked out in, and how many cells one of
-// those units is.
+// `cell_spacing` is in cells, `spacing` in units, and `unit_size` is cells to
+// a unit.
 struct Lattice {
-    std::int64_t apart = 0;
+    std::int64_t cell_spacing = 0;
     std::int64_t spacing = 0;
-    std::int64_t shrunk = 0;
+    std::int64_t unit_size = 0;
 };
 
-Lattice lattice_of(unsigned bits) {
-    const std::int64_t shrunk = two_to(bits > kWorkedBits ? bits - kWorkedBits : 0);
-    return {.apart = two_to(bits), .spacing = two_to(bits) / shrunk, .shrunk = shrunk};
+Lattice make_lattice(unsigned bits) {
+    const std::int64_t shrunk = get_power_of_two(bits > kWorkedBits ? bits - kWorkedBits : 0);
+    return {
+        .cell_spacing = get_power_of_two(bits),
+        .spacing = get_power_of_two(bits) / shrunk,
+        .unit_size = shrunk,
+    };
 }
 
-// Sends the water of a place straight to the nearest bigger valley, if that
-// is no more than `within` parts of a cell away. False if it is further.
-bool to_valley(Place& from, const Lattice& lattice, std::int64_t within) {
+// Sends the water to the nearest bigger valley if it is close enough.
+bool join_valley(Place& from, const Lattice& lattice, std::int64_t max_distance) {
     const Spot stretch = {
-        .x = from.lie.foot.x / lattice.shrunk,
-        .z = from.lie.foot.z / lattice.shrunk,
+        .x = from.terrain.foot.x / lattice.unit_size,
+        .z = from.terrain.foot.z / lattice.unit_size,
     };
-    if (from.lie.foot_far > within || (stretch.x == 0 && stretch.z == 0)) {
+    if (from.terrain.foot_distance > max_distance || (stretch.x == 0 && stretch.z == 0)) {
         return false;
     }
-    from.goes = stretch;
-    from.way = kToValley;
+    from.stretch = stretch;
+    from.direction = kToValley;
     return true;
 }
 
-// Says where the water of a place goes. If a bigger valley is within half a
-// cell, there. Otherwise to whichever of the places round it is most steeply
-// downhill, each taken for up to four tenths steeper or less steep than it
-// is, by a chance of its own: so that valleys wander and run into each
-// other. `round` is the places round it, in the order of Map::kWays, and
-// `chances` has eight bits of chance for each.
-void choose_way(Place& from, const std::array<const Place*, 8>& round, const Lattice& lattice,
-                std::uint64_t chances) {
-    if (to_valley(from, lattice, lattice.apart * (kParts / 2))) {
+// Picks the steepest way down, each slope varied by up to four tenths so that
+// valleys wander and join. A bigger valley within half a cell comes first.
+void choose_direction(Place& from, const std::array<const Place*, 8>& neighbours,
+                      const Lattice& lattice, std::uint64_t chances) {
+    if (join_valley(from, lattice, lattice.cell_spacing * (kParts / 2))) {
         return;
     }
     std::int64_t steepest = 0;
-    for (std::size_t way = 0; way < Map::kWays.size(); ++way) {
-        const Map::Way step = Map::kWays.at(way);
-        const Place& to = *round.at(way);
-        const std::int64_t fall = from.lie.height - to.lie.height;
-        if (fall <= 0) {
+    for (std::size_t way = 0; way < Map::kDirections.size(); ++way) {
+        const Map::Direction step = Map::kDirections.at(way);
+        const Place& to = *neighbours.at(way);
+        const std::int64_t drop = from.terrain.height - to.terrain.height;
+        if (drop <= 0) {
             continue;
         }
         const Spot stretch = {
@@ -514,66 +437,62 @@ void choose_way(Place& from, const std::array<const Place*, 8>& round, const Lat
         };
         const auto chance = static_cast<std::int64_t>((chances >> (8U * way)) & 0xffU);
         const std::int64_t slope =
-            ((fall * kAlong) / length_of(stretch)) * (154 + ((chance * 205) / 256));
+            ((drop * kAlong) / get_length(stretch)) * (154 + ((chance * 205) / 256));
         if (slope > steepest) {
             steepest = slope;
-            from.goes = stretch;
-            from.way = static_cast<std::uint8_t>(way);
+            from.stretch = stretch;
+            from.direction = static_cast<std::uint8_t>(way);
         }
     }
-    // With nowhere lower to go it is in a hollow: its water finds a bigger
-    // valley if one is within a cell.
-    if (from.way == kNowhere) {
-        to_valley(from, lattice, lattice.apart * kParts);
+    if (from.direction == kNowhere) {
+        join_valley(from, lattice, lattice.cell_spacing * kParts);
     }
 }
 
-// The line from a place to where its water goes. It sets out straight for
-// there, and bends as it comes there to run the way the water goes on,
-// `onward`: so that a valley has no corners in it, and one that joins
-// another comes in alongside it, as streams do.
-Line curved(const Place& from, Spot onward, const Lattice& lattice) {
+// Bends to arrive in the direction of `onward`, so that valleys join
+// alongside, as streams do.
+Line make_curved_line(const Place& from, Spot onward, const Lattice& lattice) {
     Line line{
         .x = static_cast<std::int32_t>(from.at.x),
         .z = static_cast<std::int32_t>(from.at.z),
         .stretches = {},
         .heights = {},
-        .way = from.way,
+        .direction = from.direction,
     };
-    if (from.way == kNowhere) {
+    if (from.direction == kNowhere) {
         return line;
     }
-    const std::int64_t length = length_of(from.goes);
-    const std::int64_t onward_length = length_of(onward);
-    // How hard it bends: as if it were going on for three quarters of its
-    // own length, or of a cell if that is less.
-    Spot bend = from.goes;
+    const std::int64_t length = get_length(from.stretch);
+    const std::int64_t onward_length = get_length(onward);
+    Spot bend = from.stretch;
     if (onward_length > 0) {
-        const std::int64_t pull = (std::min(length, lattice.spacing * kParts) * 3) / 4;
-        bend = {.x = (onward.x * pull) / onward_length, .z = (onward.z * pull) / onward_length};
+        const std::int64_t bend_length = (std::min(length, lattice.spacing * kParts) * 3) / 4;
+        bend = {
+            .x = (onward.x * bend_length) / onward_length,
+            .z = (onward.z * bend_length) / onward_length,
+        };
     }
-    // Where it is a third and two thirds of the way along.
-    const std::array<Spot, kStretches + 1> along = {
+    const std::array<Spot, kStretches + 1> points = {
         Spot{},
         Spot{
-            .x = ((11 * from.goes.x) - (2 * bend.x)) / 27,
-            .z = ((11 * from.goes.z) - (2 * bend.z)) / 27,
+            .x = ((11 * from.stretch.x) - (2 * bend.x)) / 27,
+            .z = ((11 * from.stretch.z) - (2 * bend.z)) / 27,
         },
         Spot{
-            .x = ((22 * from.goes.x) - (4 * bend.x)) / 27,
-            .z = ((22 * from.goes.z) - (4 * bend.z)) / 27,
+            .x = ((22 * from.stretch.x) - (4 * bend.x)) / 27,
+            .z = ((22 * from.stretch.z) - (4 * bend.z)) / 27,
         },
-        from.goes,
+        from.stretch,
     };
     for (std::size_t part = 0; part < kStretches; ++part) {
         const Spot stretch = {
-            .x = along.at(part + 1).x - along.at(part).x,
-            .z = along.at(part + 1).z - along.at(part).z,
+            .x = points.at(part + 1).x - points.at(part).x,
+            .z = points.at(part + 1).z - points.at(part).z,
         };
         line.stretches.at(part) = {
             .east = static_cast<std::int32_t>(stretch.x),
             .south = static_cast<std::int32_t>(stretch.z),
-            .length = length_of(stretch),
+            .length = get_length(stretch),
         };
     }
     return line;
@@ -582,69 +501,61 @@ Line curved(const Place& from, Spot onward, const Lattice& lattice) {
 // The squares of a map, as its valleys are made from them.
 struct Squares {
     const Map* map = nullptr;
-    // How many cells a square is across, and the same in the units places
-    // are worked out in, and how many cells one of those is.
-    std::int64_t square = 0;
+    std::int64_t square_size = 0;
     std::int64_t spacing = 0;
-    std::int64_t shrunk = 0;
+    std::int64_t unit_size = 0;
 
-    [[nodiscard]] std::int64_t wrapped(std::int64_t at) const {
-        const std::int64_t across = map->across;
+    [[nodiscard]] std::int64_t wrap(std::int64_t at) const {
+        const std::int64_t across = map->size;
         return ((at % across) + across) % across;
     }
-    [[nodiscard]] std::size_t at(std::int64_t column, std::int64_t row) const {
-        return static_cast<std::size_t>((wrapped(row) * map->across) + wrapped(column));
+    [[nodiscard]] std::size_t get_index(std::int64_t column, std::int64_t row) const {
+        return static_cast<std::size_t>((wrap(row) * map->size) + wrap(column));
     }
-    // Where the water of a square is, from the square's own corner.
-    [[nodiscard]] Spot water(std::int64_t column, std::int64_t row) const {
+    [[nodiscard]] Spot get_water(std::int64_t column, std::int64_t row) const {
         const MapPlace mapped =
-            water_place(map->seed, map->across, static_cast<std::int32_t>(wrapped(column)),
-                        static_cast<std::int32_t>(wrapped(row)));
+            get_water_place(map->seed, map->size, static_cast<std::int32_t>(wrap(column)),
+                            static_cast<std::int32_t>(wrap(row)));
         return {
-            .x = (mapped.x + (kWorldCells / 2) - (wrapped(column) * square)) / shrunk,
-            .z = (mapped.z + (kWorldCells / 2) - (wrapped(row) * square)) / shrunk,
+            .x = (mapped.x + (kWorldCells / 2) - (wrap(column) * square_size)) / unit_size,
+            .z = (mapped.z + (kWorldCells / 2) - (wrap(row) * square_size)) / unit_size,
         };
     }
-    // How far along the edge east of a square, or south of it, a valley
-    // crosses: from 0.2 to 0.8 of the way.
-    [[nodiscard]] std::int64_t crossing(std::int64_t column, std::int64_t row,
-                                        std::uint64_t south) const {
+    // The point where a valley crosses an edge: 0.2 to 0.8 of the way along.
+    [[nodiscard]] std::int64_t get_crossing(std::int64_t column, std::int64_t row,
+                                            std::uint64_t south) const {
         const std::uint64_t mixed =
             chance::scramble((map->seed + 77 + south) ^
-                             chance::scramble((static_cast<std::uint64_t>(wrapped(row)) << 32U) |
-                                              static_cast<std::uint64_t>(wrapped(column))));
+                             chance::scramble((static_cast<std::uint64_t>(wrap(row)) << 32U) |
+                                              static_cast<std::uint64_t>(wrap(column))));
         return (spacing / 5) +
                ((((spacing * 3) / 5) * static_cast<std::int64_t>(mixed & 0xffffU)) / 65536);
     }
 
-    // The valley of a square: from its water to the water of the square
-    // that goes to, by way of a place on the edge between the two.
-    [[nodiscard]] Line line(std::int64_t column, std::int64_t row) const {
-        const Spot from = water(column, row);
-        const std::int32_t height = map->heights[at(column, row)] * world::kStepsPerMetre;
+    [[nodiscard]] Line make_line(std::int64_t column, std::int64_t row) const {
+        const Spot from = get_water(column, row);
+        const std::int32_t height = map->heights[get_index(column, row)] * world::kStepsPerMetre;
         Line line{
             .x = static_cast<std::int32_t>(from.x),
             .z = static_cast<std::int32_t>(from.z),
             .stretches = {},
             .heights = {height, height, height, height},
-            .way = map->down[at(column, row)],
+            .direction = map->down[get_index(column, row)],
         };
-        if (line.way >= Map::kNoWay) {
+        if (line.direction >= Map::kNoDirection) {
             return line;
         }
-        const Map::Way way = Map::kWays.at(line.way);
-        const Spot beyond = water(column + way.east, row + way.south);
+        const Map::Direction way = Map::kDirections.at(line.direction);
+        const Spot beyond = get_water(column + way.east, row + way.south);
         const Spot to = {
             .x = (way.east * spacing) + beyond.x,
             .z = (way.south * spacing) + beyond.z,
         };
-        // Where it leaves the square: the corner, if it goes corner to
-        // corner, and otherwise somewhere along the edge.
         Spot edge = {.x = way.east > 0 ? spacing : 0, .z = way.south > 0 ? spacing : 0};
         if (way.south == 0) {
-            edge.z = crossing(way.east > 0 ? column : column - 1, row, 0);
+            edge.z = get_crossing(way.east > 0 ? column : column - 1, row, 0);
         } else if (way.east == 0) {
-            edge.x = crossing(column, way.south > 0 ? row : row - 1, 1);
+            edge.x = get_crossing(column, way.south > 0 ? row : row - 1, 1);
         }
         const std::array<Spot, 2> pieces = {
             Spot{.x = edge.x - from.x, .z = edge.z - from.z},
@@ -654,14 +565,14 @@ struct Squares {
             line.stretches.at(part) = {
                 .east = static_cast<std::int32_t>(pieces.at(part).x),
                 .south = static_cast<std::int32_t>(pieces.at(part).z),
-                .length = length_of(pieces.at(part)),
+                .length = get_length(pieces.at(part)),
             };
         }
         // It falls evenly all the way.
         const std::int64_t first = line.stretches[0].length;
         const std::int64_t whole = std::max<std::int64_t>(first + line.stretches[1].length, 1);
         const std::int64_t end =
-            std::int64_t{map->heights[at(column + way.east, row + way.south)]} *
+            std::int64_t{map->heights[get_index(column + way.east, row + way.south)]} *
             world::kStepsPerMetre;
         line.heights[1] = static_cast<std::int32_t>(height + (((end - height) * first) / whole));
         line.heights[2] = static_cast<std::int32_t>(end);
@@ -672,31 +583,32 @@ struct Squares {
 
 } // namespace
 
-bool makes_land(const Map& map) {
-    if (map.across < 2 || map.across > 32768 ||
-        !std::has_single_bit(static_cast<std::uint32_t>(map.across))) {
+bool can_make_land(const Map& map) {
+    if (map.size < 2 || map.size > 32768 ||
+        !std::has_single_bit(static_cast<std::uint32_t>(map.size))) {
         return false;
     }
     const std::size_t squares =
-        static_cast<std::size_t>(map.across) * static_cast<std::size_t>(map.across);
+        static_cast<std::size_t>(map.size) * static_cast<std::size_t>(map.size);
     return map.heights.size() == squares && map.down.size() == squares &&
            map.relief.size() == squares && map.shaped.size() == squares &&
            map.raised.size() == squares && map.cover.size() == squares &&
            map.sediment.size() == squares && map.rain.size() == squares && map.bed_scale > 0 &&
-           std::ranges::all_of(map.down, [](std::uint8_t way) { return way <= Map::kNoWay; });
+           std::ranges::all_of(map.down, [](std::uint8_t way) { return way <= Map::kNoDirection; });
 }
 
-MapLand::MapLand(Map map) : map_(std::move(map)), kept_(std::make_unique<Kept>()) {
-    if (!makes_land(map_)) {
+MapLand::MapLand(Map map) : map_(std::move(map)), tile_cache_(std::make_unique<TileCache>()) {
+    if (!can_make_land(map_)) {
         throw std::invalid_argument("the map does not have what land is made from");
     }
-    bits_ = kWorldBits -
-            static_cast<unsigned>(std::countr_zero(static_cast<std::uint32_t>(map_.across)));
-    fine_ = bits_ > kFinestBits
-                ? std::min(static_cast<std::int32_t>((bits_ - kFinestBits) / 2), kMostSmaller)
-                : 0;
-    for (std::int32_t size = 0; size <= fine_; ++size) {
-        spacings_ += kSteep.at(static_cast<std::size_t>(size)) * apart(size);
+    square_bits_ =
+        kWorldBits - static_cast<unsigned>(std::countr_zero(static_cast<std::uint32_t>(map_.size)));
+    smaller_sizes_ = square_bits_ > kFinestBits
+                         ? std::min(static_cast<std::int32_t>((square_bits_ - kFinestBits) / 2),
+                                    kMaxSmallerSizes)
+                         : 0;
+    for (std::int32_t size = 0; size <= smaller_sizes_; ++size) {
+        spacing_sum_ += kSteepness.at(static_cast<std::size_t>(size)) * get_spacing(size);
     }
     id_ = lands_made.fetch_add(1) + 1;
     const std::int16_t first = map_.heights.front();
@@ -704,23 +616,25 @@ MapLand::MapLand(Map map) : map_(std::move(map)), kept_(std::make_unique<Kept>()
         std::ranges::all_of(map_.heights, [first](std::int16_t h) { return h == first; }) &&
         std::ranges::all_of(map_.relief, [](std::uint8_t r) { return r == 0; }) &&
         std::ranges::all_of(map_.cover, [](std::uint8_t c) { return c == 0; })) {
-        level_ = std::int32_t{first} * world::kStepsPerMetre;
+        flat_height_ = std::int32_t{first} * world::kStepsPerMetre;
     }
 }
 
 MapLand::~MapLand() = default;
 
-std::int32_t MapLand::apart(std::int32_t size) const {
-    return static_cast<std::int32_t>(two_to(bits_ - (2U * static_cast<unsigned>(size))));
+std::int32_t MapLand::get_spacing(std::int32_t size) const {
+    return static_cast<std::int32_t>(
+        get_power_of_two(square_bits_ - (2U * static_cast<unsigned>(size))));
 }
 
-MapPlace MapLand::valley_bend(std::int32_t column, std::int32_t row) const {
-    const auto mask = static_cast<std::uint32_t>(map_.across - 1);
+MapPlace MapLand::get_valley_bend(std::int32_t column, std::int32_t row) const {
+    const auto mask = static_cast<std::uint32_t>(map_.size - 1);
     const std::uint32_t at_column = static_cast<std::uint32_t>(column) & mask;
     const std::uint32_t at_row = static_cast<std::uint32_t>(row) & mask;
-    const Line& line = tile(0, at_column, at_row).line(at_column, at_row, 0, 0);
-    const std::int64_t square = two_to(bits_);
-    const std::int64_t shrunk = two_to(bits_ > kWorkedBits ? bits_ - kWorkedBits : 0);
+    const Line& line = get_tile(0, at_column, at_row).get_line(at_column, at_row, 0, 0);
+    const std::int64_t square = get_power_of_two(square_bits_);
+    const std::int64_t shrunk =
+        get_power_of_two(square_bits_ > kWorkedBits ? square_bits_ - kWorkedBits : 0);
     return {
         .x = static_cast<std::int32_t>((at_column * square) +
                                        ((line.x + line.stretches[0].east) * shrunk) -
@@ -730,16 +644,16 @@ MapPlace MapLand::valley_bend(std::int32_t column, std::int32_t row) const {
     };
 }
 
-std::int32_t MapLand::height(std::int32_t x, std::int32_t z, std::int32_t block) const {
-    return ground(x, z, block).top;
+std::int32_t MapLand::get_height(std::int32_t x, std::int32_t z, std::int32_t block) const {
+    return get_ground(x, z, block).top;
 }
 
-MapLand::Ground MapLand::ground(std::int32_t x, std::int32_t z, std::int32_t block) const {
-    if (level_) {
+MapLand::Ground MapLand::get_ground(std::int32_t x, std::int32_t z, std::int32_t block) const {
+    if (flat_height_) {
         Ground found;
-        found.top = *level_;
-        found.smooth = *level_;
-        found.broad = *level_;
+        found.top = *flat_height_;
+        found.smooth = *flat_height_;
+        found.broad = *flat_height_;
         return found;
     }
     const auto mask = static_cast<std::uint32_t>(kWorldCells - 1);
@@ -747,317 +661,280 @@ MapLand::Ground MapLand::ground(std::int32_t x, std::int32_t z, std::int32_t blo
     const std::uint32_t east = (static_cast<std::uint32_t>(x) + half) & mask;
     const std::uint32_t south = (static_cast<std::uint32_t>(z) + half) & mask;
     std::int32_t sizes = 0;
-    while (sizes < fine_ && apart(sizes + 1) >= 4 * std::int64_t{block}) {
+    while (sizes < smaller_sizes_ && get_spacing(sizes + 1) >= 4 * std::int64_t{block}) {
         sizes += 1;
     }
-    // How high the ground is with the valleys of the sizes from `from` down
-    // left out. Valleys too small to tell are left at the height the ground
-    // between them has on the whole, which is a quarter of the way to the
-    // next of them, or as far as the nearest valley that can be told if
-    // that is nearer.
-    const auto without = [&](const Lie& so_far, std::int32_t from) {
+    // Leaves out valleys from size `from` down, at the average height of the
+    // ground between them.
+    const auto get_height_without = [&](const Terrain& so_far, std::int32_t from) {
         std::int64_t height = so_far.height;
-        for (std::int32_t size = from; size <= fine_; ++size) {
-            const std::int64_t middling = std::min(so_far.near, apart(size) * (kParts / 4));
-            height += (so_far.ridges * kSteep.at(static_cast<std::size_t>(size)) *
-                       rounded(middling, apart(size), so_far.sharp)) /
-                      (spacings_ * (kParts / 2));
+        for (std::int32_t size = from; size <= smaller_sizes_; ++size) {
+            const std::int64_t distance =
+                std::min(so_far.line_distance, get_spacing(size) * (kParts / 4));
+            height += (so_far.ridges * kSteepness.at(static_cast<std::size_t>(size)) *
+                       compute_round_rise(distance, get_spacing(size), so_far.sharp)) /
+                      (spacing_sum_ * (kParts / 2));
         }
         return height;
     };
-    // The beds go by the ground with valleys of so many sizes in it, and
-    // none smaller: see add_beds. That is the same ground whatever size the
-    // blocks are, so the walls of the beds run along the same lines in
-    // blocks of every size, and only how finely the lines are followed
-    // changes. How high the ground is goes by the valleys that blocks of
-    // this size can tell, which may be more of them or fewer.
     const bool beds = block <= kGreatBedsShow;
-    const std::int32_t broad_sizes = beds ? std::min(fine_, kBedSizes) : sizes;
-    // The valleys a size at a time, biggest first, taking note of how near
-    // the line of each is.
-    Lie at = valley_floor(east, south);
-    std::int64_t alcove = alcove_by(0, at.foot_far);
+    // The same for every block size, so that walls run along the same lines in
+    // all of them.
+    const std::int32_t broad_sizes = beds ? std::min(smaller_sizes_, kBedValleySizes) : sizes;
+    Terrain terrain = compute_valley_floor(east, south);
+    std::int64_t alcove = get_alcove_depth(0, terrain.foot_distance);
     const auto add_sizes = [&](std::int32_t from, std::int32_t to) {
         for (std::int32_t size = from; size <= to; ++size) {
-            add_size(at, east, south, size);
-            alcove = std::max(alcove, alcove_by(size, at.foot_far));
+            add_valleys(terrain, east, south, size);
+            alcove = std::max(alcove, get_alcove_depth(size, terrain.foot_distance));
         }
     };
     add_sizes(1, std::min(sizes, broad_sizes));
     Ground found;
-    std::int64_t sharp = at.sharp;
+    std::int64_t sharpness = terrain.sharp;
     if (sizes <= broad_sizes) {
-        found.smooth = static_cast<std::int32_t>(without(at, sizes + 1));
+        found.smooth = static_cast<std::int32_t>(get_height_without(terrain, sizes + 1));
         add_sizes(sizes + 1, broad_sizes);
-        found.broad = static_cast<std::int32_t>(without(at, broad_sizes + 1));
+        found.broad = static_cast<std::int32_t>(get_height_without(terrain, broad_sizes + 1));
     } else {
-        found.broad = static_cast<std::int32_t>(without(at, broad_sizes + 1));
+        found.broad = static_cast<std::int32_t>(get_height_without(terrain, broad_sizes + 1));
         add_sizes(broad_sizes + 1, sizes);
-        found.smooth = static_cast<std::int32_t>(without(at, sizes + 1));
-        sharp = at.sharp;
+        found.smooth = static_cast<std::int32_t>(get_height_without(terrain, sizes + 1));
+        sharpness = terrain.sharp;
     }
     found.alcove = static_cast<std::int32_t>(alcove);
     found.top = found.smooth;
     if (beds) {
-        add_beds(found, east, south, sharp, block);
+        add_beds(found, east, south, sharpness, block);
     }
     return found;
 }
 
-// Puts the beds of the rock into the ground at a place: see land/beds.h.
-//
-// Whether a bed still stands at a place goes by the ground without its
-// smallest valleys, and the smallest valleys are then cut into whatever
-// stands. Going by the ground with every valley in it leaves a needle of
-// rock as tall as the bed is thick wherever a bump a metre across pokes up
-// through the height at which the bed gives out.
-void MapLand::add_beds(Ground& found, std::uint32_t east, std::uint32_t south, std::int64_t sharp,
-                       std::int32_t block) const {
-    // How much the beds show. All of them in bare rock: where little rain
-    // falls, where ice scraped the ground, where the ridges are high. Less
-    // under soil. Not at all under what water laid down, nor by the sea,
-    // where the ground comes down to the shore as it would anyway.
-    const Blend blend = blend_at(map_, bits_, east, south);
+void MapLand::add_beds(Ground& found, std::uint32_t east, std::uint32_t south,
+                       std::int64_t sharpness, std::int32_t block) const {
+    const Blend blend = make_blend(map_, square_bits_, east, south);
     const std::int64_t rain =
-        blend.between([&](std::size_t at) { return std::int64_t{map_.rain[at]} * kOne; });
-    const std::int64_t laid =
-        blend.between([&](std::size_t at) { return std::int64_t{map_.sediment[at]} * kOne; });
-    const std::int64_t bare =
-        std::max(sharp, kOne - eased(kBareRain * kOne, kSoilRain * kOne, rain));
-    std::int64_t shows = kUnderSoil + (((kOne - kUnderSoil) * bare) / kOne);
-    shows = (shows * (kOne - eased(kThinLaid * kOne, kDeepLaid * kOne, laid))) / kOne;
-    shows = (shows * eased(0, kDryAt, found.smooth)) / kOne;
-    // How high the smooth ground is above the top of the old rock, which is
-    // less than nothing wherever any has been worn away; and whether that is
-    // among the beds, which go only so far down.
-    const std::int64_t above_top = found.broad - raised_at(map_, bits_, east, south);
+        blend.interpolate([&](std::size_t at) { return std::int64_t{map_.rain[at]} * kOne; });
+    const std::int64_t sediment =
+        blend.interpolate([&](std::size_t at) { return std::int64_t{map_.sediment[at]} * kOne; });
+    const std::int64_t bareness =
+        std::max(sharpness, kOne - ease_between(kBareRain * kOne, kSoilRain * kOne, rain));
+    std::int64_t strength = kUnderSoil + (((kOne - kUnderSoil) * bareness) / kOne);
+    strength =
+        (strength * (kOne - ease_between(kThinSediment * kOne, kDeepSediment * kOne, sediment))) /
+        kOne;
+    strength = (strength * ease_between(0, kDryAt, found.smooth)) / kOne;
+    const std::int64_t above_rock = found.broad - get_rock_top(map_, square_bits_, east, south);
     const std::int64_t beds_end =
-        -blend.between([&](std::size_t at) { return std::int64_t{map_.cover[at]} * kOne; }) * 50 *
-        world::kStepsPerMetre / kOne;
-    shows = (shows * eased(beds_end - kBedsFade, beds_end, above_top)) / kOne;
-    shows = (shows * (kOne - eased(0, kBedsFade, above_top))) / kOne;
-    // In the beds' own measure.
+        -blend.interpolate([&](std::size_t at) { return std::int64_t{map_.cover[at]} * kOne; }) *
+        50 * world::kStepsPerMetre / kOne;
+    strength = (strength * ease_between(beds_end - kBedsFade, beds_end, above_rock)) / kOne;
+    strength = (strength * (kOne - ease_between(0, kBedsFade, above_rock))) / kOne;
     const std::int64_t scale = map_.bed_scale;
-    const Bedding beds = bedding(block);
-    found.beds = true;
-    found.bed_smooth = (above_top * kOne) / scale;
-    found.shows = static_cast<std::int32_t>(std::max<std::int64_t>(shows, 0));
-    found.terrace = terrace_at(beds, found.bed_smooth);
-    // The great beds first, and the small beds in what they leave.
-    const Stepped first = stepped(kGreatBeds, map_.seed, found.bed_smooth, beds.hollows);
-    const Stepped second = beds.small ? stepped(kSmallBeds, map_.seed, first.height, beds.hollows)
-                                      : Stepped{.height = first.height};
-    // The ground the great beds leave never rises twice as fast as the
-    // smooth ground, so the smooth ground has come at least half as far from
-    // the edge of a small bed as that ground has from the bottom of the
-    // small beds' period.
-    found.over_edge =
-        beds.small ? std::min(first.above_bottom, second.above_bottom / 2) : first.above_bottom;
-    if (shows <= 0) {
+    const Bedding beds = get_bedding(block);
+    found.has_beds = true;
+    found.bed_smooth = (above_rock * kOne) / scale;
+    found.bed_strength = static_cast<std::int32_t>(std::max<std::int64_t>(strength, 0));
+    found.terrace = find_terrace(beds, found.bed_smooth);
+    const BeddedGround great =
+        compute_bedded_ground(kGreatBeds, map_.seed, found.bed_smooth, beds.hollows);
+    const BeddedGround small =
+        beds.has_small_beds
+            ? compute_bedded_ground(kSmallBeds, map_.seed, great.height, beds.hollows)
+            : BeddedGround{.height = great.height};
+    // The great beds' ground never rises twice as fast as the smooth ground,
+    // so half its height is a safe bound.
+    found.above_edge = beds.has_small_beds ? std::min(great.above_bottom, small.above_bottom / 2)
+                                           : great.above_bottom;
+    if (strength <= 0) {
         return;
     }
-    found.top = bedded_top(found, second.height);
+    found.top = get_bedded_top(found, small.height);
 }
 
-Bedding MapLand::bedding(std::int32_t block) const {
+Bedding MapLand::get_bedding(std::int32_t block) const {
     const std::int64_t scale = map_.bed_scale;
     return {
         .seed = map_.seed,
         .hollows =
             {
-                .least = (kLowHollow * kOne) / scale,
-                .most = (kHighHollow * kOne) / scale,
+                .min_height = (kLowHollow * kOne) / scale,
+                .max_height = (kHighHollow * kOne) / scale,
             },
-        .small = block <= kSmallBedsShow,
+        .has_small_beds = block <= kSmallBedsShow,
     };
 }
 
-std::int32_t MapLand::bedded_top(const Ground& at, std::int64_t bed_height) const {
-    if (!at.beds) {
+std::int32_t MapLand::get_bedded_top(const Ground& at, std::int64_t bed_height) const {
+    if (!at.has_beds) {
         return at.top;
     }
-    const std::int64_t above = floor_div((bed_height - at.bed_smooth) * map_.bed_scale, kOne);
-    return at.smooth + static_cast<std::int32_t>((above * at.shows) / kOne);
+    const std::int64_t above = divide_down((bed_height - at.bed_smooth) * map_.bed_scale, kOne);
+    return at.smooth + static_cast<std::int32_t>((above * at.bed_strength) / kOne);
 }
 
-std::int32_t MapLand::hollow_height(const BedEdge& edge) const {
-    return static_cast<std::int32_t>(floor_div((edge.roof - edge.foot) * map_.bed_scale, kOne));
+std::int32_t MapLand::get_hollow_height(const BedEdge& edge) const {
+    return static_cast<std::int32_t>(divide_down((edge.roof - edge.foot) * map_.bed_scale, kOne));
 }
 
-// The ground at one size of valley is made from the ground at the size
-// above, so what follows calls itself: one size up each time, ending at the
-// map's own valleys.
 // NOLINTBEGIN(misc-no-recursion)
-MapLand::Lie MapLand::lie(std::uint32_t east, std::uint32_t south, std::int32_t sizes) const {
-    Lie at = valley_floor(east, south);
+MapLand::Terrain MapLand::compute_terrain(std::uint32_t east, std::uint32_t south,
+                                          std::int32_t sizes) const {
+    Terrain terrain = compute_valley_floor(east, south);
     for (std::int32_t size = 1; size <= sizes; ++size) {
-        add_size(at, east, south, size);
+        add_valleys(terrain, east, south, size);
     }
-    return at;
+    return terrain;
 }
 
-// The floor between the valleys of the map, and the rise from them.
-MapLand::Lie MapLand::valley_floor(std::uint32_t east, std::uint32_t south) const {
-    const std::int64_t square = two_to(bits_);
-    const unsigned shift = bits_ > kWorkedBits ? bits_ - kWorkedBits : 0;
-    const std::int64_t shrunk = two_to(shift);
-    const std::int64_t spacing = square / shrunk;
-    const std::int64_t widened = two_to(kWorkedBits - (bits_ - shift));
-    const std::uint32_t column = east >> bits_;
-    const std::uint32_t row = south >> bits_;
+MapLand::Terrain MapLand::compute_valley_floor(std::uint32_t east, std::uint32_t south) const {
+    const std::int64_t square = get_power_of_two(square_bits_);
+    const unsigned shift = square_bits_ > kWorkedBits ? square_bits_ - kWorkedBits : 0;
+    const std::int64_t unit_size = get_power_of_two(shift);
+    const std::int64_t spacing = square / unit_size;
+    const std::int64_t widened = get_power_of_two(kWorkedBits - (square_bits_ - shift));
+    const std::uint32_t column = east >> square_bits_;
+    const std::uint32_t row = south >> square_bits_;
     const Spot here = {
-        .x = (east & static_cast<std::uint32_t>(square - 1)) / shrunk,
-        .z = (south & static_cast<std::uint32_t>(square - 1)) / shrunk,
+        .x = (east & static_cast<std::uint32_t>(square - 1)) / unit_size,
+        .z = (south & static_cast<std::uint32_t>(square - 1)) / unit_size,
     };
-    const Tile& lines = tile(0, column, row);
+    const Tile& lines = get_tile(0, column, row);
 
-    const std::int64_t reference = lines.line(column, row, 0, 0).heights[0];
+    const std::int64_t reference = lines.get_line(column, row, 0, 0).heights[0];
     std::int64_t weights = 0;
-    std::int64_t weighed = 0;
+    std::int64_t weighted_sum = 0;
     std::int64_t nearest = kNoLine;
     Spot foot;
     Spot foot_way;
-    // Counts a stretch of line, or a place on its own, towards the floor.
-    const auto count = [&](Spot start, std::int64_t start_height, Spot stretch, std::int64_t length,
-                           std::int64_t end_height) {
-        const Reach found = reach(here, start, stretch, length);
-        if (found.far < nearest) {
-            nearest = found.far;
+    // Counts a stretch of line, or a single place, towards the floor.
+    const auto add_line = [&](Spot start, std::int64_t start_height, Spot stretch,
+                              std::int64_t length, std::int64_t end_height) {
+        const Reach found = measure_reach(here, start, stretch, length);
+        if (found.distance < nearest) {
+            nearest = found.distance;
             foot = {
                 .x = start.x + ((stretch.x * found.along) / kAlong) - here.x,
                 .z = start.z + ((stretch.z * found.along) / kAlong) - here.z,
             };
             foot_way = stretch;
         }
-        const std::int64_t far = std::max(found.far * widened, kNearest);
-        if (far >= kOutOfReach) {
+        const std::int64_t far = std::max(found.distance * widened, kNearest);
+        if (far >= kMaxReach) {
             return;
         }
-        // More the nearer, and less and less to nothing at the edge of reach,
-        // so that a line coming into reach makes no crease.
-        const std::int64_t inside = ((kOutOfReach - far) * kOne) / kOutOfReach;
+        // Falls to nothing at the edge of reach, so that a line coming into
+        // reach makes no crease.
+        const std::int64_t inside = ((kMaxReach - far) * kOne) / kMaxReach;
         const std::int64_t weight = ((kWeight / far) * ((inside * inside) / kOne)) / kOne;
         const std::int64_t height =
             start_height + (((end_height - start_height) * found.along) / kAlong);
         weights += weight;
-        weighed += weight * (height - reference);
+        weighted_sum += weight * (height - reference);
     };
-    for (const Beside& beside : kBeside) {
-        const Line& line = lines.line(column, row, beside.east, beside.south);
-        const bool inner = std::abs(beside.east) <= 1 && std::abs(beside.south) <= 1;
+    for (const Neighbour& beside : kNeighbours) {
+        const Line& line = lines.get_line(column, row, beside.east, beside.south);
+        const bool is_inner = std::abs(beside.east) <= 1 && std::abs(beside.south) <= 1;
         Spot start = {
             .x = (beside.east * spacing) + line.x,
             .z = (beside.south * spacing) + line.z,
         };
-        if (line.way >= Map::kNoWay) {
-            // The sea has no valleys, but the place of a square of it is as
-            // low as a valley is: the ground rises from the sea as it does
-            // from a river, and not towards it.
-            if (inner) {
-                count(start, line.heights[0], {}, 0, line.heights[0]);
+        if (line.direction >= Map::kNoDirection) {
+            // The sea has no valleys, but the ground rises from it as from a
+            // river.
+            if (is_inner) {
+                add_line(start, line.heights[0], {}, 0, line.heights[0]);
             }
             continue;
         }
-        // Of the lines that start further off, only those that come this
-        // way.
-        const Map::Way way = Map::kWays.at(line.way);
-        if (!inner &&
+        const Map::Direction way = Map::kDirections.at(line.direction);
+        if (!is_inner &&
             (std::abs(beside.east + way.east) > 1 || std::abs(beside.south + way.south) > 1)) {
             continue;
         }
         for (std::size_t part = 0; part < 2; ++part) {
             const Line::Stretch& piece = line.stretches.at(part);
             const Spot stretch = {.x = piece.east, .z = piece.south};
-            count(start, line.heights.at(part), stretch, piece.length, line.heights.at(part + 1));
+            add_line(start, line.heights.at(part), stretch, piece.length,
+                     line.heights.at(part + 1));
             start = {.x = start.x + stretch.x, .z = start.z + stretch.z};
         }
     }
 
-    // What the map says of the squares about: how high their ridges stand,
-    // and how much of the ground is as ice left it and how much was laid
-    // down.
-    const Blend blend = blend_at(map_, bits_, east, south);
-    const std::int64_t ridges = blend.between([&](std::size_t at) {
-        return std::int64_t{map_.relief[at]} * 10 * world::kStepsPerMetre * kOne;
+    const Blend blend = make_blend(map_, square_bits_, east, south);
+    const std::int64_t ridges = blend.interpolate([&](std::size_t index) {
+        return std::int64_t{map_.relief[index]} * 10 * world::kStepsPerMetre * kOne;
     });
-    const auto share = [&](Map::Shaped shaped) {
-        return blend.between(
-            [&](std::size_t at) { return map_.shaped[at] == shaped ? kOne : std::int64_t{0}; });
+    const auto share = [&](Map::ShapedBy shaped) {
+        return blend.interpolate([&](std::size_t index) {
+            return map_.shaped[index] == shaped ? kOne : std::int64_t{0};
+        });
     };
-    const std::int64_t iced = share(Map::Shaped::Ice);
-    const std::int64_t laid = share(Map::Shaped::Laid);
+    const std::int64_t ice = share(Map::ShapedBy::Ice);
+    const std::int64_t sediment = share(Map::ShapedBy::Sediment);
 
-    // The floor itself, and how far it is above the sea. Ridges stand on
-    // ground that is well above the sea, and die away as the floor comes down
-    // to it: so that the shore is where the floor meets the sea, and the
-    // land rises from the shore as it does from a river.
-    const std::int64_t floor = reference + (weights > 0 ? floor_div(weighed, weights) : 0);
-    const std::int64_t dry = eased(0, kDryAt, floor);
-    Lie at;
-    at.ridges = ((ridges / kOne) * dry) / kOne;
-    at.near = std::min(nearest == kNoLine ? kNoLine : nearest * shrunk, square * kParts);
+    const std::int64_t floor = reference + (weights > 0 ? divide_down(weighted_sum, weights) : 0);
+    // Ridges die away towards the sea, so that the shore is where the floor
+    // meets it.
+    const std::int64_t dryness = ease_between(0, kDryAt, floor);
+    Terrain terrain;
+    terrain.ridges = ((ridges / kOne) * dryness) / kOne;
+    terrain.line_distance =
+        std::min(nearest == kNoLine ? kNoLine : nearest * unit_size, square * kParts);
     if (nearest != kNoLine) {
-        at.foot = {.x = foot.x * shrunk, .z = foot.z * shrunk};
-        at.foot_far = nearest * shrunk;
-        at.foot_way = foot_way;
+        terrain.foot = {.x = foot.x * unit_size, .z = foot.z * unit_size};
+        terrain.foot_distance = nearest * unit_size;
+        terrain.foot_direction = foot_way;
     }
-    // Ground that ice cut is sharp, and so is ground that water cut where the
-    // ridges are high: bare rock, that holds a crest.
-    const std::int64_t rocky = std::clamp(
-        ((at.ridges - kRoundBelow) * kOne) / (kSharpAbove - kRoundBelow), std::int64_t{0}, kOne);
-    at.sharp = std::max(iced, rocky);
-    // How far out the place is, against half way to the next valley, and how
-    // far up that puts it: for each of the shapes ground has, as far as the
-    // ground about is of that shape.
+    const std::int64_t sharpness =
+        std::clamp(((terrain.ridges - kRoundBelow) * kOne) / (kSharpAbove - kRoundBelow),
+                   std::int64_t{0}, kOne);
+    terrain.sharp = std::max(ice, sharpness);
     const std::int64_t half_way = square * (kParts / 2);
-    const std::int64_t out = (at.near * kOne) / half_way;
-    const std::int64_t cut = (rounded(at.near, square, rocky) * kOne) / half_way;
-    const std::int64_t up =
-        (((kOne - iced - laid) * cut) + (iced * iced_rise(out)) + (laid * laid_rise(out))) / kOne;
-    // The valleys of the map have their share of the ridges' height, with
-    // those of every smaller size: as much as they are further apart and
-    // steeper.
-    const std::int64_t share_of_ridges = (at.ridges * kSteep[0] * square) / spacings_;
-    at.height = floor + ((share_of_ridges * up) / kOne);
-    return at;
+    const std::int64_t distance_share = (terrain.line_distance * kOne) / half_way;
+    const std::int64_t cut =
+        (compute_round_rise(terrain.line_distance, square, sharpness) * kOne) / half_way;
+    const std::int64_t rise =
+        (((kOne - ice - sediment) * cut) + (ice * compute_ice_rise(distance_share)) +
+         (sediment * compute_sediment_rise(distance_share))) /
+        kOne;
+    // Each size gets a share of the ridges' height by its spacing and
+    // steepness.
+    const std::int64_t share_of_ridges = (terrain.ridges * kSteepness[0] * square) / spacing_sum_;
+    terrain.height = floor + ((share_of_ridges * rise) / kOne);
+    return terrain;
 }
 
-// Adds the valleys of one of the smaller sizes to how the land lies.
-void MapLand::add_size(Lie& at, std::uint32_t east, std::uint32_t south, std::int32_t size) const {
-    const unsigned bits = bits_ - (2U * static_cast<unsigned>(size));
-    const std::int64_t apart = two_to(bits);
+void MapLand::add_valleys(Terrain& terrain, std::uint32_t east, std::uint32_t south,
+                          std::int32_t size) const {
+    const unsigned bits = square_bits_ - (2U * static_cast<unsigned>(size));
+    const std::int64_t cell_spacing = get_power_of_two(bits);
     const unsigned shift = bits > kWorkedBits ? bits - kWorkedBits : 0;
-    const std::int64_t shrunk = two_to(shift);
-    const std::int64_t spacing = apart / shrunk;
+    const std::int64_t unit_size = get_power_of_two(shift);
+    const std::int64_t spacing = cell_spacing / unit_size;
     const std::uint32_t column = east >> bits;
     const std::uint32_t row = south >> bits;
-    const Tile& lines = tile(size, column, row);
+    const Tile& lines = get_tile(size, column, row);
     const Spot here = {
-        .x = (east & static_cast<std::uint32_t>(apart - 1)) / shrunk,
-        .z = (south & static_cast<std::uint32_t>(apart - 1)) / shrunk,
+        .x = (east & static_cast<std::uint32_t>(cell_spacing - 1)) / unit_size,
+        .z = (south & static_cast<std::uint32_t>(cell_spacing - 1)) / unit_size,
     };
-    // No line counts from further off than this: every line that is left
-    // out of the looking is further off. Such a line starts three cells off
-    // or more, and what it runs to is 1.1 cells off or more, since the place
-    // of a cell is never less than a tenth of the way across it and a line
-    // straight to a bigger valley is never longer than a cell; and it bends
-    // no more than a quarter of a cell nearer than that.
-    const std::int64_t furthest = (apart * kParts * 85) / 100;
-    std::int64_t nearest = std::min(at.foot_far, furthest) / shrunk;
-    bool nearer = false;
+    // Every line that is not looked at is further off than this: see
+    // docs/land.md.
+    const std::int64_t max_distance = (cell_spacing * kParts * 85) / 100;
+    std::int64_t nearest = std::min(terrain.foot_distance, max_distance) / unit_size;
+    bool is_nearer = false;
     Spot foot;
     Spot foot_way;
-    for (const Beside& beside : kBeside) {
-        const Line& line = lines.line(column, row, beside.east, beside.south);
-        if (line.way == kNowhere) {
+    for (const Neighbour& beside : kNeighbours) {
+        const Line& line = lines.get_line(column, row, beside.east, beside.south);
+        if (line.direction == kNowhere) {
             continue;
         }
         const Spot first = {
             .x = (beside.east * spacing) + line.x,
             .z = (beside.south * spacing) + line.z,
         };
-        // If no part of the square it lies in is nearer than the nearest
-        // found so far, nor is any of it.
         Spot low = first;
         Spot high = first;
         Spot end = first;
@@ -1066,18 +943,19 @@ void MapLand::add_size(Lie& at, std::uint32_t east, std::uint32_t south, std::in
             low = {.x = std::min(low.x, end.x), .z = std::min(low.z, end.z)};
             high = {.x = std::max(high.x, end.x), .z = std::max(high.z, end.z)};
         }
-        const std::int64_t clear = std::max(
+        const std::int64_t box_distance = std::max(
             {low.x - here.x, here.x - high.x, low.z - here.z, here.z - high.z, std::int64_t{0}});
-        if (clear * kParts >= nearest) {
+        // Skip a line whose bounding box is already too far.
+        if (box_distance * kParts >= nearest) {
             continue;
         }
         Spot start = first;
         for (const Line::Stretch& part : line.stretches) {
             const Spot stretch = {.x = part.east, .z = part.south};
-            const Reach found = reach(here, start, stretch, part.length);
-            if (found.far < nearest) {
-                nearest = found.far;
-                nearer = true;
+            const Reach found = measure_reach(here, start, stretch, part.length);
+            if (found.distance < nearest) {
+                nearest = found.distance;
+                is_nearer = true;
                 foot = {
                     .x = start.x + ((stretch.x * found.along) / kAlong) - here.x,
                     .z = start.z + ((stretch.z * found.along) / kAlong) - here.z,
@@ -1087,88 +965,76 @@ void MapLand::add_size(Lie& at, std::uint32_t east, std::uint32_t south, std::in
             start = {.x = start.x + stretch.x, .z = start.z + stretch.z};
         }
     }
-    if (nearer) {
-        at.foot = {.x = foot.x * shrunk, .z = foot.z * shrunk};
-        at.foot_far = nearest * shrunk;
-        at.foot_way = foot_way;
+    if (is_nearer) {
+        terrain.foot = {.x = foot.x * unit_size, .z = foot.z * unit_size};
+        terrain.foot_distance = nearest * unit_size;
+        terrain.foot_direction = foot_way;
     }
-    at.near = std::min({at.near, at.foot_far, furthest});
-    at.height += (at.ridges * kSteep.at(static_cast<std::size_t>(size)) *
-                  rounded(at.near, apart, at.sharp)) /
-                 (spacings_ * (kParts / 2));
+    terrain.line_distance = std::min({terrain.line_distance, terrain.foot_distance, max_distance});
+    terrain.height += (terrain.ridges * kSteepness.at(static_cast<std::size_t>(size)) *
+                       compute_round_rise(terrain.line_distance, cell_spacing, terrain.sharp)) /
+                      (spacing_sum_ * (kParts / 2));
 }
 
-const MapLand::Tile& MapLand::tile(std::int32_t size, std::uint32_t column,
-                                   std::uint32_t row) const {
-    const unsigned bits = bits_ - (2U * static_cast<unsigned>(size));
+const MapLand::Tile& MapLand::get_tile(std::int32_t size, std::uint32_t column,
+                                       std::uint32_t row) const {
+    const unsigned bits = square_bits_ - (2U * static_cast<unsigned>(size));
     const std::uint32_t cells = std::uint32_t{1} << (kWorldBits - bits);
-    const std::uint32_t core = std::min(static_cast<std::uint32_t>(kCore), cells);
-    const std::uint32_t first_column = column & ~(core - 1U);
-    const std::uint32_t first_row = row & ~(core - 1U);
+    const std::uint32_t size_in_cells = std::min(static_cast<std::uint32_t>(kTileSize), cells);
+    const std::uint32_t first_column = column & ~(size_in_cells - 1U);
+    const std::uint32_t first_row = row & ~(size_in_cells - 1U);
     const std::uint64_t key = (static_cast<std::uint64_t>(size) << 56U) |
                               (std::uint64_t{first_row} << 28U) | first_column;
-    // Each thread remembers the tile it last used of each size, so that the
-    // heights of a stretch of ground are made without waiting on any other.
     struct Recent {
         std::uint64_t land = 0;
         std::uint64_t key = 0;
         std::shared_ptr<const Tile> tile;
     };
-    thread_local std::array<Recent, kMostSmaller + 1> recent;
+    // Each thread remembers its last tile of each size, to work without the
+    // lock.
+    thread_local std::array<Recent, kMaxSmallerSizes + 1> recent;
     Recent& last = recent.at(static_cast<std::size_t>(size));
     if (last.land == id_ && last.key == key) {
         return *last.tile;
     }
     std::shared_ptr<const Tile> found;
     {
-        const std::scoped_lock lock(kept_->mutex);
-        const auto kept = kept_->tiles.find(key);
-        if (kept != kept_->tiles.end()) {
+        const std::scoped_lock lock(tile_cache_->mutex);
+        const auto kept = tile_cache_->tiles.find(key);
+        if (kept != tile_cache_->tiles.end()) {
             found = kept->second;
         }
     }
     if (!found) {
-        // Made without holding anything, since making it asks for tiles of
-        // the sizes above. Two threads may make the same tile: they make
-        // the same thing, and one of the two is kept.
-        std::shared_ptr<const Tile> made = make_tile(size, first_column, first_row);
-        const std::scoped_lock lock(kept_->mutex);
-        if (kept_->tiles.size() >= kMostKept) {
-            kept_->tiles.clear();
+        // Made without the lock, since it asks for tiles of the sizes above.
+        // Two threads may make the same tile, and one is kept.
+        std::shared_ptr<const Tile> new_tile = make_tile(size, first_column, first_row);
+        const std::scoped_lock lock(tile_cache_->mutex);
+        if (tile_cache_->tiles.size() >= kMaxTiles) {
+            tile_cache_->tiles.clear();
         }
-        found = kept_->tiles.emplace(key, std::move(made)).first->second;
+        found = tile_cache_->tiles.emplace(key, std::move(new_tile)).first->second;
     }
     last = {.land = id_, .key = key, .tile = std::move(found)};
     return *last.tile;
 }
 
-// The valleys of the map itself, for the squares of a tile.
-//
-// A valley runs from the water of its square to the water of the square that
-// water goes to, by way of a place on the edge between the two squares: 0.2
-// to 0.8 of the way along the edge, or the corner if the squares meet at
-// one. So a valley bends as it goes from square to square, and does not run
-// straight for as far as the map's water happens to keep to one way. And no
-// two valleys can cross: all that there is of any valley inside a square
-// runs between that square's water and its edge, and no two valleys leave by
-// the same place on the edge, as long as no two of the map's cross corner to
-// corner, which a sound map has none that do.
 std::shared_ptr<const MapLand::Tile> MapLand::make_map_tile(std::uint32_t column,
                                                             std::uint32_t row) const {
-    const Lattice lattice = lattice_of(bits_);
+    const Lattice lattice = make_lattice(square_bits_);
     const Squares squares = {
         .map = &map_,
-        .square = lattice.apart,
+        .square_size = lattice.cell_spacing,
         .spacing = lattice.spacing,
-        .shrunk = lattice.shrunk,
+        .unit_size = lattice.unit_size,
     };
-    const std::int32_t core = std::min(kCore, map_.across);
-    Tile tile{.column = column, .row = row, .across = core + (2 * kRim), .lines = {}};
-    tile.lines.reserve(static_cast<std::size_t>(tile.across) *
-                       static_cast<std::size_t>(tile.across));
-    for (std::int32_t k = -kRim; k < core + kRim; ++k) {
-        for (std::int32_t i = -kRim; i < core + kRim; ++i) {
-            tile.lines.push_back(squares.line(std::int64_t{column} + i, std::int64_t{row} + k));
+    const std::int32_t core = std::min(kTileSize, map_.size);
+    Tile tile{.column = column, .row = row, .width = core + (2 * kTileMargin), .lines = {}};
+    tile.lines.reserve(static_cast<std::size_t>(tile.width) * static_cast<std::size_t>(tile.width));
+    for (std::int32_t k = -kTileMargin; k < core + kTileMargin; ++k) {
+        for (std::int32_t i = -kTileMargin; i < core + kTileMargin; ++i) {
+            tile.lines.push_back(
+                squares.make_line(std::int64_t{column} + i, std::int64_t{row} + k));
         }
     }
     return std::make_shared<const Tile>(std::move(tile));
@@ -1179,68 +1045,67 @@ std::shared_ptr<const MapLand::Tile> MapLand::make_tile(std::int32_t size, std::
     if (size == 0) {
         return make_map_tile(column, row);
     }
-    const unsigned bits = bits_ - (2U * static_cast<unsigned>(size));
-    const Lattice lattice = lattice_of(bits);
-    const auto cells = static_cast<std::int32_t>(two_to(kWorldBits - bits));
-    const std::int32_t core = std::min(kCore, cells);
+    const unsigned bits = square_bits_ - (2U * static_cast<unsigned>(size));
+    const Lattice lattice = make_lattice(bits);
+    const auto cells = static_cast<std::int32_t>(get_power_of_two(kWorldBits - bits));
+    const std::int32_t core = std::min(kTileSize, cells);
     // Each size has places of its own.
     const std::uint64_t seed = chance::scramble(map_.seed + static_cast<std::uint64_t>(size));
 
-    // The place of every cell the tile has a line for, and of two more rings
-    // of cells round those.
-    const std::int32_t wide = core + (2 * (kRim + 2));
-    std::vector<Place> places(static_cast<std::size_t>(wide) * static_cast<std::size_t>(wide));
+    // Two more rings, for the directions of the outermost lines.
+    const std::int32_t width = core + (2 * (kTileMargin + 2));
+    std::vector<Place> places(static_cast<std::size_t>(width) * static_cast<std::size_t>(width));
     const auto place = [&](std::int32_t i, std::int32_t k) -> Place& {
-        return places[(static_cast<std::size_t>(k) * static_cast<std::size_t>(wide)) +
+        return places[(static_cast<std::size_t>(k) * static_cast<std::size_t>(width)) +
                       static_cast<std::size_t>(i)];
     };
-    const auto first_column = static_cast<std::int32_t>(column) - kRim - 2;
-    const auto first_row = static_cast<std::int32_t>(row) - kRim - 2;
-    for (std::int32_t k = 0; k < wide; ++k) {
-        for (std::int32_t i = 0; i < wide; ++i) {
-            const MapPlace mapped = smaller_place(seed, cells, first_column + i, first_row + k);
+    const auto first_column = static_cast<std::int32_t>(column) - kTileMargin - 2;
+    const auto first_row = static_cast<std::int32_t>(row) - kTileMargin - 2;
+    for (std::int32_t k = 0; k < width; ++k) {
+        for (std::int32_t i = 0; i < width; ++i) {
+            const MapPlace mapped = get_smaller_place(seed, cells, first_column + i, first_row + k);
             const auto east = static_cast<std::uint32_t>(mapped.x);
             const auto south = static_cast<std::uint32_t>(mapped.z);
             place(i, k).at = {
-                .x = (east & static_cast<std::uint32_t>(lattice.apart - 1)) / lattice.shrunk,
-                .z = (south & static_cast<std::uint32_t>(lattice.apart - 1)) / lattice.shrunk,
+                .x = (east & static_cast<std::uint32_t>(lattice.cell_spacing - 1)) /
+                     lattice.unit_size,
+                .z = (south & static_cast<std::uint32_t>(lattice.cell_spacing - 1)) /
+                     lattice.unit_size,
             };
-            place(i, k).lie = lie(east, south, size - 1);
+            place(i, k).terrain = compute_terrain(east, south, size - 1);
         }
     }
 
-    // Where the water of each place goes.
     const auto wrapped = [cells](std::int32_t cell) {
         return static_cast<std::uint64_t>(static_cast<std::uint32_t>(cell) &
                                           static_cast<std::uint32_t>(cells - 1));
     };
-    for (std::int32_t k = 1; k + 1 < wide; ++k) {
-        for (std::int32_t i = 1; i + 1 < wide; ++i) {
-            std::array<const Place*, 8> round{};
-            for (std::size_t way = 0; way < Map::kWays.size(); ++way) {
-                round.at(way) = &place(i + Map::kWays.at(way).east, k + Map::kWays.at(way).south);
+    for (std::int32_t k = 1; k + 1 < width; ++k) {
+        for (std::int32_t i = 1; i + 1 < width; ++i) {
+            std::array<const Place*, 8> neighbours{};
+            for (std::size_t way = 0; way < Map::kDirections.size(); ++way) {
+                neighbours.at(way) =
+                    &place(i + Map::kDirections.at(way).east, k + Map::kDirections.at(way).south);
             }
-            choose_way(place(i, k), round, lattice,
-                       chance::scramble(seed ^ chance::scramble((wrapped(first_row + k) << 32U) |
-                                                                wrapped(first_column + i))));
+            choose_direction(
+                place(i, k), neighbours, lattice,
+                chance::scramble(seed ^ chance::scramble((wrapped(first_row + k) << 32U) |
+                                                         wrapped(first_column + i))));
         }
     }
 
-    Tile tile{.column = column, .row = row, .across = core + (2 * kRim), .lines = {}};
-    tile.lines.reserve(static_cast<std::size_t>(tile.across) *
-                       static_cast<std::size_t>(tile.across));
-    for (std::int32_t k = 2; k + 2 < wide; ++k) {
-        for (std::int32_t i = 2; i + 2 < wide; ++i) {
+    Tile tile{.column = column, .row = row, .width = core + (2 * kTileMargin), .lines = {}};
+    tile.lines.reserve(static_cast<std::size_t>(tile.width) * static_cast<std::size_t>(tile.width));
+    for (std::int32_t k = 2; k + 2 < width; ++k) {
+        for (std::int32_t i = 2; i + 2 < width; ++i) {
             const Place& from = place(i, k);
-            // Which way the water goes on from where this place's water
-            // goes: along the bigger valley, or the way of the place it runs
-            // to.
-            Spot onward = from.lie.foot_way;
-            if (from.way < Map::kWays.size()) {
-                const Map::Way step = Map::kWays.at(from.way);
-                onward = place(i + step.east, k + step.south).goes;
+            // The way the water goes on from where this line ends.
+            Spot onward = from.terrain.foot_direction;
+            if (from.direction < Map::kDirections.size()) {
+                const Map::Direction step = Map::kDirections.at(from.direction);
+                onward = place(i + step.east, k + step.south).stretch;
             }
-            tile.lines.push_back(curved(from, onward, lattice));
+            tile.lines.push_back(make_curved_line(from, onward, lattice));
         }
     }
     return std::make_shared<const Tile>(std::move(tile));

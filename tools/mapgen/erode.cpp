@@ -22,7 +22,7 @@ float rock_softness(std::uint64_t seed, float bed, float lying, float cover) {
     }
     const auto height =
         static_cast<std::int64_t>(std::floor(double{bed} * double{land::kBedMetre}));
-    return land::hard_at(land::kGreatBeds, seed, height) ? 0.4F : 1.25F;
+    return land::is_hard_rock(land::kGreatBeds, seed, height) ? 0.4F : 1.25F;
 }
 
 void wear(const Grid& grid, const Flow& flow, const Land& land, const ErodeSettings& settings,

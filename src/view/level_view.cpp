@@ -41,16 +41,18 @@ std::vector<std::vector<world::Cell>> choose_land_tiles(const world::Land& land,
     std::vector<std::vector<world::Cell>> tiles(static_cast<std::size_t>(land.levels));
     land::LandLevel inner;
     for (std::int32_t level = 0; level < land.levels; ++level) {
-        const land::LandLevel drawn = land::land_level(land, level, center);
+        const land::LandLevel drawn = land::get_level_area(land, level, center);
         std::vector<world::Cell>& of_level = tiles[static_cast<std::size_t>(level)];
         if (land.levels == 1) {
             of_level.emplace_back(drawn.x, land.center.y, drawn.z);
             break;
         }
-        const std::int32_t tile = land::kLandTile * drawn.block;
-        const std::int32_t hole = level > 0 ? inner.blocks * inner.block : 0;
-        for (std::int32_t x = drawn.x; x < drawn.x + (drawn.blocks * drawn.block); x += tile) {
-            for (std::int32_t z = drawn.z; z < drawn.z + (drawn.blocks * drawn.block); z += tile) {
+        const std::int32_t tile = land::kLandTile * drawn.block_size;
+        const std::int32_t hole = level > 0 ? inner.block_count * inner.block_size : 0;
+        for (std::int32_t x = drawn.x; x < drawn.x + (drawn.block_count * drawn.block_size);
+             x += tile) {
+            for (std::int32_t z = drawn.z; z < drawn.z + (drawn.block_count * drawn.block_size);
+                 z += tile) {
                 const bool in_hole =
                     x >= inner.x && x < inner.x + hole && z >= inner.z && z < inner.z + hole;
                 if (!in_hole) {
@@ -67,14 +69,14 @@ namespace {
 
 render::MeshData make_tile(const world::Land& land, const TileKey& wanted) {
     const auto level = static_cast<std::int32_t>(wanted.level);
-    const land::LandLevel drawn = land::land_level(land, level, land.center);
+    const land::LandLevel drawn = land::get_level_area(land, level, land.center);
     const bool is_only_level = land.levels == 1;
     const LandPatch patch{
         .land = land,
         .x = wanted.corner.x,
         .z = wanted.corner.z,
-        .block_count = is_only_level ? drawn.blocks : land::kLandTile,
-        .block_size = drawn.block,
+        .block_count = is_only_level ? drawn.block_count : land::kLandTile,
+        .block_size = drawn.block_size,
         .has_far_form = level + 1 < land.levels,
         .has_neighbours = !is_only_level,
         // With distance, hollows would open and close as the block size
@@ -262,7 +264,7 @@ void release_old_tiles(render::Renderer& renderer, const world::Land& land, Leve
     meshes.ground_levels.resize(tiles.size());
     for (std::size_t level = 0; level < tiles.size(); ++level) {
         LevelMeshes::GroundLevel& ground = meshes.ground_levels[level];
-        ground.area = land::land_level(land, static_cast<std::int32_t>(level), center);
+        ground.area = land::get_level_area(land, static_cast<std::int32_t>(level), center);
         const std::set<world::Cell> wanted(tiles[level].begin(), tiles[level].end());
         std::vector<LevelMeshes::Tile> kept;
         for (const LevelMeshes::Tile& tile : ground.tiles) {
@@ -352,8 +354,9 @@ void rebuild_tiles(render::Renderer& renderer, const world::Land& land, LevelMes
                    const world::Box& area) {
     for (std::size_t level = 0; level < meshes.ground_levels.size(); ++level) {
         const LevelMeshes::GroundLevel& ground = meshes.ground_levels[level];
-        const std::int32_t width = land.levels == 1 ? ground.area.blocks * ground.area.block
-                                                    : land::kLandTile * ground.area.block;
+        const std::int32_t width = land.levels == 1
+                                       ? ground.area.block_count * ground.area.block_size
+                                       : land::kLandTile * ground.area.block_size;
         for (const LevelMeshes::Tile& tile : ground.tiles) {
             if (tile.corner.x < area.low.x + area.size.x && area.low.x < tile.corner.x + width &&
                 tile.corner.z < area.low.z + area.size.z && area.low.z < tile.corner.z + width) {
@@ -460,8 +463,9 @@ void rebuild_land(render::Renderer& renderer, const world::Level& level,
         for (std::size_t level_index = 0; level_index < meshes->ground_levels.size();
              ++level_index) {
             const LevelMeshes::GroundLevel& ground = meshes->ground_levels[level_index];
-            const std::int32_t width = land.levels == 1 ? ground.area.blocks * ground.area.block
-                                                        : land::kLandTile * ground.area.block;
+            const std::int32_t width = land.levels == 1
+                                           ? ground.area.block_count * ground.area.block_size
+                                           : land::kLandTile * ground.area.block_size;
             for (const LevelMeshes::Tile& tile : ground.tiles) {
                 if (tile.corner.x < area.low.x + area.size.x &&
                     area.low.x < tile.corner.x + width &&
@@ -505,7 +509,7 @@ void update_land(render::Renderer& renderer, const world::Level& level, LevelMes
         }
         meshes.pending.reset();
     }
-    if (land::land_level(land, 0, focus) == land::land_level(land, 0, meshes.center)) {
+    if (land::get_level_area(land, 0, focus) == land::get_level_area(land, 0, meshes.center)) {
         return;
     }
     std::vector<TileKey> wanted =
@@ -541,13 +545,13 @@ std::vector<render::FarForm> make_rings(const LevelMeshes& meshes, const world::
             };
             // The change ends one step before the edge, and starts after the
             // edge of the smaller size.
-            const std::int32_t reach = (ground.area.blocks * ground.area.block) / 2;
-            const std::int32_t below = (reach + (land::kLevelStep * ground.area.block)) / 2;
+            const std::int32_t reach = (ground.area.block_count * ground.area.block_size) / 2;
+            const std::int32_t below = (reach + (land::kLevelStep * ground.area.block_size)) / 2;
             far_form = render::FarForm{
                 .center = views(focus),
                 .start = std::max(cells(reach) * kFarFormStart, cells(below)),
-                .end = cells(reach - (land::kLevelStep * ground.area.block)),
-                .shift = cells(2 * ground.area.block),
+                .end = cells(reach - (land::kLevelStep * ground.area.block_size)),
+                .shift = cells(2 * ground.area.block_size),
             };
         }
         rings.push_back(far_form.value_or(render::FarForm{}));

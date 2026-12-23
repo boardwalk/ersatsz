@@ -236,15 +236,15 @@ Site placed_site(const world::Level& level) {
 
 // The made-up land, whose ground is made where the character is.
 Site land_site() {
-    world::Level level = land::trial_land(world::Cell(6000, 0, 2000), 768, 4, 11);
+    world::Level level = land::make_trial_level(world::Cell(6000, 0, 2000), 768, 4, 11);
     const world::Land land = level.land.value_or(world::Land{});
     return {
         .level = std::move(level),
         .ground =
             [land = world::Land(land)](world::Cell chunk) {
                 return sim::ChunkGround{
-                    .pieces = land::land_ground(land, chunk.x, chunk.z, world::kChunkCells,
-                                                world::kChunkCells),
+                    .pieces = land::make_ground_pieces(land, chunk.x, chunk.z, world::kChunkCells,
+                                                       world::kChunkCells),
                     .faces = {},
                 };
             },

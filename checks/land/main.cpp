@@ -88,7 +88,7 @@ std::optional<Options> parse_options(int argc, char** argv) {
             options.block = static_cast<int>(cells);
         } else if (name == "--levels") {
             options.levels = static_cast<int>(
-                std::clamp(std::strtol(value, nullptr, 10), 1L, long{land::kMostLandLevels}));
+                std::clamp(std::strtol(value, nullptr, 10), 1L, long{land::kMaxLandLevels}));
         } else {
             std::fprintf(stderr, "ersatsz-landcheck: unknown option %s\n", argv[i]);
             return std::nullopt;

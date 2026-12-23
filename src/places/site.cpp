@@ -58,7 +58,7 @@ constexpr std::int32_t align_up(std::int32_t value, std::int32_t step) {
 }
 
 std::int32_t get_ground_height(const world::Land& land, std::int32_t x, std::int32_t z) {
-    return land::land_top(land, world::make_position({x, 0, z}));
+    return land::get_ground_height(land, world::make_position({x, 0, z}));
 }
 
 struct HeightRange {
@@ -90,7 +90,7 @@ HeightRange measure_ground(const world::Land& land, world::Cell low, world::Cell
 HeightRange measure_surface(const world::Land& land, world::Cell low, world::Cell high) {
     const std::int32_t x = world::divide_down(low.x, land.block_size) * land.block_size;
     const std::int32_t z = world::divide_down(low.z, land.block_size) * land.block_size;
-    const land::LandFaces faces = land::land_faces(
+    const land::LandFaces faces = land::make_ground_faces(
         land, x, z, align_up(high.x - x, land.block_size), align_up(high.z - z, land.block_size));
     HeightRange range;
     const auto steps_per_metre = static_cast<float>(world::kStepsPerMetre);
@@ -113,7 +113,7 @@ bool has_wall(const world::Land& land, world::Cell low, world::Cell high) {
     const land::LandSquares squares(*land.map, x, z, columns, rows, land.block_size);
     for (std::int32_t i = 0; i < columns; ++i) {
         for (std::int32_t j = 0; j < rows; ++j) {
-            if (may_be_cut(squares.square(i, j, true), true)) {
+            if (should_cut(squares.make_square(i, j, true), true)) {
                 return true;
             }
         }
@@ -349,7 +349,7 @@ find_way_to_site(const world::Land& land, world::Cell from, const Site& site,
     }
     const world::Cell approach = get_cell(site.cutting.approach);
     std::optional<std::vector<world::Position>> path =
-        land::way_on_foot(land, from, {approach.x, 0, approach.z}, blocked, kMaxDetour);
+        land::find_path(land, from, {approach.x, 0, approach.z}, blocked, kMaxDetour);
     if (!path) {
         return std::nullopt;
     }
@@ -357,7 +357,7 @@ find_way_to_site(const world::Land& land, world::Cell from, const Site& site,
         // The path ends at the corner of a block, which could be below a wall
         // from the cutting.
         const world::Vec3 last = get_offset(path->back(), site.cutting.approach);
-        if (last.y > (land::kWayUp * std::hypot(last.x, last.z)) + land::kStepUp) {
+        if (last.y > (land::kMaxSlope * std::hypot(last.x, last.z)) + land::kMaxStep) {
             return std::nullopt;
         }
     }

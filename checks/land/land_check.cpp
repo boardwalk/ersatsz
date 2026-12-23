@@ -122,7 +122,7 @@ Square square_of(const land::LandLevel& drawn, world::Cell round) {
     return {
         .x = static_cast<double>(drawn.x - round.x) * kCell,
         .z = static_cast<double>(drawn.z - round.z) * kCell,
-        .across = static_cast<double>(drawn.blocks * drawn.block) * kCell,
+        .across = static_cast<double>(drawn.block_count * drawn.block_size) * kCell,
     };
 }
 
@@ -187,7 +187,7 @@ Open open_edges(const render::MeshData& mesh, const Square& tile, double shift, 
 }
 
 // How many triangles of a tile of a map's land are drawn and not stood on,
-// or stood on and not drawn: what is stood on is world::land_faces, and it
+// or stood on and not drawn: what is stood on is land::make_ground_faces, and it
 // should be the very triangles of the tile as it is near at hand. Triangles
 // that cover nothing are left out, and which way round one goes is not
 // looked at.
@@ -220,7 +220,7 @@ std::size_t unlike_stood_on(const world::Land& land, world::Cell corner, std::in
         }
         add(spots, 1);
     }
-    const land::LandFaces faces = land::land_faces(land, corner.x, corner.z, across, across);
+    const land::LandFaces faces = land::make_ground_faces(land, corner.x, corner.z, across, across);
     const double lift = static_cast<double>(faces.from.y) * kCell;
     for (const std::array<world::Vec3, 3>& triangle : faces.triangles) {
         std::array<Spot, 3> spots{};
@@ -258,9 +258,9 @@ struct Found {
 
 Found look_at(const world::Land& land, std::size_t level, const std::vector<world::Cell>& tiles) {
     const land::LandLevel drawn =
-        land::land_level(land, static_cast<std::int32_t>(level), land.center);
+        land::get_level_area(land, static_cast<std::int32_t>(level), land.center);
     // How far a whole share of a corner's far shift is: see level_view.cpp.
-    const double shift = static_cast<double>(2 * drawn.block) * kCell;
+    const double shift = static_cast<double>(2 * drawn.block_size) * kCell;
     const std::vector<Hole> holes = holes_of(land);
     Found found;
     for (const world::Cell corner : tiles) {
@@ -268,12 +268,12 @@ Found look_at(const world::Land& land, std::size_t level, const std::vector<worl
         const Square tile{
             .x = static_cast<double>(corner.x - land.center.x) * kCell,
             .z = static_cast<double>(corner.z - land.center.z) * kCell,
-            .across = static_cast<double>(land::kLandTile * drawn.block) * kCell,
+            .across = static_cast<double>(land::kLandTile * drawn.block_size) * kCell,
         };
         found.tiles += 1;
         found.triangles += mesh.indices.size() / 3;
         if (level == 0 && land.map != nullptr) {
-            found.unlike += unlike_stood_on(land, corner, land::kLandTile * drawn.block, mesh);
+            found.unlike += unlike_stood_on(land, corner, land::kLandTile * drawn.block_size, mesh);
         }
         for (std::size_t far = 0; far < 2; ++far) {
             Open open = open_edges(mesh, tile, shift, far == 1, holes);
@@ -391,12 +391,12 @@ bool check_land_surface(const world::Land& land) {
     bool right = true;
     for (std::size_t level = 0; level < found.size(); ++level) {
         const land::LandLevel drawn =
-            land::land_level(land, static_cast<std::int32_t>(level), land.center);
+            land::get_level_area(land, static_cast<std::int32_t>(level), land.center);
         const Square outside = square_of(drawn, land.center);
         const std::optional<Square> hole =
             level > 0
                 ? std::optional(square_of(
-                      land::land_level(land, static_cast<std::int32_t>(level) - 1, land.center),
+                      land::get_level_area(land, static_cast<std::int32_t>(level) - 1, land.center),
                       land.center))
                 : std::nullopt;
         const Found& here = found[level];
@@ -408,7 +408,7 @@ bool check_land_surface(const world::Land& land) {
         std::printf("blocks of %g m: %zu tiles, %zu triangles; edges with no opposite inside a "
                     "tile: %zu near, %zu far; between tiles: %zu near, %zu far; off the next size "
                     "along %.2f m of %.0f m; round holes: %zu\n",
-                    static_cast<double>(drawn.block) * kCell, here.tiles, here.triangles,
+                    static_cast<double>(drawn.block_size) * kCell, here.tiles, here.triangles,
                     here.open[0], here.open[1], between_near, between_far, to_next,
                     4.0 * outside.across, here.holed);
         right = right && here.open[0] == 0 && here.open[1] == 0 && between_near == 0 &&
@@ -427,7 +427,7 @@ bool check_land_surface(const world::Land& land) {
 bool check_world_land(const char* map_path, std::optional<world::Cell> start, int block,
                       int levels) {
     std::optional<land::Map> read = land::load_map(map_path);
-    if (!read || !land::makes_land(*read)) {
+    if (!read || !land::can_make_land(*read)) {
         return false;
     }
     const land::MapLand map(std::move(*read));
@@ -469,7 +469,7 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     }
     const world::Position feet = simulation.get_character(kWho).feet;
     const world::Cell cell = world::get_cell(feet);
-    const float top = static_cast<float>(land::land_top(*level.land, feet)) /
+    const float top = static_cast<float>(land::get_ground_height(*level.land, feet)) /
                       static_cast<float>(world::kStepsPerMetre);
     const float height = world::get_offset(world::make_position({cell.x, 0, cell.z}), feet).y;
     // On steep ground its feet are over the ground and not on it: it is the

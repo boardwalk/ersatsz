@@ -258,7 +258,7 @@ world::Cell choose_start_cell(const land::MapLand& map, std::uint64_t number, in
     // Ten metres above the sea.
     constexpr std::int32_t kDry = 10 * world::kStepsPerMetre;
     world::Cell cell(anywhere(), 0, anywhere());
-    for (int tries = 0; tries < 200 && map.height(cell.x, cell.z, 1024) < kDry; ++tries) {
+    for (int tries = 0; tries < 200 && map.get_height(cell.x, cell.z, 1024) < kDry; ++tries) {
         cell = world::Cell(anywhere(), 0, anywhere());
     }
     return cell;
@@ -324,8 +324,8 @@ std::optional<OpenedWorld> open_world(const land::MapLand& map, const WorldSetup
             return std::nullopt;
         }
     }
-    world::Level level = land::mapped_land(map, setup.start.value_or(kWorldStart), kLandReach,
-                                           setup.block, setup.levels);
+    world::Level level = land::make_map_level(map, setup.start.value_or(kWorldStart), kLandReach,
+                                              setup.block, setup.levels);
     if (!level.land) {
         return std::nullopt;
     }
@@ -836,7 +836,7 @@ void Host::add_baddie(const world::Position& near) {
     }
     const world::Cell beside = world::get_cell(world::add_offset(near, {6.0F, 0.0F, 4.0F}));
     const std::int32_t ground =
-        land::land_top(*level_.land, world::make_position({beside.x, 0, beside.z}));
+        land::get_ground_height(*level_.land, world::make_position({beside.x, 0, beside.z}));
     const world::Position at = world::make_position(
         {beside.x, world::divide_down(ground, world::kStepsPerCell) + 1, beside.z});
     send_to_partition(make_object_message("baddie", at, {{"walks", true}}));
@@ -1081,7 +1081,7 @@ void Host::choose_start(ActivePlayer& active) {
         const world::Cell from =
             preferred.value_or(choose_start_cell(*map_, player.number, attempt));
         const std::int32_t ground =
-            land::land_top(*level_.land, world::make_position({from.x, 0, from.z}));
+            land::get_ground_height(*level_.land, world::make_position({from.x, 0, from.z}));
         player.start = world::make_position(
             {from.x, world::divide_down(ground, world::kStepsPerCell) + 1, from.z});
         // Another player's sites may be there already.

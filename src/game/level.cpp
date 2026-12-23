@@ -48,22 +48,22 @@ std::optional<Level> make_world_land(const std::vector<std::int64_t>& with,
     constexpr std::int64_t kBiggestBlock = 16;
     if (with.size() != 5 || !is_between(with[1], -kHalfWorld, kHalfWorld) ||
         !is_between(with[2], -kHalfWorld, kHalfWorld) || !is_between(with[3], 1, kBiggestBlock) ||
-        !is_between(with[4], 1, land::kMostLandLevels)) {
+        !is_between(with[4], 1, land::kMaxLandLevels)) {
         return std::nullopt;
     }
     std::optional<land::Map> read = land::load_map(map_path.c_str());
-    if (!read || !land::makes_land(*read)) {
+    if (!read || !land::can_make_land(*read)) {
         return std::nullopt;
     }
     if (with[0] != 0) {
-        read = land::flattened(std::move(*read), kFlatLandHeight);
+        read = land::flatten(std::move(*read), kFlatLandHeight);
     }
     auto map = std::make_shared<const land::MapLand>(std::move(*read));
     const world::Cell start(static_cast<std::int32_t>(with[1]), 0,
                             static_cast<std::int32_t>(with[2]));
     world::Level level =
-        land::mapped_land(*map, start, kLandReach, static_cast<std::int32_t>(with[3]),
-                          static_cast<std::int32_t>(with[4]));
+        land::make_map_level(*map, start, kLandReach, static_cast<std::int32_t>(with[3]),
+                             static_cast<std::int32_t>(with[4]));
     if (!level.land) {
         return std::nullopt;
     }
@@ -102,12 +102,13 @@ std::optional<Level> make_level(const Recipe& recipe, const std::string& map_pat
         return make_generated_dungeon(recipe.parameters);
     }
     if (recipe.kind == kTrialLand && recipe.parameters.size() == 1 &&
-        is_between(recipe.parameters[0], 1, land::kMostLandLevels)) {
+        is_between(recipe.parameters[0], 1, land::kMaxLandLevels)) {
         // An arbitrary position.
         const auto levels = static_cast<std::int32_t>(recipe.parameters[0]);
         return Level{
-            .level = land::trial_land(world::Cell(6000, 0, 2000), levels == 1 ? 192 : kLandReach,
-                                      land::kLandBlock, levels),
+            .level =
+                land::make_trial_level(world::Cell(6000, 0, 2000), levels == 1 ? 192 : kLandReach,
+                                       land::kLandBlock, levels),
             .map = nullptr,
         };
     }

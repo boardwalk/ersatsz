@@ -56,7 +56,7 @@ struct WorldState {
 };
 
 // `start` is for new characters when nobody is playing. `block` and `levels`
-// are as in land::mapped_land.
+// are as in land::make_map_level.
 struct WorldSetup {
     std::optional<world::Cell> start;
     std::optional<std::filesystem::path> save_folder;

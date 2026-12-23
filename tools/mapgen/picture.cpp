@@ -342,8 +342,8 @@ Picture ground(const land::MapLand& land, const Frame& frame) {
     for_rows(wide, [&](std::int32_t first, std::int32_t last) {
         for (std::int32_t y = first - 1; y < last - 1; ++y) {
             for (std::int32_t x = -1; x <= canvas.across; ++x) {
-                height(x, y) = static_cast<float>(land.height(cells(x, frame.east),
-                                                              cells(y, frame.south), block)) /
+                height(x, y) = static_cast<float>(land.get_height(cells(x, frame.east),
+                                                                  cells(y, frame.south), block)) /
                                static_cast<float>(world::kStepsPerMetre);
             }
         }
@@ -400,7 +400,7 @@ Picture rocks(const Grid& grid, const land::Map& map, const Frame& frame) {
             return Colour{.red = 150, .green = 150, .blue = 160};
         }
         const std::int64_t height = (bed * land::kBedMetre * 65536) / map.bed_scale;
-        return land::hard_at(land::kGreatBeds, map.seed, height)
+        return land::is_hard_rock(land::kGreatBeds, map.seed, height)
                    ? Colour{.red = 110, .green = 60, .blue = 40}
                    : Colour{.red = 205, .green = 170, .blue = 125};
     });

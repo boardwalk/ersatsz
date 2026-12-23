@@ -34,9 +34,9 @@ std::optional<Room> make_room(const world::Land& land, const world::Box& area,
     bool first = true;
     for (std::int32_t x = 0; x < area.size.x + kSampleStep; x += kSampleStep) {
         for (std::int32_t z = 0; z < area.size.z + kSampleStep; z += kSampleStep) {
-            const std::int32_t height =
-                land::land_top(land, world::make_position({area.low.x + std::min(x, area.size.x), 0,
-                                                           area.low.z + std::min(z, area.size.z)}));
+            const std::int32_t height = land::get_ground_height(
+                land, world::make_position({area.low.x + std::min(x, area.size.x), 0,
+                                            area.low.z + std::min(z, area.size.z)}));
             room.lowest = first ? height : std::min(room.lowest, height);
             room.highest = first ? height : std::max(room.highest, height);
             first = false;

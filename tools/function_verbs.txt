@@ -37,6 +37,7 @@ copy
 count
 create
 cull
+cut
 decode
 decompress
 describe
@@ -59,6 +60,7 @@ fill
 filter
 find
 finish
+flatten
 flush
 fly
 follow

@@ -1927,9 +1927,8 @@ def check_seam() -> None:
     print(f"session code: {len(files)} files use only the seam")
 
 
-# The code converted to plain names and short comments, as the start of each
-# path. The rest is linted without those two rules until it is converted.
-CONVERTED = ("src/account/", "src/assets/", "src/bindings/", "src/bot/", "src/chance/", "src/client/", "src/dungeon/", "src/ease/", "src/fault/", "src/fetch/", "src/files/", "src/game/", "src/image/", "src/interface/", "src/logging/", "src/net/", "src/physics/", "src/places/", "src/record/", "src/render/", "src/seal/", "src/session/", "src/settings/", "src/sim/", "src/store/", "src/text/", "src/view/", "src/work/", "src/world/")
+# Code held to plain names and short comments, as the start of each path.
+PLAIN_CODE = ("src/",)
 
 # Yes-or-no functions may start with one of PREFIXES instead of a verb. Names
 # that a library or a base class chose are left alone.
@@ -1958,7 +1957,7 @@ def write_tidy_config(folder: Path) -> Path:
     listed = (ROOT / "tools" / "function_verbs.txt").read_text().splitlines()
     verbs = [line for line in listed if line and not line.startswith("#")]
     check = (
-        NAMING_CHECK.replace("PATHS", "|".join(CONVERTED))
+        NAMING_CHECK.replace("PATHS", "|".join(PLAIN_CODE))
         .replace("VERBS", "|".join(verbs))
         .replace("PREFIXES", "is|has|can|should")
     )
@@ -1969,7 +1968,7 @@ def write_tidy_config(folder: Path) -> Path:
 
 def check_comments() -> None:
     files = [path.relative_to(ROOT).as_posix() for path in source_files(".cpp", ".h")]
-    converted = [file for file in files if file.startswith(CONVERTED)]
+    converted = [file for file in files if file.startswith(PLAIN_CODE)]
     run([sys.executable, "tools/check_comments.py", *converted])
 
 

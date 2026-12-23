@@ -33,9 +33,9 @@ class GroundGrid {
 public:
     GroundGrid(const land::MapLand& map, std::int32_t x, std::int32_t z, std::int32_t blocks,
                std::int32_t block)
-        : map_(&map), beds_(map.bedding(block)), block_count_(blocks), block_size_(block),
-          sheet_(land::land_corners(map, x - block, z - block, (blocks + 2) * block,
-                                    (blocks + 2) * block, block)) {
+        : map_(&map), beds_(map.get_bedding(block)), block_count_(blocks), block_size_(block),
+          sheet_(land::make_corner_sheet(map, x - block, z - block, (blocks + 2) * block,
+                                         (blocks + 2) * block, block)) {
         normals_.reserve(static_cast<std::size_t>(blocks + 1) *
                          static_cast<std::size_t>(blocks + 1));
         for (std::int32_t i = 0; i <= blocks; ++i) {
@@ -52,7 +52,7 @@ public:
     }
 
     [[nodiscard]] bool has_beds() const {
-        return sheet_.grounds.front().beds;
+        return sheet_.grounds.front().has_beds;
     }
     [[nodiscard]] const land::Bedding& get_beds() const {
         return beds_;
@@ -63,7 +63,7 @@ public:
 
     [[nodiscard]] std::int32_t get_steps(std::int32_t i, std::int32_t j,
                                          land::Terrace terrace) const {
-        return land::terrace_top(*map_, beds_, get_ground(i, j), terrace);
+        return land::get_terrace_top(*map_, beds_, get_ground(i, j), terrace);
     }
     [[nodiscard]] float get_height(std::int32_t i, std::int32_t j, land::Terrace terrace) const {
         return convert_to_metres(get_steps(i, j, terrace));
@@ -133,9 +133,9 @@ public:
                            static_cast<std::size_t>(patch.block_count + 1));
             for (std::int32_t i = 0; i <= patch.block_count; ++i) {
                 for (std::int32_t j = 0; j <= patch.block_count; ++j) {
-                    rises_.push_back(
-                        land::bed_rise(fine_.get_ground(i - 1, j), fine_.get_ground(i + 1, j),
-                                       fine_.get_ground(i, j - 1), fine_.get_ground(i, j + 1)));
+                    rises_.push_back(land::compute_bed_rise(
+                        fine_.get_ground(i - 1, j), fine_.get_ground(i + 1, j),
+                        fine_.get_ground(i, j - 1), fine_.get_ground(i, j + 1)));
                 }
             }
         }
@@ -194,12 +194,16 @@ private:
             is_known_.resize(coarse_squares_.size());
         }
         if (!is_known_[at]) {
-            land::LandSquare square{.corners = {}, .rise = {}, .block = coarse.get_block_size()};
+            land::LandSquare square{
+                .corners = {},
+                .rise = {},
+                .block_size = coarse.get_block_size(),
+            };
             for (std::size_t corner = 0; corner < 4; ++corner) {
                 square.corners.at(corner) =
                     &coarse.get_ground(k + kCorner.at(corner)[0], l + kCorner.at(corner)[1]);
             }
-            if (land::may_be_cut(square, false)) {
+            if (land::should_cut(square, false)) {
                 coarse_squares_[at].emplace(CoarseSquare{
                     .walls = land::SquareWalls(map_, square),
                     .cut = land::cut_square(map_, square, false),
@@ -229,7 +233,7 @@ private:
                 }
                 continue;
             }
-            if (const std::optional<land::CutHeights> at = land::heights_at(
+            if (const std::optional<land::CutHeights> at = land::find_heights(
                     part, static_cast<float>(place.x), static_cast<float>(place.z))) {
                 return at->top / static_cast<float>(world::kStepsPerMetre);
             }
@@ -311,8 +315,8 @@ private:
         if (coarse.has_beds()) {
             if (CoarseSquare* bigger = find_coarse_square(coarse, k, l)) {
                 place = part.edge != nullptr
-                            ? bigger->walls.nearest(place.x, place.z, *part.edge, part.top)
-                            : bigger->walls.nearest(place.x, place.z, part.terrace);
+                            ? bigger->walls.find_nearest(place.x, place.z, *part.edge, part.top)
+                            : bigger->walls.find_nearest(place.x, place.z, part.terrace);
                 drawn = find_drawn_height(bigger->cut, place);
             } else {
                 place.terrace = coarse.get_ground(k, l).terrace;
@@ -354,8 +358,8 @@ private:
             }
             const auto [low, high] = std::ranges::minmax_element(terraces);
             terrace_drawn = std::clamp(
-                coarse.get_beds().small ? terrace : land::Terrace{.great = terrace.great}, *low,
-                *high);
+                coarse.get_beds().has_small_beds ? terrace : land::Terrace{.great = terrace.great},
+                *low, *high);
         }
         std::array<std::int32_t, 4> tops{};
         for (std::size_t corner = 0; corner < 4; ++corner) {
@@ -367,7 +371,7 @@ private:
             (world::divide_down(patch_.x, block) + k + world::divide_down(patch_.z, block) + l) %
                 2 ==
             0;
-        return get_ground_color(land::ground_surface(tops, block), is_light);
+        return get_ground_color(land::choose_surface(tops, block), is_light);
     }
 
     [[nodiscard]] Point make_point(std::int64_t x, std::int64_t z, float height,
@@ -436,11 +440,11 @@ private:
     }
 
     void add_square(std::int32_t i, std::int32_t j) {
-        if (land::in_hole(patch_.land, patch_.x + (i * patch_.block_size),
-                          patch_.z + (j * patch_.block_size), patch_.block_size)) {
+        if (land::is_in_hole(patch_.land, patch_.x + (i * patch_.block_size),
+                             patch_.z + (j * patch_.block_size), patch_.block_size)) {
             return;
         }
-        land::LandSquare square{.corners = {}, .rise = {}, .block = patch_.block_size};
+        land::LandSquare square{.corners = {}, .rise = {}, .block_size = patch_.block_size};
         for (std::size_t corner = 0; corner < 4; ++corner) {
             const std::int32_t at_i = i + kCorner.at(corner)[0];
             const std::int32_t at_j = j + kCorner.at(corner)[1];
@@ -451,7 +455,7 @@ private:
                                world::divide_down(patch_.z, patch_.block_size) + j) %
                                   2 ==
                               0;
-        if (!land::may_be_cut(square, patch_.has_hollows)) {
+        if (!land::should_cut(square, patch_.has_hollows)) {
             add_slope(i, j, is_light);
             return;
         }
@@ -479,7 +483,7 @@ private:
             middle_normal = middle_normal + normals.at(corner);
         }
         const render::Color color =
-            get_ground_color(land::ground_surface(steps, patch_.block_size), is_light);
+            get_ground_color(land::choose_surface(steps, patch_.block_size), is_light);
         const render::Color far_color = coarse_ ? get_far_color(*coarse_, i, j, terrace) : color;
         const bool ridge_nw_se = steps[0] + steps[3] >= steps[1] + steps[2];
         const float middle =
@@ -525,12 +529,12 @@ private:
             // On an edge, the ground is at the top or the foot of a wall. If
             // the wall has no height, both are the foot.
             Part top{.terrace = part.terrace};
-            Part under{.terrace = part.under};
+            Part under{.terrace = part.terrace_below};
             if (node.edge >= 0) {
                 const land::BedEdge& edge = cut.edges[static_cast<std::size_t>(node.edge)];
                 if (edge.above == part.terrace) {
-                    top = {.terrace = part.terrace, .edge = &edge, .top = edge.lip != edge.foot};
-                    under = {.terrace = part.under, .edge = &edge, .top = false};
+                    top = {.terrace = part.terrace, .edge = &edge, .top = edge.top != edge.foot};
+                    under = {.terrace = part.terrace_below, .edge = &edge, .top = false};
                 } else if (edge.below == part.terrace) {
                     top = {.terrace = part.terrace, .edge = &edge, .top = false};
                 }
@@ -540,7 +544,7 @@ private:
                        color, far_color);
             // The far form has no hollows. Their floor and roof join the
             // terrace below.
-            if (part.hollow) {
+            if (part.has_hollow) {
                 floor.push_back(make_point(x, z, convert_to_metres(node.floor), {}, under));
                 roof.push_back(make_point(x, z, convert_to_metres(node.roof), {}, under));
             }
@@ -569,20 +573,20 @@ private:
         };
         // `from` is the corner where the triangles start.
         std::vector<Point> corners = {
-            at(0, wall.low[0], wall.low_on, false),
-            at(1, wall.low[1], wall.low_on, false),
+            at(0, wall.low[0], wall.low_terrace, false),
+            at(1, wall.low[1], wall.low_terrace, false),
         };
         std::size_t from = 0;
-        if (wall.divided[1] != wall.low[1]) {
+        if (wall.split[1] != wall.low[1]) {
             from = corners.size();
-            corners.push_back(at(1, wall.divided[1], wall.low_on, false));
+            corners.push_back(at(1, wall.split[1], wall.low_terrace, false));
         }
-        corners.push_back(at(1, wall.high[1], wall.high_on, true));
+        corners.push_back(at(1, wall.high[1], wall.high_terrace, true));
         const std::size_t top_of_first = corners.size();
-        corners.push_back(at(0, wall.high[0], wall.high_on, true));
-        if (wall.divided[0] != wall.low[0]) {
+        corners.push_back(at(0, wall.high[0], wall.high_terrace, true));
+        if (wall.split[0] != wall.low[0]) {
             from = corners.size();
-            corners.push_back(at(0, wall.divided[0], wall.low_on, false));
+            corners.push_back(at(0, wall.split[0], wall.low_terrace, false));
         }
         // Only skips walls that are exactly flat. Skipping nearly flat ones
         // would leave gaps.

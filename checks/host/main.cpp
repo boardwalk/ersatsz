@@ -2434,12 +2434,12 @@ int run(const char* map_path) {
     checks_bytes();
     checks_transport();
     std::optional<land::Map> read = land::load_map(map_path);
-    if (!read || !land::makes_land(*read)) {
+    if (!read || !land::can_make_land(*read)) {
         std::printf("FAILED: %s is not a map that makes land\n", map_path);
         return 1;
     }
     // Level, as the world scene has it until land is made for the game.
-    const auto map = std::make_shared<const land::MapLand>(land::flattened(std::move(*read), 100));
+    const auto map = std::make_shared<const land::MapLand>(land::flatten(std::move(*read), 100));
     check::Folder keep("hostcheck");
     checks_parts(map);
     checks_world(map, keep.path(), map_path);

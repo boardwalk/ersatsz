@@ -19,7 +19,7 @@ namespace landcheck {
 // has there.
 //
 // For the land of a map it also checks that what is stood on is what is
-// drawn: that the surface the world gives for the ground, world::land_faces,
+// drawn: that the surface the world gives for the ground, land::make_ground_faces,
 // is triangle for triangle the nearest blocks' tiles.
 //
 // Round the land's holes the surface is meant to have an edge: edges along

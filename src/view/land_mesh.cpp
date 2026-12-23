@@ -82,12 +82,12 @@ public:
     LandMesher(const LandPatch& patch, world::Cell origin)
         : patch_(patch), origin_(origin), blocks_(patch.block_count),
           // One more block on each side, for the normals at the edge.
-          fine_(land::land_sheet(patch.land, patch.x - patch.block_size, patch.z - patch.block_size,
+          fine_(land::make_sheet(patch.land, patch.x - patch.block_size, patch.z - patch.block_size,
                                  (patch.block_count + 2) * patch.block_size,
                                  (patch.block_count + 2) * patch.block_size, patch.block_size,
                                  patch.has_hollows)) {
         if (patch.has_far_form) {
-            coarse_ = land::land_sheet(
+            coarse_ = land::make_sheet(
                 patch.land, patch.x - (2 * patch.block_size), patch.z - (2 * patch.block_size),
                 (patch.block_count + 4) * patch.block_size,
                 (patch.block_count + 4) * patch.block_size, 2 * patch.block_size, false);

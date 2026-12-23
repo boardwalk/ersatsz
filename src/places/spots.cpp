@@ -28,7 +28,8 @@ const SiteKind* find_kind(std::string_view name) {
 }
 
 std::vector<Spot> SpotSearch::find_spots() const {
-    const std::int32_t ground = land::land_top(land, world::make_position({from.x, 0, from.z}));
+    const std::int32_t ground =
+        land::get_ground_height(land, world::make_position({from.x, 0, from.z}));
     const float eye =
         (static_cast<float>(ground) / static_cast<float>(world::kStepsPerMetre)) + kEyeHeight;
     std::vector<Spot> spots;

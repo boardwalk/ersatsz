@@ -90,7 +90,7 @@ const settings::Boolean kHdr(kScreen, "hdr", true,
                              "send the screen HDR where the desktop has HDR on for it;\n"
                              "false for 8-bit sRGB always");
 const settings::Number kLandLevels(kScreen, "land_levels", static_cast<float>(land::kLandLevels),
-                                   1.0F, static_cast<float>(land::kMostLandLevels),
+                                   1.0F, static_cast<float>(land::kMaxLandLevels),
                                    "how far the land is drawn, in sizes of block: the first\n"
                                    "reaches 384 m and each after it twice as far, so 11\n"
                                    "reaches 393 km and each one fewer half as far",

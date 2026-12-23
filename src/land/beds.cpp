@@ -9,201 +9,192 @@ namespace land {
 
 namespace {
 
-std::int64_t floor_div(std::int64_t value, std::int64_t by) {
+std::int64_t divide_down(std::int64_t value, std::int64_t by) {
     const std::int64_t whole = value / by;
     return (value % by != 0 && (value < 0) != (by < 0)) ? whole - 1 : whole;
 }
 
-// The smooth ground is taken for this much higher than it is, so that the
-// ground with its beds is as often above the smooth ground as below it: half
-// of what a hard bed is thick, on the whole.
-std::int64_t lift(const BedStack& stack) {
-    return (stack.least + stack.most) / 4;
+// Raises the smooth ground so that the bedded ground is as often above it as
+// below.
+std::int64_t get_lift(const BedStack& stack) {
+    return (stack.min_thickness + stack.max_thickness) / 4;
 }
 
-// How high the hollow under a hard bed is: no more than a third of the soft
-// rock there is sure to be under it.
-std::int64_t hollow_under(const BedStack& stack, std::int64_t thick, Hollows hollows) {
-    if (thick == 0) {
+std::int64_t get_hollow_height(const BedStack& stack, std::int64_t thickness, Hollows hollows) {
+    if (thickness == 0) {
         return 0;
     }
-    return std::min(std::clamp(thick / 4, hollows.least, hollows.most),
-                    (stack.period - stack.most) / 3);
+    return std::min(std::clamp(thickness / 4, hollows.min_height, hollows.max_height),
+                    // At most a third of the soft rock that is sure to be
+                    // there.
+                    (stack.period - stack.max_thickness) / 3);
 }
 
 } // namespace
 
-std::int64_t hard_bed(const BedStack& stack, std::uint64_t seed, std::int64_t period) {
+std::int64_t get_bed_thickness(const BedStack& stack, std::uint64_t seed, std::int64_t period) {
     const std::uint64_t chances =
         chance::scramble((seed * 31) + stack.salt + (static_cast<std::uint64_t>(period) * 7919));
-    if ((chances & 0xffU) >= stack.often) {
+    if ((chances & 0xffU) >= stack.frequency) {
         return 0;
     }
     const auto chance = static_cast<std::int64_t>((chances >> 8U) & 0xffffU);
-    return stack.least + (((stack.most - stack.least) * chance) / 65536);
+    return stack.min_thickness + (((stack.max_thickness - stack.min_thickness) * chance) / 65536);
 }
 
-bool hard_at(const BedStack& stack, std::uint64_t seed, std::int64_t height) {
-    const std::int64_t period = floor_div(height, stack.period);
-    const std::int64_t up = height - (period * stack.period);
-    return up >= stack.period - hard_bed(stack, seed, period);
+bool is_hard_rock(const BedStack& stack, std::uint64_t seed, std::int64_t height) {
+    const std::int64_t period = divide_down(height, stack.period);
+    const std::int64_t height_in_period = height - (period * stack.period);
+    return height_in_period >= stack.period - get_bed_thickness(stack, seed, period);
 }
 
 namespace {
 
-// The ground of a period of a stack, `up` above the period's bottom in the
-// smooth ground's measure, which may be below nothing or above the period.
-//
-// The top of the bed below is left nearly level: the ground climbs a tenth
-// of the bed's thickness while the smooth ground climbs all of it and that
-// tenth. From there it climbs evenly to the floor of the hollow under the
-// bed above, where the smooth ground comes to the top of the period.
-std::int64_t climbed(const BedStack& stack, std::uint64_t seed, std::int64_t period,
-                     std::int64_t up, Hollows hollows) {
-    // The hard bed just under this period, whose top is the bottom of it,
-    // and the one at the top of it.
-    const std::int64_t under = hard_bed(stack, seed, period - 1);
-    const std::int64_t over = hard_bed(stack, seed, period);
-    const std::int64_t shelf = under / 10;
-    const std::int64_t shelf_ends = under + shelf;
-    const std::int64_t foot = stack.period - over - hollow_under(stack, over, hollows);
-    if (shelf_ends > 0 && up < shelf_ends) {
-        return floor_div(shelf * up, shelf_ends);
+// Climbs a tenth of the lower bed's thickness over its nearly level top, then
+// evenly to the floor of the hollow under the bed above.
+std::int64_t compute_climb(const BedStack& stack, std::uint64_t seed, std::int64_t period,
+                           std::int64_t height_in_period, Hollows hollows) {
+    const std::int64_t bed_below = get_bed_thickness(stack, seed, period - 1);
+    const std::int64_t bed_above = get_bed_thickness(stack, seed, period);
+    const std::int64_t shelf = bed_below / 10;
+    const std::int64_t shelf_ends = bed_below + shelf;
+    const std::int64_t foot =
+        stack.period - bed_above - get_hollow_height(stack, bed_above, hollows);
+    if (shelf_ends > 0 && height_in_period < shelf_ends) {
+        return divide_down(shelf * height_in_period, shelf_ends);
     }
-    return shelf + floor_div((up - shelf_ends) * (foot - shelf), stack.period - shelf_ends);
+    return shelf +
+           divide_down((height_in_period - shelf_ends) * (foot - shelf), stack.period - shelf_ends);
 }
 
 } // namespace
 
-Stepped stepped(const BedStack& stack, std::uint64_t seed, std::int64_t smooth, Hollows hollows) {
-    const std::int64_t lifted = smooth + lift(stack);
-    Stepped found;
-    found.period = floor_div(lifted, stack.period);
+BeddedGround compute_bedded_ground(const BedStack& stack, std::uint64_t seed, std::int64_t smooth,
+                                   Hollows hollows) {
+    const std::int64_t lifted_height = smooth + get_lift(stack);
+    BeddedGround found;
+    found.period = divide_down(lifted_height, stack.period);
     const std::int64_t bottom = found.period * stack.period;
-    const std::int64_t up = lifted - bottom;
-    found.height = bottom + climbed(stack, seed, found.period, up, hollows);
-    found.above_bottom = up;
-    const std::int64_t under = hard_bed(stack, seed, found.period - 1);
-    if (under > 0) {
-        found.bedded = true;
-        found.bed_bottom = bottom - under;
-        found.bed_thick = under;
-        found.above = up;
-        found.hollow = hollow_under(stack, under, hollows);
+    const std::int64_t height_in_period = lifted_height - bottom;
+    found.height = bottom + compute_climb(stack, seed, found.period, height_in_period, hollows);
+    found.above_bottom = height_in_period;
+    const std::int64_t bed_below = get_bed_thickness(stack, seed, found.period - 1);
+    if (bed_below > 0) {
+        found.has_bed = true;
+        found.bed_bottom = bottom - bed_below;
+        found.bed_thickness = bed_below;
+        found.above_bed = height_in_period;
+        found.hollow_height = get_hollow_height(stack, bed_below, hollows);
     }
     return found;
 }
 
-std::int64_t stepped_in(const BedStack& stack, std::uint64_t seed, std::int64_t period,
-                        std::int64_t smooth, Hollows hollows) {
+std::int64_t compute_bedded_height(const BedStack& stack, std::uint64_t seed, std::int64_t period,
+                                   std::int64_t smooth, Hollows hollows) {
     const std::int64_t bottom = period * stack.period;
-    return bottom + climbed(stack, seed, period, smooth + lift(stack) - bottom, hollows);
+    return bottom + compute_climb(stack, seed, period, smooth + get_lift(stack) - bottom, hollows);
 }
 
-Terrace terrace_at(const Bedding& beds, std::int64_t smooth) {
-    const Stepped great = stepped(kGreatBeds, beds.seed, smooth, beds.hollows);
+Terrace find_terrace(const Bedding& beds, std::int64_t smooth) {
+    const BeddedGround great = compute_bedded_ground(kGreatBeds, beds.seed, smooth, beds.hollows);
     return {
         .great = great.period,
-        .small = beds.small ? floor_div(great.height + lift(kSmallBeds), kSmallBeds.period) : 0,
+        .small = beds.has_small_beds
+                     ? divide_down(great.height + get_lift(kSmallBeds), kSmallBeds.period)
+                     : 0,
     };
 }
 
-std::int64_t terrace_ground(const Bedding& beds, Terrace terrace, std::int64_t smooth) {
+std::int64_t get_terrace_height(const Bedding& beds, Terrace terrace, std::int64_t smooth) {
     const std::int64_t great =
-        stepped_in(kGreatBeds, beds.seed, terrace.great, smooth, beds.hollows);
-    return beds.small ? stepped_in(kSmallBeds, beds.seed, terrace.small, great, beds.hollows)
-                      : great;
+        compute_bedded_height(kGreatBeds, beds.seed, terrace.great, smooth, beds.hollows);
+    return beds.has_small_beds
+               ? compute_bedded_height(kSmallBeds, beds.seed, terrace.small, great, beds.hollows)
+               : great;
 }
 
 namespace {
 
-// The edge between the terrace the smooth ground is on at `at - 1` and the
-// one it is on at `at`.
-BedEdge edge_at(const Bedding& beds, std::int64_t at) {
+// `height` is the lowest smooth ground on the upper terrace.
+BedEdge make_edge(const Bedding& beds, std::int64_t at) {
     BedEdge edge{
-        .at = at,
-        .below = terrace_at(beds, at - 1),
-        .above = terrace_at(beds, at),
+        .height = at,
+        .below = find_terrace(beds, at - 1),
+        .above = find_terrace(beds, at),
     };
-    edge.foot = terrace_ground(beds, edge.below, at);
-    edge.lip = terrace_ground(beds, edge.above, at);
-    edge.great = edge.above.great != edge.below.great;
-    const BedStack& stack = edge.great ? kGreatBeds : kSmallBeds;
-    const std::int64_t period = edge.great ? edge.below.great : edge.below.small;
+    edge.foot = get_terrace_height(beds, edge.below, at);
+    edge.top = get_terrace_height(beds, edge.above, at);
+    edge.is_great = edge.above.great != edge.below.great;
+    const BedStack& stack = edge.is_great ? kGreatBeds : kSmallBeds;
+    const std::int64_t period = edge.is_great ? edge.below.great : edge.below.small;
     edge.chance =
         static_cast<std::uint32_t>(chance::scramble((beds.seed * 131) + (stack.salt * 17) +
                                                     (static_cast<std::uint64_t>(period) * 104729)) &
                                    0xffffU);
-    if (edge.great) {
-        // The bottom of the great bed, as the small beds leave it.
+    if (edge.is_great) {
         const std::int64_t bottom = (edge.above.great * kGreatBeds.period) -
-                                    hard_bed(kGreatBeds, beds.seed, edge.below.great);
-        edge.roof =
-            beds.small ? stepped(kSmallBeds, beds.seed, bottom, beds.hollows).height : bottom;
+                                    get_bed_thickness(kGreatBeds, beds.seed, edge.below.great);
+        edge.roof = beds.has_small_beds
+                        ? compute_bedded_ground(kSmallBeds, beds.seed, bottom, beds.hollows).height
+                        : bottom;
     } else {
         edge.roof = (edge.above.small * kSmallBeds.period) -
-                    hard_bed(kSmallBeds, beds.seed, edge.below.small);
+                    get_bed_thickness(kSmallBeds, beds.seed, edge.below.small);
     }
-    // A wall has its foot at the bottom and its top at the top, however the
-    // numbers were rounded; and with no bed there is no wall.
-    edge.lip = std::max(edge.lip, edge.foot);
-    edge.roof = std::clamp(edge.roof, edge.foot, edge.lip);
+    // Rounding must not turn a wall upside down.
+    edge.top = std::max(edge.top, edge.foot);
+    edge.roof = std::clamp(edge.roof, edge.foot, edge.top);
     return edge;
 }
 
 } // namespace
 
-std::vector<BedEdge> bed_edges(const Bedding& beds, std::int64_t from, std::int64_t to) {
+std::vector<BedEdge> find_bed_edges(const Bedding& beds, std::int64_t from, std::int64_t to) {
     std::vector<BedEdge> edges;
-    const Terrace last = terrace_at(beds, to);
-    Terrace on = terrace_at(beds, from);
-    std::int64_t under = from;
-    while (on != last) {
-        // The lowest the smooth ground is on another terrace than `on`:
-        // going up it is on each terrace once, so a search by halves finds
-        // it.
-        std::int64_t over = to;
-        while (over - under > 1) {
-            const std::int64_t middle = under + ((over - under) / 2);
-            (terrace_at(beds, middle) == on ? under : over) = middle;
+    const Terrace last_terrace = find_terrace(beds, to);
+    Terrace terrace = find_terrace(beds, from);
+    std::int64_t below = from;
+    while (terrace != last_terrace) {
+        std::int64_t above = to;
+        while (above - below > 1) {
+            const std::int64_t middle = below + ((above - below) / 2);
+            (find_terrace(beds, middle) == terrace ? below : above) = middle;
         }
-        edges.push_back(edge_at(beds, over));
-        on = edges.back().above;
-        under = over;
+        edges.push_back(make_edge(beds, above));
+        terrace = edges.back().above;
+        below = above;
     }
     return edges;
 }
 
-BedEdge edge_under(const Bedding& beds, std::int64_t smooth) {
-    const Terrace on = terrace_at(beds, smooth);
-    // Somewhere below the terrace, found by going down twice as far each
-    // time.
-    std::int64_t down = 64 * kBedMetre;
-    while (terrace_at(beds, smooth - down) == on) {
-        down *= 2;
+BedEdge find_edge_below(const Bedding& beds, std::int64_t smooth) {
+    const Terrace terrace = find_terrace(beds, smooth);
+    std::int64_t distance = 64 * kBedMetre;
+    while (find_terrace(beds, smooth - distance) == terrace) {
+        distance *= 2;
     }
-    std::int64_t under = smooth - down;
-    std::int64_t over = smooth;
-    while (over - under > 1) {
-        const std::int64_t middle = under + ((over - under) / 2);
-        (terrace_at(beds, middle) == on ? over : under) = middle;
+    std::int64_t below = smooth - distance;
+    std::int64_t above = smooth;
+    while (above - below > 1) {
+        const std::int64_t middle = below + ((above - below) / 2);
+        (find_terrace(beds, middle) == terrace ? above : below) = middle;
     }
-    return edge_at(beds, over);
+    return make_edge(beds, above);
 }
 
-BedEdge edge_over(const Bedding& beds, std::int64_t smooth) {
-    const Terrace on = terrace_at(beds, smooth);
-    std::int64_t up = 64 * kBedMetre;
-    while (terrace_at(beds, smooth + up) == on) {
-        up *= 2;
+BedEdge find_edge_above(const Bedding& beds, std::int64_t smooth) {
+    const Terrace terrace = find_terrace(beds, smooth);
+    std::int64_t distance = 64 * kBedMetre;
+    while (find_terrace(beds, smooth + distance) == terrace) {
+        distance *= 2;
     }
-    std::int64_t under = smooth;
-    std::int64_t over = smooth + up;
-    while (over - under > 1) {
-        const std::int64_t middle = under + ((over - under) / 2);
-        (terrace_at(beds, middle) == on ? under : over) = middle;
+    std::int64_t below = smooth;
+    std::int64_t above = smooth + distance;
+    while (above - below > 1) {
+        const std::int64_t middle = below + ((above - below) / 2);
+        (find_terrace(beds, middle) == terrace ? below : above) = middle;
     }
-    return edge_at(beds, over);
+    return make_edge(beds, above);
 }
 
 } // namespace land

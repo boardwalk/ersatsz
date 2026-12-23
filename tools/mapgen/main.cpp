@@ -258,7 +258,7 @@ void report_shapes(const land::Map& map) {
     }
     std::ranges::sort(reliefs);
     const auto land = static_cast<double>(reliefs.size());
-    const auto share = [&](land::Map::Shaped by) {
+    const auto share = [&](land::Map::ShapedBy by) {
         return 100.0 * static_cast<double>(shaped.at(static_cast<std::size_t>(by))) / land;
     };
     const auto ridges = [&](std::size_t part) {
@@ -266,8 +266,8 @@ void report_shapes(const land::Map& map) {
     };
     std::printf("shaped by water %.0f%%, by ice %.0f%%, laid down %.0f%% of land; ridges stand "
                 "%d m over the water at the middle square, %d m at nine in ten, %d m at most\n",
-                share(land::Map::Shaped::Water), share(land::Map::Shaped::Ice),
-                share(land::Map::Shaped::Laid), ridges(50), ridges(90), ridges(100));
+                share(land::Map::ShapedBy::Water), share(land::Map::ShapedBy::Ice),
+                share(land::Map::ShapedBy::Sediment), ridges(50), ridges(90), ridges(100));
 }
 
 bool write_pictures(const Options& options, const mapgen::Grid& grid, const mapgen::Sketch& sketch,
@@ -303,7 +303,7 @@ bool write_map(const Options& options, const land::Map& map) {
                      path.c_str());
         return false;
     }
-    const std::vector<std::string> faults = land::map_faults(*back);
+    const std::vector<std::string> faults = land::find_map_faults(*back);
     for (const std::string& fault : faults) {
         std::fprintf(stderr, "ersatsz-mapgen: the map is wrong: %s\n", fault.c_str());
     }
@@ -315,7 +315,7 @@ bool write_map(const Options& options, const land::Map& map) {
 // Draws the ground the game makes from a map that is already made.
 int look(const Options& options) {
     std::optional<land::Map> map = land::load_map(options.look.c_str());
-    if (!map || !land::makes_land(*map)) {
+    if (!map || !land::can_make_land(*map)) {
         std::fprintf(stderr, "ersatsz-mapgen: %s is not a map that land is made from\n",
                      options.look.c_str());
         return 1;
@@ -426,7 +426,7 @@ int run(const Options& options) {
     const mapgen::Flow flow = mapgen::route(grid, ground, rain);
     report(options.erode.steps, ground, flow, seconds_since(start));
 
-    const std::vector<land::Map::Shaped> shaped =
+    const std::vector<land::Map::ShapedBy> shaped =
         mapgen::shaped_by(grid, ground, flow, ice, rock, options.laid);
     std::vector<float> cover = sketch.cover;
     for (float& depth : cover) {

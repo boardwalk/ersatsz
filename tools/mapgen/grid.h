@@ -74,7 +74,7 @@ public:
     }
 
     // Where the water of a square is, as the map and the game have it: see
-    // world::water_place. In squares east and south of the grid's north-west
+    // land::get_water_place. In squares east and south of the grid's north-west
     // corner.
     [[nodiscard]] float east(Index square) const;
     [[nodiscard]] float south(Index square) const;

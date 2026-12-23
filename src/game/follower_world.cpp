@@ -22,10 +22,10 @@ sim::PlacedSource make_site_lookup(const places::PlacedSites& places) {
 sim::GroundSource make_land_ground(const world::Land& land) {
     return [&land](world::Cell chunk) {
         return sim::ChunkGround{
-            .pieces =
-                land::land_ground(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
-            .faces =
-                land::land_faces(land, chunk.x, chunk.z, world::kChunkCells, world::kChunkCells),
+            .pieces = land::make_ground_pieces(land, chunk.x, chunk.z, world::kChunkCells,
+                                               world::kChunkCells),
+            .faces = land::make_ground_faces(land, chunk.x, chunk.z, world::kChunkCells,
+                                             world::kChunkCells),
         };
     };
 }
