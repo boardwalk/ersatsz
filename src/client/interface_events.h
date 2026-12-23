@@ -10,28 +10,18 @@
 
 namespace client {
 
-// An event from the player's devices as the interface is given it, if it is
-// one the interface hears of. Places on the window are made points of the
-// interface's, `points` to a unit of the window's own.
-std::optional<interface::Event> interface_event(const SDL_Event& event, float points);
+// Returns nothing for events the interface has no use for. `points` is the
+// number of interface points in one window coordinate.
+std::optional<interface::Event> convert_event(const SDL_Event& event, float points);
 
-// What the stage is given of the events, once the interface has had each
-// and taken it or not: all of one that was not taken, but for a key, a
-// button or a mouse button let go that the stage was never given pressed.
-// Of one that was taken: a key, a button or a mouse button let go, if the
-// stage was given it pressed, so that the stage does not go on holding it;
-// a stick or trigger moved as let go back to rest, so that the stage does
-// not keep it where it was when the interface took it; and nothing else.
-//
-// So what is typed into the interface never reaches the stage, pressed or
-// let go, nor anything that keeps what the stage is given.
-class StageShare {
+// Picks the events the stage gets once the interface has had its turn. The
+// stage gets the release of each press it saw, even if the interface took it.
+class StageEventFilter {
 public:
-    [[nodiscard]] std::optional<SDL_Event> of(const SDL_Event& event, bool taken);
+    [[nodiscard]] std::optional<SDL_Event> filter(const SDL_Event& event, bool taken);
 
 private:
-    // What the stage has been given pressed and not yet let go: the keys,
-    // the mouse's buttons and each gamepad's.
+    // Key and button codes the stage has seen pressed but not released.
     std::set<std::uint64_t> held_;
 };
 

@@ -619,7 +619,7 @@ bool interface_takes(interface::Host* host, const client::Stage& stage, const SD
         return false;
     }
     const std::optional<interface::Event> given =
-        client::interface_event(event, 1.0F / kInterfaceScale.get());
+        client::convert_event(event, 1.0F / kInterfaceScale.get());
     return given && host->event(*given);
 }
 
@@ -627,11 +627,11 @@ bool interface_takes(interface::Host* host, const client::Stage& stage, const SD
 // has it, and nothing else does (bindings::Editor). Otherwise
 // what is bound for the window itself has each event first, then the
 // interface, if there is one, and the stage is given what the interface
-// leaves (client::StageShare): what the window has done too, since it may
+// leaves (client::StageEventFilter): what the window has done too, since it may
 // have been done with something the stage knows to be held. The events for the stage go in
 // `for_stage`, if there is one: none do while a recording is played.
 Asked handle_events(interface::Host* host, const client::Stage& stage, WindowControls& controls,
-                    bindings::Editor& editor, client::StageShare& shared,
+                    bindings::Editor& editor, client::StageEventFilter& stage_filter,
                     std::vector<SDL_Event>* for_stage) {
     ZoneScopedN("events");
     Asked asked;
@@ -656,9 +656,9 @@ Asked handle_events(interface::Host* host, const client::Stage& stage, WindowCon
         } else if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
             SDL_CloseGamepad(SDL_GetGamepadFromID(event.gdevice.which));
         }
-        const std::optional<SDL_Event> share = shared.of(event, taken);
-        if (for_stage != nullptr && share) {
-            for_stage->push_back(*share);
+        const std::optional<SDL_Event> passed = stage_filter.filter(event, taken);
+        if (for_stage != nullptr && passed) {
+            for_stage->push_back(*passed);
         }
     }
     editor.waited(SDL_GetTicksNS());
@@ -1466,7 +1466,7 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     Uint64 began = SDL_GetTicksNS();
     bool over = false;
     bool running = true;
-    client::StageShare shared;
+    client::StageEventFilter stage_filter;
     WindowControls controls;
     bindings::Editor editor(
         {&client::kWorldLayer, &client::kMapLayer, &client::kInventoryLayer, &client::kWindowLayer},
@@ -1484,8 +1484,9 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
         Uint64 held = 0;
         if (!options.headless) {
             held = hold_to_rate(began);
-            asked = handle_events(interface.host ? &*interface.host : nullptr, stage, controls,
-                                  editor, shared, session.replay == nullptr ? &events : nullptr);
+            asked =
+                handle_events(interface.host ? &*interface.host : nullptr, stage, controls, editor,
+                              stage_filter, session.replay == nullptr ? &events : nullptr);
         }
         follow_fullscreen(window, asked, filling);
         std::vector<interface::Request> requests = requests_of(interface, editor, session, asked);
@@ -1678,7 +1679,7 @@ int run(const Options& options) {
     settings::load(where_set(options, options.settings, "settings.luau"));
     settings::load(where_set(options, options.bindings, "bindings.luau"), bindings::kBindings);
     // What the game does not carry, before anything wants it.
-    if (!fetch::bring_up_to_date()) {
+    if (!fetch::update_cache()) {
         return 1;
     }
     if (options.serve) {

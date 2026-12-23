@@ -8,7 +8,7 @@ namespace client {
 
 namespace {
 
-const char* mouse_button(Uint8 button) {
+const char* get_mouse_button_name(Uint8 button) {
     switch (button) {
     case SDL_BUTTON_LEFT:
         return "left";
@@ -25,8 +25,8 @@ const char* mouse_button(Uint8 button) {
     }
 }
 
-// A key as SDL names it, in lower case with '_' for ' '.
-std::string key_name(SDL_Keycode key) {
+// Uses SDL's name in lower case, with '_' for ' '.
+std::string get_key_name(SDL_Keycode key) {
     std::string name = SDL_GetKeyName(key);
     for (char& c : name) {
         c = c == ' ' ? '_' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -34,7 +34,7 @@ std::string key_name(SDL_Keycode key) {
     return name.empty() ? "unknown" : name;
 }
 
-const char* pad_button(Uint8 button) {
+const char* get_pad_button_name(Uint8 button) {
     static constexpr std::array<const char*, SDL_GAMEPAD_BUTTON_COUNT> kNames = {
         "south",          "east",          "west",         "north",         "back",
         "guide",          "start",         "left_stick",   "right_stick",   "left_shoulder",
@@ -46,7 +46,7 @@ const char* pad_button(Uint8 button) {
     return button < kNames.size() ? kNames.at(button) : "other";
 }
 
-const char* pad_axis(Uint8 axis) {
+const char* get_pad_axis_name(Uint8 axis) {
     static constexpr std::array<const char*, SDL_GAMEPAD_AXIS_COUNT> kNames = {
         "left_x", "left_y", "right_x", "right_y", "left_trigger", "right_trigger",
     };
@@ -55,49 +55,49 @@ const char* pad_axis(Uint8 axis) {
 
 } // namespace
 
-std::optional<interface::Event> interface_event(const SDL_Event& event, float points) {
-    interface::Event given;
+std::optional<interface::Event> convert_event(const SDL_Event& event, float points) {
+    interface::Event converted;
     switch (event.type) {
     case SDL_EVENT_MOUSE_MOTION:
-        given.kind = "mouse_move";
-        given.x = event.motion.x * points;
-        given.y = event.motion.y * points;
-        return given;
+        converted.kind = "mouse_move";
+        converted.x = event.motion.x * points;
+        converted.y = event.motion.y * points;
+        return converted;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        given.kind = event.button.down ? "mouse_down" : "mouse_up";
-        given.name = mouse_button(event.button.button);
-        given.x = event.button.x * points;
-        given.y = event.button.y * points;
-        return given;
+        converted.kind = event.button.down ? "mouse_down" : "mouse_up";
+        converted.name = get_mouse_button_name(event.button.button);
+        converted.x = event.button.x * points;
+        converted.y = event.button.y * points;
+        return converted;
     case SDL_EVENT_MOUSE_WHEEL:
-        given.kind = "wheel";
-        given.x = event.wheel.x;
-        given.y = event.wheel.y;
-        return given;
+        converted.kind = "wheel";
+        converted.x = event.wheel.x;
+        converted.y = event.wheel.y;
+        return converted;
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
-        given.kind = event.key.down ? "key_down" : "key_up";
-        given.name = key_name(event.key.key);
-        given.repeated = event.key.repeat;
-        given.shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
-        given.ctrl = (event.key.mod & SDL_KMOD_CTRL) != 0;
-        given.alt = (event.key.mod & SDL_KMOD_ALT) != 0;
-        return given;
+        converted.kind = event.key.down ? "key_down" : "key_up";
+        converted.name = get_key_name(event.key.key);
+        converted.repeated = event.key.repeat;
+        converted.shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
+        converted.ctrl = (event.key.mod & SDL_KMOD_CTRL) != 0;
+        converted.alt = (event.key.mod & SDL_KMOD_ALT) != 0;
+        return converted;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
-        given.kind = event.gbutton.down ? "pad_down" : "pad_up";
-        given.name = pad_button(event.gbutton.button);
-        return given;
+        converted.kind = event.gbutton.down ? "pad_down" : "pad_up";
+        converted.name = get_pad_button_name(event.gbutton.button);
+        return converted;
     case SDL_EVENT_TEXT_INPUT:
-        given.kind = "text";
-        given.text = event.text.text != nullptr ? event.text.text : "";
-        return given;
+        converted.kind = "text";
+        converted.text = event.text.text != nullptr ? event.text.text : "";
+        return converted;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        given.kind = "pad_axis";
-        given.name = pad_axis(event.gaxis.axis);
-        given.value = static_cast<float>(event.gaxis.value) / 32767.0F;
-        return given;
+        converted.kind = "pad_axis";
+        converted.name = get_pad_axis_name(event.gaxis.axis);
+        converted.value = static_cast<float>(event.gaxis.value) / 32767.0F;
+        return converted;
     default:
         return std::nullopt;
     }
@@ -105,10 +105,9 @@ std::optional<interface::Event> interface_event(const SDL_Event& event, float po
 
 namespace {
 
-// What is pressed and let go, as one number: a key by where it is on the
-// keyboard, a button of the mouse, or a button of one of the gamepads.
-// Nothing for an event that is neither.
-std::optional<std::uint64_t> pressed_of(const SDL_Event& event) {
+// Returns a code unique across keys, mouse buttons and every gamepad's
+// buttons, or nothing if the event is not a press or release.
+std::optional<std::uint64_t> get_pressed(const SDL_Event& event) {
     constexpr std::uint64_t kKey = 1ULL << 56U;
     constexpr std::uint64_t kMouse = 2ULL << 56U;
     constexpr std::uint64_t kPad = 3ULL << 56U;
@@ -128,16 +127,16 @@ std::optional<std::uint64_t> pressed_of(const SDL_Event& event) {
     }
 }
 
-bool lets_go(const SDL_Event& event) {
+bool is_release(const SDL_Event& event) {
     return event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
            event.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
 }
 
 } // namespace
 
-std::optional<SDL_Event> StageShare::of(const SDL_Event& event, bool taken) {
-    if (const std::optional<std::uint64_t> pressed = pressed_of(event)) {
-        if (lets_go(event)) {
+std::optional<SDL_Event> StageEventFilter::filter(const SDL_Event& event, bool taken) {
+    if (const std::optional<std::uint64_t> pressed = get_pressed(event)) {
+        if (is_release(event)) {
             return held_.erase(*pressed) > 0 ? std::optional(event) : std::nullopt;
         }
         if (taken) {
@@ -150,9 +149,10 @@ std::optional<SDL_Event> StageShare::of(const SDL_Event& event, bool taken) {
         return event;
     }
     if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
-        SDL_Event at_rest = event;
-        at_rest.gaxis.value = 0;
-        return at_rest;
+        // Center it, or the stage would keep its last position.
+        SDL_Event centered = event;
+        centered.gaxis.value = 0;
+        return centered;
     }
     return std::nullopt;
 }

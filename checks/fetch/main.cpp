@@ -92,18 +92,18 @@ void checks_fetching(const check::Folder& folder) {
     manifest.from = "file://" + server.string() + "/";
     manifest.files.push_back({.name = "far", .size = far.size(), .hash = far_hash});
     manifest.files.push_back({.name = "near", .size = near.size(), .hash = seal::hash_of(near)});
-    const fetch::Carried only_near = [](std::string_view name) { return name == "near"; };
+    const fetch::IsShipped only_near = [](std::string_view name) { return name == "near"; };
 
-    expect(fetch::bring_up_to_date(manifest, cache, only_near) &&
+    expect(fetch::update_cache(manifest, cache, only_near) &&
                in(cache) == std::set<std::string>{far_hash} && files::read(cache / far_hash) == far,
            "what is not carried is fetched, opened and kept by its hash; nothing else is kept");
 
     std::filesystem::remove(server / far_hash);
-    expect(fetch::bring_up_to_date(manifest, cache, only_near),
+    expect(fetch::update_cache(manifest, cache, only_near),
            "what is kept already is not fetched again");
 
-    const fetch::Carried all = [](std::string_view) { return true; };
-    expect(files::write(cache / "stray", "x") && fetch::bring_up_to_date(manifest, cache, all) &&
+    const fetch::IsShipped all = [](std::string_view) { return true; };
+    expect(files::write(cache / "stray", "x") && fetch::update_cache(manifest, cache, all) &&
                in(cache).contains("stray"),
            "when everything is carried, the cache is not looked at");
 
@@ -125,7 +125,7 @@ void checks_fetching(const check::Folder& folder) {
          }) {
         assets::Manifest wrong = manifest;
         wrong.files.push_back({.name = "wrong", .size = other.size(), .hash = hash});
-        expect(!fetch::bring_up_to_date(wrong, cache, only_near) &&
+        expect(!fetch::update_cache(wrong, cache, only_near) &&
                    !std::filesystem::exists(cache / hash),
                std::string(what) + " is not had, nor kept");
     }

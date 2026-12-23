@@ -1931,15 +1931,64 @@ def check_seam() -> None:
     print(f"the seam: {len(files)} files of the machinery keep to it")
 
 
+# The code converted to plain names and short comments, as the start of each
+# path. The rest is linted without those two rules until it is converted.
+CONVERTED = ("src/client/interface_events", "src/fetch/")
+
+# Yes-or-no functions may start with one of PREFIXES instead of a verb. Names
+# that a library or a base class chose are left alone.
+NAMING_CHECK = """
+CustomChecks:
+  - Name: function-starts-with-verb
+    Query: |
+      match functionDecl(
+        isExpansionInFileMatching("(^|/)(PATHS)"),
+        unless(isImplicit()), unless(isMain()),
+        unless(cxxConstructorDecl()), unless(cxxDestructorDecl()), unless(cxxConversionDecl()),
+        unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(ofClass(isLambda()))),
+        unless(matchesName("::operator[^:]*$")),
+        unless(matchesName("::(VERBS)(_[a-z0-9_]*)?$")),
+        unless(allOf(returns(booleanType()), matchesName("::(PREFIXES)_[a-z0-9_]*$")))
+      ).bind("function")
+    Diagnostic:
+      - BindName: function
+        Message: "function name must start with a verb from tools/function_verbs.txt"
+        Level: Warning
+"""
+
+
+def write_tidy_config(folder: Path) -> Path:
+    """Write .clang-tidy with the naming check added, and return its path."""
+    listed = (ROOT / "tools" / "function_verbs.txt").read_text().splitlines()
+    verbs = [line for line in listed if line and not line.startswith("#")]
+    check = (
+        NAMING_CHECK.replace("PATHS", "|".join(CONVERTED))
+        .replace("VERBS", "|".join(verbs))
+        .replace("PREFIXES", "is|has|can|should")
+    )
+    config = folder / "clang-tidy.yaml"
+    config.write_text((ROOT / ".clang-tidy").read_text() + check)
+    return config
+
+
+def check_comments() -> None:
+    files = [path.relative_to(ROOT).as_posix() for path in source_files(".cpp", ".h")]
+    converted = [file for file in files if file.startswith(CONVERTED)]
+    run([sys.executable, "tools/check_comments.py", *converted])
+
+
 def command_lint(args: argparse.Namespace) -> None:
     require_host(args)
     check_seam()
+    check_comments()
     toolchain, plan = prepare(args.config, host_target())
     tidy = str(toolchain.tool("clang-tidy"))
+    config = write_tidy_config(plan.out_dir)
 
     def check(source: Path) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [tidy, "--quiet", "-p", str(plan.out_dir), str(source)],
+            [tidy, "--quiet", "--experimental-custom-checks", f"--config-file={config}",
+             "--checks=custom-*", "-p", str(plan.out_dir), str(source)],
             cwd=ROOT, capture_output=True, text=True,
         )  # fmt: skip
 
