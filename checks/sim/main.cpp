@@ -1148,6 +1148,82 @@ bool objects_are_owned() {
     return turns_are_whole(floor, at) && columns_rest(floor, at) && good;
 }
 
+// What a character puts down lies on the ground before it, whether it stands
+// there or is in the air, with all it carried, and can be taken again; or
+// at its feet, where the ground ends before it. It puts down only what it
+// holds, and nothing where there is no ground.
+bool objects_are_put_down() {
+    const world::Cell base(600, 40, -1700);
+    const std::vector<world::Piece> floor = {
+        world::on_grid(world::Shape::Box,
+                       {.low = base + world::Cell(0, -2, 0), .size = {20, 2, 20}},
+                       world::Surface::Stone, world::Side::East),
+    };
+    const world::Position at = world::position_of(base + world::Cell(10, 0, 10));
+    constexpr sim::CharacterId kOther = kWho + 1;
+    sim::Simulation simulation(floor, {}, {}, {}, game::kinds());
+    tell(simulation, game::laid("key", at, {{"lock", 4.0}}));
+    simulation.add(kWho, at);
+    simulation.add(kOther, world::moved(at, {1.2F, 0.0F, 0.0F}));
+    simulation.step({});
+    simulation.step({});
+    bool good = true;
+    const auto expect = [&](bool held, const char* what) {
+        if (!held) {
+            std::fprintf(stderr, "ersatsz-simcheck: %s\n", what);
+            good = false;
+        }
+    };
+    const sim::ObjectId key = simulation.to_use(kWho).value_or(0);
+    const auto seen = [&] {
+        const std::vector<sim::Seen> all = simulation.objects();
+        const auto found = std::ranges::find(all, key, &sim::Seen::id);
+        return found != all.end() ? *found : sim::Seen{};
+    };
+    // Lying on the floor, so far before a character that is over it.
+    const auto lies_before = [&](const sim::CharacterView& by, float far) {
+        const world::Vec3 off = world::from_to(by.feet, seen().place);
+        const float over = world::from_to(at, seen().place).y;
+        return seen().id == key && seen().owner == 0 && std::abs(over) < 0.05F &&
+               std::hypot(off.x - (by.facing.x * far), off.z - (by.facing.z * far)) < 0.01F;
+    };
+    simulation.step({{kWho, {.drop = key}}, {kOther, {.use = key}}});
+    simulation.step({{kWho, {.drop = key}}});
+    expect(key != 0 && seen().owner == kOther, "a character put down what is in another's hands");
+    const sim::CharacterView stood = simulation.character(kOther);
+    simulation.step({{kOther, {.drop = key}}});
+    const sim::Value* lock = simulation.carried(key, "lock");
+    expect(lies_before(stood, 0.8F) && lock != nullptr && std::get_if<double>(lock) != nullptr &&
+               *std::get_if<double>(lock) == 4.0,
+           "what a character puts down does not lie before it as it was");
+    simulation.step({{kOther, {.use = key}}});
+    expect(seen().owner == kOther, "what was put down cannot be taken again");
+    // From the air; and from past the floor's edge, over nothing.
+    const auto put = [&](world::Vec3 off) {
+        std::vector<sim::Object> holding = simulation.remove(kOther);
+        simulation.add(kOther, world::moved(at, off), std::move(holding));
+        const sim::CharacterView from = simulation.character(kOther);
+        simulation.step({{kOther, {.drop = key}}});
+        return from;
+    };
+    static_cast<void>(put({60.0F, 0.0F, 0.0F}));
+    expect(seen().owner == kOther, "something was put down over nothing");
+    const sim::CharacterView up = put({2.0F, 5.0F, 0.0F});
+    expect(lies_before(up, 0.8F),
+           "what is put down in the air does not lie on the ground under it");
+    // Again, from the edge of the floor, five metres from its middle.
+    const world::Vec3 out = simulation.character(kOther).facing;
+    std::vector<sim::Object> none = simulation.remove(kOther);
+    simulation.add(kOther, world::moved(seen().place, {0.0F, 0.0F, 0.5F}), std::move(none));
+    simulation.step({{kOther, {.use = key}}});
+    const sim::CharacterView edge = put(out * 4.8F);
+    expect(lies_before(edge, 0.0F), "what is put down at an edge goes over it");
+    const sim::Input both = sim::merged({.drop = 5}, {.move_x = 1});
+    expect(both.drop == 5 && both.move_x == 1 && sim::going_on(both) == sim::Input{.move_x = 1},
+           "what is asked to be put down is lost, or asked again");
+    return good;
+}
+
 // What can be used, and by whom: the nearest that is within reach and not
 // behind; not what is far off or in another's hands, whoever asks; with
 // nothing but what they hold; and what is used once is used once, whatever
@@ -1235,7 +1311,7 @@ bool objects_are_used() {
     expect(both.use == 5 && both.with == 6 && both.move_x == 1 &&
                sim::going_on(both) == sim::Input{.move_x = 1},
            "what is asked once is lost, or asked again");
-    return good;
+    return objects_are_put_down() && good;
 }
 
 // What is laid is its site's: of two sites with a door of the same number, a

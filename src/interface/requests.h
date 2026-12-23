@@ -120,6 +120,23 @@ struct SwapSticks {
     static constexpr std::string_view kWhat = "swap_sticks";
 };
 
+// ---- Asked by a player who is looking at what their character holds
+// (interface::Inventory) ----
+
+// To use one of the objects: on what is before the character, if anything
+// is, or by itself. To put one down. And to look no more.
+struct UseObject {
+    static constexpr std::string_view kWhat = "use_object";
+    std::uint64_t id = 0;
+};
+struct DropObject {
+    static constexpr std::string_view kWhat = "drop_object";
+    std::uint64_t id = 0;
+};
+struct CloseInventory {
+    static constexpr std::string_view kWhat = "close_inventory";
+};
+
 // ---- Asked by a player who is saying who they are and choosing a
 // character (interface::Joining) ----
 
@@ -173,6 +190,13 @@ template <typename Fields> void describe(Fields& fields, Connect& asked) {
 }
 template <typename Fields> void describe(Fields& /*fields*/, Cancel& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, AddPlayer& /*asked*/) {}
+template <typename Fields> void describe(Fields& fields, UseObject& asked) {
+    fields("id", asked.id);
+}
+template <typename Fields> void describe(Fields& fields, DropObject& asked) {
+    fields("id", asked.id);
+}
+template <typename Fields> void describe(Fields& /*fields*/, CloseInventory& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, LoginPage& /*asked*/) {}
 template <typename Fields> void describe(Fields& fields, LoginSaved& asked) {
     fields("name", asked.name);
@@ -216,10 +240,10 @@ template <typename Fields> void describe(Fields& /*fields*/, ResetControl& /*ask
 template <typename Fields> void describe(Fields& /*fields*/, ResetControls& /*asked*/) {}
 template <typename Fields> void describe(Fields& /*fields*/, SwapSticks& /*asked*/) {}
 
-using Request =
-    std::variant<Play, Quit, MainMenu, HostServer, Connect, Cancel, AddPlayer, LoginPage,
-                 LoginSaved, Login, Join, NamePage, JoinNew, Back, StayOut, ShowControls,
-                 CloseControls, ControlsDevice, EditControl, DoneControl, Bind, StopBinding, SetWay,
-                 Unbind, ResetControl, ResetControls, SwapSticks>;
+using Request = std::variant<Play, Quit, MainMenu, HostServer, Connect, Cancel, AddPlayer,
+                             LoginPage, LoginSaved, Login, Join, NamePage, JoinNew, Back, StayOut,
+                             ShowControls, CloseControls, ControlsDevice, EditControl, DoneControl,
+                             Bind, StopBinding, SetWay, Unbind, ResetControl, ResetControls,
+                             SwapSticks, UseObject, DropObject, CloseInventory>;
 
 } // namespace interface

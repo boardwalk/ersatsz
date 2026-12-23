@@ -3,8 +3,9 @@
 -- menu the game begins with (main_menu.luau), and that of a game being
 -- played (game_menu.luau), which F1 or whatever is bound to show_menu opens
 -- and closes; what both open, the controls (controls_panel.luau) and the
--- settings (settings_panel.luau); and the window a player who is joining
--- chooses a character in (join_panel.luau).
+-- settings (settings_panel.luau); what a player's character holds
+-- (inventory_panel.luau); and the window a player who is joining chooses a
+-- character in (join_panel.luau).
 --
 -- What the client gives each frame is host.Facts (types/host.luau, written
 -- from src/interface/facts.h).
@@ -14,6 +15,7 @@ local settings = require("@settings")
 local ui = require("./ui")
 local controls_panel = require("./controls_panel")
 local game_menu = require("./game_menu")
+local inventory_panel = require("./inventory_panel")
 local join_panel = require("./join_panel")
 local main_menu = require("./main_menu")
 local settings_panel = require("./settings_panel")
@@ -125,6 +127,7 @@ local entry: host.Entry = {
         controls_panel.frame(given.controls)
         local away = settings_panel.is_open() or controls_panel.is_open()
         game_menu.frame(given, away)
+        inventory_panel.frame(given.inventory)
         join_panel.frame(given.joining)
         main_menu.frame(given.menu, away)
         ui.frame(width, height)
@@ -138,6 +141,8 @@ local entry: host.Entry = {
         elseif e.kind == "action" and e.name == "show_menu" then
             toggle_menu()
             return true
+        elseif e.kind == "action" and e.name == "close_inventory" then
+            return inventory_panel.close()
         end
         return ui.event(e)
     end,

@@ -139,6 +139,13 @@ struct Use {
     ObjectId with = 0;
 };
 
+// A player's character puts down an object that it holds, to lie at a place.
+struct Drop {
+    ObjectId who = 0;
+    ObjectId object = 0;
+    world::Position at;
+};
+
 // How far a character reaches to use what lies, in metres, from this high
 // over its feet to the nearest of the object's box, or to its place if it
 // has none.
@@ -258,9 +265,11 @@ public:
     // near one wake. What was said in the tick before is to be heard.
     void begin(std::vector<Seen> characters);
     // The turns of the objects that are used, in the order given, but for
-    // those that cannot be; and then of the partitions that are awake and
-    // of the objects in them, lowest column and lowest id first.
-    void take_turns(const std::vector<Use>& uses);
+    // those that cannot be; what is put down, each as a turn of its own
+    // would do it, whatever kind it is; and then the turns of the
+    // partitions that are awake and of the objects in them, lowest column
+    // and lowest id first.
+    void take_turns(const std::vector<Use>& uses, const std::vector<Drop>& drops);
     // The tick ends: what each turn asked for is done, in the order the
     // turns were taken, or none of it is; and what was said is on its way.
     void end();

@@ -36,6 +36,20 @@ export type Joining = {
     accounts: { string },
     characters: { Character },
 }
+export type Attribute = {
+    name: string,
+    value: string,
+}
+export type HeldObject = {
+    id: number,
+    kind: string,
+    carrying: { Attribute },
+}
+export type Inventory = {
+    whose: string,
+    before: string,
+    objects: { HeldObject },
+}
 export type Control = {
     layer: string,
     name: string,
@@ -80,6 +94,7 @@ export type Facts = {
     status: { string },
     menu: Menu?,
     joining: Joining?,
+    inventory: Inventory?,
     may_add_player: boolean,
     may_leave: boolean,
     controls: Controls?,
@@ -116,6 +131,9 @@ export type Request =
     | { what: "reset_control" }
     | { what: "reset_controls" }
     | { what: "swap_sticks" }
+    | { what: "use_object", id: number }
+    | { what: "drop_object", id: number }
+    | { what: "close_inventory" }
 
 -- An event from the player's devices, a type for each kind, with only the
 -- fields of that kind: see interface::Event.

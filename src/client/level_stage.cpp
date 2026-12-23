@@ -38,6 +38,7 @@
 #include <deque>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -81,6 +82,31 @@ render::Color brighter(const render::Color& color) {
     return {toward(color.r), toward(color.g), toward(color.b)};
 }
 constexpr float kKeyHeight = 0.8F;
+
+// Something an object carries, in words.
+std::string words_of(const sim::Value& value) {
+    if (const bool* truth = std::get_if<bool>(&value)) {
+        return *truth ? "yes" : "no";
+    }
+    if (const double* number = std::get_if<double>(&value)) {
+        return std::format("{}", *number);
+    }
+    if (const auto* text = std::get_if<std::string>(&value)) {
+        return *text;
+    }
+    if (const auto* metres = std::get_if<world::Vec3>(&value)) {
+        return std::format("{:.2f}, {:.2f}, {:.2f}", metres->x, metres->y, metres->z);
+    }
+    if (const auto* object = std::get_if<sim::Ref>(&value)) {
+        return std::format("object {}", object->id);
+    }
+    if (const auto* place = std::get_if<world::Position>(&value)) {
+        return std::format("sector ({}, {}, {}) + ({:.1f}, {:.1f}, {:.1f})", place->sector.x,
+                           place->sector.y, place->sector.z, place->offset.x, place->offset.y,
+                           place->offset.z);
+    }
+    return "nothing";
+}
 
 // A portal's doorway: a panel this thick, showing what is seen through it.
 constexpr float kDoorwayThick = 0.04F;
@@ -322,6 +348,46 @@ public:
     // Whether the player has asked to leave since this was last asked.
     [[nodiscard]] bool leaving() {
         return std::exchange(leaving_, false) && !asked_to_leave_;
+    }
+    // Whether the player has asked to look at what their character holds
+    // since this was last asked.
+    [[nodiscard]] bool wants_inventory() {
+        return std::exchange(wants_inventory_, false);
+    }
+    // What the character holds, and what is before it that any of that
+    // would be used on.
+    [[nodiscard]] interface::Inventory inventory() const {
+        const sim::Simulation& simulation = reach_->simulation();
+        interface::Inventory inventory;
+        if (!simulation.has(who_)) {
+            return inventory;
+        }
+        if (const std::optional<sim::ObjectId> before = to_use()) {
+            const std::vector<sim::Seen> all = simulation.objects();
+            const auto found = std::ranges::find(all, *before, &sim::Seen::id);
+            inventory.before = found != all.end() ? std::string(found->kind) : "";
+        }
+        for (const sim::Object& object : simulation.holding(who_)) {
+            // Not what is held by what it holds.
+            if (object.owner != who_) {
+                continue;
+            }
+            interface::HeldObject& held = inventory.objects.emplace_back();
+            held.id = object.id;
+            held.kind = object.kind;
+            for (const auto& [name, value] : object.carrying) {
+                held.carrying.push_back({.name = name, .value = words_of(value)});
+            }
+        }
+        return inventory;
+    }
+    // Has the character use an object it holds, on what is before it if
+    // anything is, or put one down: in the next tick.
+    void use_held(sim::ObjectId object) {
+        use_held_ = object;
+    }
+    void drop(sim::ObjectId object) {
+        drop_ = object;
     }
     // Whether the player is turning the camera with the mouse.
     [[nodiscard]] bool holds_mouse() const {
@@ -1369,6 +1435,8 @@ private:
             go_back();
         } else if (action == &kUse) {
             using_ = !mapped_;
+        } else if (action == &kOpenInventory) {
+            wants_inventory_ = !mapped_;
         } else if (action == &kLeave) {
             leaving_ = true;
         }
@@ -1409,7 +1477,15 @@ private:
             static_cast<std::uint8_t>((jump ? sim::kJump : 0U) | (down ? sim::kDown : 0U));
         if (std::exchange(using_, false)) {
             input.use = to_use().value_or(0);
+        } else if (use_held_ != 0) {
+            // It is what is before the character that says what comes of
+            // the other being used on it.
+            const std::optional<sim::ObjectId> before = to_use();
+            input.use = before.value_or(use_held_);
+            input.with = before ? use_held_ : 0;
         }
+        use_held_ = 0;
+        input.drop = std::exchange(drop_, 0);
         return input;
     }
 
@@ -1444,6 +1520,12 @@ private:
     bool bot_;
     // Whether the player has pressed to use something, since the last tick.
     bool using_ = false;
+    // Whether they have asked to look at what the character holds, since
+    // that was last looked at; and of that, what they have asked to use and
+    // to put down since the last tick.
+    bool wants_inventory_ = false;
+    sim::ObjectId use_held_ = 0;
+    sim::ObjectId drop_ = 0;
     world::Position start_;
     world::Position feet_before_;
     // The pieces coming into view, by the first of their meshes, and how far
@@ -1657,6 +1739,7 @@ public:
         if (event.type == SDL_EVENT_GAMEPAD_REMOVED && seat->device() == device) {
             seat->play_with(std::nullopt);
         }
+        open_inventory();
     }
 
     // How things stand: with one player, for them; with more, the same for
@@ -1674,6 +1757,10 @@ public:
         }
         std::ranges::copy(shared_.reach->status(), std::back_inserter(facts.status));
         facts.may_add_player = may_add_player();
+        if (const Seat* seat = looking_in()) {
+            facts.inventory = seat->inventory();
+            facts.inventory->whose = seats_.size() > 1 ? seat->called() : "";
+        }
         if (!choosing_) {
             return;
         }
@@ -1705,7 +1792,11 @@ public:
 
     [[nodiscard]] bool interface_may_take(const SDL_Event& event) const override {
         if (!choosing_) {
-            return true;
+            // The window of what a character holds is its own player's, and
+            // the others play on.
+            const Seat* seat = looking_in();
+            return seat == nullptr || seats_.size() == 1 || !seat->device() ||
+                   device_of(event) == seat->device();
         }
         if (choosing_->page == Page::Device) {
             return !claims(event);
@@ -1719,14 +1810,24 @@ public:
         return from == choosing_->device || (typing && from == kKeyboard);
     }
 
-    // What is asked with the interface: for another player to join, and what
-    // whoever is choosing asks.
+    // What is asked with the interface: for another player to join, what is
+    // to be done with something a character holds, and what whoever is
+    // choosing asks.
     void request(const interface::Request& asked) override {
         if (std::holds_alternative<interface::AddPlayer>(asked)) {
             if (may_add_player()) {
                 choose(std::nullopt).page = Page::Device;
             }
             return;
+        }
+        if (Seat* seat = looking_in()) {
+            if (const auto* used = std::get_if<interface::UseObject>(&asked)) {
+                seat->use_held(used->id);
+            } else if (const auto* dropped = std::get_if<interface::DropObject>(&asked)) {
+                seat->drop(dropped->id);
+            } else if (std::holds_alternative<interface::CloseInventory>(asked)) {
+                looking_in_.reset();
+            }
         }
         if (!choosing_) {
             return;
@@ -1798,6 +1899,7 @@ public:
         for (const std::unique_ptr<Seat>& seat : seats_) {
             seat->frame(seconds, between);
         }
+        open_inventory();
         // A player who has asked to leave does, unless they are the only
         // one playing.
         const auto leaver =
@@ -1851,6 +1953,25 @@ private:
                 event.key.key != SDLK_ESCAPE) ||
                (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
                 event.gbutton.button != SDL_GAMEPAD_BUTTON_EAST);
+    }
+
+    // Has a player who has asked to look at what their character holds do
+    // so: one at a time, and none while another is joining, since the
+    // interface is one for the whole screen.
+    void open_inventory() {
+        for (const std::unique_ptr<Seat>& seat : seats_) {
+            if (seat->wants_inventory() && !choosing_ && looking_in() == nullptr) {
+                looking_in_ = seat->seat();
+            }
+        }
+    }
+
+    // The seat whose player is looking at what their character holds, if one
+    // is.
+    [[nodiscard]] Seat* looking_in() const {
+        const auto found = std::ranges::find_if(
+            seats_, [&](const auto& seat) { return seat->seat() == looking_in_; });
+        return found == seats_.end() ? nullptr : found->get();
     }
 
     // Whether there is room for another player, and nobody is joining.
@@ -2160,6 +2281,7 @@ private:
     // Someone begins to say who they are, to play with `device` if they
     // have one yet: from the accounts remembered here, if there are any.
     Choosing& choose(std::optional<Device> device) {
+        looking_in_.reset();
         Choosing& choosing = choosing_.emplace();
         choosing.device = device;
         choosing.seat = free_seat();
@@ -2663,6 +2785,8 @@ private:
     // A player who is saying who they are and choosing a character to
     // join as, if one is.
     std::optional<Choosing> choosing_;
+    // Whose player is looking at what their character holds, if any is.
+    std::optional<session::Seat> looking_in_;
     // Proofs still being made for those who stayed out after all.
     std::vector<work::Aside<account::Proof>> unwanted_;
     // The sites that have been placed and are not in the level yet, in the

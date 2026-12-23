@@ -1047,9 +1047,19 @@ void Objects::take_use(const Use& use) {
     }
 }
 
-void Objects::take_turns(const std::vector<Use>& uses) {
+void Objects::take_turns(const std::vector<Use>& uses, const std::vector<Drop>& drops) {
     for (const Use& use : uses) {
         take_use(use);
+    }
+    for (const Drop& drop : drops) {
+        const Seen* who = character(drop.who);
+        const Object* held = object(drop.object);
+        if (who != nullptr && held != nullptr && held->owner == drop.who) {
+            asked_.push_back({
+                .column = column_of(who->place),
+                .steps = {Give{.id = drop.object, .where = drop.at}},
+            });
+        }
     }
     const auto partition = kinds_.find(kPartitionKind);
     for (const world::Sector column : awake_) {

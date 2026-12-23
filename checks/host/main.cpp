@@ -632,6 +632,7 @@ struct Rung {
     bool at_once = false;
     bool then = false;
     double times = 0.0;
+    bool put_down = false;
 };
 
 Rung ring(const session::LagSetup& setup) {
@@ -681,6 +682,9 @@ Rung ring(const session::LagSetup& setup) {
     const sim::Value* value = host.simulation().carried(bell, "rung");
     const double* times = value != nullptr ? std::get_if<double>(value) : nullptr;
     rung.times = times != nullptr ? *times : 0.0;
+    far.turn(host, {{1, sim::Input{.drop = found("key")}}});
+    turns(30);
+    rung.put_down = lies(host.simulation(), kLock);
     return rung;
 }
 
@@ -693,6 +697,7 @@ void checks_used_once() {
     expect(far.at_once && far.then,
            "what a player uses is used at once for them, and then by the host");
     expect(far.times == Rung::kTimes, "and is used once for each time they ask");
+    expect(far.put_down, "and what they put down lies where the host has it");
     const Rung lossy = ring({.delay = 4, .jitter = 2, .loss = 0.1F, .seed = 5});
     expect(lossy.times <= Rung::kTimes && lossy.times >= Rung::kTimes * 0.9,
            "and never more than once, over a way that loses and mixes up what is sent");

@@ -32,6 +32,9 @@ inline const bindings::Action kJump(kWorldLayer, "jump", bindings::Kind::Button,
                                     {"pad:south", "key:space"}, "jump; fly up");
 inline const bindings::Action kUse(kWorldLayer, "use", bindings::Kind::Button,
                                    {"pad:west", "key:e"}, "use what is in front of you");
+inline const bindings::Action kOpenInventory(kWorldLayer, "open_inventory", bindings::Kind::Button,
+                                             {"pad:dpad_down", "key:i"},
+                                             "look at what you are carrying");
 inline const bindings::Action kDown(kWorldLayer, "down", bindings::Kind::Button,
                                     {"pad:east", "key:c"}, "fly down");
 inline const bindings::Action kFly(kWorldLayer, "fly", bindings::Kind::Button,
@@ -55,5 +58,12 @@ inline const bindings::Action kMapZoomIn(kMapLayer, "zoom_in", bindings::Kind::B
                                          {"mouse:wheel_up"}, "look from nearer");
 inline const bindings::Action kMapZoomOut(kMapLayer, "zoom_out", bindings::Kind::Button,
                                           {"mouse:wheel_down"}, "look from farther out");
+
+// Only what closes it: what is done in it is the window's (the interface's
+// inventory_panel.luau), and what is bound to nothing here does nothing.
+inline const bindings::Layer kInventoryLayer("inventory", "Looking at what you are carrying.");
+inline const bindings::Action kCloseInventory(kInventoryLayer, "close_inventory",
+                                              bindings::Kind::Button, {"key:i"},
+                                              "stop looking at what you are carrying");
 
 } // namespace client

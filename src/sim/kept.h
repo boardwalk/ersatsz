@@ -18,8 +18,9 @@
 namespace sim {
 
 // What is asked of a character is a list of three numbers: east, south and
-// the buttons; and of one that uses something two more: what, and with
-// what, which may be nought.
+// the buttons; and of one that uses something or puts something down three
+// more: what is used, with what, and what is put down, any of which may be
+// nought.
 [[nodiscard]] inline record::Value kept(const Input& input) {
     record::List list;
     list.items = {
@@ -27,9 +28,10 @@ namespace sim {
         record::value_of(input.move_z),
         record::value_of(input.buttons),
     };
-    if (input.use != 0) {
+    if (input.use != 0 || input.drop != 0) {
         list.items.push_back(record::value_of(input.use));
         list.items.push_back(record::value_of(input.with));
+        list.items.push_back(record::value_of(input.drop));
     }
     return record::Value(std::move(list));
 }
@@ -38,12 +40,14 @@ namespace sim {
     const auto* list = value.as<record::List>();
     input.use = 0;
     input.with = 0;
-    return list != nullptr && (list->items.size() == 3 || list->items.size() == 5) &&
+    input.drop = 0;
+    return list != nullptr && (list->items.size() == 3 || list->items.size() == 6) &&
            record::read(list->items[0], input.move_x) &&
            record::read(list->items[1], input.move_z) &&
            record::read(list->items[2], input.buttons) &&
            (list->items.size() == 3 ||
-            (record::read(list->items[3], input.use) && record::read(list->items[4], input.with)));
+            (record::read(list->items[3], input.use) && record::read(list->items[4], input.with) &&
+             record::read(list->items[5], input.drop)));
 }
 
 // What is asked of each character is a list of pairs: a character's id and

@@ -55,13 +55,15 @@ constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
 //
 // And an object to use, if any (Kind::used), with another that they hold,
 // if any: which ones, and not the button that was pressed, so that what is
-// used is what the player saw they would use.
+// used is what the player saw they would use. And one that they hold to put
+// down before them, if any.
 struct Input {
     std::int8_t move_x = 0; // east; 127 is full speed, -127 full speed west
     std::int8_t move_z = 0; // south
     std::uint8_t buttons = 0;
     ObjectId use = 0;
     ObjectId with = 0;
+    ObjectId drop = 0;
 
     bool operator==(const Input&) const = default;
 };
@@ -81,12 +83,16 @@ constexpr std::uint8_t kFlying = 1;
 // What to ask of a character on one tick when what was asked on two, one
 // after the other, has to be taken at once: it goes where the later one
 // said, with every button that either held, so that a press is not lost.
-// It uses one thing in a tick: the later, if there are two.
+// It uses one thing in a tick, and puts one down: the later, if there are
+// two.
 [[nodiscard]] constexpr Input merged(Input earlier, Input later) {
     later.buttons |= earlier.buttons;
     if (later.use == 0) {
         later.use = earlier.use;
         later.with = earlier.with;
+    }
+    if (later.drop == 0) {
+        later.drop = earlier.drop;
     }
     return later;
 }
@@ -96,6 +102,7 @@ constexpr std::uint8_t kFlying = 1;
 [[nodiscard]] constexpr Input going_on(Input input) {
     input.use = 0;
     input.with = 0;
+    input.drop = 0;
     return input;
 }
 

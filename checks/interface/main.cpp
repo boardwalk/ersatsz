@@ -681,6 +681,50 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
            "it opens the settings too, and is back after them");
 }
 
+// The window of what a character holds: each object to be used or put down,
+// and the window its player's to close.
+void check_inventory(text::Fonts& fonts, text::FaceId face) {
+    interface::Host main(assets::find("interface"), "main", fonts, face);
+    interface::Facts untimed;
+    untimed.frame = 12;
+    const std::size_t readout = frame(main, untimed).size();
+    const auto press = [&](const char* button) {
+        return main.event({.kind = "pad_down", .name = button, .text = ""});
+    };
+    interface::Facts carrying = untimed;
+    carrying.inventory.emplace();
+    const std::size_t nothing = frame(main, carrying).size();
+    expect(main.error().empty() && nothing > readout,
+           "main.luau shows that a character has nothing");
+    carrying.inventory->objects = {
+        {.id = 70, .kind = "key", .carrying = {{.name = "lock", .value = "2"}}},
+        {.id = 71, .kind = "key", .carrying = {{.name = "lock", .value = "3"}}},
+    };
+    static_cast<void>(frame(main, carrying));
+    expect(main.error().empty() && frame(main, carrying).size() > nothing + 20,
+           "and each object it holds, with what it carries");
+    static_cast<void>(main.take_requests());
+    static_cast<void>(press("dpad_down"));
+    static_cast<void>(press("south"));
+    std::vector<interface::Request> handling = main.take_requests();
+    const auto* used = only<interface::UseObject>(handling);
+    expect(used != nullptr && used->id == 70, "the first of which can be used");
+    static_cast<void>(press("dpad_right"));
+    static_cast<void>(press("dpad_down"));
+    static_cast<void>(press("south"));
+    handling = main.take_requests();
+    const auto* put_down = only<interface::DropObject>(handling);
+    expect(put_down != nullptr && put_down->id == 71, "and another put down");
+    const auto close_inventory = [&] {
+        return main.event({.kind = "action", .name = "close_inventory", .text = ""});
+    };
+    expect(close_inventory(), "what is bound to closing it is taken while it is open");
+    handling = main.take_requests();
+    expect(only<interface::CloseInventory>(handling) != nullptr, "and asks for it to be closed");
+    expect(frame(main, untimed).size() == readout && !close_inventory(),
+           "and is the game's once it is");
+}
+
 // require("@settings"): the settings listed, and set, with the file written.
 void check_settings(const std::filesystem::path& folder, text::Fonts& fonts, text::FaceId face) {
     // Kept apart from the scripts, whose folder is watched for changes.
@@ -763,6 +807,7 @@ int run() {
     check_settings(folder.path(), fonts, *face);
     check_own(fonts, *face);
     check_menus(fonts, *face);
+    check_inventory(fonts, *face);
     return check::summary("ersatsz-interfacecheck");
 }
 

@@ -116,6 +116,11 @@
 // E, or a gamepad's left face button, uses what is in front of the character
 // and is brighter for it: a key, which they then hold, or the door it opens.
 //
+// I, or down on a gamepad's d-pad, shows what the character holds, in a window
+// from which any of it can be used, on what is in front of the character if
+// anything is, or put down. The game goes on meanwhile. I again, Escape or
+// the right face button closes it.
+//
 // M, or up on a gamepad's d-pad, looks at the map, from far off and high up
 // over the character, and the same again looks back: the character stands
 // still meanwhile, and the camera turns and goes in and out as the one that
@@ -529,8 +534,8 @@ bool types(const interface::Host* host, const SDL_Event& event) {
 class WindowControls {
 public:
     // What an event does, and whether it was something for the window. The
-    // menu is the interface's to show, if the stage lets it have the
-    // event.
+    // menu is the interface's to show, and the inventory's window its to
+    // close, if the stage lets it have the event.
     bool takes(interface::Host* host, const client::Stage& stage, const SDL_Event& event,
                Asked& asked) {
         const std::optional<bindings::Device> from = bindings::device_of(event);
@@ -557,7 +562,12 @@ public:
 private:
     struct OnDevice {
         OnDevice() {
-            controls.play({&client::kWorldLayer, &client::kMapLayer, &client::kWindowLayer});
+            controls.play({
+                &client::kWorldLayer,
+                &client::kMapLayer,
+                &client::kInventoryLayer,
+                &client::kWindowLayer,
+            });
         }
 
         bindings::Player controls;
@@ -575,8 +585,9 @@ private:
             if (press.action == &client::kTakeScreenshot) {
                 asked.screenshot = true;
                 taken = true;
-            } else if (press.action == &client::kShowMenu && host != nullptr &&
-                       stage.interface_may_take(device.last)) {
+            } else if ((press.action == &client::kShowMenu ||
+                        press.action == &client::kCloseInventory) &&
+                       host != nullptr && stage.interface_may_take(device.last)) {
                 taken = host->event({.kind = "action", .name = press.action->key(), .text = ""}) ||
                         taken;
             }
@@ -1397,8 +1408,9 @@ bool play(const Options& options, render::Renderer& renderer, client::Stage& sta
     bool running = true;
     client::StageShare shared;
     WindowControls controls;
-    bindings::Editor editor({&client::kWorldLayer, &client::kMapLayer, &client::kWindowLayer},
-                            client::kWindowLayer, client::kShowMenu);
+    bindings::Editor editor(
+        {&client::kWorldLayer, &client::kMapLayer, &client::kInventoryLayer, &client::kWindowLayer},
+        client::kWindowLayer, client::kShowMenu);
     // In a window the frames are paced, and each is measured: work that is
     // done a little a frame has what they leave spare.
     Measure measure = begin_measure(options.headless ? nullptr : window);

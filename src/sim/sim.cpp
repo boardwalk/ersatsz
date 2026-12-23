@@ -61,6 +61,34 @@ world::Vec3 from_jolt(JPH::Vec3 value) {
     return {value.GetX(), value.GetY(), value.GetZ()};
 }
 
+// Only what never moves, for a look round that the characters' bodies are
+// not to be in the way of.
+class StillLayers final : public JPH::BroadPhaseLayerFilter {
+public:
+    [[nodiscard]] bool ShouldCollide(JPH::BroadPhaseLayer layer) const override {
+        return layer == physics::kBroadPhaseStill;
+    }
+};
+class StillBodies final : public JPH::ObjectLayerFilter {
+public:
+    [[nodiscard]] bool ShouldCollide(JPH::ObjectLayer layer) const override {
+        return layer == physics::kLayerStill;
+    }
+};
+
+// How far under a character's feet the ground may be for what it puts down
+// to lie on it, in metres; and how far over them it is looked for from.
+constexpr float kDropReach = 64.0F;
+constexpr float kDropFrom = 0.5F;
+// It is put down this far before the character, so as not to be hidden by
+// it: or nearer, where a ball this big would come up against something at
+// this height over its feet. And under its feet after all where the ground
+// before it is this much higher or lower than there.
+constexpr float kDropBefore = 0.8F;
+constexpr float kDropRound = 0.2F;
+constexpr float kDropOver = 0.8F;
+constexpr float kDropStep = 1.0F;
+
 // Whether a character is an object that walks, and not a player's: by its
 // id, which was a partition's to give.
 bool is_object(CharacterId id) {
@@ -534,25 +562,39 @@ public:
         return ground_below(world::from_to(origin_, from), reach);
     }
 
+    // Where something a character puts down lies: on the ground a step
+    // before it, or under its feet; or nowhere, if there is none there.
+    [[nodiscard]] std::optional<world::Position> put_down_at(const CharacterView& by) const {
+        const std::optional<world::Position> under = ground_under(by.feet);
+        const world::Vec3 out(by.facing.x * kDropBefore, 0.0F, by.facing.z * kDropBefore);
+        const float clear =
+            clear_along(world::moved(by.feet, {0.0F, kDropOver, 0.0F}), out, kDropRound);
+        const std::optional<world::Position> before =
+            ground_under(world::moved(by.feet, out * (clear / kDropBefore)));
+        const bool level =
+            under && before && std::abs(world::from_to(*under, *before).y) <= kDropStep;
+        return level ? before : under;
+    }
+
+    // The ground under a place, if there is any.
+    [[nodiscard]] std::optional<world::Position> ground_under(const world::Position& feet) const {
+        const world::Position from = world::moved(feet, {0.0F, kDropFrom, 0.0F});
+        const float reach = kDropFrom + kDropReach;
+        const JPH::RRayCast ray(to_jolt(world::from_to(origin_, from)),
+                                JPH::Vec3(0.0F, -reach, 0.0F));
+        JPH::RayCastResult hit;
+        if (!physics_.GetNarrowPhaseQuery().CastRay(ray, hit, StillLayers(), StillBodies())) {
+            return std::nullopt;
+        }
+        return world::moved(from, {0.0F, -hit.mFraction * reach, 0.0F});
+    }
+
     [[nodiscard]] float clear_along(const world::Position& from, world::Vec3 out,
                                     float radius) const {
         const float length = std::sqrt((out.x * out.x) + (out.y * out.y) + (out.z * out.z));
         if (length <= 0.0F) {
             return 0.0F;
         }
-        // Only what never moves: the characters' bodies are not in the way.
-        class Still final : public JPH::BroadPhaseLayerFilter {
-        public:
-            [[nodiscard]] bool ShouldCollide(JPH::BroadPhaseLayer layer) const override {
-                return layer == physics::kBroadPhaseStill;
-            }
-        };
-        class StillObjects final : public JPH::ObjectLayerFilter {
-        public:
-            [[nodiscard]] bool ShouldCollide(JPH::ObjectLayer layer) const override {
-                return layer == physics::kLayerStill;
-            }
-        };
         const JPH::SphereShape ball(radius);
         ball.SetEmbedded();
         const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
@@ -560,8 +602,8 @@ public:
             JPH::RMat44::sTranslation(to_jolt(world::from_to(origin_, from))), to_jolt(out));
         const JPH::ShapeCastSettings settings;
         JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
-        physics_.GetNarrowPhaseQuery().CastShape(cast, settings, JPH::RVec3::sZero(), hit, Still(),
-                                                 StillObjects());
+        physics_.GetNarrowPhaseQuery().CastShape(cast, settings, JPH::RVec3::sZero(), hit,
+                                                 StillLayers(), StillBodies());
         return hit.HadHit() ? hit.mHit.mFraction * length : length;
     }
 
@@ -1131,6 +1173,23 @@ public:
         return uses;
     }
 
+    // And what they are asked to put down, each to lie on the ground by the
+    // character: nothing, where there is none under it.
+    [[nodiscard]] std::vector<Drop> drops_of(const Inputs& inputs) const {
+        std::vector<Drop> drops;
+        for (const auto& [id, input] : inputs) {
+            if (input.drop == 0 || !where_.contains(id)) {
+                continue;
+            }
+            const Partition& partition = partition_with(id);
+            const CharacterView by = partition.view(partition.character(id));
+            if (const std::optional<world::Position> ground = partition.put_down_at(by)) {
+                drops.push_back({.who = id, .object = input.drop, .at = *ground});
+            }
+        }
+        return drops;
+    }
+
     void step(const Inputs& inputs, const Rules& rules) {
         // Where every character stands as the tick begins, lowest id first.
         std::vector<Standing> standing;
@@ -1147,7 +1206,7 @@ public:
         // for them to see; then the characters are moved.
         crossed_.clear();
         objects_.begin(standing_players());
-        objects_.take_turns(uses_of(inputs));
+        objects_.take_turns(uses_of(inputs), drops_of(inputs));
         for (const auto& [column, partition] : partitions_) {
             partition->step(inputs, objects_);
         }

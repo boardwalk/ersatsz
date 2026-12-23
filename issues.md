@@ -64,6 +64,9 @@ worth building, which are in `ideas.md`.
   of them has it open, since it is a modal window and only the join
   window is kept to its own player's device. The others' characters stand
   still. Found in review 2026-12-18; the user said to leave it for now.
+- **One player at a time can have their inventory open,** and until they
+  close it nobody else can open theirs, or the menu: F1 and whatever is
+  bound to it do nothing for the others.
 - **Sites are looked for one at a time for all the players,** so that no
   two are found on the same ground. A dozen players each wanting sites
   ahead would wait on each other.
@@ -528,6 +531,12 @@ clean.
 - **What is nearest is what is used,** so a door that cannot be opened
   keeps a key a little further off from being taken until the player
   turns or steps away.
+- **What is dropped is hidden from straight behind.** It lies 0.8 m before
+  the character, which stands between it and the camera until either
+  turns.
+- **Dropping over nothing does nothing, and nothing says so:** with no
+  ground within 64 m below, as when flying high, the object stays in
+  hand.
 - **An object that is held has no turn and hears nothing.** What is said to
   it goes unheard. It can be used by the character that holds it.
 - **A key held by a character that is away is out of the world.** In a

@@ -87,6 +87,47 @@ template <typename Fields> void describe(Fields& fields, Menu& menu) {
     fields("address", menu.address);
 }
 
+// Something an object carries, by name, in words.
+struct Attribute {
+    static constexpr std::string_view kType = "Attribute";
+    std::string name;
+    std::string value;
+};
+template <typename Fields> void describe(Fields& fields, Attribute& attribute) {
+    fields("name", attribute.name);
+    fields("value", attribute.value);
+}
+
+// An object a character holds: its id, by which it is asked for, its kind,
+// and all it carries.
+struct HeldObject {
+    static constexpr std::string_view kType = "HeldObject";
+    std::uint64_t id = 0;
+    std::string kind;
+    std::vector<Attribute> carrying;
+};
+template <typename Fields> void describe(Fields& fields, HeldObject& object) {
+    fields("id", object.id);
+    fields("kind", object.kind);
+    fields("carrying", object.carrying);
+}
+
+// What a player's character holds, while the player is looking at that: whose
+// it is, where more than one play here; the kind of what is before the
+// character, which an object would be used on, if anything is; and the
+// objects.
+struct Inventory {
+    static constexpr std::string_view kType = "Inventory";
+    std::string whose;
+    std::string before;
+    std::vector<HeldObject> objects;
+};
+template <typename Fields> void describe(Fields& fields, Inventory& inventory) {
+    fields("whose", inventory.whose);
+    fields("before", inventory.before);
+    fields("objects", inventory.objects);
+}
+
 // Something a player can do: the layer it is in and its name, by which it is
 // asked for, and what it is called; what does it on the device shown, in
 // words; whether that is not what it is by default; and whether something it
@@ -198,7 +239,8 @@ template <typename Fields> void describe(Fields& fields, Timing& timing) {
 // All the client says: the frame's number, which --frames takes to play a
 // recording up to it; a few lines from the scene, where the character is
 // and how the game is going; the menu, while the game is at it; a player
-// who is joining, while one is; whether another may join; whether there is a
+// who is joining, while one is; what a player's character holds, while they
+// look at that; whether another may join; whether there is a
 // menu to leave the game for; and how fast the game is going, once that has
 // been measured.
 struct Facts {
@@ -207,6 +249,7 @@ struct Facts {
     std::vector<std::string> status;
     std::optional<Menu> menu;
     std::optional<Joining> joining;
+    std::optional<Inventory> inventory;
     bool may_add_player = false;
     bool may_leave = false;
     std::optional<Controls> controls;
@@ -217,6 +260,7 @@ template <typename Fields> void describe(Fields& fields, Facts& facts) {
     fields("status", facts.status);
     fields("menu", facts.menu);
     fields("joining", facts.joining);
+    fields("inventory", facts.inventory);
     fields("may_add_player", facts.may_add_player);
     fields("may_leave", facts.may_leave);
     fields("controls", facts.controls);
