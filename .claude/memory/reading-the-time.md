@@ -7,7 +7,7 @@ metadata:
 
 The user asked for time to be read consistently. In bzr many uses of `std::chrono` crept in and had to be consolidated into times captured at certain points. Two values that are meant to be the same must come from one reading, and a delta between two readings "should be a specific decision".
 
-- `src/timing/timing.h` is the only code that reads the clock: `Stopwatch` for a duration, `Deadline` for a limit, `get_time()` only in the files listed under `CLOCK_READS` in `build.py`.
+- `src/timing/timing.h` is the only code that reads the clock: `Stopwatch` for a duration, `Deadline` for a limit, `get_time()` only in the files listed under `CLOCK_READS` in `tools/lint.py`.
 - The frame loop reads the time once, after the input events, and passes it on as `now`. SDL's event times are converted to our clock as events arrive (`src/bindings/event_time.h`); the offset is measured every frame because the clocks drift.
 - `std::chrono` rather than SDL, because most programs do not link SDL and its times are plain integers. The user had leaned towards SDL and agreed after hearing this.
 

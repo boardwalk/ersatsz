@@ -15,7 +15,7 @@
                                          llvm-mingw; Linux cannot run or check it
     uv run build.py publish              prepare the files that the game downloads
     uv run build.py lint                 check the C++ with clang-tidy, the scripts with
-                                         Luau's type checker, and names and comments
+                                         Luau's type checker, and more (tools/lint.py)
     uv run build.py format               format the C++ with clang-format (--check only
                                          reports)
     uv run build.py clean                delete build/
@@ -56,6 +56,8 @@ import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+
+from tools import lint
 
 ROOT = Path(__file__).resolve().parent
 SRC = ROOT / "src"
@@ -1864,223 +1866,14 @@ def list_source_files(*suffixes: str) -> list[Path]:
     return sorted(p for m in MODULES for p in m.dir.rglob("*") if p.suffix in suffixes)
 
 
-# Keeps the session code separate from the game. It may use only SEAM_NAMES from
-# SEAM_HEADERS, and nothing from GAME_NAMESPACES. See src/game/seam.h.
-SESSION_FILES = ["src/session/*.h", "src/session/*.cpp", "src/client/host_connection.*", "src/client/tape.*"]
-SEAM_HEADERS = {"game/seam.h", "game/simulation_types.h", "game/encoding.h"}
-SEAM_NAMES = {
-    "Input", "Inputs", "Rules", "Snapshot", "Entity", "Simulation", "Runtime", "kTicksPerSecond",
-    "PartId", "Part", "get_part", "merge_inputs", "predict_input", "Change", "Look", "FollowerWorld",
-    "create_follower_world", "can_encode", "MessageRestorer", "encode", "decode",
-}  # fmt: skip
-GAME_NAMESPACES = ("sim", "world", "land", "dungeon", "places", "account", "store", "bot", "physics", "view", "render")
-
-
-def check_seam() -> None:
-    """Fail if the session code uses more of the game than SEAM_NAMES."""
-    wrong = []
-    files = sorted({path for pattern in SESSION_FILES for path in ROOT.glob(pattern)})
-    for path in files:
-        where = path.relative_to(ROOT).as_posix()
-        for number, line in enumerate(path.read_text().splitlines(), start=1):
-            code = line.split("//")[0]
-            included = re.match(r'\s*#include "([^"]+)"', code)
-            if included:
-                header = included.group(1)
-                if header.split("/")[0] in (*GAME_NAMESPACES, "game", "interface") and (
-                    header not in SEAM_HEADERS
-                ):
-                    wrong.append(f"{where}:{number}: includes {header}")
-                continue
-            for space in GAME_NAMESPACES:
-                if re.search(rf"\b{space}::", code):
-                    wrong.append(f"{where}:{number}: uses {space}::")
-            for name in re.findall(r"\bgame::(\w+)", code):
-                if name not in SEAM_NAMES:
-                    wrong.append(f"{where}:{number}: uses game::{name}, which is not in SEAM_NAMES")
-    if wrong:
-        print("\n".join(wrong))
-        fail(
-            f"the session code uses parts of the game that it must not, in {len(wrong)} places; "
-            "see src/game/seam.h"
-        )
-    print(f"session code: {len(files)} files, no problems")
-
-
-# Keeps the code from reading the clock wherever it likes. Each pattern may appear only
-# in the files after it. See src/timing/timing.h.
-CLOCK_READS = {
-    r"\b(steady_clock|system_clock|high_resolution_clock|clock_gettime|gettimeofday|SDL_GetTicks(NS)?"
-    r"|SDL_GetPerformanceCounter)\b": ("src/timing/timing.h", "src/bindings/event_time.cpp"),
-    r"\btiming::(get_time\b|Clock::)": (
-        "src/bindings/event_time.cpp",
-        # The frame loop, the server's loop, and the pace of ticks while connecting.
-        "src/client/main.cpp",
-        "src/client/hosts.cpp",
-        "src/client/host_connection.cpp",
-    ),
-}
-
-
-def check_clock_reads() -> None:
-    """Fail if a file reads the clock that is not listed in CLOCK_READS."""
-    files = list_source_files(".cpp", ".h")
-    wrong = []
-    for path in files:
-        where = path.relative_to(ROOT).as_posix()
-        text = path.read_text()
-        for pattern, allowed in CLOCK_READS.items():
-            if where in allowed:
-                continue
-            for found in re.finditer(pattern, text):
-                number = text.count("\n", 0, found.start()) + 1
-                wrong.append(f"{where}:{number}: reads the clock with {found[0]}")
-    if wrong:
-        print("\n".join(wrong))
-        fail(
-            f"the clock is read in {len(wrong)} places where it must not be; pass the frame's time, "
-            "or use Stopwatch or Deadline from src/timing/timing.h"
-        )
-    print(f"clock reads: {len(files)} files, no problems")
-
-
-# The most lines a file may have, and the ceilings of files that were longer when this
-# was added. Split a file that reaches its limit, or decide to raise its ceiling.
-MAX_LINES = 1000
-LINE_CEILINGS = {
-    "src/render/renderer.cpp": 2950,
-    "checks/world/main.cpp": 3050,
-    "checks/host/main.cpp": 2350,
-    "build.py": 2200,
-    "assets/interface/ui.luau": 1800,
-    "src/sim/sim.cpp": 1600,
-    "src/game/host.cpp": 1500,
-    "checks/sim/main.cpp": 1400,
-    "src/dungeon/generator.cpp": 1400,
-    "src/client/seat.cpp": 1250,
-    "src/sim/objects.cpp": 1250,
-    "src/interface/host.cpp": 1150,
-    "src/land/map_land.cpp": 1150,
-}
-# A ceiling must come down once a file is this far below it.
-MAX_LINES_TO_SPARE = 100
-
-
-def list_limited_files() -> list[str]:
-    code = [path.relative_to(ROOT).as_posix() for path in list_source_files(".cpp", ".h")]
-    tools = [path.relative_to(ROOT).as_posix() for path in (ROOT / "tools").glob("*.py")]
-    return ["build.py", *code, *tools, *list_scripts(), *list_shaders()]
-
-
-def check_lengths() -> None:
-    """Fail if a file is longer than its limit, or a ceiling is higher than needed."""
-    files = list_limited_files()
-    wrong = [f"{name}: is in LINE_CEILINGS, but there is no such file" for name in LINE_CEILINGS.keys() - files]
-    for name in files:
-        lines = len((ROOT / name).read_text().splitlines())
-        limit = LINE_CEILINGS.get(name, MAX_LINES)
-        if lines > limit:
-            wrong.append(f"{name}: has {lines} lines, but its limit is {limit}")
-        elif name in LINE_CEILINGS and lines <= MAX_LINES:
-            wrong.append(f"{name}: has {lines} lines, so it no longer needs a ceiling")
-        elif name in LINE_CEILINGS and limit - lines > MAX_LINES_TO_SPARE:
-            wrong.append(f"{name}: has {lines} lines, so lower its ceiling of {limit}")
-    if wrong:
-        print("\n".join(wrong))
-        fail(f"{len(wrong)} problems with the lengths of files; see LINE_CEILINGS in build.py")
-    print(f"lengths: {len(files)} files, no problems")
-
-
-# Functions that return a boolean may also start with one of PREFIXES. Names from
-# libraries and base classes are allowed.
-NAMING_CHECK = """
-CustomChecks:
-  - Name: function-starts-with-verb
-    Query: |
-      match functionDecl(
-        isExpansionInFileMatching("(^|/)(src|checks|tools)/"),
-        unless(isImplicit()), unless(isMain()),
-        unless(cxxConstructorDecl()), unless(cxxDestructorDecl()), unless(cxxConversionDecl()),
-        unless(cxxMethodDecl(isOverride())), unless(cxxMethodDecl(ofClass(isLambda()))),
-        unless(matchesName("::operator[^:]*$")),
-        unless(matchesName("::(VERBS)(_[a-z0-9_]*)?$")),
-        unless(allOf(returns(booleanType()), matchesName("::(PREFIXES)_[a-z0-9_]*$")))
-      ).bind("function")
-    Diagnostic:
-      - BindName: function
-        Message: "function name must start with a verb from tools/function_verbs.txt"
-        Level: Warning
-"""
-
-
-def write_tidy_config(folder: Path) -> Path:
-    """Write .clang-tidy with the naming check added, and return its path."""
-    listed = (ROOT / "tools" / "function_verbs.txt").read_text().splitlines()
-    verbs = [line for line in listed if line and not line.startswith("#")]
-    check = (
-        NAMING_CHECK.replace("VERBS", "|".join(verbs))
-        .replace("PREFIXES", "is|has|can|should")
-    )
-    config = folder / "clang-tidy.yaml"
-    config.write_text((ROOT / ".clang-tidy").read_text() + check)
-    return config
-
-
-def list_scripts() -> list[str]:
-    """Return all of our scripts except the generated type files."""
-    found = (path for folder in ("assets", "checks", "tools") for path in (ROOT / folder).rglob("*.luau"))
-    scripts = (path.relative_to(ROOT) for path in found)
-    return sorted(path.as_posix() for path in scripts if "types" not in path.parts)
-
-
-def list_shaders() -> list[str]:
-    return sorted(path.relative_to(ROOT).as_posix() for path in SRC.rglob("*.slang"))
-
-
-def check_comments() -> None:
-    files = [path.relative_to(ROOT).as_posix() for path in list_source_files(".cpp", ".h")]
-    run([sys.executable, "tools/check_comments.py", *files, *list_scripts(), *list_shaders()])
-
-
-def check_function_names() -> None:
-    """Check the names in scripts and shaders. clang-tidy checks those in C++."""
-    run([sys.executable, "tools/check_function_names.py", *list_scripts(), *list_shaders()])
-
-
-def check_saved_names() -> None:
-    files = [path.relative_to(ROOT).as_posix() for path in list_source_files(".cpp", ".h")]
-    in_src = [file for file in files if file.startswith("src/")]
-    run([sys.executable, "tools/check_saved_names.py", *in_src])
-
-
 def run_lint_command(args: argparse.Namespace) -> None:
     require_host(args)
-    check_seam()
-    check_clock_reads()
-    check_lengths()
-    check_comments()
-    check_function_names()
-    check_saved_names()
+    sources = [path.relative_to(ROOT).as_posix() for path in list_source_files(".cpp", ".h")]
+    lint.check_text(sources)
     toolchain, plan = prepare(args.config, get_host_target())
-    tidy = str(toolchain.find_tool("clang-tidy"))
-    config = write_tidy_config(plan.out_dir)
-
-    def run_clang_tidy(source: Path) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [tidy, "--quiet", "--experimental-custom-checks", f"--config-file={config}",
-             "--checks=custom-*", "-p", str(plan.out_dir), str(source)],
-            cwd=ROOT, capture_output=True, text=True,
-        )  # fmt: skip
-
-    failed = 0
-    with concurrent.futures.ThreadPoolExecutor() as pool:
-        for source, result in zip(sources := list_source_files(".cpp"), pool.map(run_clang_tidy, sources)):
-            if result.returncode != 0 or result.stdout.strip():
-                failed += 1
-                print(result.stdout + result.stderr, end="")
-    if failed:
-        fail(f"clang-tidy: problems in {failed} of {len(sources)} files")
-    print(f"clang-tidy: {len(sources)} files, no problems")
+    lint.run_clang_tidy(
+        toolchain.find_tool("clang-tidy"), plan.out_dir, [name for name in sources if name.endswith(".cpp")]
+    )
     # Check the scripts with Luau's own type checker and linter (tools/luaucheck).
     luaucheck = plan.programs["luaucheck"]
     # Ninja names its targets by their path from the root folder, where it runs.

@@ -1,5 +1,6 @@
 /.claude/settings.local.json
 /build/
 /.venv/
+__pycache__/
 /compile_commands.json
 /vendor
