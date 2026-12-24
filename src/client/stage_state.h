@@ -1,5 +1,6 @@
 #pragma once
 
+#include "client/client_settings.h"
 #include "client/host_connection.h"
 #include "render/renderer.h"
 #include "sim/sim.h"
@@ -25,6 +26,7 @@ struct StageState {
     bool bot;
     // Input is ignored, and players come from the recording.
     bool replayed;
+    DebugView debug_view = DebugView::Off;
     // Declared first so it is destroyed last: other threads may still be
     // building land from the host's map.
     std::unique_ptr<HostConnection> connection;

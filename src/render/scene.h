@@ -60,8 +60,11 @@ enum class Group : std::uint8_t {
     Scenery = 0,
     Others = 1,
     Doorways = 2,
+    // Meshes from make_lines. The second is visible through everything.
+    Lines = 3,
+    LinesOnTop = 4,
 };
-constexpr std::size_t kGroupCount = 3;
+constexpr std::size_t kGroupCount = 5;
 
 constexpr std::size_t kMaxRings = 12;
 
@@ -164,7 +167,7 @@ struct Scene {
     float haze_distance = 0.0F;
     Vec3 light_direction{-0.4F, -1.0F, -0.3F};
     View view;
-    // Also draws the edges of all triangles, for debugging.
+    // Also draws the edges of the scenery's triangles, for debugging.
     bool wires = false;
 };
 

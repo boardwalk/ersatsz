@@ -50,6 +50,26 @@ The camera and the interface are outside the simulation, and run on each client 
 - An error in a script stops the program in every build, on the host and on clients, and the log says where it was. Scripts are part of the game, so an error is a bug, and the game cannot go on without what the script should have done. Asking about an object that is gone is not an error: its fields are nil.
 - Kinds share scripts in `assets/kinds/shared`, with `require("./shared/NAME")`.
 
+## Seeing what collides
+
+The debug view `collisions` shows the outlines of everything that collides. Choose it with the setting `screen.debug_view`, which `--replay` uses too. The outlines come from the physics engine itself (`Simulation::get_collisions`), so nothing has to be set up for a new kind of object, and the view cannot differ from what the simulation uses. While it is on, movement is not blended between ticks: the picture shows the last tick.
+
+| Colour | |
+|---|---|
+| Blue | the ground and pieces |
+| Orange | solid objects, such as doors |
+| Yellow | characters and walking objects |
+| Red | where a character touches something, with a line in the direction it is pushed |
+| Pink | a test by a script, such as looking for the ground, up to what it hit |
+| Purple | a test that hit nothing |
+| White | for a second: something that disappeared, and what was near it, as they were in the tick before |
+
+- Everything but the ground is visible through walls.
+- Flying characters are missing, because nothing collides with them.
+- The physics engine keeps characters 2 cm away from what they touch, so they float by that much.
+- Tests stay for a second, but one that is repeated in every tick, such as for the ground, only shows the last. Only the ones made in a tick are shown, not the camera's. All tests go through `sim::Queries`, which remembers them, and lint fails if other code asks the physics engine directly.
+- Distances that a script computes by itself are not shapes, so they are not shown. That includes the reach of the swing and landing on a baddie's head, for now.
+
 ## Columns
 
 - A column is awake while a player's character is in it or next to it, and for one tick when the host sends its partition a message.

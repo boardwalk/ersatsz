@@ -31,7 +31,16 @@ const settings::Number kLandLevels(kScreen, "land_levels", static_cast<float>(la
                                    "how far the land is drawn: 1 is 384 m, and each step doubles\n"
                                    "it, so 11 is 393 km",
                                    settings::Reload::AtStart);
-const settings::Boolean kWireframe(kScreen, "wires", false, "draw the edges of every triangle");
+const settings::Choice<DebugView>
+    kDebugView(kScreen, "debug_view", DebugView::Off,
+               {
+                   {"off", DebugView::Off},
+                   {"wireframe", DebugView::Wireframe},
+                   {"collisions", DebugView::Collisions},
+               },
+               "draw something extra over the world, for debugging:\n"
+               "wireframe is the edges of every triangle, and collisions\n"
+               "the outlines of everything that collides");
 const settings::Number
     kInterfaceScale(kInterfaceSection, "scale", 1.0F, 0.5F, 3.0F,
                     "the size of the interface; 1 is the size the screen asks for");

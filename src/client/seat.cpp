@@ -427,7 +427,7 @@ render::Scene Seat::build_scene() const {
         places_.update(view::make_place_instances(meshes_));
         scene.view = view::make_view(meshes_, focus_, view, map_bit_);
         emerging_copy_.update({});
-        scene.wires = wireframe_;
+        scene.wires = state_.debug_view == DebugView::Wireframe;
         return scene;
     }
     places_.update({});
@@ -439,7 +439,7 @@ render::Scene Seat::build_scene() const {
     } else {
         emerging_copy_.update({});
     }
-    scene.wires = wireframe_;
+    scene.wires = state_.debug_view == DebugView::Wireframe;
     return scene;
 }
 

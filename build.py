@@ -121,6 +121,8 @@ RENDER_CHECKS = {
     # The map of the dungeon, opened in the first room.
     "map": ["--scene", "dungeon", "--frames", "300", "--open-map"],
     "land": ["--scene", "land", "--frames", "30"],
+    # The outlines of what collides, with a locked door.
+    "collisions": ["--scene", "made", "--frames", "400"],
     # Light and dark text over the world, at the interface's sizes, drawn by a script.
     "text": ["--scene", "land", "--frames", "30", "--interface", "text_sample"],
     # Large text, and text with an outline, a shadow and a glow.
@@ -133,6 +135,10 @@ RENDER_CHECKS = {
     "doorway": [
         "--scene", "made", "--frames", "3850", "--camera", "-0.7,0.15,6",
     ],  # fmt: skip
+}
+# Settings for some of the checks. The others use the defaults.
+RENDER_CHECK_SETTINGS = {
+    "collisions": 'return { screen = { debug_view = "collisions" } }\n',
 }
 RENDER_CHECK_REFERENCES = ROOT / "checks" / "pictures"
 # The game's own files in a package, as patterns under assets/. They get the same places
@@ -760,6 +766,10 @@ def start_rendering(
         frame = output / f"render-check-{name}.png"
         if name == REPLAYED_CHECK:
             arguments = [*arguments, "--record", str(get_recording_path(output))]
+        if name in RENDER_CHECK_SETTINGS:
+            settings = output / f"render-check-{name}.luau"
+            settings.write_text(RENDER_CHECK_SETTINGS[name])
+            arguments = [*arguments, "--settings", str(settings)]
         command = [
             plan.programs["client"], "--headless", "--validate", *arguments,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),

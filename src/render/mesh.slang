@@ -46,7 +46,8 @@ struct Instance
 
 struct Draw
 {
-    // 0 for lit, 1 for the background's colour, 2 for the dark edges of triangles.
+    // 0 for lit, 1 for the background's colour, 2 for the dark edges of triangles, 3 for the
+    // instance's own colour.
     float flat;
     // The start of the list among the draws.
     uint first;
@@ -85,6 +86,8 @@ struct VertexOutput
     // The distance past the plane `Globals::beyond`. Vulkan clips what is negative.
     float beyond : SV_ClipDistance0;
 };
+
+static const float kLineLift = 1.004;
 
 // Lowers a point by the curve of the world, which is only in the picture.
 float4 apply_curve(float4 world)
@@ -126,6 +129,11 @@ VertexOutput vertex_main(VertexInput input)
 
     VertexOutput output;
     output.position = mul(globals.view_projection, apply_curve(world));
+    if (draw.flat > 2.5)
+    {
+        // Slightly nearer, so that lines on a surface are visible.
+        output.position.z *= kLineLift;
+    }
     // The far form and the curve change by much less than a pixel in one frame, so the current
     // ones are used.
     output.before = mul(globals.view_projection_before,
@@ -141,6 +149,10 @@ VertexOutput vertex_main(VertexInput input)
 
 float4 shade(float3 normal, float3 color, float3 world)
 {
+    if (draw.flat > 2.5)
+    {
+        return float4(color, 1.0);
+    }
     if (draw.flat > 1.5)
     {
         return float4(0.01, 0.012, 0.016, 1.0);

@@ -1,9 +1,15 @@
 #include "render/shapes.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <map>
 #include <numbers>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace render {
 
@@ -118,6 +124,69 @@ MeshData make_sphere() {
 
 MeshData make_capsule(float radius, float half_height) {
     return make_rounded(radius, half_height);
+}
+
+MeshData make_edges(std::span<const Vec3> triangles) {
+    // Corners closer than this are the same.
+    constexpr float kGrid = 1.0F / 1024.0F;
+    using Key = std::array<std::int64_t, 3>;
+    const auto get_key = [](Vec3 at) {
+        return Key{
+            std::llround(at.x / kGrid),
+            std::llround(at.y / kGrid),
+            std::llround(at.z / kGrid),
+        };
+    };
+    struct Edge {
+        Vec3 from;
+        Vec3 to;
+        Vec3 normal;
+        bool is_drawn = true;
+    };
+    std::map<std::pair<Key, Key>, Edge> edges;
+    for (std::size_t first = 0; first + 2 < triangles.size(); first += 3) {
+        const std::array corners = {triangles[first], triangles[first + 1], triangles[first + 2]};
+        const Vec3 across = compute_cross(corners[1] - corners[0], corners[2] - corners[0]);
+        if (compute_dot(across, across) <= 0.0F) {
+            continue;
+        }
+        const Vec3 normal = normalize(across);
+        for (std::size_t i = 0; i < 3; ++i) {
+            const Vec3 from = corners.at(i);
+            const Vec3 to = corners.at((i + 1) % 3);
+            const auto [found, is_new] =
+                edges.try_emplace(std::minmax({get_key(from), get_key(to)}),
+                                  Edge{.from = from, .to = to, .normal = normal});
+            if (!is_new) {
+                constexpr float kFlat = 0.9999F;
+                found->second.is_drawn = compute_dot(found->second.normal, normal) < kFlat;
+            }
+        }
+    }
+    std::vector<Vec3> ends;
+    for (const auto& [key, edge] : edges) {
+        if (edge.is_drawn) {
+            ends.push_back(edge.from);
+            ends.push_back(edge.to);
+        }
+    }
+    return make_lines(ends);
+}
+
+MeshData make_lines(std::span<const Vec3> ends) {
+    MeshData mesh;
+    for (const Vec3 end : ends) {
+        mesh.indices.push_back(static_cast<std::uint32_t>(mesh.vertices.size()));
+        mesh.vertices.push_back({
+            .position = end,
+            .normal = Vec3(0.0F, 1.0F, 0.0F),
+            .color = {},
+            .far_height = end.y,
+            .far_normal = {},
+            .far_color = {},
+        });
+    }
+    return mesh;
 }
 
 } // namespace render

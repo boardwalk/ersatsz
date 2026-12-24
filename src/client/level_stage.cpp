@@ -1,6 +1,7 @@
 #include "client/stage.h"
 
 #include "bindings/bindings.h"
+#include "client/collision_view.h"
 #include "client/host_connection.h"
 #include "client/hosts.h"
 #include "client/joining.h"
@@ -224,11 +225,14 @@ public:
         }
         update_other_characters();
         process_messages(true);
+        update_collisions();
     }
 
     void update_frame(float seconds, float tick_fraction, timing::Time now) override {
         for (const std::unique_ptr<Seat>& seat : seats_) {
-            seat->update_frame(seconds, tick_fraction, now);
+            // The outlines are not blended between ticks, so nothing else is.
+            seat->update_frame(
+                seconds, state_.debug_view == DebugView::Collisions ? 1.0F : tick_fraction, now);
         }
         open_requested_inventory();
         // The last player cannot leave this way.
@@ -247,11 +251,12 @@ public:
         return panes;
     }
 
-    void show_wireframe(bool shown) override {
-        for (const std::unique_ptr<Seat>& seat : seats_) {
-            seat->show_wireframe(shown);
+    void show_debug_view(DebugView view) override {
+        if (view != state_.debug_view) {
+            state_.debug_view = view;
+            collision_view_.hide();
+            update_collisions();
         }
-        wireframe_ = shown;
     }
 
     void set_camera(float yaw, float pitch, float distance) override {
@@ -339,6 +344,16 @@ private:
         state_.other_characters = std::move(others);
     }
 
+    void update_collisions() {
+        if (state_.debug_view == DebugView::Collisions) {
+            std::uint32_t views = 0;
+            for (const std::unique_ptr<Seat>& seat : seats_) {
+                views |= seat->get_world_view_mask();
+            }
+            collision_view_.update(state_.connection->get_simulation(), views);
+        }
+    }
+
     [[nodiscard]] bool is_anyone_arriving() const {
         return std::ranges::any_of(seats_, [](const auto& seat) { return seat->is_arriving(); });
     }
@@ -354,7 +369,6 @@ private:
         Seat& joined = **seats_.insert(
             after, std::make_unique<Seat>(state_, welcome, joining_.can_fly(welcome.seat)));
         joined.set_device(device);
-        joined.show_wireframe(wireframe_);
         update_seats();
     }
 
@@ -441,7 +455,7 @@ private:
     Joining joining_;
     std::optional<session::Seat> inventory_seat_;
     std::vector<session::HostMessage> messages_;
-    bool wireframe_ = false;
+    CollisionView collision_view_{state_.renderer};
 };
 
 } // namespace

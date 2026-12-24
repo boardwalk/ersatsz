@@ -1,5 +1,6 @@
 #pragma once
 
+#include "client/client_settings.h"
 #include "interface/facts.h"
 #include "interface/requests.h"
 #include "land/land.h"
@@ -72,7 +73,8 @@ public:
         return false;
     }
 
-    virtual void show_wireframe(bool /*shown*/) {}
+    // Called every frame.
+    virtual void show_debug_view(DebugView /*view*/) {}
 
     // For screenshots. Angles are in radians and the distance in metres.
     virtual void set_camera(float /*yaw*/, float /*pitch*/, float /*distance*/) {}

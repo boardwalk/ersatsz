@@ -85,17 +85,39 @@ CLOCK_READS = {
 }
 
 
-def check_clock_reads(sources: list[str]) -> None:
-    """Fail if a file reads the clock that is not listed in CLOCK_READS."""
+# The view of what collides shows every test of the physics world, because all of them go
+# through one class, which remembers them. See src/sim/queries.h.
+PHYSICS_QUERIES = {
+    r"\bGet(Narrow|Broad)PhaseQuery(NoLock)?\b": ("src/sim/queries.cpp",),
+}
+
+
+def find_misplaced(sources: list[str], patterns: dict[str, tuple[str, ...]]) -> list[str]:
+    """Return a line for each match of a pattern outside the files listed for it."""
     wrong = []
     for where in sources:
         text = (ROOT / where).read_text()
-        for pattern, allowed in CLOCK_READS.items():
+        for pattern, allowed in patterns.items():
             if where in allowed:
                 continue
             for found in re.finditer(pattern, text):
                 number = text.count("\n", 0, found.start()) + 1
-                wrong.append(f"{where}:{number}: reads the clock with {found[0]}")
+                wrong.append(f"{where}:{number}: uses {found[0]}")
+    return wrong
+
+
+def check_physics_queries(sources: list[str]) -> None:
+    """Fail if a file tests the physics world without sim::Queries."""
+    wrong = find_misplaced(sources, PHYSICS_QUERIES)
+    if wrong:
+        print("\n".join(wrong))
+        fail("use sim::Queries to test the physics world, or the view of what collides misses it")
+    print(f"physics queries: {len(sources)} files, no problems")
+
+
+def check_clock_reads(sources: list[str]) -> None:
+    """Fail if a file reads the clock that is not listed in CLOCK_READS."""
+    wrong = find_misplaced(sources, CLOCK_READS)
     if wrong:
         print("\n".join(wrong))
         fail(
@@ -114,7 +136,7 @@ LINE_CEILINGS = {
     "checks/host/main.cpp": 2310,
     "build.py": 1150,
     "assets/interface/ui.luau": 1800,
-    "src/sim/sim.cpp": 1600,
+    "src/sim/sim.cpp": 1500,
     "src/game/host.cpp": 1500,
     "checks/sim/main.cpp": 1400,
     "src/dungeon/generator.cpp": 1400,
@@ -157,6 +179,7 @@ def check_text(sources: list[str]) -> None:
     """Run every check that only reads the files. `sources` is all of our C++."""
     check_seam()
     check_clock_reads(sources)
+    check_physics_queries(sources)
     check_lengths(sources)
     others = [*list_scripts(), *list_shaders()]
     run_check("check_comments.py", [*sources, *others])

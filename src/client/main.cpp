@@ -499,13 +499,6 @@ void update_facts(const client::Options& options, const client::Stage& stage, ti
     interface.facts.controls = editor.describe_controls(now);
 }
 
-void update_wireframe(client::Stage& stage, bool& wires) {
-    if (client::kWireframe.get() != wires) {
-        wires = client::kWireframe.get();
-        stage.show_wireframe(wires);
-    }
-}
-
 // Runs frames until something ends the session. A replay in a window stays on
 // its last frame. Returns false if drawing fails.
 bool play_stage(const client::Options& options, render::Renderer& renderer, client::Stage& stage,
@@ -516,8 +509,6 @@ bool play_stage(const client::Options& options, render::Renderer& renderer, clie
         return false;
     }
     interface::Host* const host = interface.host ? &*interface.host : nullptr;
-    bool wires = client::kWireframe.get();
-    stage.show_wireframe(wires);
     bool fullscreen = client::is_fullscreen(window);
     timing::Time began = timing::get_time();
     Clock clock{.previous = began, .unsimulated = {}};
@@ -535,7 +526,6 @@ bool play_stage(const client::Options& options, render::Renderer& renderer, clie
     while (running) {
         settings::poll();
         settings::poll(bindings::kBindings);
-        update_wireframe(stage, wires);
         window_requests = {};
         std::vector<SDL_Event> events;
         interface.density = client::update_window(window, stage, host);
@@ -550,6 +540,7 @@ bool play_stage(const client::Options& options, render::Renderer& renderer, clie
         editor.update(now);
         controls.update(host, stage, now, window_requests);
         client::update_fullscreen(window, window_requests, fullscreen);
+        stage.show_debug_view(client::kDebugView.get());
         std::vector<interface::Request> requests =
             take_stage_requests(interface, editor, session, now, window_requests);
         TickTimer ticks;

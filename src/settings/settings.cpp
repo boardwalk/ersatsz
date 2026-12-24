@@ -549,9 +549,55 @@ Setting::Setting(const Section& section, const char* key, const char* help, Relo
     file.last_setting_ = this;
 }
 
-void fail_too_many_names(const char* key) noexcept {
-    logging::log_error(kLog, "the setting \"{}\" has too many choices", key);
-    std::abort();
+std::string NamedSetting::describe_expected() const {
+    std::string list;
+    for (std::size_t i = 0; i < count_; ++i) {
+        if (i > 0) {
+            list += i + 1 == count_ ? " or " : ", ";
+        }
+        list += '"';
+        list += names_.at(i);
+        list += '"';
+    }
+    return list;
+}
+
+bool NamedSetting::prepare(const Value& value) const {
+    const std::string* text = std::get_if<std::string>(&value.content);
+    for (std::size_t i = 0; text != nullptr && i < count_; ++i) {
+        if (*text == names_.at(i)) {
+            prepared_ = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+Description NamedSetting::describe() const {
+    Description description{
+        .kind = Description::Kind::Choice,
+        .min = 0.0F,
+        .max = 0.0F,
+        .names = {},
+    };
+    for (std::size_t i = 0; i < count_; ++i) {
+        description.names.emplace_back(names_.at(i));
+    }
+    return description;
+}
+
+void NamedSetting::add_name(const char* name, bool is_default) noexcept {
+    if (count_ == kMaxNames) {
+        logging::log_error(kLog, "the setting \"{}\" has too many choices", get_key());
+        std::abort();
+    }
+    names_[count_] = name;
+    if (is_default) {
+        default_ = count_;
+        value_ = count_;
+        prepared_ = count_;
+    }
+    count_ += 1;
 }
 
 Number::Number(const Section& section, const char* key, float default_value, float min, float max,

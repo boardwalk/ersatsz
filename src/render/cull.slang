@@ -3,7 +3,7 @@
 // "Culling" in docs/render.md.
 
 // These match the renderer.
-static const uint kGroups = 3;
+static const uint kGroups = 5;
 static const uint kViews = 8;
 static const uint kLists = kGroups * kViews;
 static const uint kWide = 64;

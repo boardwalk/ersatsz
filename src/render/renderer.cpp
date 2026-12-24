@@ -358,6 +358,7 @@ public:
             vkDestroyDescriptorPool(device_.device, descriptor_pool_, nullptr);
             vkDestroyPipeline(device_.device, world_pipeline_, nullptr);
             vkDestroyPipeline(device_.device, wire_pipeline_, nullptr);
+            vkDestroyPipeline(device_.device, line_pipeline_, nullptr);
             vkDestroyPipeline(device_.device, doorway_pipeline_, nullptr);
             vkDestroyPipelineLayout(device_.device, pipeline_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_.device, set_layout_, nullptr);
@@ -1102,6 +1103,7 @@ private:
             VK_DYNAMIC_STATE_VIEWPORT,
             VK_DYNAMIC_STATE_SCISSOR,
             VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
+            VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
         };
         VkPipelineDynamicStateCreateInfo dynamic_state{};
         dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
@@ -1167,6 +1169,7 @@ private:
             const char* fragment;
         };
         const std::array kinds = {
+            Kind{.pipeline = &line_pipeline_, .fragment = "fragment_main"},
             Kind{.pipeline = &world_pipeline_, .fragment = "fragment_main"},
             Kind{.pipeline = &doorway_pipeline_, .fragment = "fragment_window"},
         };
@@ -1178,6 +1181,9 @@ private:
             };
             pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
             pipeline_info.pStages = stages.data();
+            assembly.topology = kind.pipeline == &line_pipeline_
+                                    ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST
+                                    : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
             result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1, &pipeline_info,
                                                nullptr, kind.pipeline);
             if (result != VK_SUCCESS) {
@@ -2633,6 +2639,11 @@ private:
             TracyVkZone(gpu_zones_, commands, "doorways");
             draw_group(commands, draws, Group::Doorways, doorways);
         }
+        DrawStyle lines = make_draw_style(line_pipeline_);
+        lines.color = DrawColor::Line;
+        draw_group(commands, draws, Group::Lines, lines);
+        lines.depth_compare = VK_COMPARE_OP_ALWAYS;
+        draw_group(commands, draws, Group::LinesOnTop, lines);
         vkCmdEndRendering(commands);
 
         if (!is_screen) {
@@ -2644,11 +2655,12 @@ private:
     }
 
     // The values match mesh.slang.
-    enum class DrawColor : std::uint8_t { Lit = 0, Background = 1, Edge = 2 };
+    enum class DrawColor : std::uint8_t { Lit = 0, Background = 1, Edge = 2, Line = 3 };
 
     struct DrawStyle {
         VkPipeline pipeline = VK_NULL_HANDLE;
         bool writes_depth = true;
+        VkCompareOp depth_compare = VK_COMPARE_OP_GREATER;
         DrawColor color = DrawColor::Lit;
     };
 
@@ -2679,6 +2691,7 @@ private:
     static void set_draw_style(VkCommandBuffer commands, const DrawStyle& style) {
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, style.pipeline);
         vkCmdSetDepthWriteEnable(commands, style.writes_depth ? VK_TRUE : VK_FALSE);
+        vkCmdSetDepthCompareOp(commands, style.depth_compare);
     }
 
     bool submit(const Frame& frame, std::uint32_t screen_image) {
@@ -2746,6 +2759,7 @@ private:
     VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
     VkPipeline world_pipeline_ = VK_NULL_HANDLE;
     VkPipeline wire_pipeline_ = VK_NULL_HANDLE;
+    VkPipeline line_pipeline_ = VK_NULL_HANDLE;
     bool can_draw_wires_ = false;
     VkPipeline doorway_pipeline_ = VK_NULL_HANDLE;
     Overlay overlay_;

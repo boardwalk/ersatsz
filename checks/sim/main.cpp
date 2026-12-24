@@ -6,6 +6,7 @@
 // generated dungeons. Usage: ersatsz-simcheck [TICKS]
 
 #include "bot/walker.h"
+#include "collision_checks.h"
 #include "common/check.h"
 #include "dungeon/first.h"
 #include "dungeon/generator.h"
@@ -1013,7 +1014,8 @@ bool check_ownership() {
            "an object held by a character is still there after the character left");
     return simcheck::check_competing_turns(floor, at) &&
            simcheck::check_character_object(floor, at) && simcheck::check_swing(floor, at) &&
-           simcheck::check_any_input(floor, at) && check_resting_columns(floor, at) && good;
+           simcheck::check_any_input(floor, at) && simcheck::check_collisions(floor, at) &&
+           check_resting_columns(floor, at) && good;
 }
 
 bool check_putting_down() {

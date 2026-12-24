@@ -2,28 +2,22 @@
 #include "sim/sim.h"
 
 #include "sim/body.h"
+#include "sim/convert.h"
 #include "sim/hash.h"
+#include "sim/queries.h"
+#include "sim/shared_shapes.h"
 
 #include "physics/layers.h"
 
-#include <Jolt/Core/JobSystemSingleThreaded.h>
-#include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Geometry/RayAABox.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
-#include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
-#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
-#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
-#include <Jolt/Physics/Collision/Shape/MeshShape.h>
-#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
-#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
-#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
 
@@ -47,31 +41,6 @@
 namespace sim {
 
 namespace {
-
-// Scratch memory for the physics engine.
-constexpr std::size_t kTempAllocatorBytes = std::size_t{4} << 20U;
-
-JPH::Vec3 convert_to_jolt(world::Vec3 value) {
-    return {value.x, value.y, value.z};
-}
-
-world::Vec3 convert_from_jolt(JPH::Vec3 value) {
-    return {value.GetX(), value.GetY(), value.GetZ()};
-}
-
-// Only things that never move, so that queries ignore characters.
-class StillLayers final : public JPH::BroadPhaseLayerFilter {
-public:
-    [[nodiscard]] bool ShouldCollide(JPH::BroadPhaseLayer layer) const override {
-        return layer == physics::kBroadPhaseStill;
-    }
-};
-class StillBodies final : public JPH::ObjectLayerFilter {
-public:
-    [[nodiscard]] bool ShouldCollide(JPH::ObjectLayer layer) const override {
-        return layer == physics::kLayerStill;
-    }
-};
 
 // Bodies in one partition.
 constexpr JPH::uint kMostBodies = 8192;
@@ -99,174 +68,6 @@ bool is_same(const world::Portal& a, const world::Portal& b) {
     return is_same(a.position, b.position) && is_same(a.to, b.to) && a.facing == b.facing &&
            a.quarter_turns == b.quarter_turns;
 }
-
-// The shape is measured from `corner`.
-struct GroundShape {
-    JPH::Ref<JPH::Shape> shape;
-    world::Cell corner;
-};
-
-// `at` is the piece's position from the origin of the shapes.
-void add_shape(JPH::StaticCompoundShapeSettings& shapes, const world::Piece& piece,
-               world::Vec3 at) {
-    if (piece.shape == world::Shape::Box && piece.rotation == world::Rotation{}) {
-        const JPH::Vec3 half = convert_to_jolt(piece.size * 0.5F);
-        shapes.AddShape(convert_to_jolt(at) + half, JPH::Quat::sIdentity(),
-                        new JPH::BoxShape(half));
-        return;
-    }
-    JPH::Array<JPH::Vec3> points;
-    for (const world::Vec3 point : world::get_corners(piece)) {
-        points.push_back(convert_to_jolt(world::rotate(piece.rotation, point)));
-    }
-    const JPH::ShapeSettings::ShapeResult hull = JPH::ConvexHullShapeSettings(points).Create();
-    if (hull.HasError()) {
-        throw std::runtime_error("could not make a collision shape for a piece: " +
-                                 std::string(std::string_view(hull.GetError())));
-    }
-    shapes.AddShape(convert_to_jolt(at), JPH::Quat::sIdentity(), hull.Get());
-}
-
-void add_surface(JPH::StaticCompoundShapeSettings& shapes, const land::LandFaces& faces,
-                 world::Vec3 at) {
-    JPH::TriangleList triangles;
-    triangles.reserve(faces.triangles.size());
-    for (const std::array<world::Vec3, 3>& triangle : faces.triangles) {
-        triangles.emplace_back(convert_to_jolt(triangle[0]), convert_to_jolt(triangle[1]),
-                               convert_to_jolt(triangle[2]));
-    }
-    const JPH::ShapeSettings::ShapeResult mesh = JPH::MeshShapeSettings(triangles).Create();
-    if (mesh.HasError()) {
-        throw std::runtime_error("could not make a collision shape for the ground: " +
-                                 std::string(std::string_view(mesh.GetError())));
-    }
-    shapes.AddShape(convert_to_jolt(at), JPH::Quat::sIdentity(), mesh.Get());
-}
-
-GroundShape make_group(const std::vector<world::Piece>& pieces) {
-    if (pieces.empty()) {
-        return {.shape = nullptr, .corner = {}};
-    }
-    world::Cell from = world::get_chunk(world::get_cell(pieces.front().position));
-    for (const world::Piece& piece : pieces) {
-        from.y = std::min(from.y, world::get_cell(world::get_bounds(piece).low).y);
-    }
-    JPH::StaticCompoundShapeSettings shapes;
-    shapes.SetEmbedded();
-    for (const world::Piece& piece : pieces) {
-        add_shape(shapes, piece, world::get_offset(world::make_position(from), piece.position));
-    }
-    return {.shape = shapes.Create().Get(), .corner = from};
-}
-
-// Everything that partitions share. It does not change while they step.
-struct SharedShapes {
-    SharedShapes(const std::vector<world::Piece>& pieces, GroundSource ground_,
-                 PlacedSource nearby_, std::vector<world::Portal> portals_)
-        : ground_source(std::move(ground_)), placed_source(std::move(nearby_)),
-          portals(std::move(portals_)) {
-        for (const auto& [chunk, chunk_pieces] : world::split_by_chunk(pieces)) {
-            JPH::StaticCompoundShapeSettings shapes;
-            shapes.SetEmbedded();
-            for (const world::Piece& piece : chunk_pieces) {
-                add_shape(shapes, piece,
-                          world::get_offset(world::make_position(chunk), piece.position));
-                lowest_start_cell =
-                    std::min(lowest_start_cell, world::get_cell(world::get_bounds(piece).low).y);
-            }
-            start_chunks.push_back({.chunk = chunk, .shape = shapes.Create().Get()});
-        }
-        character_settings = new JPH::CharacterVirtualSettings;
-        character_settings->mShape =
-            JPH::RotatedTranslatedShapeSettings(
-                JPH::Vec3(0.0F, kCharacterHalfHeight + kCharacterRadius, 0.0F),
-                JPH::Quat::sIdentity(),
-                new JPH::CapsuleShape(kCharacterHalfHeight, kCharacterRadius))
-                .Create()
-                .Get();
-        // Only contacts with the rounded bottom hold it up.
-        character_settings->mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -kCharacterRadius);
-        // Jolt's sweep ignores this, so with it on the character can stop dead
-        // where two slopes join.
-        character_settings->mEnhancedInternalEdgeRemoval = false;
-    }
-
-    [[nodiscard]] JPH::Ref<JPH::CharacterVirtualSettings>
-    make_character_settings(CharacterId id) const {
-        JPH::Ref<JPH::CharacterVirtualSettings> settings =
-            new JPH::CharacterVirtualSettings(*character_settings);
-        // Jolt's ids have 32 bits. Objects use the upper half, and players the
-        // lower.
-        const std::uint64_t folded = (id ^ (id >> 32U)) * 0x9E3779B1U;
-        settings->mID = JPH::CharacterID(
-            !is_character(id)
-                ? 0x80000000U | static_cast<std::uint32_t>((folded >> 16U) & 0x7FFFFFFFU)
-                : static_cast<std::uint32_t>(id));
-        return settings;
-    }
-
-    [[nodiscard]] bool has_sources() const {
-        return ground_source || placed_source;
-    }
-
-    [[nodiscard]] const GroundShape& get_ground(world::Cell chunk) {
-        const auto found = ground_shapes.find(chunk);
-        if (found != ground_shapes.end()) {
-            return found->second;
-        }
-        return ground_shapes.emplace(chunk, make_ground(chunk)).first->second;
-    }
-
-    [[nodiscard]] GroundShape make_ground(world::Cell chunk) const {
-        const ChunkGround chunk_ground = ground_source(chunk);
-        const bool surface = !chunk_ground.faces.triangles.empty();
-        if (chunk_ground.pieces.empty() && !surface) {
-            return {.shape = nullptr, .corner = chunk};
-        }
-        world::Cell from(chunk.x, std::numeric_limits<std::int32_t>::max(), chunk.z);
-        for (const world::Piece& piece : chunk_ground.pieces) {
-            from.y = std::min(from.y, world::get_cell(world::get_bounds(piece).low).y);
-        }
-        if (surface) {
-            from.y = std::min(from.y, chunk_ground.faces.from.y);
-        }
-        JPH::StaticCompoundShapeSettings shapes;
-        shapes.SetEmbedded();
-        for (const world::Piece& piece : chunk_ground.pieces) {
-            add_shape(shapes, piece, world::get_offset(world::make_position(from), piece.position));
-        }
-        if (surface) {
-            add_surface(shapes, chunk_ground.faces,
-                        world::get_offset(world::make_position(from),
-                                          world::make_position(chunk_ground.faces.from)));
-        }
-        return {.shape = shapes.Create().Get(), .corner = from};
-    }
-
-    [[nodiscard]] const GroundShape& get_group(const PlacedPieces::Group& group) {
-        const auto found = group_shapes.find(group.id);
-        if (found != group_shapes.end()) {
-            return found->second;
-        }
-        return group_shapes.emplace(group.id, make_group(group.pieces)).first->second;
-    }
-
-    // Ordered to pack closely.
-    JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
-    GroundSource ground_source;
-    PlacedSource placed_source;
-    JPH::Ref<JPH::CharacterVirtualSettings> character_settings;
-    std::vector<world::Portal> portals;
-    struct StartChunk {
-        world::Cell chunk;
-        JPH::Ref<JPH::Shape> shape;
-    };
-    std::vector<StartChunk> start_chunks;
-    std::map<world::Cell, GroundShape> ground_shapes;
-    std::map<std::uint64_t, GroundShape> group_shapes;
-    JPH::TempAllocatorImpl temp_allocator{kTempAllocatorBytes};
-    std::int32_t lowest_start_cell = std::numeric_limits<std::int32_t>::max();
-};
 
 struct Character {
     CharacterId id = 0;
@@ -500,19 +301,20 @@ public:
 
     [[nodiscard]] std::optional<float> measure_ground_below(const world::Position& from,
                                                             float reach) const {
-        return measure_ground_below(world::get_offset(origin_, from), reach);
+        const std::optional<float> fraction =
+            queries_.find_ray_hit(from, {0.0F, -reach, 0.0F}, Queries::Targets::Everything);
+        return fraction ? std::optional(*fraction * reach) : std::nullopt;
     }
 
     // Finds what never moves straight below a position, within `reach`.
     [[nodiscard]] std::optional<world::Position> find_ground(const world::Position& from,
                                                              float reach) const {
-        const JPH::RRayCast ray(convert_to_jolt(world::get_offset(origin_, from)),
-                                JPH::Vec3(0.0F, -reach, 0.0F));
-        JPH::RayCastResult hit;
-        if (!physics_.GetNarrowPhaseQuery().CastRay(ray, hit, StillLayers(), StillBodies())) {
+        const std::optional<float> fraction =
+            queries_.find_ray_hit(from, {0.0F, -reach, 0.0F}, Queries::Targets::Still);
+        if (!fraction) {
             return std::nullopt;
         }
-        return world::add_offset(from, {0.0F, -hit.mFraction * reach, 0.0F});
+        return world::add_offset(from, {0.0F, -*fraction * reach, 0.0F});
     }
 
     [[nodiscard]] float measure_clear_distance(const world::Position& from, world::Vec3 offset,
@@ -522,17 +324,59 @@ public:
         if (length <= 0.0F) {
             return 0.0F;
         }
-        const JPH::SphereShape ball(radius);
-        ball.SetEmbedded();
-        const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
-            &ball, JPH::Vec3::sReplicate(1.0F),
-            JPH::RMat44::sTranslation(convert_to_jolt(world::get_offset(origin_, from))),
-            convert_to_jolt(offset));
-        const JPH::ShapeCastSettings settings;
-        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
-        physics_.GetNarrowPhaseQuery().CastShape(cast, settings, JPH::RVec3::sZero(), hit,
-                                                 StillLayers(), StillBodies());
-        return hit.HadHit() ? hit.mHit.mFraction * length : length;
+        const JPH::Ref<JPH::Shape> ball = new JPH::SphereShape(radius);
+        return queries_.find_shape_hit(ball, from, offset, Queries::Targets::Still).value_or(1.0F) *
+               length;
+    }
+
+    // Asks the physics engine for every body it has, so that nothing can be
+    // forgotten. Flying characters are left out: nothing collides with them.
+    void collect_collisions(Collisions& found, const std::set<ObjectId>& flying) const {
+        const std::vector<CollisionShape> before = found.shapes;
+        JPH::BodyIDVector ids;
+        physics_.GetBodies(ids);
+        for (const JPH::BodyID id : ids) {
+            const JPH::BodyLockRead lock(physics_.GetBodyLockInterfaceNoLock(), id);
+            const JPH::Body& body = lock.GetBody();
+            const auto solid = std::ranges::find(solid_bodies_, id);
+            const bool is_object = solid != solid_bodies_.end();
+            const CollisionShape shape{
+                .kind = is_object ? CollisionShape::Kind::Object : CollisionShape::Kind::Ground,
+                .id = is_object
+                          ? solid_boxes_[static_cast<std::size_t>(solid - solid_bodies_.begin())].id
+                          : 0,
+                .shape = make_shape_ref(body.GetShape()),
+                .place = get_place(body.GetCenterOfMassTransform()),
+            };
+            // Columns next to each other share their ground and objects.
+            if (std::ranges::none_of(before, [&](const CollisionShape& each) {
+                    return is_object ? each.id == shape.id : each.shape == shape.shape;
+                })) {
+                found.shapes.push_back(shape);
+            }
+        }
+        for (const Character& character : characters_) {
+            if (flying.contains(character.id)) {
+                continue;
+            }
+            found.shapes.push_back({
+                .kind = CollisionShape::Kind::Character,
+                .id = character.id,
+                .shape = make_shape_ref(character.body->GetShape()),
+                .place = get_place(character.body->GetCenterOfMassTransform()),
+            });
+            for (const JPH::CharacterContact& contact : character.body->GetActiveContacts()) {
+                if (contact.mHadCollision) {
+                    found.contacts.push_back({
+                        .character = character.id,
+                        .position =
+                            world::add_offset(origin_, convert_from_jolt(contact.mPosition)),
+                        .normal = convert_from_jolt(contact.mContactNormal),
+                    });
+                }
+            }
+        }
+        found.queries.append_range(queries_.get_made());
     }
 
     void collect_motions(std::vector<CharacterMotion>& motions) const {
@@ -676,6 +520,7 @@ public:
 
     // Remembers where each character is before any of them moves.
     void begin_tick() {
+        queries_.begin_tick();
         for (Character& character : characters_) {
             character.start = convert_from_jolt(character.body->GetPosition());
             character.portal_turns.reset();
@@ -686,6 +531,7 @@ public:
     // the next tick.
     void finish_tick(const Inputs& inputs) {
         physics_.Update(kTickSeconds, 1, &shared_.temp_allocator, &shared_.jobs);
+        queries_.finish_tick();
         for (Character& character : characters_) {
             use_portals(character, character.start);
             const auto input = inputs.find(character.id);
@@ -739,6 +585,14 @@ public:
     }
 
 private:
+    [[nodiscard]] ShapePlace get_place(JPH::RMat44Arg transform) const {
+        const JPH::Quat turn = transform.GetQuaternion();
+        return {
+            .position = world::add_offset(origin_, convert_from_jolt(transform.GetTranslation())),
+            .quaternion = {turn.GetX(), turn.GetY(), turn.GetZ(), turn.GetW()},
+        };
+    }
+
     [[nodiscard]] std::set<std::int32_t> find_slots(const std::vector<world::Cell>& centers) const {
         std::set<std::int32_t> slots;
         for (const world::Cell center : centers) {
@@ -835,15 +689,6 @@ private:
         return !recorder.IsFailed();
     }
 
-    [[nodiscard]] std::optional<float> measure_ground_below(world::Vec3 from, float reach) const {
-        const JPH::RRayCast ray(convert_to_jolt(from), JPH::Vec3(0.0F, -reach, 0.0F));
-        JPH::RayCastResult hit;
-        if (!physics_.GetNarrowPhaseQuery().CastRay(ray, hit)) {
-            return std::nullopt;
-        }
-        return hit.mFraction * reach;
-    }
-
     JPH::BodyID add_body(const JPH::Shape* shape, world::Vec3 at, std::uint32_t id) {
         JPH::BodyInterface& bodies = physics_.GetBodyInterface();
         const JPH::BodyCreationSettings settings(shape, convert_to_jolt(at), JPH::Quat::sIdentity(),
@@ -930,6 +775,7 @@ private:
     physics::LayerVsBroadPhase layer_vs_broad_phase_;
     physics::LayerVsLayer layer_vs_layer_;
     JPH::PhysicsSystem physics_;
+    Queries queries_{physics_, origin_};
     // Lowest id first. Declared after physics_, which they live in.
     std::vector<Character> characters_;
     // Copies of the characters nearby, as they were when the tick began.
@@ -1160,6 +1006,20 @@ public:
 
     [[nodiscard]] std::uint64_t get_tick() const {
         return tick_;
+    }
+
+    [[nodiscard]] Collisions get_collisions() const {
+        std::set<ObjectId> flying;
+        for (const auto& [id, column] : column_of_character_) {
+            if (is_flying(id)) {
+                flying.insert(id);
+            }
+        }
+        Collisions found;
+        for (const auto& [column, partition] : partitions_) {
+            partition->collect_collisions(found, flying);
+        }
+        return found;
     }
 
     [[nodiscard]] const Partition& get_partition_of(CharacterId id) const {
@@ -1520,6 +1380,10 @@ std::vector<ObjectInfo> Simulation::get_objects() const {
 
 const Value* Simulation::get_value(ObjectId id, std::string_view name) const {
     return state_->get_objects().get_value(id, name);
+}
+
+Collisions Simulation::get_collisions() const {
+    return state_->get_collisions();
 }
 
 std::optional<float> Simulation::measure_ground_below(CharacterId id, const world::Position& from,

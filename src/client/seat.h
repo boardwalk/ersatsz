@@ -51,6 +51,8 @@ public:
         device_ = device;
     }
     void release_device(bindings::Device device);
+    // The bits of the views that show the world, not the map.
+    [[nodiscard]] std::uint32_t get_world_view_mask() const;
     [[nodiscard]] view::LevelMeshes& get_meshes() {
         return meshes_;
     }
@@ -91,9 +93,6 @@ public:
     [[nodiscard]] game::Look take_look();
 
     [[nodiscard]] std::vector<std::string> get_status() const;
-    void show_wireframe(bool shown) {
-        wireframe_ = shown;
-    }
     void set_camera(float yaw, float pitch, float distance);
     void open_map();
 
@@ -115,7 +114,6 @@ private:
         world::Position aim;
         float extra_fov = 0.0F;
     };
-    [[nodiscard]] std::uint32_t get_world_view_mask() const;
     [[nodiscard]] bool is_showing_map() const;
     [[nodiscard]] bool is_roofed(const world::Position& feet) const;
     [[nodiscard]] std::optional<world::Portal>
@@ -195,7 +193,6 @@ private:
         float progress = 0.0F;
     };
     std::vector<FadingSite> fading_sites_;
-    bool wireframe_ = false;
     // The character after the last two ticks.
     sim::CharacterView previous_;
     sim::CharacterView latest_;

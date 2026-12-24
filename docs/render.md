@@ -16,7 +16,7 @@
 ## Views and groups
 
 - An instance has a mask of the views it is drawn in, and each view has a bit.
-- Instances are in one of three groups. Scenery is the pieces and the ground, and the only group that `wires` shows. Doorways show the view behind them, or the background. Others is everything else.
+- Instances are in one of five groups. Scenery is the pieces and the ground, and the only group that the debug view `wireframe` shows. Doorways show the view behind them, or the background. Lines and LinesOnTop are meshes made of lines instead of triangles (`render::make_edges`), in the instance's plain colour. LinesOnTop is visible through everything. Others is everything else.
 - Positions are relative to an origin in whole metres. Instances and scenes have one each, so the numbers stay small far away from the start of the world.
 
 ## Culling
@@ -57,4 +57,4 @@ The passes of FSR 3 run in the order of the entry points in `fsr3.slang`. They f
 
 - The first format in `kWorldFormats` that the graphics card supports is used for scenes.
 - Vulkan 1.3 is required. `create_device()` lists the other features.
-- A Mac has no Vulkan. The app contains a loader and the KosmicKrisp driver, and builds use the ones from Homebrew. That driver cannot draw `wires`.
+- A Mac has no Vulkan. The app contains a loader and the KosmicKrisp driver, and builds use the ones from Homebrew. That driver cannot draw the debug view `wireframe`.

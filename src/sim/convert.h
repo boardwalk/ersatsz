@@ -1,0 +1,19 @@
+#pragma once
+
+#include "world/position.h"
+
+#include <Jolt/Jolt.h>
+
+#include <Jolt/Math/Vec3.h>
+
+namespace sim {
+
+[[nodiscard]] inline JPH::Vec3 convert_to_jolt(world::Vec3 value) {
+    return {value.x, value.y, value.z};
+}
+
+[[nodiscard]] inline world::Vec3 convert_from_jolt(JPH::Vec3 value) {
+    return {value.GetX(), value.GetY(), value.GetZ()};
+}
+
+} // namespace sim

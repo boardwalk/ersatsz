@@ -268,57 +268,14 @@ private:
     mutable bool prepared_;
 };
 
-[[noreturn]] void fail_too_many_names(const char* key) noexcept;
-
-// One of a few names, each for a value of `E`.
-template <class E> class Choice final : public Setting {
+// The part of a Choice that does not depend on its type. Values are positions
+// in the list of names.
+class NamedSetting : public Setting {
 public:
     static constexpr std::size_t kMaxNames = 8;
 
-    Choice(const Section& section, const char* key, E default_value,
-           std::initializer_list<std::pair<const char*, E>> names, const char* help,
-           Reload reload = Reload::Live) noexcept
-        : Setting(section, key, help, reload), default_(default_value), value_(default_value),
-          prepared_(default_value) {
-        if (names.size() > kMaxNames) {
-            fail_too_many_names(key);
-        }
-        for (const auto& name : names) {
-            names_[count_] = name;
-            count_ += 1;
-        }
-    }
-
-    [[nodiscard]] E get() const {
-        require_main_thread();
-        return value_;
-    }
-
-    [[nodiscard]] std::string describe_expected() const override {
-        std::string list;
-        for (std::size_t i = 0; i < count_; ++i) {
-            if (i > 0) {
-                list += i + 1 == count_ ? " or " : ", ";
-            }
-            list += '"';
-            list += names_.at(i).first;
-            list += '"';
-        }
-        return list;
-    }
-    bool prepare(const Value& value) const override {
-        const std::string* text = std::get_if<std::string>(&value.content);
-        if (text == nullptr) {
-            return false;
-        }
-        for (std::size_t i = 0; i < count_; ++i) {
-            if (*text == names_.at(i).first) {
-                prepared_ = names_.at(i).second;
-                return true;
-            }
-        }
-        return false;
-    }
+    [[nodiscard]] std::string describe_expected() const override;
+    bool prepare(const Value& value) const override;
     void prepare_default() const override {
         prepared_ = default_;
     }
@@ -332,42 +289,60 @@ public:
         value_ = prepared_;
     }
     [[nodiscard]] Value get_current() const override {
-        return {get_name(value_)};
+        return get_name(value_);
     }
     [[nodiscard]] Value get_default() const override {
-        return {get_name(default_)};
+        return get_name(default_);
     }
     [[nodiscard]] Value get_prepared() const override {
-        return {get_name(prepared_)};
+        return get_name(prepared_);
     }
-    [[nodiscard]] Description describe() const override {
-        Description description{
-            .kind = Description::Kind::Choice,
-            .min = 0.0F,
-            .max = 0.0F,
-            .names = {},
-        };
-        for (std::size_t i = 0; i < count_; ++i) {
-            description.names.emplace_back(names_.at(i).first);
-        }
-        return description;
+    [[nodiscard]] Description describe() const override;
+
+protected:
+    NamedSetting(const Section& section, const char* key, const char* help, Reload reload) noexcept
+        : Setting(section, key, help, reload) {}
+    ~NamedSetting() = default;
+
+    void add_name(const char* name, bool is_default) noexcept;
+    [[nodiscard]] std::size_t get_index() const {
+        return value_;
     }
 
 private:
-    [[nodiscard]] std::string get_name(E value) const {
-        for (std::size_t i = 0; i < count_; ++i) {
-            if (names_.at(i).second == value) {
-                return names_.at(i).first;
-            }
-        }
-        return {};
+    [[nodiscard]] Value get_name(std::size_t index) const {
+        return {std::string(names_.at(index))};
     }
 
-    std::array<std::pair<const char*, E>, kMaxNames> names_{};
+    std::array<const char*, kMaxNames> names_{};
     std::size_t count_ = 0;
-    E default_;
-    mutable E value_;
-    mutable E prepared_;
+    std::size_t default_ = 0;
+    mutable std::size_t value_ = 0;
+    mutable std::size_t prepared_ = 0;
+};
+
+// One of a few names, each for a value of `E`.
+template <class E> class Choice final : public NamedSetting {
+public:
+    Choice(const Section& section, const char* key, E default_value,
+           std::initializer_list<std::pair<const char*, E>> names, const char* help,
+           Reload reload = Reload::Live) noexcept
+        : NamedSetting(section, key, help, reload) {
+        std::size_t count = 0;
+        for (const auto& [name, value] : names) {
+            add_name(name, value == default_value);
+            values_[count] = value;
+            count += 1;
+        }
+    }
+
+    [[nodiscard]] E get() const {
+        require_main_thread();
+        return values_.at(get_index());
+    }
+
+private:
+    std::array<E, kMaxNames> values_{};
 };
 
 // Reads the file, and writes it again with all settings and their

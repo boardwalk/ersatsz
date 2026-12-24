@@ -1,6 +1,7 @@
 #pragma once
 
 #include "land/land.h"
+#include "sim/collisions.h"
 #include "sim/object.h"
 #include "sim/objects.h"
 #include "world/level.h"
@@ -168,12 +169,15 @@ public:
     // Returns the object that the character's script would use now.
     [[nodiscard]] std::optional<ObjectId> find_usable_object(CharacterId id) const;
 
-    [[nodiscard]] std::optional<float>
     // Returns the distance down to the ground, or zero from inside something.
+    [[nodiscard]] std::optional<float>
     measure_ground_below(CharacterId id, const world::Position& from, float reach) const;
 
     [[nodiscard]] float measure_clear_distance(CharacterId id, const world::Position& from,
                                                world::Vec3 offset, float radius) const;
+
+    // Returns what the physics engine holds now, to draw it.
+    [[nodiscard]] Collisions get_collisions() const;
 
     [[nodiscard]] Snapshot save() const;
 
