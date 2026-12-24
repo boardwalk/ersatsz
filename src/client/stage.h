@@ -5,6 +5,7 @@
 #include "land/land.h"
 #include "render/renderer.h"
 #include "render/scene.h"
+#include "timing/timing.h"
 #include "world/position.h"
 
 #include <SDL3/SDL.h>
@@ -35,7 +36,7 @@ public:
 
     // Advances anything visual only, such as the camera. `tick_fraction` is
     // the point between the last two ticks to draw, where 1 is the last.
-    virtual void update_frame(float /*seconds*/, float /*tick_fraction*/) {}
+    virtual void update_frame(float /*seconds*/, float /*tick_fraction*/, timing::Time /*now*/) {}
 
     // One pane for each player's view, together filling the window.
     [[nodiscard]] virtual std::vector<render::Pane> get_panes() const = 0;

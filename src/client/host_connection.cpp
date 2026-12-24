@@ -9,6 +9,7 @@
 #include "session/lag.h"
 #include "session/predictor.h"
 #include "session/transport.h"
+#include "timing/timing.h"
 
 #include <algorithm>
 #include <array>
@@ -39,14 +40,13 @@ public:
     // Drops ticks that are long overdue instead of catching up.
     void wait() {
         std::this_thread::sleep_until(due_);
-        due_ = std::max(due_ + kTick, Clock::now() - (10 * kTick));
+        due_ = std::max(due_ + kTick, timing::get_time() - (10 * kTick));
     }
 
     static constexpr std::chrono::nanoseconds kTick{1'000'000'000 / game::kTicksPerSecond};
 
 private:
-    using Clock = std::chrono::steady_clock;
-    Clock::time_point due_ = Clock::now();
+    timing::Time due_ = timing::get_time();
 };
 
 net::KeyPair load_keys(const std::optional<std::filesystem::path>& user_folder) {

@@ -26,6 +26,7 @@
 #include "sim/encoding.h"
 #include "sim/sim.h"
 #include "store/store.h"
+#include "timing/timing.h"
 #include "world/level.h"
 #include "world/pieces.h"
 #include "world/position.h"
@@ -2171,8 +2172,8 @@ void check_player_progress(const std::shared_ptr<const land::MapLand>& map,
     put(world::add_offset(dungeon::get_entrance(second.envelope), {2.0F, 0.5F, 0.0F}));
     // Just inside the second dungeon. The search for another site runs on other
     // threads, so wait for it.
-    const auto began = std::chrono::steady_clock::now();
-    while (sites.size() < 3 && std::chrono::steady_clock::now() - began < std::chrono::seconds(5)) {
+    const timing::Deadline deadline(std::chrono::seconds(5));
+    while (sites.size() < 3 && !deadline.has_passed()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         ticks(1);
     }

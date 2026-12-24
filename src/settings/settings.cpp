@@ -5,6 +5,7 @@
 #include "lua.h"
 #include "luacode.h"
 #include "lualib.h"
+#include "timing/timing.h"
 
 #include <algorithm>
 #include <array>
@@ -177,12 +178,10 @@ using Document = std::map<std::string, std::map<std::string, Value>>;
 
 constexpr auto kMaxRunTime = std::chrono::milliseconds(250);
 
-using Clock = std::chrono::steady_clock;
-
 // Luau calls this regularly while a script runs.
 void check_deadline(lua_State* state, int /*gc*/) {
-    const auto* deadline = static_cast<const Clock::time_point*>(lua_callbacks(state)->userdata);
-    if (deadline != nullptr && Clock::now() > *deadline) {
+    const auto* deadline = static_cast<const timing::Deadline*>(lua_callbacks(state)->userdata);
+    if (deadline != nullptr && deadline->has_passed()) {
         lua_callbacks(state)->userdata = nullptr;
         luaL_error(state, "took longer than %d ms", static_cast<int>(kMaxRunTime.count()));
     }
@@ -243,8 +242,8 @@ std::variant<Document, std::string> run_script(const std::string& name, const st
     if (luau_load(state, chunk.c_str(), bytecode.get(), size, 0) != 0) {
         return std::string(lua_tostring(state, -1));
     }
-    const Clock::time_point deadline = Clock::now() + kMaxRunTime;
-    lua_callbacks(state)->userdata = const_cast<Clock::time_point*>(&deadline);
+    const timing::Deadline deadline(kMaxRunTime);
+    lua_callbacks(state)->userdata = const_cast<timing::Deadline*>(&deadline);
     lua_callbacks(state)->interrupt = check_deadline;
     if (lua_pcall(state, 0, 1, 0) != 0) {
         return std::string(lua_tostring(state, -1));
@@ -307,7 +306,7 @@ Stamp get_stamp(const std::filesystem::path& path) {
 struct FileState {
     std::optional<std::filesystem::path> path;
     Stamp stamp;
-    Clock::time_point next_check;
+    timing::Deadline next_check;
     Document document;
     // False if the script failed, because writing would lose what is in it.
     bool can_write = false;
@@ -638,10 +637,10 @@ void load(const std::optional<std::filesystem::path>& path, const File& file) {
 void poll(const File& file) {
     require_main_thread();
     FileState& reading = get_state(file);
-    if (!reading.path || Clock::now() < reading.next_check) {
+    if (!reading.path || !reading.next_check.has_passed()) {
         return;
     }
-    reading.next_check = Clock::now() + std::chrono::milliseconds(500);
+    reading.next_check = timing::Deadline(std::chrono::milliseconds(500));
     reload(file);
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/scene.h"
+#include "timing/timing.h"
 
 #include <cstdint>
 #include <expected>
@@ -54,8 +55,8 @@ struct Options {
 
 // The time that the last frame spent waiting, in nanoseconds.
 struct WaitTimes {
-    std::uint64_t gpu = 0;
-    std::uint64_t screen = 0;
+    timing::Duration gpu{};
+    timing::Duration screen{};
 };
 
 // A mesh in the format of the graphics card. Packing is slow for large meshes,

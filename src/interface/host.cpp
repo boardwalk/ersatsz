@@ -11,6 +11,7 @@
 #include "lua.h"
 #include "luacode.h"
 #include "lualib.h"
+#include "timing/timing.h"
 
 #include <algorithm>
 #include <array>
@@ -46,8 +47,6 @@ int print(lua_State* L) {
     logging::log_info(kScriptLog, "{}", line);
     return 0;
 }
-
-using Clock = std::chrono::steady_clock;
 
 // Generous limits, only to stop endless loops.
 constexpr auto kMaxStartTime = std::chrono::milliseconds(500);
@@ -381,7 +380,7 @@ struct Host::Scripts {
     std::unique_ptr<lua_State, decltype(&lua_close)> state{nullptr, &lua_close};
     int entry_ref = LUA_NOREF;
     // Only set while a script runs.
-    std::optional<Clock::time_point> deadline;
+    std::optional<timing::Deadline> deadline;
     std::vector<render::Quad> quads;
     float scale = 1.0F;
     std::vector<Box> clips;
@@ -389,7 +388,7 @@ struct Host::Scripts {
     std::vector<Request> requests;
 
     Stamp stamp;
-    Clock::time_point next_check;
+    timing::Deadline next_check;
     std::string error;
     std::string reported;
 
@@ -421,6 +420,9 @@ struct Host::Scripts {
         lua_callbacks(L)->userdata = this;
         lua_callbacks(L)->interrupt = stop_if_late;
         luaL_openlibs(L);
+        // It can read the clock.
+        lua_pushnil(L);
+        lua_setglobal(L, "os");
         lua_newtable(L);
         lua_setfield(L, LUA_REGISTRYINDEX, kModules);
         lua_newtable(L);
@@ -432,7 +434,7 @@ struct Host::Scripts {
         lua_setglobal(L, "print");
         luaL_sandbox(L);
 
-        deadline = Clock::now() + kMaxStartTime;
+        deadline.emplace(kMaxStartTime);
         lua_pushcfunction(L, require, "require");
         const std::string path = "./" + entry;
         lua_pushlstring(L, path.data(), path.size());
@@ -474,7 +476,7 @@ struct Host::Scripts {
             push_value(L, record::make_value(facts));
             lua_pushnumber(L, static_cast<double>(width / scale));
             lua_pushnumber(L, static_cast<double>(height / scale));
-            deadline = Clock::now() + kMaxFrameTime;
+            deadline.emplace(kMaxFrameTime);
             const int status = lua_pcall(L, 3, 0, 0);
             deadline.reset();
             if (status == LUA_OK) {
@@ -501,7 +503,7 @@ struct Host::Scripts {
             return false;
         }
         push_event(L, event);
-        deadline = Clock::now() + kMaxFrameTime;
+        deadline.emplace(kMaxFrameTime);
         const int status = lua_pcall(L, 1, 1, 0);
         deadline.reset();
         if (status != LUA_OK) {
@@ -595,7 +597,7 @@ struct Host::Scripts {
             return;
         }
         const Scripts& running = get_scripts(L);
-        if (running.deadline && Clock::now() > *running.deadline) {
+        if (running.deadline && running.deadline->has_passed()) {
             luaL_error(L, "the script ran too long and was stopped");
         }
     }
@@ -1087,16 +1089,16 @@ export type Host = {
 Host::Host(std::filesystem::path folder, std::string entry, text::Fonts& fonts, text::FaceId face)
     : scripts_(std::make_unique<Scripts>(std::move(folder), std::move(entry), fonts, face)) {
     scripts_->start();
-    scripts_->next_check = Clock::now() + kCheckInterval;
+    scripts_->next_check = timing::Deadline(kCheckInterval);
 }
 
 Host::~Host() = default;
 
 void Host::poll() {
-    if (Clock::now() < scripts_->next_check) {
+    if (!scripts_->next_check.has_passed()) {
         return;
     }
-    scripts_->next_check = Clock::now() + kCheckInterval;
+    scripts_->next_check = timing::Deadline(kCheckInterval);
     reload_if_changed();
 }
 

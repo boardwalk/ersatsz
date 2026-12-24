@@ -11,11 +11,11 @@
 #include "picture.h"
 #include "rain.h"
 #include "sketch.h"
+#include "timing/timing.h"
 
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -208,10 +208,6 @@ std::optional<Options> parse(int argc, char** argv) {
     return options;
 }
 
-double get_seconds_since(std::chrono::steady_clock::time_point start) {
-    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-}
-
 void report(int step, std::span<const float> ground, const mapgen::Flow& flow, double seconds) {
     std::size_t land = 0;
     std::size_t lake = 0;
@@ -325,7 +321,7 @@ int draw_existing_map(const Options& options) {
 }
 
 int run(const Options& options) {
-    const auto start = std::chrono::steady_clock::now();
+    const timing::Stopwatch stopwatch;
     std::filesystem::create_directories(options.out);
     if (!options.look.empty()) {
         return draw_existing_map(options);
@@ -336,7 +332,8 @@ int run(const Options& options) {
                  static_cast<unsigned long long>(options.sketch.seed), options.across,
                  double{grid.get_square_size()} / 1000.0);
     const mapgen::Sketch sketch = mapgen::make_sketch(grid, options.sketch);
-    std::println("sketch finished in {:.1f} s", get_seconds_since(start));
+    std::println("sketch finished in {:.1f} s",
+                 timing::convert_to_seconds(stopwatch.get_elapsed()));
 
     std::vector<float> ground = sketch.ground;
     // The late lift is spread over the last steps.
@@ -365,7 +362,7 @@ int run(const Options& options) {
         }
         const mapgen::Flow flow = mapgen::compute_flow(grid, ground, rain);
         if (step % 10 == 0) {
-            report(step, ground, flow, get_seconds_since(start));
+            report(step, ground, flow, timing::convert_to_seconds(stopwatch.get_elapsed()));
         }
         const bool late = step >= options.erode.steps - late_steps;
         const std::vector<float>& uplift = late ? late_uplift : sketch.uplift;
@@ -408,7 +405,7 @@ int run(const Options& options) {
     rain = mapgen::compute_rain(grid, ground);
     mapgen::fill_puddles(grid, mapgen::compute_flow(grid, ground, rain), options.erode, ground);
     const mapgen::Flow flow = mapgen::compute_flow(grid, ground, rain);
-    report(options.erode.steps, ground, flow, get_seconds_since(start));
+    report(options.erode.steps, ground, flow, timing::convert_to_seconds(stopwatch.get_elapsed()));
 
     const std::vector<land::Map::ShapedBy> shaped =
         mapgen::find_shaping(grid, ground, flow, ice, rock, options.laid);
@@ -438,7 +435,8 @@ int run(const Options& options) {
     if (!drawn) {
         std::println(stderr, "ersatsz-mapgen: could not write the pictures");
     }
-    std::println("wrote {} in {:.1f} s", options.out, get_seconds_since(start));
+    std::println("wrote {} in {:.1f} s", options.out,
+                 timing::convert_to_seconds(stopwatch.get_elapsed()));
     return sound && drawn ? 0 : 1;
 }
 

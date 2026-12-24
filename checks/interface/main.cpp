@@ -176,6 +176,10 @@ return {
     expect(host.get_error().empty() && drawn.empty(),
            "scripts do not share globals, and cannot change the libraries");
 
+    write(folder / "main.luau", "assert(os == nil)\nreturn { frame = function() end }\n");
+    host.reload_if_changed();
+    expect(host.get_error().empty(), "a script cannot read the clock");
+
     write(folder / "main.luau", R"(
 local host = require("@host")
 local seen = {}

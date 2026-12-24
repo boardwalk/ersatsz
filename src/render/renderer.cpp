@@ -13,7 +13,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +33,7 @@
 
 #ifdef __APPLE__
 #include "assets/assets.h"
+#include "timing/timing.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -740,22 +740,22 @@ public:
         sharpening_ = std::exp2(-stops);
 
         Frame& frame = frames_.at(frame_index_);
-        const Clock::time_point before_fence = Clock::now();
+        const timing::Stopwatch stopwatch;
         {
             ZoneScopedN("waiting for the GPU");
             vkWaitForFences(device_.device, 1, &frame.finished, VK_TRUE, UINT64_MAX);
         }
-        wait_times_.gpu += get_time_since(before_fence);
+        wait_times_.gpu += stopwatch.get_elapsed();
         report_profile_counts(frame);
 
         std::uint32_t screen_image = 0;
         if (options_.window) {
-            const Clock::time_point before_image = Clock::now();
+            const timing::Stopwatch image_stopwatch;
             ZoneScopedN("waiting for the screen");
             const VkResult acquired =
                 vkAcquireNextImageKHR(device_.device, swapchain_.swapchain, UINT64_MAX,
                                       frame.acquired, VK_NULL_HANDLE, &screen_image);
-            wait_times_.screen += get_time_since(before_image);
+            wait_times_.screen += image_stopwatch.get_elapsed();
             if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
                 needs_swapchain_ = true;
                 return true; // try again in the next frame
@@ -929,13 +929,6 @@ public:
     }
 
 private:
-    using Clock = std::chrono::steady_clock;
-
-    static std::uint64_t get_time_since(Clock::time_point before) {
-        return static_cast<std::uint64_t>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - before).count());
-    }
-
     bool fail(const std::string& what) {
         error_ = what;
         return false;
@@ -3483,9 +3476,9 @@ private:
         present.swapchainCount = 1;
         present.pSwapchains = &swapchain_.swapchain;
         present.pImageIndices = &screen_image;
-        const Clock::time_point before_present = Clock::now();
+        const timing::Stopwatch stopwatch;
         const VkResult presented = vkQueuePresentKHR(queue_, &present);
-        wait_times_.screen += get_time_since(before_present);
+        wait_times_.screen += stopwatch.get_elapsed();
         if (presented == VK_ERROR_OUT_OF_DATE_KHR || presented == VK_SUBOPTIMAL_KHR) {
             needs_swapchain_ = true;
         } else if (presented != VK_SUCCESS) {

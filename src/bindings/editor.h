@@ -3,6 +3,7 @@
 #include "bindings/bindings.h"
 #include "interface/facts.h"
 #include "interface/requests.h"
+#include "timing/timing.h"
 
 #include <SDL3/SDL.h>
 
@@ -27,11 +28,11 @@ public:
     // Returns true if the interface should not see the event.
     bool handle(const SDL_Event& event);
     // Stops waiting for a button after a few seconds. `now` is SDL's time.
-    void update(Uint64 now);
+    void update(timing::Time now);
 
     // Returns false if the request is not for the editor.
-    bool handle_request(const interface::Request& asked, Uint64 now);
-    [[nodiscard]] std::optional<interface::Controls> describe_controls(Uint64 now) const;
+    bool handle_request(const interface::Request& asked, timing::Time now);
+    [[nodiscard]] std::optional<interface::Controls> describe_controls(timing::Time now) const;
 
 private:
     enum class DeviceKind : std::uint8_t { Keyboard, Gamepad };
@@ -40,7 +41,7 @@ private:
     struct Listening {
         // Nothing if a binding is added.
         std::optional<std::size_t> replaced;
-        Uint64 since = 0;
+        timing::Time since;
         std::vector<Button> down;
         // The keys so far for a direction, which needs four.
         std::vector<Button> direction_keys;
@@ -55,7 +56,7 @@ private:
     // Returns the names of actions that use the same input.
     [[nodiscard]] std::string find_conflicts(const Action& action, const Binding& binding) const;
     [[nodiscard]] interface::EditedControl describe_edited_control(const Action& action,
-                                                                   Uint64 now) const;
+                                                                   timing::Time now) const;
     [[nodiscard]] std::string make_prompt(const Action& action, const Listening& listening) const;
 
     void begin_editing(const std::string& layer, const std::string& name);
@@ -64,13 +65,13 @@ private:
     void swap_sticks();
     void set_press_kind(std::uint64_t which, const std::string& way);
     void unbind(std::uint64_t which);
-    bool handle_control_request(const interface::Request& asked, Uint64 now);
+    bool handle_control_request(const interface::Request& asked, timing::Time now);
 
     void update_last_device(const SDL_Event& event);
     void find_gamepad();
-    bool handle_press(Listening& listening, Button button, Uint64 when);
+    bool handle_press(Listening& listening, Button button, timing::Time when);
     bool handle_release(Listening& listening, Button button);
-    bool handle_axis(Listening& listening, const SDL_GamepadAxisEvent& moved);
+    bool handle_axis(Listening& listening, const SDL_GamepadAxisEvent& moved, timing::Time when);
     bool handle_mouse_motion(Listening& listening, const SDL_MouseMotionEvent& moved);
     void add_direction_key(Listening& listening, Button button);
     void finish_listening(Binding binding, std::optional<std::size_t> which);

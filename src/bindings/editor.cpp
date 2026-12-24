@@ -1,4 +1,5 @@
 #include "bindings/editor.h"
+#include "bindings/event_time.h"
 
 #include "bindings/labels.h"
 #include "logging/logging.h"
@@ -17,7 +18,7 @@ namespace {
 const logging::Tag kLog("bindings");
 
 // In nanoseconds.
-constexpr Uint64 kMaxListenTime = 5'000'000'000;
+constexpr std::chrono::seconds kMaxListenTime(5);
 // A stick or the mouse must move this far to be chosen.
 constexpr float kStickThreshold = 0.7F;
 constexpr float kMouseThreshold = 20.0F;
@@ -143,7 +144,7 @@ std::string Editor::find_conflicts(const Action& action, const Binding& binding)
     return names;
 }
 
-std::optional<interface::Controls> Editor::describe_controls(Uint64 now) const {
+std::optional<interface::Controls> Editor::describe_controls(timing::Time now) const {
     if (!is_open_) {
         return std::nullopt;
     }
@@ -176,7 +177,8 @@ std::optional<interface::Controls> Editor::describe_controls(Uint64 now) const {
     return controls;
 }
 
-interface::EditedControl Editor::describe_edited_control(const Action& action, Uint64 now) const {
+interface::EditedControl Editor::describe_edited_control(const Action& action,
+                                                         timing::Time now) const {
     interface::EditedControl edited{
         .title = make_sentence(action.get_key()),
         .help = make_sentence(action.get_help()),
@@ -198,9 +200,10 @@ interface::EditedControl Editor::describe_edited_control(const Action& action, U
     }
     if (listening_) {
         edited.asked = make_prompt(action, *listening_);
-        const Uint64 waited = now > listening_->since ? now - listening_->since : 0;
-        edited.left =
-            (kMaxListenTime - std::min(waited, kMaxListenTime) + 999'999'999) / 1'000'000'000;
+        const auto left =
+            std::chrono::ceil<std::chrono::seconds>(listening_->since + kMaxListenTime - now);
+        edited.left = static_cast<std::uint64_t>(
+            std::clamp(left, std::chrono::seconds(0), kMaxListenTime).count());
     }
     return edited;
 }
@@ -221,7 +224,7 @@ std::string Editor::make_prompt(const Action& action, const Listening& listening
            std::string(kWays.at(std::min(listening.direction_keys.size(), kWays.size() - 1))) + ".";
 }
 
-bool Editor::handle_request(const interface::Request& asked, Uint64 now) {
+bool Editor::handle_request(const interface::Request& asked, timing::Time now) {
     if (std::holds_alternative<interface::ShowControls>(asked)) {
         is_open_ = true;
         shown_ = last_device_;
@@ -261,7 +264,7 @@ bool Editor::handle_request(const interface::Request& asked, Uint64 now) {
     return handle_control_request(asked, now);
 }
 
-bool Editor::handle_control_request(const interface::Request& asked, Uint64 now) {
+bool Editor::handle_control_request(const interface::Request& asked, timing::Time now) {
     if (std::holds_alternative<interface::DoneControl>(asked)) {
         editing_ = nullptr;
         listening_.reset();
@@ -415,7 +418,7 @@ bool Editor::handle(const SDL_Event& event) {
         return false;
     }
     Listening& listening = *listening_;
-    const Uint64 when = event.common.timestamp;
+    const timing::Time when = get_event_time(event);
     switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
         if (event.key.scancode == SDL_SCANCODE_ESCAPE) {
@@ -442,7 +445,7 @@ bool Editor::handle(const SDL_Event& event) {
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
         return handle_release(listening, static_cast<Button>(kFirstPad + event.gbutton.button));
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        return handle_axis(listening, event.gaxis);
+        return handle_axis(listening, event.gaxis, when);
     case SDL_EVENT_GAMEPAD_REMOVED:
         listening_.reset();
         return false;
@@ -451,13 +454,13 @@ bool Editor::handle(const SDL_Event& event) {
     }
 }
 
-void Editor::update(Uint64 now) {
+void Editor::update(timing::Time now) {
     if (listening_ && listening_->down.empty() && now > listening_->since + kMaxListenTime) {
         listening_.reset();
     }
 }
 
-bool Editor::handle_press(Listening& listening, Button button, Uint64 when) {
+bool Editor::handle_press(Listening& listening, Button button, timing::Time when) {
     listening.since = when;
     if (is_wheel(button)) {
         if (editing_->get_kind() == Kind::Button) {
@@ -521,7 +524,8 @@ void Editor::add_direction_key(Listening& listening, Button button) {
     }
 }
 
-bool Editor::handle_axis(Listening& listening, const SDL_GamepadAxisEvent& moved) {
+bool Editor::handle_axis(Listening& listening, const SDL_GamepadAxisEvent& moved,
+                         timing::Time when) {
     const float at = std::abs(static_cast<float>(moved.value) / 32767.0F);
     if (moved.axis >= SDL_GAMEPAD_AXIS_LEFT_TRIGGER) {
         const auto trigger =
@@ -529,7 +533,7 @@ bool Editor::handle_axis(Listening& listening, const SDL_GamepadAxisEvent& moved
         if (has_item(listening.down, trigger)) {
             return at > kTriggerUp || handle_release(listening, trigger);
         }
-        return at > kTriggerDown && handle_press(listening, trigger, moved.timestamp);
+        return at > kTriggerDown && handle_press(listening, trigger, when);
     }
     if (editing_->get_kind() != Kind::Button && at >= kStickThreshold) {
         finish_listening(

@@ -1,6 +1,7 @@
 #pragma once
 
-#include <chrono>
+#include "timing/timing.h"
+
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -162,13 +163,10 @@ void end_zone(std::uint64_t zone) noexcept;
 // Measures one item, from here to the end of the scope.
 class ItemTimer {
 public:
-    explicit ItemTimer(const Kind& kind) noexcept
-        : kind_(kind), start_(std::chrono::steady_clock::now()), zone_(begin_zone(kind)) {}
+    explicit ItemTimer(const Kind& kind) noexcept : kind_(kind), zone_(begin_zone(kind)) {}
     ~ItemTimer() {
         end_zone(zone_);
-        add_time(kind_, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
-                                                                  start_)
-                            .count());
+        add_time(kind_, timing::convert_to_milliseconds(stopwatch_.get_elapsed()));
     }
     ItemTimer(const ItemTimer&) = delete;
     ItemTimer& operator=(const ItemTimer&) = delete;
@@ -177,7 +175,7 @@ public:
 
 private:
     const Kind& kind_;
-    std::chrono::steady_clock::time_point start_;
+    timing::Stopwatch stopwatch_;
     std::uint64_t zone_;
 };
 

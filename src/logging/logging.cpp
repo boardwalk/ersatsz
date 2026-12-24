@@ -1,7 +1,7 @@
 #include "logging/logging.h"
+#include "timing/timing.h"
 
 #include <array>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
@@ -40,7 +40,7 @@ struct State {
     std::string filter;
     std::deque<TagLevel> tags;
     std::FILE* out = stderr;
-    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    timing::Stopwatch since_start;
 
     State() {
         // Safe, as no other thread runs yet.
@@ -142,9 +142,9 @@ void write(const Tag& tag, Level level, std::string_view format,
            std::format_args arguments) noexcept {
     try {
         const State& all = get_state();
-        const std::chrono::duration<double> since = std::chrono::steady_clock::now() - all.start;
+        const double seconds = timing::convert_to_seconds(all.since_start.get_elapsed());
         // One write per line, so that lines from different threads do not mix.
-        const std::string line = std::format("{:10.3f} {:<5} {}: {}\n", since.count(),
+        const std::string line = std::format("{:10.3f} {:<5} {}: {}\n", seconds,
                                              kLevels.at(static_cast<std::size_t>(level)),
                                              tag.get_name(), std::vformat(format, arguments));
         static_cast<void>(std::fwrite(line.data(), 1, line.size(), all.out));

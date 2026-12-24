@@ -531,6 +531,8 @@ def define_tool(folder: str, program: str, name: str = "", **options) -> Module:
 
 
 MODULES = [
+    # The time. This is one header, and every module may use it.
+    Module("timing"),
     # The log. Every module may use it.
     Module("logging"),
     # Work in the background, and work spread over frames.
@@ -1905,6 +1907,43 @@ def check_seam() -> None:
     print(f"session code: {len(files)} files, no problems")
 
 
+# Keeps the code from reading the clock wherever it likes. Each pattern may appear only
+# in the files after it. See src/timing/timing.h.
+CLOCK_READS = {
+    r"\b(steady_clock|system_clock|high_resolution_clock|clock_gettime|gettimeofday|SDL_GetTicks(NS)?"
+    r"|SDL_GetPerformanceCounter)\b": ("src/timing/timing.h", "src/bindings/event_time.cpp"),
+    r"\btiming::(get_time\b|Clock::)": (
+        "src/bindings/event_time.cpp",
+        # The frame loop, the server's loop, and the pace of ticks while connecting.
+        "src/client/main.cpp",
+        "src/client/hosts.cpp",
+        "src/client/host_connection.cpp",
+    ),
+}
+
+
+def check_clock_reads() -> None:
+    """Fail if a file reads the clock that is not listed in CLOCK_READS."""
+    files = list_source_files(".cpp", ".h")
+    wrong = []
+    for path in files:
+        where = path.relative_to(ROOT).as_posix()
+        text = path.read_text()
+        for pattern, allowed in CLOCK_READS.items():
+            if where in allowed:
+                continue
+            for found in re.finditer(pattern, text):
+                number = text.count("\n", 0, found.start()) + 1
+                wrong.append(f"{where}:{number}: reads the clock with {found[0]}")
+    if wrong:
+        print("\n".join(wrong))
+        fail(
+            f"the clock is read in {len(wrong)} places where it must not be; pass the frame's time, "
+            "or use Stopwatch or Deadline from src/timing/timing.h"
+        )
+    print(f"clock reads: {len(files)} files, no problems")
+
+
 # Functions that return a boolean may also start with one of PREFIXES. Names from
 # libraries and base classes are allowed.
 NAMING_CHECK = """
@@ -1970,6 +2009,7 @@ def check_saved_names() -> None:
 def run_lint_command(args: argparse.Namespace) -> None:
     require_host(args)
     check_seam()
+    check_clock_reads()
     check_comments()
     check_function_names()
     check_saved_names()

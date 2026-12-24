@@ -21,6 +21,7 @@
 #include "render/shapes.h"
 #include "session/link.h"
 #include "sim/sim.h"
+#include "timing/timing.h"
 #include "view/level_view.h"
 #include "view/piece_mesh.h"
 #include "work/work.h"
@@ -31,7 +32,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -393,8 +393,8 @@ public:
         controls_.finish_tick();
     }
 
-    void update_frame(float seconds, float tick_fraction) {
-        for (const bindings::Press& press : controls_.update_holds(SDL_GetTicksNS())) {
+    void update_frame(float seconds, float tick_fraction, timing::Time now) {
+        for (const bindings::Press& press : controls_.update_holds(now)) {
             handle_press(press);
         }
         previously_drawn_ = drawn_;
@@ -1665,9 +1665,9 @@ public:
         process_messages(true);
     }
 
-    void update_frame(float seconds, float tick_fraction) override {
+    void update_frame(float seconds, float tick_fraction, timing::Time now) override {
         for (const std::unique_ptr<Seat>& seat : seats_) {
-            seat->update_frame(seconds, tick_fraction);
+            seat->update_frame(seconds, tick_fraction, now);
         }
         open_requested_inventory();
         // The last player cannot leave this way.

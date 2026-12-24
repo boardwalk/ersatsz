@@ -3,11 +3,11 @@
 #include "files/files.h"
 #include "logging/logging.h"
 #include "seal/seal.h"
+#include "timing/timing.h"
 
 #include <curl/curl.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <optional>
 #include <set>
@@ -112,7 +112,7 @@ bool is_cached(const std::filesystem::path& cache, const assets::FetchedFile& fi
 
 bool download_to_cache(const std::string& url, const std::filesystem::path& cache,
                        const assets::FetchedFile& file) {
-    const auto started = std::chrono::steady_clock::now();
+    const timing::Stopwatch stopwatch;
     logging::log_info(get_log_tag(), "downloading {} ({} MB)", file.name, file.size >> 20U);
     const std::optional<std::string> sealed = download_file(url + file.hash, file);
     if (!sealed) {
@@ -128,8 +128,8 @@ bool download_to_cache(const std::string& url, const std::filesystem::path& cach
         logging::log_error(get_log_tag(), "could not write {} to {}", file.name, cache.string());
         return false;
     }
-    const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - started;
-    logging::log_info(get_log_tag(), "downloaded {} in {:.1f} s", file.name, elapsed.count());
+    logging::log_info(get_log_tag(), "downloaded {} in {:.1f} s", file.name,
+                      timing::convert_to_seconds(stopwatch.get_elapsed()));
     return true;
 }
 

@@ -3,10 +3,12 @@
 // The events are made up, so no device is needed.
 
 #include "bindings/bindings.h"
+#include "bindings/event_time.h"
 #include "checks.h"
 #include "common/check.h"
 #include "files/files.h"
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <optional>
@@ -46,6 +48,10 @@ const bindings::Action kSwing(kCombined, "swing", Kind::Button, {"mouse:right (t
 SDL_Event set_time(float seconds, SDL_Event event) {
     event.common.timestamp = static_cast<Uint64>(static_cast<double>(seconds) * 1.0e9);
     return event;
+}
+
+timing::Time make_time(float seconds) {
+    return bindings::get_event_time(set_time(seconds, {}));
 }
 
 SDL_Event make_right_button_event(bool down) {
@@ -279,15 +285,20 @@ void check_combined_bindings() {
                is_only_press(let_go(4.9F, SDL_GAMEPAD_BUTTON_BACK), kBack),
            "a button that also has a hold triggers its press action when released early");
     press(5.0F, SDL_GAMEPAD_BUTTON_BACK);
-    expect(player.update_holds(5'900'000'000).empty() &&
-               is_only_press(player.update_holds(6'000'000'000), kLeave) &&
-               player.is_held(kLeave) && player.update_holds(6'100'000'000).empty(),
+    expect(player.update_holds(make_time(5.9F)).empty() &&
+               is_only_press(player.update_holds(make_time(6.0F)), kLeave) &&
+               player.is_held(kLeave) && player.update_holds(make_time(6.1F)).empty(),
            "a long hold triggers once, and stays held");
     expect(let_go(6.5F, SDL_GAMEPAD_BUTTON_BACK).empty(),
            "releasing a long hold does not trigger the press action");
     press(7.0F, SDL_GAMEPAD_BUTTON_BACK);
     expect(is_only_press(let_go(8.5F, SDL_GAMEPAD_BUTTON_BACK), kLeave),
            "a long hold that is only noticed at its release still triggers");
+
+    SDL_Event event = set_time(3.0F, {});
+    bindings::convert_event_time(event, std::chrono::seconds(-2));
+    expect(bindings::get_event_time(event) == make_time(1.0F),
+           "an event's time is converted to our clock");
 
     expect(!player.should_capture_mouse(), "the mouse is not captured when nothing is held");
     player.handle(set_time(9.0F, make_motion_event(50.0F, 0.0F)));

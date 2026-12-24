@@ -4,6 +4,7 @@
 #include "logging/logging.h"
 #include "net/udp.h"
 #include "session/transport.h"
+#include "timing/timing.h"
 #include "work/work.h"
 
 #include <atomic>
@@ -124,24 +125,20 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
     session::HostTransport hosting(*host, std::move(socket), std::random_device()(), key_pair);
     std::signal(SIGINT, request_stop);
     std::signal(SIGTERM, request_stop);
-    using Clock = std::chrono::steady_clock;
     constexpr std::chrono::nanoseconds kTick(1'000'000'000 / sim::kTicksPerSecond);
     // When further behind than this, drop the ticks instead of catching up.
     constexpr std::chrono::milliseconds kMaxCatchUp(250);
-    Clock::time_point next = Clock::now();
+    timing::Time next = timing::get_time();
     std::size_t clients = 0;
     std::size_t players = 0;
     // Reported like a frame, so that long ticks are logged (work/work.h).
-    const auto milliseconds = [](Clock::duration time) {
-        return std::chrono::duration<double, std::milli>(time).count();
-    };
     std::uint64_t turn = 0;
-    Clock::time_point began = next;
+    timing::Time began = next;
     while (!stop_requested) {
         hosting.receive();
-        const Clock::time_point before = Clock::now();
+        const timing::Stopwatch stopwatch;
         host->run_tick();
-        const Clock::time_point after = Clock::now();
+        const timing::Duration ticked = stopwatch.get_elapsed();
         hosting.send();
         if (hosting.count_clients() != clients || host->count_players() != players) {
             clients = hosting.count_clients();
@@ -149,19 +146,19 @@ int run_server(std::unique_ptr<session::Server> host, const ListenAddress& addre
             logging::log_info(kLog, "{} clients, {} players", clients, players);
         }
         next += kTick;
-        const Clock::time_point now = Clock::now();
+        const timing::Time now = timing::get_time();
         if (next + kMaxCatchUp < now) {
             next = now;
         }
         std::this_thread::sleep_until(next);
-        const Clock::time_point ended = Clock::now();
+        const timing::Time ended = timing::get_time();
         turn += 1;
         work::finish_frame({
             .number = turn,
-            .length = milliseconds(ended - began),
-            .waiting = milliseconds(ended - now),
-            .ticks = milliseconds(after - before),
-            .period = milliseconds(kTick),
+            .length = timing::convert_to_milliseconds(ended - began),
+            .waiting = timing::convert_to_milliseconds(ended - now),
+            .ticks = timing::convert_to_milliseconds(ticked),
+            .period = timing::convert_to_milliseconds(kTick),
         });
         began = ended;
     }

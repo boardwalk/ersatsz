@@ -4,6 +4,7 @@
 #include "assets/assets.h"
 #include "bindings/bindings.h"
 #include "bindings/editor.h"
+#include "bindings/event_time.h"
 #include "client/client_fonts.h"
 #include "client/controls.h"
 #include "client/dated.h"
@@ -23,6 +24,7 @@
 #include "session/transport.h"
 #include "settings/settings.h"
 #include "sim/sim.h"
+#include "timing/timing.h"
 #include "tracy/Tracy.hpp"
 #include "work/work.h"
 #include "world/position.h"
@@ -34,6 +36,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -62,14 +65,12 @@ namespace {
 
 const logging::Tag kLog("client");
 
-constexpr Uint64 kNanosecondsPerSecond = 1'000'000'000;
-
-constexpr Uint64 kTickNanoseconds = kNanosecondsPerSecond / 60;
+constexpr timing::Duration kTickLength = timing::Duration(std::chrono::seconds(1)) / 60;
 // FSR 3 gathers the picture over several frames, so a headless run draws the
 // last few. Its jitter pattern repeats after this many at full size.
 constexpr Uint64 kHeadlessFramesDrawn = 8;
 // After a long stall, catch up by at most this much.
-constexpr Uint64 kMaxCatchUpNanoseconds = kNanosecondsPerSecond / 4;
+constexpr timing::Duration kMaxCatchUp = std::chrono::milliseconds(250);
 constexpr std::size_t kMaxRecordings = 20;
 constexpr std::size_t kMaxLogs = 20;
 
@@ -353,10 +354,10 @@ public:
     }
 
     // Handles presses that need the button to be held for a while.
-    void update(interface::Host* host, const client::Stage& stage, WindowRequests& requests) {
+    void update(interface::Host* host, const client::Stage& stage, timing::Time now,
+                WindowRequests& requests) {
         for (auto& [number, device] : devices_) {
-            handle_presses(host, stage, device, device.player.update_holds(SDL_GetTicksNS()),
-                           requests);
+            handle_presses(host, stage, device, device.player.update_holds(now), requests);
             device.player.finish_tick();
         }
     }
@@ -423,8 +424,10 @@ WindowRequests handle_events(interface::Host* host, const client::Stage& stage,
                              std::vector<SDL_Event>* stage_events) {
     ZoneScopedN("events");
     WindowRequests requests;
+    const timing::Duration clock_offset = bindings::measure_clock_offset();
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+        bindings::convert_event_time(event, clock_offset);
         const bool used =
             editor.handle(event) || (!controls.handle_event(host, stage, event, requests) &&
                                      send_to_interface(host, stage, event));
@@ -450,8 +453,6 @@ WindowRequests handle_events(interface::Host* host, const client::Stage& stage,
             stage_events->push_back(*kept);
         }
     }
-    editor.update(SDL_GetTicksNS());
-    controls.update(host, stage, requests);
     return requests;
 }
 
@@ -505,30 +506,36 @@ void save_screenshot(render::Renderer& renderer) {
 }
 
 struct TickTimer {
-    Uint64 nanoseconds = 0;
+    timing::Duration spent{};
     Uint64 ticks = 0;
+
+    void add(const TickTimer& more) {
+        spent += more.spent;
+        ticks += more.ticks;
+    }
 };
 
 double get_mean_milliseconds(const TickTimer& timer) {
     if (timer.ticks == 0) {
         return 0.0;
     }
-    return static_cast<double>(timer.nanoseconds) / 1e6 / static_cast<double>(timer.ticks);
+    return timing::convert_to_milliseconds(timer.spent) / static_cast<double>(timer.ticks);
 }
 
 void run_timed_tick(client::Stage& stage, TickTimer& timer) {
-    const Uint64 start = SDL_GetTicksNS();
+    const timing::Stopwatch stopwatch;
     stage.run_tick();
-    timer.nanoseconds += SDL_GetTicksNS() - start;
+    timer.spent += stopwatch.get_elapsed();
     timer.ticks += 1;
 }
 
 // Totals since the readout was last updated.
 struct FrameTimer {
-    Uint64 start = 0;
+    timing::Time start;
     Uint64 frames = 0;
-    Uint64 drawing = 0;
+    timing::Duration drawing{};
     render::WaitTimes waited;
+    TickTimer ticks;
 };
 
 // Averages over kReadoutEvery.
@@ -537,30 +544,31 @@ struct Readout {
     double drawing_ms = 0.0;
     double gpu_ms = 0.0;
     double screen_ms = 0.0;
+    double tick_ms = 0.0;
 };
 
-constexpr Uint64 kReadoutEvery = kNanosecondsPerSecond / 2;
+constexpr timing::Duration kReadoutEvery = std::chrono::milliseconds(500);
 
-void update_readout(FrameTimer& frames, std::optional<Readout>& readout) {
-    const Uint64 time = SDL_GetTicksNS();
-    if (time - frames.start < kReadoutEvery || frames.frames == 0) {
+void update_readout(timing::Time now, FrameTimer& frames, std::optional<Readout>& readout) {
+    if (now - frames.start < kReadoutEvery || frames.frames == 0) {
         return;
     }
     const auto count = static_cast<double>(frames.frames);
-    const auto milliseconds = [&](Uint64 nanoseconds) {
-        return static_cast<double>(nanoseconds) / 1e6 / count;
+    const auto get_average = [&](timing::Duration total) {
+        return timing::convert_to_milliseconds(total) / count;
     };
     readout = Readout{
-        .fps = count * 1e9 / static_cast<double>(time - frames.start),
-        .drawing_ms = milliseconds(frames.drawing),
-        .gpu_ms = milliseconds(frames.waited.gpu),
-        .screen_ms = milliseconds(frames.waited.screen),
+        .fps = count / timing::convert_to_seconds(now - frames.start),
+        .drawing_ms = get_average(frames.drawing),
+        .gpu_ms = get_average(frames.waited.gpu),
+        .screen_ms = get_average(frames.waited.screen),
+        .tick_ms = get_mean_milliseconds(frames.ticks),
     };
-    frames = {.start = time, .frames = 0, .drawing = 0, .waited = {}};
+    frames = {.start = now, .frames = 0, .drawing = {}, .waited = {}, .ticks = {}};
 }
 
-interface::Facts gather_facts(const client::Stage& stage, const TickTimer& timer,
-                              const std::optional<Readout>& readout, Uint64 frame) {
+interface::Facts gather_facts(const client::Stage& stage, const std::optional<Readout>& readout,
+                              Uint64 frame) {
     interface::Facts facts;
     facts.frame = frame;
     stage.fill_facts(facts);
@@ -570,7 +578,7 @@ interface::Facts gather_facts(const client::Stage& stage, const TickTimer& timer
             .drawing_ms = readout->drawing_ms,
             .gpu_ms = readout->gpu_ms,
             .screen_ms = readout->screen_ms,
-            .tick_ms = get_mean_milliseconds(timer),
+            .tick_ms = readout->tick_ms,
         };
     }
     return facts;
@@ -787,11 +795,12 @@ SDL_Window* open_window() {
 
 // `unsimulated` is the time not yet covered by a tick.
 struct Clock {
-    Uint64 previous = 0;
-    Uint64 unsimulated = 0;
+    timing::Time previous;
+    timing::Duration unsimulated{};
 };
 
 struct Frame {
+    timing::Time now;
     std::uint32_t ticks = 0;
     float seconds = 0.0F;
     float tick_fraction = 1.0F;
@@ -802,19 +811,18 @@ struct Frame {
 
 // Returns the ticks that are due, and how far the time left over reaches into
 // the next one.
-Frame advance_clock(Clock& clock) {
-    const Uint64 now = SDL_GetTicksNS();
-    const Uint64 elapsed = SDL_min(now - clock.previous, kMaxCatchUpNanoseconds);
+Frame advance_clock(Clock& clock, timing::Time now) {
+    const timing::Duration elapsed = std::min(now - clock.previous, kMaxCatchUp);
     clock.previous = now;
-    clock.unsimulated = SDL_min(clock.unsimulated + elapsed, kMaxCatchUpNanoseconds);
-    const Uint64 ticks = clock.unsimulated / kTickNanoseconds;
-    clock.unsimulated -= ticks * kTickNanoseconds;
+    clock.unsimulated = std::min(clock.unsimulated + elapsed, kMaxCatchUp);
+    const auto ticks = clock.unsimulated / kTickLength;
+    clock.unsimulated -= ticks * kTickLength;
     return {
+        .now = now,
         .ticks = static_cast<std::uint32_t>(ticks),
-        .seconds = static_cast<float>(static_cast<double>(elapsed) /
-                                      static_cast<double>(kNanosecondsPerSecond)),
-        .tick_fraction = static_cast<float>(static_cast<double>(clock.unsimulated) /
-                                            static_cast<double>(kTickNanoseconds)),
+        .seconds = static_cast<float>(timing::convert_to_seconds(elapsed)),
+        .tick_fraction = static_cast<float>(timing::convert_to_seconds(clock.unsimulated) /
+                                            timing::convert_to_seconds(kTickLength)),
         .events = {},
         .requests = {},
         .recorded = nullptr,
@@ -832,7 +840,7 @@ struct Session {
 
 // Returns nothing at the end of a replay.
 std::optional<Frame> prepare_frame(const Options& options, const Session& session, Clock& clock,
-                                   Uint64 frame, std::vector<SDL_Event> events,
+                                   timing::Time now, Uint64 frame, std::vector<SDL_Event> events,
                                    std::vector<interface::Request> requests) {
     if (session.replay != nullptr) {
         if (frame >= session.replay->frames.size()) {
@@ -840,6 +848,7 @@ std::optional<Frame> prepare_frame(const Options& options, const Session& sessio
         }
         const client::RecordedFrame& recorded = session.replay->frames[frame];
         return Frame{
+            .now = now,
             .ticks = recorded.ticks,
             .seconds = recorded.seconds,
             .tick_fraction = recorded.tick_fraction,
@@ -849,15 +858,15 @@ std::optional<Frame> prepare_frame(const Options& options, const Session& sessio
         };
     }
     // A headless run has exactly one tick per frame.
-    Frame now = advance_clock(clock);
+    Frame next = advance_clock(clock, now);
     if (options.headless) {
-        now.ticks = 1;
-        now.seconds = sim::kTickSeconds;
-        now.tick_fraction = 1.0F;
+        next.ticks = 1;
+        next.seconds = sim::kTickSeconds;
+        next.tick_fraction = 1.0F;
     }
-    now.events = std::move(events);
-    now.requests = std::move(requests);
-    return now;
+    next.events = std::move(events);
+    next.requests = std::move(requests);
+    return next;
 }
 
 // Returns false if there is a recording to play but it cannot be read.
@@ -904,28 +913,27 @@ bool draw_frame(render::Renderer& renderer, const client::Stage& stage, Interfac
     return true;
 }
 
-// Enforces max_frame_rate, and returns how long it waited in nanoseconds.
-// `began` is when the last frame started, and is updated.
-Uint64 wait_for_frame_rate(Uint64& began) {
-    const Uint64 start = SDL_GetTicksNS();
+// Enforces max_frame_rate, and returns how long it waited. `began` is when the
+// last frame started, and is updated.
+timing::Duration wait_for_frame_rate(timing::Time& began) {
+    const timing::Time start = timing::get_time();
     const float max_rate = kMaxFrameRate.get();
     if (max_rate > 0.0F) {
-        const auto gap = static_cast<Uint64>(static_cast<double>(kNanosecondsPerSecond) /
-                                             static_cast<double>(max_rate));
-        const Uint64 elapsed = SDL_GetTicksNS() - began;
-        if (elapsed < gap) {
-            SDL_DelayPrecise(gap - elapsed);
+        const std::chrono::duration<double> gap(1.0 / static_cast<double>(max_rate));
+        const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(began + gap - start);
+        if (left.count() > 0) {
+            SDL_DelayPrecise(static_cast<Uint64>(left.count()));
         }
     }
-    began = SDL_GetTicksNS();
+    began = timing::get_time();
     return began - start;
 }
 
 bool draw_timed_frame(render::Renderer& renderer, const client::Stage& stage, Interface& interface,
                       FrameTimer& frames) {
-    const Uint64 start = SDL_GetTicksNS();
+    const timing::Stopwatch stopwatch;
     const bool drew = draw_frame(renderer, stage, interface);
-    frames.drawing += SDL_GetTicksNS() - start;
+    frames.drawing += stopwatch.get_elapsed();
     const render::WaitTimes waited = renderer.get_wait_times();
     frames.waited.gpu += waited.gpu;
     frames.waited.screen += waited.screen;
@@ -951,31 +959,28 @@ double get_frame_period(double display_period) {
                            : display_period;
 }
 
-double convert_to_milliseconds(Uint64 nanoseconds) {
-    return static_cast<double>(nanoseconds) / 1e6;
-}
-
 // Tells work/work.h how much of each frame is spare. Does nothing without a
 // window.
 struct FrameMeasure {
     SDL_Window* window = nullptr;
     double display_period = 0.0;
-    Uint64 frame_start = 0;
+    timing::Time frame_start;
 };
 
-FrameMeasure start_measuring(SDL_Window* window) {
+FrameMeasure start_measuring(SDL_Window* window, timing::Time now) {
     work::set_paced(window != nullptr);
     return {
         .window = window,
         .display_period = get_display_period(window),
-        .frame_start = SDL_GetTicksNS(),
+        .frame_start = now,
     };
 }
 
 // `held` is how long the frame rate limit waited, and `ticked` how long the
-// ticks took. Both in nanoseconds.
+// ticks took.
 void measure_frame(FrameMeasure& measure, const render::Renderer& renderer,
-                   const WindowRequests& requests, Uint64 frame, Uint64 held, Uint64 ticked) {
+                   const WindowRequests& requests, Uint64 frame, timing::Duration held,
+                   timing::Duration ticked) {
     ZoneScopedN("measuring");
     if (measure.window == nullptr) {
         return;
@@ -983,53 +988,54 @@ void measure_frame(FrameMeasure& measure, const render::Renderer& renderer,
     if (requests.display_changed) {
         measure.display_period = get_display_period(measure.window);
     }
-    const Uint64 ended = SDL_GetTicksNS();
+    const timing::Time ended = timing::get_time();
     const render::WaitTimes waited = renderer.get_wait_times();
     work::finish_frame({
         .number = frame,
-        .length = convert_to_milliseconds(ended - measure.frame_start),
-        .waiting = convert_to_milliseconds(held + waited.gpu + waited.screen),
-        .ticks = convert_to_milliseconds(ticked),
+        .length = timing::convert_to_milliseconds(ended - measure.frame_start),
+        .waiting = timing::convert_to_milliseconds(held + waited.gpu + waited.screen),
+        .ticks = timing::convert_to_milliseconds(ticked),
         .period = get_frame_period(measure.display_period),
     });
     measure.frame_start = ended;
 }
 
-void run_frame(client::Stage& stage, TickTimer& timer, const Frame& now) {
-    if (now.recorded != nullptr) {
-        stage.replay_frame(now.recorded->tape);
+void run_frame(client::Stage& stage, TickTimer& timer, const Frame& frame) {
+    if (frame.recorded != nullptr) {
+        stage.replay_frame(frame.recorded->tape);
     }
-    for (const SDL_Event& event : now.events) {
+    for (const SDL_Event& event : frame.events) {
         stage.handle_event(event);
     }
-    for (const interface::Request& request : now.requests) {
+    for (const interface::Request& request : frame.requests) {
         stage.handle_request(request);
     }
-    for (std::uint32_t i = 0; i < now.ticks; ++i) {
+    for (std::uint32_t i = 0; i < frame.ticks; ++i) {
         run_timed_tick(stage, timer);
     }
-    stage.update_frame(now.seconds, now.tick_fraction);
+    stage.update_frame(frame.seconds, frame.tick_fraction, frame.now);
 }
 
 // Returns nothing once a replay is over.
 std::optional<Frame> play_next_frame(const Options& options, const Session& session,
                                      client::Stage& stage, TickTimer& timer, Clock& clock,
-                                     Uint64& frame, bool& over, std::vector<SDL_Event> events,
+                                     timing::Time now, Uint64& frame, bool& over,
+                                     std::vector<SDL_Event> events,
                                      std::vector<interface::Request> requests) {
     ZoneScopedN("ticks");
     if (over) {
         return std::nullopt;
     }
-    std::optional<Frame> now =
-        prepare_frame(options, session, clock, frame, std::move(events), std::move(requests));
-    if (!now) {
+    std::optional<Frame> next =
+        prepare_frame(options, session, clock, now, frame, std::move(events), std::move(requests));
+    if (!next) {
         logging::log_info(kLog, "the recording ended at frame {}", frame);
         over = true;
         return std::nullopt;
     }
-    run_frame(stage, timer, *now);
+    run_frame(stage, timer, *next);
     frame += 1;
-    return now;
+    return next;
 }
 
 // A screenshot also marks its frame in the recording.
@@ -1072,7 +1078,7 @@ void take_program_requests(std::vector<interface::Request>& requests,
 
 // Returns the requests meant for the stage. Input is ignored in a replay.
 std::vector<interface::Request> take_stage_requests(Interface& interface, bindings::Editor& editor,
-                                                    const Session& session,
+                                                    const Session& session, timing::Time now,
                                                     WindowRequests& leaving) {
     if (!interface.host) {
         return {};
@@ -1080,7 +1086,7 @@ std::vector<interface::Request> take_stage_requests(Interface& interface, bindin
     std::vector<interface::Request> requests = interface.host->take_requests();
     take_program_requests(requests, leaving);
     std::erase_if(requests, [&](const interface::Request& asked) {
-        return editor.handle_request(asked, SDL_GetTicksNS());
+        return editor.handle_request(asked, now);
     });
     if (session.replay != nullptr) {
         requests.clear();
@@ -1101,16 +1107,16 @@ bool start_interface(const Options& options, Interface& interface) {
     return true;
 }
 
-void update_facts(const Options& options, const client::Stage& stage, const TickTimer& timer,
+void update_facts(const Options& options, const client::Stage& stage, timing::Time now,
                   Uint64 frame, FrameTimer& frames, std::optional<Readout>& readout,
                   const bindings::Editor& editor, const Session& session, Interface& interface) {
     ZoneScopedN("updating the interface");
     if (!options.headless) {
-        update_readout(frames, readout);
+        update_readout(now, frames, readout);
     }
-    interface.facts = gather_facts(stage, timer, readout, frame);
+    interface.facts = gather_facts(stage, readout, frame);
     interface.facts.may_leave = session.from_menu;
-    interface.facts.controls = editor.describe_controls(SDL_GetTicksNS());
+    interface.facts.controls = editor.describe_controls(now);
 }
 
 // Updates the pixel density, text input and mouse capture.
@@ -1185,13 +1191,14 @@ bool play_stage(const Options& options, render::Renderer& renderer, client::Stag
     if (!start_interface(options, interface)) {
         return false;
     }
+    interface::Host* const host = interface.host ? &*interface.host : nullptr;
     bool wires = kWireframe.get();
     stage.show_wireframe(wires);
     bool fullscreen = is_fullscreen(window);
-    Clock clock{.previous = SDL_GetTicksNS(), .unsimulated = 0};
-    FrameTimer frames{.start = SDL_GetTicksNS(), .frames = 0, .drawing = 0, .waited = {}};
+    timing::Time began = timing::get_time();
+    Clock clock{.previous = began, .unsimulated = {}};
+    FrameTimer frames{.start = began, .frames = 0, .drawing = {}, .waited = {}, .ticks = {}};
     std::optional<Readout> readout;
-    Uint64 began = SDL_GetTicksNS();
     bool replay_over = false;
     bool running = true;
     client::StageEventFilter stage_filter;
@@ -1200,7 +1207,7 @@ bool play_stage(const Options& options, render::Renderer& renderer, client::Stag
         {&client::kWorldLayer, &client::kMapLayer, &client::kInventoryLayer, &client::kWindowLayer},
         client::kWindowLayer, client::kShowMenu);
     // Work spread over frames uses the time each frame leaves spare.
-    FrameMeasure measure = start_measuring(options.headless ? nullptr : window);
+    FrameMeasure measure = start_measuring(options.headless ? nullptr : window, began);
     while (running) {
         settings::poll();
         settings::poll(bindings::kBindings);
@@ -1208,21 +1215,26 @@ bool play_stage(const Options& options, render::Renderer& renderer, client::Stag
         window_requests = {};
         std::vector<SDL_Event> events;
         update_window(window, stage, interface);
-        Uint64 held = 0;
+        timing::Duration held{};
         if (!options.headless) {
             held = wait_for_frame_rate(began);
-            window_requests =
-                handle_events(interface.host ? &*interface.host : nullptr, stage, controls, editor,
-                              stage_filter, session.replay == nullptr ? &events : nullptr);
+            window_requests = handle_events(host, stage, controls, editor, stage_filter,
+                                            session.replay == nullptr ? &events : nullptr);
         }
+        // After the events, so that none of them is later than the frame.
+        const timing::Time now = timing::get_time();
+        editor.update(now);
+        controls.update(host, stage, now, window_requests);
         update_fullscreen(window, window_requests, fullscreen);
         std::vector<interface::Request> requests =
-            take_stage_requests(interface, editor, session, window_requests);
-        const Uint64 ticked = timer.nanoseconds;
-        const std::optional<Frame> now =
-            play_next_frame(options, session, stage, timer, clock, frame, replay_over,
+            take_stage_requests(interface, editor, session, now, window_requests);
+        TickTimer ticks;
+        const std::optional<Frame> played =
+            play_next_frame(options, session, stage, ticks, clock, now, frame, replay_over,
                             std::move(events), std::move(requests));
-        update_facts(options, stage, timer, frame, frames, readout, editor, session, interface);
+        timer.add(ticks);
+        frames.ticks.add(ticks);
+        update_facts(options, stage, now, frame, frames, readout, editor, session, interface);
         if (replay_over && options.headless) {
             return draw_frame(renderer, stage, interface);
         }
@@ -1235,10 +1247,10 @@ bool play_stage(const Options& options, render::Renderer& renderer, client::Stag
         if (window_requests.screenshot) {
             save_screenshot(renderer);
         }
-        if (now) {
-            add_to_recording(session, window_requests, *now, stage, frame);
+        if (played) {
+            add_to_recording(session, window_requests, *played, stage, frame);
         }
-        measure_frame(measure, renderer, window_requests, frame, held, timer.nanoseconds - ticked);
+        measure_frame(measure, renderer, window_requests, frame, held, ticks.spent);
         running = !window_requests.quit && !window_requests.leave && !stage.is_finished() &&
                   (options.max_frames == 0 || frame < options.max_frames);
         FrameMark;

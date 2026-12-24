@@ -32,6 +32,7 @@ metadata:
 - Keep everything out of the user's folders: `XDG_DATA_HOME=SCRATCH/data`, `--keep - --settings - --log SCRATCH/x.log --record SCRATCH/x.rec`. `--keep -` also means no account, so the bot needs no login.
 - `ERSATSZ_LOG=info,work=debug`, `--scene world --bot` (no bot in the world since 2026-12-22: walk by hand), stopped with `timeout -s INT 160` (the bot's first new site comes at about 87 s).
 - Both such runs came up at 50 ms a frame, waiting 49: the "flat 20 fps" issue, probably a window without focus. So they showed what frames are made of, not the 120 Hz pacing. A properly paced run needs the user to give the window focus, or that issue solved.
-- Do one only when a change needs it, and say so first.
+- Without opening anything on the desktop (worked 2026-12-23, real GPU, 60 Hz): `dbus-run-session -- bash SCRIPT`, where the script sets a scratch `XDG_RUNTIME_DIR` and `XDG_CONFIG_HOME`, starts `kwin_wayland --virtual --width 1280 --height 720 --socket NAME --no-lockscreen`, runs the game with `WAYLAND_DISPLAY=NAME` and the options above plus `--scene dungeon --bot --frames 1200`, then kills that KWin by its process id. There is no real input. Errors from xdg-desktop-portal are expected.
+- Do one only when a change needs it, and say so first. That is for a window on the desktop.
 
 Related: [[logging]], [[nothing-in-the-repo-from-testing]], [[frame-capture]], [[verifying-builds]].

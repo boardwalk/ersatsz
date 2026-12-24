@@ -6,6 +6,7 @@
 #include "checks.h"
 #include "common/check.h"
 #include "files/files.h"
+#include "timing/timing.h"
 
 #include <cstdio>
 #include <string>
@@ -29,7 +30,8 @@ const bindings::Action kFold(kPaper, "fold", Kind::Button, {"key:m"}, "put the c
 const bindings::Layer kAlways("always", "The top layer.");
 const bindings::Action kOptions(kAlways, "options", Kind::Button, {"pad:start"}, "options");
 
-constexpr Uint64 kSecond = 1'000'000'000;
+constexpr timing::Time kStart;
+constexpr std::chrono::seconds kSecond(1);
 
 SDL_Event make_key_event(SDL_Scancode code, bool down) {
     SDL_Event event{};
@@ -81,16 +83,16 @@ public:
     }
 
     void ask(const interface::Request& asked) {
-        expect(editor_.handle_request(asked, 0), "the editor handles this event");
+        expect(editor_.handle_request(asked, kStart), "the editor handles this event");
     }
     bool handle(const SDL_Event& event) {
         return editor_.handle(event);
     }
-    void wait(Uint64 now) {
-        editor_.update(now);
+    void wait(timing::Duration since_start) {
+        editor_.update(kStart + since_start);
     }
     [[nodiscard]] interface::Controls describe_controls() const {
-        return editor_.describe_controls(0).value_or(interface::Controls{});
+        return editor_.describe_controls(kStart).value_or(interface::Controls{});
     }
     [[nodiscard]] interface::EditedControl get_edited() const {
         return describe_controls().editing.value_or(interface::EditedControl{});
@@ -216,7 +218,7 @@ void check_other_devices() {
     keys.wait(5 * kSecond);
     expect(!keys.get_edited().asked.empty(),
            "the editor still waits for a button after five seconds");
-    keys.wait((5 * kSecond) + 1);
+    keys.wait((5 * kSecond) + std::chrono::nanoseconds(1));
     expect(keys.get_edited().asked.empty() && write_bindings(kLeap) == "pad:south | key:space",
            "the editor stops asking after a while, and changes nothing");
 

@@ -1,7 +1,7 @@
 #include "common/check.h"
 
-#include <chrono>
 #include <print>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -43,8 +43,7 @@ int print_summary(std::string_view program) {
 Folder::Folder(std::string_view name) {
     std::error_code error;
     path_ = std::filesystem::temp_directory_path(error) /
-            ("ersatsz-" + std::string(name) + "-" +
-             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            ("ersatsz-" + std::string(name) + "-" + std::to_string(std::random_device()()));
     if (!error) {
         clear();
         std::filesystem::create_directories(path_, error);

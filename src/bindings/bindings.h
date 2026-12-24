@@ -1,6 +1,7 @@
 #pragma once
 
 #include "settings/settings.h"
+#include "timing/timing.h"
 
 #include <SDL3/SDL.h>
 
@@ -188,8 +189,8 @@ public:
 
     std::vector<Press> handle(const SDL_Event& event);
     // Call every frame. Returns actions whose button has now been held for
-    // long enough. `now` is SDL's time in nanoseconds.
-    std::vector<Press> update_holds(Uint64 now);
+    // long enough. `now` is the time of the frame.
+    std::vector<Press> update_holds(timing::Time now);
     // For when release events may be lost, as when the window loses focus.
     void release_all() {
         held_buttons_.clear();
@@ -228,7 +229,7 @@ private:
     struct HeldButton {
         Button button = 0;
         bool is_down = true;
-        Uint64 since = 0;
+        timing::Time since;
         float mouse_pixels = 0.0F;
         bool should_wait = false;
         bool was_used = false;
@@ -241,11 +242,11 @@ private:
     [[nodiscard]] bool is_modifier(Button button) const;
     void use_modifiers(const std::vector<ActiveBinding>& bindings);
     std::vector<Press> process(const SDL_Event& event);
-    std::vector<Press> handle_axis(const SDL_GamepadAxisEvent& event);
+    std::vector<Press> handle_axis(const SDL_GamepadAxisEvent& event, timing::Time when);
     void handle_mouse_motion(const SDL_MouseMotionEvent& event);
-    std::vector<Press> handle_button(Button button, bool is_down, bool repeated, Uint64 when);
-    std::vector<Press> begin_press(Button button, bool repeated, Uint64 when);
-    std::vector<Press> end_press(Button button, Uint64 when);
+    std::vector<Press> handle_button(Button button, bool is_down, bool repeated, timing::Time when);
+    std::vector<Press> begin_press(Button button, bool repeated, timing::Time when);
+    std::vector<Press> end_press(Button button, timing::Time when);
     [[nodiscard]] bool is_direction_held(Button button, const Action& action) const;
 
     std::vector<const Layer*> layers_;

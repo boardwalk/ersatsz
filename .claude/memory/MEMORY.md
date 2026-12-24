@@ -64,3 +64,4 @@
 - [Game planner](game-planner.md) — 2026-12-22: a planner in Lua that places content near players: built (assets/planner.luau, src/game/planner), replacing the journey; it searches, then places at the result directly; a settlement is the second kind, paused 2026-12-23 until it has a reason; reshaping land later
 - [Objects and inventory](objects-and-inventory.md) — 2026-12-23: settlement paused; use, drop and the inventory (generic list of what a character holds) built; say "objects", not "things"
 - [No data compatibility](no-data-compatibility.md) — 2026-12-23, standing rule: never keep old worlds, recordings or messages readable; rename saved and sent names with the code and raise the format numbers
+- [Reading the time](reading-the-time.md) — 2026-12-23: src/timing is the only clock access; one `now` per frame after the events; Stopwatch and Deadline for the rest; linted by a cheap text search

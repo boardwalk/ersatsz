@@ -1,4 +1,5 @@
 #include "bindings/bindings.h"
+#include "bindings/event_time.h"
 
 #include "logging/logging.h"
 
@@ -238,8 +239,8 @@ bool has_input(const Binding& binding, const Input& input) {
            (button != nullptr && four != nullptr && has_item(*four, *button));
 }
 
-float get_seconds_between(Uint64 from, Uint64 to) {
-    return to > from ? static_cast<float>(static_cast<double>(to - from) * 1.0e-9) : 0.0F;
+float get_seconds_between(timing::Time from, timing::Time to) {
+    return static_cast<float>(timing::convert_to_seconds(to - from));
 }
 
 } // namespace
@@ -473,13 +474,13 @@ void Player::use_modifiers(const std::vector<ActiveBinding>& bindings) {
 
 std::vector<Press> Player::handle(const SDL_Event& event) {
     // Holds that ended before this event come first.
-    std::vector<Press> presses = update_holds(event.common.timestamp);
+    std::vector<Press> presses = update_holds(get_event_time(event));
     presses.append_range(process(event));
     return presses;
 }
 
 std::vector<Press> Player::process(const SDL_Event& event) {
-    const Uint64 when = event.common.timestamp;
+    const timing::Time when = get_event_time(event);
     switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
@@ -529,14 +530,14 @@ std::vector<Press> Player::process(const SDL_Event& event) {
         }
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        return handle_axis(event.gaxis);
+        return handle_axis(event.gaxis, when);
     default:
         break;
     }
     return {};
 }
 
-std::vector<Press> Player::handle_axis(const SDL_GamepadAxisEvent& event) {
+std::vector<Press> Player::handle_axis(const SDL_GamepadAxisEvent& event, timing::Time when) {
     if (event.axis >= SDL_GAMEPAD_AXIS_COUNT) {
         return {};
     }
@@ -553,7 +554,7 @@ std::vector<Press> Player::handle_axis(const SDL_GamepadAxisEvent& event) {
         static_cast<Button>(kFirstTrigger + event.axis - SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
     const bool was_down = has_buttons_down({trigger});
     const bool is_down = position > (was_down ? kTriggerUp : kTriggerDown);
-    return is_down != was_down ? handle_button(trigger, is_down, false, event.timestamp)
+    return is_down != was_down ? handle_button(trigger, is_down, false, when)
                                : std::vector<Press>();
 }
 
@@ -579,13 +580,14 @@ void Player::handle_mouse_motion(const SDL_MouseMotionEvent& event) {
     }
 }
 
-std::vector<Press> Player::handle_button(Button button, bool is_down, bool repeated, Uint64 when) {
+std::vector<Press> Player::handle_button(Button button, bool is_down, bool repeated,
+                                         timing::Time when) {
     return is_down ? begin_press(button, repeated, when) : end_press(button, when);
 }
 
 // The first event of a key can be a repeat if it was pressed elsewhere. Then
 // the key is held, but does nothing.
-std::vector<Press> Player::begin_press(Button button, bool repeated, Uint64 when) {
+std::vector<Press> Player::begin_press(Button button, bool repeated, timing::Time when) {
     if (repeated && has_buttons_down({button})) {
         return {};
     }
@@ -624,7 +626,7 @@ std::vector<Press> Player::begin_press(Button button, bool repeated, Uint64 when
     return presses;
 }
 
-std::vector<Press> Player::update_holds(Uint64 now) {
+std::vector<Press> Player::update_holds(timing::Time now) {
     std::vector<Press> presses;
     for (HeldButton& held : held_buttons_) {
         if (!held.is_down || held.was_used) {
@@ -644,7 +646,7 @@ std::vector<Press> Player::update_holds(Uint64 now) {
     return presses;
 }
 
-std::vector<Press> Player::end_press(Button button, Uint64 when) {
+std::vector<Press> Player::end_press(Button button, timing::Time when) {
     const auto held = std::ranges::find(held_buttons_, button, &HeldButton::button);
     if (held == held_buttons_.end() || !held->is_down) {
         return {};
