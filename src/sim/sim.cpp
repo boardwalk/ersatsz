@@ -2,12 +2,15 @@
 #include "sim/sim.h"
 
 #include "sim/body.h"
+#include "sim/body_state.h"
 #include "sim/convert.h"
+#include "sim/encoding.h"
 #include "sim/hash.h"
 #include "sim/hit_shapes.h"
 #include "sim/nearby_characters.h"
 #include "sim/queries.h"
 #include "sim/shared_shapes.h"
+#include "sim/state_hash.h"
 
 #include "physics/layers.h"
 
@@ -17,7 +20,6 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
-#include <Jolt/Physics/StateRecorderImpl.h>
 
 #include <algorithm>
 #include <bit>
@@ -78,11 +80,19 @@ struct Character {
     std::optional<world::Position> travel_exit;
 };
 
+// The state in Snapshot::Character, not copied.
+struct CharacterState {
+    CharacterId id = 0;
+    world::Sector column;
+    const std::vector<std::string>* held_controls = nullptr;
+    const JPH::CharacterVirtual* body = nullptr;
+};
+
 // A character on its way to another partition.
 struct CharacterTransfer {
     CharacterId id = 0;
     std::vector<std::string> held_controls;
-    std::string body;
+    record::Bytes body;
     world::Position position;
     bool travelled = false;
     world::Sector from_column;
@@ -94,12 +104,6 @@ struct CharacterMotion {
     world::Position feet;
     world::Vec3 velocity;
 };
-
-std::string save_body(const JPH::CharacterVirtual& body) {
-    JPH::StateRecorderImpl recorder;
-    body.SaveState(recorder);
-    return recorder.GetData();
-}
 
 // The characters in one column, and the ground near them.
 class Partition {
@@ -624,13 +628,6 @@ private:
                 first.z + (((slot / kSlotsAcross) - kGroundChunks) * world::kChunkCells)};
     }
 
-    static bool restore_body(JPH::CharacterVirtual& body, const std::string& saved) {
-        JPH::StateRecorderImpl recorder;
-        recorder.WriteBytes(saved.data(), saved.size());
-        body.RestoreState(recorder);
-        return !recorder.IsFailed();
-    }
-
     JPH::BodyID add_body(const JPH::Shape* shape, world::Vec3 at, std::uint32_t id) {
         JPH::BodyInterface& bodies = physics_.GetBodyInterface();
         const JPH::BodyCreationSettings settings(shape, convert_to_jolt(at), JPH::Quat::sIdentity(),
@@ -989,14 +986,7 @@ public:
         snapshot.tick = tick_;
         snapshot.objects = objects_.save();
         for (const auto& [column, partition] : partitions_) {
-            for (const Character& character : partition->get_characters()) {
-                snapshot.characters.push_back({
-                    .id = character.id,
-                    .column = column,
-                    .held_controls = character.held_controls,
-                    .body = save_body(*character.body),
-                });
-            }
+            snapshot.characters.append_range(save_characters(column));
         }
         std::ranges::sort(snapshot.characters, {}, &Snapshot::Character::id);
         return snapshot;
@@ -1019,19 +1009,28 @@ public:
         return restored;
     }
 
-    [[nodiscard]] std::vector<Snapshot::Character> save_characters(world::Sector column) const {
-        std::vector<Snapshot::Character> saved;
+    // Lowest id first.
+    [[nodiscard]] std::vector<const Character*> find_characters(world::Sector column) const {
+        std::vector<const Character*> characters;
         if (const auto found = partitions_.find(column); found != partitions_.end()) {
             for (const Character& character : found->second->get_characters()) {
-                saved.push_back({
-                    .id = character.id,
-                    .column = column,
-                    .held_controls = character.held_controls,
-                    .body = save_body(*character.body),
-                });
+                characters.push_back(&character);
             }
         }
-        std::ranges::sort(saved, {}, &Snapshot::Character::id);
+        std::ranges::sort(characters, {}, &Character::id);
+        return characters;
+    }
+
+    [[nodiscard]] std::vector<Snapshot::Character> save_characters(world::Sector column) const {
+        std::vector<Snapshot::Character> saved;
+        for (const Character* character : find_characters(column)) {
+            saved.push_back({
+                .id = character->id,
+                .column = column,
+                .held_controls = character->held_controls,
+                .body = save_body(*character->body),
+            });
+        }
         return saved;
     }
 
@@ -1100,21 +1099,17 @@ public:
     }
 
     [[nodiscard]] std::uint64_t hash(world::Sector column) const {
-        std::uint64_t hash = objects_.hash_column(kHashStart, column);
-        for (const Snapshot::Character& character : save_characters(column)) {
-            hash = hash_bytes(hash, character.id, 8);
-            hash = hash_bytes(hash, character.held_controls.size(), 4);
-            for (const std::string& name : character.held_controls) {
-                hash = hash_bytes(hash, name.size(), 4);
-                for (const char c : name) {
-                    hash = hash_bytes(hash, static_cast<unsigned char>(c), 1);
-                }
-            }
-            for (const char c : character.body) {
-                hash = hash_bytes(hash, static_cast<unsigned char>(c), 1);
-            }
+        StateHasher hasher(objects_.hash_column(kHashStart, column), column);
+        for (const Character* character : find_characters(column)) {
+            CharacterState state{
+                .id = character->id,
+                .column = column,
+                .held_controls = &character->held_controls,
+                .body = character->body.GetPtr(),
+            };
+            describe_character(hasher, state);
         }
-        return hash;
+        return hasher.get_hash();
     }
 
     // Positions are relative to the first column.

@@ -1,11 +1,12 @@
 #include "sim/objects.h"
 
-#include "sim/hash.h"
+#include "sim/encoding.h"
+#include "sim/state_hash.h"
 #include "world/level.h"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <functional>
 #include <optional>
@@ -15,66 +16,6 @@
 namespace sim {
 
 namespace {
-
-std::uint64_t hash_text(std::uint64_t hash, std::string_view text) {
-    hash = hash_bytes(hash, text.size(), 4);
-    for (const char c : text) {
-        hash = hash_bytes(hash, static_cast<unsigned char>(c), 1);
-    }
-    return hash;
-}
-
-// Relative to a sector, so that the hash does not depend on where in the world
-// it is.
-std::uint64_t hash_sector(std::uint64_t hash, world::Sector sector, world::Sector from) {
-    hash = hash_bytes(hash, static_cast<std::uint32_t>(sector.x - from.x), 4);
-    hash = hash_bytes(hash, static_cast<std::uint32_t>(sector.y - from.y), 4);
-    return hash_bytes(hash, static_cast<std::uint32_t>(sector.z - from.z), 4);
-}
-
-std::uint64_t hash_position(std::uint64_t hash, const world::Position& place, world::Sector from) {
-    return hash_metres(hash_sector(hash, place.sector, from), place.offset);
-}
-
-std::uint64_t hash_values(std::uint64_t hash, const Values& values, world::Sector from) {
-    hash = hash_bytes(hash, values.size(), 4);
-    for (const auto& [name, value] : values) {
-        hash = hash_text(hash, name);
-        hash = hash_bytes(hash, value.index(), 1);
-        if (const bool* boolean = std::get_if<bool>(&value)) {
-            hash = hash_bytes(hash, *boolean ? 1 : 0, 1);
-        } else if (const double* number = std::get_if<double>(&value)) {
-            hash = hash_bytes(hash, std::bit_cast<std::uint64_t>(*number), 8);
-        } else if (const auto* text = std::get_if<std::string>(&value)) {
-            hash = hash_text(hash, *text);
-        } else if (const auto* metres = std::get_if<world::Vec3>(&value)) {
-            hash = hash_metres(hash, *metres);
-        } else if (const ObjectRef* ref = std::get_if<ObjectRef>(&value)) {
-            hash = hash_bytes(hash, ref->id, 8);
-        } else if (const auto* place = std::get_if<world::Position>(&value)) {
-            hash = hash_position(hash, *place, from);
-        }
-    }
-    return hash;
-}
-
-std::uint64_t hash_message(std::uint64_t hash, const Message& message, world::Sector from) {
-    hash = hash_bytes(hash, message.from, 8);
-    hash = hash_text(hash, message.name);
-    hash = hash_bytes(hash, message.is_request ? 1 : 0, 1);
-    return hash_values(hash, message.values, from);
-}
-
-std::uint64_t hash_object(std::uint64_t hash, const Object& object, world::Sector from) {
-    hash = hash_bytes(hash, object.id, 8);
-    hash = hash_text(hash, object.kind);
-    hash = hash_bytes(hash, object.owner, 8);
-    if (object.owner == 0) {
-        hash = hash_position(hash, object.position, from);
-    }
-    hash = hash_metres(hash, object.velocity);
-    return hash_values(hash, object.values, from);
-}
 
 world::Sector get_column(const world::Position& place) {
     return {place.sector.x, 0, place.sector.z};
@@ -490,35 +431,58 @@ bool Objects::is_within_reach(world::Sector column, ObjectId id) const {
     return found && is_same_or_beside(column, *found);
 }
 
-ColumnObjects Objects::save_column(world::Sector column) const {
-    ColumnObjects saved{
+Objects::ColumnView Objects::find_column_state(world::Sector column) const {
+    static const Values kNoValues;
+    ColumnView view{
         .column = column,
-        .values = {},
+        .values = &kNoValues,
         .ids = {},
         .objects = {},
         .object_messages = {},
         .column_messages = {},
     };
     if (const auto found = columns_.find(column); found != columns_.end()) {
-        saved.values = found->second.values;
-        saved.ids = found->second.ids.get_ranges();
+        view.values = &found->second.values;
+        view.ids = found->second.ids.get_ranges();
         for (const Object& object : found->second.objects) {
-            saved.objects.push_back(object);
-            saved.objects.append_range(std::views::as_rvalue(copy_held_objects(object.id)));
+            view.objects.push_back(&object);
+            find_held_objects(object.id, view.objects);
         }
     }
-    std::ranges::sort(saved.objects, {}, &Object::id);
+    std::ranges::sort(view.objects, {}, &Object::id);
     for (const ObjectMessage& message : object_messages_) {
         if (is_over(message.to, column)) {
-            saved.object_messages.push_back(message);
+            view.object_messages.push_back(&message);
         }
     }
     for (const ColumnMessage& message : column_messages_) {
         if (message.column == column) {
-            saved.column_messages.push_back(message.message);
+            view.column_messages.push_back(&message.message);
         }
     }
-    return saved;
+    return view;
+}
+
+ColumnObjects Objects::save_column(world::Sector column) const {
+    ColumnView view = find_column_state(column);
+    const auto copy = [](const auto* each) { return *each; };
+    return {
+        .column = column,
+        .values = *view.values,
+        .ids = std::move(view.ids),
+        .objects = view.objects | std::views::transform(copy) | std::ranges::to<std::vector>(),
+        .object_messages =
+            view.object_messages | std::views::transform(copy) | std::ranges::to<std::vector>(),
+        .column_messages =
+            view.column_messages | std::views::transform(copy) | std::ranges::to<std::vector>(),
+    };
+}
+
+std::uint64_t Objects::hash_column(std::uint64_t hash, world::Sector column) const {
+    ColumnView view = find_column_state(column);
+    StateHasher hasher(hash, column);
+    describe_column(hasher, view);
+    return hasher.get_hash();
 }
 
 void Objects::drop_column(world::Sector column) {
@@ -564,29 +528,6 @@ void Objects::restore_column(ColumnObjects saved) {
     for (Message& message : saved.column_messages) {
         column_messages_.push_back({.column = saved.column, .message = std::move(message)});
     }
-}
-
-std::uint64_t Objects::hash_column(std::uint64_t hash, world::Sector column) const {
-    const ColumnObjects saved = save_column(column);
-    hash = hash_bytes(hash, saved.objects.size(), 4);
-    for (const Object& object : saved.objects) {
-        hash = hash_object(hash, object, column);
-    }
-    hash = hash_values(hash, saved.values, column);
-    for (const IdRange& range : saved.ids) {
-        hash = hash_bytes(hash, range.first, 8);
-        hash = hash_bytes(hash, range.end, 8);
-    }
-    hash = hash_bytes(hash, saved.object_messages.size(), 4);
-    for (const ObjectMessage& message : saved.object_messages) {
-        hash = hash_bytes(hash, message.to, 8);
-        hash = hash_message(hash, message.message, column);
-    }
-    hash = hash_bytes(hash, saved.column_messages.size(), 4);
-    for (const Message& message : saved.column_messages) {
-        hash = hash_message(hash, message, column);
-    }
-    return hash;
 }
 
 void Objects::unload_column(world::Sector column) {
@@ -680,21 +621,28 @@ void Objects::put_object(ObjectId id, const world::Position& position) {
     }
 }
 
-std::vector<Object> Objects::copy_held_objects(ObjectId holder) const {
-    std::vector<Object> held;
-    std::vector<ObjectId> holders = {holder};
-    for (std::size_t next = 0; next < holders.size(); ++next) {
-        const auto found = held_.find(holders[next]);
-        if (found == held_.end()) {
-            continue;
+void Objects::find_held_objects(ObjectId holder, std::vector<const Object*>& found) const {
+    std::size_t next = found.size();
+    while (true) {
+        if (const auto held = held_.find(holder); held != held_.end()) {
+            for (const Object& each : held->second) {
+                found.push_back(&each);
+            }
         }
-        for (const Object& each : found->second) {
-            holders.push_back(each.id);
-            held.push_back(each);
+        if (next == found.size()) {
+            return;
         }
+        holder = found[next]->id;
+        next += 1;
     }
+}
+
+std::vector<Object> Objects::copy_held_objects(ObjectId holder) const {
+    std::vector<const Object*> held;
+    find_held_objects(holder, held);
     std::ranges::sort(held, {}, &Object::id);
-    return held;
+    return held | std::views::transform([](const Object* each) { return *each; }) |
+           std::ranges::to<std::vector>();
 }
 
 std::vector<Object> Objects::take_held_objects(ObjectId holder) {

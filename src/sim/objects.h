@@ -216,6 +216,16 @@ private:
         IdPool ids;
         std::vector<Object> objects;
     };
+    // Everything that is saved and hashed for a column, in the order of
+    // ColumnObjects but not copied.
+    struct ColumnView {
+        world::Sector column;
+        const Values* values;
+        std::vector<IdRange> ids;
+        std::vector<const Object*> objects;
+        std::vector<const ObjectMessage*> object_messages;
+        std::vector<const Message*> column_messages;
+    };
     struct SetValue {
         ObjectId id = 0;
         std::string name;
@@ -264,6 +274,9 @@ private:
     // Removes objects that hold each other in a circle, which damaged saves
     // could contain.
     void remove_cycles();
+    // Adds everything that `holder` holds, at any depth, in no useful order.
+    void find_held_objects(ObjectId holder, std::vector<const Object*>& found) const;
+    [[nodiscard]] ColumnView find_column_state(world::Sector column) const;
     [[nodiscard]] ColumnContents copy_contents(world::Sector column) const;
     void unload_column(world::Sector column);
 

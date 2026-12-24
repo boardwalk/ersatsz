@@ -100,32 +100,17 @@ template <typename Fields> void describe(Fields& fields, Rules& rules) {
     fields("characters_collide", rules.characters_collide);
 }
 
-[[nodiscard]] inline record::Value encode(const Snapshot::Character& character) {
-    record::Map map;
-    map.set("id", record::make_value(character.id));
-    map.set("column", record::make_value(character.column));
-    map.set("held_controls", record::make_value(character.held_controls));
-    map.set("body", record::Value(record::Bytes{.bytes = character.body}));
-    return record::Value(std::move(map));
+// Takes a type of its own so that characters can also be hashed in place.
+template <typename Fields, typename Character>
+void describe_character(Fields& fields, Character& character) {
+    fields("id", character.id);
+    fields("column", character.column);
+    fields("held_controls", character.held_controls);
+    fields("body", character.body);
 }
 
-[[nodiscard]] inline bool decode(const record::Value& value, Snapshot::Character& character) {
-    const auto* map = value.get_if<record::Map>();
-    if (map == nullptr) {
-        return false;
-    }
-    const record::Value* id = map->find("id");
-    const record::Value* column = map->find("column");
-    const record::Value* controls = map->find("held_controls");
-    const record::Value* body = map->find("body");
-    const record::Bytes* bytes = body != nullptr ? body->get_if<record::Bytes>() : nullptr;
-    if (id == nullptr || column == nullptr || controls == nullptr || bytes == nullptr ||
-        !record::read_value(*id, character.id) || !record::read_value(*column, character.column) ||
-        !record::read_value(*controls, character.held_controls)) {
-        return false;
-    }
-    character.body = bytes->bytes;
-    return true;
+template <typename Fields> void describe(Fields& fields, Snapshot::Character& character) {
+    describe_character(fields, character);
 }
 
 [[nodiscard]] inline record::Value encode(const Value& value) {
@@ -247,13 +232,18 @@ template <typename Fields> void describe(Fields& fields, ColumnMessage& message)
     fields("message", message.message);
 }
 
-template <typename Fields> void describe(Fields& fields, ColumnObjects& column) {
+// Takes a type of its own so that columns can also be hashed in place.
+template <typename Fields, typename Column> void describe_column(Fields& fields, Column& column) {
     fields("column", column.column);
     fields("values", column.values);
     fields("ids", column.ids);
     fields("objects", column.objects);
     fields("object_messages", column.object_messages);
     fields("column_messages", column.column_messages);
+}
+
+template <typename Fields> void describe(Fields& fields, ColumnObjects& column) {
+    describe_column(fields, column);
 }
 
 template <typename Fields> void describe(Fields& fields, ObjectsState& state) {

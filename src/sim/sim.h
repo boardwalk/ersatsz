@@ -1,6 +1,7 @@
 #pragma once
 
 #include "land/land.h"
+#include "record/value.h"
 #include "sim/collisions.h"
 #include "sim/object.h"
 #include "sim/objects.h"
@@ -79,7 +80,7 @@ struct Snapshot {
         CharacterId id = 0;
         world::Sector column;
         std::vector<std::string> held_controls; // in the tick before
-        std::string body;                       // the physics engine's state of it
+        record::Bytes body;                     // the physics engine's state of it
 
         bool operator==(const Character&) const = default;
     };
