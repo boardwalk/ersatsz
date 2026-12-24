@@ -65,4 +65,4 @@
 - [Objects and inventory](objects-and-inventory.md) — 2026-12-23: settlement paused; use, drop and the inventory (generic list of what a character holds) built; say "objects", not "things"
 - [No data compatibility](no-data-compatibility.md) — 2026-12-23, standing rule: never keep old worlds, recordings or messages readable; rename saved and sent names with the code and raise the format numbers
 - [Reading the time](reading-the-time.md) — 2026-12-23: src/timing is the only clock access; one `now` per frame after the events; Stopwatch and Deadline for the rest; linted by a cheap text search
-- [File lengths](file-lengths.md) — 2026-12-23: lint of 1,000 lines with ceilings for longer files that only come down; level_stage.cpp split into seat, joining, shown_sites and stage_state.h; the renderer split waits for the user's word
+- [File lengths](file-lengths.md) — 2026-12-23: lint of 1,000 lines with ceilings for longer files that only come down; level_stage.cpp split into seat, joining, shown_sites and stage_state.h; the renderer split under way, a piece at a time on the user's word

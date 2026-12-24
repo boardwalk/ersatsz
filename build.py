@@ -1948,7 +1948,7 @@ def check_clock_reads() -> None:
 # was added. Split a file that reaches its limit, or decide to raise its ceiling.
 MAX_LINES = 1000
 LINE_CEILINGS = {
-    "src/render/renderer.cpp": 3750,
+    "src/render/renderer.cpp": 2950,
     "checks/world/main.cpp": 3050,
     "checks/host/main.cpp": 2350,
     "build.py": 2200,

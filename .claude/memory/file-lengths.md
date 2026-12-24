@@ -1,6 +1,6 @@
 ---
 name: file-lengths
-description: "2026-12-23: the length lint in build.py (1,000 lines, ceilings for longer files that only come down), how level_stage.cpp was split, and the renderer split still to do"
+description: "2026-12-23: the length lint in build.py (1,000 lines, ceilings for longer files that only come down), how level_stage.cpp was split, and the renderer split under way"
 metadata:
   type: project
 ---
@@ -9,6 +9,6 @@ The user wanted "some sort of pressure to not just keep appending" to long files
 
 `src/client/level_stage.cpp` (2,592 lines) was split into `seat`, `joining`, `shown_sites` and `stage_state.h` (what they share, once called `Shared`). `Seat` is one class of about 1,200 lines and was left whole, because its camera and drawing parts share too many members.
 
-Proposed for `src/render/renderer.cpp`, one piece at a time and only on the user's word: view maths, overlay, meshes and instances, culling, device and images; the screen and HDR part last, if at all.
+`src/render/renderer.cpp` (3,705 lines) is being split one piece at a time, each on the user's word. Moved out so far: `resources` (buffers, images and layouts, as free functions that take a `Gpu`), `views` (the maths of a view) and `Overlay` (the interface, the same shape as `Fsr3`, with its own descriptor pool). Proposed next: meshes and instances, then culling; the screen and HDR part last, if at all. To compare pictures: the world draws byte for byte the same each run, but interface text varies by up to 17 pixels and 2 levels in the same build.
 
 **How to apply:** when a file reaches its limit, look for a part that owns its members and split that off. Raising a ceiling is a decision to tell the user about, not a routine fix. See [[no-development-gates-as-checks]] and [[reading-the-time]] on keeping lints cheap.

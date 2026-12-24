@@ -2,7 +2,10 @@
 
 #include "logging/logging.h"
 #include "render/fsr3.h"
+#include "render/overlay.h"
+#include "render/resources.h"
 #include "render/shaders.h"
+#include "render/views.h"
 #include "render/vk.h"
 #include "tracy/Tracy.hpp"
 #include "tracy/TracyVulkan.hpp"
@@ -20,14 +23,11 @@
 #include <cstring>
 #include <expected>
 #include <functional>
-#include <limits>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <queue>
 #include <ranges>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -69,13 +69,9 @@ constexpr std::array kHdr10Formats = {
 // In nits, from BT.2408.
 constexpr float kReferenceWhite = 203.0F;
 constexpr float kMinRenderScale = 1.0F / 3.0F;
-// In metres. A camera that moves further than this in one frame has jumped.
-constexpr float kJumpDistance = 20.0F;
 constexpr const char* kSentSrgb = "8-bit sRGB";
 constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
 
-// The CPU prepares a frame while the GPU draws the one before.
-constexpr std::size_t kFramesInFlight = 2;
 // Each pane has a view for the screen and one through its doorway.
 constexpr std::size_t kViewsPerPane = 2;
 constexpr std::size_t kScreenView = 0;
@@ -97,8 +93,6 @@ constexpr bool kProfiled = true;
 constexpr bool kProfiled = false;
 #endif
 constexpr std::uint32_t kNoSlot = 0xffffffffU;
-constexpr std::uint32_t kMaxQuads = 65536;
-constexpr VkFormat kFieldFormat = VK_FORMAT_R8_UNORM;
 
 constexpr VkShaderStageFlags kDrawStages =
     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -133,47 +127,13 @@ struct DrawData {
     std::uint32_t first = 0;
 };
 
-// The part of a pane that shows a doorway's view, in clip space and in pixels.
-// A little larger than the doorway.
-struct DoorwayArea {
-    float left = -1.0F;
-    float top = -1.0F;
-    float right = 1.0F;
-    float bottom = 1.0F;
-    VkRect2D pixels{};
-};
-
 // In cull.slang.
-struct CullView {
-    std::array<std::array<float, 4>, 5> planes{};
-    std::array<std::int32_t, 4> origin{};
-    std::array<float, 4> eye{};   // with the curve's radius
-    std::array<float, 4> curve{}; // the curve's start
-    std::array<std::array<float, 4>, kMaxRings / 4> shifts{};
-};
-
 struct CullParams {
     std::array<std::uint32_t, 4> sizes{}; // slots, and workgroups
     std::array<std::array<std::uint32_t, 4>, kMaxViews / 4> view_bits{};
     std::array<std::array<std::uint32_t, 4>, kMaxLists / 4> first{};
     std::array<std::array<std::uint32_t, 4>, kMaxLists / 4> capacity{};
     std::array<CullView, kMaxViews> views{};
-};
-
-// In overlay.slang.
-struct QuadData {
-    std::array<float, 4> box{};
-    std::array<float, 4> field{};
-    std::array<float, 4> color{};
-    std::uint32_t kind = 0;
-    std::uint32_t page = 0;
-    float weight = 0.0F;
-    float softness = 0.0F;
-};
-
-struct PictureData {
-    std::array<float, 2> size{};
-    std::array<float, 2> unused{};
 };
 
 // In present.slang.
@@ -188,18 +148,6 @@ struct OutputData {
 
 enum class Encoding : std::uint8_t { Srgb = 0, Hdr10 = 1 };
 
-struct Buffer {
-    VkBuffer buffer = VK_NULL_HANDLE;
-    VmaAllocation allocation = nullptr;
-    void* mapped = nullptr;
-};
-
-struct Target {
-    VkImage image = VK_NULL_HANDLE;
-    VmaAllocation allocation = nullptr;
-    VkImageView view = VK_NULL_HANDLE;
-};
-
 // The images that a view is drawn into. `depth_view` is for FSR 3.
 struct Targets {
     Target color;
@@ -207,45 +155,6 @@ struct Targets {
     Target depth;
     VkImageView depth_view = VK_NULL_HANDLE;
 };
-
-// The camera of a view in the last frame.
-struct CameraHistory {
-    bool is_set = false;
-    Mat4 view_projection; // without the jitter
-    Vec3 eye;
-    std::array<std::int64_t, 3> origin{};
-};
-
-// The same, relative to the origin of this frame. If the camera jumped, it is
-// the current one.
-struct PreviousCamera {
-    Mat4 view_projection;
-    Vec3 eye;
-    bool jumped = true;
-};
-
-// Stores the current camera and returns the last one.
-PreviousCamera update_camera_history(CameraHistory& history, const Mat4& view_projection, Vec3 eye,
-                                     const std::array<std::int64_t, 3>& origin, bool jumped) {
-    PreviousCamera previous{.view_projection = view_projection, .eye = eye, .jumped = true};
-    if (history.is_set && !jumped) {
-        const Vec3 shift(static_cast<float>(origin[0] - history.origin[0]),
-                         static_cast<float>(origin[1] - history.origin[1]),
-                         static_cast<float>(origin[2] - history.origin[2]));
-        const Vec3 previous_eye = history.eye - shift;
-        const Vec3 step = eye - previous_eye;
-        if (compute_dot(step, step) <= kJumpDistance * kJumpDistance) {
-            previous = {
-                .view_projection =
-                    history.view_projection * make_transform(shift, {}, Vec3(1.0F, 1.0F, 1.0F)),
-                .eye = previous_eye,
-                .jumped = false,
-            };
-        }
-    }
-    history = {.is_set = true, .view_projection = view_projection, .eye = eye, .origin = origin};
-    return previous;
-}
 
 // `rect` is in pixels, and `world` is the size the scene is drawn at.
 struct PaneState {
@@ -276,11 +185,6 @@ struct Frame {
     Buffer profile_counts;
     bool has_profile_counts = false;
     VkDescriptorSet cull_set = VK_NULL_HANDLE;
-    Buffer quads;
-    VkDescriptorSet overlay_set = VK_NULL_HANDLE;
-    // For texels on their way to the glyph pages.
-    Buffer staging;
-    VkDeviceSize staging_size = 0;
 };
 
 // Two thirds of the size of Vertex, because there are millions.
@@ -413,46 +317,6 @@ VKAPI_ATTR VkBool32 VKAPI_CALL handle_validation_message(
     return VK_FALSE;
 }
 
-constexpr VkImageSubresourceRange make_whole_range(VkImageAspectFlags aspect) {
-    return {
-        .aspectMask = aspect,
-        .baseMipLevel = 0,
-        .levelCount = 1,
-        .baseArrayLayer = 0,
-        .layerCount = 1,
-    };
-}
-
-constexpr VkImageSubresourceLayers kWholeColor{
-    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-    .mipLevel = 0,
-    .baseArrayLayer = 0,
-    .layerCount = 1,
-};
-
-// Waits for all earlier commands.
-void convert_layout(VkCommandBuffer commands, VkImage image, VkImageLayout from, VkImageLayout to,
-                    VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT) {
-    VkImageMemoryBarrier2 barrier{};
-    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-    barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    barrier.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-    barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-    barrier.oldLayout = from;
-    barrier.newLayout = to;
-    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = image;
-    barrier.subresourceRange = make_whole_range(aspect);
-
-    VkDependencyInfo dependency{};
-    dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    dependency.imageMemoryBarrierCount = 1;
-    dependency.pImageMemoryBarriers = &barrier;
-    vkCmdPipelineBarrier2(commands, &dependency);
-}
-
 } // namespace
 
 class Renderer::Vulkan {
@@ -485,8 +349,6 @@ public:
                 destroy_buffer(frame.counts);
                 destroy_buffer(frame.cull_params);
                 destroy_buffer(frame.profile_counts);
-                destroy_buffer(frame.quads);
-                destroy_buffer(frame.staging);
                 vkDestroySemaphore(device_.device, frame.acquired, nullptr);
                 vkDestroyFence(device_.device, frame.finished, nullptr);
                 vkDestroyCommandPool(device_.device, frame.pool, nullptr);
@@ -504,19 +366,13 @@ public:
             }
             vkDestroyPipelineLayout(device_.device, cull_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_.device, cull_set_layout_, nullptr);
-            vkDestroyPipeline(device_.device, overlay_pipeline_, nullptr);
-            vkDestroyPipelineLayout(device_.device, overlay_layout_, nullptr);
-            vkDestroyDescriptorSetLayout(device_.device, overlay_set_layout_, nullptr);
-            vkDestroySampler(device_.device, linear_sampler_, nullptr);
+            overlay_.stop();
             for (const auto& [format, pipeline] : present_pipelines_) {
                 vkDestroyPipeline(device_.device, pipeline, nullptr);
             }
             vkDestroyShaderModule(device_.device, present_shader_, nullptr);
             vkDestroyPipelineLayout(device_.device, present_layout_, nullptr);
             vkDestroyDescriptorSetLayout(device_.device, present_set_layout_, nullptr);
-            for (Target& page : pages_) {
-                destroy_target(page);
-            }
             if (allocator_ != nullptr) {
                 vmaDestroyAllocator(allocator_);
             }
@@ -534,9 +390,9 @@ public:
     Vulkan& operator=(const Vulkan&) = delete;
 
     bool start() {
-        return create_instance() && create_device() && create_pipeline() &&
-               create_overlay_pipeline() && create_cull_pipelines() && create_frames() &&
-               start_gpu_zones() && create_present() &&
+        return create_instance() && create_device() && create_pipeline() && start_overlay() &&
+               create_cull_pipelines() && create_frames() && start_gpu_zones() &&
+               create_present() &&
                resize(options_.window ? options_.window->get_size() : options_.size) &&
                // Finds out now if FSR 3 cannot run here.
                update_panes({Pane{}}, 1.0F);
@@ -644,11 +500,6 @@ public:
 
     // An instance with no mesh is in no view.
     [[nodiscard]] InstanceData pack_instance(const Instance& instance) const {
-        const auto metres = [](std::int64_t value) {
-            return static_cast<std::int32_t>(
-                std::clamp<std::int64_t>(value, std::numeric_limits<std::int32_t>::min(),
-                                         std::numeric_limits<std::int32_t>::max()));
-        };
         const bool is_drawn = instance.mesh.value < meshes_.size() &&
                               static_cast<std::size_t>(instance.group) < kGroupCount;
         return {
@@ -656,9 +507,9 @@ public:
             .previous_model = instance.previous_transform.value_or(instance.transform),
             .origin_and_ring =
                 {
-                    metres(instance.origin[0]),
-                    metres(instance.origin[1]),
-                    metres(instance.origin[2]),
+                    clamp_metres(instance.origin[0]),
+                    clamp_metres(instance.origin[1]),
+                    clamp_metres(instance.origin[2]),
                     instance.ring && *instance.ring < kMaxRings
                         ? static_cast<std::int32_t>(*instance.ring)
                         : -1,
@@ -702,22 +553,10 @@ public:
     void write_field_texels(std::uint32_t page, std::uint32_t x, std::uint32_t y,
                             std::uint32_t width, std::uint32_t height,
                             std::span<const std::uint8_t> texels) {
-        if (page >= kFieldPages || x + width > kFieldPageTexels || y + height > kFieldPageTexels ||
-            texels.size() < static_cast<std::size_t>(width) * height || width == 0 || height == 0) {
-            return;
+        if (const auto written = overlay_.write_texels(page, x, y, width, height, texels);
+            !written) {
+            fail(written.error());
         }
-        if (pages_.at(page).image == VK_NULL_HANDLE && !create_page(page)) {
-            return;
-        }
-        pending_texels_.push_back({
-            .page = page,
-            .x = x,
-            .y = y,
-            .width = width,
-            .height = height,
-            .texels = std::vector<std::uint8_t>(
-                texels.begin(), texels.begin() + (static_cast<std::ptrdiff_t>(width) * height)),
-        });
     }
 
     bool draw(const Picture& picture) {
@@ -772,8 +611,8 @@ public:
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(frame.commands, &begin);
         TracyVkCollect(gpu_zones_, frame.commands);
-        if (!upload_texels(frame)) {
-            return false;
+        if (const auto uploaded = overlay_.upload_texels(frame.commands, frame_index_); !uploaded) {
+            return fail(uploaded.error());
         }
 
         update_instances(frame);
@@ -786,7 +625,7 @@ public:
         vmaFlushAllocation(allocator_, frame.instances.allocation, 0, VK_WHOLE_SIZE);
         {
             TracyVkZone(gpu_zones_, frame.commands, "overlay");
-            draw_overlay(frame, picture.overlay);
+            overlay_.draw(frame.commands, frame_index_, interface_, extent_, picture.overlay);
         }
         convert_layout(frame.commands, interface_.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -821,9 +660,10 @@ public:
         const bool has_doorway_view = scene.doorway_view.has_value();
         if (has_doorway_view) {
             const DoorwayView& doorway = *scene.doorway_view;
-            const PreviousCamera previous = update_camera_history(
-                camera_histories_.at(doorway_view), make_view_projection(pane, doorway.camera),
-                doorway.camera.position, doorway.origin, scene.jumped);
+            const PreviousCamera previous =
+                update_camera_history(camera_histories_.at(doorway_view),
+                                      make_view_projection(get_aspect(pane), doorway.camera),
+                                      doorway.camera.position, doorway.origin, scene.jumped);
             const ViewDraws doorway_draws = write_frame_data(
                 frame, scene, doorway.camera, previous, doorway.view, doorway.origin, doorway_view);
             TracyVkZone(gpu_zones_, frame.commands, "view through doorways");
@@ -833,7 +673,7 @@ public:
             camera_histories_.at(doorway_view).is_set = false;
         }
         const Camera& camera = scene.camera;
-        const Mat4 view_projection = make_view_projection(pane, camera);
+        const Mat4 view_projection = make_view_projection(get_aspect(pane), camera);
         const PreviousCamera previous =
             update_camera_history(camera_histories_.at(screen_view), view_projection,
                                   camera.position, scene.origin, scene.jumped);
@@ -935,7 +775,7 @@ private:
     }
 
     bool fail(const char* call, VkResult result) {
-        return fail(std::string(call) + " failed with VkResult " + std::to_string(result));
+        return fail(describe_failure(call, result));
     }
 
     static VkResult load_vulkan() {
@@ -1369,183 +1209,10 @@ private:
         return true;
     }
 
-    // For overlay.slang.
-    bool create_overlay_pipeline() {
-        VkSamplerCreateInfo sampler_info{};
-        sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-        sampler_info.magFilter = VK_FILTER_LINEAR;
-        sampler_info.minFilter = VK_FILTER_LINEAR;
-        sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-        sampler_info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        if (const VkResult result =
-                vkCreateSampler(device_.device, &sampler_info, nullptr, &linear_sampler_);
-            result != VK_SUCCESS) {
-            return fail("vkCreateSampler", result);
-        }
-        const std::array bindings = {
-            VkDescriptorSetLayoutBinding{
-                .binding = 0,
-                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr,
-            },
-            VkDescriptorSetLayoutBinding{
-                .binding = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER,
-                .descriptorCount = 1,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = &linear_sampler_,
-            },
-            VkDescriptorSetLayoutBinding{
-                .binding = 2,
-                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                .descriptorCount = kFieldPages,
-                .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .pImmutableSamplers = nullptr,
-            },
-        };
-        // Pages that do not exist yet are not bound.
-        const std::array<VkDescriptorBindingFlags, 3> binding_flags = {
-            0,
-            0,
-            VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT,
-        };
-        VkDescriptorSetLayoutBindingFlagsCreateInfo flags_info{};
-        flags_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-        flags_info.bindingCount = static_cast<std::uint32_t>(binding_flags.size());
-        flags_info.pBindingFlags = binding_flags.data();
-        VkDescriptorSetLayoutCreateInfo set_info{};
-        set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        set_info.pNext = &flags_info;
-        set_info.bindingCount = static_cast<std::uint32_t>(bindings.size());
-        set_info.pBindings = bindings.data();
-        if (const VkResult result = vkCreateDescriptorSetLayout(device_.device, &set_info, nullptr,
-                                                                &overlay_set_layout_);
-            result != VK_SUCCESS) {
-            return fail("vkCreateDescriptorSetLayout", result);
-        }
-        const VkPushConstantRange push{
-            .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
-            .offset = 0,
-            .size = sizeof(PictureData),
-        };
-        VkPipelineLayoutCreateInfo layout_info{};
-        layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        layout_info.setLayoutCount = 1;
-        layout_info.pSetLayouts = &overlay_set_layout_;
-        layout_info.pushConstantRangeCount = 1;
-        layout_info.pPushConstantRanges = &push;
-        if (const VkResult result =
-                vkCreatePipelineLayout(device_.device, &layout_info, nullptr, &overlay_layout_);
-            result != VK_SUCCESS) {
-            return fail("vkCreatePipelineLayout", result);
-        }
-
-        VkShaderModuleCreateInfo module_info{};
-        module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        module_info.codeSize = shaders::kOverlay.size() * sizeof(std::uint32_t);
-        module_info.pCode = shaders::kOverlay.data();
-        VkShaderModule shader = VK_NULL_HANDLE;
-        if (const VkResult result =
-                vkCreateShaderModule(device_.device, &module_info, nullptr, &shader);
-            result != VK_SUCCESS) {
-            return fail("vkCreateShaderModule", result);
-        }
-        const std::array stages = {
-            VkPipelineShaderStageCreateInfo{
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .stage = VK_SHADER_STAGE_VERTEX_BIT,
-                .module = shader,
-                .pName = "vertex_overlay",
-                .pSpecializationInfo = nullptr,
-            },
-            VkPipelineShaderStageCreateInfo{
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-                .module = shader,
-                .pName = "fragment_overlay",
-                .pSpecializationInfo = nullptr,
-            },
-        };
-        VkPipelineVertexInputStateCreateInfo vertex_input{};
-        vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-        VkPipelineInputAssemblyStateCreateInfo assembly{};
-        assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-        VkPipelineViewportStateCreateInfo viewport{};
-        viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-        viewport.viewportCount = 1;
-        viewport.scissorCount = 1;
-        const std::array dynamic = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-        VkPipelineDynamicStateCreateInfo dynamic_state{};
-        dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-        dynamic_state.dynamicStateCount = static_cast<std::uint32_t>(dynamic.size());
-        dynamic_state.pDynamicStates = dynamic.data();
-        VkPipelineRasterizationStateCreateInfo raster{};
-        raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        raster.polygonMode = VK_POLYGON_MODE_FILL;
-        raster.cullMode = VK_CULL_MODE_NONE;
-        raster.lineWidth = 1.0F;
-        const VkPipelineMultisampleStateCreateInfo multisample{
-            .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-            .sampleShadingEnable = VK_FALSE,
-            .minSampleShading = 0.0F,
-            .pSampleMask = nullptr,
-            .alphaToCoverageEnable = VK_FALSE,
-            .alphaToOneEnable = VK_FALSE,
-        };
-        VkPipelineDepthStencilStateCreateInfo depth{};
-        depth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        // The result has premultiplied alpha.
-        VkPipelineColorBlendAttachmentState blend_attachment{};
-        blend_attachment.blendEnable = VK_TRUE;
-        blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-        blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-        blend_attachment.colorBlendOp = VK_BLEND_OP_ADD;
-        blend_attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-        blend_attachment.alphaBlendOp = VK_BLEND_OP_ADD;
-        blend_attachment.colorWriteMask = 0xFU;
-        VkPipelineColorBlendStateCreateInfo blend{};
-        blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        blend.attachmentCount = 1;
-        blend.pAttachments = &blend_attachment;
-        VkPipelineRenderingCreateInfo rendering{};
-        rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-        rendering.colorAttachmentCount = 1;
-        rendering.pColorAttachmentFormats = &kInterfaceFormat;
-
-        VkGraphicsPipelineCreateInfo pipeline_info{};
-        pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-        pipeline_info.pNext = &rendering;
-        pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
-        pipeline_info.pStages = stages.data();
-        pipeline_info.pVertexInputState = &vertex_input;
-        pipeline_info.pInputAssemblyState = &assembly;
-        pipeline_info.pViewportState = &viewport;
-        pipeline_info.pRasterizationState = &raster;
-        pipeline_info.pMultisampleState = &multisample;
-        pipeline_info.pDepthStencilState = &depth;
-        pipeline_info.pColorBlendState = &blend;
-        pipeline_info.pDynamicState = &dynamic_state;
-        pipeline_info.layout = overlay_layout_;
-        const VkResult result = vkCreateGraphicsPipelines(
-            device_.device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &overlay_pipeline_);
-        vkDestroyShaderModule(device_.device, shader, nullptr);
-        if (result != VK_SUCCESS) {
-            return fail("vkCreateGraphicsPipelines", result);
-        }
-        return true;
+    bool start_overlay() {
+        const std::expected<void, std::string> started =
+            overlay_.start(get_gpu(), kInterfaceFormat);
+        return started || fail(started.error());
     }
 
     // For present.slang.
@@ -2001,10 +1668,8 @@ private:
             return fail("vkCreateCommandPool", result);
         }
 
-        // A frame has a set for each view, one for the overlay and one for
-        // culling. Panes share theirs between frames.
+        // A frame has a set for each view and one for culling. Panes share theirs between frames.
         constexpr auto kSets = static_cast<std::uint32_t>(kFramesInFlight * kMaxViews);
-        constexpr auto kOverlaySets = static_cast<std::uint32_t>(kFramesInFlight);
         constexpr auto kPresentSets = static_cast<std::uint32_t>(kMaxPanes);
         constexpr std::uint32_t kPresentImages = kPresentSets * 2;
         constexpr auto kCullSets = static_cast<std::uint32_t>(kFramesInFlight);
@@ -2015,20 +1680,16 @@ private:
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                .descriptorCount = (kSets * 2) + kOverlaySets + (kCullSets * 4),
+                .descriptorCount = (kSets * 2) + (kCullSets * 4),
             },
             VkDescriptorPoolSize{
                 .type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-                .descriptorCount = (kSets * 2) + (kOverlaySets * kFieldPages) + kPresentImages,
-            },
-            VkDescriptorPoolSize{
-                .type = VK_DESCRIPTOR_TYPE_SAMPLER,
-                .descriptorCount = kOverlaySets,
+                .descriptorCount = (kSets * 2) + kPresentImages,
             },
         };
         VkDescriptorPoolCreateInfo descriptor_pool_info{};
         descriptor_pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        descriptor_pool_info.maxSets = kSets + kOverlaySets + kPresentSets + kCullSets;
+        descriptor_pool_info.maxSets = kSets + kPresentSets + kCullSets;
         descriptor_pool_info.poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size());
         descriptor_pool_info.pPoolSizes = pool_sizes.data();
         if (const VkResult result = vkCreateDescriptorPool(device_.device, &descriptor_pool_info,
@@ -2160,293 +1821,42 @@ private:
                                    writes.data(), 0, nullptr);
         }
 
-        frame.quads =
-            create_buffer(sizeof(QuadData) * kMaxQuads, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                          VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-        if (frame.quads.buffer == VK_NULL_HANDLE) {
-            return false;
-        }
-        VkDescriptorSetAllocateInfo overlay_info{};
-        overlay_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        overlay_info.descriptorPool = descriptor_pool_;
-        overlay_info.descriptorSetCount = 1;
-        overlay_info.pSetLayouts = &overlay_set_layout_;
-        if (const VkResult result =
-                vkAllocateDescriptorSets(device_.device, &overlay_info, &frame.overlay_set);
-            result != VK_SUCCESS) {
-            return fail("vkAllocateDescriptorSets", result);
-        }
-        const VkDescriptorBufferInfo quads_info{
-            .buffer = frame.quads.buffer,
-            .offset = 0,
-            .range = VK_WHOLE_SIZE,
-        };
-        VkWriteDescriptorSet write{};
-        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        write.dstSet = frame.overlay_set;
-        write.dstBinding = 0;
-        write.descriptorCount = 1;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        write.pBufferInfo = &quads_info;
-        vkUpdateDescriptorSets(device_.device, 1, &write, 0, nullptr);
         return true;
     }
 
-    // Waits for the device, because the descriptor sets change.
-    bool create_page(std::uint32_t page) {
-        vkDeviceWaitIdle(device_.device);
-        Target& created = pages_.at(page);
-        if (!create_image(created, kFieldFormat,
-                          {.width = kFieldPageTexels, .height = kFieldPageTexels},
-                          VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                          VK_IMAGE_ASPECT_COLOR_BIT)) {
-            destroy_target(created);
-            return false;
-        }
-        page_ready_.at(page) = false;
-        const VkDescriptorImageInfo image_info{
-            .sampler = VK_NULL_HANDLE,
-            .imageView = created.view,
-            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-        };
-        for (const Frame& frame : frames_) {
-            VkWriteDescriptorSet write{};
-            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            write.dstSet = frame.overlay_set;
-            write.dstBinding = 2;
-            write.dstArrayElement = page;
-            write.descriptorCount = 1;
-            write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-            write.pImageInfo = &image_info;
-            vkUpdateDescriptorSets(device_.device, 1, &write, 0, nullptr);
-        }
-        return true;
+    [[nodiscard]] Gpu get_gpu() const {
+        return {.device = device_.device, .allocator = allocator_};
     }
 
-    // Clears pages that are new.
-    bool upload_texels(Frame& frame) {
-        if (pending_texels_.empty()) {
-            return true;
-        }
-        VkDeviceSize needed = 0;
-        for (const PendingTexels& pending : pending_texels_) {
-            needed += pending.texels.size();
-        }
-        if (needed > frame.staging_size) {
-            destroy_buffer(frame.staging);
-            frame.staging = create_buffer(needed, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                          VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT);
-            if (frame.staging.buffer == VK_NULL_HANDLE || frame.staging.mapped == nullptr) {
-                frame.staging_size = 0;
-                return fail("could not create the buffer for the glyphs' distance fields");
-            }
-            frame.staging_size = needed;
-        }
-        VkCommandBuffer commands = frame.commands;
-        std::array<bool, kFieldPages> is_used{};
-        for (const PendingTexels& pending : pending_texels_) {
-            is_used.at(pending.page) = true;
-        }
-        for (std::uint32_t page = 0; page < kFieldPages; ++page) {
-            if (!is_used.at(page)) {
-                continue;
-            }
-            VkImage image = pages_.at(page).image;
-            if (page_ready_.at(page)) {
-                convert_layout(commands, image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            } else {
-                convert_layout(commands, image, VK_IMAGE_LAYOUT_UNDEFINED,
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-                const VkClearColorValue nothing{};
-                const VkImageSubresourceRange all = make_whole_range(VK_IMAGE_ASPECT_COLOR_BIT);
-                vkCmdClearColorImage(commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                     &nothing, 1, &all);
-                convert_layout(commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            }
-        }
-        VkDeviceSize offset = 0;
-        for (const PendingTexels& pending : pending_texels_) {
-            std::memcpy(static_cast<std::byte*>(frame.staging.mapped) + offset,
-                        pending.texels.data(), pending.texels.size());
-            VkBufferImageCopy region{};
-            region.bufferOffset = offset;
-            region.imageSubresource = kWholeColor;
-            region.imageOffset = {
-                .x = static_cast<std::int32_t>(pending.x),
-                .y = static_cast<std::int32_t>(pending.y),
-                .z = 0,
-            };
-            region.imageExtent = {.width = pending.width, .height = pending.height, .depth = 1};
-            vkCmdCopyBufferToImage(commands, frame.staging.buffer, pages_.at(pending.page).image,
-                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-            offset += pending.texels.size();
-        }
-        vmaFlushAllocation(allocator_, frame.staging.allocation, 0, VK_WHOLE_SIZE);
-        for (std::uint32_t page = 0; page < kFieldPages; ++page) {
-            if (is_used.at(page)) {
-                convert_layout(commands, pages_.at(page).image,
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                page_ready_.at(page) = true;
-            }
-        }
-        pending_texels_.clear();
-        return true;
-    }
-
-    void draw_overlay(const Frame& frame, const std::vector<Quad>& overlay) {
-        std::size_t count = overlay.size();
-        if (count > kMaxQuads) {
-            if (!warned_quads_) {
-                logging::log_warning(kLog, "the interface has {} quads, but only {} are drawn",
-                                     count, kMaxQuads);
-                warned_quads_ = true;
-            }
-            count = kMaxQuads;
-        }
-        auto* quads = static_cast<QuadData*>(frame.quads.mapped);
-        for (std::size_t i = 0; i < count; ++i) {
-            const Quad& quad = overlay[i];
-            quads[i] = {
-                .box = {quad.left, quad.top, quad.right, quad.bottom},
-                .field = {quad.u0, quad.v0, quad.u1, quad.v1},
-                .color = {quad.color.r, quad.color.g, quad.color.b, quad.color.a},
-                .kind = static_cast<std::uint32_t>(quad.kind),
-                .page = quad.page,
-                .weight = quad.weight,
-                .softness = quad.softness,
-            };
-        }
-        if (count > 0) {
-            vmaFlushAllocation(allocator_, frame.quads.allocation, 0, VK_WHOLE_SIZE);
-        }
-
-        VkCommandBuffer commands = frame.commands;
-        VkRenderingAttachmentInfo color{};
-        color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-        color.imageView = interface_.view;
-        color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        color.clearValue.color = {.float32 = {0.0F, 0.0F, 0.0F, 0.0F}};
-        VkRenderingInfo rendering{};
-        rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-        rendering.renderArea = {
-            .offset = {.x = 0, .y = 0},
-            .extent = {.width = extent_.width, .height = extent_.height},
-        };
-        rendering.layerCount = 1;
-        rendering.colorAttachmentCount = 1;
-        rendering.pColorAttachments = &color;
-        convert_layout(commands, interface_.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-        vkCmdBeginRendering(commands, &rendering);
-        if (count == 0) {
-            vkCmdEndRendering(commands);
-            return;
-        }
-        const VkViewport viewport{
-            .x = 0.0F,
-            .y = 0.0F,
-            .width = static_cast<float>(extent_.width),
-            .height = static_cast<float>(extent_.height),
-            .minDepth = 0.0F,
-            .maxDepth = 1.0F,
-        };
-        vkCmdSetViewport(commands, 0, 1, &viewport);
-        vkCmdSetScissor(commands, 0, 1, &rendering.renderArea);
-        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, overlay_pipeline_);
-        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, overlay_layout_, 0, 1,
-                                &frame.overlay_set, 0, nullptr);
-        const PictureData picture{
-            .size = {static_cast<float>(extent_.width), static_cast<float>(extent_.height)},
-            .unused = {},
-        };
-        vkCmdPushConstants(commands, overlay_layout_, VK_SHADER_STAGE_VERTEX_BIT, 0,
-                           sizeof(picture), &picture);
-        vkCmdDraw(commands, 6, static_cast<std::uint32_t>(count), 0, 0);
-        vkCmdEndRendering(commands);
-    }
-
+    // Has no buffer on failure.
     Buffer create_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
                          VmaAllocationCreateFlags access) {
-        VkBufferCreateInfo buffer_info{};
-        buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-        buffer_info.size = size;
-        buffer_info.usage = usage;
-        VmaAllocationCreateInfo allocation_info{};
-        // Without `access`, only the GPU can use it.
-        allocation_info.flags = access != 0 ? access | VMA_ALLOCATION_CREATE_MAPPED_BIT : 0;
-        allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
-        Buffer buffer;
-        VmaAllocationInfo allocated{};
-        if (const VkResult result = vmaCreateBuffer(allocator_, &buffer_info, &allocation_info,
-                                                    &buffer.buffer, &buffer.allocation, &allocated);
-            result != VK_SUCCESS) {
-            fail("vmaCreateBuffer", result);
+        const std::expected<Buffer, std::string> created =
+            render::create_buffer(get_gpu(), size, usage, access);
+        if (!created) {
+            fail(created.error());
             return {};
         }
-        buffer.mapped = allocated.pMappedData;
-        return buffer;
+        return *created;
     }
 
     void destroy_buffer(Buffer& buffer) {
-        if (buffer.buffer != VK_NULL_HANDLE) {
-            vmaDestroyBuffer(allocator_, buffer.buffer, buffer.allocation);
-        }
-        buffer = {};
+        render::destroy_buffer(get_gpu(), buffer);
     }
 
     bool create_image(Target& target, VkFormat format, Extent size, VkImageUsageFlags usage,
                       VkImageAspectFlags aspect) {
-        const VkImageCreateInfo image_info{
-            .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .imageType = VK_IMAGE_TYPE_2D,
-            .format = format,
-            .extent = {.width = size.width, .height = size.height, .depth = 1},
-            .mipLevels = 1,
-            .arrayLayers = 1,
-            .samples = VK_SAMPLE_COUNT_1_BIT,
-            .tiling = VK_IMAGE_TILING_OPTIMAL,
-            .usage = usage,
-            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-            .queueFamilyIndexCount = 0,
-            .pQueueFamilyIndices = nullptr,
-            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        };
-        VmaAllocationCreateInfo allocation_info{};
-        allocation_info.usage = VMA_MEMORY_USAGE_AUTO;
-        if (const VkResult result = vmaCreateImage(allocator_, &image_info, &allocation_info,
-                                                   &target.image, &target.allocation, nullptr);
-            result != VK_SUCCESS) {
-            return fail("vmaCreateImage", result);
+        const std::expected<Target, std::string> created =
+            render::create_image(get_gpu(), format, size, usage, aspect);
+        if (!created) {
+            return fail(created.error());
         }
-        VkImageViewCreateInfo view_info{};
-        view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        view_info.image = target.image;
-        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        view_info.format = format;
-        view_info.subresourceRange = make_whole_range(aspect);
-        if (const VkResult result =
-                vkCreateImageView(device_.device, &view_info, nullptr, &target.view);
-            result != VK_SUCCESS) {
-            return fail("vkCreateImageView", result);
-        }
+        target = *created;
         return true;
     }
 
     void destroy_target(Target& target) {
-        if (target.view != VK_NULL_HANDLE) {
-            vkDestroyImageView(device_.device, target.view, nullptr);
-        }
-        if (target.image != VK_NULL_HANDLE) {
-            vmaDestroyImage(allocator_, target.image, target.allocation);
-        }
-        target = {};
+        render::destroy_target(get_gpu(), target);
     }
 
     void destroy_targets() {
@@ -2613,6 +2023,11 @@ private:
 
     [[nodiscard]] static Extent get_size(const PaneState& pane) {
         return {.width = pane.rect.extent.width, .height = pane.rect.extent.height};
+    }
+
+    [[nodiscard]] static float get_aspect(const PaneState& pane) {
+        return static_cast<float>(pane.rect.extent.width) /
+               static_cast<float>(pane.rect.extent.height);
     }
 
     [[nodiscard]] Extent get_world_size(Extent pane) const {
@@ -2945,16 +2360,17 @@ private:
             const std::size_t screen_view = (pane * kViewsPerPane) + kScreenView;
             view_bits.at(screen_view) = scene.view.view_bit;
             const PaneState& pane_state = panes_.at(pane);
+            const float aspect = get_aspect(pane_state);
             DoorwayArea& area = doorway_areas_.at(pane);
-            area = get_doorway_area(pane_state, scene);
+            area = get_doorway_area(aspect, pane_state.world, scene);
             params.views.at(screen_view) =
-                make_cull_view(pane_state, scene, scene.camera, scene.view, scene.origin,
-                               get_doorway_area(pane_state, Scene{}));
+                make_cull_view(aspect, scene, scene.camera, scene.view, scene.origin,
+                               get_doorway_area(aspect, pane_state.world, Scene{}));
             if (scene.doorway_view) {
                 const DoorwayView& doorway = *scene.doorway_view;
                 const std::size_t doorway_view = (pane * kViewsPerPane) + kDoorwayView;
                 view_bits.at(doorway_view) = doorway.view.view_bit;
-                params.views.at(doorway_view) = make_cull_view(pane_state, scene, doorway.camera,
+                params.views.at(doorway_view) = make_cull_view(aspect, scene, doorway.camera,
                                                                doorway.view, doorway.origin, area);
             }
         }
@@ -2985,156 +2401,6 @@ private:
         }
         std::memcpy(frame.cull_params.mapped, &params, sizeof(params));
         vmaFlushAllocation(allocator_, frame.cull_params.allocation, 0, VK_WHOLE_SIZE);
-    }
-
-    // In clip space, as the lowest x and y and the highest. Returns nothing if
-    // the doorway reaches behind the camera.
-    [[nodiscard]] static std::optional<std::array<float, 4>>
-    find_doorway_bounds(const PaneState& pane, const Scene& scene) {
-        if (!scene.doorway_view || !scene.doorway_view->doorway) {
-            return std::nullopt;
-        }
-        const Mat4& doorway = *scene.doorway_view->doorway;
-        const Camera& camera = scene.camera;
-        const Mat4 view_projection = make_view_projection(pane, camera);
-        std::array<float, 4> bounds = {
-            std::numeric_limits<float>::max(),
-            std::numeric_limits<float>::max(),
-            std::numeric_limits<float>::lowest(),
-            std::numeric_limits<float>::lowest(),
-        };
-        for (std::uint32_t corner = 0; corner < 8; ++corner) {
-            std::array<float, 4> point = multiply(doorway, {
-                                                               (corner & 1U) != 0 ? 1.0F : -1.0F,
-                                                               (corner & 2U) != 0 ? 1.0F : -1.0F,
-                                                               (corner & 4U) != 0 ? 1.0F : -1.0F,
-                                                               1.0F,
-                                                           });
-            // The same curve as in mesh.slang.
-            if (scene.curve_radius > 0.0F) {
-                const float distance = std::max(
-                    std::hypot(point[0] - camera.position.x, point[2] - camera.position.z) -
-                        scene.curve_start,
-                    0.0F);
-                point[1] -= (distance * distance) / (2.0F * scene.curve_radius);
-            }
-            const std::array<float, 4> clip = multiply(view_projection, point);
-            if (clip[3] < camera.near) {
-                return std::nullopt;
-            }
-            bounds[0] = std::min(bounds[0], clip[0] / clip[3]);
-            bounds[1] = std::min(bounds[1], clip[1] / clip[3]);
-            bounds[2] = std::max(bounds[2], clip[0] / clip[3]);
-            bounds[3] = std::max(bounds[3], clip[1] / clip[3]);
-        }
-        return bounds;
-    }
-
-    [[nodiscard]] static std::array<float, 4> multiply(const Mat4& matrix,
-                                                       const std::array<float, 4>& point) {
-        std::array<float, 4> result{};
-        for (int row = 0; row < 4; ++row) {
-            for (int column = 0; column < 4; ++column) {
-                result.at(static_cast<std::size_t>(row)) +=
-                    matrix.get(column, row) * point.at(static_cast<std::size_t>(column));
-            }
-        }
-        return result;
-    }
-
-    [[nodiscard]] static DoorwayArea get_doorway_area(const PaneState& pane, const Scene& scene) {
-        // Two pixels, which is more than the jitter.
-        const float margin_x = 4.0F / static_cast<float>(std::max(pane.world.width, 1U));
-        const float margin_y = 4.0F / static_cast<float>(std::max(pane.world.height, 1U));
-        DoorwayArea area{
-            .left = -1.0F - margin_x,
-            .top = -1.0F - margin_y,
-            .right = 1.0F + margin_x,
-            .bottom = 1.0F + margin_y,
-            .pixels = {},
-        };
-        if (const std::optional<std::array<float, 4>> bounds = find_doorway_bounds(pane, scene)) {
-            area.left = std::clamp((*bounds)[0] - margin_x, area.left, area.right);
-            area.top = std::clamp((*bounds)[1] - margin_y, area.top, area.bottom);
-            area.right = std::clamp((*bounds)[2] + margin_x, area.left, area.right);
-            area.bottom = std::clamp((*bounds)[3] + margin_y, area.top, area.bottom);
-        }
-        const auto pixel = [](float at, std::uint32_t size, bool round_up) {
-            const float exact = (at + 1.0F) * 0.5F * static_cast<float>(size);
-            const float rounded = round_up ? std::ceil(exact) : std::floor(exact);
-            return static_cast<std::int32_t>(std::clamp(rounded, 0.0F, static_cast<float>(size)));
-        };
-        const std::int32_t left = pixel(area.left, pane.world.width, false);
-        const std::int32_t top = pixel(area.top, pane.world.height, false);
-        const std::int32_t right = std::max(pixel(area.right, pane.world.width, true), left);
-        const std::int32_t bottom = std::max(pixel(area.bottom, pane.world.height, true), top);
-        area.pixels = {
-            .offset = {.x = left, .y = top},
-            .extent =
-                {
-                    .width = static_cast<std::uint32_t>(right - left),
-                    .height = static_cast<std::uint32_t>(bottom - top),
-                },
-        };
-        return area;
-    }
-
-    // Its planes are the sides of `area`.
-    [[nodiscard]] static CullView make_cull_view(const PaneState& pane, const Scene& scene,
-                                                 const Camera& camera, const View& view,
-                                                 const std::array<std::int64_t, 3>& origin,
-                                                 const DoorwayArea& area) {
-        CullView cull_view;
-        const Mat4 view_projection = make_view_projection(pane, camera);
-        const auto row = [&view_projection](int number) {
-            return std::array{
-                view_projection.get(0, number),
-                view_projection.get(1, number),
-                view_projection.get(2, number),
-                view_projection.get(3, number),
-            };
-        };
-        // A point is inside if x - left * w and right * w - x are not
-        // negative, and the same for y.
-        const std::array<float, 4> w = row(3);
-        const std::array<std::tuple<std::array<float, 4>, float, float>, 4> sides = {
-            std::tuple{row(0), area.left, 1.0F},
-            std::tuple{row(0), area.right, -1.0F},
-            std::tuple{row(1), area.top, 1.0F},
-            std::tuple{row(1), area.bottom, -1.0F},
-        };
-        for (std::size_t side = 0; side < sides.size(); ++side) {
-            const auto& [values, edge, sign] = sides.at(side);
-            std::array<float, 4> plane{};
-            for (std::size_t i = 0; i < 4; ++i) {
-                plane.at(i) = sign * (values.at(i) - (edge * w.at(i)));
-            }
-            const float length = std::hypot(plane[0], plane[1], plane[2]);
-            if (length > 0.0F) {
-                for (float& part : plane) {
-                    part /= length;
-                }
-            }
-            cull_view.planes.at(side) = plane;
-        }
-        cull_view.planes.at(4) = get_clip_plane(view);
-        const auto metres = [](std::int64_t value) {
-            return static_cast<std::int32_t>(
-                std::clamp<std::int64_t>(value, std::numeric_limits<std::int32_t>::min(),
-                                         std::numeric_limits<std::int32_t>::max()));
-        };
-        cull_view.origin = {metres(origin[0]), metres(origin[1]), metres(origin[2]), 0};
-        cull_view.eye = {
-            camera.position.x,
-            camera.position.y,
-            camera.position.z,
-            scene.curve_radius,
-        };
-        cull_view.curve = {scene.curve_start, 0.0F, 0.0F, 0.0F};
-        for (std::size_t ring = 0; ring < std::min(view.rings.size(), kMaxRings); ++ring) {
-            cull_view.shifts.at(ring / 4).at(ring % 4) = view.rings[ring].shift;
-        }
-        return cull_view;
     }
 
     // Runs cull.slang, which fills the draw lists.
@@ -3222,13 +2488,6 @@ private:
         }
     }
 
-    [[nodiscard]] static Mat4 make_view_projection(const PaneState& pane, const Camera& camera) {
-        const float aspect = static_cast<float>(pane.rect.extent.width) /
-                             static_cast<float>(pane.rect.extent.height);
-        return make_perspective(camera.fov_y_radians, aspect, camera.near, camera.far) *
-               make_look_at(camera.position, camera.target, Vec3(0.0F, 1.0F, 0.0F));
-    }
-
     // Writes the constants for a view.
     ViewDraws write_frame_data(Frame& frame, const Scene& scene, const Camera& camera,
                                const PreviousCamera& previous, const View& view,
@@ -3236,7 +2495,8 @@ private:
         const PaneState& pane = panes_.at(view_index / kViewsPerPane);
         const Vec3 light = scene.light_direction;
         Globals globals;
-        globals.view_projection = pane.fsr3.apply_jitter(make_view_projection(pane, camera));
+        globals.view_projection =
+            pane.fsr3.apply_jitter(make_view_projection(get_aspect(pane), camera));
         globals.previous_view_projection = previous.view_projection;
         const auto [right, down] = pane.fsr3.get_jitter_in_clip();
         globals.jitter = {
@@ -3248,12 +2508,12 @@ private:
         globals.light_direction = {light.x, light.y, light.z, 0.0F};
         globals.distance = {scene.curve_radius, scene.curve_start, scene.haze_distance, 0.0F};
         globals.background = {scene.background.r, scene.background.g, scene.background.b, 1.0F};
-        const auto metres = [](std::int64_t value) {
-            return static_cast<std::int32_t>(
-                std::clamp<std::int64_t>(value, std::numeric_limits<std::int32_t>::min(),
-                                         std::numeric_limits<std::int32_t>::max()));
+        globals.origin = {
+            clamp_metres(origin[0]),
+            clamp_metres(origin[1]),
+            clamp_metres(origin[2]),
+            0,
         };
-        globals.origin = {metres(origin[0]), metres(origin[1]), metres(origin[2]), 0};
         const VkRect2D& area = doorway_areas_.at(view_index / kViewsPerPane).pixels;
         globals.doorway_area = {
             area.offset.x,
@@ -3279,23 +2539,6 @@ private:
         draws.draws = frame.draws.buffer;
         draws.counts = frame.counts.buffer;
         return draws;
-    }
-
-    // A point is kept if its dot product with xyz, plus w, is not negative.
-    [[nodiscard]] static std::array<float, 4> get_clip_plane(const View& view) {
-        if (view.clip_plane) {
-            const float length =
-                std::sqrt(compute_dot(view.clip_plane->normal, view.clip_plane->normal));
-            if (length > 0.0F) {
-                return {
-                    view.clip_plane->normal.x / length,
-                    view.clip_plane->normal.y / length,
-                    view.clip_plane->normal.z / length,
-                    -view.clip_plane->distance / length,
-                };
-            }
-        }
-        return {0.0F, 0.0F, 0.0F, 1.0F};
     }
 
     // `has_doorway_view` means that the view through the doorway has been
@@ -3505,29 +2748,14 @@ private:
     VkPipeline wire_pipeline_ = VK_NULL_HANDLE;
     bool can_draw_wires_ = false;
     VkPipeline doorway_pipeline_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout overlay_set_layout_ = VK_NULL_HANDLE;
-    VkPipelineLayout overlay_layout_ = VK_NULL_HANDLE;
-    VkPipeline overlay_pipeline_ = VK_NULL_HANDLE;
-    VkSampler linear_sampler_ = VK_NULL_HANDLE;
+    Overlay overlay_;
     VkDescriptorSetLayout present_set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout present_layout_ = VK_NULL_HANDLE;
     VkShaderModule present_shader_ = VK_NULL_HANDLE;
     std::vector<std::pair<VkFormat, VkPipeline>> present_pipelines_;
     VkPipeline screen_pipeline_ = VK_NULL_HANDLE;
-    std::array<Target, kFieldPages> pages_{};
-    std::array<bool, kFieldPages> page_ready_{};
-    struct PendingTexels {
-        std::uint32_t page = 0;
-        std::uint32_t x = 0;
-        std::uint32_t y = 0;
-        std::uint32_t width = 0;
-        std::uint32_t height = 0;
-        std::vector<std::uint8_t> texels;
-    };
-    std::vector<PendingTexels> pending_texels_;
     // For each pane.
     std::array<DoorwayArea, kMaxPanes> doorway_areas_{};
-    bool warned_quads_ = false;
     bool warned_draws_ = false;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
     VkCommandPool utility_pool_ = VK_NULL_HANDLE;
