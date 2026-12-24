@@ -1944,6 +1944,54 @@ def check_clock_reads() -> None:
     print(f"clock reads: {len(files)} files, no problems")
 
 
+# The most lines a file may have, and the ceilings of files that were longer when this
+# was added. Split a file that reaches its limit, or decide to raise its ceiling.
+MAX_LINES = 1000
+LINE_CEILINGS = {
+    "src/render/renderer.cpp": 3750,
+    "checks/world/main.cpp": 3050,
+    "checks/host/main.cpp": 2350,
+    "build.py": 2200,
+    "assets/interface/ui.luau": 1800,
+    "src/sim/sim.cpp": 1600,
+    "src/client/main.cpp": 1550,
+    "src/game/host.cpp": 1500,
+    "checks/sim/main.cpp": 1400,
+    "src/dungeon/generator.cpp": 1400,
+    "src/client/seat.cpp": 1250,
+    "src/sim/objects.cpp": 1250,
+    "src/interface/host.cpp": 1150,
+    "src/land/map_land.cpp": 1150,
+}
+# A ceiling must come down once a file is this far below it.
+MAX_LINES_TO_SPARE = 100
+
+
+def list_limited_files() -> list[str]:
+    code = [path.relative_to(ROOT).as_posix() for path in list_source_files(".cpp", ".h")]
+    tools = [path.relative_to(ROOT).as_posix() for path in (ROOT / "tools").glob("*.py")]
+    return ["build.py", *code, *tools, *list_scripts(), *list_shaders()]
+
+
+def check_lengths() -> None:
+    """Fail if a file is longer than its limit, or a ceiling is higher than needed."""
+    files = list_limited_files()
+    wrong = [f"{name}: is in LINE_CEILINGS, but there is no such file" for name in LINE_CEILINGS.keys() - files]
+    for name in files:
+        lines = len((ROOT / name).read_text().splitlines())
+        limit = LINE_CEILINGS.get(name, MAX_LINES)
+        if lines > limit:
+            wrong.append(f"{name}: has {lines} lines, but its limit is {limit}")
+        elif name in LINE_CEILINGS and lines <= MAX_LINES:
+            wrong.append(f"{name}: has {lines} lines, so it no longer needs a ceiling")
+        elif name in LINE_CEILINGS and limit - lines > MAX_LINES_TO_SPARE:
+            wrong.append(f"{name}: has {lines} lines, so lower its ceiling of {limit}")
+    if wrong:
+        print("\n".join(wrong))
+        fail(f"{len(wrong)} problems with the lengths of files; see LINE_CEILINGS in build.py")
+    print(f"lengths: {len(files)} files, no problems")
+
+
 # Functions that return a boolean may also start with one of PREFIXES. Names from
 # libraries and base classes are allowed.
 NAMING_CHECK = """
@@ -2010,6 +2058,7 @@ def run_lint_command(args: argparse.Namespace) -> None:
     require_host(args)
     check_seam()
     check_clock_reads()
+    check_lengths()
     check_comments()
     check_function_names()
     check_saved_names()
