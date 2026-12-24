@@ -292,7 +292,10 @@ bool draw_frame(render::Renderer& renderer, const client::Stage& stage, Interfac
         ZoneScopedN("interface");
         interface.host->poll();
         const render::Extent size = renderer.get_picture_size();
-        interface.host->draw(interface.facts, static_cast<float>(size.width),
+        const auto read_object = [&](std::uint64_t object, std::string_view name) {
+            return stage.read_object_value(object, name);
+        };
+        interface.host->draw(interface.facts, read_object, static_cast<float>(size.width),
                              static_cast<float>(size.height),
                              interface.density * client::kInterfaceScale.get(), picture.overlay);
     }

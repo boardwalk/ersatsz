@@ -5,15 +5,16 @@
 #include <filesystem>
 #include <memory>
 
-// Checks of what a host does so that crashes are rare and lose little.
+// Checks of what a host does so that crashes are rare and lose little, and of
+// its characters.
 namespace hostcheck {
 
 // A host saves while the game goes on, so a crash loses at most a minute.
 void check_saving_while_playing(const std::shared_ptr<const land::MapLand>& map,
                                 const std::filesystem::path& keep);
 
-// Requests that a character does not accept never reach its script, or the
-// clients.
-void check_invalid_requests(const std::shared_ptr<const land::MapLand>& map);
+// A character gets no invalid requests. One that dies goes back to its bind
+// place, however far, and a distant client stays in step.
+void check_characters(const std::shared_ptr<const land::MapLand>& map);
 
 } // namespace hostcheck

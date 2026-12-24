@@ -29,8 +29,8 @@ sim::Input Walker::choose_input(const sim::Simulation& simulation, sim::Characte
     world::Vec3 to = world::get_offset(character.feet, circuit_.at(next_));
     float distance = std::sqrt((to.x * to.x) + (to.z * to.z));
     // Portals take the character away before it can stand on them.
-    const bool carried = simulation.count_portals_used(who) != portals_;
-    portals_ = simulation.count_portals_used(who);
+    const bool carried = simulation.count_travels(who) != portals_;
+    portals_ = simulation.count_travels(who);
     if (carried || (character.on_ground && distance < kArriveDistance && std::abs(to.y) < 0.5F)) {
         reached_ += 1;
         next_ = (next_ + 1) % circuit_.size();

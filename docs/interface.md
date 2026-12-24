@@ -33,6 +33,7 @@ When a script changes, all of them start again and nothing is kept. If a script 
 | `clip(left, top, right, bottom)` | Limits drawing to a box, inside the current one. |
 | `unclip()` | Goes back to the box before. |
 | `set_text_input(wanted)` | Turns typing on or off. |
+| `get_value(object, name)` | Returns a value of any object in the simulation by its id, such as `health` of a player's character (`facts.players`). It is a number, a string, a boolean, the id of another object, or nil if there is no such object or value, or if it is a vector or a place. It only works in `frame`. |
 | `request({ what = NAME, ... })` | Asks the game to do something (`src/interface/requests.h`). |
 
 Positions and sizes are in points from the top left. The game chooses how many pixels a point has. A colour is `{r, g, b, a}` with values from 0 to 1, in sRGB. `a` is 1 if it is left out. Later drawing covers earlier drawing.

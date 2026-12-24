@@ -827,27 +827,6 @@ void add_cutting(LevelBuilder& builder, const world::Box& envelope, const Cuttin
                   {kCuttingWall, cutting.back_top - origin.y,
                    entrance.z + kTrenchHalfWidth + kCuttingWall});
     }
-    const world::Cell exit = cutting.exit - origin;
-    builder.add_part({
-        .shape = world::Shape::Box,
-        .box =
-            {
-                .low =
-                    {
-                        exit.x - kPlinthHalfWidth,
-                        cutting.plinth_bottom - origin.y,
-                        exit.z - kPlinthHalfWidth,
-                    },
-                .size =
-                    {
-                        2 * kPlinthHalfWidth,
-                        cutting.exit.y - cutting.plinth_bottom,
-                        2 * kPlinthHalfWidth,
-                    },
-            },
-        .high_side = world::Side::East,
-        .surface = world::Surface::Stone,
-    });
 }
 
 void check_cutting(const world::Box& envelope, const Cutting& cutting) {
@@ -913,7 +892,7 @@ public:
         const world::Cell trench_top = {trench.low.x - 3, field, entrance.z};
         const world::Cell start = trench_top + world::Cell(-9, 0, 0);
         const world::Cell exit = start + world::Cell(0, 0, -kExitOffset);
-        add_exit(exit + world::Cell(0, kPlinthHeight, 0), make_plinth(exit));
+        add_exit_portal(exit);
 
         const world::Cell low = {trench.low.x - kRockAround, -kRockBelow, -kRockAround};
         const world::Cell high = {envelope_.size.x + kRockAround, field,
@@ -1149,16 +1128,6 @@ private:
             get_cell_in_room(goal, gold_path.size() > 1 ? gold_path.at(gold_path.size() - 2)
                                                         : goal.get_design().hub);
         return {previous, plinth_top};
-    }
-
-    void add_exit(world::Cell destination, const world::Box& plinth) {
-        builder_.add_part({
-            .shape = world::Shape::Box,
-            .box = plinth,
-            .high_side = world::Side::East,
-            .surface = world::Surface::Stone,
-        });
-        add_exit_portal(destination);
     }
 
     void add_exit_portal(world::Cell destination) {

@@ -29,6 +29,9 @@ struct Site {
 // from above.
 [[nodiscard]] std::vector<world::Box> get_site_obstacles(const Site& site);
 
+// A free corner at the west end of the cutting, as seen from above.
+[[nodiscard]] world::Cell get_bind_point_corner(const Site& site);
+
 // Everything that the site covers, as seen from above.
 [[nodiscard]] world::Box get_site_area(const Site& site);
 
@@ -49,7 +52,7 @@ find_way_to_site(const world::Land& land, world::Cell from, const Site& site,
 
 [[nodiscard]] dungeon::GeneratedDungeon make_site_dungeon(const Site& site, std::uint64_t seed);
 
-// Only what can be seen from outside: the cutting, the plinth and the tower.
+// Only what can be seen from outside: the cutting and the tower.
 [[nodiscard]] world::Level make_site_exterior(const Site& site);
 
 // Keeps the roofed spaces of both before those open to the sky.

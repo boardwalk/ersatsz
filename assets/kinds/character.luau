@@ -1,21 +1,21 @@
 -- A player's character. It reads its player's controls, moves, uses and drops
 -- objects, and swings. The skill in slot 1 is the swing, a blade that sweeps
--- across the front and hurts what it touches.
+-- across the front and hurts what it touches. When its health runs out, it goes
+-- back to its bind place with full health.
 
 local types = require("@sim")
+local attack = require("./shared/attack")
+local health = require("./shared/health")
 local movement = require("./shared/movement")
 
-type Character = movement.Moving & {
+type Character = movement.Moving & attack.Attacking & health.Living & {
     -- The object that `use` would use now, for the client to show.
     usable: types.Object?,
-    -- The tick of the swing that it is in, from 1, while it swings.
-    swing: number?,
-    -- The ids that this swing has hurt, with a space before and after each.
-    swing_hurt: string?,
-    -- The shape of the blade while it is out. See `find_hits`.
-    hit_from: vector?,
-    hit_to: vector?,
-    hit_radius: number?,
+    -- Ticks until health comes back, while some is missing.
+    heal_in: number?,
+    -- The place it goes back to when its health runs out: where it started, or
+    -- where it last used a bind point.
+    bind_place: types.Place?,
     -- The direction on the ground, the player's own turning of the camera and
     -- the angle of the stick when the push began, in radians.
     steer_way: number?,
@@ -47,24 +47,23 @@ local DROP_ROUND = 0.2
 local DROP_OVER = 0.8
 local DROP_STEP = 1.0
 
-local SWING_TICKS = 18 -- 0.3 seconds
--- The blade is out from this tick of the swing to this one.
-local BLADE_FIRST = 3
-local BLADE_LAST = 10
--- It sweeps from this angle on one side of the front to the other.
-local BLADE_SIDE = math.rad(60)
--- In metres. The length is from the middle of the character, without the
--- rounded end.
-local BLADE_HEIGHT = 0.8
-local BLADE_START = 0.3
-local BLADE_LENGTH = 1.8
-local BLADE_RADIUS = 0.35
--- The size of the ball that looks for walls. It has to be thinner than the
--- character, who can stand against one.
-local BLADE_CLEAR = 0.2
+local MAX_HEALTH = 50
+-- Health comes back a point at a time, once this long has passed without harm.
+local HEAL_AFTER = 300 -- ticks: 5 seconds
+local HEAL_EACH = 12 -- ticks: 5 points a second
 
--- A touch counts as landing on something if its normal points up this much.
-local LANDED = 0.5
+local SWING: attack.Style = {
+    ticks = 18, -- 0.3 seconds
+    first = 3,
+    last = 10,
+    side = math.rad(60),
+    length = 1.8,
+    radius = 0.35,
+    damage = 10,
+    is_target = function(other)
+        return other.kind ~= "character"
+    end,
+}
 
 -- Returns an angle between -pi and pi.
 local function wrap_angle(angle: number): number
@@ -175,72 +174,44 @@ local function drop(self: Self, sim: types.Sim, held: types.Object?)
     end
 end
 
--- Moves the blade to its place for a tick of the swing, along the ground and no
--- further than the first wall.
-local function move_blade(self: Self, sim: types.Sim, tick: number)
-    local feet = sim:get_place(self)
-    if not feet then
-        return
+-- Remembers where it stands now if it has no bind place, or if a bind point says
+-- so.
+local function update_bind_place(self: Self, sim: types.Sim)
+    local wanted = self.bind_place == nil
+    for _, message in sim:get_messages(self) do
+        wanted = wanted or message.what == "bind"
     end
-    local done = (tick - BLADE_FIRST) / (BLADE_LAST - BLADE_FIRST)
-    local angle = (2 * done - 1) * BLADE_SIDE
-    local facing = self.facing or EAST
-    local cos, sin = math.cos(angle), math.sin(angle)
-    local way = vector.create(facing.x * cos - facing.z * sin, 0, facing.x * sin + facing.z * cos)
-    local up = sim:get_ground_normal(self)
-    way = vector.normalize(way - up * vector.dot(way, up))
-    local middle = vector.create(0, BLADE_HEIGHT, 0)
-    local from = sim:add_offset(feet, middle)
-    local length = sim:measure_clear(self, from, way * BLADE_LENGTH, BLADE_CLEAR)
-    self.hit_from = middle + way * math.min(BLADE_START, length)
-    self.hit_to = middle + way * length
-    self.hit_radius = BLADE_RADIUS
-end
-
--- Hurts whatever the blade touches, once in each swing.
-local function send_hurt_to_touched(self: Self, sim: types.Sim)
-    for _, other in sim:find_hits(self) do
-        local name = `{other} `
-        local hurt = self.swing_hurt or " "
-        if other.kind ~= "character" and not string.find(hurt, " " .. name, 1, true) then
-            sim:send(other, "hurt")
-            self.swing_hurt = hurt .. name
-        end
+    if wanted then
+        self.bind_place = sim:get_place(self)
     end
 end
 
-local function step_swing(self: Self, sim: types.Sim)
-    local swing = self.swing
-    if swing == nil then
-        if sim:is_pressed(self, "slot_1") then
-            self.swing = 1
+-- Takes the harm of this tick, or heals. Returns true if it ran out of health,
+-- which sends it to its bind place.
+local function step_health(self: Self, sim: types.Sim): boolean
+    local damage = health.take_damage(self, sim, MAX_HEALTH)
+    local left = self.health or MAX_HEALTH
+    if left <= 0 then
+        self.health = MAX_HEALTH
+        self.heal_in = nil
+        attack.stop(self)
+        if self.bind_place then
+            sim:travel(self, self.bind_place)
         end
-        return
+        return true
     end
-    send_hurt_to_touched(self, sim)
-    local tick = swing + 1
-    if tick >= BLADE_FIRST and tick <= BLADE_LAST then
-        move_blade(self, sim, tick)
-    elseif self.hit_radius then
-        self.hit_from = nil
-        self.hit_to = nil
-        self.hit_radius = nil
-    end
-    if tick <= SWING_TICKS then
-        self.swing = tick
-    else
-        self.swing = nil
-        self.swing_hurt = nil
-    end
-end
-
--- Tells whatever it stands on. Most kinds ignore it.
-local function report_landing(self: Self, sim: types.Sim)
-    for _, touch in sim:get_touches(self) do
-        if touch.normal.y > LANDED then
-            sim:send(touch.object, "landed_on")
+    if damage > 0 then
+        self.heal_in = HEAL_AFTER
+    elseif self.heal_in then
+        local heal_in = self.heal_in - 1
+        if heal_in > 0 then
+            self.heal_in = heal_in
+        else
+            self.health = math.min(left + 1, MAX_HEALTH)
+            self.heal_in = if left + 1 < MAX_HEALTH then HEAL_EACH else nil
         end
     end
+    return false
 end
 
 local character: types.Kind<Character> = {
@@ -251,6 +222,10 @@ local character: types.Kind<Character> = {
     },
     step = function(self, sim)
         if not sim:has_body(self) then
+            return
+        end
+        update_bind_place(self, sim)
+        if step_health(self, sim) then
             return
         end
         local faced = find_usable(self, sim)
@@ -273,11 +248,7 @@ local character: types.Kind<Character> = {
             jump_pressed = sim:is_pressed(self, "jump"),
             down = sim:is_held(self, "down"),
         })
-        -- After moving, because the blade starts from the new place.
-        step_swing(self, sim)
-        if not self.flying then
-            report_landing(self, sim)
-        end
+        attack.step(self, sim, SWING, sim:is_pressed(self, "slot_1"))
     end,
 }
 

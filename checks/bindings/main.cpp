@@ -195,6 +195,8 @@ void check_devices() {
     player.handle(SDL_Event{.type = SDL_EVENT_GAMEPAD_REMOVED});
     expect(!player.is_held(kJump), "disconnecting a gamepad releases everything held on it");
 
+    expect(bindings::get_device(SDL_Event{.type = SDL_EVENT_TEXT_INPUT}) == bindings::kKeyboard,
+           "typed text comes from the keyboard");
     expect(is_only_press(player.handle(make_key_event(SDL_SCANCODE_M, true)), kOpen) &&
                player.handle(make_key_event(SDL_SCANCODE_M, true, true)).empty(),
            "a repeating key counts as one press");

@@ -41,6 +41,10 @@ const settings::Choice<DebugView>
                "draw something extra over the world, for debugging:\n"
                "wireframe is the edges of every triangle, and collisions\n"
                "the outlines of everything that collides");
+const settings::Boolean
+    kMarkers(kScreen, "markers", true,
+             "mark places that nothing else shows with a cross: purple where a\n"
+             "portal leads, and red where baddies appear");
 const settings::Number
     kInterfaceScale(kInterfaceSection, "scale", 1.0F, 0.5F, 3.0F,
                     "the size of the interface; 1 is the size the screen asks for");

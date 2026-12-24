@@ -2524,8 +2524,7 @@ bool is_sound_site(const world::Land& land, const places::Site& site) {
     const world::Box& base = site.tower.front();
     good = good && site.tower.size() == 3 && base.low.y < cells_over(base.low.x, base.low.z) &&
            site.tower.back().low.y > cells_over(base.low.x, base.low.z) + 40 &&
-           cutting.plinth_bottom < cells_over(cutting.exit.x, cutting.exit.z) &&
-           cutting.exit.y > cells_over(cutting.exit.x, cutting.exit.z);
+           cutting.exit.y >= cells_over(cutting.exit.x, cutting.exit.z);
     return good;
 }
 
@@ -2672,13 +2671,9 @@ void check_sites() {
         };
         const bool by_cutting = low.x >= cut.low.x && high.x < cut.low.x + cut.size.x + 4 &&
                                 low.z >= cut.low.z - 4 && high.z < cut.low.z + cut.size.z + 4;
-        const bool plinth = std::abs(low.x - site.cutting.exit.x) <= 2 &&
-                            std::abs(low.z - site.cutting.exit.z) <= 2;
-        outside = outside && (within(site.envelope, 0) || by_cutting || plinth);
+        outside = outside && (within(site.envelope, 0) || by_cutting);
     }
-    expect(
-        outside,
-        "a dungeon under the land has only its cutting and the exit's stone outside its envelope");
+    expect(outside, "a dungeon under the land has only its cutting outside its envelope");
 
     const auto refused = [&](const dungeon::Cutting& cutting) {
         try {

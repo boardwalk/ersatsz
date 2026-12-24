@@ -12,6 +12,13 @@ export type Glow = { color: Color, width: number? }
 export type Effects = { outline: Outline?, shadow: Shadow?, glow: Glow? }
 
 -- Information from the game: see src/interface/facts.h.
+export type LocalPlayer = {
+    character: number,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+}
 export type Menu = {
     told: string,
     busy: boolean,
@@ -90,6 +97,7 @@ export type Timing = {
 export type Facts = {
     frame: number,
     status: { string },
+    players: { LocalPlayer },
     menu: Menu?,
     joining: Joining?,
     inventory: Inventory?,
@@ -171,6 +179,7 @@ export type Host = {
     clip: (left: number, top: number, right: number, bottom: number) -> (),
     unclip: () -> (),
     set_text_input: (wanted: boolean) -> (),
+    get_value: (object: number, name: string) -> any,
     request: (asked: Request) -> (),
 }
 

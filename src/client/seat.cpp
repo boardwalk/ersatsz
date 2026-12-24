@@ -1,6 +1,7 @@
 #include "client/seat.h"
 
 #include "client/controls.h"
+#include "client/markers.h"
 #include "ease/ease.h"
 #include "logging/logging.h"
 #include "world/spaces.h"
@@ -33,6 +34,7 @@ constexpr std::array kLockColours = {
     render::Color{0.16F, 0.36F, 0.85F},
     render::Color{0.70F, 0.25F, 0.75F},
 };
+constexpr render::Color kBindPointColour{0.20F, 0.70F, 0.66F};
 constexpr float kKeySize = 0.2F;
 
 // Marks the object the player would use.
@@ -294,7 +296,7 @@ std::optional<sim::Input> Seat::begin_tick() {
     previous_ = latest_;
     const sim::Simulation& simulation = connection_->get_simulation();
     feet_before_ = simulation.get_character(character_id_).feet;
-    portals_before_ = simulation.count_portals_used(character_id_);
+    travels_before_ = simulation.count_travels(character_id_);
     return bot_ ? std::nullopt : std::optional(read_player_input());
 }
 
@@ -312,8 +314,8 @@ void Seat::finish_tick(bool ticked) {
             reset_camera();
         } else {
             latest_ = simulation.get_character(character_id_);
-            if (simulation.count_portals_used(character_id_) != portals_before_) {
-                handle_portal_crossing(feet_before_);
+            if (simulation.count_travels(character_id_) != travels_before_) {
+                handle_travel(feet_before_);
             }
         }
         // In a replay, take the look from the recording.
@@ -416,8 +418,11 @@ render::Scene Seat::build_scene() const {
         }
     }
     crossing_copy_.update(set_origin(std::move(character), scene.origin));
-    std::vector<render::Instance> others = create_lock_instances(view);
+    std::vector<render::Instance> others = create_object_instances(view);
     others.append_range(create_other_characters(view));
+    if (kMarkers.get()) {
+        others.append_range(create_markers(connection_->get_simulation(), portals_, view, cube_));
+    }
     others_.update(set_origin(std::move(others), scene.origin));
     doorways_.update(set_origin(create_portal_instances(view), scene.origin));
     // In a roofed place the map replaces the world, which would hide it
@@ -595,7 +600,7 @@ std::vector<std::string> Seat::get_status() const {
         in ? static_cast<std::size_t>(std::ranges::count(simulation.get_held_objects(character_id_),
                                                          "key", &sim::ObjectInfo::kind))
            : 0;
-    const bool out = in && simulation.count_portals_used(character_id_) > 0;
+    const bool out = in && simulation.count_travels(character_id_) > 0;
     const std::string keys = "keys held: " + std::to_string(held);
     if (level_.land) {
         status.push_back(keys);
@@ -860,7 +865,7 @@ void Seat::follow_character(float seconds) {
 
 // The camera stays behind and follows later, or jumps at once if it was
 // already behind or the portal cannot be found.
-void Seat::handle_portal_crossing(const world::Position& feet_before) {
+void Seat::handle_travel(const world::Position& feet_before) {
     const world::Position feet = latest_.feet;
     const world::Portal* crossed = nullptr;
     for (const world::Portal& portal : portals_) {
@@ -965,29 +970,32 @@ void Seat::update_fades(float seconds) {
 }
 
 // Doors that are shut and keys that nobody holds, coloured by lock.
-std::vector<render::Instance> Seat::create_lock_instances(const world::Position& view) const {
+std::vector<render::Instance> Seat::create_object_instances(const world::Position& view) const {
     std::vector<render::Instance> instances;
     const sim::Simulation& simulation = connection_->get_simulation();
     const sim::ObjectId usable = find_usable_object().value_or(0);
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
-        const bool door = object.kind == "door";
-        if ((!door && object.kind != "key") || object.owner != 0) {
+        const bool is_key = object.kind == "key";
+        const bool is_bind_point = object.kind == "bind_point";
+        if ((!is_key && !is_bind_point && object.kind != "door") || object.owner != 0) {
             continue;
         }
         const sim::Value* lock = simulation.get_value(object.id, "lock");
         const double* number = lock != nullptr ? std::get_if<double>(lock) : nullptr;
         const sim::Value* box = simulation.get_value(object.id, sim::kBox);
         const auto* size = box != nullptr ? std::get_if<world::Vec3>(box) : nullptr;
-        if (number == nullptr || (door && size == nullptr)) {
+        if ((number == nullptr && !is_bind_point) || (size == nullptr && !is_key)) {
             continue;
         }
         // Each lock of a dungeon has its own colour.
         const render::Color plain =
-            kLockColours.at(static_cast<std::uint64_t>(*number) % kLockColours.size());
+            is_bind_point
+                ? kBindPointColour
+                : kLockColours.at(static_cast<std::uint64_t>(*number) % kLockColours.size());
         const render::Color color = object.id == usable ? brighten(plain) : plain;
-        const world::Vec3 half = door ? *size * 0.5F : world::Vec3(kKeySize, kKeySize, kKeySize);
+        const world::Vec3 half = is_key ? world::Vec3(kKeySize, kKeySize, kKeySize) : *size * 0.5F;
         const world::Position middle =
-            world::add_offset(object.position, door ? half : world::Vec3(0.0F, kKeyHeight, 0.0F));
+            world::add_offset(object.position, is_key ? world::Vec3(0.0F, kKeyHeight, 0.0F) : half);
         instances.push_back({
             .mesh = cube_,
             .transform = render::make_transform(convert_to_render(world::get_offset(view, middle)),

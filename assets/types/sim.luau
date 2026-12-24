@@ -39,10 +39,6 @@ export type Where = Place | Handle
 -- A message, with its values by name. They are not type-checked.
 export type Message = { read what: string, read from: Object?, read [string]: any }
 
--- Another object's body that this one touches. The normal has a length of 1 and
--- points towards this one, so it points up if this one is on top.
-export type Touch = { read object: Object, read normal: vector }
-
 -- The values of a request, each with the name of its type.
 export type RequestValues = {
     [string]: "boolean" | "number" | "string" | "vector" | "object",
@@ -90,16 +86,17 @@ export type Sim = {
     read set_velocity: (self: Sim, me: Handle, velocity: vector) -> (),
     -- Returns true once the body is below all the ground there is.
     read has_fallen: (self: Sim, me: Handle) -> boolean,
-    -- Puts the body's feet at a place, through anything in the way.
+    -- Puts the body's feet at a place, through anything in the way. Use `travel` for
+    -- a place that is not close by.
     read set_place: (self: Sim, me: Handle, place: Place) -> (),
+    -- Sends the body to a place anywhere in the world, at rest, when the tick ends.
+    -- Adds 1 to `me.travels`, as going through a portal does.
+    read travel: (self: Sim, me: Handle, place: Place) -> (),
     -- Finds the ground straight below a place, within `reach` metres.
     read find_ground: (self: Sim, me: Handle, from: Place, reach: number) -> Place?,
     -- Returns how many metres a ball can move along an offset before it hits the
     -- ground or a wall.
     read measure_clear: (self: Sim, me: Handle, from: Place, offset: vector, radius: number) -> number,
-    -- Returns the characters and walking objects that the body touched in its last
-    -- `move`.
-    read get_touches: (self: Sim, me: Handle) -> { Touch },
     -- Returns the characters and walking objects that this object's hit shape touches,
     -- lowest id first. The shape is a capsule of radius `me.hit_radius` around the
     -- line from `me.hit_from` to `me.hit_to`, which are offsets from the feet. It

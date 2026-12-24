@@ -12,13 +12,16 @@
 #include "text/layout.h"
 #include "text/noto_sans.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <optional>
 #include <print>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -58,6 +61,10 @@ interface::Facts make_empty_facts() {
     return {};
 }
 
+record::Value read_nothing(std::uint64_t /*object*/, std::string_view /*name*/) {
+    return {};
+}
+
 // Null unless there is exactly one request and it is a One.
 template <typename One> const One* get_only_request(const std::vector<interface::Request>& asked) {
     return asked.size() == 1 ? std::get_if<One>(&asked.front()) : nullptr;
@@ -67,7 +74,7 @@ std::vector<render::Quad> draw_frame(interface::Host& host,
                                      const interface::Facts& facts = make_empty_facts()) {
     host.reload_if_changed();
     std::vector<render::Quad> drawn;
-    host.draw(facts, 640.0F, 360.0F, 1.0F, drawn);
+    host.draw(facts, read_nothing, 640.0F, 360.0F, 1.0F, drawn);
     return drawn;
 }
 
@@ -201,7 +208,7 @@ return {
     expect(!host.handle_event(given),
            "an event that the entry script does not take is left for the game");
     std::vector<render::Quad> scaled;
-    host.draw(make_empty_facts(), 640.0F, 360.0F, 2.0F, scaled);
+    host.draw(make_empty_facts(), read_nothing, 640.0F, 360.0F, 2.0F, scaled);
     expect(host.get_error().empty() && !scaled.empty() && scaled[0].left == 1.0F &&
                scaled[0].right == 640.0F && scaled[0].bottom == 360.0F,
            "at twice the scale the scripts see half the size, and rectangles lie on whole pixels");
@@ -294,7 +301,7 @@ return {
 )");
     host.reload_if_changed();
     drawn.clear();
-    host.draw(make_empty_facts(), 1280.0F, 720.0F, 2.0F, drawn);
+    host.draw(make_empty_facts(), read_nothing, 1280.0F, 720.0F, 2.0F, drawn);
     expect(host.get_error().empty() && drawn.size() == 6 &&
                drawn[2].weight == drawn[0].weight + 2.0F,
            "an effect has a default size, given in points");
@@ -592,6 +599,30 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
            "gallery.luau draws without errors");
 }
 
+// Two players side by side, one with half of their health.
+void check_health_bars(text::Fonts& fonts, text::FaceId face) {
+    interface::Host main(assets::find("interface"), "main", fonts, face);
+    interface::Facts facts;
+    facts.players = {{.character = 1, .width = 0.5}, {.character = 2, .left = 0.5, .width = 0.5}};
+    const auto count_wide = [&](const interface::ObjectReader& read, float left, float width) {
+        std::vector<render::Quad> drawn;
+        main.draw(facts, read, 1000.0F, 500.0F, 1.0F, drawn);
+        return std::ranges::count_if(drawn, [&](const render::Quad& quad) {
+            return quad.kind == render::Quad::Kind::Fill && quad.top > 400.0F &&
+                   quad.left == left && quad.right - quad.left == width;
+        });
+    };
+    const auto read = [](std::uint64_t object, std::string_view name) {
+        return record::Value(name == "max_health" || object == 1 ? 50.0 : 25.0);
+    };
+    // The bars are 220 wide, around the middle of each half.
+    expect(count_wide(read, 140.0F, 220.0F) == 2 && count_wide(read, 640.0F, 220.0F) == 1 &&
+               count_wide(read, 640.0F, 110.0F) == 1 && main.get_error().empty(),
+           "each player has a health bar, as full as their character's health");
+    expect(count_wide(read_nothing, 140.0F, 220.0F) == 0 && main.get_error().empty(),
+           "there is no health bar without a character");
+}
+
 // The menu during a game, and the one the game starts with.
 void check_menus(text::Fonts& fonts, text::FaceId face) {
     interface::Host main(assets::find("interface"), "main", fonts, face);
@@ -782,6 +813,7 @@ int run() {
     folder.clear();
     check_settings(folder.get_path(), fonts, *face);
     check_own(fonts, *face);
+    check_health_bars(fonts, *face);
     check_menus(fonts, *face);
     check_inventory(fonts, *face);
     return check::print_summary("ersatsz-interfacecheck");

@@ -167,6 +167,7 @@ swap
 take
 tell
 toggle
+travel
 try
 unbind
 unload

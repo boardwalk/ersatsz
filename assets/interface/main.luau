@@ -1,4 +1,4 @@
--- The game's interface: the readout at the top left, and the menus and
+-- The game's interface: the readout at the top left, the health, and the menus and
 -- windows, which each have a file. host.Facts, from src/interface/facts.h, is
 -- what the game tells it each frame.
 
@@ -7,6 +7,7 @@ local settings = require("@settings")
 local ui = require("./ui")
 local controls_panel = require("./controls_panel")
 local game_menu = require("./game_menu")
+local health_bars = require("./health_bars")
 local inventory_panel = require("./inventory_panel")
 local join_panel = require("./join_panel")
 local main_menu = require("./main_menu")
@@ -14,7 +15,7 @@ local settings_panel = require("./settings_panel")
 
 local SIZE = 13
 
-local facts: host.Facts = { frame = 0, status = {}, may_add_player = false, may_leave = false }
+local facts: host.Facts = { frame = 0, status = {}, players = {}, may_add_player = false, may_leave = false }
 
 local function make_readout_lines(): { string }
     local lines: { string } = {}
@@ -111,6 +112,7 @@ local entry: host.Entry = {
         facts = given
         update_readout()
         readout:refresh()
+        health_bars.update(given.players, width, height)
         settings_panel.update()
         controls_panel.update(given.controls)
         local away = settings_panel.is_open() or controls_panel.is_open()

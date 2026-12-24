@@ -2,6 +2,7 @@
 
 #include "assets/assets.h"
 #include "game/simulation_types.h"
+#include "land/land.h"
 #include "places/places.h"
 #include "sim/object.h"
 #include "sim/scripts.h"
@@ -73,6 +74,35 @@ make_object_messages(const places::PlacedSite& site) {
         messages.push_back(std::move(each));
     }
     return messages;
+}
+
+// A spawner of baddies a few metres from a position, on the ground.
+[[nodiscard]] inline PartitionMessage make_spawner_message(const world::Land& land,
+                                                           const world::Position& near) {
+    const world::Cell beside = world::get_cell(world::add_offset(near, {6.0F, 0.0F, 4.0F}));
+    const std::int32_t ground =
+        land::get_ground_height(land, world::make_position({beside.x, 0, beside.z}));
+    const world::Position at = world::make_position(
+        {beside.x, world::divide_down(ground, world::kStepsPerCell) + 1, beside.z});
+    return make_object_message("spawner", at, {{"makes", std::string("baddie")}});
+}
+
+// It belongs to the site, and goes when the site does.
+[[nodiscard]] inline PartitionMessage make_bind_point_message(const world::Land& land,
+                                                              const places::PlacedSite& site) {
+    constexpr float kWidth = 0.5F;
+    constexpr float kHeight = 1.25F;
+    constexpr float kDepth = 0.5F; // below the ground, which may slope
+    const world::Position corner =
+        world::make_position(places::get_bind_point_corner(site.placement.site));
+    const float ground = static_cast<float>(land::get_ground_height(land, corner)) /
+                         static_cast<float>(world::kStepsPerMetre);
+    sim::Values values;
+    sim::set_value(values, sim::kBox, world::Vec3(kWidth, kHeight + kDepth, kWidth));
+    sim::set_value(values, "site", static_cast<double>(site.number));
+    const world::Vec3 up(0.0F, ground - kDepth, 0.0F);
+    return make_object_message("bind_point", world::normalize(world::add_offset(corner, up)),
+                               std::move(values));
 }
 
 // Objects that somebody holds stay with them.

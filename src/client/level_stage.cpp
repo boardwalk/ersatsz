@@ -149,12 +149,45 @@ public:
             }
         }
         facts.status.append_range(state_.connection->get_status());
+        for (const auto& [pane, seat] : std::views::zip(create_panes(seats_.size()), seats_)) {
+            if (state_.connection->get_simulation().has_character(seat->get_character_id())) {
+                facts.players.push_back({
+                    .character = seat->get_character_id(),
+                    .left = static_cast<double>(pane.left),
+                    .top = static_cast<double>(pane.top),
+                    .width = static_cast<double>(pane.width),
+                    .height = static_cast<double>(pane.height),
+                });
+            }
+        }
         facts.may_add_player = joining_.can_add_player();
         if (const Seat* seat = get_inventory_seat()) {
             facts.inventory = seat->get_inventory();
             facts.inventory->whose = seats_.size() > 1 ? seat->get_display_name() : "";
         }
         joining_.fill_facts(facts);
+    }
+
+    [[nodiscard]] record::Value read_object_value(std::uint64_t object,
+                                                  std::string_view name) const override {
+        const sim::Value* value = state_.connection->get_simulation().get_value(object, name);
+        if (value == nullptr) {
+            return {};
+        }
+        if (const bool* boolean = std::get_if<bool>(value)) {
+            return record::Value(*boolean);
+        }
+        if (const double* number = std::get_if<double>(value)) {
+            return record::Value(*number);
+        }
+        if (const auto* text = std::get_if<std::string>(value)) {
+            return record::Value(*text);
+        }
+        if (const auto* other = std::get_if<sim::ObjectRef>(value)) {
+            return record::Value(other->id);
+        }
+        // Nothing needs the other types yet.
+        return {};
     }
 
     [[nodiscard]] bool is_capturing_mouse() const override {

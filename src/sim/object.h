@@ -148,10 +148,10 @@ inline constexpr std::string_view kBox = "box";
 // An object with this value set to true has a body like a character's.
 inline constexpr std::string_view kWalks = "walks";
 
-// The way a body faces along the ground, which its script sets. A portal turns
-// it, and counts itself in kPortalsUsed.
+// The way a body faces along the ground, which its script sets and portals turn,
+// and the count of times that it used a portal or was sent elsewhere.
 inline constexpr std::string_view kFacing = "facing";
-inline constexpr std::string_view kPortalsUsed = "portals_used";
+inline constexpr std::string_view kTravels = "travels";
 
 // The hit shape of an object with a body. See Hits in docs/simulation.md.
 inline constexpr std::string_view kHitFrom = "hit_from";

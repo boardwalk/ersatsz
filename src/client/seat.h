@@ -139,12 +139,12 @@ private:
     [[nodiscard]] const world::Portal*
     find_doorway_ahead(const sim::CharacterView& character) const;
     void follow_character(float seconds);
-    void handle_portal_crossing(const world::Position& feet_before);
+    void handle_travel(const world::Position& feet_before);
     void reset_camera();
     void keep_camera_out_of_walls(const FollowCamera::Subject& followed, float seconds);
     void update_fades(float seconds);
     [[nodiscard]] std::vector<render::Instance>
-    create_lock_instances(const world::Position& view) const;
+    create_object_instances(const world::Position& view) const;
     [[nodiscard]] std::vector<render::Instance>
     create_portal_instances(const world::Position& view) const;
     [[nodiscard]] std::vector<render::Instance>
@@ -177,7 +177,7 @@ private:
     session::Seat seat_;
     sim::CharacterId character_id_;
     // As the current tick began.
-    std::uint32_t portals_before_ = 0;
+    std::uint32_t travels_before_ = 0;
     bool deterministic_;
     bool bot_;
     // Requests for the next tick.

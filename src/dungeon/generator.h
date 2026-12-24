@@ -45,14 +45,12 @@ struct Cutting {
     // One for each kCuttingStep, from west to east.
     std::vector<std::int32_t> wall_tops;
     std::int32_t back_top = 0;
-    world::Cell exit; // the middle of the top of the plinth
-    std::int32_t plinth_bottom = 0;
+    world::Cell exit;         // on the ground
     world::Position approach; // for tests, so not compared
 
     bool operator==(const Cutting& other) const {
         return length == other.length && ramp_top == other.ramp_top &&
-               wall_tops == other.wall_tops && back_top == other.back_top && exit == other.exit &&
-               plinth_bottom == other.plinth_bottom;
+               wall_tops == other.wall_tops && back_top == other.back_top && exit == other.exit;
     }
 };
 

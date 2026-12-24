@@ -386,6 +386,7 @@ struct Host::Scripts {
     std::vector<Box> clips;
     bool wants_text = false;
     std::vector<Request> requests;
+    const ObjectReader* object_reader = nullptr; // only set in a frame
 
     Stamp stamp;
     timing::Deadline next_check;
@@ -464,8 +465,8 @@ struct Host::Scripts {
         logging::log_info(kLog, "started from {}", (folder / (entry + ".luau")).string());
     }
 
-    void draw(const Facts& facts, float width, float height, float scale_,
-              std::vector<render::Quad>& overlay) {
+    void draw(const Facts& facts, const ObjectReader& read_object, float width, float height,
+              float scale_, std::vector<render::Quad>& overlay) {
         quads.clear();
         clips.clear();
         scale = scale_;
@@ -477,7 +478,9 @@ struct Host::Scripts {
             lua_pushnumber(L, static_cast<double>(width / scale));
             lua_pushnumber(L, static_cast<double>(height / scale));
             deadline.emplace(kMaxFrameTime);
+            object_reader = &read_object;
             const int status = lua_pcall(L, 3, 0, 0);
+            object_reader = nullptr;
             deadline.reset();
             if (status == LUA_OK) {
                 error.clear();
@@ -953,6 +956,16 @@ struct Host::Scripts {
         return 3;
     }
 
+    static int get_value(lua_State* L) {
+        const ObjectReader* reader = get_scripts(L).object_reader;
+        if (reader == nullptr) {
+            luaL_error(L, "get_value only works in the frame function");
+        }
+        const auto object = static_cast<std::uint64_t>(luaL_checknumber(L, 1));
+        push_value(L, (*reader)(object, read_text(L, 2)));
+        return 1;
+    }
+
     static void add_modules(lua_State* L) {
         lua_getfield(L, LUA_REGISTRYINDEX, kModules);
         lua_newtable(L);
@@ -973,7 +986,7 @@ struct Host::Scripts {
         lua_CFunction function;
         const char* type;
     };
-    static constexpr std::array<HostFunction, 8> kFunctions = {
+    static constexpr std::array<HostFunction, 9> kFunctions = {
         HostFunction{
             .name = "fill",
             .function = fill,
@@ -1006,6 +1019,11 @@ struct Host::Scripts {
             .name = "set_text_input",
             .function = set_text_input,
             .type = "(wanted: boolean) -> ()",
+        },
+        HostFunction{
+            .name = "get_value",
+            .function = get_value,
+            .type = "(object: number, name: string) -> any",
         },
         HostFunction{
             .name = "request",
@@ -1108,9 +1126,9 @@ void Host::reload_if_changed() {
     }
 }
 
-void Host::draw(const Facts& facts, float width, float height, float scale,
-                std::vector<render::Quad>& overlay) {
-    scripts_->draw(facts, width, height, std::max(scale, 0.01F), overlay);
+void Host::draw(const Facts& facts, const ObjectReader& read_object, float width, float height,
+                float scale, std::vector<render::Quad>& overlay) {
+    scripts_->draw(facts, read_object, width, height, std::max(scale, 0.01F), overlay);
 }
 
 bool Host::handle_event(const Event& event) {

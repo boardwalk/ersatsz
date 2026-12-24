@@ -197,8 +197,8 @@ public:
 
     [[nodiscard]] std::vector<std::pair<ObjectId, world::Position>> find_walkers() const;
     void update_motion(ObjectId id, const world::Position& position, world::Vec3 velocity);
-    // Turns the way an object faces, and counts the portal that it used.
-    void apply_portal_turn(ObjectId id, std::uint8_t quarter_turns);
+    // Turns the way an object faces, and counts the journey in kTravels.
+    void apply_travel(ObjectId id, std::uint8_t quarter_turns);
 
     // Held objects have no position here.
     [[nodiscard]] std::vector<ObjectInfo> get_objects() const;

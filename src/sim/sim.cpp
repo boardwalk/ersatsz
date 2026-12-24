@@ -74,10 +74,12 @@ struct Character {
     std::vector<std::string> held_controls;
     // Its position when the tick began.
     world::Vec3 start;
-    // Set when it has gone through a portal this tick: the turn of the portal,
-    // and its exit if that is over another column.
-    std::optional<std::uint8_t> portal_turns;
-    std::optional<world::Position> portal_exit;
+    // Set when a script sent it somewhere this tick.
+    std::optional<world::Position> destination;
+    // Set when it was sent somewhere or went through a portal this tick: the
+    // portal's turn, and where it goes if that is over another column.
+    std::optional<std::uint8_t> travel_turns;
+    std::optional<world::Position> travel_exit;
 };
 
 // A character on its way to another partition.
@@ -86,7 +88,7 @@ struct CharacterTransfer {
     std::vector<std::string> held_controls;
     std::string body;
     world::Position position;
-    bool through_portal = false;
+    bool travelled = false;
     world::Sector from_column;
 };
 
@@ -171,7 +173,7 @@ public:
         Character& character = add_character(transfer.id, {});
         character.held_controls = transfer.held_controls;
         static_cast<void>(restore_body(*character.body, transfer.body));
-        if (transfer.through_portal) {
+        if (transfer.travelled) {
             const world::Vec3 position = world::get_offset(origin_, transfer.position);
             character.body->SetPosition(convert_to_jolt(position));
         } else {
@@ -393,6 +395,9 @@ public:
         void set_velocity(world::Vec3 velocity) override {
             get_body().SetLinearVelocity(convert_to_jolt(velocity));
         }
+        void travel(const world::Position& position) override {
+            partition_.get_character(id_).destination = world::normalize(position);
+        }
         [[nodiscard]] bool is_on_ground() const override {
             return Partition::is_on_ground(get_character());
         }
@@ -431,9 +436,6 @@ public:
                                                    float radius) const override {
             return partition_.measure_clear_distance(from, offset, radius);
         }
-        [[nodiscard]] std::vector<Touch> get_touches() const override {
-            return partition_.get_touches(get_character());
-        }
         [[nodiscard]] std::vector<ObjectId> find_hits() const override {
             return partition_.hit_shapes_.find_touched(id_, partition_.nearby_bodies_);
         }
@@ -455,7 +457,7 @@ public:
         queries_.begin_tick();
         for (Character& character : characters_) {
             character.start = convert_from_jolt(character.body->GetPosition());
-            character.portal_turns.reset();
+            character.travel_turns.reset();
         }
     }
 
@@ -465,7 +467,7 @@ public:
         physics_.Update(kTickSeconds, 1, &shared_.temp_allocator, &shared_.jobs);
         queries_.finish_tick();
         for (Character& character : characters_) {
-            use_portals(character, character.start);
+            finish_travel(character);
             const auto input = inputs.find(character.id);
             character.held_controls = input == inputs.end() ? std::vector<std::string>()
                                                             : get_held_controls(input->second);
@@ -475,14 +477,14 @@ public:
     // Removes the characters that ended the tick over another column.
     void take_transfers(std::vector<CharacterTransfer>& transfers) {
         for (Character& character : characters_) {
-            const world::Position position = character.portal_exit.value_or(get_feet(character));
+            const world::Position position = character.travel_exit.value_or(get_feet(character));
             if (get_column(position.sector) != column_) {
                 transfers.push_back({
                     .id = character.id,
                     .held_controls = character.held_controls,
                     .body = save_body(*character.body),
                     .position = position,
-                    .through_portal = character.portal_exit.has_value(),
+                    .travelled = character.travel_exit.has_value(),
                     .from_column = column_,
                 });
                 character.body = nullptr;
@@ -527,21 +529,6 @@ private:
         }
         const auto index = static_cast<std::size_t>(solid - solid_bodies_.begin());
         return {CollisionShape::Kind::Object, solid_boxes_[index].id};
-    }
-
-    [[nodiscard]] std::vector<Touch> get_touches(const Character& character) const {
-        std::vector<Touch> touches;
-        for (const JPH::CharacterContact& contact : character.body->GetActiveContacts()) {
-            // Jolt's ids are shorter than ours, so look for the copy with this one.
-            const auto other = std::ranges::find_if(nearby_bodies_, [&](const auto& each) {
-                return each.second->GetID() == contact.mCharacterIDB;
-            });
-            if (contact.mHadCollision && other != nearby_bodies_.end()) {
-                touches.push_back(
-                    {.id = other->first, .normal = convert_from_jolt(contact.mContactNormal)});
-            }
-        }
-        return touches;
     }
 
     [[nodiscard]] ShapePlace get_place(JPH::RMat44Arg transform) const {
@@ -692,16 +679,22 @@ private:
         return JPH::Vec3::sAxisY();
     }
 
-    // Moves the character if its middle passed through a portal this tick.
-    // `before` is its old position.
-    void use_portals(Character& character, world::Vec3 before) const {
-        character.portal_exit.reset();
+    // Moves the character if a script sent it somewhere, or if its middle passed
+    // through a portal this tick.
+    void finish_travel(Character& character) const {
+        character.travel_exit.reset();
+        if (character.destination) {
+            character.body->SetLinearVelocity(JPH::Vec3::sZero());
+            put_at_exit(character, *character.destination, 0);
+            character.destination.reset();
+            return;
+        }
         if (shared_.portals.empty() && placed_portals_.empty()) {
             return;
         }
         const world::Vec3 lift(0.0F, kCharacterHalfHeight + kCharacterRadius, 0.0F);
         const world::Position old_feet = get_feet(character);
-        const world::Position from = world::add_offset(origin_, before + lift);
+        const world::Position from = world::add_offset(origin_, character.start + lift);
         const world::Position to = world::add_offset(old_feet, lift);
         const world::Portal* entered = nullptr;
         const std::vector<world::Portal>& level_portals = shared_.portals;
@@ -719,9 +712,14 @@ private:
         const world::Vec3 velocity = world::rotate_quarters(
             convert_from_jolt(character.body->GetLinearVelocity()), entered->quarter_turns);
         character.body->SetLinearVelocity(convert_to_jolt(velocity));
-        character.portal_turns = entered->quarter_turns;
+        put_at_exit(character, exit, entered->quarter_turns);
+    }
+
+    void put_at_exit(Character& character, const world::Position& exit,
+                     std::uint8_t quarter_turns) const {
+        character.travel_turns = quarter_turns;
         if (get_column(exit.sector) != column_) {
-            character.portal_exit = exit;
+            character.travel_exit = exit;
             return;
         }
         character.body->SetPosition(convert_to_jolt(world::get_offset(origin_, exit)));
@@ -930,8 +928,8 @@ public:
         objects_.end_tick();
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->get_characters()) {
-                if (character.portal_turns) {
-                    objects_.apply_portal_turn(character.id, *character.portal_turns);
+                if (character.travel_turns) {
+                    objects_.apply_travel(character.id, *character.travel_turns);
                 }
             }
         }
@@ -947,7 +945,7 @@ public:
             const world::Sector column = get_column(transfer.position.sector);
             open_partition(column).receive_character(transfer, old_origin);
             column_of_character_[transfer.id] = column;
-            if (transfer.through_portal) {
+            if (transfer.travelled) {
                 crossings_.emplace_back(transfer.from_column, column);
             }
         }
@@ -1313,8 +1311,8 @@ std::uint32_t Simulation::count_falls(CharacterId id) const {
     return state_->get_count(id, kFallsName);
 }
 
-std::uint32_t Simulation::count_portals_used(CharacterId id) const {
-    return state_->get_count(id, kPortalsUsed);
+std::uint32_t Simulation::count_travels(CharacterId id) const {
+    return state_->get_count(id, kTravels);
 }
 
 std::vector<ObjectInfo> Simulation::get_held_objects(ObjectId holder) const {

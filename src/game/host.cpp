@@ -35,7 +35,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 16;
+constexpr std::uint64_t kFormat = 18;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
@@ -845,18 +845,6 @@ void Host::send_all_to_partitions(std::vector<PartitionMessage> messages) {
     }
 }
 
-void Host::add_baddie(const world::Position& near) {
-    if (!level_.land) {
-        return;
-    }
-    const world::Cell beside = world::get_cell(world::add_offset(near, {6.0F, 0.0F, 4.0F}));
-    const std::int32_t ground =
-        land::get_ground_height(*level_.land, world::make_position({beside.x, 0, beside.z}));
-    const world::Position at = world::make_position(
-        {beside.x, world::divide_down(ground, world::kStepsPerCell) + 1, beside.z});
-    send_to_partition(make_object_message("baddie", at, {{"walks", true}}));
-}
-
 Host::~Host() {
     try {
         save();
@@ -1038,7 +1026,10 @@ void Host::join_player(session::ClientId client, const Join& request) {
         }
     } else if (!saved) {
         choose_start(joined);
-        add_baddie(player.start);
+        // The only source of baddies for now.
+        if (all.empty() && level_.land) {
+            send_to_partition(make_spawner_message(*level_.land, player.start));
+        }
         at = player.start;
     }
     absent_trails_.erase(number);
@@ -1288,6 +1279,10 @@ void Host::handle_new_site(std::uint32_t number) {
     world.unsaved_sites.try_emplace(number);
     world.changed_sites.try_emplace(number);
     send_all_to_partitions(make_object_messages(*site));
+    // Only the first site has one, because one at every site would be too many.
+    if (number == 1 && level_.land) {
+        send_to_partition(make_bind_point_message(*level_.land, *site));
+    }
     update_standing_sites();
 }
 

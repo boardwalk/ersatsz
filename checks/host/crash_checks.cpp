@@ -6,11 +6,13 @@
 #include "game/host.h"
 #include "game/messages.h"
 #include "session/server.h"
+#include "sim/ids.h"
 #include "sim/object.h"
 #include "store/store.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -72,6 +74,8 @@ void check_saving_while_playing(const std::shared_ptr<const land::MapLand>& map,
            "a host saves its players each minute, while they play");
 }
 
+namespace {
+
 void check_invalid_requests(const std::shared_ptr<const land::MapLand>& map) {
     std::optional<game::OpenedWorld> opened =
         game::open_world(*map, {.start = {}, .save_folder = {}, .block = 4, .levels = 11});
@@ -100,6 +104,71 @@ void check_invalid_requests(const std::shared_ptr<const land::MapLand>& map) {
     expect(ask("drop", {{"object", object}}), "a host passes on a valid request");
     expect(!ask("drop", {{"object", 5.0}}) && !ask("hurt", {}) && !ask("use", {}),
            "a host ignores invalid requests");
+}
+
+void check_death_far_away(const std::shared_ptr<const land::MapLand>& map) {
+    std::optional<game::OpenedWorld> opened =
+        game::open_world(*map, {.start = {}, .save_folder = {}, .block = 4, .levels = 11});
+    if (!opened) {
+        expect(false, "a world is made to die in");
+        return;
+    }
+    const world::Position away = world::add_offset(opened->level.start, {3000.0F, 0.0F, 0.0F});
+    sim::ObjectsState objects;
+    objects.next_id = sim::IdAllocator::kFirstId + sim::IdAllocator::kBlockSize;
+    // Enough baddies around it to kill it quickly.
+    constexpr std::uint64_t kBaddies = 5;
+    for (std::uint64_t index = 0; index < kBaddies; ++index) {
+        const float angle = 1.25F * static_cast<float>(index);
+        const world::Vec3 beside(1.4F * std::cos(angle), 0.0F, 1.4F * std::sin(angle));
+        objects.objects.push_back({
+            .id = sim::IdAllocator::kFirstId + index,
+            .kind = "baddie",
+            .owner = 0,
+            .position = world::normalize(world::add_offset(away, beside)),
+            .values = {{"walks", true}},
+            .velocity = {},
+        });
+    }
+    opened->state.objects = std::move(objects);
+    session::Server host(
+        game::create_host(std::move(opened->level), std::move(opened->state), map, false));
+    Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 4});
+    far.lag.get_link()->to_host.emplace_back(game::Join{.seat = 1, .character = {}, .name = "Ann"});
+    const auto ticks = [&](int count) {
+        for (int tick = 0; tick < count; ++tick) {
+            far.run_both(host);
+        }
+    };
+    ticks(60);
+    if (far.welcomes.size() != 1) {
+        expect(false, "a distant player joins a world");
+        return;
+    }
+    const sim::CharacterId who = far.welcomes.front().character;
+    const sim::Simulation& simulation = host.get_simulation();
+    const world::Position start = far.welcomes.front().feet;
+    far.lag.get_link()->to_host.emplace_back(game::MoveCharacter{.seat = 1, .feet = away});
+    float furthest = 0.0F;
+    for (int tick = 0; tick < 300; ++tick) {
+        ticks(1);
+        furthest = std::max(furthest, measure_distance(start, simulation.get_character(who).feet));
+    }
+    expect(furthest > 2900.0F && simulation.count_travels(who) == 1 &&
+               measure_distance(start, simulation.get_character(who).feet) < 1.0F,
+           "a character that dies far away goes back to where it started");
+    const sim::Simulation* ahead = far.ahead.get_simulation();
+    expect(far.ahead.get_stats().mismatches == 0 && ahead != nullptr && ahead->has_character(who) &&
+               ahead->count_travels(who) == 1 &&
+               measure_distance(start, ahead->get_character(who).feet) < 1.0F,
+           "its distant client follows it there");
+}
+
+} // namespace
+
+void check_characters(const std::shared_ptr<const land::MapLand>& map) {
+    check_invalid_requests(map);
+    check_death_far_away(map);
 }
 
 } // namespace hostcheck

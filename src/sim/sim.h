@@ -159,7 +159,7 @@ public:
     [[nodiscard]] bool has_character(CharacterId id) const;
     [[nodiscard]] CharacterView get_character(CharacterId id) const;
     [[nodiscard]] std::uint32_t count_falls(CharacterId id) const;
-    [[nodiscard]] std::uint32_t count_portals_used(CharacterId id) const;
+    [[nodiscard]] std::uint32_t count_travels(CharacterId id) const;
     [[nodiscard]] std::vector<ObjectInfo> get_objects() const;
     [[nodiscard]] std::vector<ObjectInfo> get_held_objects(ObjectId holder) const;
     [[nodiscard]] std::vector<Object> copy_held_objects(ObjectId holder) const;

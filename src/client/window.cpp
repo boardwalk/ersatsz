@@ -21,10 +21,13 @@ const logging::Tag kLog("client");
 
 // While a text field has focus, keys that type do nothing else.
 bool is_typing(const interface::Host* host, const SDL_Event& event) {
-    return host != nullptr && host->is_text_wanted() &&
-           (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) &&
-           event.key.key >= SDLK_SPACE && (event.key.key & SDLK_SCANCODE_MASK) == 0 &&
-           event.key.key != SDLK_DELETE;
+    if (host == nullptr || !host->is_text_wanted()) {
+        return false;
+    }
+    return event.type == SDL_EVENT_TEXT_INPUT ||
+           ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) &&
+            event.key.key >= SDLK_SPACE && (event.key.key & SDLK_SCANCODE_MASK) == 0 &&
+            event.key.key != SDLK_DELETE);
 }
 
 // Returns whether the interface used the event.

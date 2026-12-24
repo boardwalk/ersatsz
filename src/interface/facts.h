@@ -207,12 +207,31 @@ template <typename Fields> void describe(Fields& fields, Timing& timing) {
     fields("tick_ms", timing.tick_ms);
 }
 
+// A player here who is in the world. `character` is an id for `get_value`. The
+// rest is their part of the window, which is 1 wide and 1 high.
+struct LocalPlayer {
+    static constexpr std::string_view kType = "LocalPlayer";
+    std::uint64_t character = 0;
+    double left = 0.0;
+    double top = 0.0;
+    double width = 1.0;
+    double height = 1.0;
+};
+template <typename Fields> void describe(Fields& fields, LocalPlayer& player) {
+    fields("character", player.character);
+    fields("left", player.left);
+    fields("top", player.top);
+    fields("width", player.width);
+    fields("height", player.height);
+}
+
 // Optional parts are only there while they are being shown. `frame` is the
 // number that --frames uses.
 struct Facts {
     static constexpr std::string_view kType = "Facts";
     std::uint64_t frame = 0;
     std::vector<std::string> status;
+    std::vector<LocalPlayer> players;
     std::optional<Menu> menu;
     std::optional<Joining> joining;
     std::optional<Inventory> inventory;
@@ -224,6 +243,7 @@ struct Facts {
 template <typename Fields> void describe(Fields& fields, Facts& facts) {
     fields("frame", facts.frame);
     fields("status", facts.status);
+    fields("players", facts.players);
     fields("menu", facts.menu);
     fields("joining", facts.joining);
     fields("inventory", facts.inventory);

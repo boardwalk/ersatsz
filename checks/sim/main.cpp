@@ -7,6 +7,7 @@
 
 #include "bot/walker.h"
 #include "collision_checks.h"
+#include "combat_checks.h"
 #include "common/check.h"
 #include "dungeon/first.h"
 #include "dungeon/generator.h"
@@ -442,10 +443,10 @@ Mismatches compare_from_snapshots(const Site& site, const Journal& journal) {
 }
 
 // The number of portals that a character has gone through.
-double count_portals_used(const sim::Snapshot& snapshot, sim::ObjectId who) {
+double count_travels(const sim::Snapshot& snapshot, sim::ObjectId who) {
     const auto found = std::ranges::find(snapshot.objects.objects, who, &sim::Object::id);
     const sim::Value* used = found != snapshot.objects.objects.end()
-                                 ? sim::find_value(found->values, sim::kPortalsUsed)
+                                 ? sim::find_value(found->values, sim::kTravels)
                                  : nullptr;
     const double* count = used != nullptr ? std::get_if<double>(used) : nullptr;
     return count != nullptr ? *count : 0.0;
@@ -461,7 +462,7 @@ std::vector<std::size_t> find_event_ticks(const Journal& journal) {
         const sim::Snapshot::Character& after = is.characters.front();
         if (count_held_by(was, before.id) != count_held_by(is, after.id) ||
             count_of(was, "door") != count_of(is, "door") ||
-            count_portals_used(was, before.id) != count_portals_used(is, after.id)) {
+            count_travels(was, before.id) != count_travels(is, after.id)) {
             ticks.push_back(tick);
         }
     }
@@ -559,7 +560,7 @@ Walked walk(const world::Level& dungeon, const world::Position& start,
     return {
         .round =
             walker.count_places_reached() >= places.size() && simulation.count_falls(kWho) == 0,
-        .portals = simulation.count_portals_used(kWho),
+        .portals = simulation.count_travels(kWho),
         .doors = count_of(dungeon, "door") - count_of(simulation.save(), "door"),
     };
 }
@@ -706,7 +707,7 @@ bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together
     }
     const float past_door = world::get_offset(door, simulation.get_character(kWho + 1).feet).x;
     if (count_of(end, "door") != 0 || count_on_ground(end, "key") != 0 ||
-        count_held_by(end, second.id) != 0 || count_portals_used(end, second.id) != 0.0 ||
+        count_held_by(end, second.id) != 0 || count_travels(end, second.id) != 0.0 ||
         past_door < 20.0F) {
         std::println(stderr, "ersatsz-simcheck: a door that one character opened is still closed "
                              "to another without the key");
@@ -817,8 +818,7 @@ std::vector<sim::ObjectInfo> find_baddies(const sim::Simulation& simulation) {
     return baddies;
 }
 
-// A baddie 10 m away must come up to a character without pushing it, and go
-// when it is landed on.
+// A baddie 10 m away must come up to a character without pushing it.
 bool check_baddie() {
     constexpr int kTicks = 360;
     constexpr int kMidway = 150;
@@ -869,26 +869,6 @@ bool check_baddie() {
     if (again.hash() != simulation.hash()) {
         std::println(stderr,
                      "ersatsz-simcheck: a baddie moves differently after loading a snapshot");
-        good = false;
-    }
-    // Beside it first, close enough to brush past, and then on its head.
-    float height = 0.0F;
-    const auto drop = [&](float east) {
-        static_cast<void>(simulation.remove_character(kWho));
-        const world::Position lands = find_baddies(simulation).front().position;
-        simulation.add_character(kWho, world::add_offset(lands, {east, 3.0F, 0.0F}));
-        for (int tick = 0; tick < 60 && !find_baddies(simulation).empty(); ++tick) {
-            simulation.step({}, rules);
-            height = world::get_offset(lands, simulation.get_character(kWho).feet).y;
-        }
-        return find_baddies(simulation).empty();
-    };
-    constexpr float kHead = 2.0F * (sim::kCharacterHalfHeight + sim::kCharacterRadius);
-    if (drop(0.75F) || !drop(0.0F) || std::abs(height - kHead) > 0.1F) {
-        std::println(stderr,
-                     "ersatsz-simcheck: a baddie must disappear when a character touches the top "
-                     "of its head, and only then; the feet were {:.2f} m up",
-                     static_cast<double>(height));
         good = false;
     }
     return good;
@@ -1331,7 +1311,7 @@ int run(std::size_t ticks) {
         good = false;
     }
     good = check_ids() && good;
-    good = check_baddie() && good;
+    good = check_baddie() && simcheck::check_combat() && good;
     good = check_ownership() && good;
     good = check_using() && good;
     good = check_site_objects() && good;

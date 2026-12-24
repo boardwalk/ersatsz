@@ -171,8 +171,6 @@ private:
     void set_modes(sim::CharacterId id, std::uint8_t modes);
     void send_to_partition(PartitionMessage message);
     void send_all_to_partitions(std::vector<PartitionMessage> messages);
-    // The only source of baddies for now: one near each new character's start.
-    void add_baddie(const world::Position& near);
     void choose_start(ActivePlayer& active);
     [[nodiscard]] world::Position find_position_beside(const ActivePlayer& active) const;
     void remove_player(session::ClientId client, Seat seat);

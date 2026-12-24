@@ -2,6 +2,7 @@
 
 #include "interface/facts.h"
 #include "interface/requests.h"
+#include "record/value.h"
 #include "render/scene.h"
 #include "text/fonts.h"
 #include "text/layout.h"
@@ -9,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -34,6 +36,9 @@ struct Event {
     bool alt = false;
 };
 
+// Returns null if the object does not have the value.
+using ObjectReader = std::function<record::Value(std::uint64_t object, std::string_view name)>;
+
 class Host {
 public:
     // Starts `entry`.luau in `folder`.
@@ -52,8 +57,8 @@ public:
 
     // Adds to `overlay`. If the scripts fail, shows the error instead. `scale`
     // is the size of a point in pixels.
-    void draw(const Facts& facts, float width, float height, float scale,
-              std::vector<render::Quad>& overlay);
+    void draw(const Facts& facts, const ObjectReader& read_object, float width, float height,
+              float scale, std::vector<render::Quad>& overlay);
 
     // Returns true if the interface used the event, so the game should not see
     // it.

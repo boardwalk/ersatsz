@@ -43,10 +43,9 @@ constexpr std::int32_t kShaftHeight = 72;
 constexpr std::int32_t kCapHeight = 4;
 static_assert(kBaseHeight + kShaftHeight + kCapHeight == kTowerHeight);
 constexpr std::int32_t kTowerOffset = kCuttingHalfWidth + kCuttingWall + 8 + (kBaseWidth / 2);
-// The way out leads to a plinth, a block of stone beside the west end of the
-// cutting.
-constexpr std::int32_t kPlinthOffsetEast = 8;
-constexpr std::int32_t kPlinthOffsetSouth = kCuttingHalfWidth + kCuttingWall + 8;
+// The way out leads to the ground beside the west end of the cutting.
+constexpr std::int32_t kExitOffsetEast = 8;
+constexpr std::int32_t kExitOffsetSouth = kCuttingHalfWidth + kCuttingWall + 8;
 constexpr std::int32_t kApproachDistance = 6;
 // The distance that paths keep from obstacles.
 constexpr std::int32_t kPathMargin = 2;
@@ -217,8 +216,7 @@ bool is_valid(const Site& site) {
         cutting.length > 0 && cutting.length <= kWidest &&
         cutting.wall_tops.size() <= static_cast<std::size_t>(kWidest / dungeon::kCuttingStep) &&
         is_height_valid(cutting.ramp_top) && is_height_valid(cutting.back_top) &&
-        is_height_valid(cutting.plinth_bottom) && is_in_world(cutting.exit) &&
-        std::ranges::all_of(cutting.wall_tops, is_height_valid);
+        is_in_world(cutting.exit) && std::ranges::all_of(cutting.wall_tops, is_height_valid);
     const bool is_tower_valid =
         site.tower.size() <= kMostTower &&
         std::ranges::all_of(site.tower, [&](const world::Box& box) {
@@ -247,17 +245,26 @@ std::vector<world::Box> get_site_obstacles(const Site& site) {
     return obstacles;
 }
 
+// North of the cutting, because the way out is to the south. The tower is
+// further along.
+world::Cell get_bind_point_corner(const Site& site) {
+    constexpr std::int32_t kBeside = 4;
+    const world::Cell entrance = get_entrance(site);
+    return {entrance.x - site.cutting.length, 0,
+            entrance.z - kCuttingHalfWidth - kCuttingWall - kBeside};
+}
+
 world::Box get_site_area(const Site& site) {
     world::Box area = site.envelope;
     for (const world::Box& obstacle : get_site_obstacles(site)) {
         area = join(area, obstacle);
     }
     const world::Cell exit = site.cutting.exit;
-    const world::Box plinth = {
+    const world::Box exit_area = {
         .low = exit - world::Cell(kCuttingHalfWidth, 0, kCuttingHalfWidth),
         .size = {2 * kCuttingHalfWidth, 0, 2 * kCuttingHalfWidth},
     };
-    area = join(area, plinth);
+    area = join(area, exit_area);
     area.low.y = 0;
     area.size.y = 0;
     return area;
@@ -322,11 +329,10 @@ std::optional<Site> make_site(const world::Land& land, const Room& room) {
     const HeightRange back_ground =
         measure_surface(land, {entrance.x, 0, north}, {entrance.x + kCuttingWall, 0, south});
     site.cutting.back_top = get_cell_above(back_ground.high) + kKerb;
-    const world::Cell plinth = {west + kPlinthOffsetEast, 0, entrance.z + kPlinthOffsetSouth};
-    const HeightRange plinth_ground =
-        measure_ground(land, plinth - world::Cell(2, 0, 2), plinth + world::Cell(2, 0, 2), 2);
-    site.cutting.exit = {plinth.x, get_cell_above(plinth_ground.high) + 1, plinth.z};
-    site.cutting.plinth_bottom = get_cell_below(plinth_ground.low) - 2;
+    const world::Cell exit = {west + kExitOffsetEast, 0, entrance.z + kExitOffsetSouth};
+    const HeightRange exit_ground =
+        measure_ground(land, exit - world::Cell(2, 0, 2), exit + world::Cell(2, 0, 2), 2);
+    site.cutting.exit = {exit.x, get_cell_above(exit_ground.high), exit.z};
     const world::Cell approach = {west - kApproachDistance, 0, entrance.z};
     const float approach_height =
         static_cast<float>(get_ground_height(land, approach.x, approach.z)) /

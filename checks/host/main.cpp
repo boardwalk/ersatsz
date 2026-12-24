@@ -1711,9 +1711,10 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
     expect(!game::open_world(*map, setup, &taken) && taken,
            "a world that is open cannot be opened by another host");
     const std::vector<std::string> left_objects = describe_saved_objects(*again->state.store);
-    expect(count_of(left_objects, "baddie") == 3 && count_of(left_objects, "door") >= 2 &&
+    expect(count_of(left_objects, "spawner") == 1 && count_of(left_objects, "bind_point") == 1 &&
+               count_of(left_objects, "door") >= 2 &&
                count_of(left_objects, "key") == count_of(left_objects, "door"),
-           "a world saves a baddie for each new character, and the keys and doors of its sites");
+           "a world saves one spawner, one bind point, and the keys and doors of its sites");
     check_reopened_world(map, setup, std::move(*again), left_objects, left_at);
 }
 
@@ -1826,7 +1827,7 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
                                              .feet = world::add_offset(start, {4.0F, 0.0F, 0.0F}),
                                          }));
     ticks(120, sim::make_push_input(1.0F, 0.0F));
-    expect(host.get_simulation().count_portals_used(one) == 1 &&
+    expect(host.get_simulation().count_travels(one) == 1 &&
                measure_distance(host.get_simulation().get_character(one).feet,
                                 host.get_simulation().get_character(two).feet) < 100.0F,
            "the player goes in at one portal and comes out at the other");
@@ -2288,7 +2289,7 @@ int run(const char* map_path) {
     keep.clear();
     hostcheck::check_saving_while_playing(map, keep.get_path());
     keep.clear();
-    hostcheck::check_invalid_requests(map);
+    hostcheck::check_characters(map);
     check_player_progress(map, keep.get_path());
     keep.clear();
     check_site_range(map);

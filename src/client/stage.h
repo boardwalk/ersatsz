@@ -4,6 +4,7 @@
 #include "interface/facts.h"
 #include "interface/requests.h"
 #include "land/land.h"
+#include "record/value.h"
 #include "render/renderer.h"
 #include "render/scene.h"
 #include "timing/timing.h"
@@ -54,6 +55,12 @@ public:
     }
 
     virtual void fill_facts(interface::Facts& /*facts*/) const {}
+
+    // Returns null if there is no such object or value.
+    [[nodiscard]] virtual record::Value read_object_value(std::uint64_t /*object*/,
+                                                          std::string_view /*name*/) const {
+        return {};
+    }
 
     virtual void handle_request(const interface::Request& /*request*/) {}
 

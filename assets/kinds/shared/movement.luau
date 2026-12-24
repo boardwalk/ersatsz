@@ -18,12 +18,13 @@ export type Moving = {
     ticks_on_ground: number?,
     -- The place its feet go back to after falling out of the world.
     safe_place: types.Place?,
-    -- The count of portals used when safe_place was last set.
-    safe_portals: number?,
+    -- The count of travels when safe_place was last set.
+    safe_travels: number?,
     -- Times it was put back after a fall.
     falls: number?,
-    -- Counted by the simulation.
-    portals_used: number?,
+    -- Times it went through a portal or was sent elsewhere, which the
+    -- simulation counts.
+    travels: number?,
     -- Flying bodies go through everything.
     flying: boolean?,
 }
@@ -126,12 +127,12 @@ function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
     local late_jump = self.late_jump or 0
     local early_jump = self.early_jump or 0
     local jumping = self.jumping == true
-    -- A portal's exit is the new safe place.
+    -- The place where it arrives is the new safe place.
     local safe_place: types.Place = self.safe_place or place
-    if not self.safe_place or self.safe_portals ~= self.portals_used then
+    if not self.safe_place or self.safe_travels ~= self.travels then
         safe_place = place
         self.safe_place = place
-        self.safe_portals = self.portals_used
+        self.safe_travels = self.travels
     end
     -- Left the ground without jumping.
     local stepped_off = not grounded and ticks_on_ground > 0

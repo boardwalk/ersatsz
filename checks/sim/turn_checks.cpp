@@ -243,7 +243,7 @@ public:
                                      sim::CollisionShape::Kind::Hit, &sim::CollisionShape::kind);
     }
     [[nodiscard]] bool is_swinging() const {
-        return simulation_.get_value(kWho, "swing") != nullptr;
+        return simulation_.get_value(kWho, "attack") != nullptr;
     }
     // Counts for each dummy, in order.
     [[nodiscard]] std::vector<double> get_hurts() const {
@@ -430,6 +430,8 @@ bool check_any_input(const std::vector<world::Piece>& floor, const world::Positi
         if (tick % kRefillTicks == 0) {
             lay("baddie", {{"walks", true}});
             lay("key", {{"lock", 1.0}});
+            lay("bind_point", {{"box", world::Vec3(0.5F, 1.25F, 0.5F)}});
+            lay("spawner", {{"makes", std::string("baddie")}});
             lay("door", {{"lock", 1.0}, {"box", world::Vec3(1.0F, 3.0F, 1.0F)}});
         }
         sim::Inputs inputs;

@@ -1,0 +1,225 @@
+#include "combat_checks.h"
+
+#include "game/object_messages.h"
+#include "sim/ids.h"
+#include "sim/input.h"
+#include "sim/sim.h"
+#include "world/level.h"
+#include "world/position.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <optional>
+#include <print>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace simcheck {
+
+namespace {
+
+constexpr sim::CharacterId kWho = 1;
+constexpr double kFullHealth = 50.0;
+constexpr int kSecond = sim::kTicksPerSecond;
+
+// One character on level ground, and a second floor far to the east.
+class Arena {
+public:
+    Arena() : simulation_(make_floors(), {}, {}, {}, game::load_kinds()) {
+        simulation_.add_character(kWho, start_);
+    }
+
+    void step(int ticks, const sim::Input& input = {}) {
+        for (int tick = 0; tick < ticks; ++tick) {
+            simulation_.step({{kWho, input}}, {.characters_collide = true});
+        }
+    }
+    // Holds it for one tick.
+    void push_button(std::string_view name) {
+        step(1);
+        step(1, sim::make_input({name}));
+    }
+    void add_object(std::string kind, world::Vec3 offset, sim::Values values = {}) {
+        const game::PartitionMessage message = game::make_object_message(
+            std::move(kind), world::normalize(get_place(offset)), std::move(values));
+        simulation_.send_to_partition(message.at, message.name, message.values);
+    }
+    // Offsets are from the start.
+    void move_character(world::Vec3 offset) {
+        sim::CharacterObjects objects = simulation_.remove_character(kWho);
+        objects.character.position = world::normalize(get_place(offset));
+        simulation_.add_character(std::move(objects));
+    }
+
+    [[nodiscard]] double get_number(sim::ObjectId id, std::string_view name) const {
+        const sim::Value* value = simulation_.get_value(id, name);
+        const double* number = value != nullptr ? std::get_if<double>(value) : nullptr;
+        return number != nullptr ? *number : 0.0;
+    }
+    [[nodiscard]] double get_health() const {
+        return get_number(kWho, "health");
+    }
+    [[nodiscard]] world::Vec3 get_feet() const {
+        return world::get_offset(start_, simulation_.get_character(kWho).feet);
+    }
+    [[nodiscard]] std::optional<sim::ObjectInfo> find_baddie() const {
+        const std::vector<sim::ObjectInfo> all = simulation_.get_objects();
+        const auto found = std::ranges::find(all, "baddie", &sim::ObjectInfo::kind);
+        return found != all.end() ? std::optional(*found) : std::nullopt;
+    }
+    // The distance of the baddie from an offset, or -1 without a baddie.
+    [[nodiscard]] float measure_baddie(world::Vec3 from) const {
+        const std::optional<sim::ObjectInfo> baddie = find_baddie();
+        if (!baddie) {
+            return -1.0F;
+        }
+        const world::Vec3 to = world::get_offset(start_, baddie->position) - from;
+        return std::hypot(to.x, to.z);
+    }
+    // Swings until the baddie is gone.
+    int count_swings_to_kill() {
+        int swings = 0;
+        while (find_baddie() && swings < 10) {
+            push_button("slot_1");
+            step(kSecond / 2);
+            swings += 1;
+        }
+        return swings;
+    }
+    [[nodiscard]] const sim::Simulation& get_simulation() const {
+        return simulation_;
+    }
+
+private:
+    [[nodiscard]] world::Position get_place(world::Vec3 offset) const {
+        return world::add_offset(start_, offset);
+    }
+    static std::vector<world::Piece> make_floors() {
+        const auto make_floor = [](world::Cell low) {
+            return world::make_grid_piece(world::Shape::Box, {.low = low, .size = {200, 2, 60}},
+                                          world::Surface::Stone, world::Side::East);
+        };
+        return {
+            make_floor(kBase + world::Cell(-20, -2, -30)),
+            make_floor(kBase + world::Cell(1980, -2, -30)),
+        };
+    }
+
+    static constexpr world::Cell kBase{100, 40, 100};
+    world::Position start_ = world::make_position(kBase);
+    sim::Simulation simulation_;
+};
+
+// On the second floor.
+constexpr world::Vec3 kFar(1010.0F, 0.0F, 0.0F);
+
+class Expect {
+public:
+    void operator()(bool right, const char* what) {
+        if (!right) {
+            std::println(stderr, "ersatsz-simcheck: {}", what);
+            good_ = false;
+        }
+    }
+    [[nodiscard]] bool is_good() const {
+        return good_;
+    }
+
+private:
+    bool good_ = true;
+};
+
+void check_death(Expect& expect) {
+    Arena arena;
+    arena.step(10);
+    expect(arena.get_health() == kFullHealth && arena.get_number(kWho, "max_health") == kFullHealth,
+           "a character does not start with full health");
+    arena.add_object("baddie", kFar + world::Vec3(1.2F, 0.0F, 0.0F), {{"walks", true}});
+    arena.move_character(kFar);
+    // From the first harm to the last.
+    int harmed = 0;
+    double lowest = kFullHealth;
+    for (int tick = 0; tick < 20 * kSecond && arena.get_feet().x > 500.0F; ++tick) {
+        arena.step(1);
+        harmed += arena.get_health() < kFullHealth ? 1 : 0;
+        lowest = std::min(lowest, arena.get_health());
+    }
+    expect(lowest == 5.0 && harmed > 8 * kSecond && harmed < 11 * kSecond,
+           "a baddie does not take 5 of 50 points of health each second");
+    expect(std::hypot(arena.get_feet().x, arena.get_feet().z) < 0.1F &&
+               arena.get_health() == kFullHealth && arena.get_simulation().count_travels(kWho) == 1,
+           "a character that dies does not go back to where it started, with full health");
+    // Bind elsewhere, holding a key, and die again.
+    arena.add_object("bind_point", {6.0F, 0.0F, -0.25F}, {{"box", world::Vec3(0.5F, 1.25F, 0.5F)}});
+    arena.add_object("key", {5.0F, 0.0F, 3.0F}, {{"lock", 1.0}});
+    arena.move_character({5.0F, 0.0F, 3.0F});
+    arena.step(2);
+    arena.push_button(sim::kUseControl);
+    arena.move_character({5.0F, 0.0F, 0.0F});
+    arena.step(2);
+    arena.push_button(sim::kUseControl);
+    arena.step(2);
+    arena.move_character(kFar);
+    arena.step(20 * kSecond);
+    const world::Vec3 feet = arena.get_feet();
+    expect(std::hypot(feet.x - 5.0F, feet.z) < 0.1F &&
+               arena.get_simulation().count_travels(kWho) == 2 &&
+               arena.get_simulation().get_held_objects(kWho).size() == 1,
+           "a character that used a bind point does not go back there with what it holds");
+}
+
+void check_healing(Expect& expect) {
+    Arena arena;
+    arena.add_object("baddie", {1.2F, 0.0F, 0.0F}, {{"walks", true}});
+    while (arena.get_health() != 35.0 && arena.get_simulation().get_tick() < 600) {
+        arena.step(1);
+    }
+    arena.move_character(kFar);
+    arena.step((5 * kSecond) - 5);
+    expect(arena.get_health() == 35.0, "health comes back too soon, or is not lost");
+    arena.step(kSecond + 5);
+    expect(std::abs(arena.get_health() - 40.0) <= 1.0,
+           "5 points of health do not come back a second");
+    arena.step(5 * kSecond);
+    expect(arena.get_health() == kFullHealth, "health does not come back in full");
+}
+
+void check_baddie_life(Expect& expect) {
+    Arena arena;
+    const world::Vec3 home(1.5F, 0.0F, 0.0F);
+    arena.add_object("spawner", home, {{"makes", std::string("baddie")}});
+    arena.step(5);
+    expect(arena.measure_baddie(home) >= 0.0F, "a spawner does not make a baddie");
+    expect(arena.count_swings_to_kill() == 3, "a baddie does not go after three swings");
+    arena.step(18 * kSecond);
+    expect(!arena.find_baddie(), "a spawner makes the next baddie too soon");
+    arena.step(3 * kSecond);
+    expect(arena.find_baddie().has_value(), "a spawner does not make another baddie");
+    // Lead it away.
+    float furthest = 0.0F;
+    for (int metres = 5; metres <= 60; ++metres) {
+        arena.move_character({static_cast<float>(metres), 0.0F, 0.0F});
+        arena.step(kSecond / 2);
+        furthest = std::max(furthest, arena.measure_baddie(home));
+    }
+    expect(furthest > 15.0F && furthest < 31.0F, "a baddie does not follow, or goes too far");
+    arena.step(15 * kSecond);
+    const float back = arena.measure_baddie(home);
+    expect(back >= 0.0F && back < 1.5F, "a baddie does not go home");
+}
+
+} // namespace
+
+bool check_combat() {
+    Expect expect;
+    check_death(expect);
+    check_healing(expect);
+    check_baddie_life(expect);
+    return expect.is_good();
+}
+
+} // namespace simcheck

@@ -9,11 +9,6 @@
 // The body of a character or walking object, for the script that moves it.
 namespace sim {
 
-struct Touch {
-    ObjectId id = 0;
-    world::Vec3 normal; // away from the other body
-};
-
 class Body {
 public:
     Body() = default;
@@ -29,6 +24,7 @@ public:
 
     [[nodiscard]] virtual world::Vec3 get_velocity() const = 0;
     virtual void set_velocity(world::Vec3 velocity) = 0;
+    virtual void travel(const world::Position& position) = 0; // anywhere, as the tick ends
 
     [[nodiscard]] virtual bool is_on_ground() const = 0;
     // Straight up in the air, and on ground too steep to stand on.
@@ -50,8 +46,6 @@ public:
     [[nodiscard]] virtual float measure_clear_distance(const world::Position& from,
                                                        world::Vec3 offset, float radius) const = 0;
 
-    // From its last move.
-    [[nodiscard]] virtual std::vector<Touch> get_touches() const = 0;
     // Those its hit shape touched when the tick began.
     [[nodiscard]] virtual std::vector<ObjectId> find_hits() const = 0;
 };

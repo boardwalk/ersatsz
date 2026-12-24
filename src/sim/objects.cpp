@@ -1083,7 +1083,7 @@ std::vector<std::pair<ObjectId, world::Position>> Objects::find_walkers() const 
     return walkers;
 }
 
-void Objects::apply_portal_turn(ObjectId id, std::uint8_t quarter_turns) {
+void Objects::apply_travel(ObjectId id, std::uint8_t quarter_turns) {
     Object* found = find_object(id);
     if (found == nullptr) {
         return;
@@ -1094,9 +1094,9 @@ void Objects::apply_portal_turn(ObjectId id, std::uint8_t quarter_turns) {
             sim::set_value(found->values, name, world::rotate_quarters(*way, quarter_turns));
         }
     }
-    const Value* used = find_value(found->values, kPortalsUsed);
-    const double* count = used != nullptr ? std::get_if<double>(used) : nullptr;
-    sim::set_value(found->values, kPortalsUsed, (count != nullptr ? *count : 0.0) + 1.0);
+    const Value* before = find_value(found->values, kTravels);
+    const double* count = before != nullptr ? std::get_if<double>(before) : nullptr;
+    sim::set_value(found->values, kTravels, (count != nullptr ? *count : 0.0) + 1.0);
 }
 
 void Objects::update_motion(ObjectId id, const world::Position& position, world::Vec3 velocity) {

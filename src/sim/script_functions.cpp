@@ -349,6 +349,12 @@ int set_body_place(lua_State* L) {
     return 0;
 }
 
+// sim:travel(self, place)
+int travel(lua_State* L) {
+    get_body(L).travel(get_place(L, 3));
+    return 0;
+}
+
 // sim:get_place(object)
 int get_object_place(lua_State* L) {
     const Turn& turn = get_turn(L);
@@ -385,21 +391,6 @@ int measure_clear(lua_State* L) {
     lua_pushnumber(
         L, static_cast<double>(get_body(L).measure_clear_distance(
                get_place(L, 3), get_vector(L, 4), static_cast<float>(luaL_checknumber(L, 5)))));
-    return 1;
-}
-
-// sim:get_touches(self)
-int get_touches(lua_State* L) {
-    const std::vector<Touch> touches = get_body(L).get_touches();
-    lua_createtable(L, static_cast<int>(touches.size()), 0);
-    for (const auto& [index, touch] : std::views::enumerate(touches)) {
-        lua_createtable(L, 0, 2);
-        push_object(L, touch.id);
-        lua_setfield(L, -2, "object");
-        push_vector(L, touch.normal);
-        lua_setfield(L, -2, "normal");
-        lua_rawseti(L, -2, static_cast<int>(index) + 1);
-    }
     return 1;
 }
 
@@ -564,7 +555,15 @@ constexpr std::array<ScriptFunction, 30> kFunctions = {
         .name = "set_place",
         .function = set_body_place,
         .type = "(self: Sim, me: Handle, place: Place) -> ()",
-        .about = "Puts the body's feet at a place, through anything in the way.",
+        .about = "Puts the body's feet at a place, through anything in the way. Use `travel` for\n"
+                 "a place that is not close by.",
+    },
+    ScriptFunction{
+        .name = "travel",
+        .function = travel,
+        .type = "(self: Sim, me: Handle, place: Place) -> ()",
+        .about = "Sends the body to a place anywhere in the world, at rest, when the tick ends.\n"
+                 "Adds 1 to `me.travels`, as going through a portal does.",
     },
     ScriptFunction{
         .name = "find_ground",
@@ -578,13 +577,6 @@ constexpr std::array<ScriptFunction, 30> kFunctions = {
         .type = "(self: Sim, me: Handle, from: Place, offset: vector, radius: number) -> number",
         .about = "Returns how many metres a ball can move along an offset before it hits the\n"
                  "ground or a wall.",
-    },
-    ScriptFunction{
-        .name = "get_touches",
-        .function = get_touches,
-        .type = "(self: Sim, me: Handle) -> { Touch }",
-        .about = "Returns the characters and walking objects that the body touched in its last\n"
-                 "`move`.",
     },
     ScriptFunction{
         .name = "find_hits",

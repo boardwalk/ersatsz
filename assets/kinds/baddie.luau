@@ -1,40 +1,113 @@
--- A baddie. It follows the nearest character within sight, but does no harm.
--- Landing on its head destroys it, and so does hurting it.
+-- A baddie. It walks up to the nearest character in sight and strikes at it
+-- about once a second, after a moment in which one can step aside. It does not
+-- go far from its home.
 
 local types = require("@sim")
+local attack = require("./shared/attack")
+local health = require("./shared/health")
 local movement = require("./shared/movement")
+
+type Baddie = movement.Moving & attack.Attacking & health.Living & {
+    -- The place that it goes back to.
+    home: types.Place?,
+}
+type Self = types.Self<Baddie>
 
 local SIGHT = 12 -- metres
 local SPEED = 3 -- metres a second
 local CLOSE = 1.2 -- metres
+-- It leaves characters alone that are further than this from its home.
+local MAX_FROM_HOME = 30 -- metres
+local AT_HOME = 1 -- metres
+
+local MAX_HEALTH = 30 -- three swings
+
+local function is_target(other: types.Object): boolean
+    return other.kind == "character" and not other.flying
+end
+
+local STRIKE: attack.Style = {
+    ticks = 60,
+    first = 25,
+    last = 30,
+    side = 0,
+    length = 1.3,
+    radius = 0.3,
+    damage = 5,
+    is_target = is_target,
+}
+-- It strikes at characters this near, in metres.
+local STRIKE_REACH = 1.6
+local STRIKE_HEIGHT = 1.2
+
+local NO_PUSH = vector.create(0, 0, 0)
 
 local function get_ground_distance(to: vector): number
     return math.sqrt(to.x * to.x + to.z * to.z)
 end
 
-local baddie: types.Kind<movement.Moving> = {
+-- Returns the offset to the nearest character that it goes after.
+local function find_target(self: Self, sim: types.Sim, from_home: vector): vector?
+    local nearest: vector?
+    for _, other in sim:find_near(self, SIGHT) do
+        if is_target(other) then
+            local to = sim:get_offset(self, other)
+            if
+                get_ground_distance(from_home + to) <= MAX_FROM_HOME
+                and (not nearest or get_ground_distance(to) < get_ground_distance(nearest))
+            then
+                nearest = to
+            end
+        end
+    end
+    return nearest
+end
+
+-- Returns the push to walk along an offset, until it is within `close` metres.
+local function get_push(to: vector, close: number): vector
+    local distance = get_ground_distance(to)
+    if distance <= close then
+        return NO_PUSH
+    end
+    local pace = SPEED / movement.RUN_SPEED / distance
+    return vector.create(to.x * pace, 0, to.z * pace)
+end
+
+local baddie: types.Kind<Baddie> = {
     step = function(self, sim)
-        for _, message in sim:get_messages(self) do
-            if message.what == "hurt" or message.what == "landed_on" then
-                sim:destroy(self)
-                return
-            end
+        health.take_damage(self, sim, MAX_HEALTH)
+        if self.health == 0 then
+            sim:destroy(self)
+            return
         end
-        local nearest: vector? -- the offset to the nearest character
-        for _, other in sim:find_near(self, SIGHT) do
-            if other.kind == "character" then
-                local to = sim:get_offset(self, other)
-                if not nearest or get_ground_distance(to) < get_ground_distance(nearest) then
-                    nearest = to
-                end
-            end
+        local place = sim:get_place(self)
+        -- It has no body in its first turn after waking up.
+        if not place or not sim:has_body(self) then
+            return
         end
-        local push = vector.create(0, 0, 0)
-        if nearest and get_ground_distance(nearest) > CLOSE then
-            local pace = SPEED / movement.RUN_SPEED / get_ground_distance(nearest)
-            push = vector.create(nearest.x * pace, 0, nearest.z * pace)
+        local home: types.Place = self.home or place
+        if not self.home then
+            self.home = home
+        end
+        local from_home = sim:get_place_offset(home, place)
+        local target = find_target(self, sim, from_home)
+        local push = NO_PUSH
+        -- It stands still until the strike is over, and keeps facing the same way.
+        if (self.attack or STRIKE.last) >= STRIKE.last then
+            push = if target then get_push(target, CLOSE) else get_push(-from_home, AT_HOME)
+        end
+        local near = target ~= nil
+            and get_ground_distance(target) <= STRIKE_REACH
+            and math.abs(target.y) <= STRIKE_HEIGHT
+        if target and near and not self.attack then
+            local distance = get_ground_distance(target)
+            if distance > 0 then
+                self.facing = vector.create(target.x / distance, 0, target.z / distance)
+            end
+            push = NO_PUSH
         end
         movement.step(self, sim, { push = push, jump = false, jump_pressed = false, down = false })
+        attack.step(self, sim, STRIKE, near)
     end,
 }
 

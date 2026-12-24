@@ -53,4 +53,4 @@ What is outside the envelope depends only on the envelope, not on the seed. So t
 - **In a field:** a dungeon without land gets rock all around, a field on top, and a trench with a ramp down to the entrance. The rock outside the envelope is made as separate pieces.
 - **Under the land:** a `Cutting` leads down to the entrance. It is 4 m wide and open to the sky, with a ramp, a floor of stone, and walls that follow the height of the ground. The surface of the land above it has to be removed (`Land::holes`).
 
-The exit is a portal in the goal room. It leads to a plinth outside, near the entrance.
+The exit is a portal in the goal room. It leads to the ground outside, near the entrance.

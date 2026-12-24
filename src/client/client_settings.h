@@ -16,6 +16,7 @@ extern const settings::Number kSharpening;
 extern const settings::Boolean kHdr;
 extern const settings::Number kLandLevels;
 extern const settings::Choice<DebugView> kDebugView;
+extern const settings::Boolean kMarkers;
 extern const settings::Number kInterfaceScale;
 extern const settings::Boolean kReadout;
 
