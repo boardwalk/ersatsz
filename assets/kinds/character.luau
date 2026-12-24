@@ -6,6 +6,7 @@
 local types = require("@sim")
 local attack = require("./shared/attack")
 local health = require("./shared/health")
+local looks = require("./shared/looks")
 local movement = require("./shared/movement")
 
 type Character = movement.Moving & attack.Attacking & health.Living & {
@@ -214,6 +215,8 @@ local function step_health(self: Self, sim: types.Sim): boolean
     return false
 end
 
+local COLOR = vector.create(0.22, 0.72, 0.30)
+
 local character: types.Kind<Character> = {
     -- Choices that the player makes in a panel.
     requests = {
@@ -249,6 +252,9 @@ local character: types.Kind<Character> = {
             down = sim:is_held(self, "down"),
         })
         attack.step(self, sim, SWING, sim:is_pressed(self, "slot_1"))
+    end,
+    look = function()
+        return looks.make_body(COLOR)
     end,
 }
 

@@ -152,6 +152,8 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 - **Characters cannot push each other or walking objects.** They are solid to each other. Whether they should push, or stand on each other, has not been tried in play.
 - **Baddies come from one spawner:** it is a few metres from where a world's first character starts (`make_spawner_message`). Sites have none, and neither do single levels.
 - **A baddie does not show that it winds up, strikes or is hurt,** and it vanishes in one instant. Only the debug view `collisions` shows the strike.
+- **`Simulation::get_objects` makes and sorts a new list of every object each time.** Drawing calls it several times a frame, and once more each tick. The user wants this fixed soon, and is thinking of a review of all needless copies and allocations (2026-12-24).
+- **Nothing stops a script of a kind from keeping state in a variable of its own.** Only the values of an object are saved, sent and rolled back, so such a script would make machines differ, and a `look` would go out of date.
 - **Nothing confirms that a bind point was used.** The user wants an animation or something like it one day (2026-12-24), and no saved value for it.
 - **One can stand on a baddie's head,** where neither can hit the other: the swing passes above it, and it does not strike upwards (measured 2026-12-24).
 - **A baddie walks home in a straight line,** so anything in the way can hold it up. Its spawner does not mind.

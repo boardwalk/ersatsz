@@ -14,6 +14,7 @@
 #include "dungeon/room_designs.h"
 #include "game/object_messages.h"
 #include "land/land.h"
+#include "look_checks.h"
 #include "physics/runtime.h"
 #include "sim/hash.h"
 #include "sim/ids.h"
@@ -1311,7 +1312,7 @@ int run(std::size_t ticks) {
         good = false;
     }
     good = check_ids() && good;
-    good = check_baddie() && simcheck::check_combat() && good;
+    good = check_baddie() && simcheck::check_combat() && simcheck::check_looks() && good;
     good = check_ownership() && good;
     good = check_using() && good;
     good = check_site_objects() && good;

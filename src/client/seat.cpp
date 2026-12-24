@@ -24,26 +24,9 @@ namespace {
 
 const logging::Tag kLog("client.seat");
 
-constexpr render::Color kNose{0.80F, 0.95F, 0.80F};
 // The name of the control that says where the camera points.
 constexpr std::string_view kCameraControl = "camera";
 constexpr render::Color kShadow{0.012F, 0.012F, 0.016F};
-// The colours of doors and their keys, by lock.
-constexpr std::array kLockColours = {
-    render::Color{0.80F, 0.16F, 0.14F},
-    render::Color{0.16F, 0.36F, 0.85F},
-    render::Color{0.70F, 0.25F, 0.75F},
-};
-constexpr render::Color kBindPointColour{0.20F, 0.70F, 0.66F};
-constexpr float kKeySize = 0.2F;
-
-// Marks the object the player would use.
-render::Color brighten(const render::Color& color) {
-    constexpr float kToWhite = 0.55F;
-    const auto toward = [](float part) { return part + ((1.0F - part) * kToWhite); };
-    return {toward(color.r), toward(color.g), toward(color.b)};
-}
-constexpr float kKeyHeight = 0.8F;
 
 std::string format_value(const sim::Value& value) {
     if (const bool* boolean = std::get_if<bool>(&value)) {
@@ -193,7 +176,7 @@ Seat::Seat(StageState& state, const game::Welcome& welcome, bool can_fly)
       level_(state.level), portals_(state.portals), seat_(welcome.seat),
       character_id_(welcome.character), deterministic_(state.deterministic), bot_(state.bot),
       start_(welcome.start), focus_(world::add_offset(level_.start, {0.0F, kFocusHeight, 0.0F})),
-      can_fly_(can_fly), capsule_(state.capsule), cube_(state.cube), sphere_(state.sphere),
+      can_fly_(can_fly), cube_(state.cube), sphere_(state.sphere),
       screen_bit_(allocate_view_bits(state)), through_bit_(screen_bit_ + 1),
       map_bit_(screen_bit_ + 2),
       meshes_(view::add_view_meshes(state.renderer, state.level, state.level_meshes,
@@ -421,7 +404,7 @@ render::Scene Seat::build_scene() const {
     std::vector<render::Instance> others = create_object_instances(view);
     others.append_range(create_other_characters(view));
     if (kMarkers.get()) {
-        others.append_range(create_markers(connection_->get_simulation(), portals_, view, cube_));
+        others.append_range(create_markers(state_, view));
     }
     others_.update(set_origin(std::move(others), scene.origin));
     doorways_.update(set_origin(create_portal_instances(view), scene.origin));
@@ -668,7 +651,8 @@ std::vector<render::Instance> Seat::create_other_characters(const world::Positio
         const world::Position feet =
             jumped ? other.latest.feet
                    : world::add_offset(other.previous.feet, step * std::min(tick_fraction_, 1.0F));
-        instances.append_range(create_body_instances(view, feet, other.latest.facing, other.color));
+        instances.append_range(create_look_instances(state_, state_.looks.find_look(other.id), view,
+                                                     feet, other.latest.facing));
     }
     return instances;
 }
@@ -969,39 +953,22 @@ void Seat::update_fades(float seconds) {
                   [](const FadingSite& appearing) { return appearing.progress >= 1.0F; });
 }
 
-// Doors that are shut and keys that nobody holds, coloured by lock.
+// The objects that lie in the world. Those with bodies move, and are drawn
+// apart.
 std::vector<render::Instance> Seat::create_object_instances(const world::Position& view) const {
     std::vector<render::Instance> instances;
     const sim::Simulation& simulation = connection_->get_simulation();
     const sim::ObjectId usable = find_usable_object().value_or(0);
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
-        const bool is_key = object.kind == "key";
-        const bool is_bind_point = object.kind == "bind_point";
-        if ((!is_key && !is_bind_point && object.kind != "door") || object.owner != 0) {
+        if (object.owner != 0 || simulation.has_character(object.id)) {
             continue;
         }
-        const sim::Value* lock = simulation.get_value(object.id, "lock");
-        const double* number = lock != nullptr ? std::get_if<double>(lock) : nullptr;
-        const sim::Value* box = simulation.get_value(object.id, sim::kBox);
-        const auto* size = box != nullptr ? std::get_if<world::Vec3>(box) : nullptr;
-        if ((number == nullptr && !is_bind_point) || (size == nullptr && !is_key)) {
-            continue;
+        std::vector<render::Instance> parts =
+            create_look_instances(state_, state_.looks.find_look(object.id), view, object.position);
+        if (object.id == usable) {
+            brighten(parts);
         }
-        // Each lock of a dungeon has its own colour.
-        const render::Color plain =
-            is_bind_point
-                ? kBindPointColour
-                : kLockColours.at(static_cast<std::uint64_t>(*number) % kLockColours.size());
-        const render::Color color = object.id == usable ? brighten(plain) : plain;
-        const world::Vec3 half = is_key ? world::Vec3(kKeySize, kKeySize, kKeySize) : *size * 0.5F;
-        const world::Position middle =
-            world::add_offset(object.position, is_key ? world::Vec3(0.0F, kKeyHeight, 0.0F) : half);
-        instances.push_back({
-            .mesh = cube_,
-            .transform = render::make_transform(convert_to_render(world::get_offset(view, middle)),
-                                                {}, convert_to_render(half)),
-            .color = color,
-        });
+        instances.append_range(std::move(parts));
     }
     return instances;
 }
@@ -1016,39 +983,10 @@ std::vector<render::Instance> Seat::create_portal_instances(const world::Positio
     return instances;
 }
 
-namespace {
-
-// Turns the x axis to a direction along the ground, using half-angle formulas.
-render::Quat make_turn(world::Vec3 way) {
-    const float half_cos = std::sqrt(std::max(0.0F, (1.0F + way.x) * 0.5F));
-    const float half_sin = std::sqrt(std::max(0.0F, (1.0F - way.x) * 0.5F));
-    return {0.0F, way.z > 0.0F ? -half_sin : half_sin, 0.0F, half_cos};
-}
-
-} // namespace
-
-// A capsule, and a nose that shows the facing.
 std::vector<render::Instance> Seat::create_body_instances(const world::Position& view,
                                                           const world::Position& feet,
-                                                          world::Vec3 facing,
-                                                          render::Color color) const {
-    const render::Vec3 at = convert_to_render(world::get_offset(view, feet));
-    const render::Vec3 whole(1.0F, 1.0F, 1.0F);
-    const render::Vec3 middle = at + convert_to_render(kMiddle);
-    const render::Vec3 nose =
-        at + (convert_to_render(facing) * 0.36F) + render::Vec3(0.0F, 1.2F, 0.0F);
-    return {
-        {
-            .mesh = capsule_,
-            .transform = render::make_transform(middle, {}, whole),
-            .color = color,
-        },
-        {
-            .mesh = cube_,
-            .transform = render::make_transform(nose, make_turn(facing), whole * 0.11F),
-            .color = kNose,
-        },
-    };
+                                                          world::Vec3 facing) const {
+    return create_look_instances(state_, state_.looks.find_look(character_id_), view, feet, facing);
 }
 
 // Builds instances with `parts` for this frame and the last, so that they
@@ -1095,7 +1033,7 @@ Seat::create_character_parts(const world::Position& view,
                              const sim::CharacterView& character) const {
     const render::Vec3 feet = convert_to_render(world::get_offset(view, character.feet));
     std::vector<render::Instance> instances =
-        create_body_instances(view, character.feet, character.facing, kCharacterColor);
+        create_body_instances(view, character.feet, character.facing);
     constexpr float kFrom = 0.3F;
     const world::Position knee = world::add_offset(character.feet, {0.0F, kFrom, 0.0F});
     if (const std::optional<float> drop =

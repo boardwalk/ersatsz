@@ -140,7 +140,7 @@ LINE_CEILINGS = {
     "src/game/host.cpp": 1500,
     "checks/sim/main.cpp": 1400,
     "src/dungeon/generator.cpp": 1400,
-    "src/client/seat.cpp": 1250,
+    "src/client/seat.cpp": 1200,
     "src/sim/objects.cpp": 1250,
     "src/interface/host.cpp": 1150,
     "src/land/map_land.cpp": 1150,

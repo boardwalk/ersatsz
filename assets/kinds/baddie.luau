@@ -5,6 +5,7 @@
 local types = require("@sim")
 local attack = require("./shared/attack")
 local health = require("./shared/health")
+local looks = require("./shared/looks")
 local movement = require("./shared/movement")
 
 type Baddie = movement.Moving & attack.Attacking & health.Living & {
@@ -73,6 +74,8 @@ local function get_push(to: vector, close: number): vector
     return vector.create(to.x * pace, 0, to.z * pace)
 end
 
+local COLOR = vector.create(0.78, 0.16, 0.14)
+
 local baddie: types.Kind<Baddie> = {
     step = function(self, sim)
         health.take_damage(self, sim, MAX_HEALTH)
@@ -108,6 +111,9 @@ local baddie: types.Kind<Baddie> = {
         end
         movement.step(self, sim, { push = push, jump = false, jump_pressed = false, down = false })
         attack.step(self, sim, STRIKE, near)
+    end,
+    look = function()
+        return looks.make_body(COLOR)
     end,
 }
 

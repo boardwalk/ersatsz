@@ -1,5 +1,6 @@
 #include "combat_checks.h"
 
+#include "expect.h"
 #include "game/object_messages.h"
 #include "sim/ids.h"
 #include "sim/input.h"
@@ -9,9 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <optional>
-#include <print>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -116,22 +115,6 @@ private:
 
 // On the second floor.
 constexpr world::Vec3 kFar(1010.0F, 0.0F, 0.0F);
-
-class Expect {
-public:
-    void operator()(bool right, const char* what) {
-        if (!right) {
-            std::println(stderr, "ersatsz-simcheck: {}", what);
-            good_ = false;
-        }
-    }
-    [[nodiscard]] bool is_good() const {
-        return good_;
-    }
-
-private:
-    bool good_ = true;
-};
 
 void check_death(Expect& expect) {
     Arena arena;

@@ -2,6 +2,7 @@
 -- removes both the door and the key.
 
 local types = require("@sim")
+local looks = require("./shared/looks")
 
 type Door = {
     -- Its size in metres.
@@ -32,6 +33,9 @@ local door: types.Kind<Door> = {
             sim:destroy(key)
             sim:destroy(self)
         end
+    end,
+    look = function(self)
+        return looks.make_box(self.box, looks.get_lock_color(self.lock))
     end,
 }
 

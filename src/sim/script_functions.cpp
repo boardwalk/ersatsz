@@ -30,19 +30,7 @@ namespace {
 
 constexpr int kPlaceTag = 1;
 
-Turn& get_turn(lua_State* L) {
-    // Coroutines have their own state, so look in the main one.
-    auto* turn = static_cast<Turn*>(lua_getthreaddata(lua_mainthread(L)));
-    if (turn == nullptr) {
-        luaL_error(L, "only the step and used functions of a kind can do this");
-    }
-    return *turn;
-}
-
-ObjectId get_object(lua_State* L, int index) {
-    luaL_checktype(L, index, LUA_TLIGHTUSERDATA);
-    return static_cast<ObjectId>(reinterpret_cast<std::uintptr_t>(lua_tolightuserdata(L, index)));
-}
+} // namespace
 
 void push_value(lua_State* L, const Value& value) {
     if (const bool* boolean = std::get_if<bool>(&value)) {
@@ -61,6 +49,22 @@ void push_value(lua_State* L, const Value& value) {
     } else {
         lua_pushnil(L);
     }
+}
+
+namespace {
+
+Turn& get_turn(lua_State* L) {
+    // Coroutines have their own state, so look in the main one.
+    auto* turn = static_cast<Turn*>(lua_getthreaddata(lua_mainthread(L)));
+    if (turn == nullptr) {
+        luaL_error(L, "only the step and used functions of a kind can do this");
+    }
+    return *turn;
+}
+
+ObjectId get_object(lua_State* L, int index) {
+    luaL_checktype(L, index, LUA_TLIGHTUSERDATA);
+    return static_cast<ObjectId>(reinterpret_cast<std::uintptr_t>(lua_tolightuserdata(L, index)));
 }
 
 Value get_value(lua_State* L, int index) {

@@ -116,6 +116,27 @@ public:
     virtual void send_to_world(std::string name, Values values) = 0;
 };
 
+enum class LookShape : std::uint8_t { Box, Capsule };
+
+// `middle` is from the object's position. With a body, x is the way it faces.
+struct LookPart {
+    LookShape shape = LookShape::Box;
+    world::Vec3 size;
+    world::Vec3 middle;
+    world::Vec3 color; // red, green and blue
+
+    bool operator==(const LookPart&) const = default;
+};
+
+// Says how to draw an object. The simulation never uses it.
+struct Look {
+    std::vector<LookPart> parts;
+    // Read by the `look` function, with nothing for a missing one.
+    Values read_values;
+};
+
+[[nodiscard]] bool is_look_current(const Look& look, const Values& values);
+
 class Kind {
 public:
     Kind() = default;
@@ -132,6 +153,11 @@ public:
     }
     // The turn of an object that `user` uses, with another object or zero.
     virtual void use(Turn& /*turn*/, ObjectId /*user*/, ObjectId /*with*/) const {}
+
+    // Only for drawing. Returns nothing for a kind that does not say.
+    [[nodiscard]] virtual std::optional<Look> get_look(const Values& /*values*/) const {
+        return std::nullopt;
+    }
 
     [[nodiscard]] virtual const RequestTypes& get_request_types() const {
         static const RequestTypes none;

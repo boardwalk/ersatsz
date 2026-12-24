@@ -24,6 +24,8 @@ struct ScriptFunction {
 // followed.
 void push_object(lua_State* L, ObjectId id);
 
+void push_value(lua_State* L, const Value& value);
+
 // Makes `object.NAME` read and set an object's values. Call before
 // luaL_sandbox.
 void add_object_fields(lua_State* L);

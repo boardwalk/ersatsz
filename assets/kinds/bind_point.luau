@@ -2,15 +2,21 @@
 -- its health runs out.
 
 local types = require("@sim")
+local looks = require("./shared/looks")
 
 type BindPoint = {
     -- Its size in metres.
     box: vector,
 }
 
+local COLOR = vector.create(0.20, 0.70, 0.66)
+
 local bind_point: types.Kind<BindPoint> = {
     used = function(_self, sim, who)
         sim:send(who, "bind")
+    end,
+    look = function(self)
+        return looks.make_box(self.box, COLOR)
     end,
 }
 

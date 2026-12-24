@@ -147,9 +147,9 @@ private:
     create_object_instances(const world::Position& view) const;
     [[nodiscard]] std::vector<render::Instance>
     create_portal_instances(const world::Position& view) const;
-    [[nodiscard]] std::vector<render::Instance>
-    create_body_instances(const world::Position& view, const world::Position& feet,
-                          world::Vec3 facing, render::Color color = kCharacterColor) const;
+    [[nodiscard]] std::vector<render::Instance> create_body_instances(const world::Position& view,
+                                                                      const world::Position& feet,
+                                                                      world::Vec3 facing) const;
     template <typename Parts>
     [[nodiscard]] std::vector<render::Instance> create_moving_instances(const Parts& parts) const;
     [[nodiscard]] float get_opacity_from(const world::Position& eye) const;
@@ -224,7 +224,6 @@ private:
 
     view::Place current_place_;
 
-    render::MeshId capsule_;
     render::MeshId cube_;
     render::MeshId sphere_;
     // See render::Instance::views.

@@ -49,6 +49,8 @@ lua_State* make_lua_state() {
     return L;
 }
 
+struct LookReader;
+
 // The Lua state that all kinds share, and the turn being taken.
 struct ScriptState {
     ScriptState() : state(make_lua_state()), math(state) {}
@@ -65,6 +67,9 @@ struct ScriptState {
     int sim_ref = LUA_NOREF;
     // The scripts that kinds share, by name, once they have run.
     int modules_ref = LUA_NOREF;
+    // Stands for the object in a `look` function (LookReader).
+    int look_reader_ref = LUA_NOREF;
+    LookReader** look_reader = nullptr;
     std::filesystem::path shared_folder;
 };
 
@@ -101,8 +106,88 @@ ScriptState& get_script_state(lua_State* L) {
 struct Functions {
     std::optional<int> step;
     std::optional<int> use;
+    std::optional<int> look;
     RequestTypes requests;
 };
+
+// Gives a `look` function the values of an object, and notes which ones it
+// reads.
+struct LookReader {
+    const Values* values = nullptr;
+    Values read_values;
+};
+
+int read_look_value(lua_State* L) {
+    LookReader* const reader = *static_cast<LookReader**>(lua_touserdata(L, 1));
+    const std::string_view name = luaL_checkstring(L, 2);
+    if (reader == nullptr) {
+        luaL_error(L, "the object of a look function cannot be used after it returns");
+    }
+    const Value* value = find_value(*reader->values, name);
+    if (find_value(reader->read_values, name) == nullptr) {
+        reader->read_values.emplace_back(name, value != nullptr ? *value : Value());
+    }
+    push_value(L, value != nullptr ? *value : Value());
+    return 1;
+}
+
+// It is userdata, so a script cannot set a value or go through all of them.
+void add_look_reader(ScriptState& vm) {
+    lua_State* L = vm.state;
+    vm.look_reader = static_cast<LookReader**>(lua_newuserdata(L, sizeof(LookReader*)));
+    *vm.look_reader = nullptr;
+    lua_createtable(L, 0, 1);
+    lua_pushcfunction(L, read_look_value, "read_look_value");
+    lua_setfield(L, -2, "__index");
+    lua_setreadonly(L, -1, 1);
+    lua_setmetatable(L, -2);
+    vm.look_reader_ref = lua_ref(L, -1);
+    lua_pop(L, 1);
+}
+
+// Returns the vector NAME of the table on top of the stack.
+std::optional<world::Vec3> read_vector(lua_State* L, const char* name) {
+    lua_getfield(L, -1, name);
+    const float* parts = lua_tovector(L, -1);
+    const std::optional<world::Vec3> read =
+        parts != nullptr ? std::optional(world::Vec3(parts[0], parts[1], parts[2])) : std::nullopt;
+    lua_pop(L, 1);
+    return read;
+}
+
+// Reads and removes what a `look` function returned.
+std::vector<LookPart> read_look_parts(lua_State* L) {
+    if (!lua_istable(L, -1)) {
+        stop_for_script_error("a look function does not return a list of parts");
+    }
+    std::vector<LookPart> parts;
+    const int count = lua_objlen(L, -1);
+    for (int i = 1; i <= count; ++i) {
+        lua_rawgeti(L, -1, i);
+        if (!lua_istable(L, -1)) {
+            stop_for_script_error("a part of a look is not a table");
+        }
+        lua_getfield(L, -1, "shape");
+        const std::string_view shape = luaL_tolstring(L, -1, nullptr);
+        const bool is_capsule = shape == "capsule";
+        const bool is_known = is_capsule || shape == "box";
+        lua_pop(L, 2);
+        const std::optional<world::Vec3> size = read_vector(L, "size");
+        const std::optional<world::Vec3> color = read_vector(L, "color");
+        if (!is_known || !size || !color) {
+            stop_for_script_error("a part of a look needs a known shape, a size and a color");
+        }
+        parts.push_back({
+            .shape = is_capsule ? LookShape::Capsule : LookShape::Box,
+            .size = *size,
+            .middle = read_vector(L, "middle").value_or(world::Vec3()),
+            .color = *color,
+        });
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return parts;
+}
 
 class ScriptedKind final : public Kind {
 public:
@@ -123,6 +208,21 @@ public:
         if (functions_.use) {
             call(turn, *functions_.use, {character, with});
         }
+    }
+
+    // Without a turn, so the script can only read the values.
+    [[nodiscard]] std::optional<Look> get_look(const Values& values) const override {
+        if (!functions_.look) {
+            return std::nullopt;
+        }
+        lua_State* L = vm_->state;
+        LookReader reader{.values = &values, .read_values = {}};
+        *vm_->look_reader = &reader;
+        lua_getref(L, *functions_.look);
+        lua_getref(L, vm_->look_reader_ref);
+        call_script(L, 1, 1);
+        *vm_->look_reader = nullptr;
+        return Look{.parts = read_look_parts(L), .read_values = std::move(reader.read_values)};
     }
 
     [[nodiscard]] const RequestTypes& get_request_types() const override {
@@ -226,6 +326,7 @@ void open_libraries(ScriptState& vm) {
     lua_newtable(L);
     vm.modules_ref = lua_ref(L, -1);
     lua_pop(L, 1);
+    add_look_reader(vm);
     luaL_sandbox(L);
 }
 
@@ -279,10 +380,12 @@ Functions load_functions(const ScriptState& vm, const std::filesystem::path& fil
         lua_pop(L, 1);
         return reference;
     };
-    Functions functions{.step = get_function("step"), .use = get_function("used"), .requests = {}};
-    if (!functions.step && !functions.use) {
-        stop_for_script_error(script + " has no step or used function");
-    }
+    Functions functions{
+        .step = get_function("step"),
+        .use = get_function("used"),
+        .look = get_function("look"),
+        .requests = {},
+    };
     lua_getfield(L, -1, "requests");
     if (lua_istable(L, -1)) {
         for (lua_pushnil(L); lua_next(L, -2) != 0; lua_pop(L, 1)) {
@@ -345,6 +448,19 @@ export type RequestValues = {
     [string]: "boolean" | "number" | "string" | "vector" | "object",
 }
 
+-- What to draw for an object, as a list of parts.
+export type Look = { Part }
+export type Part = {
+    shape: "box" | "capsule",
+    -- In metres.
+    size: vector,
+    -- From the object's place, or zero. If the object has a body, x is the way
+    -- that it faces, and otherwise east.
+    middle: vector?,
+    -- Red, green and blue, from 0 to 1.
+    color: vector,
+}
+
 -- The simulation. A turn sees its own object's values and motion as they are
 -- now, and all else as it was when the tick began. What it changes is applied
 -- together when the tick ends, or not at all, but its body moves at once.
@@ -368,9 +484,9 @@ export type Sim = {
     }
     types += R"(}
 
--- A script returns one of these, with either function or both. `Carrying` is
--- the type of the object's values. Nothing checks that an object is made with
--- all of them.
+-- A script returns one of these, with any of the functions. `Carrying` is the
+-- type of the object's values. Nothing checks that an object is made with all
+-- of them.
 export type Kind<Carrying = {}> = {
     -- Runs every tick for each object of the kind that lies in the world.
     step: ((self: Self<Carrying>, sim: Sim) -> ())?,
@@ -378,6 +494,11 @@ export type Kind<Carrying = {}> = {
     -- object that the user chose to use it with. Without this function, the
     -- object cannot be used.
     used: ((self: Self<Carrying>, sim: Sim, who: Object, with: Object?) -> ())?,
+    -- Returns what the object looks like, from its values, which it cannot
+    -- change. Only the program that draws calls it, and again only when a value
+    -- that it read has changed.
+    -- Without this function, only a marker shows the object.
+    look: ((self: Carrying) -> Look)?,
     -- What a character's player can ask of it, by name (`sim:get_requests`).
     -- They come from other machines, so anything not declared is ignored.
     requests: { [string]: RequestValues }?,

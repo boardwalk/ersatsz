@@ -2,6 +2,7 @@
 
 #include "client/client_settings.h"
 #include "client/host_connection.h"
+#include "client/looks.h"
 #include "render/renderer.h"
 #include "sim/sim.h"
 #include "view/level_view.h"
@@ -15,8 +16,6 @@
 namespace client {
 
 class Seat;
-
-inline constexpr render::Color kCharacterColor{0.22F, 0.72F, 0.30F};
 
 // State shared by a stage in the world and its seats.
 struct StageState {
@@ -38,6 +37,7 @@ struct StageState {
     render::MeshId capsule;
     render::MeshId cube;
     render::MeshId sphere;
+    Looks looks;
     // Sorted by number, which is the order of the panes.
     std::vector<Seat*> seats;
     // The view bits in use, three per seat (render::Instance::views).
@@ -47,7 +47,6 @@ struct StageState {
         sim::CharacterId id = 0;
         sim::CharacterView previous;
         sim::CharacterView latest;
-        render::Color color;
     };
     std::vector<OtherCharacter> other_characters;
 };

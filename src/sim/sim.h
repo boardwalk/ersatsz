@@ -166,6 +166,7 @@ public:
     [[nodiscard]] CharacterObjects copy_character(CharacterId id) const;
     [[nodiscard]] std::vector<ColumnContents> get_column_contents() const;
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;
+    [[nodiscard]] const Values* get_values(ObjectId id) const;
     // Returns the object that the character's script would use now.
     [[nodiscard]] std::optional<ObjectId> find_usable_object(CharacterId id) const;
 

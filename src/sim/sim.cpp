@@ -58,12 +58,8 @@ world::Cell get_chunk(const world::Position& position) {
     return {chunk.x, 0, chunk.z};
 }
 
-bool is_same(const world::Position& a, const world::Position& b) {
-    return a.sector == b.sector && a.offset == b.offset;
-}
-
 bool is_same(const world::Portal& a, const world::Portal& b) {
-    return is_same(a.position, b.position) && is_same(a.to, b.to) && a.facing == b.facing &&
+    return a.position == b.position && a.to == b.to && a.facing == b.facing &&
            a.quarter_turns == b.quarter_turns;
 }
 
@@ -1339,6 +1335,10 @@ std::vector<ObjectInfo> Simulation::get_objects() const {
 
 const Value* Simulation::get_value(ObjectId id, std::string_view name) const {
     return state_->get_objects().get_value(id, name);
+}
+
+const Values* Simulation::get_values(ObjectId id) const {
+    return state_->get_objects().get_values(id);
 }
 
 Collisions Simulation::get_collisions() const {

@@ -155,6 +155,8 @@ constexpr Sector get_sector(SectorId id) {
 struct Position {
     Sector sector;
     Vec3 offset;
+
+    bool operator==(const Position&) const = default;
 };
 
 namespace detail {

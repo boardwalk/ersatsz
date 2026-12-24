@@ -37,8 +37,6 @@ namespace {
 
 const logging::Tag kLog("client.stage");
 
-constexpr render::Color kBaddie{0.78F, 0.16F, 0.14F};
-
 using bindings::Device;
 using bindings::get_device;
 
@@ -84,6 +82,7 @@ public:
                   render::make_capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight)),
               .cube = renderer.add_mesh(render::make_cube()),
               .sphere = renderer.add_mesh(render::make_sphere()),
+              .looks = {},
               .seats = {},
               .other_characters = {},
           },
@@ -257,6 +256,7 @@ public:
             seat->finish_tick(true);
         }
         update_other_characters();
+        state_.looks.update(state_.connection->get_simulation());
         process_messages(true);
         update_collisions();
     }
@@ -352,7 +352,7 @@ private:
     void update_other_characters() {
         const sim::Simulation& simulation = state_.connection->get_simulation();
         std::vector<StageState::OtherCharacter> others;
-        const auto add = [&](sim::CharacterId id, render::Color color) {
+        const auto add = [&](sim::CharacterId id) {
             const sim::CharacterView latest = simulation.get_character(id);
             const auto known =
                 std::ranges::find(state_.other_characters, id, &StageState::OtherCharacter::id);
@@ -360,18 +360,17 @@ private:
                 .id = id,
                 .previous = known == state_.other_characters.end() ? latest : known->latest,
                 .latest = latest,
-                .color = color,
             });
         };
         for (const sim::CharacterId id : simulation.get_characters()) {
             if (std::ranges::none_of(
                     seats_, [&](const auto& seat) { return seat->get_character_id() == id; })) {
-                add(id, kCharacterColor);
+                add(id);
             }
         }
         for (const sim::ObjectInfo& object : simulation.get_objects()) {
             if (!sim::is_character(object.id) && simulation.has_character(object.id)) {
-                add(object.id, kBaddie);
+                add(object.id);
             }
         }
         state_.other_characters = std::move(others);

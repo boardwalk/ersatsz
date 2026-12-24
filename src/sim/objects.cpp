@@ -1175,6 +1175,19 @@ const Value* Objects::get_value(ObjectId id, std::string_view name) const {
     return found != nullptr ? find_value(found->values, name) : nullptr;
 }
 
+bool is_look_current(const Look& look, const Values& values) {
+    return std::ranges::all_of(look.read_values, [&](const auto& read) {
+        const Value* now = find_value(values, read.first);
+        return now != nullptr ? *now == read.second
+                              : std::holds_alternative<std::monostate>(read.second);
+    });
+}
+
+const Values* Objects::get_values(ObjectId id) const {
+    const Object* found = find_object(id);
+    return found != nullptr ? &found->values : nullptr;
+}
+
 ObjectsState Objects::save() const {
     ObjectsState state;
     for (const auto& [column, each] : columns_) {

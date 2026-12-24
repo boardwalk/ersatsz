@@ -67,11 +67,19 @@ The numbers are at the top of each script in `assets/kinds`.
 - **Health** is the values `health` and `max_health` (`shared/health.luau`). A character has 50, and heals after 5 seconds without harm. The interface shows it.
 - **Death.** A character without health goes to its `bind_place` with full health and everything that it holds. That is where it first stood, until it uses a `bind_point`. The host puts one bind point beside the entrance of the first site.
 - **A baddie** goes after the nearest character and strikes about once a second for 5 points. It stands still while it winds up, so one can step aside. Three swings destroy it. It leaves alone whoever is more than 30 m from its home, and walks back.
-- **A spawner** makes a baddie, and another 20 seconds after that one is gone. Time only counts while a character is within 100 m. Only its marker shows it. The host puts one near where a world's first character starts.
+- **A spawner** makes a baddie, and another 20 seconds after that one is gone. Time only counts while a character is within 100 m. It has no look, so only its marker shows it. The host puts one near where a world's first character starts.
+
+## Looks
+
+The `look` function of a kind says what its objects look like, as a list of parts: boxes and capsules with a size, a place and a colour. Kinds that look alike share `assets/kinds/shared/looks.luau`.
+
+- It gets the object's values and nothing else, and cannot change them. The client has its own copy of the scripts for this (`src/client/looks.cpp`), so drawing cannot affect the simulation. The simulation and servers never call it.
+- It says what to show, not how each frame looks. The client notes which values the function read, and asks again only when a tick has changed one of those. So the result may depend on nothing else, such as a variable that the script keeps. The client also moves objects smoothly between ticks itself.
+- Held objects are not drawn. An object without a look only has a marker.
 
 ## Markers
 
-The setting `screen.markers` draws crosses on the ground at places that nothing else shows: purple where a portal leads, and red at a spawner (`src/client/markers.cpp`). They do not collide. It is separate from the debug view, so that it can stay on while playing.
+The setting `screen.markers` draws crosses on the ground at places that nothing else shows: purple where a portal leads, and red at any object without a look, such as a spawner (`src/client/markers.cpp`). They do not collide. It is separate from the debug view, so that it can stay on while playing.
 
 ## Seeing what collides
 

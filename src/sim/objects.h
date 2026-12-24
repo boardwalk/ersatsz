@@ -204,6 +204,7 @@ public:
     [[nodiscard]] std::vector<ObjectInfo> get_objects() const;
     [[nodiscard]] std::vector<ObjectInfo> get_held_objects(ObjectId holder) const;
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;
+    [[nodiscard]] const Values* get_values(ObjectId id) const;
 
     [[nodiscard]] ObjectsState save() const;
     void restore(const ObjectsState& state);

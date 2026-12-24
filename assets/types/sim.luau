@@ -44,6 +44,19 @@ export type RequestValues = {
     [string]: "boolean" | "number" | "string" | "vector" | "object",
 }
 
+-- What to draw for an object, as a list of parts.
+export type Look = { Part }
+export type Part = {
+    shape: "box" | "capsule",
+    -- In metres.
+    size: vector,
+    -- From the object's place, or zero. If the object has a body, x is the way
+    -- that it faces, and otherwise east.
+    middle: vector?,
+    -- Red, green and blue, from 0 to 1.
+    color: vector,
+}
+
 -- The simulation. A turn sees its own object's values and motion as they are
 -- now, and all else as it was when the tick began. What it changes is applied
 -- together when the tick ends, or not at all, but its body moves at once.
@@ -127,9 +140,9 @@ export type Sim = {
     read destroy: (self: Sim, object: Handle) -> (),
 }
 
--- A script returns one of these, with either function or both. `Carrying` is
--- the type of the object's values. Nothing checks that an object is made with
--- all of them.
+-- A script returns one of these, with any of the functions. `Carrying` is the
+-- type of the object's values. Nothing checks that an object is made with all
+-- of them.
 export type Kind<Carrying = {}> = {
     -- Runs every tick for each object of the kind that lies in the world.
     step: ((self: Self<Carrying>, sim: Sim) -> ())?,
@@ -137,6 +150,11 @@ export type Kind<Carrying = {}> = {
     -- object that the user chose to use it with. Without this function, the
     -- object cannot be used.
     used: ((self: Self<Carrying>, sim: Sim, who: Object, with: Object?) -> ())?,
+    -- Returns what the object looks like, from its values, which it cannot
+    -- change. Only the program that draws calls it, and again only when a value
+    -- that it read has changed.
+    -- Without this function, only a marker shows the object.
+    look: ((self: Carrying) -> Look)?,
     -- What a character's player can ask of it, by name (`sim:get_requests`).
     -- They come from other machines, so anything not declared is ignored.
     requests: { [string]: RequestValues }?,
