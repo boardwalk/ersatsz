@@ -1954,7 +1954,6 @@ LINE_CEILINGS = {
     "build.py": 2200,
     "assets/interface/ui.luau": 1800,
     "src/sim/sim.cpp": 1600,
-    "src/client/main.cpp": 1550,
     "src/game/host.cpp": 1500,
     "checks/sim/main.cpp": 1400,
     "src/dungeon/generator.cpp": 1400,
