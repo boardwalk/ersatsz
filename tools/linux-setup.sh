@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs what build.py needs in the Steam Runtime 4 SDK image, which is based
-# on Debian 13: LLVM at the major version from build.py, uv, and a software
+# on Debian 13: LLVM at the major version from toolchain.py, uv, and a software
 # Vulkan device for the rendering check. CI runs this at the start of every job
 # in that image. It also works in a development container from the same image.
 set -eu
@@ -8,8 +8,8 @@ set -eu
 UV_VERSION=0.13.14
 
 here=$(dirname "$0")
-llvm=$(sed -n 's/^LLVM_MAJOR = \([0-9]*\)$/\1/p' "$here/../build.py")
-[ -n "$llvm" ] || { echo "linux-setup: could not read LLVM_MAJOR from build.py" >&2; exit 1; }
+llvm=$(sed -n 's/^LLVM_MAJOR = \([0-9]*\)$/\1/p' "$here/toolchain.py")
+[ -n "$llvm" ] || { echo "linux-setup: could not read LLVM_MAJOR from toolchain.py" >&2; exit 1; }
 
 if [ "$(id -u)" -eq 0 ]; then sudo=; else sudo=sudo; fi
 

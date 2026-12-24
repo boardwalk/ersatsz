@@ -131,7 +131,7 @@ threads.
 
 **Step 3 built and committed 2026-12-18.** The user said
 "Let's start on step 3" after I asked about LMDB by name.
-- LMDB 1.0.2 is pinned in `build.py` (`vendor/lmdb`, two C files). LMDB
+- LMDB 1.0.2 is pinned in `tools/libraries.py` (`vendor/lmdb`, two C files). LMDB
   1.0.0 came out 2026-06-30, later than I knew of; the 0.9 line ends at
   0.9.36 and has another file format. I chose 1.0 so as not to change
   format later, and told the user; they did not object.

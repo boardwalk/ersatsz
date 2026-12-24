@@ -12,11 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-
-
-def fail(message: str) -> None:
-    sys.exit(f"lint: {message}")
+from tools.common import ROOT, fail, run
 
 
 def list_scripts() -> list[str]:
@@ -115,7 +111,7 @@ LINE_CEILINGS = {
     "src/render/renderer.cpp": 2950,
     "checks/world/main.cpp": 3050,
     "checks/host/main.cpp": 2350,
-    "build.py": 2000,
+    "build.py": 1150,
     "assets/interface/ui.luau": 1800,
     "src/sim/sim.cpp": 1600,
     "src/game/host.cpp": 1500,
@@ -153,9 +149,7 @@ def check_lengths(sources: list[str]) -> None:
 
 def run_check(script: str, files: list[str]) -> None:
     """Run another of the checks in tools/, and stop if it fails."""
-    result = subprocess.run([sys.executable, f"tools/{script}", *files], cwd=ROOT)
-    if result.returncode != 0:
-        sys.exit(result.returncode)
+    run([sys.executable, f"tools/{script}", *files])
 
 
 def check_text(sources: list[str]) -> None:

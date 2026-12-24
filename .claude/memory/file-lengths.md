@@ -13,6 +13,6 @@ The user wanted "some sort of pressure to not just keep appending" to long files
 
 `src/render/renderer.cpp` (3,705 lines) is being split one piece at a time, each on the user's word. Moved out so far: `resources` (buffers, images and layouts, as free functions that take a `Gpu`), `views` (the maths of a view) and `Overlay` (the interface, the same shape as `Fsr3`, with its own descriptor pool). Proposed next: meshes and instances, then culling; the screen and HDR part last, if at all. To compare pictures: the world draws byte for byte the same each run, but interface text varies by up to 17 pixels and 2 levels in the same build.
 
-`tools/lint.py` has the checks of `build.py lint`, which imports it. New lints go there, not in `build.py`. Suggested next for `build.py`: the code that downloads and builds the libraries.
+`tools/lint.py` has the checks of `build.py lint`, which imports it. New lints go there, not in `build.py`. The rest of the old `build.py` (2,181 lines) went to `tools/libraries.py` (versions and downloads), `tools/library_builds.py` (SDL, curl, the Mac's Vulkan), `tools/toolchain.py` (LLVM) and `tools/common.py`; `build.py` keeps the modules, the flags, the Ninja file and the commands.
 
 **How to apply:** when a file reaches its limit, look for a part that owns its members and split that off. Raising a ceiling is a decision to tell the user about, not a routine fix. See [[no-development-gates-as-checks]] and [[reading-the-time]] on keeping lints cheap.
