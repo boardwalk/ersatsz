@@ -42,7 +42,7 @@ Lines reach the file a little later, except errors, which are written at once. A
 
 ## Recordings
 
-Every session in a window is recorded to `recordings` in the user's folder, and the newest 20 are kept. A recording holds the messages from the host and the timing of each frame, but no input, interface, options or settings. It needs the same build to play back.
+Every session in a window is recorded to `recordings` in the user's folder, and the newest 20 are kept. A recording holds the messages from the host and the timing of each frame, but no input, interface, options or settings. It may not play back correctly in a build with another simulation or other messages.
 
 - `--replay FILE`: play a recording. With `--headless` it runs as fast as it can, using the same settings as a window would.
 - `--record FILE`: record to FILE, with or without a window.

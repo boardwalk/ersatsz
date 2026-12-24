@@ -61,6 +61,6 @@ An input that arrives after its tick is used in the next one. If no input arrive
 
 ## Bytes
 
-Each message is written as its name and its fields, in CBOR. Both ends must be the same build (`kBuild` in `session/transport.h`), so there is no support for older formats. Packets are compressed with a dictionary made from one empty message of each type, so it is always up to date.
+Each message is written as its name and its fields, in CBOR. Both ends must be the same build, so there is no support for older formats. Packets are compressed with a dictionary made from one empty message of each type, so it is always up to date.
 
 Levels and sites are not sent whole. The client rebuilds them from their recipes (`game::MessageRestorer`).

@@ -15,8 +15,8 @@
 // and the rest in order.
 namespace session {
 
-// Only equal builds can play together. Raise it when messages or the
-// simulation change. Nothing checks this.
+// Hosts refuse clients with another number. Leave it alone until the game is
+// released: nothing before then needs it raised.
 constexpr std::uint64_t kBuild = 26;
 
 constexpr std::uint16_t kPort = 24642;
