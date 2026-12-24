@@ -1,12 +1,13 @@
 // Checks the game's Luau scripts with Luau's type checker and linter, and with
-// a rule of its own against misspelt fields. docs/interface.md explains how to
-// run it. The .luaurc in assets is for the kinds and the planner, and the one
-// in assets/interface for the interface.
+// rules of its own against misspelt fields and numbers that differ by machine. docs/interface.md
+// explains how to run it. The .luaurc in assets is for the kinds and the planner, and the one in
+// assets/interface for the interface.
 
 #include "files/files.h"
 #include "game/planner.h"
 #include "interface/host.h"
 #include "interface/settings_script.h"
+#include "sim/script_math.h"
 #include "sim/scripts.h"
 
 #include "Luau/Ast.h"
@@ -37,6 +38,7 @@
 namespace {
 
 constexpr const char* kGame = "assets";
+constexpr const char* kKinds = "assets/kinds/";
 constexpr const char* kInterface = "assets/interface";
 constexpr const char* kTests = "tools/luaucheck/checks";
 
@@ -257,10 +259,78 @@ bool report_extra_fields(const Luau::Frontend& frontend, const std::string& name
     return found.empty();
 }
 
-// Compares a test's problems with the "-- extra: FIELD" marks on its lines.
+// ---- Numbers that differ by machine ----
+
+struct Unportable {
+    Luau::Location at;
+    std::string what;
+};
+
+// Finds ^, and functions that the simulation removes from Luau's libraries.
+class UnportableFinder : public Luau::AstVisitor {
+public:
+    bool visit(Luau::AstExprBinary* node) override {
+        if (node->op == Luau::AstExprBinary::Pow) {
+            found_.push_back({.at = node->location, .what = "^"});
+        }
+        return true;
+    }
+
+    bool visit(Luau::AstStatCompoundAssign* node) override {
+        if (node->op == Luau::AstExprBinary::Pow) {
+            found_.push_back({.at = node->location, .what = "^"});
+        }
+        return true;
+    }
+
+    bool visit(Luau::AstExprIndexName* node) override {
+        const auto* global = node->expr->as<Luau::AstExprGlobal>();
+        if (global == nullptr) {
+            return true;
+        }
+        for (const sim::ApprovedLibrary& library : sim::get_approved_libraries()) {
+            if (library.name == global->name.value &&
+                std::ranges::find(library.members, node->index.value) == library.members.end()) {
+                found_.push_back({
+                    .at = node->location,
+                    .what = std::string(library.name) + "." + node->index.value,
+                });
+            }
+        }
+        return true;
+    }
+
+    std::vector<Unportable> take() {
+        return std::move(found_);
+    }
+
+private:
+    std::vector<Unportable> found_;
+};
+
+std::vector<Unportable> find_unportable(const Luau::Frontend& frontend, const std::string& name) {
+    const Luau::SourceModule* source = frontend.getSourceModule(name);
+    if (source == nullptr || source->root == nullptr) {
+        return {};
+    }
+    UnportableFinder finder;
+    source->root->visit(&finder);
+    return finder.take();
+}
+
+bool report_unportable(const Luau::Frontend& frontend, const std::string& name) {
+    const std::vector<Unportable> found = find_unportable(frontend, name);
+    for (const Unportable& each : found) {
+        print_problem(name, each.at, "Unportable",
+                      each.what + " may differ between machines, so the simulation cannot use it");
+    }
+    return found.empty();
+}
+
+// Compares a test's problems with the "-- wrong: NAME" marks on its lines.
 bool check_marks(const Luau::Frontend& frontend, const std::string& name,
                  const std::string& source) {
-    constexpr std::string_view kMark = "-- extra: ";
+    constexpr std::string_view kMark = "-- wrong: ";
     std::set<std::pair<unsigned, std::string>> marked;
     unsigned line = 0;
     for (std::size_t at = 0; at <= source.size(); ++line) {
@@ -275,6 +345,9 @@ bool check_marks(const Luau::Frontend& frontend, const std::string& name,
     std::set<std::pair<unsigned, std::string>> reported;
     for (const ExtraField& extra : find_extra_fields(frontend, name)) {
         reported.emplace(extra.at.begin.line, extra.field);
+    }
+    for (const Unportable& each : find_unportable(frontend, name)) {
+        reported.emplace(each.at.begin.line, each.what);
     }
     bool same = true;
     for (const auto& [at, field] : marked) {
@@ -363,7 +436,8 @@ PartResult check_part(const std::string& folder) {
     for (const std::string& script : find_scripts(folder)) {
         const Luau::CheckResult result = frontend.check(script);
         const bool reported = report(frontend, script, result);
-        if (!report_extra_fields(frontend, script) || !reported) {
+        const bool portable = !script.starts_with(kKinds) || report_unportable(frontend, script);
+        if (!report_extra_fields(frontend, script) || !reported || !portable) {
             ++checked.failures;
         }
         ++checked.scripts;

@@ -1,7 +1,8 @@
 -- A baddie. It follows the nearest character within sight, but does no harm.
--- Landing on its head destroys it.
+-- Landing on its head destroys it, and so does hurting it.
 
 local types = require("@sim")
+local movement = require("./shared/movement")
 
 local SIGHT = 12 -- metres
 local SPEED = 3 -- metres a second
@@ -11,8 +12,14 @@ local function get_ground_distance(to: vector): number
     return math.sqrt(to.x * to.x + to.z * to.z)
 end
 
-local baddie: types.Kind = {
+local baddie: types.Kind<movement.Moving> = {
     step = function(self, sim)
+        for _, message in sim:get_messages(self) do
+            if message.what == "hurt" then
+                sim:destroy(self)
+                return
+            end
+        end
         local nearest: vector? -- the offset to the nearest character
         for _, other in sim:find_near(self, SIGHT) do
             if other.kind == "character" then
@@ -27,10 +34,12 @@ local baddie: types.Kind = {
                 end
             end
         end
+        local push = vector.create(0, 0, 0)
         if nearest and get_ground_distance(nearest) > CLOSE then
-            local distance = get_ground_distance(nearest)
-            self:go(vector.create(nearest.x / distance * SPEED, 0, nearest.z / distance * SPEED))
+            local pace = SPEED / movement.RUN_SPEED / get_ground_distance(nearest)
+            push = vector.create(nearest.x * pace, 0, nearest.z * pace)
         end
+        movement.step(self, sim, { push = push, jump = false, jump_pressed = false, down = false })
     end,
 }
 

@@ -66,15 +66,10 @@ public:
 
     [[nodiscard]] interface::Inventory get_inventory() const;
 
-    // Uses a held object in the next tick, on whatever the character faces if
-    // anything.
-    void use_held_object(sim::ObjectId object) {
-        held_object_to_use_ = object;
-    }
-
-    void drop_object(sim::ObjectId object) {
-        object_to_drop_ = object;
-    }
+    // Asks the character to use a held object, on whatever it faces if
+    // anything, or to drop it.
+    void use_held_object(sim::ObjectId object);
+    void drop_object(sim::ObjectId object);
     [[nodiscard]] bool is_capturing_mouse() const;
 
     // The player stays until the host confirms.
@@ -156,7 +151,10 @@ private:
     create_portal_instances(const world::Position& view) const;
     [[nodiscard]] std::vector<render::Instance>
     create_body_instances(const world::Position& view, const world::Position& feet,
-                          world::Vec3 facing, render::Color color = kCharacterColor) const;
+                          world::Vec3 facing, render::Color color = kCharacterColor,
+                          std::optional<float> swing = std::nullopt) const;
+    // Returns how far through its swing a character is, from 0 to 1.
+    [[nodiscard]] std::optional<float> get_swing_progress(sim::ObjectId id) const;
     template <typename Parts>
     [[nodiscard]] std::vector<render::Instance> create_moving_instances(const Parts& parts) const;
     [[nodiscard]] float get_opacity_from(const world::Position& eye) const;
@@ -166,7 +164,6 @@ private:
     create_character_parts(const world::Position& view, const sim::CharacterView& character) const;
     bool handle_zoom(const bindings::Press& press);
     void handle_press(const bindings::Press& press);
-    [[nodiscard]] world::Vec3 get_heading(bindings::Push push);
     [[nodiscard]] std::optional<sim::ObjectId> find_usable_object() const;
     [[nodiscard]] sim::Input read_player_input();
 
@@ -188,11 +185,8 @@ private:
     std::uint32_t portals_before_ = 0;
     bool deterministic_;
     bool bot_;
-    bool use_requested_ = false;
     // Requests for the next tick.
     bool inventory_requested_ = false;
-    sim::ObjectId held_object_to_use_ = 0;
-    sim::ObjectId object_to_drop_ = 0;
     world::Position start_;
     world::Position feet_before_;
     // `progress` goes from 0 to 1.
@@ -224,7 +218,6 @@ private:
     FollowCamera camera_;
     bool map_open_ = false;
     MapCamera map_camera_;
-    Steering steering_;
     // Set while the character has gone through a portal and the camera has
     // not.
     std::optional<world::Portal> crossed_portal_;

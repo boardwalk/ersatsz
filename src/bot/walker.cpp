@@ -56,11 +56,15 @@ sim::Input Walker::choose_input(const sim::Simulation& simulation, sim::Characte
         holding_jump_ = !holding_jump_ && (step_up || drop);
     }
 
-    sim::Input input;
-    input.move_x = static_cast<std::int8_t>(std::lround(x * speed * 127.0F));
-    input.move_z = static_cast<std::int8_t>(std::lround(z * speed * 127.0F));
-    input.buttons = holding_jump_ ? sim::kJump : 0;
-    input.use = simulation.find_usable_object(who).value_or(0);
+    sim::Input input = sim::make_push_input(x * speed, z * speed);
+    if (holding_jump_) {
+        sim::push_control(input, sim::kJumpControl);
+    }
+    // Presses again every other tick while something can be used.
+    holding_use_ = !holding_use_ && simulation.find_usable_object(who).has_value();
+    if (holding_use_) {
+        sim::push_control(input, sim::kUseControl);
+    }
     return input;
 }
 

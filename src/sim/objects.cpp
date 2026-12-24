@@ -1,6 +1,7 @@
 #include "sim/objects.h"
 
 #include "sim/hash.h"
+#include "world/level.h"
 
 #include <algorithm>
 #include <bit>
@@ -60,6 +61,7 @@ std::uint64_t hash_values(std::uint64_t hash, const Values& values, world::Secto
 std::uint64_t hash_message(std::uint64_t hash, const Message& message, world::Sector from) {
     hash = hash_bytes(hash, message.from, 8);
     hash = hash_text(hash, message.name);
+    hash = hash_bytes(hash, message.is_request ? 1 : 0, 1);
     return hash_values(hash, message.values, from);
 }
 
@@ -84,12 +86,14 @@ float get_length(world::Vec3 metres) {
 
 } // namespace
 
-// `self` is zero in a partition's turn.
+// `self` is null in a partition's turn. Objects do not move in memory until
+// the turns are over, so it can be kept.
 class Objects::ObjectTurn final : public Turn {
 public:
-    ObjectTurn(Objects& objects, world::Sector column, ObjectId self, const world::Position* place)
-        : objects_(objects), column_(column), self_(self), place_(place),
-          asked_(objects.turns_.size()) {
+    ObjectTurn(Objects& objects, world::Sector column, const Object* self,
+               const world::Position* place)
+        : objects_(objects), column_(column), self_object_(self),
+          self_(self != nullptr ? self->id : 0), place_(place), asked_(objects.turns_.size()) {
         objects_.turns_.push_back({.column = column, .requests = {}});
     }
 
@@ -102,22 +106,26 @@ public:
         if (object == nullptr) {
             return std::nullopt;
         }
+        const Body* body = id == self_ ? find_body() : nullptr;
         return ObjectInfo{
             .id = object->id,
             .kind = object->kind,
             .owner = object->owner,
-            .position = *objects_.find_position(*object),
-            .velocity = object->velocity,
+            .position = body != nullptr ? world::normalize(body->get_position())
+                                        : *objects_.find_position(*object),
+            .velocity = body != nullptr ? body->get_velocity() : object->velocity,
         };
     }
 
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const override {
         // Values that this turn has set come first.
-        for (const auto& step : get_requests() | std::views::reverse) {
-            const SetValue* carry = std::get_if<SetValue>(&step);
-            if (carry != nullptr && carry->id == id && carry->name == name) {
-                return std::holds_alternative<std::monostate>(carry->value) ? nullptr
-                                                                            : &carry->value;
+        if (id == self_) {
+            for (const auto& step : get_changes() | std::views::reverse) {
+                const SetValue* set = std::get_if<SetValue>(&step);
+                if (set != nullptr && set->name == name) {
+                    return std::holds_alternative<std::monostate>(set->value) ? nullptr
+                                                                              : &set->value;
+                }
             }
         }
         if (id == 0) {
@@ -132,12 +140,13 @@ public:
 
     [[nodiscard]] std::vector<ObjectId> find_near(float reach) const override {
         std::vector<ObjectId> ids;
+        const std::optional<world::Position> here = find_place();
         const auto add_if_near = [&](ObjectId id, const world::Position& position) {
             if (id == self_) {
                 return;
             }
-            if (place_ == nullptr ? get_column(position) == column_
-                                  : get_length(world::get_offset(*place_, position)) <= reach) {
+            if (!here ? get_column(position) == column_
+                      : get_length(world::get_offset(*here, position)) <= reach) {
                 ids.push_back(id);
             }
         };
@@ -156,8 +165,8 @@ public:
 
     [[nodiscard]] world::Vec3 get_offset_to(ObjectId other) const override {
         const std::optional<ObjectInfo> info = find_object(other);
-        return place_ != nullptr && info ? world::get_offset(*place_, info->position)
-                                         : world::Vec3();
+        const std::optional<world::Position> here = find_place();
+        return here && info ? world::get_offset(*here, info->position) : world::Vec3();
     }
 
     [[nodiscard]] std::vector<ObjectId> get_held_objects(ObjectId holder) const override {
@@ -181,15 +190,45 @@ public:
         return inbox == objects_.object_inboxes_.end() ? none : inbox->second;
     }
 
-    void set_value(ObjectId id, std::string_view name, Value value) override {
-        if (id != 0 || self_ == 0) {
-            get_requests().emplace_back(
-                SetValue{.id = id, .name = std::string(name), .value = std::move(value)});
+    [[nodiscard]] const std::vector<Message>& get_requests() const override {
+        static const std::vector<Message> none;
+        const auto inbox = objects_.request_inboxes_.find(self_);
+        return inbox == objects_.request_inboxes_.end() ? none : inbox->second;
+    }
+
+    [[nodiscard]] const Controls* get_controls() const override {
+        const auto found = objects_.controls_.find(self_);
+        return found == objects_.controls_.end() ? nullptr : &found->second;
+    }
+
+    [[nodiscard]] Body* get_body() override {
+        return find_body();
+    }
+
+    [[nodiscard]] bool is_usable(ObjectId id) const override {
+        const Object* object = find_visible(id);
+        const auto kind =
+            object != nullptr ? objects_.kinds_.find(object->kind) : objects_.kinds_.end();
+        return kind != objects_.kinds_.end() && kind->second->is_usable();
+    }
+
+    void use(ObjectId id, ObjectId with) override {
+        if (!is_usable(id)) {
+            return;
         }
+        const Object* used = objects_.find_object(id);
+        const world::Position* place = objects_.find_position(*used);
+        ObjectTurn turn(objects_, get_column(*place), used, place);
+        objects_.kinds_.find(used->kind)->second->use(turn, self_, with);
+    }
+
+    void set_value(std::string_view name, Value value) override {
+        get_changes().emplace_back(
+            SetValue{.id = self_, .name = std::string(name), .value = std::move(value)});
     }
 
     void give(ObjectId id, const Destination& destination) override {
-        get_requests().emplace_back(Give{.id = id, .destination = destination});
+        get_changes().emplace_back(Give{.id = id, .destination = destination});
     }
 
     ObjectId make(std::string_view kind, const Destination& destination, Values values) override {
@@ -199,7 +238,7 @@ public:
         const ObjectId id = objects_.columns_[column_].ids.take();
         if (id != 0) {
             const world::Position* place = std::get_if<world::Position>(&destination);
-            get_requests().emplace_back(Object{
+            get_changes().emplace_back(Object{
                 .id = id,
                 .kind = std::string(kind),
                 .owner = place != nullptr ? 0 : std::get<ObjectId>(destination),
@@ -212,49 +251,63 @@ public:
     }
 
     void destroy(ObjectId id) override {
-        get_requests().emplace_back(Destroy{.id = id});
+        get_changes().emplace_back(Destroy{.id = id});
     }
 
     void send_message(ObjectId to, std::string name, Values values) override {
-        get_requests().emplace_back(ObjectMessage{
+        get_changes().emplace_back(ObjectMessage{
             .to = to,
             .message = {.from = self_, .name = std::move(name), .values = std::move(values)},
         });
     }
 
     void send_to_world(std::string name, Values values) override {
-        get_requests().emplace_back(WorldMessage{
+        get_changes().emplace_back(WorldMessage{
             .message = {.from = self_, .name = std::move(name), .values = std::move(values)},
         });
     }
 
-    void set_velocity(world::Vec3 velocity) override {
-        if (self_ != 0 && objects_.find_object(self_) != nullptr) {
-            objects_.walk_velocities_[self_] = velocity;
-        }
+private:
+    // The turn's own body, or null if it has none.
+    [[nodiscard]] Body* find_body() const {
+        return objects_.bodies_ != nullptr && self_ != 0 ? objects_.bodies_->find_body(self_)
+                                                         : nullptr;
     }
 
-private:
+    // Returns nothing in a partition's turn.
+    [[nodiscard]] std::optional<world::Position> find_place() const {
+        if (place_ == nullptr) {
+            return std::nullopt;
+        }
+        const Body* body = find_body();
+        return body != nullptr ? world::normalize(body->get_position()) : *place_;
+    }
+
     [[nodiscard]] bool is_awake_beside(const world::Position& place) const {
         return objects_.is_awake_beside(column_, get_column(place));
     }
 
     [[nodiscard]] const Object* find_visible(ObjectId id) const {
+        // Scripts mostly ask about their own object.
+        if (id == self_) {
+            return self_object_;
+        }
         const Object* object = objects_.find_object(id);
         const world::Position* place =
             object != nullptr ? objects_.find_position(*object) : nullptr;
         return place != nullptr && is_awake_beside(*place) ? object : nullptr;
     }
 
-    [[nodiscard]] Requests& get_requests() {
+    [[nodiscard]] Requests& get_changes() {
         return objects_.turns_[asked_].requests;
     }
-    [[nodiscard]] const Requests& get_requests() const {
+    [[nodiscard]] const Requests& get_changes() const {
         return objects_.turns_[asked_].requests;
     }
 
     Objects& objects_;
     world::Sector column_;
+    const Object* self_object_;
     ObjectId self_;
     const world::Position* place_;
     std::size_t asked_;
@@ -325,6 +378,10 @@ Objects::~Objects() = default;
 
 void Objects::set_storage(ColumnStorage& storage) {
     storage_ = &storage;
+}
+
+void Objects::set_bodies(Bodies& bodies) {
+    bodies_ = &bodies;
 }
 
 ColumnContents Objects::copy_contents(world::Sector column) const {
@@ -591,6 +648,27 @@ void Objects::send_to_partition(const world::Position& position, std::string nam
         .column = get_column(world::normalize(position)),
         .message = {.from = 0, .name = std::move(name), .values = std::move(values)},
     });
+}
+
+bool Objects::send_request(ObjectId id, std::string name, Values values) {
+    const Object* object = find_character(id);
+    const auto kind = object != nullptr ? kinds_.find(object->kind) : kinds_.end();
+    if (kind == kinds_.end() ||
+        !is_valid_request(kind->second->get_request_types(), name, values)) {
+        return false;
+    }
+    object_messages_.push_back({
+        .to = id,
+        .message =
+            {.from = 0, .name = std::move(name), .values = std::move(values), .is_request = true},
+    });
+    return true;
+}
+
+void Objects::set_object_value(ObjectId id, std::string_view name, Value value) {
+    if (Object* found = find_object(id)) {
+        sim::set_value(found->values, name, std::move(value));
+    }
 }
 
 void Objects::put_object(ObjectId id, const world::Position& position) {
@@ -937,116 +1015,27 @@ void Objects::begin_tick() {
         }
     }
     object_inboxes_.clear();
+    request_inboxes_.clear();
     for (ObjectMessage& message : std::exchange(object_messages_, {})) {
         if (column_of_object_.contains(message.to)) {
-            object_inboxes_[message.to].push_back(std::move(message.message));
+            auto& inboxes = message.message.is_request ? request_inboxes_ : object_inboxes_;
+            inboxes[message.to].push_back(std::move(message.message));
         }
     }
 }
 
-namespace {
-
-// The offset from the point that a character reaches from to the nearest point
-// of an object.
-world::Vec3 get_reach_offset(const world::Position& feet, const Object& object) {
-    world::Vec3 offset =
-        world::get_offset(world::add_offset(feet, {0.0F, kUseFrom, 0.0F}), object.position);
-    const Value* box = find_value(object.values, kBox);
-    if (const auto* size = box != nullptr ? std::get_if<world::Vec3>(box) : nullptr) {
-        const auto nearest = [](float low, float length) {
-            return std::clamp(0.0F, low, low + std::max(length, 0.0F));
-        };
-        offset = {nearest(offset.x, size->x), nearest(offset.y, size->y),
-                  nearest(offset.z, size->z)};
-    }
-    return offset;
-}
-
-} // namespace
-
-std::optional<ObjectId> Objects::find_usable_object(ObjectId character, world::Vec3 facing) const {
-    const Object* user = find_character(character);
-    if (user == nullptr) {
-        return std::nullopt;
-    }
-    const world::Position& feet = user->position;
-    // Facing does not matter for objects this near, in metres.
-    constexpr float kAtFeet = 0.5F;
-    std::optional<ObjectId> found;
-    float nearest = kUseReach;
-    const world::Sector center = get_column(feet);
-    for (const auto& [column, each] : columns_) {
-        if (!is_awake_beside(center, column)) {
-            continue;
-        }
-        for (const Object& object : each.objects) {
-            if (object.id == character) {
-                continue;
-            }
-            const world::Vec3 offset = get_reach_offset(feet, object);
-            const float distance = get_length(offset);
-            const bool behind = std::hypot(offset.x, offset.z) > kAtFeet &&
-                                (offset.x * facing.x) + (offset.z * facing.z) < 0.0F;
-            if (behind || distance > nearest || (found && distance == nearest)) {
-                continue;
-            }
-            const auto kind = kinds_.find(object.kind);
-            if (kind != kinds_.end() && kind->second->is_usable()) {
-                found = object.id;
-                nearest = distance;
-            }
-        }
-    }
-    return found;
-}
-
-// Does nothing if the object is out of reach, or `with` is not held.
-void Objects::run_use(const Use& use) {
-    const Object* character = find_character(use.character);
-    const Object* used = find_object(use.object);
-    const Object* other = find_object(use.with);
-    if (character == nullptr || used == nullptr || used == character ||
-        (use.with != 0 && (other == nullptr || other->owner != use.character || other == used))) {
-        return;
-    }
-    const bool is_lying = used->owner == 0;
-    if (is_lying ? !is_awake_beside(get_column(character->position), get_column(used->position)) ||
-                       get_length(get_reach_offset(character->position, *used)) > kUseReach
-                 : used->owner != use.character) {
-        return;
-    }
-    const auto kind = kinds_.find(used->kind);
-    if (kind != kinds_.end() && kind->second->is_usable()) {
-        const world::Position& position = is_lying ? used->position : character->position;
-        ObjectTurn turn(*this, get_column(position), used->id, &position);
-        kind->second->use(turn, use.character, use.with);
-    }
-}
-
-void Objects::take_turns(const std::vector<Use>& uses, const std::vector<Drop>& drops) {
-    for (const Use& use : uses) {
-        run_use(use);
-    }
-    for (const Drop& drop : drops) {
-        const Object* character = find_character(drop.character);
-        const Object* held = find_object(drop.object);
-        if (character != nullptr && held != nullptr && held->owner == drop.character) {
-            turns_.push_back({
-                .column = get_column(character->position),
-                .requests = {Give{.id = drop.object, .destination = drop.position}},
-            });
-        }
-    }
+void Objects::take_turns(std::map<ObjectId, Controls> controls) {
+    controls_ = std::move(controls);
     const auto partition_kind = kinds_.find(kPartitionKind);
     for (const world::Sector column : awake_) {
         if (partition_kind != kinds_.end()) {
-            ObjectTurn turn(*this, column, 0, nullptr);
+            ObjectTurn turn(*this, column, nullptr, nullptr);
             partition_kind->second->step(turn);
         }
         for (const Object& object : columns_[column].objects) {
             const auto kind = kinds_.find(object.kind);
             if (kind != kinds_.end()) {
-                ObjectTurn turn(*this, column, object.id, &object.position);
+                ObjectTurn turn(*this, column, &object, &object.position);
                 kind->second->step(turn);
             }
         }
@@ -1070,8 +1059,9 @@ void Objects::end_tick() {
         }
     }
     object_inboxes_.clear();
+    request_inboxes_.clear();
     partition_inboxes_.clear();
-    walk_velocities_.clear();
+    controls_.clear();
 }
 
 std::vector<std::pair<ObjectId, world::Position>> Objects::find_walkers() const {
@@ -1093,9 +1083,18 @@ std::vector<std::pair<ObjectId, world::Position>> Objects::find_walkers() const 
     return walkers;
 }
 
-world::Vec3 Objects::get_walk_velocity(ObjectId id) const {
-    const auto found = walk_velocities_.find(id);
-    return found == walk_velocities_.end() ? world::Vec3() : found->second;
+void Objects::apply_portal_turn(ObjectId id, std::uint8_t quarter_turns) {
+    Object* found = find_object(id);
+    if (found == nullptr) {
+        return;
+    }
+    const Value* facing = find_value(found->values, kFacing);
+    if (const auto* way = facing != nullptr ? std::get_if<world::Vec3>(facing) : nullptr) {
+        sim::set_value(found->values, kFacing, world::rotate_quarters(*way, quarter_turns));
+    }
+    const Value* used = find_value(found->values, kPortalsUsed);
+    const double* count = used != nullptr ? std::get_if<double>(used) : nullptr;
+    sim::set_value(found->values, kPortalsUsed, (count != nullptr ? *count : 0.0) + 1.0);
 }
 
 void Objects::update_motion(ObjectId id, const world::Position& position, world::Vec3 velocity) {
@@ -1216,10 +1215,11 @@ void Objects::restore(const ObjectsState& state) {
     column_messages_ = state.column_messages;
     allocator_.restore(state.next_id, state.free_ids);
     object_inboxes_.clear();
+    request_inboxes_.clear();
     partition_inboxes_.clear();
     turns_.clear();
     sent_messages_.clear();
-    walk_velocities_.clear();
+    controls_.clear();
 }
 
 } // namespace sim

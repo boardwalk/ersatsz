@@ -89,6 +89,9 @@ bool FollowerWorld::apply_change(const Change& change) {
         simulation_->put_object(placed->object, placed->at);
     } else if (const auto* message = std::get_if<PartitionMessage>(&change)) {
         simulation_->send_to_partition(message->at, message->name, message->values);
+    } else if (const auto* request = std::get_if<RequestMade>(&change)) {
+        static_cast<void>(
+            simulation_->send_request(request->character, request->name, request->values));
     } else if (const auto* modes = std::get_if<ModesSet>(&change)) {
         if (!simulation_->has_character(modes->character)) {
             return false;

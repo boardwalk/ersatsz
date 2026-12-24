@@ -51,7 +51,9 @@ A `TickUpdate` covers only the parts that the client holds. It is applied in thi
 
 The predictor holds two replicas. The confirmed one has only ticks that the host sent. The predicted one is ahead of the host, and is the one to draw.
 
-The client sends the input for each tick before the host reaches that tick, and steps its predicted simulation at once. It assumes that other characters keep doing what they last did, and that nothing else happens. When an update shows that this was wrong, it copies the confirmed simulation and steps every tick since then again. The host never goes back.
+The client sends the input for each tick before the host reaches that tick, and steps its predicted simulation at once. It assumes that other characters keep doing what they last did, and that nothing else happens. The host never goes back.
+
+The client keeps the hash of each tick that it predicts, and compares it with the hash in the host's update. If they differ, or the update has changes, it copies the confirmed simulation and steps every tick since then again. It does not compare the inputs, because a wrong guess often changes nothing: another player's camera turns all the time, but matters only while it steers them. If a wrong guess matters only later, the hash of that later tick differs.
 
 The host reports in `ticks_early` how far ahead the client was. The client steps extra ticks if that is too little, and skips one if it has been more than enough for a while. If the host is silent for two seconds, the client stops and waits.
 

@@ -28,6 +28,7 @@ private:
     std::size_t next_ = 0;
     std::uint64_t reached_ = 0;
     bool holding_jump_ = false;
+    bool holding_use_ = false;
     // To notice that a portal has moved the character.
     std::uint32_t portals_ = 0;
 };

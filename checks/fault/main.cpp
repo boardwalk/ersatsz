@@ -6,7 +6,10 @@
 #include "fault/fault.h"
 #include "files/files.h"
 #include "logging/logging.h"
+#include "physics/runtime.h"
 #include "settings/settings.h"
+#include "sim/scripts.h"
+#include "sim/sim.h"
 
 #include <csignal>
 #include <cstdio>
@@ -80,8 +83,64 @@ void expect_told(const std::filesystem::path& log, int status, int signal, std::
 const settings::Section kSection("fault", "Settings to check with.");
 const settings::Boolean kShown(kSection, "shown", true, "whether it is shown");
 
+// Runs a script as the partition's for a tick.
+void run_script(const std::filesystem::path& folder, const std::string& source) {
+    std::filesystem::create_directory(folder);
+    static_cast<void>(files::write(folder / "partition.luau", source));
+    const physics::Runtime runtime;
+    sim::Simulation simulation({}, {}, {}, {}, sim::load_kinds(folder));
+    simulation.send_to_partition({}, "wake", {{"at", world::Position()}});
+    simulation.step({});
+}
+
+void check_script_errors(const check::Folder& folder) {
+    const std::filesystem::path failed = folder / "failed.log";
+    expect_told(failed,
+                run_in_child(failed,
+                             [&] {
+                                 run_script(folder / "failing",
+                                            "local function fail()\n"
+                                            "    error('nobody wants this')\n"
+                                            "end\n"
+                                            "return { step = function() fail() end }\n");
+                             }),
+                SIGABRT, "a script failed: partition.luau:2: nobody wants this",
+                "a program is stopped by abort when a script fails");
+    expect(has_text(files::read(failed).value_or(""), "partition.luau:4"),
+           "the log says what called the function that failed");
+    const std::filesystem::path other = folder / "other.log";
+    expect_told(other,
+                run_in_child(other,
+                             [&] {
+                                 run_script(folder / "other",
+                                            "return { step = function(self, sim)\n"
+                                            "    for _, message in sim:get_messages(self) do\n"
+                                            "        sim:make('partition', message.at).size = 1\n"
+                                            "    end\n"
+                                            "end }\n");
+                             }),
+                SIGABRT, "only an object's own turn can set its size",
+                "a program is stopped by abort when a script sets a value of another object");
+    const std::filesystem::path unread = folder / "unread.log";
+    expect_told(unread, run_in_child(unread, [&] { run_script(folder / "broken", "return {"); }),
+                SIGABRT, "a script failed: partition.luau:1:",
+                "a program is stopped by abort when a script cannot be read");
+    const std::filesystem::path undeclared = folder / "undeclared.log";
+    expect_told(
+        undeclared,
+        run_in_child(undeclared,
+                     [&] {
+                         run_script(
+                             folder / "undeclared",
+                             "return { step = print, requests = { use = { with = 'thing' } } }");
+                     }),
+        SIGABRT, "requests.use.with cannot be a thing",
+        "a program is stopped by abort when a kind declares an unknown type");
+}
+
 int run() {
     const check::Folder folder("faultcheck");
+    check_script_errors(folder);
 
     const std::filesystem::path crashed = folder / "crashed.log";
     expect_told(crashed, run_in_child(crashed, [] { read_through(nullptr); }), SIGSEGV,

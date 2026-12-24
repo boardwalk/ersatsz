@@ -2,7 +2,6 @@
 #include "sim/sim.h"
 
 #include "sim/body.h"
-#include "sim/character.h"
 #include "sim/hash.h"
 
 #include "physics/layers.h"
@@ -73,15 +72,6 @@ public:
         return layer == physics::kLayerStill;
     }
 };
-
-// Dropped objects land in front of the character, or under its feet if there
-// is no room or the ground differs too much. In metres.
-constexpr float kDropReach = 64.0F;
-constexpr float kDropFrom = 0.5F;
-constexpr float kDropBefore = 0.8F;
-constexpr float kDropRound = 0.2F;
-constexpr float kDropOver = 0.8F;
-constexpr float kDropStep = 1.0F;
 
 // Bodies in one partition.
 constexpr JPH::uint kMostBodies = 8192;
@@ -281,15 +271,20 @@ struct SharedShapes {
 struct Character {
     CharacterId id = 0;
     JPH::Ref<JPH::CharacterVirtual> body;
-    Controller controller;
-    // Set when a portal has led it to another column this tick.
+    // The controls that its player held in the tick before.
+    std::vector<std::string> held_controls;
+    // Its position when the tick began.
+    world::Vec3 start;
+    // Set when it has gone through a portal this tick: the turn of the portal,
+    // and its exit if that is over another column.
+    std::optional<std::uint8_t> portal_turns;
     std::optional<world::Position> portal_exit;
 };
 
 // A character on its way to another partition.
 struct CharacterTransfer {
     CharacterId id = 0;
-    Controller controller;
+    std::vector<std::string> held_controls;
     std::string body;
     world::Position position;
     bool through_portal = false;
@@ -446,30 +441,27 @@ public:
         character.body =
             new JPH::CharacterVirtual(shared_.make_character_settings(id), convert_to_jolt(feet),
                                       JPH::Quat::sIdentity(), &physics_);
-        character.controller.safe_position = feet;
         return character;
     }
 
     // Returns false if the physics engine rejects it.
     [[nodiscard]] bool restore_character(const Snapshot::Character& saved) {
         Character& character = add_character(saved.id, {});
-        character.controller = saved.controller;
+        character.held_controls = saved.held_controls;
         return restore_body(*character.body, saved.body);
     }
 
     void receive_character(const CharacterTransfer& transfer, const world::Position& old_origin) {
         Character& character = add_character(transfer.id, {});
-        character.controller = transfer.controller;
+        character.held_controls = transfer.held_controls;
         static_cast<void>(restore_body(*character.body, transfer.body));
         if (transfer.through_portal) {
             const world::Vec3 position = world::get_offset(origin_, transfer.position);
             character.body->SetPosition(convert_to_jolt(position));
-            character.controller.safe_position = position;
         } else {
             // Exact, because origins are whole sectors apart.
             const world::Vec3 shift = world::get_offset(origin_, old_origin);
             character.body->SetPosition(character.body->GetPosition() + convert_to_jolt(shift));
-            character.controller.safe_position = character.controller.safe_position + shift;
         }
     }
 
@@ -492,17 +484,17 @@ public:
         return const_cast<Character&>(std::as_const(*this).get_character(id)); // NOLINT
     }
 
+    // Leaves out what only its object says: the facing and the modes.
     [[nodiscard]] CharacterView get_view(const Character& character) const {
-        const bool is_standing =
-            is_on_ground(character) && (character.controller.modes & kFlying) == 0;
+        const bool is_standing = is_on_ground(character);
         return {
             .feet = get_feet(character),
             .velocity = convert_from_jolt(character.body->GetLinearVelocity()),
-            .facing = character.controller.facing,
+            .facing = {},
             .on_ground = is_standing,
             .ground_up = is_standing ? convert_from_jolt(get_ground_normal(character))
                                      : world::Vec3(0.0F, 1.0F, 0.0F),
-            .modes = character.controller.modes,
+            .modes = 0,
         };
     }
 
@@ -511,23 +503,9 @@ public:
         return measure_ground_below(world::get_offset(origin_, from), reach);
     }
 
-    [[nodiscard]] std::optional<world::Position>
-    find_drop_position(const CharacterView& character) const {
-        const std::optional<world::Position> below = find_ground(character.feet);
-        const world::Vec3 offset(character.facing.x * kDropBefore, 0.0F,
-                                 character.facing.z * kDropBefore);
-        const float clear = measure_clear_distance(
-            world::add_offset(character.feet, {0.0F, kDropOver, 0.0F}), offset, kDropRound);
-        const std::optional<world::Position> ahead =
-            find_ground(world::add_offset(character.feet, offset * (clear / kDropBefore)));
-        const bool is_level =
-            below && ahead && std::abs(world::get_offset(*below, *ahead).y) <= kDropStep;
-        return is_level ? ahead : below;
-    }
-
-    [[nodiscard]] std::optional<world::Position> find_ground(const world::Position& feet) const {
-        const world::Position from = world::add_offset(feet, {0.0F, kDropFrom, 0.0F});
-        const float reach = kDropFrom + kDropReach;
+    // Finds what never moves straight below a position, within `reach`.
+    [[nodiscard]] std::optional<world::Position> find_ground(const world::Position& from,
+                                                             float reach) const {
         const JPH::RRayCast ray(convert_to_jolt(world::get_offset(origin_, from)),
                                 JPH::Vec3(0.0F, -reach, 0.0F));
         JPH::RayCastResult hit;
@@ -557,12 +535,8 @@ public:
         return hit.HadHit() ? hit.mHit.mFraction * length : length;
     }
 
-    // Leaves out flying characters, which nothing collides with.
     void collect_motions(std::vector<CharacterMotion>& motions) const {
         for (const Character& character : characters_) {
-            if ((character.controller.modes & kFlying) != 0) {
-                continue;
-            }
             motions.push_back({
                 .id = character.id,
                 .feet = get_feet(character),
@@ -627,38 +601,43 @@ public:
         }
     }
 
+    // Finds its character each time, because the list of them changes.
     class CharacterBody final : public Body {
     public:
-        CharacterBody(Partition& partition, Character& character)
-            : partition_(partition), character_(character) {}
+        CharacterBody(Partition& partition, CharacterId id) : partition_(partition), id_(id) {}
 
-        [[nodiscard]] world::Vec3 get_position() const override {
-            return convert_from_jolt(character_.body->GetPosition());
+        [[nodiscard]] CharacterId get_id() const {
+            return id_;
         }
-        void set_position(world::Vec3 at) override {
-            character_.body->SetPosition(convert_to_jolt(at));
+
+        [[nodiscard]] world::Position get_position() const override {
+            return partition_.get_feet(get_character());
+        }
+        void set_position(const world::Position& position) override {
+            get_body().SetPosition(
+                convert_to_jolt(world::get_offset(partition_.origin_, position)));
         }
         [[nodiscard]] world::Vec3 get_velocity() const override {
-            return convert_from_jolt(character_.body->GetLinearVelocity());
+            return convert_from_jolt(get_character().body->GetLinearVelocity());
         }
         void set_velocity(world::Vec3 velocity) override {
-            character_.body->SetLinearVelocity(convert_to_jolt(velocity));
+            get_body().SetLinearVelocity(convert_to_jolt(velocity));
         }
         [[nodiscard]] bool is_on_ground() const override {
-            return Partition::is_on_ground(character_);
+            return Partition::is_on_ground(get_character());
         }
         [[nodiscard]] world::Vec3 get_ground_normal() const override {
-            return convert_from_jolt(Partition::get_ground_normal(character_));
+            return convert_from_jolt(Partition::get_ground_normal(get_character()));
         }
         void move(world::Vec3 velocity, float gravity, float step_up) override {
-            JPH::CharacterVirtual& body = *character_.body;
+            JPH::CharacterVirtual& body = get_body();
             const JPH::DefaultBroadPhaseLayerFilter broad_phase =
                 partition_.physics_.GetDefaultBroadPhaseLayerFilter(physics::kLayerMoving);
             const JPH::DefaultObjectLayerFilter layers =
                 partition_.physics_.GetDefaultLayerFilter(physics::kLayerMoving);
             body.SetLinearVelocity(convert_to_jolt(velocity));
             JPH::CharacterVirtual::ExtendedUpdateSettings settings;
-            settings.mStickToFloorStepDown = JPH::Vec3::sZero(); // done by the rule instead
+            settings.mStickToFloorStepDown = JPH::Vec3::sZero(); // done by the script instead
             settings.mWalkStairsStepUp = JPH::Vec3(0.0F, step_up, 0.0F);
             body.ExtendedUpdate(kTickSeconds, JPH::Vec3(0.0F, -gravity, 0.0F), settings,
                                 broad_phase, layers, {}, {}, partition_.shared_.temp_allocator);
@@ -668,37 +647,50 @@ public:
                 partition_.physics_.GetDefaultBroadPhaseLayerFilter(physics::kLayerMoving);
             const JPH::DefaultObjectLayerFilter layers =
                 partition_.physics_.GetDefaultLayerFilter(physics::kLayerMoving);
-            character_.body->StickToFloor(JPH::Vec3(0.0F, -max_drop, 0.0F), broad_phase, layers, {},
-                                          {}, partition_.shared_.temp_allocator);
+            get_body().StickToFloor(JPH::Vec3(0.0F, -max_drop, 0.0F), broad_phase, layers, {}, {},
+                                    partition_.shared_.temp_allocator);
         }
-        [[nodiscard]] bool has_ground_below(world::Vec3 from, float reach) const override {
-            return partition_.measure_ground_below(from, reach).has_value();
+        [[nodiscard]] bool has_fallen() const override {
+            return get_character().body->GetPosition().GetY() < partition_.fall_limit_;
+        }
+        [[nodiscard]] std::optional<world::Position> find_ground(const world::Position& from,
+                                                                 float reach) const override {
+            return partition_.find_ground(from, reach);
+        }
+        [[nodiscard]] float measure_clear_distance(const world::Position& from, world::Vec3 offset,
+                                                   float radius) const override {
+            return partition_.measure_clear_distance(from, offset, radius);
         }
 
     private:
+        [[nodiscard]] const Character& get_character() const {
+            return std::as_const(partition_).get_character(id_);
+        }
+        [[nodiscard]] JPH::CharacterVirtual& get_body() {
+            return *partition_.get_character(id_).body;
+        }
+
         Partition& partition_;
-        Character& character_;
+        CharacterId id_;
     };
 
-    void step(const Inputs& inputs, Objects& objects) {
-        std::vector<world::Vec3> before;
-        before.reserve(characters_.size());
+    // Remembers where each character is before any of them moves.
+    void begin_tick() {
         for (Character& character : characters_) {
-            before.push_back(convert_from_jolt(character.body->GetPosition()));
-            CharacterBody body(*this, character);
-            if (!is_character(character.id)) {
-                step_character(character.controller, body,
-                               make_walk_input(objects.get_walk_velocity(character.id)),
-                               fall_limit_);
-                continue;
-            }
-            const auto input = inputs.find(character.id);
-            step_character(character.controller, body,
-                           input == inputs.end() ? Input{} : input->second, fall_limit_);
+            character.start = convert_from_jolt(character.body->GetPosition());
+            character.portal_turns.reset();
         }
+    }
+
+    // Call once the scripts have moved the characters. `inputs` are kept for
+    // the next tick.
+    void finish_tick(const Inputs& inputs) {
         physics_.Update(kTickSeconds, 1, &shared_.temp_allocator, &shared_.jobs);
-        for (auto&& [character, start] : std::views::zip(characters_, before)) {
-            use_portals(character, start);
+        for (Character& character : characters_) {
+            use_portals(character, character.start);
+            const auto input = inputs.find(character.id);
+            character.held_controls = input == inputs.end() ? std::vector<std::string>()
+                                                            : get_held_controls(input->second);
         }
     }
 
@@ -709,7 +701,7 @@ public:
             if (get_column(position.sector) != column_) {
                 transfers.push_back({
                     .id = character.id,
-                    .controller = character.controller,
+                    .held_controls = character.held_controls,
                     .body = save_body(*character.body),
                     .position = position,
                     .through_portal = character.portal_exit.has_value(),
@@ -923,16 +915,12 @@ private:
         const world::Vec3 velocity = world::rotate_quarters(
             convert_from_jolt(character.body->GetLinearVelocity()), entered->quarter_turns);
         character.body->SetLinearVelocity(convert_to_jolt(velocity));
-        Controller& controller = character.controller;
-        controller.facing = world::rotate_quarters(controller.facing, entered->quarter_turns);
-        controller.portals_used += 1;
+        character.portal_turns = entered->quarter_turns;
         if (get_column(exit.sector) != column_) {
             character.portal_exit = exit;
             return;
         }
-        const world::Vec3 new_position = world::get_offset(origin_, exit);
-        character.body->SetPosition(convert_to_jolt(new_position));
-        controller.safe_position = new_position;
+        character.body->SetPosition(convert_to_jolt(world::get_offset(origin_, exit)));
     }
 
     SharedShapes& shared_;
@@ -965,12 +953,61 @@ private:
 
 } // namespace
 
-class Simulation::State {
+// A character with this value set to true is flying: nothing collides with
+// it, and it does not count as standing.
+constexpr std::string_view kFlyingName = "flying";
+constexpr std::string_view kFallsName = "falls";
+
+class Simulation::State final : public Bodies {
 public:
     State(const std::vector<world::Piece>& pieces, GroundSource ground,
           std::vector<world::Portal> portals, PlacedSource nearby, Kinds kinds)
         : shared_(pieces, std::move(ground), std::move(nearby), std::move(portals)),
-          objects_(std::move(kinds)) {}
+          objects_(std::move(kinds)) {
+        objects_.set_bodies(*this);
+    }
+
+    [[nodiscard]] Body* find_body(ObjectId id) override {
+        // Scripts ask for the same body many times in a turn.
+        if (turn_body_ && turn_body_->get_id() == id) {
+            return &*turn_body_;
+        }
+        const auto column = column_of_character_.find(id);
+        if (column == column_of_character_.end()) {
+            return nullptr;
+        }
+        return &turn_body_.emplace(*partitions_.at(column->second), id);
+    }
+
+    bool send_request(CharacterId id, std::string name, Values values) {
+        return objects_.send_request(id, std::move(name), std::move(values));
+    }
+
+    [[nodiscard]] bool is_flying(ObjectId id) const {
+        const Value* flying = objects_.get_value(id, kFlyingName);
+        const bool* on = flying != nullptr ? std::get_if<bool>(flying) : nullptr;
+        return on != nullptr && *on;
+    }
+
+    // Zero if the object has no such number.
+    [[nodiscard]] std::uint32_t get_count(ObjectId id, std::string_view name) const {
+        const Value* value = objects_.get_value(id, name);
+        const double* count = value != nullptr ? std::get_if<double>(value) : nullptr;
+        return count != nullptr && *count > 0.0 ? static_cast<std::uint32_t>(*count) : 0;
+    }
+
+    [[nodiscard]] CharacterView get_view(CharacterId id) const {
+        CharacterView view = get_partition_of(id).get_view(get_character(id));
+        const Value* facing = objects_.get_value(id, kFacing);
+        const auto* way = facing != nullptr ? std::get_if<world::Vec3>(facing) : nullptr;
+        view.facing = way != nullptr ? *way : world::Vec3(1.0F, 0.0F, 0.0F);
+        if (is_flying(id)) {
+            view.modes = kFlying;
+            view.on_ground = false;
+            view.ground_up = {0.0F, 1.0F, 0.0F};
+        }
+        return view;
+    }
 
     void send_to_partition(const world::Position& position, std::string name, Values values) {
         objects_.send_to_partition(position, std::move(name), std::move(values));
@@ -1029,7 +1066,7 @@ public:
     }
 
     void set_modes(CharacterId id, std::uint8_t modes) {
-        partitions_.at(column_of_character_.at(id))->get_character(id).controller.modes = modes;
+        objects_.set_object_value(id, kFlyingName, (modes & kFlying) != 0 ? Value(true) : Value());
     }
 
     void use_granted_ids() {
@@ -1044,29 +1081,21 @@ public:
         objects_.set_grant_callback(std::move(on_grant));
     }
 
-    [[nodiscard]] static std::vector<Use> get_uses(const Inputs& inputs) {
-        std::vector<Use> uses;
-        for (const auto& [id, input] : inputs) {
-            if (input.use != 0) {
-                uses.push_back({.character = id, .object = input.use, .with = input.use_with});
+    // Each player's controls in this tick, and those held in the one before.
+    [[nodiscard]] std::map<ObjectId, Controls> get_controls(const Inputs& inputs) const {
+        std::map<ObjectId, Controls> controls;
+        for (const auto& [column, partition] : partitions_) {
+            for (const Character& character : partition->get_characters()) {
+                if (is_character(character.id)) {
+                    const auto input = inputs.find(character.id);
+                    controls[character.id] = {
+                        .now = input == inputs.end() ? Input{} : input->second,
+                        .held_before = character.held_controls,
+                    };
+                }
             }
         }
-        return uses;
-    }
-
-    [[nodiscard]] std::vector<Drop> get_drops(const Inputs& inputs) const {
-        std::vector<Drop> drops;
-        for (const auto& [id, input] : inputs) {
-            if (input.drop == 0 || !column_of_character_.contains(id)) {
-                continue;
-            }
-            const Partition& partition = get_partition_of(id);
-            const CharacterView view = partition.get_view(partition.get_character(id));
-            if (const std::optional<world::Position> ground = partition.find_drop_position(view)) {
-                drops.push_back({.character = id, .object = input.drop, .position = *ground});
-            }
-        }
-        return drops;
+        return controls;
     }
 
     void step(const Inputs& inputs, const Rules& rules) {
@@ -1075,6 +1104,7 @@ public:
             for (const auto& [column, partition] : partitions_) {
                 partition->collect_motions(motions);
             }
+            std::erase_if(motions, [&](const CharacterMotion& each) { return is_flying(each.id); });
             std::ranges::sort(motions, {}, &CharacterMotion::id);
         }
         for (const auto& [column, partition] : partitions_) {
@@ -1082,11 +1112,23 @@ public:
         }
         crossings_.clear();
         objects_.begin_tick();
-        objects_.take_turns(get_uses(inputs), get_drops(inputs));
         for (const auto& [column, partition] : partitions_) {
-            partition->step(inputs, objects_);
+            partition->begin_tick();
+        }
+        // The scripts move the bodies in their turns.
+        objects_.take_turns(get_controls(inputs));
+        turn_body_.reset();
+        for (const auto& [column, partition] : partitions_) {
+            partition->finish_tick(inputs);
         }
         objects_.end_tick();
+        for (const auto& [column, partition] : partitions_) {
+            for (const Character& character : partition->get_characters()) {
+                if (character.portal_turns) {
+                    objects_.apply_portal_turn(character.id, *character.portal_turns);
+                }
+            }
+        }
         // Ordered by old column and then id, so that every machine does the
         // same.
         std::vector<CharacterTransfer> transfers;
@@ -1137,7 +1179,7 @@ public:
                 snapshot.characters.push_back({
                     .id = character.id,
                     .column = column,
-                    .controller = character.controller,
+                    .held_controls = character.held_controls,
                     .body = save_body(*character.body),
                 });
             }
@@ -1170,7 +1212,7 @@ public:
                 saved.push_back({
                     .id = character.id,
                     .column = column,
-                    .controller = character.controller,
+                    .held_controls = character.held_controls,
                     .body = save_body(*character.body),
                 });
             }
@@ -1246,18 +1288,14 @@ public:
     [[nodiscard]] std::uint64_t hash(world::Sector column) const {
         std::uint64_t hash = objects_.hash_column(kHashStart, column);
         for (const Snapshot::Character& character : save_characters(column)) {
-            const Controller& controller = character.controller;
             hash = hash_bytes(hash, character.id, 8);
-            hash = hash_bytes(hash, controller.modes, 1);
-            hash = hash_bytes(hash, controller.buttons, 1);
-            hash = hash_bytes(hash, controller.late_jump, 1);
-            hash = hash_bytes(hash, controller.early_jump, 1);
-            hash = hash_bytes(hash, controller.jumping ? 1 : 0, 1);
-            hash = hash_bytes(hash, controller.ticks_on_ground, 2);
-            hash = hash_bytes(hash, controller.falls, 4);
-            hash = hash_bytes(hash, controller.portals_used, 4);
-            hash = hash_metres(hash, controller.facing);
-            hash = hash_metres(hash, controller.safe_position);
+            hash = hash_bytes(hash, character.held_controls.size(), 4);
+            for (const std::string& name : character.held_controls) {
+                hash = hash_bytes(hash, name.size(), 4);
+                for (const char c : name) {
+                    hash = hash_bytes(hash, static_cast<unsigned char>(c), 1);
+                }
+            }
             for (const char c : character.body) {
                 hash = hash_bytes(hash, static_cast<unsigned char>(c), 1);
             }
@@ -1366,6 +1404,8 @@ private:
     SharedShapes shared_;
     Objects objects_;
     std::map<world::Sector, std::unique_ptr<Partition>> partitions_;
+    // The body that the current turn asked for.
+    std::optional<Partition::CharacterBody> turn_body_;
     std::map<CharacterId, world::Sector> column_of_character_;
     std::uint64_t tick_ = 0;
     std::vector<std::pair<world::Sector, world::Sector>> crossings_;
@@ -1393,6 +1433,10 @@ void Simulation::load_column(ColumnContents contents) {
 
 std::vector<ColumnContents> Simulation::get_column_contents() const {
     return state_->get_objects().get_column_contents();
+}
+
+bool Simulation::send_request(CharacterId id, std::string name, Values values) {
+    return state_->send_request(id, std::move(name), std::move(values));
 }
 
 void Simulation::send_to_partition(const world::Position& position, std::string name,
@@ -1441,15 +1485,15 @@ bool Simulation::has_character(CharacterId id) const {
 }
 
 CharacterView Simulation::get_character(CharacterId id) const {
-    return state_->get_partition_of(id).get_view(state_->get_character(id));
+    return state_->get_view(id);
 }
 
 std::uint32_t Simulation::count_falls(CharacterId id) const {
-    return state_->get_character(id).controller.falls;
+    return state_->get_count(id, kFallsName);
 }
 
 std::uint32_t Simulation::count_portals_used(CharacterId id) const {
-    return state_->get_character(id).controller.portals_used;
+    return state_->get_count(id, kPortalsUsed);
 }
 
 std::vector<ObjectInfo> Simulation::get_held_objects(ObjectId holder) const {
@@ -1457,7 +1501,9 @@ std::vector<ObjectInfo> Simulation::get_held_objects(ObjectId holder) const {
 }
 
 std::optional<ObjectId> Simulation::find_usable_object(CharacterId id) const {
-    return state_->get_objects().find_usable_object(id, get_character(id).facing);
+    const Value* usable = get_value(id, "usable");
+    const ObjectRef* object = usable != nullptr ? std::get_if<ObjectRef>(usable) : nullptr;
+    return object != nullptr ? std::optional(object->id) : std::nullopt;
 }
 
 std::vector<Object> Simulation::copy_held_objects(ObjectId holder) const {

@@ -2,7 +2,7 @@
 
 The menus and everything else that is drawn flat over the world come from Luau scripts in `assets/interface`. `src/interface` runs them. They are type-checked by `build.py lint`, with types in `assets/interface/types` that are generated from the C++ code by `ersatsz-luaucheck --write`. The windows and widgets are described in [toolkit.md](toolkit.md).
 
-`ersatsz-luaucheck`, run from the root of the repository, checks these scripts, the kinds and the planner. Besides Luau's own rules, a table may not have fields that its type does not name, so that a misspelt property is an error. `tools/luaucheck/checks` has tests for that rule. Each line with a mistake ends in `-- extra: FIELD`.
+`ersatsz-luaucheck`, run from the root of the repository, checks these scripts, the kinds and the planner. Besides Luau's own rules, a table may not have fields that its type does not name, so that a misspelt property is an error. The kinds may not use numbers that differ between machines ([simulation.md](simulation.md)). `tools/luaucheck/checks` has tests for these rules. Each line with a mistake ends in `-- wrong: NAME`.
 
 ## The entry script
 

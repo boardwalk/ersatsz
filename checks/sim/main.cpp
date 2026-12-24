@@ -121,15 +121,32 @@ sim::Simulation make_simulation(const Site& site) {
     return simulation;
 }
 
-sim::Inputs use_nearest_objects(const sim::Simulation& simulation) {
+// Every character presses `use` for a tick, and lets it go for the next.
+void use_nearest_objects(sim::Simulation& simulation) {
     sim::Inputs inputs;
     for (const sim::CharacterId who : simulation.get_characters()) {
-        inputs[who] = {.use = simulation.find_usable_object(who).value_or(0)};
+        inputs[who] = sim::make_input({sim::kUseControl});
     }
-    return inputs;
+    simulation.step(inputs);
+    simulation.step({});
 }
 
-sim::Inputs give_all_input(const Site& site, sim::Input input) {
+// One character presses a button for a tick, and lets it go for the next.
+void push_button(sim::Simulation& simulation, sim::CharacterId who, std::string_view button) {
+    simulation.step({{who, sim::make_input({button})}});
+    simulation.step({});
+}
+
+// The host tells a character of a choice that its player made in a panel.
+void ask(sim::Simulation& simulation, sim::CharacterId who, std::string name,
+         sim::ObjectId object) {
+    check::expect(
+        simulation.send_request(who, std::move(name), {{"object", sim::ObjectRef{.id = object}}}),
+        "a character accepts what its player asks for");
+    simulation.step({});
+}
+
+sim::Inputs give_all_input(const Site& site, const sim::Input& input) {
     sim::Inputs inputs;
     inputs[kWho] = input;
     for (sim::CharacterId who = kWho + 1; who <= kWho + site.others.starts.size(); ++who) {
@@ -209,17 +226,15 @@ Site make_land_site() {
 // East for 80 m and back for 30 m, to return to ground that was left, and then
 // south-east.
 sim::Input get_land_input(std::size_t tick) {
-    sim::Input input;
+    constexpr float kHalf = 90.0F / 127.0F;
+    sim::Input input = sim::make_push_input(kHalf, kHalf);
     if (tick < 800) {
-        input.move_x = 127;
+        input = sim::make_push_input(1.0F, 0.0F);
     } else if (tick < 1100) {
-        input.move_x = -127;
-    } else {
-        input.move_x = 90;
-        input.move_z = 90;
+        input = sim::make_push_input(-1.0F, 0.0F);
     }
     if (tick % 97 < 4) {
-        input.buttons = sim::kJump;
+        sim::push_control(input, sim::kJumpControl);
     }
     return input;
 }
@@ -284,24 +299,28 @@ Site make_course_site(world::Cell base) {
 }
 
 sim::Input get_course_input(std::size_t tick) {
-    sim::Input input{.move_x = 127, .move_z = 0, .buttons = 0};
+    sim::Input input = sim::make_push_input(1.0F, 0.0F);
     if (tick % 400 >= 100 && tick % 400 < 103) {
-        input.buttons = sim::kJump;
+        sim::push_control(input, sim::kJumpControl);
     }
     return input;
 }
 
 // Turns three eighths of a circle every second and a half, to bump into things.
 sim::Input get_wander_input(std::size_t tick) {
-    using Way = std::array<std::int8_t, 2>;
+    using Way = std::array<float, 2>;
+    constexpr float kHalf = 90.0F / 127.0F;
     constexpr std::array kWays = {
-        Way{127, 0},  Way{90, 90},   Way{0, 127},  Way{-90, 90},
-        Way{-127, 0}, Way{-90, -90}, Way{0, -127}, Way{90, -90},
+        Way{1.0F, 0.0F},  Way{kHalf, kHalf},   Way{0.0F, 1.0F},  Way{-kHalf, kHalf},
+        Way{-1.0F, 0.0F}, Way{-kHalf, -kHalf}, Way{0.0F, -1.0F}, Way{kHalf, -kHalf},
     };
     const Way& way = kWays.at((tick / 90 * 3) % kWays.size());
-    sim::Input input{.move_x = way.at(0), .move_z = way.at(1), .buttons = 0};
+    sim::Input input = sim::make_push_input(way.at(0), way.at(1));
+    // The player also turns the camera, which steers.
+    const float turned = (0.001F * static_cast<float>(tick % 500)) + 0.01F;
+    sim::set_control(input, "camera", {turned, 0.0F, turned});
     if (tick % 71 < 3) {
-        input.buttons = sim::kJump;
+        sim::push_control(input, sim::kJumpControl);
     }
     return input;
 }
@@ -332,7 +351,7 @@ Journal make_reference_run(const Site& site, std::size_t ticks, sim::Input (*inp
     for (std::size_t tick = 0; tick < ticks; ++tick) {
         sim::Input input = inputs(tick);
         if (tick % 5 == 0) {
-            input.use = simulation.find_usable_object(kWho).value_or(0);
+            sim::push_control(input, sim::kUseControl);
         }
         journal.inputs.push_back(input);
         journal.snapshots.push_back(simulation.save());
@@ -421,6 +440,16 @@ Mismatches compare_from_snapshots(const Site& site, const Journal& journal) {
     return mismatches;
 }
 
+// The number of portals that a character has gone through.
+double count_portals_used(const sim::Snapshot& snapshot, sim::ObjectId who) {
+    const auto found = std::ranges::find(snapshot.objects.objects, who, &sim::Object::id);
+    const sim::Value* used = found != snapshot.objects.objects.end()
+                                 ? sim::find_value(found->values, sim::kPortalsUsed)
+                                 : nullptr;
+    const double* count = used != nullptr ? std::get_if<double>(used) : nullptr;
+    return count != nullptr ? *count : 0.0;
+}
+
 // The ticks on which a key was taken, a door opened or a portal used.
 std::vector<std::size_t> find_event_ticks(const Journal& journal) {
     std::vector<std::size_t> ticks;
@@ -431,7 +460,7 @@ std::vector<std::size_t> find_event_ticks(const Journal& journal) {
         const sim::Snapshot::Character& after = is.characters.front();
         if (count_held_by(was, before.id) != count_held_by(is, after.id) ||
             count_of(was, "door") != count_of(is, "door") ||
-            before.controller.portals_used != after.controller.portals_used) {
+            count_portals_used(was, before.id) != count_portals_used(is, after.id)) {
             ticks.push_back(tick);
         }
     }
@@ -480,7 +509,7 @@ bool check_standing_on_turned() {
         };
         const world::Position top =
             world::add_offset(slab.position, world::rotate(slab.rotation, {3.0F, 1.0F, 3.0F}));
-        sim::Simulation simulation({slab});
+        sim::Simulation simulation({slab}, {}, {}, {}, game::load_kinds());
         simulation.add_character(kWho, world::add_offset(top, {0.0F, 1.5F, 0.0F}));
         for (int tick = 0; tick < 180; ++tick) {
             simulation.step({});
@@ -676,7 +705,7 @@ bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together
     }
     const float past_door = world::get_offset(door, simulation.get_character(kWho + 1).feet).x;
     if (count_of(end, "door") != 0 || count_on_ground(end, "key") != 0 ||
-        count_held_by(end, second.id) != 0 || second.controller.portals_used != 0 ||
+        count_held_by(end, second.id) != 0 || count_portals_used(end, second.id) != 0.0 ||
         past_door < 20.0F) {
         std::println(stderr, "ersatsz-simcheck: a door that one character opened is still closed "
                              "to another without the key");
@@ -939,7 +968,7 @@ bool check_ownership() {
     steps(4);
     expect(count_on_ground(simulation.save(), "key") == 1,
            "a character took a key without using it");
-    simulation.step(use_nearest_objects(simulation));
+    use_nearest_objects(simulation);
     expect(
         keys() == 1 && simulation.get_held_objects(kWho).size() == 1 &&
             simulation.get_held_objects(kOther).empty(),
@@ -973,7 +1002,7 @@ bool check_ownership() {
     static_cast<void>(simulation.remove_character(kOther));
     simulation.add_character(kOther, world::add_offset(at, {12.0F, 0.0F, 0.0F}));
     steps(2);
-    simulation.step(use_nearest_objects(simulation));
+    use_nearest_objects(simulation);
     expect(keys() == 1 && simulation.get_held_objects(kOther).size() == 1 &&
                simulation.get_held_objects(kWho).empty(),
            "a character used a key on the ground and did not get it");
@@ -983,7 +1012,8 @@ bool check_ownership() {
     expect(keys() == 0 && !simulation.has_character(kOther),
            "an object held by a character is still there after the character left");
     return simcheck::check_competing_turns(floor, at) &&
-           simcheck::check_character_object(floor, at) && check_resting_columns(floor, at) && good;
+           simcheck::check_character_object(floor, at) && simcheck::check_swing(floor, at) &&
+           simcheck::check_any_input(floor, at) && check_resting_columns(floor, at) && good;
 }
 
 bool check_putting_down() {
@@ -998,7 +1028,8 @@ bool check_putting_down() {
     sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
     tell(simulation, game::make_object_message("key", at, {{"lock", 4.0}}));
     simulation.add_character(kWho, at);
-    simulation.add_character(kOther, world::add_offset(at, {1.2F, 0.0F, 0.0F}));
+    // Both face east, so the key is in front of the other one.
+    simulation.add_character(kOther, world::add_offset(at, {-1.2F, 0.0F, 0.0F}));
     simulation.step({});
     simulation.step({});
     bool good = true;
@@ -1021,24 +1052,24 @@ bool check_putting_down() {
         return seen().id == key && seen().owner == 0 && std::abs(over) < 0.05F &&
                std::hypot(off.x - (by.facing.x * far), off.z - (by.facing.z * far)) < 0.01F;
     };
-    simulation.step({{kWho, {.drop = key}}, {kOther, {.use = key}}});
-    simulation.step({{kWho, {.drop = key}}});
+    push_button(simulation, kOther, sim::kUseControl);
+    ask(simulation, kWho, "drop", key);
     expect(key != 0 && seen().owner == kOther,
            "a character put down an object that another one holds");
     const sim::CharacterView stood = simulation.get_character(kOther);
-    simulation.step({{kOther, {.drop = key}}});
+    ask(simulation, kOther, "drop", key);
     const sim::Value* lock = simulation.get_value(key, "lock");
     expect(lies_before(stood, 0.8F) && lock != nullptr && std::get_if<double>(lock) != nullptr &&
                *std::get_if<double>(lock) == 4.0,
            "an object put down is not in front of the character, or has changed");
-    simulation.step({{kOther, {.use = key}}});
+    push_button(simulation, kOther, sim::kUseControl);
     expect(seen().owner == kOther, "an object put down cannot be picked up again");
     const auto put = [&](world::Vec3 off) {
         sim::CharacterObjects moved = simulation.remove_character(kOther);
         moved.character.position = world::add_offset(at, off);
         simulation.add_character(std::move(moved));
         const sim::CharacterView from = simulation.get_character(kOther);
-        simulation.step({{kOther, {.drop = key}}});
+        ask(simulation, kOther, "drop", key);
         return from;
     };
     // Past the edge of the floor, over nothing.
@@ -1051,13 +1082,9 @@ bool check_putting_down() {
     sim::CharacterObjects moved = simulation.remove_character(kOther);
     moved.character.position = world::add_offset(seen().position, {0.0F, 0.0F, 0.5F});
     simulation.add_character(std::move(moved));
-    simulation.step({{kOther, {.use = key}}});
+    push_button(simulation, kOther, sim::kUseControl);
     const sim::CharacterView edge = put(out * 4.8F);
     expect(lies_before(edge, 0.0F), "an object put down at an edge fell over it");
-    const sim::Input both = sim::merge_inputs({.drop = 5}, {.move_x = 1});
-    expect(both.drop == 5 && both.move_x == 1 &&
-               sim::predict_input(both) == sim::Input{.move_x = 1},
-           "a request to put something down is lost in a merge, or repeated by a prediction");
     return good;
 }
 
@@ -1108,47 +1135,57 @@ bool check_using() {
     lay("door", 2.0, 12.0F);
     simulation.add_character(kWho, at);
     simulation.add_character(kOther, world::add_offset(at, {9.0F, 0.0F, -1.0F}));
-    simulation.step({{kWho, {.move_x = 1}}});
-    simulation.step({});
-    const float facing = simulation.get_character(kWho).facing.x;
-    expect(facing != 0.0F &&
-               lock_of(simulation.find_usable_object(kWho)) == (facing > 0.0F ? 2.0 : 1.0),
-           "the object in front of a character is not the one it would use");
-    // A request may name any object, so the simulation must check it.
+    const auto face = [&](float east) {
+        simulation.step({{kWho, sim::make_push_input(east, 0.0F)}});
+        simulation.step({});
+    };
+    face(1.0F);
     std::map<double, sim::ObjectId> keys;
     std::map<double, sim::ObjectId> shut;
     for (const sim::ObjectInfo& object : get_other_objects(simulation)) {
         (object.kind == "key" ? keys : shut)[lock_of(object.id)] = object.id;
     }
-    simulation.step({{kWho, {.use = keys[3.0]}}});
-    expect(simulation.get_held_objects(kWho).empty(),
-           "a character used an object out of its reach");
-    simulation.step({{kWho, {.use = keys[1.0]}}, {kOther, {.use = keys[3.0]}}});
-    simulation.step({{kWho, {.use = keys[2.0]}}});
-    expect(simulation.get_held_objects(kWho).size() == 2,
-           "a character used two keys and does not hold both");
-    simulation.step({{kOther, {.use = keys[2.0]}}});
-    simulation.step({{kOther, {.use = shut[1.0], .use_with = keys[1.0]}}});
+    expect(simulation.get_character(kWho).facing.x > 0.9F &&
+               simulation.find_usable_object(kWho) == keys[2.0] &&
+               simulation.find_usable_object(kOther) == shut[1.0],
+           "the object in front of a character is not the one it would use");
+    // The other character is at the first door, without a key.
+    push_button(simulation, kWho, sim::kUseControl);
+    push_button(simulation, kOther, sim::kUseControl);
+    expect(simulation.get_held_objects(kWho).size() == 1 && doors() == 2,
+           "a character did not take the key in front of it, or a door opened without a key");
+    face(-1.0F);
+    push_button(simulation, kWho, sim::kUseControl);
+    expect(simulation.get_held_objects(kWho).size() == 2 &&
+               count_on_ground(simulation.save(), "key") == 1,
+           "a character used the two keys in its reach and does not hold both");
+    // A player may ask about any object, so the script must check it.
+    ask(simulation, kOther, "use", keys[1.0]);
     expect(simulation.get_held_objects(kWho).size() == 2 &&
                simulation.get_held_objects(kOther).empty() && doors() == 2,
            "a character used an object that another one holds");
-    // With no key named, a door uses the right one if the character has it.
     put(8.5F);
-    simulation.step({{kWho, {.use = shut[1.0], .use_with = keys[2.0]}}});
+    face(1.0F);
+    ask(simulation, kWho, "use", keys[2.0]);
     expect(simulation.get_held_objects(kWho).size() == 2 && doors() == 2,
            "a door opened with the wrong key");
-    simulation.step({{kWho, {.use = shut[1.0], .use_with = keys[1.0]}}});
+    ask(simulation, kWho, "use", keys[1.0]);
     expect(simulation.get_held_objects(kWho).size() == 1 && doors() == 1,
            "a door used with its key did not disappear together with the key");
+    // With no key named, a door uses the right one if the character has it.
     put(11.5F);
-    simulation.step({{kWho, {.use = shut[2.0]}}});
+    push_button(simulation, kWho, sim::kUseControl);
     expect(simulation.get_held_objects(kWho).empty() && doors() == 0,
            "a door used by a character that holds its key did not disappear together with the key");
     // Two inputs merged into one tick, and a predicted input.
-    const sim::Input both = sim::merge_inputs({.use = 5, .use_with = 6}, {.move_x = 1});
-    expect(both.use == 5 && both.use_with == 6 && both.move_x == 1 &&
-               sim::predict_input(both) == sim::Input{.move_x = 1},
-           "a request to use something is lost in a merge, or repeated by a prediction");
+    const sim::Input pushed = sim::make_push_input(1.0F, 0.0F);
+    const sim::Input both = sim::merge_inputs(sim::make_input({sim::kUseControl}), pushed);
+    expect(sim::find_control(both, sim::kUseControl) != nullptr &&
+               sim::get_control(both, sim::kMoveControl).x == 1.0F &&
+               sim::merge_inputs(pushed, sim::Input{}) == pushed &&
+               sim::predict_input(both) == both,
+           "a short press is lost when two inputs are merged, or a held control is let go by a "
+           "prediction");
     return check_putting_down() && good;
 }
 
@@ -1188,10 +1225,10 @@ bool check_site_objects() {
     lay("key", 1.0, 0.0, 0.0F);
     simulation.add_character(kWho, at);
     steps(4);
-    simulation.step(use_nearest_objects(simulation));
+    use_nearest_objects(simulation);
     lay("door", 2.0, 1.0, 0.5F);
     steps(2);
-    simulation.step(use_nearest_objects(simulation));
+    use_nearest_objects(simulation);
     expect(simulation.get_held_objects(kWho).size() == 1 && count("door") == 1,
            "a site's key opened another site's door");
     lay("door", 1.0, 1.0, 10.0F);
@@ -1214,7 +1251,7 @@ bool check_site_objects() {
     simulation.send_to_partition(at, "remove_site_objects", {{"site", 2.0}});
     lay("door", 1.0, 1.0, 0.5F);
     steps(4);
-    simulation.step(use_nearest_objects(simulation));
+    use_nearest_objects(simulation);
     expect(count("door") == 0, "a site's key did not open its own door");
     return good;
 }
@@ -1289,7 +1326,7 @@ int run(std::size_t ticks) {
     good = check_using() && good;
     good = check_site_objects() && good;
     good = check_standing_on_turned() && good;
-    good = check_made_dungeons() && good;
+    good = check_made_dungeons() && check::count_failures() == 0 && good;
     return good ? 0 : 1;
 }
 

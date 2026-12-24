@@ -113,23 +113,6 @@ struct SolidBox {
     }
 };
 
-// `with` may be zero.
-struct Use {
-    ObjectId character = 0;
-    ObjectId object = 0;
-    ObjectId with = 0;
-};
-
-struct Drop {
-    ObjectId character = 0;
-    ObjectId object = 0;
-    world::Position position;
-};
-
-// In metres, from kUseFrom above the feet to the nearest point of the object.
-inline constexpr float kUseReach = 1.75F;
-inline constexpr float kUseFrom = 0.8F;
-
 inline constexpr std::string_view kCharacterKind = "character";
 inline constexpr std::string_view kPartitionKind = "partition";
 
@@ -152,6 +135,8 @@ public:
 
     // Call before anything else. Without it, columns are stored in memory.
     void set_storage(ColumnStorage& storage);
+    // The bodies that turns may move, which must outlive this object.
+    void set_bodies(Bodies& bodies);
     // For followers, which must not allocate ids themselves. The host's
     // callback reports each range, to pass to grant_ids.
     void use_granted_ids();
@@ -186,6 +171,10 @@ public:
 
     // Wakes the partition for a tick if it is asleep.
     void send_to_partition(const world::Position& position, std::string name, Values values);
+    // Returns false, and does nothing, if the kind does not accept it.
+    bool send_request(ObjectId id, std::string name, Values values);
+    // Changes a value between ticks. Setting nothing removes it.
+    void set_object_value(ObjectId id, std::string_view name, Value value);
     void put_object(ObjectId id, const world::Position& position);
     // Includes objects inside objects.
     [[nodiscard]] std::vector<Object> copy_held_objects(ObjectId holder) const;
@@ -197,9 +186,9 @@ public:
 
     // Loads and unloads columns, and delivers messages.
     void begin_tick();
-    // Used objects go first, then dropped ones, then each partition and its
-    // objects, lowest first.
-    void take_turns(const std::vector<Use>& uses, const std::vector<Drop>& drops);
+    // Each partition goes first, and then its objects, lowest first.
+    // `controls` is by character.
+    void take_turns(std::map<ObjectId, Controls> controls = {});
     // Applies the changes of each turn in order.
     void end_tick();
 
@@ -207,17 +196,14 @@ public:
     [[nodiscard]] std::vector<SolidBox> find_solid_boxes(world::Sector column) const;
 
     [[nodiscard]] std::vector<std::pair<ObjectId, world::Position>> find_walkers() const;
-    [[nodiscard]] world::Vec3 get_walk_velocity(ObjectId id) const;
     void update_motion(ObjectId id, const world::Position& position, world::Vec3 velocity);
+    // Turns the way an object faces, and counts the portal that it used.
+    void apply_portal_turn(ObjectId id, std::uint8_t quarter_turns);
 
     // Held objects have no position here.
     [[nodiscard]] std::vector<ObjectInfo> get_objects() const;
     [[nodiscard]] std::vector<ObjectInfo> get_held_objects(ObjectId holder) const;
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;
-    // Finds the nearest usable object within a character's reach, and not
-    // behind it unless at its feet.
-    [[nodiscard]] std::optional<ObjectId> find_usable_object(ObjectId character,
-                                                             world::Vec3 facing) const;
 
     [[nodiscard]] ObjectsState save() const;
     void restore(const ObjectsState& state);
@@ -254,7 +240,6 @@ private:
 
     [[nodiscard]] const Object* find_object(ObjectId id) const;
     [[nodiscard]] Object* find_object(ObjectId id);
-    // Returns null unless it is a player's character.
     [[nodiscard]] const Object* find_character(ObjectId id) const;
     [[nodiscard]] const world::Position* find_position(const Object& object) const;
     [[nodiscard]] bool is_present(ObjectId id) const;
@@ -268,7 +253,6 @@ private:
     [[nodiscard]] bool is_awake_beside(world::Sector column, world::Sector other) const;
     [[nodiscard]] bool can_apply(const TurnRequests& turn) const;
     void apply(TurnRequests turn);
-    void run_use(const Use& use);
     void insert(Object object);
     // Leaves whatever it holds in place.
     [[nodiscard]] Object take(ObjectId id);
@@ -299,11 +283,13 @@ private:
     // The rest is for the current tick.
     std::set<world::Sector> awake_;
     std::map<ObjectId, std::vector<Message>> object_inboxes_;
+    std::map<ObjectId, std::vector<Message>> request_inboxes_;
     std::map<world::Sector, std::vector<Message>> partition_inboxes_;
     std::vector<TurnRequests> turns_;
     std::set<ObjectId> changed_;
     std::vector<ObjectMessage> sent_messages_;
-    std::map<ObjectId, world::Vec3> walk_velocities_;
+    std::map<ObjectId, Controls> controls_;
+    Bodies* bodies_ = nullptr;
     std::vector<std::pair<world::Sector, world::Sector>> crossings_;
     std::vector<Message> world_messages_;
 };

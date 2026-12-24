@@ -1,8 +1,12 @@
 #pragma once
 
+#include "sim/body.h"
 #include "sim/ids.h"
+#include "sim/input.h"
 #include "world/position.h"
 
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -30,15 +34,25 @@ using Values = std::vector<std::pair<std::string, Value>>;
 // Setting nothing removes the value.
 void set_value(Values& values, std::string_view name, Value value);
 
-// `from` is zero for messages from the host or a partition.
+// `from` is zero for messages from the host or a partition, and for requests.
 struct Message {
     ObjectId from = 0;
     std::string name;
     Values values;
+    bool is_request = false;
 };
 
-// `owner` is zero for characters and for objects that lie in the world. A held
-// object is where its holder is.
+enum class ValueType : std::uint8_t { Boolean, Number, String, Vector, Object };
+
+// The values of each request that a kind accepts, by name.
+using RequestTypes =
+    std::map<std::string, std::map<std::string, ValueType, std::less<>>, std::less<>>;
+
+// Returns true for a known request with exactly its values, of the right types.
+[[nodiscard]] bool is_valid_request(const RequestTypes& types, std::string_view name,
+                                    const Values& values);
+
+// `owner` is zero for objects that lie in the world, and a held one is with it.
 struct ObjectInfo {
     ObjectId id = 0;
     std::string_view kind;
@@ -50,8 +64,8 @@ struct ObjectInfo {
 // A position to lie at, or a holder.
 using Destination = std::variant<world::Position, ObjectId>;
 
-// One object's turn, or a partition's. Changes are applied together when the
-// tick ends, or not at all.
+// One object's turn, or a partition's. Its body moves at once, and its changes
+// are applied together when the tick ends, or not at all.
 class Turn {
 public:
     Turn() = default;
@@ -73,9 +87,21 @@ public:
     [[nodiscard]] virtual std::vector<ObjectId> get_held_objects(ObjectId holder) const = 0;
 
     [[nodiscard]] virtual const std::vector<Message>& get_messages() const = 0;
+    // From the character's player, and valid for its kind.
+    [[nodiscard]] virtual const std::vector<Message>& get_requests() const = 0;
 
-    // In a partition's turn, id zero is the partition itself.
-    virtual void set_value(ObjectId id, std::string_view name, Value value) = 0;
+    // Its player's controls, in the turn of a character. Null in other turns.
+    [[nodiscard]] virtual const Controls* get_controls() const = 0;
+
+    // Null if the turn's object has no body.
+    [[nodiscard]] virtual Body* get_body() = 0;
+
+    [[nodiscard]] virtual bool is_usable(ObjectId id) const = 0;
+    // Runs the kind's `use` in a turn of the object's own. `with` may be zero.
+    virtual void use(ObjectId id, ObjectId with) = 0;
+
+    // Only an object's own turn sets its values. Others can send it a message.
+    virtual void set_value(std::string_view name, Value value) = 0;
 
     virtual void give(ObjectId id, const Destination& destination) = 0;
 
@@ -88,9 +114,6 @@ public:
     virtual void send_message(ObjectId to, std::string name, Values values) = 0;
 
     virtual void send_to_world(std::string name, Values values) = 0;
-
-    // For this tick only, and only for objects that walk.
-    virtual void set_velocity(world::Vec3 velocity) = 0;
 };
 
 class Kind {
@@ -107,9 +130,13 @@ public:
     [[nodiscard]] virtual bool is_usable() const {
         return false;
     }
-    // The turn of an object that `character` uses. `with` is another object
-    // that the character holds, or zero.
-    virtual void use(Turn& /*turn*/, ObjectId /*character*/, ObjectId /*with*/) const {}
+    // The turn of an object that `user` uses, with another object or zero.
+    virtual void use(Turn& /*turn*/, ObjectId /*user*/, ObjectId /*with*/) const {}
+
+    [[nodiscard]] virtual const RequestTypes& get_request_types() const {
+        static const RequestTypes none;
+        return none;
+    }
 };
 
 using Kinds = std::map<std::string, std::unique_ptr<Kind>, std::less<>>;
@@ -120,5 +147,10 @@ inline constexpr std::string_view kBox = "box";
 
 // An object with this value set to true has a body like a character's.
 inline constexpr std::string_view kWalks = "walks";
+
+// The way a body faces along the ground, which its script sets. A portal turns
+// it, and counts itself in kPortalsUsed.
+inline constexpr std::string_view kFacing = "facing";
+inline constexpr std::string_view kPortalsUsed = "portals_used";
 
 } // namespace sim

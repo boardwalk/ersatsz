@@ -68,7 +68,11 @@ bool Replica::apply_tick(const TickUpdate& update) {
     for (const game::Part& each : update.full_parts_after) {
         world_->put_part(each);
     }
-    return succeeded && world_->get_simulation().hash(held_parts_) == update.hash;
+    return succeeded && hash() == update.hash;
+}
+
+std::uint64_t Replica::hash() const {
+    return world_->get_simulation().hash(held_parts_);
 }
 
 bool Replica::copy_from(const Replica& other) {

@@ -22,6 +22,8 @@ Old worlds are not converted. Any change to what is saved raises `kFormat`, and 
 
 The host works in memory, and a thread of the store writes to the disk, so ticks never wait for it. Changes are given in batches. A batch is written completely or not at all, and batches are written in order. If the program or the machine stops, the newest batches may be lost, but nothing is left half written.
 
+The host saves when a player joins or leaves, when sites change, and when it closes. While there are players it also saves at least once a minute (`kSaveTicks`), so a crash loses at most about a minute.
+
 ## How values are encoded
 
 A value (`record::Value`) is null, a boolean, an integer, a float, text, bytes, a list, or a map with text as names. Since each value has its type with it, tools can show and change any of them without knowing what they are for.
@@ -67,7 +69,7 @@ A `std::variant` is saved as a list of two: the `kName` of the type that it hold
 
 ```
 "player/0000000001": {"name": "ann", "number": 1}
-"world/format": 15
+"world/format": 16
 "odd": raw h'00ff'
 ```
 

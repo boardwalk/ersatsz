@@ -2,6 +2,24 @@
 
 `src/sim` holds all shared game state and the one function that changes it, `Simulation::step`. The same state and inputs give the same next state, bit for bit, on every machine. Nothing here may read the clock, draw, or use random numbers.
 
+The C library's `sin`, `exp`, `pow` and others are not the same on every machine: their last bit depends on the library and on the processor. So C++ code here may not use them, and `sim/script_math.cpp` has a list of what scripts may use of `math` and `vector`:
+
+- Everything on the list gives the same result everywhere. The trigonometric functions are Jolt's, which work in 32-bit floats, and the rest is plain arithmetic and `sqrt`.
+- Scripts must be compiled with `ScriptMath::make_bytecode`. Otherwise Luau's compiler calls its own `math.sin` directly, even if the library has another one or none.
+- The operator `^` cannot be removed from the language, so `ersatsz-luaucheck` reports it in the kinds.
+- `ersatsz-scriptcheck` prints a checksum of the results, which must be the same on every machine.
+
+The camera and the interface are outside the simulation, and run on each client for each frame. Everything else that decides what happens is inside it: the C++ code keeps objects, bodies and turns, and the scripts in `assets/kinds` hold the game's rules. No C++ code reads a control by name.
+
+## Input
+
+- A player's input for a tick is the state of their controls: the name of each one that is not at rest, with a value of up to three parts from -1 to 1 (`sim/input.h`). A held button is 1, and a stick is its push to the right and forward.
+- The names are those of the client's bound actions, such as `move`, `jump`, `use` and `slot_1`. The simulation gives them no meaning. The script of the character reads them (`sim:get_control`, `sim:is_held`, `sim:is_pressed`).
+- Of the tick before, only the names of the controls that were held are kept, which is all that `sim:is_pressed` needs. The old values must not become part of the state, or every turn of a camera would look like a wrong prediction.
+- `camera` says where the player looks: the camera's yaw and pitch, and the turning that was the player's own, in half turns. The character's script uses it to turn the stick's push into a direction on the ground.
+- The input has no objects or other arguments. A choice that a player makes in a panel, such as using or dropping a held object, goes to the host as a request (`game::AskCharacter`). The host checks it and passes it to the character, whose script reads it in its next turn.
+- If an input arrives late, it is combined with the next one, and a control that was released in between still counts for a tick. If none arrives, the host repeats the last one for half a second.
+
 ## Partitions
 
 - The world is divided into columns of sectors. Each column with a character in it has a partition, which steps on its own.
@@ -11,18 +29,26 @@
 
 ## Objects
 
-- An object has an id that is never reused, a kind, an owner, a position and named values. The simulation stores values without interpreting them, apart from `box` and `walks`.
+- An object has an id that is never reused, a kind, an owner, a position and named values. The simulation stores values without interpreting them, apart from those named below.
+- `box` makes an object solid, and `walks` gives it a body like a character's. `facing` is the way a body faces, which a portal turns, and `portals_used` counts the portals it went through. Nothing collides with a character whose `flying` is true.
 - An object either lies in the world, and belongs to the partition there, or is held by another object.
-- A player's character is an object of the kind `character`, with an id that the host chose. Scripts can read and set its values like any other object's. It always has a body, which a player's input moves. Only the host adds and removes it: a turn that gives or destroys a character is not applied.
+- A player's character is an object of the kind `character`, with an id that the host chose. Scripts can read its values like any other object's. It always has a body, which a player's input moves. Only the host adds and removes it: a turn that gives or destroys a character is not applied.
 - Objects are never lost. One is made with an owner, given to another owner, or destroyed along with everything it holds. Nothing else ends it.
 - Anything that must not be lost or duplicated has to be an object and be given. Messages may go unread, so nothing may depend on them arriving.
 
 ## Turns
 
 - The script of a kind (`assets/kinds`) gets a turn each tick for every awake object of that kind that lies in the world. Held objects get no turns. Each partition also has a script, `partition`, which runs before its objects' and handles the host's messages.
-- In a turn, a script can read any object in its own column or the eight around it, as it was when the tick began. It can ask for changes within the same area.
+- In a turn, a script can read any object in its own column or the eight around it. It sees its own object's values and motion as they are now, and all else as it was when the tick began, whatever the order of the turns.
+- A script sets values only on its own object. To change something about another object, it sends a message, and that object's script decides what to do in its next turn. It can also give and destroy other objects, and make new ones, within the same area.
 - The changes that a turn asks for are applied when the tick ends, either all of them or none. None are applied if an object it changes is gone, or was changed by an earlier turn in the same tick. The script is not told, and sees the result in its next turn.
-- When a player uses an object, that object gets an extra turn, before all the others.
+- A script moves the body of its own object at once, so the move stays even if the turn's changes are not applied. Others see it from the next tick, and bodies collide with where others were when the tick began. `assets/kinds/shared/movement.luau` has walking, jumping and flying, for characters and for objects that walk. An object whose kind has no script does not move.
+- One object uses another with `sim:use`. The used object gets a turn of its own for its `used` function, right then.
+- `assets/kinds/character.luau` is the script of a player's character. It moves, finds the object in front that `use` would use, puts held objects down, and decides what each skill slot does.
+- Harm goes by message. A swing sends `hurt` to what is in front, and each kind decides in its next turn what that does to it.
+- A player's choices in a panel, such as dropping an object, are requests. The kind declares each one in `requests`, with the types of its values, and reads them with `sim:get_requests`. They come from other machines, which may send anything, so the host ignores all others and logs it once for each client. The script still has to check that a request makes sense, for example that the character holds the object.
+- An error in a script stops the program in every build, on the host and on clients, and the log says where it was. Scripts are part of the game, so an error is a bug, and the game cannot go on without what the script should have done. Asking about an object that is gone is not an error: its fields are nil.
+- Kinds share scripts in `assets/kinds/shared`, with `require("./shared/NAME")`.
 
 ## Columns
 

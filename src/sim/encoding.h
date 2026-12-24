@@ -5,7 +5,9 @@
 #include "sim/sim.h"
 #include "world/encoding.h"
 
+#include <array>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <type_traits>
@@ -16,34 +18,53 @@
 // (record/fields.h).
 namespace sim {
 
-// A list of numbers. The last three are left out if zero.
+// A list of controls, each a name and its value. Zeros at the end of a value
+// are left out.
 [[nodiscard]] inline record::Value encode(const Input& input) {
     record::List list;
-    list.items = {
-        record::make_value(input.move_x),
-        record::make_value(input.move_z),
-        record::make_value(input.buttons),
-    };
-    if (input.use != 0 || input.drop != 0) {
-        list.items.push_back(record::make_value(input.use));
-        list.items.push_back(record::make_value(input.use_with));
-        list.items.push_back(record::make_value(input.drop));
+    for (const Control& control : input.controls) {
+        record::List each;
+        each.items.push_back(record::make_value(control.name));
+        std::size_t count = control.value.size();
+        while (count > 1 && control.value.at(count - 1) == 0) {
+            count -= 1;
+        }
+        for (std::size_t part = 0; part < count; ++part) {
+            each.items.push_back(record::make_value(control.value.at(part)));
+        }
+        list.items.emplace_back(std::move(each));
     }
     return record::Value(std::move(list));
 }
 
+// Refuses controls that are out of order, at rest or too many, since another
+// machine may send anything.
 [[nodiscard]] inline bool decode(const record::Value& value, Input& input) {
     const auto* list = value.get_if<record::List>();
-    input.use = 0;
-    input.use_with = 0;
-    input.drop = 0;
-    return list != nullptr && (list->items.size() == 3 || list->items.size() == 6) &&
-           record::read_value(list->items[0], input.move_x) &&
-           record::read_value(list->items[1], input.move_z) &&
-           record::read_value(list->items[2], input.buttons) &&
-           (list->items.size() == 3 || (record::read_value(list->items[3], input.use) &&
-                                        record::read_value(list->items[4], input.use_with) &&
-                                        record::read_value(list->items[5], input.drop)));
+    input.controls.clear();
+    if (list == nullptr || list->items.size() > kMaxControls) {
+        return false;
+    }
+    for (const record::Value& item : list->items) {
+        const auto* each = item.get_if<record::List>();
+        Control control;
+        if (each == nullptr || each->items.size() < 2 || each->items.size() > 4 ||
+            !record::read_value(each->items[0], control.name) || control.name.empty() ||
+            control.name.size() > kMaxControlName) {
+            return false;
+        }
+        for (std::size_t part = 1; part < each->items.size(); ++part) {
+            if (!record::read_value(each->items[part], control.value.at(part - 1))) {
+                return false;
+            }
+        }
+        if (control.value == std::array<std::int16_t, 3>{} ||
+            (!input.controls.empty() && input.controls.back().name >= control.name)) {
+            return false;
+        }
+        input.controls.push_back(std::move(control));
+    }
+    return true;
 }
 
 [[nodiscard]] inline record::Value encode(const Inputs& inputs) {
@@ -79,24 +100,11 @@ template <typename Fields> void describe(Fields& fields, Rules& rules) {
     fields("characters_collide", rules.characters_collide);
 }
 
-template <typename Fields> void describe(Fields& fields, Controller& controller) {
-    fields("modes", controller.modes);
-    fields("buttons", controller.buttons);
-    fields("late_jump", controller.late_jump);
-    fields("early_jump", controller.early_jump);
-    fields("jumping", controller.jumping);
-    fields("ticks_on_ground", controller.ticks_on_ground);
-    fields("falls", controller.falls);
-    fields("portals_used", controller.portals_used);
-    fields("facing", controller.facing);
-    fields("safe_position", controller.safe_position);
-}
-
 [[nodiscard]] inline record::Value encode(const Snapshot::Character& character) {
     record::Map map;
     map.set("id", record::make_value(character.id));
     map.set("column", record::make_value(character.column));
-    map.set("controller", record::make_value(character.controller));
+    map.set("held_controls", record::make_value(character.held_controls));
     map.set("body", record::Value(record::Bytes{.bytes = character.body}));
     return record::Value(std::move(map));
 }
@@ -108,12 +116,12 @@ template <typename Fields> void describe(Fields& fields, Controller& controller)
     }
     const record::Value* id = map->find("id");
     const record::Value* column = map->find("column");
-    const record::Value* controller = map->find("controller");
+    const record::Value* controls = map->find("held_controls");
     const record::Value* body = map->find("body");
     const record::Bytes* bytes = body != nullptr ? body->get_if<record::Bytes>() : nullptr;
-    if (id == nullptr || column == nullptr || controller == nullptr || bytes == nullptr ||
+    if (id == nullptr || column == nullptr || controls == nullptr || bytes == nullptr ||
         !record::read_value(*id, character.id) || !record::read_value(*column, character.column) ||
-        !record::read_value(*controller, character.controller)) {
+        !record::read_value(*controls, character.held_controls)) {
         return false;
     }
     character.body = bytes->bytes;
@@ -195,6 +203,7 @@ template <typename Fields> void describe(Fields& fields, Message& message) {
     fields("from", message.from);
     fields("name", message.name);
     fields("values", message.values);
+    fields("is_request", message.is_request);
 }
 
 template <typename Fields> void describe(Fields& fields, Object& object) {

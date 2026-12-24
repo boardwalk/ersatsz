@@ -191,20 +191,4 @@ private:
     float stick_ignored_seconds_ = 0.0F;
 };
 
-// Keeps a push's direction on the ground while the camera settles, or holding
-// sideways would run the character in a spiral.
-class Steering {
-public:
-    // The result is as long as the push. `turned` is get_total_rotation().
-    world::Vec3 steer(float right, float forward, float yaw, float turned);
-
-private:
-    // The yaw, total rotation and push angle when the direction was last
-    // taken.
-    bool steering_ = false;
-    float start_direction_ = 0.0F;
-    float start_rotation_ = 0.0F;
-    float start_angle_ = 0.0F;
-};
-
 } // namespace client

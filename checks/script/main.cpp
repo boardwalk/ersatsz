@@ -1,21 +1,20 @@
 // Checks that arithmetic in Luau gives the same bits on every machine. The
 // script hands each result to emit(), and the program prints a checksum that
 // `build.py check` compares with the recorded one. With --dump it also prints
-// every value. Only operations with a result fixed by the floating-point
-// standard are here. That leaves out sin, cos, exp, log, pow and ^, the sign
-// and payload of a NaN, and converting a number that does not fit an integer.
+// every value. The script has the same libraries as those of the simulation.
+// Left out are ^, the sign and payload of a NaN, and converting a number that
+// does not fit an integer, because their results are not fixed.
 
 #include "common/check.h"
 #include "lua.h"
-#include "luacode.h"
 #include "lualib.h"
 #include "sim/hash.h"
+#include "sim/script_math.h"
 
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <print>
 #include <string_view>
 
@@ -92,6 +91,42 @@ emit(tonumber("1e-320") :: number)
 emit(tonumber("8.5070591730234615865843651857942052864e37") :: number)
 emit(tonumber("0x7fffffff") :: number)
 
+-- What differs between machines must be gone, and not only from the library:
+-- the compiler can call these directly.
+for name, call in
+    {
+        exp = function() return math.exp(1) end,
+        log = function() return math.log(2) end,
+        log10 = function() return math.log10(2) end,
+        pow = function() return math.pow(2, 0.3) end,
+        sinh = function() return math.sinh(1) end,
+        cosh = function() return math.cosh(1) end,
+        tanh = function() return math.tanh(1) end,
+        random = function() return math.random() end,
+        angle = function() return vector.angle(vector.one, vector.zero) end,
+    } :: { [string]: () -> number }
+do
+    if pcall(call) then
+        error(name .. " can be called")
+    end
+end
+
+-- Returns `value` if it is as good as a 32-bit float can be.
+local function check_near(what: string, value: number, expected: number): number
+    if math.abs(value - expected) > 1e-6 then
+        error(what .. " gave " .. tostring(value) .. " and not " .. tostring(expected))
+    end
+    return value
+end
+emit(check_near("sin", math.sin(math.pi / 6), 0.5))
+emit(check_near("cos", math.cos(math.pi * 2 / 3), -0.5))
+emit(check_near("tan", math.tan(math.pi / 4), 1))
+emit(check_near("asin", math.asin(0.5), math.pi / 6))
+emit(check_near("acos", math.acos(-0.5), math.pi * 2 / 3))
+emit(check_near("atan", math.atan(-1), -math.pi / 4))
+emit(check_near("atan2", math.atan2(1, -1), math.pi * 3 / 4))
+emit(check_near("atan2", math.atan2(-1, -1), -math.pi * 3 / 4))
+
 local running = 0
 for _ = 1, 20000 do
     local a, b, c = operand(), operand(), operand()
@@ -114,6 +149,15 @@ for _ = 1, 20000 do
     emit(math.max(a, b, c))
     emit(math.clamp(a, -1, 1))
     emit(math.sign(a))
+
+    local angle = (t - 0.5) * 8 * math.pi
+    emit(math.sin(angle))
+    emit(math.cos(angle))
+    emit(math.tan(angle))
+    emit(math.asin(t))
+    emit(math.acos(t))
+    emit(math.atan(a))
+    emit(math.atan2(a, b))
 
     -- A value that carries its rounding from one step to the next, as
     -- simulation state does.
@@ -187,17 +231,16 @@ int run(bool dump) {
 
     lua_State* state = luaL_newstate();
     luaL_openlibs(state);
+    const sim::ScriptMath math(state);
     lua_pushlightuserdata(state, &report);
     lua_pushcclosure(state, add_value, "emit", 1);
     lua_setglobal(state, "emit");
     luaL_sandbox(state);
 
-    std::size_t bytecode_size = 0;
-    char* bytecode = luau_compile(kScript.data(), kScript.size(), nullptr, &bytecode_size);
+    const sim::ScriptMath::Bytecode code = math.make_bytecode(kScript);
     // A script that does not compile comes back as bytecode that raises the
     // error when loaded, so this covers both.
-    const bool loaded = luau_load(state, "=scriptcheck", bytecode, bytecode_size, 0) == 0;
-    std::free(bytecode);
+    const bool loaded = luau_load(state, "=scriptcheck", code.bytes.get(), code.size, 0) == 0;
     if (!loaded || lua_pcall(state, 0, 0, 0) != 0) {
         std::println(stderr, "ersatsz-scriptcheck: {}", lua_tostring(state, -1));
         lua_close(state);

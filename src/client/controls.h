@@ -2,6 +2,8 @@
 
 #include "bindings/bindings.h"
 
+#include <array>
+
 // Every bindable action and its default bindings (bindings/bindings.h).
 namespace client {
 
@@ -37,6 +39,23 @@ inline const bindings::Action kJump(kWorldLayer, "jump", bindings::Kind::Button,
                                     {"pad:south", "key:space"}, "jump, or fly up");
 inline const bindings::Action kUse(kWorldLayer, "use", bindings::Kind::Button,
                                    {"pad:west", "key:e"}, "use the object in front of you");
+// The character's script decides what each slot does (assets/kinds).
+inline const bindings::Action kSlot1(kWorldLayer, "slot_1", bindings::Kind::Button,
+                                     {"pad:r1", "key:1"}, "use the skill in slot 1");
+inline const bindings::Action kSlot2(kWorldLayer, "slot_2", bindings::Kind::Button,
+                                     {"pad:r2", "key:2"}, "use the skill in slot 2");
+inline const bindings::Action kSlot3(kWorldLayer, "slot_3", bindings::Kind::Button,
+                                     {"pad:l1", "key:3"}, "use the skill in slot 3");
+inline const bindings::Action kSlot4(kWorldLayer, "slot_4", bindings::Kind::Button,
+                                     {"pad:l2", "key:4"}, "use the skill in slot 4");
+inline const bindings::Action kSlot5(kWorldLayer, "slot_5", bindings::Kind::Button, {"key:5"},
+                                     "use the skill in slot 5");
+inline const bindings::Action kSlot6(kWorldLayer, "slot_6", bindings::Kind::Button, {"key:6"},
+                                     "use the skill in slot 6");
+inline const bindings::Action kSlot7(kWorldLayer, "slot_7", bindings::Kind::Button, {"key:7"},
+                                     "use the skill in slot 7");
+inline const bindings::Action kSlot8(kWorldLayer, "slot_8", bindings::Kind::Button, {"key:8"},
+                                     "use the skill in slot 8");
 inline const bindings::Action kOpenInventory(kWorldLayer, "open_inventory", bindings::Kind::Button,
                                              {"pad:dpad_down", "key:i"}, "open the inventory");
 inline const bindings::Action kDown(kWorldLayer, "down", bindings::Kind::Button,
@@ -52,6 +71,12 @@ inline const bindings::Action kLeave(kWorldLayer, "leave", bindings::Kind::Butto
                                      "leave the game while the others keep playing");
 inline const bindings::Action kOpenMap(kWorldLayer, "open_map", bindings::Kind::Button,
                                        {"pad:dpad_up", "key:m"}, "open the map");
+
+// The buttons whose state goes to the simulation under the action's name,
+// besides the push of kMove. The character's script reads them.
+inline const std::array<const bindings::Action*, 11> kCharacterButtons = {
+    &kJump, &kDown, &kUse, &kSlot1, &kSlot2, &kSlot3, &kSlot4, &kSlot5, &kSlot6, &kSlot7, &kSlot8,
+};
 
 // Actions not bound here fall through to the world's bindings.
 inline const bindings::Layer

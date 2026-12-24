@@ -84,6 +84,8 @@ All of these can be changed under Controls in the menu, or in `bindings.luau`.
 | Zoom | wheel | |
 | Look behind the character | click the right button | click the right stick |
 | Use what is in front | E | left face button |
+| Skills 1 to 4 | 1 to 4 | right bumper, right trigger, left bumper, left trigger |
+| Skills 5 to 8 | 5 to 8 | |
 | Inventory | I | d-pad down |
 | Map | M | d-pad up |
 | Fly, or stop flying | F | top face button |

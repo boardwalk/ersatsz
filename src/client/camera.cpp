@@ -70,11 +70,6 @@ const settings::Number kWallAhead(kSection, "wall_ahead", 0.25F, 0.0F, 2.0F,
                                   "how many seconds ahead the camera looks for walls in the\n"
                                   "character's path; 0 turns this off");
 
-const settings::Number kSteerAgain(kSection, "steer_again", 25.0F, 1.0F, 180.0F,
-                                   "the character keeps its direction while the camera turns by\n"
-                                   "itself, until the keys or the left stick change direction by\n"
-                                   "more than this many degrees");
-
 const settings::Section kMapSection("camera_map", "The camera of the map view.");
 const settings::Number kMapPitch(kMapSection, "start_pitch", 55.0F, 0.0F, 89.0F,
                                  "the map camera's starting angle above the character, in degrees");
@@ -695,25 +690,6 @@ void FollowCamera::update_settle(const Subject& subject, float seconds) {
 
     yaw_ = settle_yaw_.value;
     pitch_ = clamp_pitch(settle_pitch_.value);
-}
-
-world::Vec3 Steering::steer(float right, float forward, float yaw, float turned) {
-    const float length = std::hypot(right, forward);
-    if (length == 0.0F) {
-        steering_ = false;
-        return {};
-    }
-    // 0 is straight ahead and a right turn is negative.
-    const float angle = std::atan2(-right, forward);
-    if (!steering_ || std::abs(wrap_angle(angle - start_angle_)) > kSteerAgain.get() * kDegree) {
-        steering_ = true;
-        start_direction_ = yaw + angle;
-        start_rotation_ = turned;
-        start_angle_ = angle;
-    }
-    const float way =
-        start_direction_ + (turned - start_rotation_) + wrap_angle(angle - start_angle_);
-    return world::Vec3(-std::sin(way), 0.0F, -std::cos(way)) * length;
 }
 
 } // namespace client

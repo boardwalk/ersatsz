@@ -42,7 +42,7 @@ Its connection to the game (`camera.cpp`), where only the ideas were taken:
 
 Controls, checks and settings:
 
-- **Steady steering:** taken. The left stick keeps its direction on the ground while the camera turns by itself, until the stick moves by a large angle. Without this, holding the stick to one side makes the character run in a spiral.
+- **Steady steering:** taken. The left stick keeps its direction on the ground while the camera turns by itself, until the stick moves by more than 25 degrees. Without this, holding the stick to one side makes the character run in a spiral. Since 2026-12-24 the character's script does this (`assets/kinds/character.luau`), from the camera's yaw and the player's own turning, which the client sends with the input. The angle is no longer a setting.
 - **Autorun, steering with keys, and walking with a slight push:** not taken.
 - **The frame-rate check:** not taken. It compared the camera's path at 30, 60, 144 and 240 frames a second with 1200, and allowed a difference of 1 cm and 0.1 degrees. It was useful while bzr's rig was being built. Here the same comparison was made once, by hand.
 - **Settings:** taken, for the client only (see [settings.md](settings.md)). The file is a Luau table instead of JSON. bzr's settings editor was not taken.

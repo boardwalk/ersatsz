@@ -99,11 +99,11 @@ from tools.toolchain import (
 # the same value. After an intended change to the simulation, the course, the dungeon,
 # the land or the inputs, run the check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "260de6858de41804"
+CHECK_CHECKSUM = "e9bc1aa334dea2b4"
 
 # The checksum that checks/script must print, for the results of number arithmetic in a
 # Luau script. It must also be the same on every machine.
-SCRIPT_CHECKSUM = "c3095fc16ff337c7"
+SCRIPT_CHECKSUM = "51aa481e1a5d7813"
 
 # The frames that `build.py check` draws: the picture's name in checks/pictures, and the
 # client's arguments. A failed check prints the folder with its frames. After an
@@ -279,12 +279,12 @@ MODULES = [
     # --- The checks. `build.py check` runs all of them except land.
     Module("checks", folder="checks/common"),
     define_check("sim", uses=("logging", "assets", "record", "world", "land", "dungeon", "places", "physics", "sim", "bot")),
-    define_check("script", libraries=("Luau",)),
+    define_check("script", uses=("record", "world", "land", "physics", "sim"), libraries=("Luau",)),
     define_check("world", uses=("record", "world", "land", "dungeon", "places")),
     define_check("net", uses=("net",)),
     define_check("logging", uses=("logging",)),
     define_check("files"),
-    define_check("fault", uses=("settings",)),
+    define_check("fault", uses=("settings", "record", "world", "land", "physics", "sim")),
     define_check("fetch", uses=("assets", "seal", "fetch")),
     define_check("work", uses=("logging", "work")),
     define_check("settings", uses=("logging", "settings")),

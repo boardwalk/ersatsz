@@ -4,3 +4,4 @@ Things that might be worth building. Known problems are in `issues.md`. Add idea
 
 - **A tool for looking through a recording** (the user, 2026-12-19): follow any player in range, pause, play faster, and move the camera by hand. Recordings already have all the data for this, but nothing is built yet.
 - **An effect on portals that show another place** (planned on 2026-12-16), such as warping, a glow or particles, so that they look special. There is none for now.
+- **More that a kind can say about its objects** (the user, 2026-12-24): what a tooltip needs, or the category to list it under in an inventory panel. `used` is the first such function: a kind has it if its objects can be used. Wait for real cases before making it general.

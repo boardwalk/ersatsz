@@ -58,6 +58,15 @@ struct MoveCharacter {
     world::Position feet;
 };
 
+// A choice that a player made in a panel, such as "use" or "drop" with an
+// `object`. The host ignores it unless the character's script declares it.
+struct AskCharacter {
+    static constexpr std::string_view kName = "ask_character";
+    Seat seat = 0;
+    std::string name;
+    sim::Values values;
+};
+
 // Logs a seat in. An unknown name creates an account with this proof.
 struct Login {
     static constexpr std::string_view kName = "login";

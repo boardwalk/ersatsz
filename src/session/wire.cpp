@@ -56,9 +56,12 @@ std::string build_wire_dictionary() {
         all, std::make_index_sequence<std::variant_size_v<HostMessage>>());
     append_empty_messages<ClientMessage>(
         all, std::make_index_sequence<std::variant_size_v<ClientMessage>>());
-    // The most frequent messages go last, where they compress best.
-    all += encode_message(HostMessage(TickUpdate{}));
-    all += encode_message(ClientMessage(Input{}));
+    // The most frequent messages go last, where they compress best. The inputs
+    // have the names of the controls.
+    TickUpdate update;
+    update.inputs[1] = game::make_sample_input();
+    all += encode_message(HostMessage(update));
+    all += encode_message(ClientMessage(Input{.seat = 1, .input = game::make_sample_input()}));
     all += encode_message(ClientMessage(LookUpdate{}));
     all += encode_message(ClientMessage(FollowProgress{}));
     return all;

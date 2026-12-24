@@ -1,0 +1,646 @@
+#include "sim/script_functions.h"
+
+#include "sim/sim.h"
+
+#include "lualib.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <ranges>
+#include <string>
+#include <utility>
+
+namespace sim {
+
+void push_object(lua_State* L, ObjectId id) {
+    // NOLINTNEXTLINE(performance-no-int-to-ptr): the id is carried, not pointed at.
+    lua_pushlightuserdata(L, reinterpret_cast<void*>(static_cast<std::uintptr_t>(id)));
+}
+
+Turn* replace_turn(lua_State* L, Turn* turn) {
+    lua_State* main = lua_mainthread(L);
+    auto* const before = static_cast<Turn*>(lua_getthreaddata(main));
+    lua_setthreaddata(main, turn);
+    return before;
+}
+
+namespace {
+
+constexpr int kPlaceTag = 1;
+
+Turn& get_turn(lua_State* L) {
+    // Coroutines have their own state, so look in the main one.
+    auto* turn = static_cast<Turn*>(lua_getthreaddata(lua_mainthread(L)));
+    if (turn == nullptr) {
+        luaL_error(L, "only the step and used functions of a kind can do this");
+    }
+    return *turn;
+}
+
+ObjectId get_object(lua_State* L, int index) {
+    luaL_checktype(L, index, LUA_TLIGHTUSERDATA);
+    return static_cast<ObjectId>(reinterpret_cast<std::uintptr_t>(lua_tolightuserdata(L, index)));
+}
+
+void push_value(lua_State* L, const Value& value) {
+    if (const bool* boolean = std::get_if<bool>(&value)) {
+        lua_pushboolean(L, *boolean ? 1 : 0);
+    } else if (const double* number = std::get_if<double>(&value)) {
+        lua_pushnumber(L, *number);
+    } else if (const auto* text = std::get_if<std::string>(&value)) {
+        lua_pushlstring(L, text->data(), text->size());
+    } else if (const auto* metres = std::get_if<world::Vec3>(&value)) {
+        lua_pushvector(L, metres->x, metres->y, metres->z);
+    } else if (const ObjectRef* object = std::get_if<ObjectRef>(&value)) {
+        push_object(L, object->id);
+    } else if (const auto* position = std::get_if<world::Position>(&value)) {
+        void* memory = lua_newuserdatatagged(L, sizeof(world::Position), kPlaceTag);
+        new (memory) world::Position(*position);
+    } else {
+        lua_pushnil(L);
+    }
+}
+
+Value get_value(lua_State* L, int index) {
+    switch (lua_type(L, index)) {
+    case LUA_TNIL:
+        return {};
+    case LUA_TBOOLEAN:
+        return lua_toboolean(L, index) != 0;
+    case LUA_TNUMBER:
+        return lua_tonumber(L, index);
+    case LUA_TSTRING: {
+        std::size_t size = 0;
+        const char* text = lua_tolstring(L, index, &size);
+        return std::string(text, size);
+    }
+    case LUA_TVECTOR: {
+        const float* metres = lua_tovector(L, index);
+        return world::Vec3(metres[0], metres[1], metres[2]); // NOLINT(*-pointer-arithmetic)
+    }
+    case LUA_TLIGHTUSERDATA:
+        return ObjectRef{.id = get_object(L, index)};
+    case LUA_TUSERDATA:
+        if (const void* position = lua_touserdatatagged(L, index, kPlaceTag)) {
+            return *static_cast<const world::Position*>(position);
+        }
+        break;
+    default:
+        break;
+    }
+    luaL_error(L, "a value must be a boolean, number, string, vector, object or place");
+}
+
+Values get_values(lua_State* L, int index) {
+    Values values;
+    if (lua_isnoneornil(L, index)) {
+        return values;
+    }
+    luaL_checktype(L, index, LUA_TTABLE);
+    lua_pushnil(L);
+    while (lua_next(L, index) != 0) {
+        if (lua_type(L, -2) == LUA_TSTRING) {
+            set_value(values, lua_tostring(L, -2), get_value(L, lua_gettop(L)));
+        }
+        lua_pop(L, 1);
+    }
+    return values;
+}
+
+// object.NAME
+int read_object_field(lua_State* L) {
+    const Turn& turn = get_turn(L);
+    const ObjectId id = get_object(L, 1);
+    const std::string_view name = luaL_checkstring(L, 2);
+    if (name == "kind" || name == "velocity" || name == "owner") {
+        const std::optional<ObjectInfo> info = turn.find_object(id);
+        if (!info || (name == "owner" && info->owner == 0)) {
+            lua_pushnil(L);
+        } else if (name == "kind") {
+            lua_pushlstring(L, info->kind.data(), info->kind.size());
+        } else if (name == "owner") {
+            push_object(L, info->owner);
+        } else {
+            lua_pushvector(L, info->velocity.x, info->velocity.y, info->velocity.z);
+        }
+        return 1;
+    }
+    const Value* value = turn.get_value(id, name);
+    push_value(L, value != nullptr ? *value : Value());
+    return 1;
+}
+
+// object.NAME = value
+int write_object_field(lua_State* L) {
+    Turn& turn = get_turn(L);
+    const ObjectId id = get_object(L, 1);
+    const char* name = luaL_checkstring(L, 2);
+    const std::string_view field = name;
+    if (field == "kind" || field == "velocity" || field == "owner") {
+        luaL_error(L, "an object's %s cannot be changed", name);
+    }
+    if (id != turn.get_self()) {
+        luaL_error(L, "only an object's own turn can set its %s; send it a message", name);
+    }
+    turn.set_value(field, get_value(L, 3));
+    return 0;
+}
+
+int format_object(lua_State* L) {
+    const std::string digits = std::to_string(get_object(L, 1));
+    lua_pushlstring(L, digits.data(), digits.size());
+    return 1;
+}
+
+void check_self(lua_State* L, const Turn& turn, int index) {
+    if (get_object(L, index) != turn.get_self()) {
+        luaL_error(L, "the first argument must be self");
+    }
+}
+
+Destination get_destination(lua_State* L, int index) {
+    if (lua_type(L, index) == LUA_TLIGHTUSERDATA) {
+        return get_object(L, index);
+    }
+    if (const void* position = lua_touserdatatagged(L, index, kPlaceTag)) {
+        return *static_cast<const world::Position*>(position);
+    }
+    luaL_error(L, "expected a place, or an object that will hold it");
+}
+
+// sim:find_near(self, metres)
+int find_near(lua_State* L) {
+    const Turn& turn = get_turn(L);
+    check_self(L, turn, 2);
+    const std::vector<ObjectId> ids = turn.find_near(static_cast<float>(luaL_checknumber(L, 3)));
+    lua_createtable(L, static_cast<int>(ids.size()), 0);
+    for (const auto [index, id] : std::views::enumerate(ids)) {
+        push_object(L, id);
+        lua_rawseti(L, -2, static_cast<int>(index) + 1);
+    }
+    return 1;
+}
+
+// sim:get_offset(self, other)
+int get_offset_to(lua_State* L) {
+    const Turn& turn = get_turn(L);
+    check_self(L, turn, 2);
+    const world::Vec3 offset = turn.get_offset_to(get_object(L, 3));
+    lua_pushvector(L, offset.x, offset.y, offset.z);
+    return 1;
+}
+
+// sim:get_held(holder)
+int get_held_objects(lua_State* L) {
+    const std::vector<ObjectId> ids = get_turn(L).get_held_objects(get_object(L, 2));
+    lua_createtable(L, static_cast<int>(ids.size()), 0);
+    for (const auto [index, id] : std::views::enumerate(ids)) {
+        push_object(L, id);
+        lua_rawseti(L, -2, static_cast<int>(index) + 1);
+    }
+    return 1;
+}
+
+void push_messages(lua_State* L, const std::vector<Message>& messages) {
+    lua_createtable(L, static_cast<int>(messages.size()), 0);
+    for (const auto& [index, message] : std::views::enumerate(messages)) {
+        lua_createtable(L, 0, static_cast<int>(message.values.size()) + 2);
+        for (const auto& [name, value] : message.values) {
+            push_value(L, value);
+            lua_setfield(L, -2, name.c_str());
+        }
+        lua_pushlstring(L, message.name.data(), message.name.size());
+        lua_setfield(L, -2, "what");
+        // Set even to nil, so that no value can pass for the sender.
+        push_value(L, message.from != 0 ? Value(ObjectRef{.id = message.from}) : Value());
+        lua_setfield(L, -2, "from");
+        lua_rawseti(L, -2, static_cast<int>(index) + 1);
+    }
+}
+
+// sim:get_messages(self)
+int get_messages(lua_State* L) {
+    const Turn& turn = get_turn(L);
+    check_self(L, turn, 2);
+    push_messages(L, turn.get_messages());
+    return 1;
+}
+
+// sim:get_requests(self)
+int get_requests(lua_State* L) {
+    const Turn& turn = get_turn(L);
+    check_self(L, turn, 2);
+    push_messages(L, turn.get_requests());
+    return 1;
+}
+
+void push_truth(lua_State* L, bool truth) {
+    lua_pushboolean(L, truth ? 1 : 0);
+}
+
+world::Vec3 get_vector(lua_State* L, int index) {
+    const float* parts = luaL_checkvector(L, index);
+    return {parts[0], parts[1], parts[2]}; // NOLINT(*-pointer-arithmetic)
+}
+
+void push_vector(lua_State* L, world::Vec3 vector) {
+    lua_pushvector(L, vector.x, vector.y, vector.z);
+}
+
+const world::Position& get_place(lua_State* L, int index) {
+    const void* position = lua_touserdatatagged(L, index, kPlaceTag);
+    if (position == nullptr) {
+        luaL_error(L, "expected a place");
+    }
+    return *static_cast<const world::Position*>(position);
+}
+
+// The controls of the character whose turn it is. Other objects have none.
+const Controls& get_controls(lua_State* L) {
+    static const Controls none;
+    const Turn& turn = get_turn(L);
+    check_self(L, turn, 2);
+    const Controls* controls = turn.get_controls();
+    return controls != nullptr ? *controls : none;
+}
+
+// sim:get_control(self, name)
+int get_control_value(lua_State* L) {
+    push_vector(L, get_control(get_controls(L).now, luaL_checkstring(L, 3)));
+    return 1;
+}
+
+// sim:is_held(self, name)
+int check_control_held(lua_State* L) {
+    push_truth(L, find_control(get_controls(L).now, luaL_checkstring(L, 3)) != nullptr);
+    return 1;
+}
+
+// sim:is_pressed(self, name)
+int check_control_pressed(lua_State* L) {
+    const Controls& controls = get_controls(L);
+    const char* name = luaL_checkstring(L, 3);
+    push_truth(L, find_control(controls.now, name) != nullptr &&
+                      !std::ranges::binary_search(controls.held_before, name));
+    return 1;
+}
+
+// sim:has_body(self)
+int check_body(lua_State* L) {
+    Turn& turn = get_turn(L);
+    check_self(L, turn, 2);
+    push_truth(L, turn.get_body() != nullptr);
+    return 1;
+}
+
+// The body of the object whose turn it is, which must be the second argument.
+Body& get_body(lua_State* L) {
+    Turn& turn = get_turn(L);
+    check_self(L, turn, 2);
+    Body* body = turn.get_body();
+    if (body == nullptr) {
+        luaL_error(L, "this object has no body; ask with sim:has_body");
+    }
+    return *body;
+}
+
+// sim:is_on_ground(self)
+int check_on_ground(lua_State* L) {
+    push_truth(L, get_body(L).is_on_ground());
+    return 1;
+}
+
+// sim:get_ground_normal(self)
+int get_ground_normal(lua_State* L) {
+    push_vector(L, get_body(L).get_ground_normal());
+    return 1;
+}
+
+// sim:move(self, velocity, gravity, step_up)
+int move_body(lua_State* L) {
+    get_body(L).move(get_vector(L, 3), static_cast<float>(luaL_checknumber(L, 4)),
+                     static_cast<float>(luaL_checknumber(L, 5)));
+    return 0;
+}
+
+// sim:stick_to_ground(self, max_drop)
+int stick_body_to_ground(lua_State* L) {
+    get_body(L).stick_to_ground(static_cast<float>(luaL_checknumber(L, 3)));
+    return 0;
+}
+
+// sim:set_velocity(self, velocity)
+int set_body_velocity(lua_State* L) {
+    get_body(L).set_velocity(get_vector(L, 3));
+    return 0;
+}
+
+// sim:has_fallen(self)
+int check_body_fallen(lua_State* L) {
+    push_truth(L, get_body(L).has_fallen());
+    return 1;
+}
+
+// sim:set_place(self, place)
+int set_body_place(lua_State* L) {
+    get_body(L).set_position(get_place(L, 3));
+    return 0;
+}
+
+// sim:get_place(object)
+int get_object_place(lua_State* L) {
+    const Turn& turn = get_turn(L);
+    if (const std::optional<ObjectInfo> info = turn.find_object(get_object(L, 2))) {
+        push_value(L, info->position);
+    } else {
+        lua_pushnil(L);
+    }
+    return 1;
+}
+
+// sim:add_offset(place, offset)
+int add_place_offset(lua_State* L) {
+    push_value(L, world::normalize(world::add_offset(get_place(L, 2), get_vector(L, 3))));
+    return 1;
+}
+
+// sim:get_place_offset(from, to)
+int get_place_offset(lua_State* L) {
+    push_vector(L, world::get_offset(get_place(L, 2), get_place(L, 3)));
+    return 1;
+}
+
+// sim:find_ground(self, place, reach)
+int find_ground(lua_State* L) {
+    const std::optional<world::Position> ground =
+        get_body(L).find_ground(get_place(L, 3), static_cast<float>(luaL_checknumber(L, 4)));
+    push_value(L, ground ? Value(world::normalize(*ground)) : Value());
+    return 1;
+}
+
+// sim:measure_clear(self, place, offset, radius)
+int measure_clear(lua_State* L) {
+    lua_pushnumber(
+        L, static_cast<double>(get_body(L).measure_clear_distance(
+               get_place(L, 3), get_vector(L, 4), static_cast<float>(luaL_checknumber(L, 5)))));
+    return 1;
+}
+
+// sim:is_usable(object)
+int check_usable(lua_State* L) {
+    push_truth(L, get_turn(L).is_usable(get_object(L, 2)));
+    return 1;
+}
+
+// sim:use(object, with)
+int use_object(lua_State* L) {
+    get_turn(L).use(get_object(L, 2), lua_isnoneornil(L, 3) ? 0 : get_object(L, 3));
+    return 0;
+}
+
+// sim:send(to, what, with)
+int send_message(lua_State* L) {
+    Turn& turn = get_turn(L);
+    const ObjectId to = get_object(L, 2);
+    std::string name = luaL_checkstring(L, 3);
+    turn.send_message(to, std::move(name), get_values(L, 4));
+    return 0;
+}
+
+// sim:send_to_world(what, with)
+int send_to_world(lua_State* L) {
+    Turn& turn = get_turn(L);
+    std::string name = luaL_checkstring(L, 2);
+    turn.send_to_world(std::move(name), get_values(L, 3));
+    return 0;
+}
+
+// sim:make(kind, where, values)
+int make_object(lua_State* L) {
+    Turn& turn = get_turn(L);
+    const std::string_view kind = luaL_checkstring(L, 2);
+    const ObjectId id = turn.make(kind, get_destination(L, 3), get_values(L, 4));
+    if (id == 0) {
+        lua_pushnil(L);
+    } else {
+        push_object(L, id);
+    }
+    return 1;
+}
+
+// sim:give(object, where)
+int give_object(lua_State* L) {
+    get_turn(L).give(get_object(L, 2), get_destination(L, 3));
+    return 0;
+}
+
+// sim:destroy(object)
+int destroy_object(lua_State* L) {
+    get_turn(L).destroy(get_object(L, 2));
+    return 0;
+}
+
+constexpr std::array<ScriptFunction, 28> kFunctions = {
+    ScriptFunction{
+        .name = "find_near",
+        .function = find_near,
+        .type = "(self: Sim, me: Handle, metres: number) -> { Object }",
+        .about = "Returns the characters, and the objects on the ground, within a distance of\n"
+                 "this one, lowest id first. A partition gets everything in it.",
+    },
+    ScriptFunction{
+        .name = "get_offset",
+        .function = get_offset_to,
+        .type = "(self: Sim, me: Handle, other: Handle) -> vector",
+        .about = "Returns the offset in metres from this object to the other.",
+    },
+    ScriptFunction{
+        .name = "get_held",
+        .function = get_held_objects,
+        .type = "(self: Sim, by: Handle) -> { Object }",
+        .about = "Returns what an object or character holds, lowest id first.",
+    },
+    ScriptFunction{
+        .name = "get_messages",
+        .function = get_messages,
+        .type = "(self: Sim, me: Handle) -> { Message }",
+        .about = "Returns the messages sent to this object since its last turn.",
+    },
+    ScriptFunction{
+        .name = "get_requests",
+        .function = get_requests,
+        .type = "(self: Sim, me: Handle) -> { Message }",
+        .about = "Returns what the character's player asked for since its last turn. Each has\n"
+                 "exactly the values that the kind's `requests` declares.",
+    },
+    ScriptFunction{
+        .name = "get_control",
+        .function = get_control_value,
+        .type = "(self: Sim, me: Handle, name: string) -> vector",
+        .about = "Returns the value of one of the controls of a character's player, each part\n"
+                 "from -1 to 1. A held button is (1, 0, 0), and a control at rest is zero.",
+    },
+    ScriptFunction{
+        .name = "is_held",
+        .function = check_control_held,
+        .type = "(self: Sim, me: Handle, name: string) -> boolean",
+        .about = "Returns true while a control of a character's player is not at rest.",
+    },
+    ScriptFunction{
+        .name = "is_pressed",
+        .function = check_control_pressed,
+        .type = "(self: Sim, me: Handle, name: string) -> boolean",
+        .about = "Returns true in the first tick that a control is not at rest.",
+    },
+    ScriptFunction{
+        .name = "has_body",
+        .function = check_body,
+        .type = "(self: Sim, me: Handle) -> boolean",
+        .about = "Returns true if this object has a body. The functions below that take `me`\n"
+                 "need one.",
+    },
+    ScriptFunction{
+        .name = "is_on_ground",
+        .function = check_on_ground,
+        .type = "(self: Sim, me: Handle) -> boolean",
+        .about = "Returns true if the body stands on something.",
+    },
+    ScriptFunction{
+        .name = "get_ground_normal",
+        .function = get_ground_normal,
+        .type = "(self: Sim, me: Handle) -> vector",
+        .about = "Returns the way up from the ground under the body. It is straight up in the\n"
+                 "air, and on ground too steep to stand on.",
+    },
+    ScriptFunction{
+        .name = "move",
+        .function = move_body,
+        .type = "(self: Sim, me: Handle, velocity: vector, gravity: number, step_up: number) -> ()",
+        .about = "Moves the body for one tick at a velocity, stopped by anything solid. It\n"
+                 "walks up ledges of up to `step_up` metres.",
+    },
+    ScriptFunction{
+        .name = "stick_to_ground",
+        .function = stick_body_to_ground,
+        .type = "(self: Sim, me: Handle, max_drop: number) -> ()",
+        .about = "Drops the body onto ground up to `max_drop` metres below.",
+    },
+    ScriptFunction{
+        .name = "set_velocity",
+        .function = set_body_velocity,
+        .type = "(self: Sim, me: Handle, velocity: vector) -> ()",
+        .about = "Sets `me.velocity`, which others see from the next tick.",
+    },
+    ScriptFunction{
+        .name = "has_fallen",
+        .function = check_body_fallen,
+        .type = "(self: Sim, me: Handle) -> boolean",
+        .about = "Returns true once the body is below all the ground there is.",
+    },
+    ScriptFunction{
+        .name = "set_place",
+        .function = set_body_place,
+        .type = "(self: Sim, me: Handle, place: Place) -> ()",
+        .about = "Puts the body's feet at a place, through anything in the way.",
+    },
+    ScriptFunction{
+        .name = "find_ground",
+        .function = find_ground,
+        .type = "(self: Sim, me: Handle, from: Place, reach: number) -> Place?",
+        .about = "Finds the ground straight below a place, within `reach` metres.",
+    },
+    ScriptFunction{
+        .name = "measure_clear",
+        .function = measure_clear,
+        .type = "(self: Sim, me: Handle, from: Place, offset: vector, radius: number) -> number",
+        .about = "Returns how many metres a ball can move along an offset before it hits the\n"
+                 "ground or a wall.",
+    },
+    ScriptFunction{
+        .name = "get_place",
+        .function = get_object_place,
+        .type = "(self: Sim, object: Handle) -> Place?",
+        .about = "Returns the place of an object, at its feet.",
+    },
+    ScriptFunction{
+        .name = "add_offset",
+        .function = add_place_offset,
+        .type = "(self: Sim, place: Place, offset: vector) -> Place",
+        .about = "Returns the place at an offset in metres from another.",
+    },
+    ScriptFunction{
+        .name = "get_place_offset",
+        .function = get_place_offset,
+        .type = "(self: Sim, from: Place, to: Place) -> vector",
+        .about = "Returns the offset in metres from one place to another.",
+    },
+    ScriptFunction{
+        .name = "is_usable",
+        .function = check_usable,
+        .type = "(self: Sim, object: Handle) -> boolean",
+        .about = "Returns true if the object's kind has a `used` function.",
+    },
+    ScriptFunction{
+        .name = "use",
+        .function = use_object,
+        .type = "(self: Sim, object: Handle, with: Handle?) -> ()",
+        .about = "Runs the object's `used` function as a turn of its own, with the object whose\n"
+                 "turn it is as the user.",
+    },
+    ScriptFunction{
+        .name = "send",
+        .function = send_message,
+        .type = "(self: Sim, to: Handle, what: string, with: Values?) -> ()",
+        .about = "Sends a message to another object, for its next turn. It may never be read.\n"
+                 "This is how to change something about another object.",
+    },
+    ScriptFunction{
+        .name = "send_to_world",
+        .function = send_to_world,
+        .type = "(self: Sim, what: string, with: Values?) -> ()",
+        .about = "Sends a message to the host, which reads it after the tick.",
+    },
+    ScriptFunction{
+        .name = "make",
+        .function = make_object,
+        .type = "(self: Sim, kind: string, where: Where, carrying: Values?) -> Object?",
+        .about = "Creates an object, which exists from the next tick. Returns nil if the kind\n"
+                 "does not exist.",
+    },
+    ScriptFunction{
+        .name = "give",
+        .function = give_object,
+        .type = "(self: Sim, object: Handle, where: Where) -> ()",
+        .about = "Gives an object to another holder, or puts it down at a place.",
+    },
+    ScriptFunction{
+        .name = "destroy",
+        .function = destroy_object,
+        .type = "(self: Sim, object: Handle) -> ()",
+        .about = "Destroys an object and everything it holds.",
+    },
+};
+
+} // namespace
+
+std::span<const ScriptFunction> get_script_functions() {
+    return kFunctions;
+}
+
+void add_object_fields(lua_State* L) {
+    // All light userdata share one metatable.
+    lua_pushlightuserdata(L, nullptr);
+    lua_createtable(L, 0, 3);
+    lua_pushcfunction(L, read_object_field, "index");
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, write_object_field, "newindex");
+    lua_setfield(L, -2, "__newindex");
+    lua_pushcfunction(L, format_object, "tostring");
+    lua_setfield(L, -2, "__tostring");
+    lua_setmetatable(L, -2);
+    lua_pop(L, 1);
+}
+
+} // namespace sim

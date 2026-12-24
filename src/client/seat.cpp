@@ -24,6 +24,9 @@ namespace {
 const logging::Tag kLog("client.seat");
 
 constexpr render::Color kNose{0.80F, 0.95F, 0.80F};
+constexpr render::Color kBlade{0.92F, 0.92F, 0.96F};
+// The name of the control that says where the camera points.
+constexpr std::string_view kCameraControl = "camera";
 constexpr render::Color kShadow{0.012F, 0.012F, 0.016F};
 // The colours of doors and their keys, by lock.
 constexpr std::array kLockColours = {
@@ -661,7 +664,8 @@ std::vector<render::Instance> Seat::create_other_characters(const world::Positio
         const world::Position feet =
             jumped ? other.latest.feet
                    : world::add_offset(other.previous.feet, step * std::min(tick_fraction_, 1.0F));
-        instances.append_range(create_body_instances(view, feet, other.latest.facing, other.color));
+        instances.append_range(create_body_instances(view, feet, other.latest.facing, other.color,
+                                                     get_swing_progress(other.id)));
     }
     return instances;
 }
@@ -1007,20 +1011,42 @@ std::vector<render::Instance> Seat::create_portal_instances(const world::Positio
 }
 
 // A capsule, and a nose that shows the facing.
+std::optional<float> Seat::get_swing_progress(sim::ObjectId id) const {
+    const sim::Simulation& simulation = connection_->get_simulation();
+    const auto read = [&](std::string_view name) {
+        const sim::Value* value = simulation.get_value(id, name);
+        const double* number = value != nullptr ? std::get_if<double>(value) : nullptr;
+        return number != nullptr ? static_cast<float>(*number) : 0.0F;
+    };
+    const float tick = read("swing");
+    const float length = read("swing_length");
+    if (tick <= 0.0F || length <= 0.0F) {
+        return std::nullopt;
+    }
+    return std::clamp((tick - 1.0F + tick_fraction_) / length, 0.0F, 1.0F);
+}
+
+namespace {
+
+// Turns the x axis to a direction along the ground, using half-angle formulas.
+render::Quat make_turn(world::Vec3 way) {
+    const float half_cos = std::sqrt(std::max(0.0F, (1.0F + way.x) * 0.5F));
+    const float half_sin = std::sqrt(std::max(0.0F, (1.0F - way.x) * 0.5F));
+    return {0.0F, way.z > 0.0F ? -half_sin : half_sin, 0.0F, half_cos};
+}
+
+} // namespace
+
 std::vector<render::Instance> Seat::create_body_instances(const world::Position& view,
                                                           const world::Position& feet,
-                                                          world::Vec3 facing,
-                                                          render::Color color) const {
+                                                          world::Vec3 facing, render::Color color,
+                                                          std::optional<float> swing) const {
     const render::Vec3 at = convert_to_render(world::get_offset(view, feet));
     const render::Vec3 whole(1.0F, 1.0F, 1.0F);
     const render::Vec3 middle = at + convert_to_render(kMiddle);
     const render::Vec3 nose =
         at + (convert_to_render(facing) * 0.36F) + render::Vec3(0.0F, 1.2F, 0.0F);
-    // Turn the nose to the facing, using half-angle formulas.
-    const float half_cos = std::sqrt(std::max(0.0F, (1.0F + facing.x) * 0.5F));
-    const float half_sin = std::sqrt(std::max(0.0F, (1.0F - facing.x) * 0.5F));
-    const render::Quat turned(0.0F, facing.z > 0.0F ? -half_sin : half_sin, 0.0F, half_cos);
-    return {
+    std::vector<render::Instance> instances = {
         {
             .mesh = capsule_,
             .transform = render::make_transform(middle, {}, whole),
@@ -1028,10 +1054,26 @@ std::vector<render::Instance> Seat::create_body_instances(const world::Position&
         },
         {
             .mesh = cube_,
-            .transform = render::make_transform(nose, turned, whole * 0.11F),
+            .transform = render::make_transform(nose, make_turn(facing), whole * 0.11F),
             .color = kNose,
         },
     };
+    if (swing) {
+        // A blade that sweeps across the front, a third of a turn in all. The
+        // cube is two metres wide.
+        constexpr float kSweep = 2.1F;
+        const float angle = (*swing - 0.5F) * kSweep;
+        const world::Vec3 way((facing.x * std::cos(angle)) - (facing.z * std::sin(angle)), 0.0F,
+                              (facing.x * std::sin(angle)) + (facing.z * std::cos(angle)));
+        instances.push_back({
+            .mesh = cube_,
+            .transform = render::make_transform(at + (convert_to_render(way) * 1.4F) +
+                                                    render::Vec3(0.0F, 0.9F, 0.0F),
+                                                make_turn(way), {0.9F, 0.03F, 0.07F}),
+            .color = kBlade,
+        });
+    }
+    return instances;
 }
 
 // Builds instances with `parts` for this frame and the last, so that they
@@ -1077,8 +1119,8 @@ std::vector<render::Instance>
 Seat::create_character_parts(const world::Position& view,
                              const sim::CharacterView& character) const {
     const render::Vec3 feet = convert_to_render(world::get_offset(view, character.feet));
-    std::vector<render::Instance> instances =
-        create_body_instances(view, character.feet, character.facing);
+    std::vector<render::Instance> instances = create_body_instances(
+        view, character.feet, character.facing, kCharacterColor, get_swing_progress(character_id_));
     constexpr float kFrom = 0.3F;
     const world::Position knee = world::add_offset(character.feet, {0.0F, kFrom, 0.0F});
     if (const std::optional<float> drop =
@@ -1131,23 +1173,11 @@ void Seat::handle_press(const bindings::Press& press) {
     } else if (action == &kGoBack && !bot_ && can_fly_) {
         // Only those who may fly may move themselves.
         reset_to_start();
-    } else if (action == &kUse) {
-        use_requested_ = !map_open_;
     } else if (action == &kOpenInventory) {
         inventory_requested_ = !map_open_;
     } else if (action == &kLeave) {
         wants_to_leave_ = true;
     }
-}
-
-// Converts a push of the stick to a direction on the ground. It stays the
-// same while the camera turns by itself.
-world::Vec3 Seat::get_heading(bindings::Push push) {
-    const world::Vec3 way =
-        steering_.steer(push.x, push.y, camera_.get_yaw(), camera_.get_total_rotation());
-    // The camera is still on the other side of the portal, so turn the direction as the
-    // portal does.
-    return crossed_portal_ ? world::rotate_quarters(way, crossed_portal_->quarter_turns) : way;
 }
 
 std::optional<sim::ObjectId> Seat::find_usable_object() const {
@@ -1157,30 +1187,50 @@ std::optional<sim::ObjectId> Seat::find_usable_object() const {
                : std::nullopt;
 }
 
+// The state of the controls that the character's script reads, by the names
+// of their actions.
 sim::Input Seat::read_player_input() {
     if (map_open_) {
-        use_requested_ = false;
         return {};
     }
-    const world::Vec3 move = get_heading(controls_.get_push(kMove));
-
     sim::Input input;
-    input.move_x = static_cast<std::int8_t>(std::lround(move.x * 127.0F));
-    input.move_z = static_cast<std::int8_t>(std::lround(move.z * 127.0F));
-    const bool jump = controls_.is_held(kJump);
-    const bool down = controls_.is_held(kDown);
-    input.buttons = static_cast<std::uint8_t>((jump ? sim::kJump : 0U) | (down ? sim::kDown : 0U));
-    if (std::exchange(use_requested_, false)) {
-        input.use = find_usable_object().value_or(0);
-    } else if (held_object_to_use_ != 0) {
-        // The object faced decides what happens, so it is the one used.
-        const std::optional<sim::ObjectId> faced = find_usable_object();
-        input.use = faced.value_or(held_object_to_use_);
-        input.use_with = faced ? held_object_to_use_ : 0;
+    const bindings::Push push = controls_.get_push(kMove);
+    sim::set_control(input, kMove.get_key(), {push.x, push.y, 0.0F});
+    for (const bindings::Action* button : kCharacterButtons) {
+        if (controls_.is_held(*button)) {
+            sim::push_control(input, button->get_key());
+        }
     }
-    held_object_to_use_ = 0;
-    input.drop = std::exchange(object_to_drop_, 0);
+    // The camera's yaw, pitch and the player's own turning of it, in half
+    // turns. A camera still on the other side of a portal is turned like it.
+    constexpr float kHalfTurn = std::numbers::pi_v<float>;
+    const float ahead =
+        crossed_portal_
+            ? -0.5F * kHalfTurn * static_cast<float>(crossed_portal_->quarter_turns % 4U)
+            : 0.0F;
+    const auto wrap = [&](float radians) {
+        return std::remainder(radians + ahead, 2.0F * kHalfTurn) / kHalfTurn;
+    };
+    sim::set_control(input, kCameraControl,
+                     {wrap(camera_.get_yaw()), camera_.get_pitch() / kHalfTurn,
+                      wrap(camera_.get_total_rotation())});
     return input;
+}
+
+void Seat::use_held_object(sim::ObjectId object) {
+    connection_->ask(game::AskCharacter{
+        .seat = seat_,
+        .name = "use",
+        .values = {{"object", sim::ObjectRef{.id = object}}},
+    });
+}
+
+void Seat::drop_object(sim::ObjectId object) {
+    connection_->ask(game::AskCharacter{
+        .seat = seat_,
+        .name = "drop",
+        .values = {{"object", sim::ObjectRef{.id = object}}},
+    });
 }
 
 Seat* find_seat_with(const StageState& state, Device device) {

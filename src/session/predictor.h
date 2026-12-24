@@ -44,14 +44,14 @@ public:
     [[nodiscard]] PredictionStats get_stats() const;
 
 private:
-    struct Prediction {
+    struct TickInputs {
         game::Inputs inputs;
         game::Rules rules;
     };
 
     void apply_updates();
     void redo_predictions();
-    [[nodiscard]] Prediction predict_tick(std::uint64_t tick) const;
+    [[nodiscard]] TickInputs predict_inputs(std::uint64_t tick) const;
     void step_predicted(std::uint64_t tick);
     [[nodiscard]] int choose_tick_count();
 
@@ -65,10 +65,10 @@ private:
     std::map<game::Entity, game::Look> looks_;
     // Inputs of this client's players, by tick.
     std::map<std::uint64_t, std::map<Seat, game::Input>> own_inputs_;
-    std::map<std::uint64_t, Prediction> predictions_;
+    std::map<std::uint64_t, std::uint64_t> predicted_hashes_;
     // Inputs from ticks when nothing was predicted.
     std::map<Seat, game::Input> unsent_inputs_;
-    Prediction last_confirmed_;
+    TickInputs last_confirmed_;
     bool mispredicted_ = false;
     // The lowest number that the host reported lately, from this many reports.
     std::optional<std::int64_t> min_ticks_early_;

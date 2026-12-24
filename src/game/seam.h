@@ -20,7 +20,7 @@ namespace session {
 
 using ClientMessage =
     std::variant<Input, LookUpdate, Follow, FollowProgress, game::ListCharacters, game::Join,
-                 game::Leave, game::SetMode, game::MoveCharacter, game::Login>;
+                 game::Leave, game::SetMode, game::MoveCharacter, game::AskCharacter, game::Login>;
 using HostMessage =
     std::variant<FollowStarted, TickUpdate, FollowStopped, SeatAssigned, SeatCleared,
                  game::WorldInfo, game::AccountsInfo, game::LoginAccepted, game::LoginDenied,

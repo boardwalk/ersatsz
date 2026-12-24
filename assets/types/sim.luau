@@ -16,20 +16,18 @@ export type Handle = {
     read velocity: vector,
 }
 
--- Another object. Its values can be read and set by name, and are nil if it
--- does not have them. They depend on its kind, so they are not type-checked.
+-- Another object. Its values can be read by name, and are nil if it does not
+-- have them. They depend on its kind, so they are not type-checked. Only its
+-- own turn can set them.
 export type Object = {
     read kind: string,
     read owner: Object?,
     read velocity: vector,
-    [string]: any,
+    read [string]: any,
 }
 
 -- The object whose turn it is, with the values of its kind.
-export type Self<Carrying = {}> = Handle & {
-    -- Moves it at a velocity for this tick, if it can walk.
-    read go: (self: Handle, velocity: vector) -> (),
-} & Carrying
+export type Self<Carrying = {}> = Handle & Carrying
 
 -- The values that objects and messages can have.
 export type Value = boolean | number | string | vector | Handle | Place
@@ -41,9 +39,17 @@ export type Where = Place | Handle
 -- A message, with its values by name. They are not type-checked.
 export type Message = { read what: string, read from: Object?, read [string]: any }
 
--- The simulation. The changes that a turn asks for are applied together when
--- the tick ends, or not at all.
+-- The values of a request, each with the name of its type.
+export type RequestValues = {
+    [string]: "boolean" | "number" | "string" | "vector" | "object",
+}
+
+-- The simulation. A turn sees its own object's values and motion as they are
+-- now, and all else as it was when the tick began. What it changes is applied
+-- together when the tick ends, or not at all, but its body moves at once.
 export type Sim = {
+    -- The length of a tick, in seconds.
+    read tick_seconds: number,
     -- Returns the characters, and the objects on the ground, within a distance of
     -- this one, lowest id first. A partition gets everything in it.
     read find_near: (self: Sim, me: Handle, metres: number) -> { Object },
@@ -53,7 +59,53 @@ export type Sim = {
     read get_held: (self: Sim, by: Handle) -> { Object },
     -- Returns the messages sent to this object since its last turn.
     read get_messages: (self: Sim, me: Handle) -> { Message },
+    -- Returns what the character's player asked for since its last turn. Each has
+    -- exactly the values that the kind's `requests` declares.
+    read get_requests: (self: Sim, me: Handle) -> { Message },
+    -- Returns the value of one of the controls of a character's player, each part
+    -- from -1 to 1. A held button is (1, 0, 0), and a control at rest is zero.
+    read get_control: (self: Sim, me: Handle, name: string) -> vector,
+    -- Returns true while a control of a character's player is not at rest.
+    read is_held: (self: Sim, me: Handle, name: string) -> boolean,
+    -- Returns true in the first tick that a control is not at rest.
+    read is_pressed: (self: Sim, me: Handle, name: string) -> boolean,
+    -- Returns true if this object has a body. The functions below that take `me`
+    -- need one.
+    read has_body: (self: Sim, me: Handle) -> boolean,
+    -- Returns true if the body stands on something.
+    read is_on_ground: (self: Sim, me: Handle) -> boolean,
+    -- Returns the way up from the ground under the body. It is straight up in the
+    -- air, and on ground too steep to stand on.
+    read get_ground_normal: (self: Sim, me: Handle) -> vector,
+    -- Moves the body for one tick at a velocity, stopped by anything solid. It
+    -- walks up ledges of up to `step_up` metres.
+    read move: (self: Sim, me: Handle, velocity: vector, gravity: number, step_up: number) -> (),
+    -- Drops the body onto ground up to `max_drop` metres below.
+    read stick_to_ground: (self: Sim, me: Handle, max_drop: number) -> (),
+    -- Sets `me.velocity`, which others see from the next tick.
+    read set_velocity: (self: Sim, me: Handle, velocity: vector) -> (),
+    -- Returns true once the body is below all the ground there is.
+    read has_fallen: (self: Sim, me: Handle) -> boolean,
+    -- Puts the body's feet at a place, through anything in the way.
+    read set_place: (self: Sim, me: Handle, place: Place) -> (),
+    -- Finds the ground straight below a place, within `reach` metres.
+    read find_ground: (self: Sim, me: Handle, from: Place, reach: number) -> Place?,
+    -- Returns how many metres a ball can move along an offset before it hits the
+    -- ground or a wall.
+    read measure_clear: (self: Sim, me: Handle, from: Place, offset: vector, radius: number) -> number,
+    -- Returns the place of an object, at its feet.
+    read get_place: (self: Sim, object: Handle) -> Place?,
+    -- Returns the place at an offset in metres from another.
+    read add_offset: (self: Sim, place: Place, offset: vector) -> Place,
+    -- Returns the offset in metres from one place to another.
+    read get_place_offset: (self: Sim, from: Place, to: Place) -> vector,
+    -- Returns true if the object's kind has a `used` function.
+    read is_usable: (self: Sim, object: Handle) -> boolean,
+    -- Runs the object's `used` function as a turn of its own, with the object whose
+    -- turn it is as the user.
+    read use: (self: Sim, object: Handle, with: Handle?) -> (),
     -- Sends a message to another object, for its next turn. It may never be read.
+    -- This is how to change something about another object.
     read send: (self: Sim, to: Handle, what: string, with: Values?) -> (),
     -- Sends a message to the host, which reads it after the tick.
     read send_to_world: (self: Sim, what: string, with: Values?) -> (),
@@ -72,10 +124,13 @@ export type Sim = {
 export type Kind<Carrying = {}> = {
     -- Runs every tick for each object of the kind that lies in the world.
     step: ((self: Self<Carrying>, sim: Sim) -> ())?,
-    -- Runs when a player's character uses the object. `with` is another object
-    -- that the character chose to use it with. Without this function, the
+    -- Runs when another object uses this one (`sim:use`). `with` is another
+    -- object that the user chose to use it with. Without this function, the
     -- object cannot be used.
     used: ((self: Self<Carrying>, sim: Sim, who: Object, with: Object?) -> ())?,
+    -- What a character's player can ask of it, by name (`sim:get_requests`).
+    -- They come from other machines, so anything not declared is ignored.
+    requests: { [string]: RequestValues }?,
 }
 
 return nil

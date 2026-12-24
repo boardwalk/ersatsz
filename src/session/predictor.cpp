@@ -60,7 +60,7 @@ std::vector<HostMessage> Predictor::receive_messages() {
             }
             last_confirmed_ = {};
             pending_updates_.clear();
-            predictions_.clear();
+            predicted_hashes_.clear();
             looks_.clear();
             for (const CharacterLook& look : started->looks) {
                 looks_[look.character] = look.look;
@@ -98,14 +98,16 @@ std::vector<HostMessage> Predictor::receive_messages() {
 void Predictor::apply_updates() {
     while (!pending_updates_.empty() && confirmed_->can_apply(pending_updates_.begin()->second)) {
         const TickUpdate& update = pending_updates_.begin()->second;
-        const auto prediction = predictions_.find(update.tick);
-        // Predictions assume that nothing else happens.
+        // Predictions assume that nothing else happens. The hash does not cover
+        // all of what else can, such as new sites.
         const bool only_inputs = update.dropped_parts.empty() && update.changes.empty() &&
                                  update.full_parts.empty() && update.empty_parts.empty() &&
                                  update.start_changes.empty() && update.full_parts_after.empty();
-        if (prediction == predictions_.end() || !only_inputs ||
-            prediction->second.inputs != update.inputs ||
-            prediction->second.rules != update.rules) {
+        // Compare results and not inputs: a wrong guess often changes nothing,
+        // and if it matters later, that tick differs.
+        const auto predicted = predicted_hashes_.find(update.tick);
+        if (!only_inputs || predicted == predicted_hashes_.end() ||
+            predicted->second != update.hash) {
             mispredicted_ = true;
         }
         if (!confirmed_->apply_tick(update)) {
@@ -121,7 +123,8 @@ void Predictor::apply_updates() {
             looks_[look.character] = look.look;
         }
         own_inputs_.erase(own_inputs_.begin(), own_inputs_.upper_bound(update.tick));
-        predictions_.erase(predictions_.begin(), predictions_.upper_bound(update.tick));
+        predicted_hashes_.erase(predicted_hashes_.begin(),
+                                predicted_hashes_.upper_bound(update.tick));
         pending_updates_.erase(pending_updates_.begin());
     }
     pending_updates_.erase(pending_updates_.begin(),
@@ -135,7 +138,7 @@ void Predictor::redo_predictions() {
     if (!predicted_->copy_from(*confirmed_)) {
         stats_.mismatches += 1;
     }
-    predictions_.clear();
+    predicted_hashes_.clear();
     if (predicted > confirmed) {
         stats_.rollbacks += 1;
     }
@@ -145,8 +148,8 @@ void Predictor::redo_predictions() {
     }
 }
 
-Predictor::Prediction Predictor::predict_tick(std::uint64_t tick) const {
-    Prediction prediction{.inputs = {}, .rules = last_confirmed_.rules};
+Predictor::TickInputs Predictor::predict_inputs(std::uint64_t tick) const {
+    TickInputs guess{.inputs = {}, .rules = last_confirmed_.rules};
     const auto own = own_inputs_.find(tick);
     for (const game::Entity id : predicted_->get_simulation().get_characters()) {
         const auto last_input = last_confirmed_.inputs.find(id);
@@ -160,15 +163,15 @@ Predictor::Prediction Predictor::predict_tick(std::uint64_t tick) const {
                 input = own_input->second;
             }
         }
-        prediction.inputs[id] = input;
+        guess.inputs[id] = input;
     }
-    return prediction;
+    return guess;
 }
 
 void Predictor::step_predicted(std::uint64_t tick) {
-    Prediction prediction = predict_tick(tick);
-    predicted_->step(prediction.inputs, prediction.rules);
-    predictions_[tick] = std::move(prediction);
+    const TickInputs guess = predict_inputs(tick);
+    predicted_->step(guess.inputs, guess.rules);
+    predicted_hashes_[tick] = predicted_->hash();
 }
 
 int Predictor::choose_tick_count() {

@@ -24,45 +24,8 @@ namespace sim {
 constexpr std::uint32_t kTicksPerSecond = 60;
 constexpr float kTickSeconds = 1.0F / static_cast<float>(kTicksPerSecond);
 
-// A player's request for one tick, in whole numbers so that every machine
-// reads it the same. `use`, `use_with` and `drop` are objects.
-struct Input {
-    std::int8_t move_x = 0; // east; 127 is full speed, -127 full speed west
-    std::int8_t move_z = 0; // south
-    std::uint8_t buttons = 0;
-    ObjectId use = 0;
-    ObjectId use_with = 0;
-    ObjectId drop = 0;
-
-    bool operator==(const Input&) const = default;
-};
-// Bits of `buttons`. When flying, kJump goes up and kDown goes down.
-constexpr std::uint8_t kJump = 1;
-constexpr std::uint8_t kDown = 2;
-
-// Bits of `modes`. Flying characters go through everything.
+// Bits of a character's modes. Flying characters go through everything.
 constexpr std::uint8_t kFlying = 1;
-
-// Combines two ticks' inputs into one without losing a press.
-[[nodiscard]] constexpr Input merge_inputs(Input earlier, Input later) {
-    later.buttons |= earlier.buttons;
-    if (later.use == 0) {
-        later.use = earlier.use;
-        later.use_with = earlier.use_with;
-    }
-    if (later.drop == 0) {
-        later.drop = earlier.drop;
-    }
-    return later;
-}
-
-// Guesses the next input: the same, without its one-time actions.
-[[nodiscard]] constexpr Input predict_input(Input input) {
-    input.use = 0;
-    input.use_with = 0;
-    input.drop = 0;
-    return input;
-}
 
 // A player's character, which is an object. Chosen by the host.
 using CharacterId = ObjectId;
@@ -76,51 +39,13 @@ struct Rules {
     bool operator==(const Rules&) const = default;
 };
 
-// Chosen to be forgiving, and meant to be tuned.
+// The size of a body. assets/kinds/shared/movement.luau moves it.
 constexpr float kCharacterRadius = 0.35F;
 constexpr float kCharacterHalfHeight = 0.45F; // of the capsule's straight part: 1.6 m in all
-constexpr float kRunSpeed = 6.0F;             // m/s
-constexpr float kFlySpeed = 20.0F;            // m/s, flying, each way
-constexpr float kGroundPickUp = 50.0F;        // m/s2 while speeding up
-constexpr float kGroundBrake = 60.0F;         // m/s2 while stopping
-constexpr float kAirPickUp = 25.0F;
-constexpr float kAirBrake = 6.0F;
-constexpr float kJumpSpeed = 12.0F;      // m/s upwards at take-off
-constexpr float kRiseGravity = 28.0F;    // m/s2 while rising: a full jump reaches about 2.5 m
-constexpr float kFallGravity = 40.0F;    // m/s2 while falling
-constexpr float kFallSpeedLimit = 30.0F; // m/s
-// Releasing jump while rising slows the rise to this, so a tap is a hop.
-constexpr float kShortHopSpeed = 4.0F;
-// A jump still works this long after running off an edge.
-constexpr std::uint8_t kLateJumpTicks = 6;
-// A press this long before landing jumps on landing.
-constexpr std::uint8_t kEarlyJumpTicks = 8;
-// Standing this long on solid ground makes it a safe position.
-constexpr std::uint16_t kSafeTicks = 20;
-// Ledges up to this high are walked up without a jump: a cell and a bit.
-constexpr float kStepUp = 0.55F; // metres
-// Ground that drops by up to this in a tick is followed down, as on a ramp.
-constexpr float kStickDown = 0.3F; // metres
 // Falls end this far below the lowest piece, in metres.
 constexpr float kFallDepth = 12.0F;
 // Ground is made this many 16 m chunks each way around a character.
 constexpr std::int32_t kGroundChunks = 2;
-
-// Positions are measured from the partition's origin.
-struct Controller {
-    std::uint8_t modes = 0;               // the modes it is in
-    std::uint8_t buttons = 0;             // held on the tick before
-    std::uint8_t late_jump = 0;           // ticks left in which a jump is still allowed
-    std::uint8_t early_jump = 0;          // ticks left in which a press still counts
-    bool jumping = false;                 // rising from a jump whose button is still held
-    std::uint16_t ticks_on_ground = 0;    // ticks on the ground in a row
-    std::uint32_t falls = 0;              // times put back after falling out of the world
-    std::uint32_t portals_used = 0;       // times it has gone through a portal
-    world::Vec3 facing{1.0F, 0.0F, 0.0F}; // a horizontal direction of length 1
-    world::Vec3 safe_position;            // where the feet go after a fall
-
-    bool operator==(const Controller&) const = default;
-};
 
 struct ChunkGround {
     std::vector<world::Piece> pieces;
@@ -152,8 +77,8 @@ struct Snapshot {
     struct Character {
         CharacterId id = 0;
         world::Sector column;
-        Controller controller;
-        std::string body; // the physics engine's state of it
+        std::vector<std::string> held_controls; // in the tick before
+        std::string body;                       // the physics engine's state of it
 
         bool operator==(const Character&) const = default;
     };
@@ -193,8 +118,7 @@ public:
     void set_storage(ColumnStorage& storage);
 
     void load_column(ColumnContents contents);
-    // For followers, which must not allocate ids themselves. The host's
-    // callback reports each range, to pass to grant_ids.
+    // For followers, whose host sends them the ranges that it allocates.
     void use_granted_ids();
     void grant_ids(world::Sector column, IdRange range);
     void set_grant_callback(std::function<void(world::Sector, IdRange)> on_grant);
@@ -206,11 +130,12 @@ public:
     void drop_column(world::Sector column);
     // Sent by scripts in the last tick, for the host to handle.
     [[nodiscard]] const std::vector<Message>& get_world_messages() const;
-    // Pairs of columns that messages or portals crossed between in the last
-    // tick.
+    // Pairs of columns that messages or portals crossed between last tick.
     [[nodiscard]] std::vector<std::pair<world::Sector, world::Sector>> get_crossings() const;
 
     void send_to_partition(const world::Position& position, std::string name, Values values = {});
+    // Returns false, and does nothing, if the character's kind refuses it.
+    bool send_request(CharacterId id, std::string name, Values values = {});
 
     // Takes the object from whoever holds it.
     void put_object(ObjectId object, const world::Position& position);
@@ -240,14 +165,13 @@ public:
     [[nodiscard]] CharacterObjects copy_character(CharacterId id) const;
     [[nodiscard]] std::vector<ColumnContents> get_column_contents() const;
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;
+    // Returns the object that the character's script would use now.
     [[nodiscard]] std::optional<ObjectId> find_usable_object(CharacterId id) const;
 
     [[nodiscard]] std::optional<float>
     // Returns the distance down to the ground, or zero from inside something.
     measure_ground_below(CharacterId id, const world::Position& from, float reach) const;
 
-    // Returns how far a ball can move along `offset` before it hits something
-    // that never moves.
     [[nodiscard]] float measure_clear_distance(CharacterId id, const world::Position& from,
                                                world::Vec3 offset, float radius) const;
 
@@ -256,8 +180,7 @@ public:
     // Returns false if the physics engine rejects the snapshot.
     [[nodiscard]] bool restore(const Snapshot& snapshot);
 
-    // Does not depend on where in the world it is. Hashing the occupied
-    // columns gives the same result as hashing everything.
+    // The same wherever in the world it is, and for all or the occupied columns.
     [[nodiscard]] std::uint64_t hash() const;
     [[nodiscard]] std::uint64_t hash(world::Sector column) const;
     [[nodiscard]] std::uint64_t hash(const std::vector<world::Sector>& columns) const;

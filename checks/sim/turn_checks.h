@@ -13,8 +13,16 @@ namespace simcheck {
 // change.
 bool check_competing_turns(const std::vector<world::Piece>& floor, const world::Position& at);
 
-// A character is an object. Any turn can read and set its values, and they
-// leave and come back with it, but only the host takes it out.
+// A character is an object. Any turn can read its values, and they leave and
+// come back with it, but only the host takes it out.
 bool check_character_object(const std::vector<world::Piece>& floor, const world::Position& at);
+
+// A character that swings hurts the baddie in front of it, and not the one
+// behind. Uses the game's own kinds.
+bool check_swing(const std::vector<world::Piece>& floor, const world::Position& at);
+
+// A character refuses requests that its kind does not declare, and nothing that
+// a player can send makes a script fail, which would stop the program.
+bool check_any_input(const std::vector<world::Piece>& floor, const world::Position& at);
 
 } // namespace simcheck

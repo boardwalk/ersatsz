@@ -1,9 +1,12 @@
 #pragma once
 
+#include "sim/ids.h"
 #include "world/position.h"
 
-// The body of a character or walking object, as the rules that move it see it.
-// Positions are measured from the origin of its partition.
+#include <optional>
+
+// The body of a character or walking object, as the script that moves it sees
+// it. Queries only find things that never move.
 namespace sim {
 
 class Body {
@@ -15,12 +18,11 @@ public:
     Body(Body&&) = delete;
     Body& operator=(Body&&) = delete;
 
-    // The position of its feet.
-    [[nodiscard]] virtual world::Vec3 get_position() const = 0;
+    // Of its feet.
+    [[nodiscard]] virtual world::Position get_position() const = 0;
     // Goes through anything.
-    virtual void set_position(world::Vec3 position) = 0;
+    virtual void set_position(const world::Position& position) = 0;
 
-    // As last set: moving does not change it.
     [[nodiscard]] virtual world::Vec3 get_velocity() const = 0;
     virtual void set_velocity(world::Vec3 velocity) = 0;
 
@@ -28,14 +30,36 @@ public:
     // Straight up in the air, and on ground too steep to stand on.
     [[nodiscard]] virtual world::Vec3 get_ground_normal() const = 0;
 
-    // Moves for one tick, stopped by anything solid. Leaves the velocity at
-    // the one given.
+    // Moves for one tick, stopped by anything solid. Keeps the velocity given.
     virtual void move(world::Vec3 velocity, float gravity, float step_up) = 0;
 
     // Drops it onto ground up to `max_drop` below.
     virtual void stick_to_ground(float max_drop) = 0;
 
-    [[nodiscard]] virtual bool has_ground_below(world::Vec3 from, float reach) const = 0;
+    [[nodiscard]] virtual bool has_fallen() const = 0;
+
+    // Finds the ground straight below a position, within `reach`.
+    [[nodiscard]] virtual std::optional<world::Position> find_ground(const world::Position& from,
+                                                                     float reach) const = 0;
+
+    // Returns how far a ball can move along `offset` before it hits something.
+    [[nodiscard]] virtual float measure_clear_distance(const world::Position& from,
+                                                       world::Vec3 offset, float radius) const = 0;
+};
+
+// Finds the bodies that turns may move.
+class Bodies {
+public:
+    Bodies() = default;
+    virtual ~Bodies() = default;
+    Bodies(const Bodies&) = delete;
+    Bodies& operator=(const Bodies&) = delete;
+    Bodies(Bodies&&) = delete;
+    Bodies& operator=(Bodies&&) = delete;
+
+    // Returns null if the object has no body. The result is valid until the
+    // next call.
+    [[nodiscard]] virtual Body* find_body(ObjectId id) = 0;
 };
 
 } // namespace sim

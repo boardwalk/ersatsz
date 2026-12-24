@@ -376,19 +376,23 @@ void Server::send_with_resends(Client& client, TickUpdate update) {
     // A silent client gets only its oldest tick, so that a broken connection
     // is not flooded.
     const std::size_t limit = now - client.last_heard > 2 * timeout ? 1 : kMaxResends;
-    std::size_t resent = 0;
+    std::vector<UnconfirmedTick*> overdue;
     for (UnconfirmedTick& each : client.unconfirmed) {
-        if (resent >= limit) {
+        if (overdue.size() >= limit) {
             break;
         }
         if (now - each.sent_at > timeout) {
-            client.link->to_client.emplace_back(each.update);
-            each.sent_at = now;
-            each.times_sent += 1;
-            resent += 1;
+            overdue.push_back(&each);
         }
     }
+    // A link with too much to carry drops what was queued first, and a client
+    // can only use its oldest missing tick. So the newest go first.
     client.link->to_client.emplace_back(update);
+    for (UnconfirmedTick* each : overdue | std::views::reverse) {
+        client.link->to_client.emplace_back(each->update);
+        each->sent_at = now;
+        each->times_sent += 1;
+    }
     client.unconfirmed.push_back({.update = std::move(update), .sent_at = now, .times_sent = 1});
 }
 

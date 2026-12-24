@@ -35,7 +35,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 15;
+constexpr std::uint64_t kFormat = 16;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
@@ -545,6 +545,12 @@ void Host::finish_tick() {
     update_standing_sites();
     load_sites_near_players();
     send_sites();
+    // Limits what is lost if the program crashes. The world only changes while
+    // somebody is in it.
+    ticks_since_save_ += 1;
+    if (ticks_since_save_ >= kSaveTicks && !players_.empty()) {
+        save();
+    }
 }
 
 // There is no server yet during construction.
@@ -949,6 +955,23 @@ void Host::handle_message(session::ClientId client, const session::ClientMessage
             set_modes(active->character,
                       static_cast<std::uint8_t>(mode->on ? modes | mask : modes & ~mask));
         }
+    } else if (const AskCharacter* ask = std::get_if<AskCharacter>(&message)) {
+        ActivePlayer* active = find_player_in_seat(client, ask->seat);
+        if (active == nullptr || !simulation_->has_character(active->character)) {
+            return;
+        }
+        // Another machine may send anything, so only valid requests go further.
+        if (simulation_->send_request(active->character, ask->name, ask->values)) {
+            report_change(
+                RequestMade{
+                    .character = active->character,
+                    .name = ask->name,
+                    .values = ask->values,
+                },
+                std::vector{get_character_column(active->character)});
+        } else if (!std::exchange(clients_[client].sent_invalid_request, true)) {
+            logging::log_warning(kLog, "ignoring invalid requests from client {}", client);
+        }
     } else if (const MoveCharacter* move = std::get_if<MoveCharacter>(&message)) {
         // Ignore invalid positions.
         if (ActivePlayer* active = find_player_in_seat(client, move->seat);
@@ -1175,6 +1198,7 @@ void Host::move_player(ActivePlayer& active, const world::Position& feet) {
 }
 
 void Host::save() {
+    ticks_since_save_ = 0;
     if (!world_ || !world_->store) {
         return;
     }

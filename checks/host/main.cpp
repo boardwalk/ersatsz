@@ -6,7 +6,9 @@
 #include "account/account.h"
 #include "chance/chance.h"
 #include "common/check.h"
+#include "crash_checks.h"
 #include "dungeon/generator.h"
+#include "far.h"
 #include "game/host.h"
 #include "game/level.h"
 #include "game/planner.h"
@@ -27,6 +29,7 @@
 #include "sim/sim.h"
 #include "store/store.h"
 #include "timing/timing.h"
+#include "wires.h"
 #include "world/level.h"
 #include "world/pieces.h"
 #include "world/position.h"
@@ -60,6 +63,9 @@
 namespace {
 
 using check::expect;
+using hostcheck::Far;
+using hostcheck::measure_distance;
+using hostcheck::walk_square;
 
 // The host's messages since the last look, sorted by type.
 struct Heard {
@@ -252,84 +258,6 @@ struct Follower {
     std::set<sim::CharacterId> looks_of;
 };
 
-// A client with a slow link, whose simulation predicts ahead of the host's.
-struct Far {
-    // With `reading`, all messages are sent as bytes.
-    Far(session::Server& host, const session::LagOptions& setup,
-        std::unique_ptr<session::MessageReader> reading = nullptr)
-        : lag(host.connect(), setup, std::move(reading)), ahead(lag.get_link()) {}
-
-    // A tick of the client and the link. The host's tick comes after it.
-    void run_tick(const std::map<session::Seat, sim::Input>& asked = {}) {
-        for (const session::HostMessage& told : ahead.receive_messages()) {
-            if (const auto* welcome = std::get_if<game::Welcome>(&told)) {
-                welcomes.push_back(*welcome);
-            } else if (std::holds_alternative<game::JoinRefused>(told)) {
-                refusals += 1;
-            } else if (std::holds_alternative<game::CharacterList>(told)) {
-                listed += 1;
-            } else if (std::holds_alternative<game::LoginDenied>(told)) {
-                denied += 1;
-            }
-        }
-        ahead.run_tick(asked);
-        const session::PredictionStats stats = ahead.get_stats();
-        if (ahead.get_simulation() != nullptr) {
-            looked[stats.predicted] = ahead.get_simulation()->hash();
-            furthest = std::max(furthest, stats.predicted - stats.confirmed);
-        }
-        lag.advance();
-    }
-    void run_both(session::Server& host, const std::map<session::Seat, sim::Input>& asked = {}) {
-        run_tick(asked);
-        host.run_tick();
-        hosted[host.get_simulation().get_tick()] = host.get_simulation().hash();
-    }
-
-    // The number of ticks compared, and if all were predicted exactly.
-    struct Alike {
-        int ticks = 0;
-        bool all = true;
-    };
-    [[nodiscard]] Alike compare_ticks(std::uint64_t from) const {
-        Alike found;
-        for (auto each = hosted.lower_bound(from); each != hosted.end(); ++each) {
-            const auto ahead_of = looked.find(each->first);
-            if (ahead_of != looked.end()) {
-                found.ticks += 1;
-                found.all = found.all && ahead_of->second == each->second;
-            }
-        }
-        return found;
-    }
-
-    session::LaggedLink lag;
-    session::Predictor ahead;
-    std::vector<game::Welcome> welcomes;
-    int refusals = 0;
-    std::size_t listed = 0;
-    int denied = 0;
-    // The hash of each tick, as last predicted by the client and as run by the
-    // host.
-    std::map<std::uint64_t, std::uint64_t> looked;
-    std::map<std::uint64_t, std::uint64_t> hosted;
-    // The most ticks the client has been ahead of what the host confirmed.
-    std::uint64_t furthest = 0;
-};
-
-// Turns every `side` ticks, and jumps in the middle of each side.
-sim::Input walk_square(int tick, int side) {
-    // East, south, west and north.
-    constexpr std::array<std::int8_t, 4> kEast = {127, 0, -127, 0};
-    constexpr std::array<std::int8_t, 4> kSouth = {0, 127, 0, -127};
-    const std::size_t way = static_cast<std::size_t>(tick / side) % kEast.size();
-    return {
-        .move_x = kEast.at(way),
-        .move_z = kSouth.at(way),
-        .buttons = tick % side == side / 2 ? sim::kJump : std::uint8_t{0},
-    };
-}
-
 // For a seat of the host's own client.
 std::vector<game::CharacterInfo> request_characters(session::Server& host, session::Seat seat) {
     const Heard all = send_request(host, game::ListCharacters{.seat = seat});
@@ -341,11 +269,6 @@ std::vector<game::CharacterInfo> request_characters(session::Server& host, sessi
 bool log_in(session::Server& host, session::Seat seat, const char* name) {
     return send_request(host, game::Login{.seat = seat, .name = name, .proof = {1, 2, 3}})
                .logged_in == 1;
-}
-
-float measure_distance(const world::Position& a, const world::Position& b) {
-    const world::Vec3 between = world::get_offset(a, b);
-    return std::hypot(between.x, between.y, between.z);
 }
 
 // A floor of 20 by 10 metres, with the start near its west end.
@@ -398,8 +321,13 @@ bool is_key_held_by(const sim::Simulation& simulation, sim::CharacterId who, std
            count_keys(simulation, simulation.get_held_objects(who), lock) == 1;
 }
 
-sim::Input walk_west_and_use(const sim::Simulation& simulation, sim::CharacterId who) {
-    return {.move_x = -127, .use = simulation.find_usable_object(who).value_or(0)};
+// Presses `use` on every other tick.
+sim::Input walk_west_and_use(int tick) {
+    sim::Input input = sim::make_push_input(-1.0F, 0.0F);
+    if (tick % 2 == 0) {
+        sim::push_control(input, sim::kUseControl);
+    }
+    return input;
 }
 
 // A client that only follows. Messages take `kAway` ticks each way.
@@ -505,7 +433,7 @@ void check_key_kept_on_leaving() {
         for (int tick = 0; tick < leaves; ++tick) {
             const sim::CharacterId who = host.get_simulation().get_characters().front();
             host.get_link()->to_host.emplace_back(
-                session::Input{.seat = 1, .input = walk_west_and_use(host.get_simulation(), who)});
+                session::Input{.seat = 1, .input = walk_west_and_use(tick)});
             host.run_tick();
             taken += is_key_held_by(host.get_simulation(), who, kLock) ? 1 : 0;
         }
@@ -549,7 +477,7 @@ void check_shared_level() {
            "a player who joins after another left does not start inside the others");
     for (int tick = 0; tick < 40 && !is_key_held_by(simulation, taker, kLock); ++tick) {
         host.get_link()->to_host.emplace_back(
-            session::Input{.seat = 1, .input = walk_west_and_use(simulation, taker)});
+            session::Input{.seat = 1, .input = walk_west_and_use(tick)});
         host.run_tick();
     }
     static_cast<void>(send_request(
@@ -578,7 +506,7 @@ public:
     void use(sim::Turn& turn, sim::ObjectId /*who*/, sim::ObjectId /*with*/) const override {
         const sim::Value* rung = turn.get_value(turn.get_self(), "rung");
         const double* times = rung != nullptr ? std::get_if<double>(rung) : nullptr;
-        turn.set_value(turn.get_self(), "rung", (times != nullptr ? *times : 0.0) + 1.0);
+        turn.set_value("rung", (times != nullptr ? *times : 0.0) + 1.0);
     }
 };
 
@@ -626,20 +554,47 @@ Rung use_from_afar(const session::LagOptions& setup) {
     }
     const sim::CharacterId who = far.welcomes.front().character;
     // The key goes first, because the client's rules do not know the bell.
+    // It is behind the character, and after a metre's walk the bell is.
+    const sim::Input west = sim::make_push_input(-1.0F, 0.0F);
+    const sim::Input east = sim::make_push_input(1.0F, 0.0F);
+    const sim::Input use = sim::make_input({sim::kUseControl});
+    // With no input, the host would repeat the last one for a while.
+    const auto rest = [&](int count) {
+        for (int tick = 0; tick < count; ++tick) {
+            far.run_both(host, {{1, sim::Input{}}});
+        }
+    };
     Rung rung;
-    far.run_both(host, {{1, sim::Input{.use = found("key")}}});
+    for (int tick = 0; tick < 10; ++tick) {
+        far.run_both(host, {{1, west}});
+    }
+    rest(30);
+    far.run_both(host, {{1, use}});
     rung.at_once = is_key_held_by(*far.ahead.get_simulation(), who, kLock) &&
                    is_key_on_ground(host.get_simulation(), kLock);
-    turns(30);
+    rest(30);
     rung.then = is_key_held_by(host.get_simulation(), who, kLock);
+    // Back again, and facing the bell.
+    for (int tick = 0; tick < 10; ++tick) {
+        far.run_both(host, {{1, east}});
+    }
+    rest(30);
+    for (int tick = 0; tick < 3; ++tick) {
+        far.run_both(host, {{1, sim::make_push_input(0.0F, 1.0F)}});
+    }
+    rest(30);
     for (int tick = 0; tick < Rung::kTimes * 7; ++tick) {
-        far.run_both(host, {{1, sim::Input{.use = tick % 7 == 0 ? bell : 0}}});
+        far.run_both(host, {{1, tick % 7 == 0 ? use : sim::Input{}}});
     }
     turns(60);
     const sim::Value* value = host.get_simulation().get_value(bell, "rung");
     const double* times = value != nullptr ? std::get_if<double>(value) : nullptr;
     rung.times = times != nullptr ? *times : 0.0;
-    far.run_both(host, {{1, sim::Input{.drop = found("key")}}});
+    far.lag.get_link()->to_host.emplace_back(game::AskCharacter{
+        .seat = 1,
+        .name = "drop",
+        .values = {{"object", sim::ObjectRef{.id = found("key")}}},
+    });
     turns(30);
     rung.put_down = is_key_on_ground(host.get_simulation(), kLock);
     return rung;
@@ -681,8 +636,8 @@ void check_prediction_alone() {
     // The client's own simulation reacts at once, and the host's not yet.
     const world::Position before = far.ahead.get_simulation()->get_character(who).feet;
     const world::Position hosts = host.get_simulation().get_character(who).feet;
-    far.run_both(host, {{1, {.move_x = 127}}});
-    far.run_both(host, {{1, {.move_x = 127}}});
+    far.run_both(host, {{1, sim::make_push_input(1.0F, 0.0F)}});
+    far.run_both(host, {{1, sim::make_push_input(1.0F, 0.0F)}});
     expect(world::get_offset(before, far.ahead.get_simulation()->get_character(who).feet).x >
                    0.02F &&
                measure_distance(hosts, host.get_simulation().get_character(who).feet) < 0.001F,
@@ -764,6 +719,52 @@ void check_prediction_together() {
            "a client that the host stopped sending to can follow again");
 }
 
+// Another player's wrongly guessed input only matters if it changes something.
+void check_camera_guesses() {
+    session::Server host(game::create_host(make_floor_level(), std::nullopt, nullptr, false));
+    static_cast<void>(
+        send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
+    Far far(host, {.delay = 4, .jitter = 0, .loss = 0.0F, .seed = 1});
+    far.lag.get_link()->to_host.emplace_back(
+        game::Join{.seat = 1, .character = std::nullopt, .name = {}});
+    for (int tick = 0; tick < 100; ++tick) {
+        far.run_both(host);
+    }
+    int now = 0;
+    // The other player's push, and how fast their camera turns by itself and by
+    // hand. Returns the number of rollbacks after the first 60 ticks.
+    const auto count_rollbacks = [&](float push, float turn_itself, float turn_by_hand) {
+        std::uint64_t settled = 0;
+        for (int tick = 0; tick < 180; ++tick) {
+            now += 1;
+            const float by_hand = turn_by_hand * static_cast<float>(now);
+            sim::Input input;
+            sim::set_control(input, sim::kMoveControl, {0.0F, push, 0.0F});
+            sim::set_control(input, "camera",
+                             {0.1F + (turn_itself * static_cast<float>(now)) + by_hand,
+                              0.1F + (0.001F * static_cast<float>(now % 90)), 0.1F + by_hand});
+            host.get_link()->to_host.emplace_back(session::Input{.seat = 1, .input = input});
+            far.run_both(host);
+            if (tick == 60) {
+                settled = far.ahead.get_stats().rollbacks;
+            }
+        }
+        return far.ahead.get_stats().rollbacks - settled;
+    };
+    expect(count_rollbacks(0.0F, 0.0F, 0.001F) == 0,
+           "a player who looks around while standing causes no rollbacks");
+    expect(count_rollbacks(0.5F, 0.0005F, 0.0F) == 0,
+           "a camera that turns by itself behind a running player causes no rollbacks");
+    expect(count_rollbacks(0.5F, 0.0F, 0.0005F) > 100,
+           "a player who steers by turning the camera causes rollbacks");
+    static_cast<void>(count_rollbacks(0.0F, 0.0F, 0.001F));
+    const std::uint64_t from = host.get_simulation().get_tick() + 1;
+    static_cast<void>(count_rollbacks(0.0F, 0.0F, 0.001F));
+    const Far::Alike alike = far.compare_ticks(from);
+    expect(far.ahead.get_stats().mismatches == 0 && alike.all && alike.ticks >= 170,
+           "ticks that were not predicted again are the same as the host's");
+}
+
 // The client makes the dungeon for itself, from the host's recipe.
 void check_messages_as_bytes() {
     const game::Recipe recipe = game::make_first_dungeon_recipe();
@@ -811,11 +812,11 @@ void check_messages_as_bytes() {
     }
     asks.emplace_back(game::SetMode{.seat = 1, .mode = sim::kFlying, .on = true});
     for (int tick = 0; tick < 30; ++tick) {
-        far.run_both(host, {{1, {.buttons = sim::kJump}}});
+        far.run_both(host, {{1, sim::make_input({sim::kJumpControl})}});
     }
     asks.emplace_back(game::MoveCharacter{.seat = 1, .feet = far.welcomes.front().start});
     for (int tick = 0; tick < 30; ++tick) {
-        far.run_both(host, {{1, {.move_x = 127}}});
+        far.run_both(host, {{1, sim::make_push_input(1.0F, 0.0F)}});
     }
     asks.emplace_back(game::Leave{.seat = 1});
     for (int tick = 0; tick < 30; ++tick) {
@@ -838,54 +839,8 @@ void check_messages_as_bytes() {
            "bytes that are not a request or a message are refused");
 }
 
-// A made-up network that delays and loses packets. Its choices come from a
-// fixed seed, so every run is the same.
-struct Wires {
-    struct Crossing {
-        std::uint64_t due = 0;
-        net::Address from;
-        std::string bytes;
-    };
-
-    // Out of a thousand packets. `jitter` is the most ticks added to a packet's
-    // one.
-    std::uint64_t loss = 0;
-    std::uint64_t jitter = 0;
-    std::uint64_t now = 0;
-    chance::Stream chance{21};
-    std::map<net::Address, std::deque<Crossing>> crossing;
-};
-
-class End final : public net::Datagrams {
-public:
-    End(Wires& wires, const net::Address& at) : wires_(wires), at_(at) {}
-
-    void send(const net::Address& to, std::string_view bytes) override {
-        if (wires_.chance.get_next() % 1000 < wires_.loss) {
-            return;
-        }
-        const std::uint64_t more =
-            wires_.jitter > 0 ? wires_.chance.get_next() % (wires_.jitter + 1) : 0;
-        wires_.crossing[to].push_back(
-            {.due = wires_.now + 1 + more, .from = at_, .bytes = std::string(bytes)});
-    }
-
-    [[nodiscard]] std::optional<std::pair<net::Address, std::string>> receive() override {
-        std::deque<Wires::Crossing>& coming = wires_.crossing[at_];
-        const auto due = std::ranges::find_if(
-            coming, [&](const Wires::Crossing& each) { return each.due <= wires_.now; });
-        if (due == coming.end()) {
-            return std::nullopt;
-        }
-        std::pair<net::Address, std::string> come(due->from, std::move(due->bytes));
-        coming.erase(due);
-        return come;
-    }
-
-private:
-    Wires& wires_;
-    net::Address at_;
-};
+using hostcheck::End;
+using hostcheck::Wires;
 
 // A client on another machine. Everything from the host comes over the
 // transport.
@@ -1002,7 +957,8 @@ void check_flying() {
     static_cast<void>(
         send_request(host, game::SetMode{.seat = 2, .mode = sim::kFlying, .on = true}));
     for (int tick = 0; tick < 60; ++tick) {
-        host.get_link()->to_host.emplace_back(session::Input{.seat = 1, .input = {.move_x = 127}});
+        host.get_link()->to_host.emplace_back(
+            session::Input{.seat = 1, .input = sim::make_push_input(1.0F, 0.0F)});
         host.run_tick();
     }
     expect(world::get_offset(from, simulation.get_character(walker).feet).x > 3.0F &&
@@ -1010,11 +966,12 @@ void check_flying() {
            "a flying character collides with nobody and does not fall");
     for (int tick = 0; tick < 60; ++tick) {
         host.get_link()->to_host.emplace_back(
-            session::Input{.seat = 2, .input = {.buttons = sim::kJump}});
+            session::Input{.seat = 2, .input = sim::make_input({sim::kJumpControl})});
         host.run_tick();
     }
     const float risen = world::get_offset(stood, simulation.get_character(flier).feet).y;
-    expect(std::abs(risen - sim::kFlySpeed) < 0.5F && follower.is_in_step(host),
+    // Flying is 20 m a second (assets/kinds/shared/movement.luau).
+    expect(std::abs(risen - 20.0F) < 0.5F && follower.is_in_step(host),
            "a flying character rises at the flying speed, and the follower matches");
     static_cast<void>(
         send_request(host, game::SetMode{.seat = 2, .mode = sim::kFlying, .on = false}));
@@ -1157,7 +1114,8 @@ void check_level() {
     // second walks away.
     const world::Position stood = host.get_simulation().get_character(stander).feet;
     for (int tick = 0; tick < 90; ++tick) {
-        host.get_link()->to_host.emplace_back(session::Input{.seat = 1, .input = {.move_x = 127}});
+        host.get_link()->to_host.emplace_back(
+            session::Input{.seat = 1, .input = sim::make_push_input(1.0F, 0.0F)});
         host.run_tick();
     }
     const float short_of =
@@ -1168,7 +1126,8 @@ void check_level() {
     Follower late(host, true);
     const world::Position waited = host.get_simulation().get_character(walker).feet;
     for (int tick = 0; tick < 60; ++tick) {
-        host.get_link()->to_host.emplace_back(session::Input{.seat = 2, .input = {.move_x = 127}});
+        host.get_link()->to_host.emplace_back(
+            session::Input{.seat = 2, .input = sim::make_push_input(1.0F, 0.0F)});
         host.run_tick();
     }
     // The first was still pushing, so it may slide a little.
@@ -1494,14 +1453,10 @@ void keep_held(store::Store& store, sim::CharacterId holder) {
     const std::optional<std::string> bytes = store.get(name);
     const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
     const record::Map* saved = value ? value->get_if<record::Map>() : nullptr;
-    if (!value || saved == nullptr) {
-        expect(false, "a player who left has a record");
-        return;
-    }
     sim::CharacterObjects character;
-    if (!record::read_value(*value, character) || character.character.id != holder ||
-        !character.held_objects.empty()) {
-        expect(false, "a player's record has their character, which holds nothing");
+    if (!value || saved == nullptr || !record::read_value(*value, character) ||
+        character.character.id != holder || !character.held_objects.empty()) {
+        expect(false, "a player who left has a record with their character, which holds nothing");
         return;
     }
     sim::set_value(character.character.values, "health", 3.0);
@@ -1682,7 +1637,7 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
         expect(beside > 0.7F && beside < 2.0F, "the second player starts beside the first");
         for (int tick = 0; tick < 300; ++tick) {
             host.get_link()->to_host.emplace_back(
-                session::Input{.seat = 2, .input = {.move_z = 127}});
+                session::Input{.seat = 2, .input = sim::make_push_input(0.0F, 1.0F)});
             far.run_tick();
             host.run_tick();
         }
@@ -1801,7 +1756,7 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
     const sim::CharacterId one = joined.welcomes.front().character;
     const sim::CharacterId two = both.front() == one ? both.back() : both.front();
     far.lag.get_link()->to_host.emplace_back(game::Join{.seat = 1, .character = {}, .name = "Cy"});
-    const auto ticks = [&](int count, sim::Input input = {}) {
+    const auto ticks = [&](int count, const sim::Input& input = {}) {
         for (int tick = 0; tick < count; ++tick) {
             host.get_link()->to_host.emplace_back(session::Input{.seat = 1, .input = input});
             far.run_tick();
@@ -1830,7 +1785,7 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
         .jumped = false,
     };
     static_cast<void>(send_request(host, session::LookUpdate{.seat = 1, .look = look}));
-    ticks(60, {.move_z = 127});
+    ticks(60, sim::make_push_input(0.0F, 1.0F));
     const bool apart_now =
         std::ranges::none_of(mine.replica->get_held_parts(), [&](game::PartId part) {
             return std::ranges::binary_search(theirs.replica->get_held_parts(), part);
@@ -1870,7 +1825,7 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
                                              .seat = 1,
                                              .feet = world::add_offset(start, {4.0F, 0.0F, 0.0F}),
                                          }));
-    ticks(120, {.move_x = 127});
+    ticks(120, sim::make_push_input(1.0F, 0.0F));
     expect(host.get_simulation().count_portals_used(one) == 1 &&
                measure_distance(host.get_simulation().get_character(one).feet,
                                 host.get_simulation().get_character(two).feet) < 100.0F,
@@ -1897,7 +1852,7 @@ public:
             return is != nullptr ? *is : 0.0;
         };
         if (const double wait = number("wait"); wait > 0.0) {
-            turn.set_value(turn.get_self(), "wait", wait - 1.0);
+            turn.set_value("wait", wait - 1.0);
             return;
         }
         const sim::Value* ask = turn.get_value(turn.get_self(), "ask");
@@ -2311,6 +2266,7 @@ int run(const char* map_path) {
     check_flying();
     check_prediction_alone();
     check_prediction_together();
+    check_camera_guesses();
     check_messages_as_bytes();
     check_transport();
     std::optional<land::Map> read = land::load_map(map_path);
@@ -2330,6 +2286,9 @@ int run(const char* map_path) {
     keep.clear();
     check_planner(map, keep.get_path());
     keep.clear();
+    hostcheck::check_saving_while_playing(map, keep.get_path());
+    keep.clear();
+    hostcheck::check_invalid_requests(map);
     check_player_progress(map, keep.get_path());
     keep.clear();
     check_site_range(map);

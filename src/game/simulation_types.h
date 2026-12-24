@@ -35,14 +35,18 @@ using physics::Runtime;
 constexpr std::uint32_t kTicksPerSecond = sim::kTicksPerSecond;
 
 // Combines the inputs of two ticks into one.
-[[nodiscard]] constexpr Input merge_inputs(Input earlier, Input later) {
-    return sim::merge_inputs(earlier, later);
+[[nodiscard]] inline Input merge_inputs(const Input& earlier, Input later) {
+    return sim::merge_inputs(earlier, std::move(later));
 }
 
-// Guesses the next input when none has arrived: the last one, without its
-// one-time actions.
-[[nodiscard]] constexpr Input predict_input(Input input) {
-    return sim::predict_input(input);
+// An input like those that players send, for training the wire's compression.
+[[nodiscard]] inline Input make_sample_input() {
+    return sim::make_sample_input();
+}
+
+// Guesses the next input when none has arrived: the last one.
+[[nodiscard]] inline Input predict_input(Input input) {
+    return sim::predict_input(std::move(input));
 }
 
 // A position rounded to 1/256 m, as an offset from the sector's corner.
@@ -100,6 +104,13 @@ struct PartitionMessage {
     std::string name;
     sim::Values values;
 };
+// A player's request, for their character's next turn.
+struct RequestMade {
+    static constexpr std::string_view kName = "request_made";
+    sim::CharacterId character = 0;
+    std::string name;
+    sim::Values values;
+};
 // Followers only have the sites over the parts they hold.
 struct SiteAdded {
     static constexpr std::string_view kName = "site_added";
@@ -123,7 +134,8 @@ struct ModesSet {
     sim::CharacterId character = 0;
     std::uint8_t modes = 0;
 };
-using Change = std::variant<CharacterAdded, CharacterRemoved, ObjectPlaced, ColumnWoken,
-                            PartitionMessage, SiteAdded, SiteRemoved, ModesSet, IdsGranted>;
+using Change =
+    std::variant<CharacterAdded, CharacterRemoved, ObjectPlaced, ColumnWoken, PartitionMessage,
+                 RequestMade, SiteAdded, SiteRemoved, ModesSet, IdsGranted>;
 
 } // namespace game

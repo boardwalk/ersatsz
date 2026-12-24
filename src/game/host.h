@@ -36,6 +36,9 @@
 // nothing here may draw, read input or read the clock.
 namespace game {
 
+// The host saves at least this often while there are players.
+constexpr std::uint64_t kSaveTicks = std::uint64_t{60} * sim::kTicksPerSecond;
+
 // The state of the world besides its level.
 struct WorldState {
     std::unique_ptr<places::PlacedSites> places;
@@ -126,6 +129,8 @@ private:
     struct ClientInfo {
         std::map<Seat, std::string> accounts;
         int failed_logins = 0;
+        // Logged once, so that a client cannot fill the log.
+        bool sent_invalid_request = false;
     };
     // Kept by account, so that reconnecting does not reset it.
     struct LoginDelay {
@@ -233,6 +238,7 @@ private:
         std::uint64_t shown_stamp = 0;
     };
     std::map<session::ClientId, ClientSites> client_sites_;
+    std::uint64_t ticks_since_save_ = 0;
     physics::Runtime runtime_;
     std::map<std::string, LoginDelay, std::less<>> login_delays_;
     std::unique_ptr<ColumnStore> columns_;

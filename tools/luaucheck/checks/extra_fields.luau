@@ -1,6 +1,5 @@
--- Samples for the ExtraField rule of ersatsz-luaucheck. A line that ends in
--- "extra:" and a field's name must be reported for that field, and no other
--- line may be reported.
+-- Tests of the rule against fields that a type does not name. Each line with a
+-- mistake is marked with the field that must be reported.
 
 local host = require("@host")
 
@@ -15,19 +14,19 @@ local function take_props_or_text(_props: Props | string) end
 local function take_named_or_sized(_props: Named | Sized) end
 
 -- Tables that must match a type.
-take_props({ text = "a", on_clik = function() end }) -- extra: on_clik
-local given: Props = { text = "b", tetx = "c" } -- extra: tetx
+take_props({ text = "a", on_clik = function() end }) -- wrong: on_clik
+local given: Props = { text = "b", tetx = "c" } -- wrong: tetx
 local function make_props(): Props
-    return { key = "d", kye = "e" } -- extra: kye
+    return { key = "d", kye = "e" } -- wrong: kye
 end
-take_shaded({ offset = { x = 1, y = 1, z = 2 } }) -- extra: z
-take_props_or_text({ text = "f", txt = "g" }) -- extra: txt
+take_shaded({ offset = { x = 1, y = 1, z = 2 } }) -- wrong: z
+take_props_or_text({ text = "f", txt = "g" }) -- wrong: txt
 take_named_or_sized({ kind = "named", name = "h" })
-take_named_or_sized({ kind = "named", nmae = "i" }) -- extra: nmae
-take_named_or_sized({ kind = "named", size = 1 }) -- extra: size
+take_named_or_sized({ kind = "named", nmae = "i" }) -- wrong: nmae
+take_named_or_sized({ kind = "named", size = 1 }) -- wrong: size
 local entry: host.Entry = {
     frame = function(_facts: host.Facts, _width: number, _height: number) end,
-    evnet = function(_e: host.Event): boolean -- extra: evnet
+    evnet = function(_e: host.Event): boolean -- wrong: evnet
         return false
     end,
 }

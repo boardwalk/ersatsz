@@ -42,6 +42,12 @@ template <typename Fields> void describe(Fields& fields, SetMode& mode) {
     fields("on", mode.on);
 }
 
+template <typename Fields> void describe(Fields& fields, AskCharacter& ask) {
+    fields("seat", ask.seat);
+    fields("name", ask.name);
+    fields("values", ask.values);
+}
+
 template <typename Fields> void describe(Fields& fields, MoveCharacter& move) {
     fields("seat", move.seat);
     fields("feet", move.feet);
@@ -118,6 +124,12 @@ template <typename Fields> void describe(Fields& fields, PartitionMessage& messa
 template <typename Fields> void describe(Fields& fields, IdsGranted& granted) {
     fields("column", granted.column);
     fields("range", granted.range);
+}
+
+template <typename Fields> void describe(Fields& fields, RequestMade& request) {
+    fields("character", request.character);
+    fields("name", request.name);
+    fields("values", request.values);
 }
 
 template <typename Fields> void describe(Fields& fields, ModesSet& set) {
