@@ -204,6 +204,20 @@ LIBRARIES = [
         public_include_dirs=("lib",),
         defines=("ZSTD_DISABLE_ASM", "ZSTD_LEGACY_SUPPORT=0"),
     ),
+    # Hashes the simulation. This is one header, and src/sim compiles it. XXH3 gives the
+    # same result with SSE2, NEON and plain C.
+    Library(
+        name="xxHash",
+        version="0.8.3",
+        sha256="aae608dfe8213dfd05d909a57718ef82f30722c392344583d3f39050c7f29a80",
+        url="https://github.com/Cyan4973/xxHash/archive/refs/tags/v{version}.tar.gz",
+        archive_dir="xxHash-{version}",
+        marker="xxhash.h",
+        licence="LICENSE",
+        sources=(),
+        include_dirs=(),
+        public_include_dirs=(".",),
+    ),
     # Vulkan. The headers, volk and vk-bootstrap are released together with one version
     # number. VK_NO_PROTOTYPES is set because every call goes through volk, which loads
     # the machine's Vulkan library when the program starts.

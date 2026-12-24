@@ -49,8 +49,6 @@ constexpr std::size_t kNewSimulationTicks = 120;
 // At the same height, because a partition measures heights from the sea.
 constexpr world::Sector kFarAway(60'000, 0, -40'000);
 
-using sim::hash_bytes;
-
 // Characters besides the first. They get its input, or none if they stand.
 struct Others {
     std::vector<world::Position> starts;
@@ -1288,10 +1286,10 @@ int run(std::size_t ticks) {
                   compare_from_snapshots(land, walk)) &&
            good;
 
-    std::uint64_t sum = sim::kHashStart;
+    sim::Hasher sum;
     for (const Journal* run : {&journal, &together, &met, &wander, &walk}) {
         for (const std::uint64_t value : run->hashes) {
-            sum = hash_bytes(sum, value, 8);
+            sum.add_number(value);
         }
     }
     const double across =
@@ -1300,7 +1298,7 @@ int run(std::size_t ticks) {
                  "keys, doors and portals, {} falls; {} ticks in the first dungeon; {:.0f} m "
                  "across the land, into another sector {} times, {} falls; checksum {:016x}",
                  ticks, journal.sectors_entered, events.size(), journal.falls, kWanderTicks, across,
-                 walk.sectors_entered, walk.falls, sum);
+                 walk.sectors_entered, walk.falls, sum.get_hash());
     // The walk must cross sectors and use the key, the door and a portal, or it
     // checks too little.
     if (journal.sectors_entered == 0 || events.size() < 3 || journal.falls != 0) {

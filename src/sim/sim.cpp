@@ -1099,7 +1099,8 @@ public:
     }
 
     [[nodiscard]] std::uint64_t hash(world::Sector column) const {
-        StateHasher hasher(objects_.hash_column(kHashStart, column), column);
+        StateHasher hasher(column);
+        objects_.add_column_to_hash(hasher, column);
         for (const Character* character : find_characters(column)) {
             CharacterState state{
                 .id = character->id,
@@ -1114,13 +1115,14 @@ public:
 
     // Positions are relative to the first column.
     [[nodiscard]] std::uint64_t hash(const std::vector<world::Sector>& columns) const {
-        std::uint64_t hash = hash_bytes(kHashStart, tick_, 8);
+        Hasher hasher;
+        hasher.add_number(tick_);
         for (const world::Sector column : columns) {
-            hash = hash_bytes(hash, static_cast<std::uint32_t>(column.x - columns.front().x), 4);
-            hash = hash_bytes(hash, static_cast<std::uint32_t>(column.z - columns.front().z), 4);
-            hash = hash_bytes(hash, this->hash(column), 8);
+            hasher.add_number(column.x - columns.front().x);
+            hasher.add_number(column.z - columns.front().z);
+            hasher.add_number(hash(column));
         }
-        return hash;
+        return hasher.get_hash();
     }
 
     [[nodiscard]] std::uint64_t hash() const {
@@ -1360,10 +1362,6 @@ bool Simulation::restore(const Snapshot& snapshot) {
 
 std::uint64_t Simulation::hash() const {
     return state_->hash();
-}
-
-std::uint64_t Simulation::hash(world::Sector column) const {
-    return state_->hash(column);
 }
 
 std::uint64_t Simulation::hash(const std::vector<world::Sector>& columns) const {

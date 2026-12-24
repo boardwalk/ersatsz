@@ -99,11 +99,11 @@ from tools.toolchain import (
 # the same value. After an intended change to the simulation, the course, the dungeon,
 # the land or the inputs, run the check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "9b2f2f35e74d3eb5"
+CHECK_CHECKSUM = "501ce09e02a08b41"
 
 # The checksum that checks/script must print, for the results of number arithmetic in a
 # Luau script. It must also be the same on every machine.
-SCRIPT_CHECKSUM = "51aa481e1a5d7813"
+SCRIPT_CHECKSUM = "bcb940209089b055"
 
 # The frames that `build.py check` draws: the picture's name in checks/pictures, and the
 # client's arguments. A failed check prints the folder with its frames. After an
@@ -230,7 +230,7 @@ MODULES = [
     # The sites that are placed in the world near players.
     Module("places"),
     Module("physics", libraries=("Jolt",)),
-    Module("sim", libraries=("Jolt", "Luau")),
+    Module("sim", libraries=("Jolt", "Luau", "xxHash")),
     Module("bot"),
     # Values as bytes and text, for saving and sending, and the store.
     Module("record"),

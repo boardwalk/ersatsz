@@ -15,6 +15,8 @@
 
 namespace sim {
 
+class StateHasher;
+
 // `owner` is zero if it lies in the world. A held object has no position of
 // its own.
 struct Object {
@@ -151,7 +153,7 @@ public:
     // Replaces whatever is in the column.
     void restore_column(ColumnObjects saved);
     void drop_column(world::Sector column);
-    [[nodiscard]] std::uint64_t hash_column(std::uint64_t hash, world::Sector column) const;
+    void add_column_to_hash(StateHasher& hasher, world::Sector column) const;
 
     // Sent by the last tick's turns, in order.
     [[nodiscard]] const std::vector<Message>& get_world_messages() const {

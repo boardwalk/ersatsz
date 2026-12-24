@@ -1,30 +1,70 @@
 #pragma once
 
-#include "world/position.h"
-
-#include <bit>
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <string_view>
+#include <type_traits>
 
-// The hash that machines compare to check that their simulations match: 64-bit
-// FNV-1a, one byte at a time.
+// The hash that machines compare to check that their simulations match.
 namespace sim {
 
-inline constexpr std::uint64_t kHashStart = 0xcbf29ce484222325ULL;
+// XXH3, which is the same on every machine. It uses the processor's vector
+// instructions, so it is much faster on one large block than on many small.
+[[nodiscard]] std::uint64_t hash_block(std::uint64_t seed, std::string_view bytes);
 
-// Hashes the lowest `byte_count` bytes of `value`, lowest first.
-constexpr std::uint64_t hash_bytes(std::uint64_t hash, std::uint64_t value, unsigned byte_count) {
-    constexpr std::uint64_t kPrime = 0x100000001b3ULL;
-    for (unsigned i = 0; i < byte_count; ++i) {
-        hash ^= (value >> (8U * i)) & 0xffU;
-        hash *= kPrime;
+// Collects small values into blocks and hashes those.
+class Hasher {
+public:
+    void add_bytes(std::string_view bytes) {
+        if (bytes.size() > buffer_.size() - used_) {
+            hash_ = get_hash();
+            used_ = 0;
+            if (bytes.size() > buffer_.size()) {
+                hash_ = hash_block(hash_, bytes);
+                return;
+            }
+        }
+        char* to = buffer_.data() + used_;
+        used_ += bytes.size();
+        // Nearly all are one of these sizes, which copy faster when known.
+        switch (bytes.size()) {
+        case 1:
+            *to = bytes.front();
+            break;
+        case 4:
+            std::memcpy(to, bytes.data(), 4);
+            break;
+        case 8:
+            std::memcpy(to, bytes.data(), 8);
+            break;
+        case 12:
+            std::memcpy(to, bytes.data(), 12);
+            break;
+        default:
+            std::ranges::copy(bytes, to);
+        }
     }
-    return hash;
-}
 
-inline std::uint64_t hash_metres(std::uint64_t hash, world::Vec3 value) {
-    hash = hash_bytes(hash, std::bit_cast<std::uint32_t>(value.x), 4);
-    hash = hash_bytes(hash, std::bit_cast<std::uint32_t>(value.y), 4);
-    return hash_bytes(hash, std::bit_cast<std::uint32_t>(value.z), 4);
-}
+    // For numbers of a fixed size, bit by bit: 0.0 and -0.0 are different.
+    template <typename T>
+        requires std::is_arithmetic_v<T>
+    void add_number(T number) {
+        std::array<char, sizeof(T)> bytes;
+        std::memcpy(bytes.data(), &number, sizeof(T));
+        add_bytes({bytes.data(), bytes.size()});
+    }
+
+    [[nodiscard]] std::uint64_t get_hash() const {
+        return hash_block(hash_, {buffer_.data(), used_});
+    }
+
+private:
+    std::uint64_t hash_ = 0;
+    std::size_t used_ = 0;
+    std::array<char, 1024> buffer_{};
+};
 
 } // namespace sim

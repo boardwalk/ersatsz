@@ -188,7 +188,6 @@ public:
 
     // The same wherever in the world it is, and for all or the occupied columns.
     [[nodiscard]] std::uint64_t hash() const;
-    [[nodiscard]] std::uint64_t hash(world::Sector column) const;
     [[nodiscard]] std::uint64_t hash(const std::vector<world::Sector>& columns) const;
 
 private:

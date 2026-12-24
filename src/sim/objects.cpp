@@ -478,11 +478,9 @@ ColumnObjects Objects::save_column(world::Sector column) const {
     };
 }
 
-std::uint64_t Objects::hash_column(std::uint64_t hash, world::Sector column) const {
+void Objects::add_column_to_hash(StateHasher& hasher, world::Sector column) const {
     ColumnView view = find_column_state(column);
-    StateHasher hasher(hash, column);
     describe_column(hasher, view);
-    return hasher.get_hash();
 }
 
 void Objects::drop_column(world::Sector column) {

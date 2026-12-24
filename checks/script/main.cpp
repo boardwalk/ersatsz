@@ -186,13 +186,13 @@ end
 constexpr std::uint64_t kCanonicalNan = 0x7ff8000000000000ULL;
 
 struct Report {
-    std::uint64_t hash = sim::kHashStart;
+    sim::Hasher hasher;
     std::uint64_t count = 0;
     bool dump = false;
 };
 
 void add_byte(Report& report, unsigned char byte) {
-    report.hash = sim::hash_bytes(report.hash, byte, 1);
+    report.hasher.add_number(byte);
 }
 
 // The script's emit(value). Every NaN is hashed as the same value.
@@ -248,7 +248,8 @@ int run(bool dump) {
     }
     lua_close(state);
 
-    std::println("ersatsz-scriptcheck: {} values, checksum {:016x}", report.count, report.hash);
+    std::println("ersatsz-scriptcheck: {} values, checksum {:016x}", report.count,
+                 report.hasher.get_hash());
     return 0;
 }
 

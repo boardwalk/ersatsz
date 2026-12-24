@@ -7,8 +7,7 @@
 #include "sim/object.h"
 #include "world/position.h"
 
-#include <bit>
-#include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -22,10 +21,10 @@ namespace sim {
 // hashed. Positions are relative to a sector, and pointers are followed.
 class StateHasher {
 public:
-    StateHasher(std::uint64_t hash, world::Sector from) : hash_(hash), from_(from) {}
+    explicit StateHasher(world::Sector from) : from_(from) {}
 
     [[nodiscard]] std::uint64_t get_hash() const {
-        return hash_;
+        return hasher_.get_hash();
     }
 
     template <typename T> void operator()(std::string_view /*name*/, const T& field) {
@@ -33,16 +32,12 @@ public:
     }
 
     void add_bytes(std::string_view bytes) {
-        for (const char byte : bytes) {
-            hash_ = hash_bytes(hash_, static_cast<unsigned char>(byte), 1);
-        }
+        hasher_.add_bytes(bytes);
     }
 
     template <typename T> void add(const T& field) {
-        if constexpr (std::integral<T>) {
-            hash_ = hash_bytes(hash_, static_cast<std::uint64_t>(field), sizeof(T));
-        } else if constexpr (std::same_as<T, double>) {
-            hash_ = hash_bytes(hash_, std::bit_cast<std::uint64_t>(field), sizeof(T));
+        if constexpr (std::is_arithmetic_v<T>) {
+            hasher_.add_number(field);
         } else if constexpr (std::is_pointer_v<T>) {
             add(*field);
         } else if constexpr (requires { add_to_hash(*this, field); }) {
@@ -55,19 +50,21 @@ public:
     }
 
     template <typename T> void add(const std::vector<T>& list) {
-        hash_ = hash_bytes(hash_, list.size(), 4);
+        add_count(list.size());
         for (const T& each : list) {
             add(each);
         }
     }
 
     void add(const std::string& text) {
-        hash_ = hash_bytes(hash_, text.size(), 4);
+        add_count(text.size());
         add_bytes(text);
     }
 
     void add(const world::Vec3& metres) {
-        hash_ = hash_metres(hash_, metres);
+        add(metres.x);
+        add(metres.y);
+        add(metres.z);
     }
 
     void add(const world::Sector& sector) {
@@ -85,10 +82,10 @@ public:
     }
 
     void add(const Values& values) {
-        hash_ = hash_bytes(hash_, values.size(), 4);
+        add_count(values.size());
         for (const auto& [name, value] : values) {
             add(name);
-            hash_ = hash_bytes(hash_, value.index(), 1);
+            add(static_cast<std::uint8_t>(value.index()));
             std::visit([this](const auto& each) { add(each); }, value);
         }
     }
@@ -100,7 +97,11 @@ public:
     void add(std::monostate /*nothing*/) {}
 
 private:
-    std::uint64_t hash_;
+    void add_count(std::size_t count) {
+        add(static_cast<std::uint32_t>(count));
+    }
+
+    Hasher hasher_;
     world::Sector from_;
 };
 
