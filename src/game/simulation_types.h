@@ -74,11 +74,9 @@ struct Look {
 // same inputs, matches the host. kName is part of the format.
 struct CharacterAdded {
     static constexpr std::string_view kName = "character_added";
-    sim::CharacterId character = 0;
-    world::Position spawn;
-    std::vector<sim::Object> held_objects;
+    sim::CharacterObjects added;
 };
-// The host may keep the character and what it held, to add it again.
+// The host may keep the character and what it holds, to add it again.
 struct CharacterRemoved {
     static constexpr std::string_view kName = "character_removed";
     sim::CharacterId character = 0;

@@ -14,8 +14,7 @@ Numbers in keys have ten digits, so that keys sort by number. Values are encoded
 | `column/EAST/SOUTH` | The contents of a column of sectors, if it has any (`sim::ColumnContents`). Read when the column wakes. |
 | `site/N` | The placement of site N (`places::Placement`). Read when the site is first needed. |
 | `column_site/EAST/SOUTH/N` | Empty. Says that site N is over that column, which is how sites are found. |
-| `player/N` | Player N (`places::Player`). |
-| `holding/N` | The objects that player N's character holds, including objects inside objects. Read when the player joins. |
+| `player/N` | Player N: what the host knows of them (`places::Player`), their `character` as an object, and the `held_objects` that it holds, including objects inside objects. |
 
 Old worlds are not converted. Any change to what is saved raises `kFormat`, and then a world with another format is renamed to `world-format-N` and a new one is made.
 
@@ -68,7 +67,7 @@ A `std::variant` is saved as a list of two: the `kName` of the type that it hold
 
 ```
 "player/0000000001": {"name": "ann", "number": 1}
-"world/format": 14
+"world/format": 15
 "odd": raw h'00ff'
 ```
 

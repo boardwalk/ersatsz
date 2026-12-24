@@ -12,7 +12,8 @@
 ## Objects
 
 - An object has an id that is never reused, a kind, an owner, a position and named values. The simulation stores values without interpreting them, apart from `box` and `walks`.
-- An object either lies in the world, and belongs to the partition there, or is held by a character or another object.
+- An object either lies in the world, and belongs to the partition there, or is held by another object.
+- A player's character is an object of the kind `character`, with an id that the host chose. Scripts can read and set its values like any other object's. It always has a body, which a player's input moves. Only the host adds and removes it: a turn that gives or destroys a character is not applied.
 - Objects are never lost. One is made with an owner, given to another owner, or destroyed along with everything it holds. Nothing else ends it.
 - Anything that must not be lost or duplicated has to be an object and be given. Messages may go unread, so nothing may depend on them arriving.
 
@@ -28,7 +29,7 @@
 - A column is awake while a player's character is in it or next to it, and for one tick when the host sends its partition a message.
 - The objects of all other columns are not in the simulation. They are in a `ColumnStorage`, which is given a column's objects when it is unloaded and returns them when it wakes.
 - Awake columns form groups of neighbours. Within a tick, one group cannot affect another, so a client can simulate only the groups that its players are in and still match the host. Messages and portals can cross between groups, but take effect in the next tick.
-- When a character leaves the game, the objects it holds leave the simulation with it. Whoever removed it keeps them.
+- When a character leaves the game, it leaves the simulation with the objects it holds. Whoever removed it keeps them. A column's stored contents never include a character.
 
 ## Ids
 

@@ -83,11 +83,6 @@ constexpr float kDropRound = 0.2F;
 constexpr float kDropOver = 0.8F;
 constexpr float kDropStep = 1.0F;
 
-// Players' characters have lower ids.
-bool is_walking_object(CharacterId id) {
-    return id >= IdAllocator::kFirstId;
-}
-
 // Bodies in one partition.
 constexpr JPH::uint kMostBodies = 8192;
 
@@ -214,7 +209,7 @@ struct SharedShapes {
         // lower.
         const std::uint64_t folded = (id ^ (id >> 32U)) * 0x9E3779B1U;
         settings->mID = JPH::CharacterID(
-            is_walking_object(id)
+            !is_character(id)
                 ? 0x80000000U | static_cast<std::uint32_t>((folded >> 16U) & 0x7FFFFFFFU)
                 : static_cast<std::uint32_t>(id));
         return settings;
@@ -691,7 +686,7 @@ public:
         for (Character& character : characters_) {
             before.push_back(convert_from_jolt(character.body->GetPosition()));
             CharacterBody body(*this, character);
-            if (is_walking_object(character.id)) {
+            if (!is_character(character.id)) {
                 step_character(character.controller, body,
                                make_walk_input(objects.get_walk_velocity(character.id)),
                                fall_limit_);
@@ -1004,50 +999,37 @@ public:
         update_surroundings();
     }
 
-    void add_character(CharacterId id, const world::Position& spawn,
-                       std::vector<Object> held_objects) {
+    void add_character(CharacterObjects added) {
+        const CharacterId id = added.character.id;
+        if (!is_character(id)) {
+            throw std::invalid_argument("the id is not a character's");
+        }
         if (column_of_character_.contains(id)) {
             throw std::invalid_argument("the character is already in the simulation");
         }
-        const world::Position at = world::normalize(spawn);
+        const world::Position at = world::normalize(added.character.position);
         const world::Sector column = get_column(at.sector);
         Partition& partition = open_partition(column);
         partition.add_character(id, world::get_offset(partition.get_origin(), at));
         column_of_character_[id] = column;
-        objects_.add_held_objects(id, std::move(held_objects));
+        objects_.add_character(std::move(added));
         update_surroundings();
     }
 
-    std::vector<Object> remove_character(CharacterId id) {
+    CharacterObjects remove_character(CharacterId id) {
+        if (!is_character(id)) {
+            throw std::invalid_argument("the id is not a character's");
+        }
         const world::Sector column = column_of_character_.at(id);
         partitions_.at(column)->remove_character(id);
         column_of_character_.erase(id);
         remove_empty_partitions();
         update_surroundings();
-        return objects_.take_held_objects(id);
+        return objects_.take_character(id);
     }
 
     void set_modes(CharacterId id, std::uint8_t modes) {
         partitions_.at(column_of_character_.at(id))->get_character(id).controller.modes = modes;
-    }
-
-    [[nodiscard]] std::vector<ObjectInfo> get_player_infos() const {
-        std::vector<ObjectInfo> characters;
-        for (const auto& [column, partition] : partitions_) {
-            for (const Character& character : partition->get_characters()) {
-                if (is_walking_object(character.id)) {
-                    continue;
-                }
-                const CharacterView view = partition->get_view(character);
-                characters.push_back({
-                    .id = character.id,
-                    .kind = kCharacterKind,
-                    .position = view.feet,
-                    .velocity = view.velocity,
-                });
-            }
-        }
-        return characters;
     }
 
     void use_granted_ids() {
@@ -1099,7 +1081,7 @@ public:
             partition->set_nearby_characters(rules.characters_collide ? &motions : nullptr);
         }
         crossings_.clear();
-        objects_.begin_tick(get_player_infos());
+        objects_.begin_tick();
         objects_.take_turns(get_uses(inputs), get_drops(inputs));
         for (const auto& [column, partition] : partitions_) {
             partition->step(inputs, objects_);
@@ -1124,10 +1106,8 @@ public:
         crossings_.append_range(objects_.get_crossings());
         for (const auto& [column, partition] : partitions_) {
             for (const Character& character : partition->get_characters()) {
-                if (is_walking_object(character.id)) {
-                    const CharacterView view = partition->get_view(character);
-                    objects_.update_motion(character.id, view.feet, view.velocity);
-                }
+                const CharacterView view = partition->get_view(character);
+                objects_.update_motion(character.id, view.feet, view.velocity);
             }
         }
         update_walkers();
@@ -1183,19 +1163,6 @@ public:
         return restored;
     }
 
-    [[nodiscard]] std::vector<ObjectId> find_players(world::Sector column) const {
-        std::vector<ObjectId> players;
-        if (const auto found = partitions_.find(column); found != partitions_.end()) {
-            for (const Character& character : found->second->get_characters()) {
-                if (!is_walking_object(character.id)) {
-                    players.push_back(character.id);
-                }
-            }
-        }
-        std::ranges::sort(players);
-        return players;
-    }
-
     [[nodiscard]] std::vector<Snapshot::Character> save_characters(world::Sector column) const {
         std::vector<Snapshot::Character> saved;
         if (const auto found = partitions_.find(column); found != partitions_.end()) {
@@ -1224,19 +1191,19 @@ public:
     }
 
     [[nodiscard]] std::vector<world::Sector> find_waking_columns() const {
-        const std::set<world::Sector> awake = objects_.find_waking_columns(get_player_infos());
+        const std::set<world::Sector> awake = objects_.find_waking_columns();
         return {awake.begin(), awake.end()};
     }
 
     [[nodiscard]] ColumnSnapshot save_column(world::Sector column) const {
         return {
-            .objects = objects_.save_column(column, find_players(column)),
+            .objects = objects_.save_column(column),
             .characters = save_characters(column),
         };
     }
 
     void clear_column(world::Sector column) {
-        objects_.drop_column(column, find_players(column));
+        objects_.drop_column(column);
         if (const auto found = partitions_.find(column); found != partitions_.end()) {
             for (const Snapshot::Character& character : save_characters(column)) {
                 found->second->remove_character(character.id);
@@ -1254,18 +1221,14 @@ public:
     void restore_column(ColumnSnapshot saved) {
         const world::Sector column = saved.objects.column;
         clear_column(column);
-        std::vector<ObjectId> players;
         for (const Snapshot::Character& character : saved.characters) {
             if (const auto found = column_of_character_.find(character.id);
                 found != column_of_character_.end()) {
                 partitions_.at(found->second)->remove_character(character.id);
                 column_of_character_.erase(found);
             }
-            if (!is_walking_object(character.id)) {
-                players.push_back(character.id);
-            }
         }
-        objects_.restore_column(std::move(saved.objects), players);
+        objects_.restore_column(std::move(saved.objects));
         for (Snapshot::Character& character : saved.characters) {
             character.column = column;
             static_cast<void>(open_partition(column).restore_character(character));
@@ -1281,7 +1244,7 @@ public:
     }
 
     [[nodiscard]] std::uint64_t hash(world::Sector column) const {
-        std::uint64_t hash = objects_.hash_column(kHashStart, column, find_players(column));
+        std::uint64_t hash = objects_.hash_column(kHashStart, column);
         for (const Snapshot::Character& character : save_characters(column)) {
             const Controller& controller = character.controller;
             hash = hash_bytes(hash, character.id, 8);
@@ -1324,7 +1287,7 @@ public:
     [[nodiscard]] std::vector<CharacterId> get_characters() const {
         std::vector<CharacterId> ids;
         for (const auto& [id, column] : column_of_character_) {
-            if (!is_walking_object(id)) {
+            if (is_character(id)) {
                 ids.push_back(id);
             }
         }
@@ -1356,7 +1319,7 @@ private:
             return found != walkers.end() && found->first == id;
         };
         for (auto each = column_of_character_.begin(); each != column_of_character_.end();) {
-            if (is_walking_object(each->first) && !is_walker(each->first)) {
+            if (!is_character(each->first) && !is_walker(each->first)) {
                 partitions_.at(each->second)->remove_character(each->first);
                 each = column_of_character_.erase(each);
             } else {
@@ -1441,12 +1404,15 @@ void Simulation::put_object(ObjectId object, const world::Position& position) {
     state_->put_object(object, position);
 }
 
-void Simulation::add_character(CharacterId id, const world::Position& spawn,
-                               std::vector<Object> held_objects) {
-    state_->add_character(id, spawn, std::move(held_objects));
+void Simulation::add_character(CharacterId id, const world::Position& position) {
+    state_->add_character({.character = make_character(id, position), .held_objects = {}});
 }
 
-std::vector<Object> Simulation::remove_character(CharacterId id) {
+void Simulation::add_character(CharacterObjects added) {
+    state_->add_character(std::move(added));
+}
+
+CharacterObjects Simulation::remove_character(CharacterId id) {
     return state_->remove_character(id);
 }
 
@@ -1491,12 +1457,15 @@ std::vector<ObjectInfo> Simulation::get_held_objects(ObjectId holder) const {
 }
 
 std::optional<ObjectId> Simulation::find_usable_object(CharacterId id) const {
-    const CharacterView view = get_character(id);
-    return state_->get_objects().find_usable_object(view.feet, view.facing);
+    return state_->get_objects().find_usable_object(id, get_character(id).facing);
 }
 
 std::vector<Object> Simulation::copy_held_objects(ObjectId holder) const {
     return state_->get_objects().copy_held_objects(holder);
+}
+
+CharacterObjects Simulation::copy_character(CharacterId id) const {
+    return state_->get_objects().copy_character(id);
 }
 
 std::vector<ObjectInfo> Simulation::get_objects() const {

@@ -2766,6 +2766,14 @@ void check_trails() {
                trail.stays.at(1).at ==
                    world::get_cell(world::add_offset(here, {30.0F, 0.0F, 0.0F})),
            "a stay lasts until the player is twenty metres away");
+    // Nine hours in one place, and then a move.
+    constexpr int kNineHours = 9 * 60 * 60;
+    for (int second = 0; second < kNineHours; ++second) {
+        places::add_to_trail(trail, world::add_offset(here, {30.0F, 0.0F, 0.0F}));
+    }
+    places::add_to_trail(trail, world::add_offset(here, {60.0F, 0.0F, 0.0F}));
+    expect(trail.stays.size() == 2 && trail.stays.at(0).seconds == kNineHours + 1,
+           "a trail forgets the stays that ended more than eight hours ago");
 
     const Found& found = get_found_site();
     if (!found.site) {
@@ -2979,11 +2987,9 @@ void check_saving(const places::PlacedSites& places, places::Player player) {
     expect(!record::read_value(record::Value(std::uint64_t{1}), not_a_site) && wrong_tower &&
                !record::read_value(*wrong_tower, not_a_site),
            "a value that is not a saved site is refused");
-    player.feet = world::add_offset(player.start, {0.25F, 0.0F, -0.125F});
     const std::optional<places::Player> again = save_and_read(player);
     expect(again && again->number == 7 && again->sites_entered == player.sites_entered &&
-               again->sites_finished == player.sites_finished && again->feet &&
-               again->feet->offset == player.feet->offset &&
+               again->sites_finished == player.sites_finished &&
                again->trail.seconds_played == player.trail.seconds_played &&
                again->trail.stays.size() == player.trail.stays.size() &&
                !player.trail.stays.empty() &&

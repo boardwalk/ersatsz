@@ -7,6 +7,8 @@ metadata:
 
 **Names since 2026-12-23** (the rules themselves are in `docs/simulation.md`; what follows below uses the older words): thing → object; `Seen` → `ObjectInfo`; `Where` → `Destination`; `carrying` → `values`; `Message{what, with}` → `{name, values}`; `Keeper` (`wake`, `rest`) → `ColumnStorage` (`load`, `save`); `Rested` → `ColumnContents`; `ThingsKept` → `ObjectsState`; `nobody()` → `get_empty_storage()`; `at_rest` → `unload_columns`; `kept_by` → `set_storage`; `lay` → `put_object`; `begin`/`end` → `begin_tick`/`end_tick`; `scripted_kinds` → `load_kinds`. Messages to and from the scripts: `lay` → `make_object`, `gone` → `remove_site_objects`, `inside` → `site_entered`, `through` → `site_finished`, `nth` → `index`. What scripts call (`sim:near`, `sim:toward`, `used` and the rest) has kept its names.
 
+**Since 2026-12-23 a player's character is an object too**, saved in its player's record with what it holds. What follows about characters being apart from the things, `holding/N` records and `add(character, spawn, holding)` is history: see [[combat-and-characters]].
+
 (Called objects since 2026-12-23: `sim/thing.*` is `sim/object.h`, `sim/things.*` is `sim/objects.*`. See [[objects-and-inventory]].)
 
 Asked on 2026-12-19 what I needed to split `sim::Simulation`'s partition machinery from the game's rules; the user answered six questions. Not built when written; it is step 4 of the netcode-and-game split ([[game-apart-from-netcode]]), after the message and host split.

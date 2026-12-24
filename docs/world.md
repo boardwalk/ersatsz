@@ -46,4 +46,4 @@ A portal is an upright doorway in the air, 2 m wide and 3 m high. Whatever goes 
 
 - A player's trail is a list of stays. A new stay starts when their feet are more than 20 m from where the last one started. Which way they looked is not recorded, so they count as having looked in every direction.
 - A tall thing that appears where a player had a clear view would be noticed. `get_noticed_seconds` measures that: for how long its top was in sight, from close enough that it takes up at least one degree of the view.
-- Older seconds count for less: half after each hour of play, and nothing after eight hours. Where a player is now counts for a great many.
+- Older seconds count for less: half after each hour of play, and nothing after eight hours. A stay that ended longer ago than that is dropped from the trail. Where a player is now counts for a great many.

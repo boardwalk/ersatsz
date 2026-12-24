@@ -91,9 +91,7 @@ template <typename Fields> void describe(Fields& fields, LoginAccepted& accepted
 }
 
 template <typename Fields> void describe(Fields& fields, CharacterAdded& added) {
-    fields("character", added.character);
-    fields("spawn", added.spawn);
-    fields("held_objects", added.held_objects);
+    describe(fields, added.added);
 }
 
 template <typename Fields> void describe(Fields& fields, CharacterRemoved& removed) {

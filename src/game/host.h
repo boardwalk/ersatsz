@@ -114,10 +114,10 @@ private:
         session::ClientId client = 0;
         Seat seat = 0;
         sim::CharacterId character = 0;
-        // The character is not in the simulation, and `held_objects` has what
-        // it held.
+        // The character is not in the simulation, and `kept` has it and what
+        // it holds.
         bool out_of_world = false;
-        std::vector<sim::Object> held_objects;
+        sim::CharacterObjects kept;
         std::optional<bot::Walker> walker;
         std::uint64_t ticks = 0;
     };
@@ -161,9 +161,8 @@ private:
     [[nodiscard]] PartId get_character_column(sim::CharacterId character) const;
     void add_groups_through_portals(PartId column, const std::map<PartId, std::size_t>& group_of,
                                     std::set<std::size_t>& groups) const;
-    void add_character(sim::CharacterId id, const world::Position& spawn,
-                       std::vector<sim::Object> holding);
-    [[nodiscard]] std::vector<sim::Object> remove_character(sim::CharacterId id);
+    void add_character(sim::CharacterObjects added);
+    [[nodiscard]] sim::CharacterObjects remove_character(sim::CharacterId id);
     void set_modes(sim::CharacterId id, std::uint8_t modes);
     void send_to_partition(PartitionMessage message);
     void send_all_to_partitions(std::vector<PartitionMessage> messages);

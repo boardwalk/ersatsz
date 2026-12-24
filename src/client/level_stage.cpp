@@ -332,7 +332,7 @@ private:
             }
         }
         for (const sim::ObjectInfo& object : simulation.get_objects()) {
-            if (simulation.has_character(object.id)) {
+            if (!sim::is_character(object.id) && simulation.has_character(object.id)) {
                 add(object.id, kBaddie);
             }
         }

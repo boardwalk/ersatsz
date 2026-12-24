@@ -206,6 +206,11 @@ template <typename Fields> void describe(Fields& fields, Object& object) {
     fields("velocity", object.velocity);
 }
 
+template <typename Fields> void describe(Fields& fields, CharacterObjects& character) {
+    fields("character", character.character);
+    fields("held_objects", character.held_objects);
+}
+
 template <typename Fields> void describe(Fields& fields, ColumnContents& contents) {
     fields("column", contents.column);
     fields("values", contents.values);

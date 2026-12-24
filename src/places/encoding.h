@@ -38,7 +38,6 @@ template <typename Fields> void describe(Fields& fields, Player& player) {
     fields("sites_entered", player.sites_entered);
     fields("sites_finished", player.sites_finished);
     fields("trail", player.trail);
-    fields("feet", player.feet);
 }
 
 } // namespace places

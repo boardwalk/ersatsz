@@ -64,7 +64,7 @@ constexpr std::uint8_t kFlying = 1;
     return input;
 }
 
-// Chosen by the host.
+// A player's character, which is an object. Chosen by the host.
 using CharacterId = ObjectId;
 
 using Inputs = std::map<CharacterId, Input>;
@@ -145,7 +145,7 @@ struct PlacedPieces {
 // heights are ignored. Results may only change between ticks.
 using PlacedSource = std::function<PlacedPieces(world::Cell low, world::Cell high)>;
 
-// Characters include the bodies of walking objects, lowest id first.
+// `characters` has the bodies of characters and walking objects, lowest first.
 struct Snapshot {
     std::uint64_t tick = 0;
     ObjectsState objects;
@@ -215,11 +215,11 @@ public:
     // Takes the object from whoever holds it.
     void put_object(ObjectId object, const world::Position& position);
 
-    void add_character(CharacterId id, const world::Position& spawn,
-                       std::vector<Object> held_objects = {});
-    // Returns everything the character held. The caller must keep it, or it is
-    // destroyed.
-    [[nodiscard]] std::vector<Object> remove_character(CharacterId id);
+    // A character that was removed goes to its object's position.
+    void add_character(CharacterId id, const world::Position& position);
+    void add_character(CharacterObjects added);
+    // The caller must keep what this returns, or it is destroyed.
+    [[nodiscard]] CharacterObjects remove_character(CharacterId id);
     void set_modes(CharacterId id, std::uint8_t modes);
 
     // Call when placed pieces or the ground have changed.
@@ -237,6 +237,7 @@ public:
     [[nodiscard]] std::vector<ObjectInfo> get_objects() const;
     [[nodiscard]] std::vector<ObjectInfo> get_held_objects(ObjectId holder) const;
     [[nodiscard]] std::vector<Object> copy_held_objects(ObjectId holder) const;
+    [[nodiscard]] CharacterObjects copy_character(CharacterId id) const;
     [[nodiscard]] std::vector<ColumnContents> get_column_contents() const;
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;
     [[nodiscard]] std::optional<ObjectId> find_usable_object(CharacterId id) const;

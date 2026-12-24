@@ -26,6 +26,13 @@ struct Object {
     world::Vec3 velocity;
 };
 
+// A player's character out of the simulation, with everything it holds, lowest
+// id first.
+struct CharacterObjects {
+    Object character;
+    std::vector<Object> held_objects;
+};
+
 // A column's own state, without its objects.
 struct ColumnState {
     world::Sector column;
@@ -53,7 +60,8 @@ struct ObjectsState {
     std::vector<IdRange> free_ids;
 };
 
-// The contents of a sleeping column, including held objects, lowest id first.
+// The contents of a sleeping column, including held objects but never a
+// player's character, lowest id first.
 struct ColumnContents {
     world::Sector column;
     Values values;
@@ -61,7 +69,7 @@ struct ColumnContents {
 };
 
 // Everything in an awake column, for a client that holds only part of the
-// simulation. Includes what its characters hold.
+// simulation.
 struct ColumnObjects {
     world::Sector column;
     Values values;
@@ -125,8 +133,14 @@ inline constexpr float kUseFrom = 0.8F;
 inline constexpr std::string_view kCharacterKind = "character";
 inline constexpr std::string_view kPartitionKind = "partition";
 
-// All objects except players' characters. docs/simulation.md explains columns
-// and turns.
+// Only the host adds and removes a player's character, and chooses its id.
+[[nodiscard]] constexpr bool is_character(ObjectId id) {
+    return id != 0 && id < IdAllocator::kFirstId;
+}
+
+[[nodiscard]] Object make_character(ObjectId id, const world::Position& position);
+
+// All objects. docs/simulation.md explains columns and turns.
 class Objects {
 public:
     explicit Objects(Kinds kinds);
@@ -144,18 +158,15 @@ public:
     void grant_ids(world::Sector column, IdRange range);
     void set_grant_callback(std::function<void(world::Sector, IdRange)> on_grant);
 
-    [[nodiscard]] std::set<world::Sector>
     // The columns that will be awake in the next tick.
-    find_waking_columns(const std::vector<ObjectInfo>& characters) const;
+    [[nodiscard]] std::set<world::Sector> find_waking_columns() const;
 
     [[nodiscard]] std::vector<world::Sector> get_occupied_columns() const;
-    [[nodiscard]] ColumnObjects save_column(world::Sector column,
-                                            const std::vector<ObjectId>& characters) const;
+    [[nodiscard]] ColumnObjects save_column(world::Sector column) const;
     // Replaces whatever is in the column.
-    void restore_column(ColumnObjects saved, const std::vector<ObjectId>& characters);
-    void drop_column(world::Sector column, const std::vector<ObjectId>& characters);
-    [[nodiscard]] std::uint64_t hash_column(std::uint64_t hash, world::Sector column,
-                                            const std::vector<ObjectId>& characters) const;
+    void restore_column(ColumnObjects saved);
+    void drop_column(world::Sector column);
+    [[nodiscard]] std::uint64_t hash_column(std::uint64_t hash, world::Sector column) const;
 
     // Sent by the last tick's turns, in order.
     [[nodiscard]] const std::vector<Message>& get_world_messages() const {
@@ -178,12 +189,14 @@ public:
     void put_object(ObjectId id, const world::Position& position);
     // Includes objects inside objects.
     [[nodiscard]] std::vector<Object> copy_held_objects(ObjectId holder) const;
-    std::vector<Object> take_held_objects(ObjectId holder);
-    // Ignores objects that `holder` does not hold, or that already exist.
-    void add_held_objects(ObjectId holder, std::vector<Object> objects);
+    // Ignores held objects that are not the character's, or that already
+    // exist.
+    void add_character(CharacterObjects added);
+    [[nodiscard]] CharacterObjects take_character(ObjectId id);
+    [[nodiscard]] CharacterObjects copy_character(ObjectId id) const;
 
     // Loads and unloads columns, and delivers messages.
-    void begin_tick(std::vector<ObjectInfo> characters);
+    void begin_tick();
     // Used objects go first, then dropped ones, then each partition and its
     // objects, lowest first.
     void take_turns(const std::vector<Use>& uses, const std::vector<Drop>& drops);
@@ -201,9 +214,9 @@ public:
     [[nodiscard]] std::vector<ObjectInfo> get_objects() const;
     [[nodiscard]] std::vector<ObjectInfo> get_held_objects(ObjectId holder) const;
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;
-    // Finds the nearest usable object within reach, and not behind unless at
-    // the feet.
-    [[nodiscard]] std::optional<ObjectId> find_usable_object(const world::Position& feet,
+    // Finds the nearest usable object within a character's reach, and not
+    // behind it unless at its feet.
+    [[nodiscard]] std::optional<ObjectId> find_usable_object(ObjectId character,
                                                              world::Vec3 facing) const;
 
     [[nodiscard]] ObjectsState save() const;
@@ -241,12 +254,12 @@ private:
 
     [[nodiscard]] const Object* find_object(ObjectId id) const;
     [[nodiscard]] Object* find_object(ObjectId id);
-    [[nodiscard]] const ObjectInfo* find_character(ObjectId id) const;
+    // Returns null unless it is a player's character.
+    [[nodiscard]] const Object* find_character(ObjectId id) const;
     [[nodiscard]] const world::Position* find_position(const Object& object) const;
     [[nodiscard]] bool is_present(ObjectId id) const;
     [[nodiscard]] ObjectId find_top_holder(ObjectId id) const;
-    [[nodiscard]] bool is_over(ObjectId id, world::Sector column,
-                               const std::vector<ObjectId>& characters) const;
+    [[nodiscard]] bool is_over(ObjectId id, world::Sector column) const;
     [[nodiscard]] std::optional<world::Sector> find_column(ObjectId id) const;
     [[nodiscard]] bool is_within_reach(world::Sector column, ObjectId id) const;
     // Returns true at any depth.
@@ -259,6 +272,9 @@ private:
     void insert(Object object);
     // Leaves whatever it holds in place.
     [[nodiscard]] Object take(ObjectId id);
+    std::vector<Object> take_held_objects(ObjectId holder);
+    // Ignores objects that `holder` does not hold, or that already exist.
+    void add_held_objects(ObjectId holder, std::vector<Object> objects);
     void destroy(ObjectId id);
     // Removes objects that hold each other in a circle, which damaged saves
     // could contain.
@@ -281,7 +297,6 @@ private:
     std::vector<ObjectMessage> object_messages_;
     std::vector<ColumnMessage> column_messages_;
     // The rest is for the current tick.
-    std::vector<ObjectInfo> characters_;
     std::set<world::Sector> awake_;
     std::map<ObjectId, std::vector<Message>> object_inboxes_;
     std::map<world::Sector, std::vector<Message>> partition_inboxes_;

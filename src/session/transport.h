@@ -17,7 +17,7 @@ namespace session {
 
 // Only equal builds can play together. Raise it when messages or the
 // simulation change. Nothing checks this.
-constexpr std::uint64_t kBuild = 22;
+constexpr std::uint64_t kBuild = 23;
 
 constexpr std::uint16_t kPort = 24642;
 

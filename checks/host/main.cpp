@@ -1452,11 +1452,11 @@ void check_accounts(const std::shared_ptr<const land::MapLand>& map,
            "works after it");
 }
 
-// The objects on the ground, each as "ID KIND ".
+// The objects on the ground other than characters, each as "ID KIND ".
 std::vector<std::string> describe_objects(const sim::Simulation& simulation) {
     std::vector<std::string> objects;
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
-        if (object.owner == 0) {
+        if (object.owner == 0 && !sim::is_character(object.id)) {
             objects.push_back(std::format("{} {} ", object.id, object.kind));
         }
     }
@@ -1480,7 +1480,7 @@ std::vector<std::string> describe_saved_objects(store::Store& store) {
     return objects;
 }
 
-// Saves a key as held by a player's character.
+// Changes a player's record: its character is healthy and holds a key.
 void keep_held(store::Store& store, sim::CharacterId holder) {
     const sim::Object key = {
         .id = sim::ObjectId{1} << 62U,
@@ -1490,14 +1490,37 @@ void keep_held(store::Store& store, sim::CharacterId holder) {
         .values = {{"lock", 9.0}},
         .velocity = {},
     };
+    const std::string name = std::format("player/{:010}", holder);
+    const std::optional<std::string> bytes = store.get(name);
+    const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
+    const record::Map* saved = value ? value->get_if<record::Map>() : nullptr;
+    if (!value || saved == nullptr) {
+        expect(false, "a player who left has a record");
+        return;
+    }
+    sim::CharacterObjects character;
+    if (!record::read_value(*value, character) || character.character.id != holder ||
+        !character.held_objects.empty()) {
+        expect(false, "a player's record has their character, which holds nothing");
+        return;
+    }
+    sim::set_value(character.character.values, "health", 3.0);
+    record::Map player = *saved;
+    player.set("character", record::make_value(character.character));
+    player.set("held_objects", record::make_value(std::vector<sim::Object>{key}));
     store::Batch batch;
-    batch.put(std::format("holding/{:010}", holder),
-              record::write_cbor(record::make_value(std::vector<sim::Object>{key})));
+    batch.put(name, record::write_cbor(record::Value(std::move(player))));
     store.write(std::move(batch));
 }
 
-// The world's objects are saved by column, and those a character holds with its
-// player.
+bool is_healthy(const sim::Simulation& simulation, sim::CharacterId who) {
+    const sim::Value* health = simulation.get_value(who, "health");
+    const double* number = health != nullptr ? std::get_if<double>(health) : nullptr;
+    return number != nullptr && *number == 3.0;
+}
+
+// The world's objects are saved by column. A character and what it holds are
+// saved with its player.
 void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
                           const game::WorldSetup& setup, game::OpenedWorld again,
                           const std::vector<std::string>& left_objects,
@@ -1528,9 +1551,11 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
         host.run_tick();
         host.run_tick();
         const std::vector<std::string> near = describe_objects(host.get_simulation());
-        expect(host.get_simulation().get_held_objects(kHolder).size() == 1 && !near.empty() &&
+        expect(host.get_simulation().get_held_objects(kHolder).size() == 1 &&
+                   is_healthy(host.get_simulation(), kHolder) && !near.empty() &&
                    std::ranges::includes(left_objects, near),
-               "the character holds what it held, and the objects near it are there");
+               "the character is as it was and holds what it held, and the objects near it are "
+               "there");
         expect(follower.is_in_step(host) && follower.ticks == 2,
                "the follower gets the objects that wake up, and matches the host");
         static_cast<void>(send_request(host, game::Leave{.seat = 1}));
@@ -1549,8 +1574,9 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
     const bool in = log_in(host, 1, "ann") &&
                     send_request(host, game::Join{.seat = 1, .character = kHolder, .name = {}})
                             .welcomes.size() == 1;
-    expect(same && in && host.get_simulation().get_held_objects(kHolder).size() == 1,
-           "a character's objects are saved with it, and the others by their columns");
+    expect(same && in && host.get_simulation().get_held_objects(kHolder).size() == 1 &&
+               is_healthy(host.get_simulation(), kHolder),
+           "a character is saved with what it holds, and other objects by their columns");
 }
 
 // A recipe comes from another machine, which could send anything.

@@ -98,9 +98,6 @@ public:
     }
 
     [[nodiscard]] std::optional<ObjectInfo> find_object(ObjectId id) const override {
-        if (const ObjectInfo* info = objects_.find_character(id)) {
-            return is_awake_beside(info->position) ? std::optional(*info) : std::nullopt;
-        }
         const Object* object = find_visible(id);
         if (object == nullptr) {
             return std::nullopt;
@@ -151,11 +148,6 @@ public:
             }
             for (const Object& object : found->second.objects) {
                 add_if_near(object.id, object.position);
-            }
-        }
-        for (const ObjectInfo& character : objects_.characters_) {
-            if (is_awake_beside(character.position)) {
-                add_if_near(character.id, character.position);
             }
         }
         std::ranges::sort(ids);
@@ -343,6 +335,9 @@ ColumnContents Objects::copy_contents(world::Sector column) const {
     }
     contents.values = found->second.values;
     for (const Object& object : found->second.objects) {
+        if (is_character(object.id)) {
+            continue;
+        }
         contents.objects.push_back(object);
         contents.objects.append_range(std::views::as_rvalue(copy_held_objects(object.id)));
     }
@@ -353,8 +348,9 @@ ColumnContents Objects::copy_contents(world::Sector column) const {
 std::vector<ColumnContents> Objects::get_column_contents() const {
     std::vector<ColumnContents> contents;
     for (const auto& [column, each] : columns_) {
-        if (!each.values.empty() || !each.objects.empty()) {
-            contents.push_back(copy_contents(column));
+        ColumnContents copied = copy_contents(column);
+        if (!copied.values.empty() || !copied.objects.empty()) {
+            contents.push_back(std::move(copied));
         }
     }
     return contents;
@@ -372,11 +368,13 @@ void Objects::set_grant_callback(std::function<void(world::Sector, IdRange)> on_
     on_grant_ = std::move(on_grant);
 }
 
-std::set<world::Sector>
-Objects::find_waking_columns(const std::vector<ObjectInfo>& characters) const {
+std::set<world::Sector> Objects::find_waking_columns() const {
     std::set<world::Sector> awake;
-    for (const ObjectInfo& character : characters) {
-        const world::Sector center = get_column(character.position);
+    // Characters have the lowest ids.
+    for (const auto& [id, center] : column_of_object_) {
+        if (!is_character(id)) {
+            break;
+        }
         for (std::int32_t south = -1; south <= 1; ++south) {
             for (std::int32_t east = -1; east <= 1; ++east) {
                 awake.insert({center.x + east, 0, center.z + south});
@@ -411,19 +409,12 @@ ObjectId Objects::find_top_holder(ObjectId id) const {
     return 0;
 }
 
-bool Objects::is_over(ObjectId id, world::Sector column,
-                      const std::vector<ObjectId>& characters) const {
-    const ObjectId holder = this->find_top_holder(id);
-    if (const auto found = column_of_object_.find(holder); found != column_of_object_.end()) {
-        return found->second == column;
-    }
-    return std::ranges::find(characters, holder) != characters.end();
+bool Objects::is_over(ObjectId id, world::Sector column) const {
+    const auto found = column_of_object_.find(find_top_holder(id));
+    return found != column_of_object_.end() && found->second == column;
 }
 
 std::optional<world::Sector> Objects::find_column(ObjectId id) const {
-    if (const ObjectInfo* info = find_character(id)) {
-        return get_column(info->position);
-    }
     const Object* found = find_object(id);
     const world::Position* position = found != nullptr ? find_position(*found) : nullptr;
     return position != nullptr ? std::optional(get_column(*position)) : std::nullopt;
@@ -442,8 +433,7 @@ bool Objects::is_within_reach(world::Sector column, ObjectId id) const {
     return found && is_same_or_beside(column, *found);
 }
 
-ColumnObjects Objects::save_column(world::Sector column,
-                                   const std::vector<ObjectId>& characters) const {
+ColumnObjects Objects::save_column(world::Sector column) const {
     ColumnObjects saved{
         .column = column,
         .values = {},
@@ -460,12 +450,9 @@ ColumnObjects Objects::save_column(world::Sector column,
             saved.objects.append_range(std::views::as_rvalue(copy_held_objects(object.id)));
         }
     }
-    for (const ObjectId character : characters) {
-        saved.objects.append_range(std::views::as_rvalue(copy_held_objects(character)));
-    }
     std::ranges::sort(saved.objects, {}, &Object::id);
     for (const ObjectMessage& message : object_messages_) {
-        if (is_over(message.to, column, characters)) {
+        if (is_over(message.to, column)) {
             saved.object_messages.push_back(message);
         }
     }
@@ -477,10 +464,9 @@ ColumnObjects Objects::save_column(world::Sector column,
     return saved;
 }
 
-void Objects::drop_column(world::Sector column, const std::vector<ObjectId>& characters) {
-    std::erase_if(object_messages_, [&](const ObjectMessage& message) {
-        return is_over(message.to, column, characters);
-    });
+void Objects::drop_column(world::Sector column) {
+    std::erase_if(object_messages_,
+                  [&](const ObjectMessage& message) { return is_over(message.to, column); });
     std::erase_if(column_messages_,
                   [&](const ColumnMessage& message) { return message.column == column; });
     if (const auto found = columns_.find(column); found != columns_.end()) {
@@ -490,14 +476,16 @@ void Objects::drop_column(world::Sector column, const std::vector<ObjectId>& cha
         }
         columns_.erase(found);
     }
-    for (const ObjectId character : characters) {
-        static_cast<void>(take_held_objects(character));
-    }
     awake_.erase(column);
 }
 
-void Objects::restore_column(ColumnObjects saved, const std::vector<ObjectId>& characters) {
-    drop_column(saved.column, characters);
+void Objects::restore_column(ColumnObjects saved) {
+    drop_column(saved.column);
+    // An object that came from another column is still there, with what it
+    // held then.
+    for (const Object& each : saved.objects) {
+        destroy(each.id);
+    }
     Column& restored = columns_[saved.column];
     restored.values = std::move(saved.values);
     // Only awake columns have ids.
@@ -512,9 +500,6 @@ void Objects::restore_column(ColumnObjects saved, const std::vector<ObjectId>& c
                 continue;
             }
         }
-        if (find_object(each.id) != nullptr) {
-            static_cast<void>(take(each.id));
-        }
         insert(std::move(each));
     }
     remove_cycles();
@@ -524,9 +509,8 @@ void Objects::restore_column(ColumnObjects saved, const std::vector<ObjectId>& c
     }
 }
 
-std::uint64_t Objects::hash_column(std::uint64_t hash, world::Sector column,
-                                   const std::vector<ObjectId>& characters) const {
-    const ColumnObjects saved = save_column(column, characters);
+std::uint64_t Objects::hash_column(std::uint64_t hash, world::Sector column) const {
+    const ColumnObjects saved = save_column(column);
     hash = hash_bytes(hash, saved.objects.size(), 4);
     for (const Object& object : saved.objects) {
         hash = hash_object(hash, object, column);
@@ -568,7 +552,7 @@ void Objects::load_column(ColumnContents contents) {
     // belongs here and is new.
     std::map<ObjectId, const Object*> new_objects;
     for (const Object& each : contents.objects) {
-        if (find_object(each.id) == nullptr) {
+        if (find_object(each.id) == nullptr && !is_character(each.id)) {
             new_objects.emplace(each.id, &each);
         }
     }
@@ -610,7 +594,7 @@ void Objects::send_to_partition(const world::Position& position, std::string nam
 }
 
 void Objects::put_object(ObjectId id, const world::Position& position) {
-    if (find_object(id) != nullptr) {
+    if (find_object(id) != nullptr && !is_character(id)) {
         Object object = take(id);
         object.owner = 0;
         object.position = world::normalize(position);
@@ -643,6 +627,49 @@ std::vector<Object> Objects::take_held_objects(ObjectId holder) {
         held_.erase(each.id);
     }
     return held;
+}
+
+Object make_character(ObjectId id, const world::Position& position) {
+    return {
+        .id = id,
+        .kind = std::string(kCharacterKind),
+        .owner = 0,
+        .position = world::normalize(position),
+        .values = {},
+        .velocity = {},
+    };
+}
+
+void Objects::add_character(CharacterObjects added) {
+    Object& character = added.character;
+    const ObjectId id = character.id;
+    if (!is_character(id) || find_object(id) != nullptr) {
+        return;
+    }
+    character.kind = kCharacterKind;
+    character.owner = 0;
+    character.position = world::normalize(character.position);
+    character.velocity = {};
+    insert(std::move(character));
+    add_held_objects(id, std::move(added.held_objects));
+}
+
+CharacterObjects Objects::take_character(ObjectId id) {
+    CharacterObjects taken;
+    if (find_character(id) != nullptr) {
+        taken.held_objects = take_held_objects(id);
+        taken.character = take(id);
+    }
+    return taken;
+}
+
+CharacterObjects Objects::copy_character(ObjectId id) const {
+    CharacterObjects copied;
+    if (const Object* character = find_character(id)) {
+        copied.character = *character;
+        copied.held_objects = copy_held_objects(id);
+    }
+    return copied;
 }
 
 void Objects::add_held_objects(ObjectId holder, std::vector<Object> objects) {
@@ -690,17 +717,13 @@ Object* Objects::find_object(ObjectId id) {
     return const_cast<Object*>(std::as_const(*this).find_object(id)); // NOLINT
 }
 
-const ObjectInfo* Objects::find_character(ObjectId id) const {
-    const auto found = std::ranges::lower_bound(characters_, id, {}, &ObjectInfo::id);
-    return found != characters_.end() && found->id == id ? &*found : nullptr;
+const Object* Objects::find_character(ObjectId id) const {
+    return is_character(id) && column_of_object_.contains(id) ? find_object(id) : nullptr;
 }
 
 const world::Position* Objects::find_position(const Object& object) const {
     const Object* current = &object;
     while (current->owner != 0) {
-        if (const ObjectInfo* holder = find_character(current->owner)) {
-            return &holder->position;
-        }
         current = this->find_object(current->owner);
         if (current == nullptr) {
             return nullptr;
@@ -710,9 +733,6 @@ const world::Position* Objects::find_position(const Object& object) const {
 }
 
 bool Objects::is_present(ObjectId id) const {
-    if (find_character(id) != nullptr) {
-        return true;
-    }
     const Object* found = find_object(id);
     return found != nullptr && find_position(*found) != nullptr;
 }
@@ -799,6 +819,8 @@ bool Objects::can_apply(const TurnRequests& turn) const {
         return find_object(id) != nullptr && is_present(id) && !changed_.contains(id) &&
                is_within_reach(turn.column, id);
     };
+    // Only the host takes a player's character out of the world.
+    const auto can_move = [&](ObjectId id) { return can_change(id) && !is_character(id); };
     const auto can_hold = [&](ObjectId id) {
         return (is_present(id) && is_within_reach(turn.column, id)) ||
                std::ranges::find(created, id) != created.end();
@@ -817,10 +839,10 @@ bool Objects::can_apply(const TurnRequests& turn) const {
             return change->id == 0 || can_change(change->id);
         }
         if (const Give* give = std::get_if<Give>(&step)) {
-            return can_change(give->id) && can_give(*give);
+            return can_move(give->id) && can_give(*give);
         }
         if (const Destroy* destroyed = std::get_if<Destroy>(&step)) {
-            return can_change(destroyed->id);
+            return can_move(destroyed->id);
         }
         if (const Object* object = std::get_if<Object>(&step)) {
             const bool allowed =
@@ -876,12 +898,10 @@ void Objects::apply(TurnRequests turn) {
     }
 }
 
-void Objects::begin_tick(std::vector<ObjectInfo> characters) {
-    characters_ = std::move(characters);
-    std::ranges::sort(characters_, {}, &ObjectInfo::id);
+void Objects::begin_tick() {
     crossings_.clear();
     world_messages_.clear();
-    std::set<world::Sector> awake = find_waking_columns(characters_);
+    std::set<world::Sector> awake = find_waking_columns();
     partition_inboxes_.clear();
     for (ColumnMessage& message : std::exchange(column_messages_, {})) {
         partition_inboxes_[message.column].push_back(std::move(message.message));
@@ -918,7 +938,7 @@ void Objects::begin_tick(std::vector<ObjectInfo> characters) {
     }
     object_inboxes_.clear();
     for (ObjectMessage& message : std::exchange(object_messages_, {})) {
-        if (find_character(message.to) != nullptr || column_of_object_.contains(message.to)) {
+        if (column_of_object_.contains(message.to)) {
             object_inboxes_[message.to].push_back(std::move(message.message));
         }
     }
@@ -944,18 +964,25 @@ world::Vec3 get_reach_offset(const world::Position& feet, const Object& object) 
 
 } // namespace
 
-std::optional<ObjectId> Objects::find_usable_object(const world::Position& feet,
-                                                    world::Vec3 facing) const {
+std::optional<ObjectId> Objects::find_usable_object(ObjectId character, world::Vec3 facing) const {
+    const Object* user = find_character(character);
+    if (user == nullptr) {
+        return std::nullopt;
+    }
+    const world::Position& feet = user->position;
     // Facing does not matter for objects this near, in metres.
     constexpr float kAtFeet = 0.5F;
     std::optional<ObjectId> found;
     float nearest = kUseReach;
-    const world::Sector center = get_column(world::normalize(feet));
+    const world::Sector center = get_column(feet);
     for (const auto& [column, each] : columns_) {
         if (!is_awake_beside(center, column)) {
             continue;
         }
         for (const Object& object : each.objects) {
+            if (object.id == character) {
+                continue;
+            }
             const world::Vec3 offset = get_reach_offset(feet, object);
             const float distance = get_length(offset);
             const bool behind = std::hypot(offset.x, offset.z) > kAtFeet &&
@@ -975,10 +1002,10 @@ std::optional<ObjectId> Objects::find_usable_object(const world::Position& feet,
 
 // Does nothing if the object is out of reach, or `with` is not held.
 void Objects::run_use(const Use& use) {
-    const ObjectInfo* character = find_character(use.character);
+    const Object* character = find_character(use.character);
     const Object* used = find_object(use.object);
     const Object* other = find_object(use.with);
-    if (character == nullptr || used == nullptr ||
+    if (character == nullptr || used == nullptr || used == character ||
         (use.with != 0 && (other == nullptr || other->owner != use.character || other == used))) {
         return;
     }
@@ -1001,7 +1028,7 @@ void Objects::take_turns(const std::vector<Use>& uses, const std::vector<Drop>& 
         run_use(use);
     }
     for (const Drop& drop : drops) {
-        const ObjectInfo* character = find_character(drop.character);
+        const Object* character = find_character(drop.character);
         const Object* held = find_object(drop.object);
         if (character != nullptr && held != nullptr && held->owner == drop.character) {
             turns_.push_back({
@@ -1038,7 +1065,7 @@ void Objects::end_tick() {
     std::ranges::stable_sort(sent_messages_, {},
                              [](const ObjectMessage& each) { return each.message.from; });
     for (ObjectMessage& message : std::exchange(sent_messages_, {})) {
-        if (find_object(message.to) != nullptr || find_character(message.to) != nullptr) {
+        if (find_object(message.to) != nullptr) {
             object_messages_.push_back(std::move(message));
         }
     }

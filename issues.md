@@ -7,6 +7,7 @@ Decisions and explanations belong in the code and the commits, and things that m
 ## Sites and the planner
 
 - **Sites are read on the main thread.** A site is read from the disk the first time a character comes within two columns of it, a client needs to see it (2.2 km), or a search looks near it. The tick waits for the disk, as it does for the objects of a column, and making each site takes another 0.2 ms. Reading ahead would solve both.
+- **Every player's whole record is read to list characters and to find trails.** The menu's list of characters and the planner's trails both scan all `player/N` records, which also hold each character and what it holds. A small record for each purpose would avoid that.
 - **A site stays in memory until the host stops,** like the objects of an unloaded column.
 - **A saved site is skipped silently if its dungeon can no longer be made,** for example after the rules change. Before 2026-12-20 the whole world failed to open.
 - **On flat land, dungeons appear in plain sight.** There is nothing to hide them, so a tower is visible from everywhere nearby. The planner waits until the player is underground while there is something left to do nearby. A player who walks past everything gets a dungeon 400 to 550 m in front of them: 4 times in a walk of 4.2 km (2026-12-22). It fades in. Accepted for now (2026-12-16), because later changes to the shape of the land should give more hidden places.

@@ -53,6 +53,10 @@ void add_to_trail(Trail& trail, const world::Position& feet) {
         }
     }
     trail.stays.push_back({.at = cell, .arrival_seconds = trail.seconds_played - 1, .seconds = 1});
+    // Older stays are never looked at again.
+    std::erase_if(trail.stays, [&](const Stay& stay) {
+        return trail.seconds_played - (stay.arrival_seconds + stay.seconds) > kMemorySeconds;
+    });
 }
 
 bool is_in_sight(const world::Land& land, world::Cell from, float eye_height, world::Cell to) {

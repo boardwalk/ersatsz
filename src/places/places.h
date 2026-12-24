@@ -134,7 +134,6 @@ struct Player {
     std::vector<std::uint32_t> sites_entered;
     std::vector<std::uint32_t> sites_finished;
     Trail trail;
-    std::optional<world::Position> feet; // when last saved
 };
 
 // These two return false if the site was already there.

@@ -71,15 +71,16 @@ bool FollowerWorld::put_site(const SiteAdded& sited) {
 
 bool FollowerWorld::apply_change(const Change& change) {
     if (const auto* added = std::get_if<CharacterAdded>(&change)) {
-        if (simulation_->has_character(added->character)) {
+        const sim::CharacterId id = added->added.character.id;
+        if (!sim::is_character(id) || simulation_->has_character(id)) {
             return false;
         }
-        simulation_->add_character(added->character, added->spawn, added->held_objects);
+        simulation_->add_character(added->added);
     } else if (const auto* removed = std::get_if<CharacterRemoved>(&change)) {
         if (!simulation_->has_character(removed->character)) {
             return false;
         }
-        // The host keeps what the character held.
+        // The host keeps the character and what it holds.
         static_cast<void>(simulation_->remove_character(removed->character));
     } else if (const auto* woken = std::get_if<ColumnWoken>(&change)) {
         simulation_->load_column(

@@ -35,7 +35,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 14;
+constexpr std::uint64_t kFormat = 15;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
@@ -45,7 +45,6 @@ constexpr std::string_view kSitePrefix = "site/";
 constexpr std::string_view kSiteColumnPrefix = "column_site/";
 constexpr std::string_view kNextSiteKey = "world/next_site";
 constexpr std::string_view kPlayerPrefix = "player/";
-constexpr std::string_view kHeldObjectsPrefix = "holding/";
 
 // Character numbers are also ids in the simulation, below those of objects.
 constexpr std::uint64_t kMaxCharacterNumber = sim::IdAllocator::kFirstId - 1;
@@ -63,6 +62,18 @@ bool is_in_world(const world::Position& at) {
 
 std::string make_key(std::string_view kind, std::uint64_t number) {
     return std::format("{}{:010}", kind, number);
+}
+
+// A player's record in the store: what the host knows of them, and their
+// character with everything it holds.
+struct SavedPlayer {
+    places::Player player;
+    sim::CharacterObjects character;
+};
+
+template <typename Fields> void describe(Fields& fields, SavedPlayer& saved) {
+    describe(fields, saved.player);
+    describe(fields, saved.character);
 }
 
 template <typename T> std::string encode_record(const T& thing) {
@@ -207,42 +218,34 @@ bool read_world(WorldState& state) {
     return good;
 }
 
-// Returns false if the record is damaged. `kept` stays empty if there is none.
+// Returns false if the record is damaged. `saved_out` stays empty if there is
+// none.
 bool read_player(const WorldState& state, std::uint64_t number,
-                 std::optional<places::Player>& player_out) {
+                 std::optional<SavedPlayer>& saved_out) {
     const std::optional<std::string> bytes = state.store->get(make_key(kPlayerPrefix, number));
     if (!bytes) {
         return true;
     }
-    places::Player player;
-    if (!read_record(*bytes, player) || !places::is_valid(player) ||
-        std::ranges::any_of(player.sites_entered, [&](std::uint32_t site) {
+    SavedPlayer saved;
+    if (!read_record(*bytes, saved) || !places::is_valid(saved.player) ||
+        saved.player.number != number || saved.character.character.id != number ||
+        !is_in_world(saved.character.character.position) ||
+        std::ranges::any_of(saved.player.sites_entered, [&](std::uint32_t site) {
             return site >= state.places->get_next_number();
         })) {
         logging::log_error(kLog, "could not read the saved player {}", number);
         return false;
     }
-    player_out = std::move(player);
-    return true;
-}
-
-// Returns false if the record is damaged.
-bool read_holding(const WorldState& state, std::uint64_t number,
-                  std::vector<sim::Object>& holding) {
-    const std::optional<std::string> bytes = state.store->get(make_key(kHeldObjectsPrefix, number));
-    if (bytes && !read_record(*bytes, holding)) {
-        logging::log_error(kLog, "could not read the saved objects of player {}", number);
-        return false;
-    }
+    saved_out = std::move(saved);
     return true;
 }
 
 std::map<std::uint64_t, places::Trail> load_trails(store::Store& store) {
     std::map<std::uint64_t, places::Trail> trails;
     store.scan(kPlayerPrefix, [&](std::string_view, std::string_view bytes) {
-        places::Player player;
-        if (read_record(bytes, player) && places::is_valid(player)) {
-            trails.insert_or_assign(player.number, std::move(player.trail));
+        SavedPlayer saved;
+        if (read_record(bytes, saved) && places::is_valid(saved.player)) {
+            trails.insert_or_assign(saved.player.number, std::move(saved.player.trail));
         }
         return true;
     });
@@ -787,13 +790,12 @@ std::optional<std::string> Host::check_join(session::ClientId client, const Join
     return std::nullopt;
 }
 
-void Host::add_character(sim::CharacterId id, const world::Position& spawn,
-                         std::vector<sim::Object> holding) {
+void Host::add_character(sim::CharacterObjects added) {
+    const world::Position at = added.character.position;
     // Load the ground it will stand on first.
-    load_sites_near(spawn);
-    report_change(CharacterAdded{.character = id, .spawn = spawn, .held_objects = holding},
-                  std::vector{get_column(spawn)});
-    simulation_->add_character(id, spawn, std::move(holding));
+    load_sites_near(at);
+    report_change(CharacterAdded{.added = added}, std::vector{get_column(at)});
+    simulation_->add_character(std::move(added));
 }
 
 // Covers more than the parts that a character wakes.
@@ -815,7 +817,7 @@ void Host::load_sites_near_players() {
     }
 }
 
-std::vector<sim::Object> Host::remove_character(sim::CharacterId id) {
+sim::CharacterObjects Host::remove_character(sim::CharacterId id) {
     report_change(CharacterRemoved{.character = id}, std::vector{get_character_column(id)});
     return simulation_->remove_character(id);
 }
@@ -868,7 +870,7 @@ Host::ActivePlayer* Host::find_player_in_seat(session::ClientId client, Seat sea
 }
 
 world::Position Host::get_feet(const ActivePlayer& active) const {
-    return active.out_of_world ? active.player.feet.value_or(active.player.start)
+    return active.out_of_world ? active.kept.character.position
                                : simulation_->get_character(active.character).feet;
 }
 
@@ -876,8 +878,7 @@ void Host::take_out_of_world(ActivePlayer& active) {
     if (active.out_of_world) {
         return;
     }
-    active.player.feet = get_feet(active);
-    active.held_objects = remove_character(active.character);
+    active.kept = remove_character(active.character);
     active.out_of_world = true;
 }
 
@@ -886,8 +887,9 @@ std::vector<CharacterInfo> Host::load_characters() const {
     std::vector<CharacterInfo> all;
     if (world_ && world_->store) {
         world_->store->scan(kPlayerPrefix, [&](std::string_view, std::string_view bytes) {
-            places::Player saved;
-            if (read_record(bytes, saved)) {
+            SavedPlayer record;
+            if (read_record(bytes, record)) {
+                const places::Player& saved = record.player;
                 all.push_back({
                     .number = saved.number,
                     .name = saved.name,
@@ -975,11 +977,9 @@ void Host::join_player(session::ClientId client, const Join& request) {
         refusal = std::string(JoinRefused::kPlaying);
     }
     // Refuse damaged records, or a new character would overwrite them.
-    std::optional<places::Player> saved;
-    std::vector<sim::Object> holding;
+    std::optional<SavedPlayer> saved;
     const bool readable =
-        refusal || !world_ || !world_->store ||
-        (read_player(*world_, number, saved) && read_holding(*world_, number, holding));
+        refusal || !world_ || !world_->store || read_player(*world_, number, saved);
     if (!refusal && (find_player_in_seat(client, request.seat) != nullptr || !readable)) {
         refusal = std::string();
     }
@@ -995,29 +995,32 @@ void Host::join_player(session::ClientId client, const Join& request) {
     active->character = number;
     active->player.number = number;
     active->player.name = name;
-    active->held_objects = std::move(holding);
+    active->kept.character = sim::make_character(number, {});
     ActivePlayer& joined = *players_.emplace_back(std::move(active));
     if (saved) {
-        joined.player = std::move(*saved);
+        joined.player = std::move(saved->player);
+        joined.kept = std::move(saved->character);
     }
     places::Player& player = joined.player;
+    // A saved character goes back to where it was.
+    world::Position& at = joined.kept.character.position;
     if (!world_) {
         // Try places further east until one is free.
         constexpr float kApart = 1.2F;
         constexpr int kFurthest = 64;
         player.start = level_.start;
-        player.feet = level_.start;
-        for (int east = 1; east < kFurthest && !is_clear_of_others(joined, *player.feet); ++east) {
-            player.feet =
-                world::add_offset(level_.start, {kApart * static_cast<float>(east), 0.0F, 0.0F});
+        at = level_.start;
+        for (int east = 1; east < kFurthest && !is_clear_of_others(joined, at); ++east) {
+            at = world::add_offset(level_.start, {kApart * static_cast<float>(east), 0.0F, 0.0F});
         }
     } else if (!saved) {
         choose_start(joined);
         add_baddie(player.start);
+        at = player.start;
     }
     absent_trails_.erase(number);
-    const world::Position at = player.feet.value_or(player.start);
-    add_character(joined.character, at, std::exchange(joined.held_objects, {}));
+    const world::Position feet = at;
+    add_character(std::exchange(joined.kept, {}));
     if (bot_ && !world_ && !level_.circuit.empty()) {
         joined.walker.emplace(level_.circuit);
     }
@@ -1028,7 +1031,7 @@ void Host::join_player(session::ClientId client, const Join& request) {
                               .name = player.name,
                               .character = joined.character,
                               .start = player.start,
-                              .feet = at,
+                              .feet = feet,
                           });
     // New characters belong to the account from now on.
     if (std::optional<account::Account> account = get_account(client, request.seat);
@@ -1091,6 +1094,7 @@ void Host::choose_start(ActivePlayer& active) {
             land::get_ground_height(*level_.land, world::make_position({from.x, 0, from.z}));
         player.start = world::make_position(
             {from.x, world::divide_down(ground, world::kStepsPerCell) + 1, from.z});
+        active.kept.character.position = player.start;
         // Another player's sites may be there already.
         const world::Cell margin(kNearbySiteDistance, 0, kNearbySiteDistance);
         if (planner_->run_turns_for(player.number) > 0 || preferred ||
@@ -1166,7 +1170,8 @@ void Host::move_player(ActivePlayer& active, const world::Position& feet) {
     if (!world_ && players_.size() == 1) {
         send_all_to_partitions(make_object_messages(level_));
     }
-    add_character(active.character, feet, std::exchange(active.held_objects, {}));
+    active.kept.character.position = feet;
+    add_character(std::exchange(active.kept, {}));
 }
 
 void Host::save() {
@@ -1201,17 +1206,13 @@ void Host::save() {
               encode_record(sim::unload_columns(simulation_->save().objects)));
     columns_->save(batch, simulation_->get_column_contents(), lost);
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
-        places::Player& player = active->player;
         // Players outside the world keep the position they left from.
-        if (!active->out_of_world) {
-            player.feet = get_feet(*active);
-        }
-        batch.put(make_key(kPlayerPrefix, player.number), encode_record(player));
-        const std::vector<sim::Object> holding =
-            simulation_->has_character(active->character)
-                ? simulation_->copy_held_objects(active->character)
-                : active->held_objects;
-        batch.put(make_key(kHeldObjectsPrefix, player.number), encode_record(holding));
+        const SavedPlayer saved{
+            .player = active->player,
+            .character = active->out_of_world ? active->kept
+                                              : simulation_->copy_character(active->character),
+        };
+        batch.put(make_key(kPlayerPrefix, saved.player.number), encode_record(saved));
     }
     world_->store->write(std::move(batch));
 }
