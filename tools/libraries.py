@@ -31,30 +31,30 @@ CURL_DIR = ROOT / "vendor" / "curl"
 # The Vulkan in the Mac package (build_mac_vulkan): the loader, from the same release as
 # the Vulkan-Headers in LIBRARIES, and Mesa for KosmicKrisp. Update Mesa together with
 # Homebrew's, which the checks use.
-VULKAN_LOADER_VERSION = "1.4.363.0"
-VULKAN_LOADER_SHA256 = "941eff558fc74f248745fb7df367640cf89a8457f216dae498a74ae14b6ba6f7"
-MESA_VERSION = "26.3.2"
-MESA_SHA256 = "a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d"
+VULKAN_LOADER_VERSION = "1.4.370.0"
+VULKAN_LOADER_SHA256 = "9cee8f35624609197e5d9893867bd49b6be2c527099925bf782c916883abaff3"
+MESA_VERSION = "26.3.3"
+MESA_SHA256 = "36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025"
 
 # The shader compiler, from the Slang project's own builds, downloaded into build/tools.
 # There is one entry for each machine that we can build on.
-SLANG_VERSION = "2026.24"
+SLANG_VERSION = "2026.24.2"
 SLANG_BUILDS = {
     "linux-x86_64": (
         "linux-x86_64-glibc-2.28",
-        "8b3c87074254079f532c71e27fe3d1af5d085e790560f1e64b7cc609cdc2dc30",
+        "043e3a4e6ad9a22354e4eb7f4ee4738557f65c49bf6174d22b5369d45707c633",
     ),
     "linux-arm64": (
         "linux-aarch64-glibc-2.28",
-        "a729cded86d5583a7a3d946078e6cc8f10d8dbdaca1c7b88f0b607fb781a8a1c",
+        "fd9cd662183037efcd58c477d2d72c946c9063faaff35d5f06c6ab8acb7a39ee",
     ),
     "macos-arm64": (
         "macos-aarch64",
-        "6cff7c443e2e670bf166d300501c9061ce7627685046be6951aecd22098c284b",
+        "e32ec16326f23a1fe707d8006c185497f74e85075645ecf87c628d7d7b1f362f",
     ),
     "windows-x86_64": (
         "windows-x86_64",
-        "27d35e9fab8dff0c78b09c7f05fb43fa2351fb2232c0cefb6c48100c651d750d",
+        "b02d0ed88d9268734266d41f42b9b813aa55df7aef0d7356bce8f27eaf14bf60",
     ),
 }
 
@@ -110,8 +110,8 @@ LIBRARIES = [
     # without the type checker, the native code generator and the command-line tools.
     Library(
         name="Luau",
-        version="0.749",
-        sha256="ba0305786382ea428a79cf6db3a89fef7ae56e129e188cd7d0d791949c21f031",
+        version="0.751",
+        sha256="d3646b335c301c2a178ebf4569d4e850941a98ae0a48c53e23d60ce002302112",
         # GitHub generates this archive from the tag. Luau does not publish another one.
         url="https://github.com/luau-lang/luau/archive/refs/tags/{version}.tar.gz",
         archive_dir="luau-{version}",
@@ -126,8 +126,8 @@ LIBRARIES = [
     # them.
     Library(
         name="LuauAnalysis",
-        version="0.749",
-        sha256="ba0305786382ea428a79cf6db3a89fef7ae56e129e188cd7d0d791949c21f031",
+        version="0.751",
+        sha256="d3646b335c301c2a178ebf4569d4e850941a98ae0a48c53e23d60ce002302112",
         url="https://github.com/luau-lang/luau/archive/refs/tags/{version}.tar.gz",
         archive_dir="luau-{version}",
         marker="Sources.cmake",
@@ -209,8 +209,8 @@ LIBRARIES = [
     # the machine's Vulkan library when the program starts.
     Library(
         name="Vulkan-Headers",
-        version="1.4.363.0",
-        sha256="4a078be12bef21cfebc09d878b77a63cff9d68f899254a0b00d0e37ef73e7f7e",
+        version="1.4.370.0",
+        sha256="e5c30210ffe513138552c12f5e3cc98224c9982df6ed93a4b7c76e7a8524ac1e",
         url="https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sdk-{version}.tar.gz",
         archive_dir="Vulkan-Headers-vulkan-sdk-{version}",
         marker="include/vulkan/vulkan_core.h",
@@ -222,8 +222,8 @@ LIBRARIES = [
     ),
     Library(
         name="volk",
-        version="1.4.363.0",
-        sha256="1547d8d74395d4048fb3f4a6313da56db626e89b55db238d0d7e8944c8a645f3",
+        version="1.4.370.0",
+        sha256="95a1baa6c87a59da748f16a8aa96e44e6b2a5ae37d5e4969d6a00f39a0024292",
         url="https://github.com/zeux/volk/archive/refs/tags/vulkan-sdk-{version}.tar.gz",
         archive_dir="volk-vulkan-sdk-{version}",
         marker="volk.h",
@@ -236,8 +236,8 @@ LIBRARIES = [
     # Chooses a graphics device, and creates the instance, device and swapchain.
     Library(
         name="vk-bootstrap",
-        version="1.4.363",
-        sha256="11927b43a5c5d64646982b273d6436d2243acaa2da8834f7ba382060431155fe",
+        version="1.4.370",
+        sha256="db09b6c93c653bb75b703e70cdad5011520d3dddf7c57ff0e95ad8758d585603",
         url="https://github.com/charles-lunarg/vk-bootstrap/archive/refs/tags/v{version}.tar.gz",
         archive_dir="vk-bootstrap-{version}",
         marker="src/VkBootstrap.h",
@@ -401,8 +401,12 @@ def fetch(name: str, url: str, sha256: str, dest: Path, marker: str, bare: bool 
     archive = download(url, sha256, name + (".tar.xz" if url.endswith(".tar.xz") else ".tar.gz"))
     unpacked = BUILD / "downloads" / "unpacked"
     shutil.rmtree(unpacked, ignore_errors=True)
+    # Leave out the archive's file times, so that Ninja sees a new version as newer than
+    # the objects of the old one.
     with tarfile.open(archive) as tar:
-        tar.extractall(unpacked, filter="data")
+        tar.extractall(
+            unpacked, filter=lambda member, path: tarfile.data_filter(member, path).replace(mtime=None)
+        )
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(unpacked if bare else unpacked / name, dest)
     shutil.rmtree(unpacked, ignore_errors=True)
