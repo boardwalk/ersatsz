@@ -2,6 +2,7 @@
 
 #include "chance/chance.h"
 #include "game/object_messages.h"
+#include "sim/collisions.h"
 #include "sim/ids.h"
 #include "sim/sim.h"
 
@@ -179,57 +180,133 @@ bool check_character_object(const std::vector<world::Piece>& floor, const world:
     return true;
 }
 
-bool check_swing(const std::vector<world::Piece>& floor, const world::Position& at) {
-    sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
-    simulation.add_character(kWho, at);
-    const sim::ObjectId before = sim::IdAllocator::kFirstId + 5;
-    const sim::ObjectId behind = before + 1;
-    const auto make_baddie = [&](sim::ObjectId id, float east) {
-        return sim::Object{
-            .id = id,
-            .kind = "baddie",
-            .owner = 0,
-            .position = world::normalize(world::add_offset(at, {east, 0.0F, 0.0F})),
-            .values = {{"walks", true}},
-            .velocity = {},
+namespace {
+
+// Stands still and counts how often it is hurt.
+class Dummy final : public sim::Kind {
+public:
+    void step(sim::Turn& turn) const override {
+        double hurts = get_number(turn.get_value(turn.get_self(), "hurts"));
+        for (const sim::Message& message : turn.get_messages()) {
+            hurts += message.name == "hurt" ? 1.0 : 0.0;
+        }
+        turn.set_value("hurts", hurts);
+    }
+};
+
+// A character that faces east, with dummies around it and maybe a wall in
+// front.
+class SwingTest {
+public:
+    static constexpr sim::ObjectId kFirst = sim::IdAllocator::kFirstId + 5;
+
+    SwingTest(const std::vector<world::Piece>& floor, const world::Position& at,
+              const std::vector<world::Vec3>& dummies, bool has_wall)
+        : simulation_(floor, {}, {}, {}, make_kinds()) {
+        simulation_.add_character(kWho, at);
+        auto add = [&, id = kFirst](std::string kind, world::Vec3 offset,
+                                    sim::Values values) mutable {
+            objects_.push_back({
+                .id = id++,
+                .kind = std::move(kind),
+                .owner = 0,
+                .position = world::normalize(world::add_offset(at, offset)),
+                .values = std::move(values),
+                .velocity = {},
+            });
         };
-    };
-    const world::Position here = world::normalize(at);
-    simulation.load_column({
-        .column = {here.sector.x, 0, here.sector.z},
-        .values = {},
-        .objects = {make_baddie(before, 1.5F), make_baddie(behind, -1.5F)},
-    });
-    const auto steps = [&](int ticks, bool held) {
+        for (const world::Vec3 offset : dummies) {
+            add("dummy", offset, {{"walks", true}});
+        }
+        if (has_wall) {
+            add("wall", {0.6F, 0.0F, -2.0F}, {{"box", world::Vec3(0.25F, 3.0F, 4.0F)}});
+        }
+        const world::Sector here = world::normalize(at).sector;
+        simulation_.load_column({.column = {here.x, 0, here.z}, .values = {}, .objects = objects_});
+    }
+
+    void step(int ticks, bool held) {
         for (int tick = 0; tick < ticks; ++tick) {
-            simulation.step({{kWho, held ? sim::make_input({"slot_1"}) : sim::Input{}}});
+            simulation_.step({{kWho, held ? sim::make_input({"slot_1"}) : sim::Input{}}},
+                             {.characters_collide = true});
+        }
+    }
+    void restore(const SwingTest& other) {
+        static_cast<void>(simulation_.restore(other.simulation_.save()));
+    }
+    [[nodiscard]] std::uint64_t hash() const {
+        return simulation_.hash();
+    }
+    // Returns true if the blade is among the shapes that the physics engine has.
+    [[nodiscard]] bool has_blade() const {
+        return std::ranges::contains(simulation_.get_collisions().shapes,
+                                     sim::CollisionShape::Kind::Hit, &sim::CollisionShape::kind);
+    }
+    [[nodiscard]] bool is_swinging() const {
+        return simulation_.get_value(kWho, "swing") != nullptr;
+    }
+    // Counts for each dummy, in order.
+    [[nodiscard]] std::vector<double> get_hurts() const {
+        std::vector<double> hurts;
+        for (const sim::Object& object : objects_) {
+            if (object.kind == "dummy") {
+                hurts.push_back(get_number(simulation_.get_value(object.id, "hurts")));
+            }
+        }
+        return hurts;
+    }
+
+private:
+    static sim::Kinds make_kinds() {
+        sim::Kinds kinds = game::load_kinds();
+        kinds["dummy"] = std::make_unique<Dummy>();
+        return kinds;
+    }
+
+    std::vector<sim::Object> objects_;
+    sim::Simulation simulation_;
+};
+
+} // namespace
+
+bool check_swing(const std::vector<world::Piece>& floor, const world::Position& at) {
+    bool good = true;
+    const auto expect = [&](bool right, const char* wrong) {
+        if (!right) {
+            std::println(stderr, "ersatsz-simcheck: in a swing, {}", wrong);
+            good = false;
         }
     };
-    const auto has = [&](sim::ObjectId id) {
-        return std::ranges::contains(simulation.get_objects(), id, &sim::ObjectInfo::id);
+    // In front, past the end of the sweep but wide enough to be touched, just
+    // out of reach, and behind.
+    const std::vector<world::Vec3> around = {
+        {1.5F, 0.0F, 0.0F},
+        {0.3F, 0.0F, 1.15F},
+        {2.7F, 0.0F, 0.0F},
+        {-0.8F, 0.0F, 0.0F},
     };
-    const auto is_swinging = [&] { return simulation.get_value(kWho, "swing") != nullptr; };
-    // The character faces east, where it was put.
-    steps(4, false);
-    const bool waits = has(before) && has(behind) && !is_swinging();
-    steps(3, true);
-    const bool swings = is_swinging() && has(before);
-    steps(9, true);
-    const bool hits = !has(before) && has(behind);
-    // Holding the button does not swing again, but pressing it again does.
-    steps(30, true);
-    const bool ends = !is_swinging();
-    steps(1, false);
-    steps(2, true);
-    const bool again = is_swinging();
-    if (!waits || !swings || !hits || !ends || !again) {
-        std::println(stderr,
-                     "ersatsz-simcheck: a swing does not hurt only what is in front, once for "
-                     "each press: waits {}, swings {}, hits {}, ends {}, again {}",
-                     waits, swings, hits, ends, again);
-        return false;
-    }
-    return true;
+    SwingTest open(floor, at, around, false);
+    open.step(4, false);
+    expect(!open.is_swinging() && open.get_hurts() == std::vector{0.0, 0.0, 0.0, 0.0},
+           "something is hurt without one");
+    open.step(6, true);
+    expect(open.is_swinging() && open.has_blade(), "there is no blade");
+    SwingTest restored(floor, at, around, false);
+    restored.restore(open);
+    open.step(40, true);
+    restored.step(40, true);
+    expect(open.hash() == restored.hash(), "loading a snapshot halfway changes the result");
+    expect(!open.is_swinging() && !open.has_blade(), "holding the button starts another");
+    expect(open.get_hurts() == std::vector{1.0, 1.0, 0.0, 0.0},
+           "not everything that the blade touches is hurt, or more than that, or more than once");
+    open.step(1, false);
+    open.step(40, true);
+    expect(open.get_hurts() == std::vector{2.0, 2.0, 0.0, 0.0}, "the second one does not hurt");
+    SwingTest walled(floor, at, {{1.5F, 0.0F, 0.0F}}, true);
+    walled.step(4, false);
+    walled.step(40, true);
+    expect(walled.get_hurts() == std::vector{0.0}, "the blade goes through a wall");
+    return good;
 }
 
 namespace {

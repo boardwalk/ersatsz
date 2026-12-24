@@ -15,7 +15,7 @@ end
 local baddie: types.Kind<movement.Moving> = {
     step = function(self, sim)
         for _, message in sim:get_messages(self) do
-            if message.what == "hurt" then
+            if message.what == "hurt" or message.what == "landed_on" then
                 sim:destroy(self)
                 return
             end
@@ -24,11 +24,6 @@ local baddie: types.Kind<movement.Moving> = {
         for _, other in sim:find_near(self, SIGHT) do
             if other.kind == "character" then
                 local to = sim:get_offset(self, other)
-                -- On its head or about to land there, and not rising.
-                if get_ground_distance(to) < 0.5 and to.y > 1.2 and to.y < 2.0 and other.velocity.y <= 0 then
-                    sim:destroy(self)
-                    return
-                end
                 if not nearest or get_ground_distance(to) < get_ground_distance(nearest) then
                     nearest = to
                 end

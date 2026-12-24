@@ -1088,9 +1088,11 @@ void Objects::apply_portal_turn(ObjectId id, std::uint8_t quarter_turns) {
     if (found == nullptr) {
         return;
     }
-    const Value* facing = find_value(found->values, kFacing);
-    if (const auto* way = facing != nullptr ? std::get_if<world::Vec3>(facing) : nullptr) {
-        sim::set_value(found->values, kFacing, world::rotate_quarters(*way, quarter_turns));
+    for (const std::string_view name : {kFacing, kHitFrom, kHitTo}) {
+        const Value* value = find_value(found->values, name);
+        if (const auto* way = value != nullptr ? std::get_if<world::Vec3>(value) : nullptr) {
+            sim::set_value(found->values, name, world::rotate_quarters(*way, quarter_turns));
+        }
     }
     const Value* used = find_value(found->values, kPortalsUsed);
     const double* count = used != nullptr ? std::get_if<double>(used) : nullptr;

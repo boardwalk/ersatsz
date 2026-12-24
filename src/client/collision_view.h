@@ -45,6 +45,7 @@ private:
 
     [[nodiscard]] render::MeshId get_mesh(const sim::ShapeRef& shape);
     void release_unused_meshes();
+    void add_swept(const sim::CollisionShape& shape);
     void update_ghosts(const std::vector<sim::CollisionShape>& shapes);
     [[nodiscard]] render::Instance make_outline(const sim::ShapeRef& shape,
                                                 const sim::ShapePlace& place, render::Color color);
@@ -63,6 +64,8 @@ private:
     // Only the objects and characters of the last tick.
     std::vector<sim::CollisionShape> previous_;
     std::vector<Ghost> ghosts_;
+    // Hit shapes of the last second, because a swing is too fast to see.
+    std::vector<Ghost> swept_;
     std::vector<ShownQuery> queries_;
     std::uint32_t views_ = 0;
     std::optional<view::InstanceSet> ground_;

@@ -136,7 +136,7 @@ LINE_CEILINGS = {
     "checks/host/main.cpp": 2310,
     "build.py": 1150,
     "assets/interface/ui.luau": 1800,
-    "src/sim/sim.cpp": 1500,
+    "src/sim/sim.cpp": 1450,
     "src/game/host.cpp": 1500,
     "checks/sim/main.cpp": 1400,
     "src/dungeon/generator.cpp": 1400,

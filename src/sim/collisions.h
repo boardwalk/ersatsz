@@ -25,7 +25,7 @@ struct ShapePlace {
 using ShapeRef = std::shared_ptr<const JPH::Shape>;
 
 struct CollisionShape {
-    enum class Kind : std::uint8_t { Ground, Object, Character };
+    enum class Kind : std::uint8_t { Ground, Object, Character, Hit };
     Kind kind = Kind::Ground;
     // The object or character, or 0 for the ground.
     ObjectId id = 0;

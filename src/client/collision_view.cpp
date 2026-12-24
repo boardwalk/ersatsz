@@ -16,6 +16,7 @@ namespace {
 constexpr render::Color kGroundLines{0.03F, 0.25F, 1.0F};
 constexpr render::Color kObjectLines{1.0F, 0.35F, 0.02F};
 constexpr render::Color kCharacterLines{1.0F, 0.85F, 0.05F};
+constexpr render::Color kHitShapeLines{0.0F, 0.9F, 1.0F};
 constexpr render::Color kGhostLines{1.0F, 1.0F, 1.0F};
 constexpr render::Color kContactLines{1.0F, 0.02F, 0.02F};
 constexpr render::Color kHitLines{1.0F, 0.05F, 0.8F};
@@ -67,6 +68,7 @@ void CollisionView::update(const sim::Simulation& simulation, std::uint32_t view
     }
     const sim::Collisions collisions = simulation.get_collisions();
     update_ghosts(collisions.shapes);
+    std::erase_if(swept_, [](Ghost& each) { return --each.ticks_left <= 0; });
     std::vector<render::Instance> ground;
     std::vector<render::Instance> others;
     others.reserve(ghosts_.size() + collisions.shapes.size());
@@ -84,7 +86,13 @@ void CollisionView::update(const sim::Simulation& simulation, std::uint32_t view
         case sim::CollisionShape::Kind::Character:
             others.push_back(make_outline(each.shape, each.place, kCharacterLines));
             break;
+        case sim::CollisionShape::Kind::Hit:
+            add_swept(each);
+            break;
         }
+    }
+    for (const Ghost& each : swept_) {
+        others.push_back(make_outline(each.shape.shape, each.shape.place, kHitShapeLines));
     }
     std::erase_if(queries_, [](ShownQuery& each) { return --each.ticks_left <= 0; });
     for (const sim::Query& query : collisions.queries) {
@@ -116,6 +124,7 @@ void CollisionView::hide() {
     others_.reset();
     previous_.clear();
     ghosts_.clear();
+    swept_.clear();
     queries_.clear();
     release_unused_meshes();
 }
@@ -160,7 +169,9 @@ void CollisionView::update_ghosts(const std::vector<sim::CollisionShape>& shapes
     std::erase_if(ghosts_, [](const Ghost& each) { return each.ticks_left <= 0; });
     std::vector<sim::CollisionShape> gone;
     for (const sim::CollisionShape& before : previous_) {
-        if (std::ranges::none_of(shapes, [&](const sim::CollisionShape& each) {
+        // Hit shapes come and go with every swing.
+        if (before.kind != sim::CollisionShape::Kind::Hit &&
+            std::ranges::none_of(shapes, [&](const sim::CollisionShape& each) {
                 return is_same_object(each, before);
             })) {
             gone.push_back(before);
@@ -178,6 +189,16 @@ void CollisionView::update_ghosts(const std::vector<sim::CollisionShape>& shapes
     std::ranges::copy_if(shapes, std::back_inserter(previous_), [](const auto& each) {
         return each.kind != sim::CollisionShape::Kind::Ground;
     });
+}
+
+void CollisionView::add_swept(const sim::CollisionShape& shape) {
+    // One that stays in place needs a single outline.
+    std::erase_if(swept_, [&](const Ghost& each) {
+        const sim::ShapePlace& place = each.shape.place;
+        return is_same_object(each.shape, shape) && place.quaternion == shape.place.quaternion &&
+               measure_length(world::get_offset(place.position, shape.place.position)) == 0.0F;
+    });
+    swept_.push_back({.shape = shape, .ticks_left = kGhostTicks});
 }
 
 render::Instance CollisionView::make_outline(const sim::ShapeRef& shape,

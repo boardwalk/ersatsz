@@ -170,16 +170,20 @@ Destination get_destination(lua_State* L, int index) {
     luaL_error(L, "expected a place, or an object that will hold it");
 }
 
-// sim:find_near(self, metres)
-int find_near(lua_State* L) {
-    const Turn& turn = get_turn(L);
-    check_self(L, turn, 2);
-    const std::vector<ObjectId> ids = turn.find_near(static_cast<float>(luaL_checknumber(L, 3)));
+void push_objects(lua_State* L, const std::vector<ObjectId>& ids) {
     lua_createtable(L, static_cast<int>(ids.size()), 0);
     for (const auto [index, id] : std::views::enumerate(ids)) {
         push_object(L, id);
         lua_rawseti(L, -2, static_cast<int>(index) + 1);
     }
+}
+
+// sim:find_near(self, metres)
+int find_near(lua_State* L) {
+    const Turn& turn = get_turn(L);
+    check_self(L, turn, 2);
+    const std::vector<ObjectId> ids = turn.find_near(static_cast<float>(luaL_checknumber(L, 3)));
+    push_objects(L, ids);
     return 1;
 }
 
@@ -195,11 +199,7 @@ int get_offset_to(lua_State* L) {
 // sim:get_held(holder)
 int get_held_objects(lua_State* L) {
     const std::vector<ObjectId> ids = get_turn(L).get_held_objects(get_object(L, 2));
-    lua_createtable(L, static_cast<int>(ids.size()), 0);
-    for (const auto [index, id] : std::views::enumerate(ids)) {
-        push_object(L, id);
-        lua_rawseti(L, -2, static_cast<int>(index) + 1);
-    }
+    push_objects(L, ids);
     return 1;
 }
 
@@ -388,6 +388,27 @@ int measure_clear(lua_State* L) {
     return 1;
 }
 
+// sim:get_touches(self)
+int get_touches(lua_State* L) {
+    const std::vector<Touch> touches = get_body(L).get_touches();
+    lua_createtable(L, static_cast<int>(touches.size()), 0);
+    for (const auto& [index, touch] : std::views::enumerate(touches)) {
+        lua_createtable(L, 0, 2);
+        push_object(L, touch.id);
+        lua_setfield(L, -2, "object");
+        push_vector(L, touch.normal);
+        lua_setfield(L, -2, "normal");
+        lua_rawseti(L, -2, static_cast<int>(index) + 1);
+    }
+    return 1;
+}
+
+// sim:find_hits(self)
+int find_hits(lua_State* L) {
+    push_objects(L, get_body(L).find_hits());
+    return 1;
+}
+
 // sim:is_usable(object)
 int check_usable(lua_State* L) {
     push_truth(L, get_turn(L).is_usable(get_object(L, 2)));
@@ -442,7 +463,7 @@ int destroy_object(lua_State* L) {
     return 0;
 }
 
-constexpr std::array<ScriptFunction, 28> kFunctions = {
+constexpr std::array<ScriptFunction, 30> kFunctions = {
     ScriptFunction{
         .name = "find_near",
         .function = find_near,
@@ -557,6 +578,23 @@ constexpr std::array<ScriptFunction, 28> kFunctions = {
         .type = "(self: Sim, me: Handle, from: Place, offset: vector, radius: number) -> number",
         .about = "Returns how many metres a ball can move along an offset before it hits the\n"
                  "ground or a wall.",
+    },
+    ScriptFunction{
+        .name = "get_touches",
+        .function = get_touches,
+        .type = "(self: Sim, me: Handle) -> { Touch }",
+        .about = "Returns the characters and walking objects that the body touched in its last\n"
+                 "`move`.",
+    },
+    ScriptFunction{
+        .name = "find_hits",
+        .function = find_hits,
+        .type = "(self: Sim, me: Handle) -> { Object }",
+        .about =
+            "Returns the characters and walking objects that this object's hit shape touches,\n"
+            "lowest id first. The shape is a capsule of radius `me.hit_radius` around the\n"
+            "line from `me.hit_from` to `me.hit_to`, which are offsets from the feet. It\n"
+            "pushes nothing. Values set in this turn count from the next.",
     },
     ScriptFunction{
         .name = "get_place",

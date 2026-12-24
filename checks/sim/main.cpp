@@ -871,16 +871,24 @@ bool check_baddie() {
                      "ersatsz-simcheck: a baddie moves differently after loading a snapshot");
         good = false;
     }
-    static_cast<void>(simulation.remove_character(kWho));
-    simulation.add_character(kWho, world::add_offset(came.front().position, {0.0F, 3.0F, 0.0F}));
-    simulation.step({}, rules);
-    const bool there_yet = find_baddies(simulation).size() == 1;
-    for (int tick = 0; tick < 60; ++tick) {
-        simulation.step({}, rules);
-    }
-    if (!there_yet || !find_baddies(simulation).empty()) {
-        std::println(stderr, "ersatsz-simcheck: a baddie must disappear when a character lands on "
-                             "it, and only then");
+    // Beside it first, close enough to brush past, and then on its head.
+    float height = 0.0F;
+    const auto drop = [&](float east) {
+        static_cast<void>(simulation.remove_character(kWho));
+        const world::Position lands = find_baddies(simulation).front().position;
+        simulation.add_character(kWho, world::add_offset(lands, {east, 3.0F, 0.0F}));
+        for (int tick = 0; tick < 60 && !find_baddies(simulation).empty(); ++tick) {
+            simulation.step({}, rules);
+            height = world::get_offset(lands, simulation.get_character(kWho).feet).y;
+        }
+        return find_baddies(simulation).empty();
+    };
+    constexpr float kHead = 2.0F * (sim::kCharacterHalfHeight + sim::kCharacterRadius);
+    if (drop(0.75F) || !drop(0.0F) || std::abs(height - kHead) > 0.1F) {
+        std::println(stderr,
+                     "ersatsz-simcheck: a baddie must disappear when a character touches the top "
+                     "of its head, and only then; the feet were {:.2f} m up",
+                     static_cast<double>(height));
         good = false;
     }
     return good;

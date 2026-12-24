@@ -153,4 +153,9 @@ inline constexpr std::string_view kWalks = "walks";
 inline constexpr std::string_view kFacing = "facing";
 inline constexpr std::string_view kPortalsUsed = "portals_used";
 
+// The hit shape of an object with a body. See Hits in docs/simulation.md.
+inline constexpr std::string_view kHitFrom = "hit_from";
+inline constexpr std::string_view kHitTo = "hit_to";
+inline constexpr std::string_view kHitRadius = "hit_radius";
+
 } // namespace sim

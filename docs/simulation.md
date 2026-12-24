@@ -31,6 +31,7 @@ The camera and the interface are outside the simulation, and run on each client 
 
 - An object has an id that is never reused, a kind, an owner, a position and named values. The simulation stores values without interpreting them, apart from those named below.
 - `box` makes an object solid, and `walks` gives it a body like a character's. `facing` is the way a body faces, which a portal turns, and `portals_used` counts the portals it went through. Nothing collides with a character whose `flying` is true.
+- `hit_from`, `hit_to` and `hit_radius` give an object with a body a hit shape: a capsule around the line between two offsets from its feet. It pushes nothing. See Hits below.
 - An object either lies in the world, and belongs to the partition there, or is held by another object.
 - A player's character is an object of the kind `character`, with an id that the host chose. Scripts can read its values like any other object's. It always has a body, which a player's input moves. Only the host adds and removes it: a turn that gives or destroys a character is not applied.
 - Objects are never lost. One is made with an owner, given to another owner, or destroyed along with everything it holds. Nothing else ends it.
@@ -45,10 +46,19 @@ The camera and the interface are outside the simulation, and run on each client 
 - A script moves the body of its own object at once, so the move stays even if the turn's changes are not applied. Others see it from the next tick, and bodies collide with where others were when the tick began. `assets/kinds/shared/movement.luau` has walking, jumping and flying, for characters and for objects that walk. An object whose kind has no script does not move.
 - One object uses another with `sim:use`. The used object gets a turn of its own for its `used` function, right then.
 - `assets/kinds/character.luau` is the script of a player's character. It moves, finds the object in front that `use` would use, puts held objects down, and decides what each skill slot does.
-- Harm goes by message. A swing sends `hurt` to what is in front, and each kind decides in its next turn what that does to it.
+- Harm goes by message. The swing sends `hurt` to what it touches, and each kind decides in its next turn what that does to it.
 - A player's choices in a panel, such as dropping an object, are requests. The kind declares each one in `requests`, with the types of its values, and reads them with `sim:get_requests`. They come from other machines, which may send anything, so the host ignores all others and logs it once for each client. The script still has to check that a request makes sense, for example that the character holds the object.
 - An error in a script stops the program in every build, on the host and on clients, and the log says where it was. Scripts are part of the game, so an error is a bug, and the game cannot go on without what the script should have done. Asking about an object that is gone is not an error: its fields are nil.
 - Kinds share scripts in `assets/kinds/shared`, with `require("./shared/NAME")`.
+
+## Hits
+
+Whatever hurts goes through a shape in the physics engine, so that what hits is what the debug view shows.
+
+- **Hit shapes.** A script sets the three `hit_` values on its own object. At the end of each tick, the physics engine's shape is made again from them, at the object's new position, so a snapshot needs nothing more. In its next turn the script calls `sim:find_hits`, which returns the characters and walking objects that the shape touches. They are all where they were when the tick began, so the order of the turns does not matter. Without the values there is no shape.
+- **The swing** is a hit shape that `character.luau` sweeps across the front, one step a tick. Each step first measures how far the way is clear, and the blade ends there, so walls and doors stop it. On a slope it follows the ground. It remembers in `swing_hurt` what it has hurt, so one swing hurts each object once.
+- **Landing.** `sim:get_touches` returns what the body touched in its last move, with the direction of each touch. A character sends `landed_on` to whatever is below it, and a baddie is destroyed by that.
+- A script may still measure distances for other things, such as how far a baddie sees.
 
 ## Seeing what collides
 
@@ -59,6 +69,7 @@ The debug view `collisions` shows the outlines of everything that collides. Choo
 | Blue | the ground and pieces |
 | Orange | solid objects, such as doors |
 | Yellow | characters and walking objects |
+| Cyan | for a second: hit shapes, such as the swing, at every place they were |
 | Red | where a character touches something, with a line in the direction it is pushed |
 | Pink | a test by a script, such as looking for the ground, up to what it hit |
 | Purple | a test that hit nothing |
@@ -68,7 +79,7 @@ The debug view `collisions` shows the outlines of everything that collides. Choo
 - Flying characters are missing, because nothing collides with them.
 - The physics engine keeps characters 2 cm away from what they touch, so they float by that much.
 - Tests stay for a second, but one that is repeated in every tick, such as for the ground, only shows the last. Only the ones made in a tick are shown, not the camera's. All tests go through `sim::Queries`, which remembers them, and lint fails if other code asks the physics engine directly.
-- Distances that a script computes by itself are not shapes, so they are not shown. That includes the reach of the swing and landing on a baddie's head, for now.
+- Distances that a script computes by itself are not shapes, so they are not shown, such as how far a baddie sees.
 
 ## Columns
 

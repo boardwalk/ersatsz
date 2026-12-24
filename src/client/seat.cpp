@@ -24,7 +24,6 @@ namespace {
 const logging::Tag kLog("client.seat");
 
 constexpr render::Color kNose{0.80F, 0.95F, 0.80F};
-constexpr render::Color kBlade{0.92F, 0.92F, 0.96F};
 // The name of the control that says where the camera points.
 constexpr std::string_view kCameraControl = "camera";
 constexpr render::Color kShadow{0.012F, 0.012F, 0.016F};
@@ -664,8 +663,7 @@ std::vector<render::Instance> Seat::create_other_characters(const world::Positio
         const world::Position feet =
             jumped ? other.latest.feet
                    : world::add_offset(other.previous.feet, step * std::min(tick_fraction_, 1.0F));
-        instances.append_range(create_body_instances(view, feet, other.latest.facing, other.color,
-                                                     get_swing_progress(other.id)));
+        instances.append_range(create_body_instances(view, feet, other.latest.facing, other.color));
     }
     return instances;
 }
@@ -1010,22 +1008,6 @@ std::vector<render::Instance> Seat::create_portal_instances(const world::Positio
     return instances;
 }
 
-// A capsule, and a nose that shows the facing.
-std::optional<float> Seat::get_swing_progress(sim::ObjectId id) const {
-    const sim::Simulation& simulation = connection_->get_simulation();
-    const auto read = [&](std::string_view name) {
-        const sim::Value* value = simulation.get_value(id, name);
-        const double* number = value != nullptr ? std::get_if<double>(value) : nullptr;
-        return number != nullptr ? static_cast<float>(*number) : 0.0F;
-    };
-    const float tick = read("swing");
-    const float length = read("swing_length");
-    if (tick <= 0.0F || length <= 0.0F) {
-        return std::nullopt;
-    }
-    return std::clamp((tick - 1.0F + tick_fraction_) / length, 0.0F, 1.0F);
-}
-
 namespace {
 
 // Turns the x axis to a direction along the ground, using half-angle formulas.
@@ -1037,16 +1019,17 @@ render::Quat make_turn(world::Vec3 way) {
 
 } // namespace
 
+// A capsule, and a nose that shows the facing.
 std::vector<render::Instance> Seat::create_body_instances(const world::Position& view,
                                                           const world::Position& feet,
-                                                          world::Vec3 facing, render::Color color,
-                                                          std::optional<float> swing) const {
+                                                          world::Vec3 facing,
+                                                          render::Color color) const {
     const render::Vec3 at = convert_to_render(world::get_offset(view, feet));
     const render::Vec3 whole(1.0F, 1.0F, 1.0F);
     const render::Vec3 middle = at + convert_to_render(kMiddle);
     const render::Vec3 nose =
         at + (convert_to_render(facing) * 0.36F) + render::Vec3(0.0F, 1.2F, 0.0F);
-    std::vector<render::Instance> instances = {
+    return {
         {
             .mesh = capsule_,
             .transform = render::make_transform(middle, {}, whole),
@@ -1058,22 +1041,6 @@ std::vector<render::Instance> Seat::create_body_instances(const world::Position&
             .color = kNose,
         },
     };
-    if (swing) {
-        // A blade that sweeps across the front, a third of a turn in all. The
-        // cube is two metres wide.
-        constexpr float kSweep = 2.1F;
-        const float angle = (*swing - 0.5F) * kSweep;
-        const world::Vec3 way((facing.x * std::cos(angle)) - (facing.z * std::sin(angle)), 0.0F,
-                              (facing.x * std::sin(angle)) + (facing.z * std::cos(angle)));
-        instances.push_back({
-            .mesh = cube_,
-            .transform = render::make_transform(at + (convert_to_render(way) * 1.4F) +
-                                                    render::Vec3(0.0F, 0.9F, 0.0F),
-                                                make_turn(way), {0.9F, 0.03F, 0.07F}),
-            .color = kBlade,
-        });
-    }
-    return instances;
 }
 
 // Builds instances with `parts` for this frame and the last, so that they
@@ -1119,8 +1086,8 @@ std::vector<render::Instance>
 Seat::create_character_parts(const world::Position& view,
                              const sim::CharacterView& character) const {
     const render::Vec3 feet = convert_to_render(world::get_offset(view, character.feet));
-    std::vector<render::Instance> instances = create_body_instances(
-        view, character.feet, character.facing, kCharacterColor, get_swing_progress(character_id_));
+    std::vector<render::Instance> instances =
+        create_body_instances(view, character.feet, character.facing, kCharacterColor);
     constexpr float kFrom = 0.3F;
     const world::Position knee = world::add_offset(character.feet, {0.0F, kFrom, 0.0F});
     if (const std::optional<float> drop =

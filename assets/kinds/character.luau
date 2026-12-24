@@ -1,6 +1,6 @@
 -- A player's character. It reads its player's controls, moves, uses and drops
--- objects, and swings. The skill in slot 1 is the swing, which hurts whatever
--- is in front.
+-- objects, and swings. The skill in slot 1 is the swing, a blade that sweeps
+-- across the front and hurts what it touches.
 
 local types = require("@sim")
 local movement = require("./shared/movement")
@@ -10,8 +10,12 @@ type Character = movement.Moving & {
     usable: types.Object?,
     -- The tick of the swing that it is in, from 1, while it swings.
     swing: number?,
-    -- The number of ticks that the swing lasts.
-    swing_length: number?,
+    -- The ids that this swing has hurt, with a space before and after each.
+    swing_hurt: string?,
+    -- The shape of the blade while it is out. See `find_hits`.
+    hit_from: vector?,
+    hit_to: vector?,
+    hit_radius: number?,
     -- The direction on the ground, the player's own turning of the camera and
     -- the angle of the stick when the push began, in radians.
     steer_way: number?,
@@ -44,11 +48,23 @@ local DROP_OVER = 0.8
 local DROP_STEP = 1.0
 
 local SWING_TICKS = 18 -- 0.3 seconds
-local HIT_TICK = 6 -- the tick of the swing that hurts
-local SWING_REACH = 2.5 -- metres
-local SWING_HEIGHT = 1.5 -- metres above or below
-local SWING_SIDE = 0.5 -- the cosine of the angle to either side: 60 degrees
-local TOUCHING = 0.6 -- metres: this near counts from any side
+-- The blade is out from this tick of the swing to this one.
+local BLADE_FIRST = 3
+local BLADE_LAST = 10
+-- It sweeps from this angle on one side of the front to the other.
+local BLADE_SIDE = math.rad(60)
+-- In metres. The length is from the middle of the character, without the
+-- rounded end.
+local BLADE_HEIGHT = 0.8
+local BLADE_START = 0.3
+local BLADE_LENGTH = 1.8
+local BLADE_RADIUS = 0.35
+-- The size of the ball that looks for walls. It has to be thinner than the
+-- character, who can stand against one.
+local BLADE_CLEAR = 0.2
+
+-- A touch counts as landing on something if its normal points up this much.
+local LANDED = 0.5
 
 -- Returns an angle between -pi and pi.
 local function wrap_angle(angle: number): number
@@ -159,19 +175,36 @@ local function drop(self: Self, sim: types.Sim, held: types.Object?)
     end
 end
 
-local function is_in_front(facing: vector, to: vector): boolean
-    local along = math.sqrt(to.x * to.x + to.z * to.z)
-    if math.abs(to.y) > SWING_HEIGHT then
-        return false
+-- Moves the blade to its place for a tick of the swing, along the ground and no
+-- further than the first wall.
+local function move_blade(self: Self, sim: types.Sim, tick: number)
+    local feet = sim:get_place(self)
+    if not feet then
+        return
     end
-    return along < TOUCHING or (to.x * facing.x + to.z * facing.z) / along >= SWING_SIDE
+    local done = (tick - BLADE_FIRST) / (BLADE_LAST - BLADE_FIRST)
+    local angle = (2 * done - 1) * BLADE_SIDE
+    local facing = self.facing or EAST
+    local cos, sin = math.cos(angle), math.sin(angle)
+    local way = vector.create(facing.x * cos - facing.z * sin, 0, facing.x * sin + facing.z * cos)
+    local up = sim:get_ground_normal(self)
+    way = vector.normalize(way - up * vector.dot(way, up))
+    local middle = vector.create(0, BLADE_HEIGHT, 0)
+    local from = sim:add_offset(feet, middle)
+    local length = sim:measure_clear(self, from, way * BLADE_LENGTH, BLADE_CLEAR)
+    self.hit_from = middle + way * math.min(BLADE_START, length)
+    self.hit_to = middle + way * length
+    self.hit_radius = BLADE_RADIUS
 end
 
-local function send_hurt_in_front(self: Self, sim: types.Sim)
-    local facing = self.facing or EAST
-    for _, other in sim:find_near(self, SWING_REACH) do
-        if other.kind ~= "character" and is_in_front(facing, sim:get_offset(self, other)) then
+-- Hurts whatever the blade touches, once in each swing.
+local function send_hurt_to_touched(self: Self, sim: types.Sim)
+    for _, other in sim:find_hits(self) do
+        local name = `{other} `
+        local hurt = self.swing_hurt or " "
+        if other.kind ~= "character" and not string.find(hurt, " " .. name, 1, true) then
             sim:send(other, "hurt")
+            self.swing_hurt = hurt .. name
         end
     end
 end
@@ -181,18 +214,32 @@ local function step_swing(self: Self, sim: types.Sim)
     if swing == nil then
         if sim:is_pressed(self, "slot_1") then
             self.swing = 1
-            self.swing_length = SWING_TICKS
         end
         return
     end
-    if swing == HIT_TICK then
-        send_hurt_in_front(self, sim)
+    send_hurt_to_touched(self, sim)
+    local tick = swing + 1
+    if tick >= BLADE_FIRST and tick <= BLADE_LAST then
+        move_blade(self, sim, tick)
+    elseif self.hit_radius then
+        self.hit_from = nil
+        self.hit_to = nil
+        self.hit_radius = nil
     end
-    if swing >= SWING_TICKS then
-        self.swing = nil
-        self.swing_length = nil
+    if tick <= SWING_TICKS then
+        self.swing = tick
     else
-        self.swing = swing + 1
+        self.swing = nil
+        self.swing_hurt = nil
+    end
+end
+
+-- Tells whatever it stands on. Most kinds ignore it.
+local function report_landing(self: Self, sim: types.Sim)
+    for _, touch in sim:get_touches(self) do
+        if touch.normal.y > LANDED then
+            sim:send(touch.object, "landed_on")
+        end
     end
 end
 
@@ -220,13 +267,17 @@ local character: types.Kind<Character> = {
         if faced and sim:is_pressed(self, "use") then
             sim:use(faced)
         end
-        step_swing(self, sim)
         movement.step(self, sim, {
             push = get_push(self, sim),
             jump = sim:is_held(self, "jump"),
             jump_pressed = sim:is_pressed(self, "jump"),
             down = sim:is_held(self, "down"),
         })
+        -- After moving, because the blade starts from the new place.
+        step_swing(self, sim)
+        if not self.flying then
+            report_landing(self, sim)
+        end
     end,
 }
 

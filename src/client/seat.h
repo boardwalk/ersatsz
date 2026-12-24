@@ -149,10 +149,7 @@ private:
     create_portal_instances(const world::Position& view) const;
     [[nodiscard]] std::vector<render::Instance>
     create_body_instances(const world::Position& view, const world::Position& feet,
-                          world::Vec3 facing, render::Color color = kCharacterColor,
-                          std::optional<float> swing = std::nullopt) const;
-    // Returns how far through its swing a character is, from 0 to 1.
-    [[nodiscard]] std::optional<float> get_swing_progress(sim::ObjectId id) const;
+                          world::Vec3 facing, render::Color color = kCharacterColor) const;
     template <typename Parts>
     [[nodiscard]] std::vector<render::Instance> create_moving_instances(const Parts& parts) const;
     [[nodiscard]] float get_opacity_from(const world::Position& eye) const;

@@ -4,10 +4,15 @@
 #include "world/position.h"
 
 #include <optional>
+#include <vector>
 
-// The body of a character or walking object, as the script that moves it sees
-// it. Queries only find things that never move.
+// The body of a character or walking object, for the script that moves it.
 namespace sim {
+
+struct Touch {
+    ObjectId id = 0;
+    world::Vec3 normal; // away from the other body
+};
 
 class Body {
 public:
@@ -18,8 +23,7 @@ public:
     Body(Body&&) = delete;
     Body& operator=(Body&&) = delete;
 
-    // Of its feet.
-    [[nodiscard]] virtual world::Position get_position() const = 0;
+    [[nodiscard]] virtual world::Position get_position() const = 0; // of its feet
     // Goes through anything.
     virtual void set_position(const world::Position& position) = 0;
 
@@ -45,6 +49,11 @@ public:
     // Returns how far a ball can move along `offset` before it hits something.
     [[nodiscard]] virtual float measure_clear_distance(const world::Position& from,
                                                        world::Vec3 offset, float radius) const = 0;
+
+    // From its last move.
+    [[nodiscard]] virtual std::vector<Touch> get_touches() const = 0;
+    // Those its hit shape touched when the tick began.
+    [[nodiscard]] virtual std::vector<ObjectId> find_hits() const = 0;
 };
 
 // Finds the bodies that turns may move.

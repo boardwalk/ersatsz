@@ -4,18 +4,16 @@
 #include "sim/body.h"
 #include "sim/convert.h"
 #include "sim/hash.h"
+#include "sim/hit_shapes.h"
+#include "sim/nearby_characters.h"
 #include "sim/queries.h"
 #include "sim/shared_shapes.h"
 
 #include "physics/layers.h"
 
-#include <Jolt/Geometry/RayAABox.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
-#include <Jolt/Physics/Collision/CollideShape.h>
-#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
-#include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -97,89 +95,6 @@ struct CharacterMotion {
     CharacterId id = 0;
     world::Position feet;
     world::Vec3 velocity;
-};
-
-// Like Jolt's CharacterVsCharacterCollisionSimple, but it skips the character
-// itself by id, because a copy of it is in the list.
-class NearbyCharacters final : public JPH::CharacterVsCharacterCollision {
-public:
-    void CollideCharacter(const JPH::CharacterVirtual* character, JPH::RMat44Arg transform,
-                          const JPH::CollideShapeSettings& base_settings, JPH::RVec3Arg base,
-                          JPH::CollideShapeCollector& collector) const override {
-        const JPH::Mat44 own_transform = transform.PostTranslated(-base).ToMat44();
-        const JPH::Shape* shape = character->GetShape();
-        JPH::CollideShapeSettings settings = base_settings;
-        const JPH::AABox bounds = shape->GetWorldSpaceBounds(own_transform, JPH::Vec3::sOne());
-        for (const JPH::CharacterVirtual* other : characters) {
-            if (other->GetID() == character->GetID() || collector.ShouldEarlyOut()) {
-                continue;
-            }
-            const JPH::Mat44 other_transform =
-                other->GetCenterOfMassTransform().PostTranslated(-base).ToMat44();
-            settings.mMaxSeparationDistance =
-                base_settings.mMaxSeparationDistance + other->GetCharacterPadding();
-            JPH::AABox other_bounds =
-                other->GetShape()->GetWorldSpaceBounds(other_transform, JPH::Vec3::sOne());
-            other_bounds.ExpandBy(JPH::Vec3::sReplicate(settings.mMaxSeparationDistance));
-            if (!bounds.Overlaps(other_bounds)) {
-                continue;
-            }
-            collector.SetUserData(reinterpret_cast<JPH::uint64>(other)); // NOLINT
-            JPH::CollisionDispatch::sCollideShapeVsShape(
-                shape, other->GetShape(), JPH::Vec3::sOne(), JPH::Vec3::sOne(), own_transform,
-                other_transform, JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(), settings,
-                collector);
-        }
-        collector.SetUserData(0);
-    }
-
-    void CastCharacter(const JPH::CharacterVirtual* character, JPH::RMat44Arg transform,
-                       JPH::Vec3Arg direction, const JPH::ShapeCastSettings& base_settings,
-                       JPH::RVec3Arg base, JPH::CastShapeCollector& collector) const override {
-        const JPH::Mat44 own_transform = transform.PostTranslated(-base).ToMat44();
-        const JPH::ShapeCast cast(character->GetShape(), JPH::Vec3::sOne(), own_transform,
-                                  direction);
-        const JPH::Vec3 middle = cast.mShapeWorldBounds.GetCenter();
-        const JPH::Vec3 extent = cast.mShapeWorldBounds.GetExtent() +
-                                 JPH::Vec3::sReplicate(base_settings.mExtraConvexRadius);
-        JPH::ShapeCastSettings settings = base_settings;
-        for (const JPH::CharacterVirtual* other : characters) {
-            if (other->GetID() == character->GetID() || collector.ShouldEarlyOut()) {
-                continue;
-            }
-            const JPH::Mat44 other_transform =
-                other->GetCenterOfMassTransform().PostTranslated(-base).ToMat44();
-            settings.mExtraConvexRadius =
-                base_settings.mExtraConvexRadius + other->GetCharacterPadding();
-            JPH::AABox other_bounds =
-                other->GetShape()->GetWorldSpaceBounds(other_transform, JPH::Vec3::sOne());
-            other_bounds.ExpandBy(extent + JPH::Vec3::sReplicate(other->GetCharacterPadding()));
-            if (!JPH::RayAABoxHits(middle, direction, other_bounds.mMin, other_bounds.mMax)) {
-                continue;
-            }
-            collector.SetUserData(reinterpret_cast<JPH::uint64>(other)); // NOLINT
-            JPH::CollisionDispatch::sCastShapeVsShapeWorldSpace(
-                cast, settings, other->GetShape(), JPH::Vec3::sOne(), {}, other_transform,
-                JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(), collector);
-        }
-        collector.SetUserData(0);
-    }
-
-    std::vector<const JPH::CharacterVirtual*> characters;
-};
-
-class NoPushListener final : public JPH::CharacterContactListener {
-public:
-    void OnCharacterContactAdded(const JPH::CharacterVirtual* /*character*/,
-                                 const JPH::CharacterContact& /*contact*/,
-                                 JPH::CharacterContactSettings& settings) override {
-        settings.mCanPushCharacter = false;
-    }
-    void OnCharacterContactPersisted(const JPH::CharacterVirtual* /*character*/,
-                                     const JPH::CharacterContact& /*contact*/,
-                                     JPH::CharacterContactSettings& settings) override {
-        settings.mCanPushCharacter = false;
-    }
 };
 
 std::string save_body(const JPH::CharacterVirtual& body) {
@@ -338,19 +253,17 @@ public:
         for (const JPH::BodyID id : ids) {
             const JPH::BodyLockRead lock(physics_.GetBodyLockInterfaceNoLock(), id);
             const JPH::Body& body = lock.GetBody();
-            const auto solid = std::ranges::find(solid_bodies_, id);
-            const bool is_object = solid != solid_bodies_.end();
+            const auto [kind, object] = describe_body(id);
             const CollisionShape shape{
-                .kind = is_object ? CollisionShape::Kind::Object : CollisionShape::Kind::Ground,
-                .id = is_object
-                          ? solid_boxes_[static_cast<std::size_t>(solid - solid_bodies_.begin())].id
-                          : 0,
+                .kind = kind,
+                .id = object,
                 .shape = make_shape_ref(body.GetShape()),
                 .place = get_place(body.GetCenterOfMassTransform()),
             };
             // Columns next to each other share their ground and objects.
             if (std::ranges::none_of(before, [&](const CollisionShape& each) {
-                    return is_object ? each.id == shape.id : each.shape == shape.shape;
+                    return each.kind == shape.kind && each.id == shape.id &&
+                           (shape.id != 0 || each.shape == shape.shape);
                 })) {
                 found.shapes.push_back(shape);
             }
@@ -445,6 +358,19 @@ public:
         }
     }
 
+    void update_hit_shapes(const Objects& objects) {
+        hit_shapes_.clear();
+        for (const Character& character : characters_) {
+            const auto get = [&](std::string_view name) {
+                return objects.get_value(character.id, name);
+            };
+            if (const std::optional<HitShape> shape =
+                    make_hit_shape(character.id, get(kHitFrom), get(kHitTo), get(kHitRadius))) {
+                hit_shapes_.add(*shape, character.body->GetPosition());
+            }
+        }
+    }
+
     // Finds its character each time, because the list of them changes.
     class CharacterBody final : public Body {
     public:
@@ -504,6 +430,12 @@ public:
         [[nodiscard]] float measure_clear_distance(const world::Position& from, world::Vec3 offset,
                                                    float radius) const override {
             return partition_.measure_clear_distance(from, offset, radius);
+        }
+        [[nodiscard]] std::vector<Touch> get_touches() const override {
+            return partition_.get_touches(get_character());
+        }
+        [[nodiscard]] std::vector<ObjectId> find_hits() const override {
+            return partition_.hit_shapes_.find_touched(id_, partition_.nearby_bodies_);
         }
 
     private:
@@ -585,6 +517,33 @@ public:
     }
 
 private:
+    [[nodiscard]] std::pair<CollisionShape::Kind, ObjectId> describe_body(JPH::BodyID body) const {
+        if (const ObjectId id = hit_shapes_.find_object(body); id != 0) {
+            return {CollisionShape::Kind::Hit, id};
+        }
+        const auto solid = std::ranges::find(solid_bodies_, body);
+        if (solid == solid_bodies_.end()) {
+            return {CollisionShape::Kind::Ground, 0};
+        }
+        const auto index = static_cast<std::size_t>(solid - solid_bodies_.begin());
+        return {CollisionShape::Kind::Object, solid_boxes_[index].id};
+    }
+
+    [[nodiscard]] std::vector<Touch> get_touches(const Character& character) const {
+        std::vector<Touch> touches;
+        for (const JPH::CharacterContact& contact : character.body->GetActiveContacts()) {
+            // Jolt's ids are shorter than ours, so look for the copy with this one.
+            const auto other = std::ranges::find_if(nearby_bodies_, [&](const auto& each) {
+                return each.second->GetID() == contact.mCharacterIDB;
+            });
+            if (contact.mHadCollision && other != nearby_bodies_.end()) {
+                touches.push_back(
+                    {.id = other->first, .normal = convert_from_jolt(contact.mContactNormal)});
+            }
+        }
+        return touches;
+    }
+
     [[nodiscard]] ShapePlace get_place(JPH::RMat44Arg transform) const {
         const JPH::Quat turn = transform.GetQuaternion();
         return {
@@ -781,6 +740,7 @@ private:
     // Copies of the characters nearby, as they were when the tick began.
     std::map<CharacterId, JPH::Ref<JPH::CharacterVirtual>> nearby_bodies_;
     NearbyCharacters nearby_characters_;
+    HitShapes hit_shapes_{physics_};
     NoPushListener no_push_listener_;
 
     // The chunks that have ground now.
@@ -1258,6 +1218,7 @@ private:
         }
         for (const auto& [column, partition] : partitions_) {
             partition->set_solid_boxes(objects_.find_solid_boxes(column));
+            partition->update_hit_shapes(objects_);
         }
     }
 

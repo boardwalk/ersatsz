@@ -340,6 +340,10 @@ export type Where = Place | Handle
 -- A message, with its values by name. They are not type-checked.
 export type Message = { read what: string, read from: Object?, read [string]: any }
 
+-- Another object's body that this one touches. The normal has a length of 1 and
+-- points towards this one, so it points up if this one is on top.
+export type Touch = { read object: Object, read normal: vector }
+
 -- The values of a request, each with the name of its type.
 export type RequestValues = {
     [string]: "boolean" | "number" | "string" | "vector" | "object",
