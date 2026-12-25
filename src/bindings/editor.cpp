@@ -421,9 +421,6 @@ bool Editor::handle(const SDL_Event& event) {
     const timing::Time when = get_event_time(event);
     switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
-        if (event.key.scancode == SDL_SCANCODE_ESCAPE) {
-            return false;
-        }
         return event.key.repeat || event.key.scancode == SDL_SCANCODE_F1 ||
                handle_press(listening, static_cast<Button>(event.key.scancode), when);
     case SDL_EVENT_KEY_UP:

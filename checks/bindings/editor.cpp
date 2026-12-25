@@ -209,12 +209,17 @@ void check_binding_buttons() {
 void check_other_devices() {
     Editing keys("keyboard", "field", "leap");
     keys.ask(interface::Bind{.which = 1});
-    expect(!keys.handle(make_key_event(SDL_SCANCODE_ESCAPE, true)) &&
-               keys.handle(make_key_event(SDL_SCANCODE_F1, true)) &&
+    expect(keys.handle(make_key_event(SDL_SCANCODE_ESCAPE, true)) &&
+               keys.handle(make_key_event(SDL_SCANCODE_ESCAPE, false)) &&
+               write_bindings(kLeap) == "pad:south | key:escape",
+           "Escape can be bound");
+    keys.ask(interface::ResetControl{});
+    keys.ask(interface::Bind{.which = 1});
+    expect(keys.handle(make_key_event(SDL_SCANCODE_F1, true)) &&
                !keys.handle(make_button_event(SDL_GAMEPAD_BUTTON_SOUTH, true)) &&
                !keys.handle(make_motion_event(50.0F)),
-           "the editor lets Escape, other devices and mouse movement through, and takes F1 without "
-           "binding it");
+           "the editor lets other devices and mouse movement through, and takes F1 without binding "
+           "it");
     keys.wait(5 * kSecond);
     expect(!keys.get_edited().asked.empty(),
            "the editor still waits for a button after five seconds");

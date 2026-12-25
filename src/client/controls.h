@@ -11,7 +11,7 @@ namespace client {
 inline const bindings::Layer kWindowLayer("window", "Always available.");
 // F1 always opens the menu too, whatever is bound here.
 inline const bindings::Action kShowMenu(kWindowLayer, "show_menu", bindings::Kind::Button,
-                                        {"pad:start"},
+                                        {"pad:start", "key:escape"},
                                         "open or close the menu; F1 always works too");
 inline const bindings::Action kTakeScreenshot(kWindowLayer, "take_screenshot",
                                               bindings::Kind::Button, {"key:f12"},

@@ -40,6 +40,18 @@ bool send_to_interface(interface::Host* host, const Stage& stage, const SDL_Even
     return given && host->handle_event(*given);
 }
 
+// Returns whether the interface used the action. Escape goes to an open window
+// first, which goes back.
+bool send_action(interface::Host* host, const Stage& stage, const SDL_Event& event,
+                 const bindings::Action& action) {
+    if (host == nullptr || !stage.can_interface_take(event)) {
+        return false;
+    }
+    const bool is_escape = event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE;
+    return (is_escape && send_to_interface(host, stage, event)) ||
+           host->handle_event({.kind = "action", .name = action.get_key(), .text = ""});
+}
+
 // Saves the setting too.
 void set_fullscreen(bool on) {
     if (on == kFullscreen.get()) {
@@ -142,11 +154,8 @@ bool WindowControls::handle_presses(interface::Host* host, const Stage& stage,
         } else if (press.action == &kToggleFullscreen) {
             requests.toggle_fullscreen = true;
             used = true;
-        } else if ((press.action == &kShowMenu || press.action == &kCloseInventory) &&
-                   host != nullptr && stage.can_interface_take(device.last_event)) {
-            used = host->handle_event(
-                       {.kind = "action", .name = press.action->get_key(), .text = ""}) ||
-                   used;
+        } else if (press.action == &kShowMenu || press.action == &kCloseInventory) {
+            used = send_action(host, stage, device.last_event, *press.action) || used;
         }
     }
     return used;

@@ -14,8 +14,8 @@
 #include <vector>
 
 // The controls screen. The interface draws it and sends requests, but while a
-// new button is being chosen, the editor gets the events first. Escape and F1
-// cannot be bound, because they open and close the screen.
+// new button is being chosen, the editor gets the events first. F1 cannot be
+// bound, because it always opens the menu.
 namespace bindings {
 
 class Editor {
