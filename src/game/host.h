@@ -193,6 +193,10 @@ private:
     void finish_site(std::uint32_t number);
     void load_sites_near(const world::Position& at);
     void load_sites_near_players();
+    // Creates what the world places in the columns near players, if they are new or
+    // were forgotten.
+    void fill_bare_columns();
+    [[nodiscard]] bool fill_column(world::Sector column);
     // Sends each client the sites that its players can see.
     void send_sites();
     void send_sites_to(session::ClientId client, ClientSites& sites);

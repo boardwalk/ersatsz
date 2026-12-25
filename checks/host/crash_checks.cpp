@@ -1,14 +1,11 @@
 #include "crash_checks.h"
 
 #include "far.h"
+#include "older_world.h"
 
 #include "common/check.h"
 #include "game/host.h"
 #include "game/messages.h"
-#include "game/world_time.h"
-#include "record/cbor.h"
-#include "record/fields.h"
-#include "record/value.h"
 #include "session/server.h"
 #include "sim/ids.h"
 #include "sim/object.h"
@@ -95,22 +92,10 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
             host.run_tick();
         }
     }
-    std::uint64_t closed_at = 0;
-    {
-        // Pretend that it was closed an hour ago.
-        const auto store = store::Store::open(keep / "world");
-        const std::optional<std::string> bytes = store ? (*store)->get("world/time") : std::nullopt;
-        const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
-        game::SavedTime time;
-        if (!value || !record::read_value(*value, time)) {
-            expect(false, "a world saves its time");
-            return;
-        }
-        closed_at = time.tick;
-        time.saved_at -= 3600;
-        store::Batch batch;
-        batch.put("world/time", record::write_cbor(record::make_value(time)));
-        (*store)->write(std::move(batch));
+    const std::optional<std::uint64_t> closed_at = make_world_older(keep, 3600);
+    if (!closed_at) {
+        expect(false, "a world saves its time");
+        return;
     }
     std::optional<game::OpenedWorld> again = open();
     if (!again) {
@@ -120,7 +105,7 @@ void check_world_time(const std::shared_ptr<const land::MapLand>& map,
     session::Server host(
         game::create_host(std::move(again->level), std::move(again->state), map, false));
     const std::uint64_t now = host.get_simulation().get_tick();
-    expect(closed_at == kPlayed && now >= closed_at + kHour && now < closed_at + (2 * kHour),
+    expect(*closed_at == kPlayed && now >= kPlayed + kHour && now < kPlayed + (2 * kHour),
            "the time of a world goes on while it is closed");
     // A distant client starts with a tick this high.
     Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 4});

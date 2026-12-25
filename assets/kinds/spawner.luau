@@ -48,7 +48,13 @@ local spawner: types.Kind<Spawner> = {
         if self.due and sim:get_world_time() < self.due then
             return
         end
-        self.made = sim:make(self.makes, place, { walks = true, home = place, site = self.site })
+        self.made = sim:make(self.makes, place, {
+            walks = true,
+            home = place,
+            site = self.site,
+            made_by = self,
+            made_at = place,
+        })
         self.due = nil
     end,
 }

@@ -28,6 +28,8 @@ metadata:
 
 **Step 2 built the same day, dropped items decay** (`decays_at` and `get_decay_time`, docs/simulation.md, Objects). "Never" is `math.huge`. A baddie's body uses the same value instead of its own timer. Outside a saved world, a leaving player's keys used to be put back by the host; removed, as locks bring them back. No kind of the game has a `get_decay_time` yet. World format 24.
 
-**Next, in order:** forgetting columns; the chest (20 coins straight into the pile, baddies down to 1, one beside the exit and one in each dead end without a key, refills after 10 minutes); then layouts and rooms, to be talked through with the user first.
+**Step 3 built the same day, forgetting columns** (docs/saved-world.md, Forgetting). The host sends a site's objects again to a column that is "bare" (new or forgotten) when a player comes near. Found while building: columns are forgotten one by one, so a maker (lock, spawner) can be new while its old key or baddie lies in the next column; what they make knows its maker and goes with it (`shared/made.luau`). World format 25.
+
+**Next, in order:** the chest (20 coins straight into the pile, baddies down to 1, one beside the exit and one in each dead end without a key, refills after 10 minutes); then layouts and rooms, to be talked through with the user first.
 
 See [[game-planner]], [[placements]], [[work-out-of-frames]].

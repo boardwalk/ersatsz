@@ -2,6 +2,7 @@
 
 #include "expect.h"
 #include "game/object_messages.h"
+#include "sim/ids.h"
 #include "sim/input.h"
 #include "sim/sim.h"
 #include "world/level.h"
@@ -9,7 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -76,6 +77,19 @@ public:
     }
     void take_key() {
         use_from(kKey, 1.0F);
+    }
+    // Adds an object whose maker is gone, and was a distance away from here.
+    void add_orphan(std::string kind, float maker_east) {
+        const game::PartitionMessage message = game::make_object_message(
+            std::move(kind), get_place(kAway),
+            {
+                {"lock", 0.0},
+                {"made_at", get_place(maker_east)},
+                {"made_by", sim::ObjectRef{.id = sim::IdAllocator::kFirstId + 1'000'000}},
+                {"walks", true},
+            });
+        simulation_.send_to_partition(message.at, message.name, message.values);
+        step(4);
     }
     void remove_site() {
         simulation_.send_to_partition(start_, "remove_site_objects", {{"site", kSite}});
@@ -164,10 +178,25 @@ void check_far_side(Expect& expect) {
     expect(hall.has_objects(0, 0, 1), "a door that opens from its far side uses up a key");
 }
 
+// A maker that was forgotten makes everything again, so what it made before must
+// go. While it may only be asleep, that must stay.
+void check_left_over(Expect& expect) {
+    for (const char* kind : {"key", "baddie"}) {
+        Hall hall;
+        const std::size_t before = hall.count_lying(kind);
+        hall.add_orphan(kind, 2000.0F);
+        expect(hall.count_lying(kind) == before + 1,
+               "an object goes when its maker may only be asleep");
+        hall.add_orphan(kind, 20.0F);
+        expect(hall.count_lying(kind) == before + 1, "an object stays without its maker");
+    }
+}
+
 } // namespace
 
 bool check_locks() {
     Expect expect;
+    check_left_over(expect);
     check_key(expect);
     check_far_side(expect);
     return expect.is_good();

@@ -54,8 +54,8 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
     return messages;
 }
 
-// Starts with the site's own object, which watches who enters and leaves
-// (assets/kinds/site.luau).
+// Starts with the site's own object (assets/kinds/site.luau). Objects that are not
+// the dungeon's have an index below zero.
 [[nodiscard]] inline std::vector<PartitionMessage>
 make_object_messages(const places::PlacedSite& site) {
     const world::Box& envelope = site.placement.site.envelope;
@@ -66,6 +66,7 @@ make_object_messages(const places::PlacedSite& site) {
     messages.push_back(make_object_message("site", low,
                                            {
                                                {"exit", world::get_offset(low, exit)},
+                                               {"index", -1.0},
                                                {"site", number},
                                                {"size", world::convert_to_metres(envelope.size)},
                                            }));
@@ -89,6 +90,7 @@ make_object_messages(const places::PlacedSite& site) {
     sim::Values values;
     sim::set_value(values, sim::kBox, world::Vec3(kWidth, kHeight + kDepth, kWidth));
     sim::set_value(values, "site", static_cast<double>(site.number));
+    sim::set_value(values, "index", -2.0);
     const world::Vec3 up(0.0F, ground - kDepth, 0.0F);
     return make_object_message("bind_point", world::normalize(world::add_offset(corner, up)),
                                std::move(values));

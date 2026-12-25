@@ -99,7 +99,7 @@ from tools.toolchain import (
 # the same value. After an intended change to the simulation, the course, the dungeon,
 # the land or the inputs, run the check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "e00c1d502d51da3c"
+CHECK_CHECKSUM = "f8b794361484ff9d"
 
 # The checksum that checks/script must print, for the results of number arithmetic in a
 # Luau script. It must also be the same on every machine.

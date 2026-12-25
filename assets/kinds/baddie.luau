@@ -7,10 +7,11 @@ local types = require("@sim")
 local coins = require("./shared/coins")
 local health = require("./shared/health")
 local looks = require("./shared/looks")
+local made = require("./shared/made")
 local melee_attack = require("./shared/melee_attack")
 local movement = require("./shared/movement")
 
-type Baddie = movement.Moving & melee_attack.Attacking & health.Living & {
+type Baddie = movement.Moving & melee_attack.Attacking & health.Living & made.Made & {
     -- The place that it goes back to.
     home: types.Place?,
     -- The world time when its body goes, once it is dead.
@@ -114,6 +115,10 @@ local baddie: types.Kind<Baddie> = {
         health.take_damage(self, sim, MAX_HEALTH)
         if self.health == 0 then
             step_dead(self, sim)
+            return
+        end
+        if made.is_left_over(self, sim) then
+            sim:destroy(self)
             return
         end
         local place = sim:get_place(self)

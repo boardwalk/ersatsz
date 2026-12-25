@@ -1,0 +1,273 @@
+#include "forget_checks.h"
+
+#include "follower.h"
+#include "older_world.h"
+
+#include "common/check.h"
+#include "game/column_store.h"
+#include "game/host.h"
+#include "game/messages.h"
+#include "session/server.h"
+#include "sim/ids.h"
+#include "sim/object.h"
+#include "sim/objects.h"
+#include "store/store.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace hostcheck {
+
+using check::expect;
+
+namespace {
+
+constexpr world::Sector kColumn{3, 0, -4};
+constexpr sim::ObjectId kFirst = sim::IdAllocator::kFirstId;
+constexpr double kNever = std::numeric_limits<double>::infinity();
+
+// `number` gives the object its id.
+sim::Object make_object(std::uint64_t number, std::uint64_t owner, sim::Value decays_at = {}) {
+    sim::Object object{
+        .id = kFirst + number,
+        .kind = "crate",
+        .owner = owner != 0 ? kFirst + owner : 0,
+        .position = {.sector = kColumn, .offset = {}},
+        .values = {},
+        .velocity = {},
+    };
+    sim::set_value(object.values, sim::kDecaysAt, std::move(decays_at));
+    return object;
+}
+
+std::vector<std::uint64_t> get_numbers(const sim::ColumnContents& contents) {
+    std::vector<std::uint64_t> numbers;
+    numbers.reserve(contents.objects.size());
+    for (const sim::Object& each : contents.objects) {
+        numbers.push_back(each.id - kFirst);
+    }
+    return numbers;
+}
+
+void save(store::Store& store, game::ColumnStore& columns) {
+    store::Batch batch;
+    columns.save(batch, {}, false);
+    store.write(std::move(batch));
+}
+
+bool has_record(store::Store& store) {
+    return store.get("column/3/-4").has_value();
+}
+
+// At tick 100. Object 2 is inside 1, 5 inside 4 and 7 inside 6. Object 3 goes at
+// 900 seconds, and 4 and 7 stay.
+void put_to_sleep(game::ColumnStore& columns) {
+    columns.forget_next(100);
+    static_cast<void>(columns.load(kColumn));
+    columns.set_filled(kColumn);
+    columns.save(
+        {
+            .column = kColumn,
+            .values = {},
+            .objects =
+                {
+                    make_object(1, 0),
+                    make_object(2, 1),
+                    make_object(3, 0, 900.0),
+                    make_object(4, 0, kNever),
+                    make_object(5, 4),
+                    make_object(6, 0),
+                    make_object(7, 6, kNever),
+                },
+        },
+        true);
+}
+
+void check_what_is_kept(const std::filesystem::path& folder) {
+    const auto store = store::Store::open(folder / "kept");
+    if (!store) {
+        expect(false, "a store is made to forget in");
+        return;
+    }
+    constexpr std::uint64_t kDue = 100 + game::kForgetTicks;
+    {
+        game::ColumnStore columns(store->get(), 0, {});
+        put_to_sleep(columns);
+        columns.forget_next(kDue - 1);
+        save(**store, columns);
+    }
+    game::ColumnStore columns(store->get(), kDue - 1, {});
+    columns.forget_next(kDue - 1);
+    const std::size_t before = columns.load(kColumn).objects.size();
+    expect(before == 7 && !columns.is_bare(kColumn), "a column is not forgotten too soon");
+    put_to_sleep(columns);
+    save(**store, columns);
+    game::ColumnStore again(store->get(), kDue, {});
+    again.forget_next(kDue);
+    save(**store, again);
+    game::ColumnStore later(store->get(), kDue, {});
+    expect(get_numbers(later.load(kColumn)) == std::vector<std::uint64_t>{3, 4, 5, 6, 7} &&
+               later.is_bare(kColumn),
+           "a forgotten column keeps what should stay, with what holds it or is in it, and lacks "
+           "what the world places there, also after the world was closed");
+    again.forget_next(std::uint64_t{900} * sim::kTicksPerSecond);
+    save(**store, again);
+    expect(get_numbers(again.load(kColumn)) == std::vector<std::uint64_t>{4, 5, 6, 7},
+           "an object with a time goes when it comes, with nobody near");
+}
+
+void check_nothing_left(const std::filesystem::path& folder) {
+    const auto store = store::Store::open(folder / "gone");
+    if (!store) {
+        expect(false, "a store is made to forget everything in");
+        return;
+    }
+    game::ColumnStore columns(store->get(), 0, {});
+    const sim::ColumnContents contents{
+        .column = kColumn,
+        .values = {},
+        .objects = {make_object(1, 0)},
+    };
+    static_cast<void>(columns.load(kColumn));
+    columns.set_filled(kColumn);
+    store::Batch batch;
+    columns.save(batch, {contents}, false);
+    (*store)->write(std::move(batch));
+    columns.forget_next(2 * game::kForgetTicks);
+    expect(has_record(**store) && !columns.is_bare(kColumn),
+           "a column with someone near is not forgotten");
+    // As after a crash, with someone near at tick zero.
+    game::ColumnStore crashed(store->get(), game::kForgetTicks, {});
+    crashed.forget_next(game::kForgetTicks);
+    expect(crashed.load(kColumn).objects.empty() && crashed.is_bare(kColumn),
+           "a column that is forgotten is not read from the store again");
+    crashed.save({.column = kColumn, .values = {}, .objects = {}}, true);
+    save(**store, crashed);
+    expect(!has_record(**store), "a column with nothing left has no record");
+    // Values of the partition itself stay.
+    const sim::Values values = {{"bridge", true}};
+    columns.save({.column = kColumn, .values = values, .objects = {make_object(1, 0)}}, true);
+    columns.forget_next(4 * game::kForgetTicks);
+    const sim::ColumnContents left = columns.load(kColumn);
+    expect(left.values == values && left.objects.empty(),
+           "a forgotten column keeps the values of its partition");
+}
+
+// The kind and place of an object, without where it is exactly if it walks.
+using Seen = std::tuple<std::string, std::int32_t, std::int32_t, std::int32_t>;
+
+// By id, without the player's character.
+std::map<sim::ObjectId, Seen> find_all_objects(const sim::Simulation& simulation) {
+    std::map<sim::ObjectId, Seen> seen;
+    for (const sim::ObjectInfo& each : simulation.get_objects()) {
+        if (!sim::is_character(each.id) && each.owner == 0) {
+            const bool walks = each.kind == "baddie";
+            const world::Cell at = walks ? world::Cell() : world::get_cell(each.position);
+            seen.emplace(each.id, Seen(each.kind, at.x, at.y, at.z));
+        }
+    }
+    return seen;
+}
+
+std::vector<Seen> get_sorted(const std::map<sim::ObjectId, Seen>& seen) {
+    std::vector<Seen> all;
+    all.reserve(seen.size());
+    for (const auto& [id, each] : seen) {
+        all.push_back(each);
+    }
+    std::ranges::sort(all);
+    return all;
+}
+
+struct Visit {
+    std::map<sim::ObjectId, Seen> seen;
+    bool in_step = false;
+};
+
+// Opens the world, lets it run alone, and goes to the first site with the only
+// character.
+Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::filesystem::path& keep,
+                 int ticks_alone) {
+    std::optional<game::OpenedWorld> opened =
+        game::open_world(*map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
+    if (!opened) {
+        return {};
+    }
+    session::Server host(
+        game::create_host(std::move(opened->level), std::move(opened->state), map, false));
+    Follower follower(host);
+    for (int tick = 0; tick < ticks_alone; ++tick) {
+        host.run_tick();
+    }
+    const bool is_new = host.get_simulation().get_tick() == 0;
+    host.get_link()->to_host.emplace_back(
+        game::Login{.seat = 1, .name = "ann", .proof = {1, 2, 3}});
+    host.get_link()->to_host.emplace_back(game::Join{
+        .seat = 1,
+        .character = is_new ? std::nullopt : std::optional<std::uint64_t>(1),
+        .name = is_new ? "Ann" : "",
+    });
+    const auto run = [&](int ticks) {
+        for (int tick = 0; tick < ticks; ++tick) {
+            host.run_tick();
+        }
+    };
+    // The first site takes a second to appear. Its bind point is by the exit.
+    run(90);
+    for (const session::HostMessage& each : sort_messages(host.get_link()).said) {
+        if (const auto* shown = std::get_if<game::SiteShown>(&each);
+            shown != nullptr && shown->number == 1) {
+            host.get_link()->to_host.emplace_back(game::MoveCharacter{
+                .seat = 1,
+                .feet = world::make_position(shown->placement.site.cutting.exit),
+            });
+            break;
+        }
+    }
+    run(60);
+    return {.seen = find_all_objects(host.get_simulation()), .in_step = follower.is_in_step(host)};
+}
+
+void check_coming_back(const std::shared_ptr<const land::MapLand>& map,
+                       const std::filesystem::path& keep) {
+    const Visit first = make_visit(map, keep, 0);
+    const auto count = [&](std::string_view kind) {
+        return std::ranges::count_if(first.seen, [&](const auto& each) {
+            return std::get<std::string>(each.second) == kind;
+        });
+    };
+    expect(count("spawner") > 0 && count("site") > 0 && count("bind_point") == 1,
+           "a player sees what the world places near them");
+    const Visit soon = make_visit(map, keep, 5);
+    expect(soon.seen == first.seen, "a world opened again soon is as it was");
+    if (!make_world_older(keep, 3600)) {
+        expect(false, "a world has a time to change");
+        return;
+    }
+    const Visit later = make_visit(map, keep, 60);
+    const bool has_old = std::ranges::any_of(
+        first.seen, [&](const auto& each) { return later.seen.contains(each.first); });
+    expect(!has_old && get_sorted(later.seen) == get_sorted(first.seen),
+           "an hour later, the same things are in the same places, but new");
+    expect(first.in_step && soon.in_step && later.in_step,
+           "a follower gets what is made again, and matches the host");
+}
+
+} // namespace
+
+void check_forgetting(const std::shared_ptr<const land::MapLand>& map,
+                      const std::filesystem::path& keep) {
+    check_what_is_kept(keep / "columns");
+    check_nothing_left(keep / "columns");
+    check_coming_back(map, keep / "world_left");
+}
+
+} // namespace hostcheck

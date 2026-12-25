@@ -3,20 +3,28 @@
 
 local types = require("@sim")
 local looks = require("./shared/looks")
+local made = require("./shared/made")
 
-type Key = {
+type Key = made.Made & {
     -- The number that gives it its colour, the same as its door's.
     lock: number,
     -- The door that it was made for.
     opens: types.Object?,
     -- The site's number, if it belongs to one.
     site: number?,
+    decays_at: number?,
 }
 
 local SIZE = vector.create(0.4, 0.4, 0.4)
 local HEIGHT = vector.create(0, 0.8, 0)
 
 local key: types.Kind<Key> = {
+    step = function(self, sim)
+        -- One that a player put down goes by itself.
+        if not self.decays_at and made.is_left_over(self, sim) then
+            sim:destroy(self)
+        end
+    end,
     use = function(self, sim, who)
         if self.owner == nil then
             sim:give(self, who)

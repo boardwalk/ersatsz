@@ -3,6 +3,7 @@
 -- it. Only a marker shows where the lock is.
 
 local types = require("@sim")
+local made = require("./shared/made")
 
 type Lock = {
     -- The number that gives the door and the key their colour.
@@ -27,24 +28,8 @@ type Self = types.Self<Lock>
 
 local DOOR_WAIT = 600 -- seconds of world time
 local KEY_WAIT = 60
--- Everything this near a character is awake, in metres. Further away, an object
--- may be asleep, which looks the same from here as being gone.
-local AWAKE = 250
 -- A door does not come back with someone this near it, in metres.
 local DOORWAY = 1
-
--- Returns true if the key's place can be seen from here as it is.
-local function is_key_awake(self: Self, sim: types.Sim): boolean
-    for _, other in sim:find_near(self, AWAKE) do
-        if
-            other.kind == "character"
-            and vector.magnitude(sim:get_offset(self, other) - self.key_offset) < AWAKE
-        then
-            return true
-        end
-    end
-    return false
-end
 
 local function is_key_in_place(self: Self, sim: types.Sim): boolean
     local key = self.key
@@ -71,6 +56,8 @@ local function make_key(self: Self, sim: types.Sim, place: types.Place, door: ty
     self.key = sim:make("key", sim:add_offset(place, self.key_offset), {
         lock = self.lock,
         opens = door,
+        made_by = self,
+        made_at = place,
         site = self.site,
     })
     self.key_due = nil
@@ -86,7 +73,7 @@ local function step_key(self: Self, sim: types.Sim, place: types.Place)
         return
     end
     local now = sim:get_world_time()
-    if self.key_due and now < self.key_due or not is_key_awake(self, sim) then
+    if self.key_due and now < self.key_due or not made.is_awake(self, sim, self.key_offset) then
         return
     end
     if self.key_due then
@@ -128,7 +115,7 @@ local lock: types.Kind<Lock> = {
         elseif
             sim:get_world_time() >= self.door_due
             and is_doorway_clear(self, sim)
-            and is_key_awake(self, sim)
+            and made.is_awake(self, sim, self.key_offset)
         then
             make_door(self, sim, place)
         end

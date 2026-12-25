@@ -36,7 +36,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 24;
+constexpr std::uint64_t kFormat = 25;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
@@ -384,17 +384,17 @@ Host::Host(world::Level level, std::optional<WorldState> world,
         level_.pieces, ground,
         world_ ? game::make_site_lookup(*world_->places) : sim::PlacedSource(), std::move(kinds));
     // Followers need to know what each column wakes with.
-    columns_ =
-        std::make_unique<ColumnStore>(world_ && world_->store ? world_->store.get() : nullptr,
-                                      [this](const sim::ColumnContents& woke) {
-                                          report_change(
-                                              ColumnWoken{
-                                                  .column = woke.column,
-                                                  .values = woke.values,
-                                                  .objects = woke.objects,
-                                              },
-                                              std::vector{woke.column});
-                                      });
+    columns_ = std::make_unique<ColumnStore>(
+        world_ && world_->store ? world_->store.get() : nullptr, world_ ? world_->tick : 0,
+        [this](const sim::ColumnContents& woke) {
+            report_change(
+                ColumnWoken{
+                    .column = woke.column,
+                    .values = woke.values,
+                    .objects = woke.objects,
+                },
+                std::vector{woke.column});
+        });
     simulation_->set_storage(*columns_);
     // Only the host gives out ids.
     simulation_->set_grant_callback([this](world::Sector column, sim::IdRange range) {
@@ -479,6 +479,7 @@ void Host::finish_tick() {
     }
     finish_coming_sites();
     load_sites_near_players();
+    fill_bare_columns();
     send_sites();
     // Limits what is lost if the program crashes. The world only changes while
     // somebody is in it.

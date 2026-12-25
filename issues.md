@@ -8,7 +8,7 @@ Decisions and explanations belong in the code and the commits, and things that m
 
 - **Sites are read on the main thread.** A site is read from the disk the first time a character comes within two columns of it, a client needs to see it (2.2 km), or a search looks near it. The tick waits for the disk, as it does for the objects of a column, and making each site takes another 0.2 ms. Reading ahead would solve both.
 - **Every player's whole record is read to list characters and to find trails.** The menu's list of characters and the planner's trails both scan all `player/N` records, which also hold each character and what it holds. A small record for each purpose would avoid that.
-- **A site stays in memory until the host stops,** like the objects of an unloaded column.
+- **A site stays in memory until the host stops.**
 - **A saved site is skipped silently if its dungeon can no longer be made,** for example after the rules change. Before 2026-12-20 the whole world failed to open.
 - **On flat land, dungeons appear in plain sight.** There is nothing to hide them, so a tower is visible from everywhere nearby. The planner waits until the player is underground while there is something left to do nearby. A player who walks past everything gets a dungeon 400 to 550 m in front of them: 4 times in a walk of 4.2 km (2026-12-22). It fades in. Accepted for now (2026-12-16), because later changes to the shape of the land should give more hidden places.
 - **Near the coast on the map's land, sites go into the sea.** The sea counts as ground and is perfectly level, so it is found first. In 8 of 8 tests on the coast, the site was in the sea (2026-12-22). The flat land has no sea.
@@ -164,7 +164,6 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 - **A dropped object is hidden behind the character.** It lies 0.8 m in front, so the character is between it and the camera until one of them turns.
 - **Dropping an object in the air does nothing, without a message.** If there is no ground within 64 m below, for example when flying high, the character keeps it.
 - **Held objects get no turns and no messages.** Messages to them are lost. The character that holds one can use it.
-- **Unloaded columns stay in the host's memory until it stops** (`game::ColumnStore`), as well as in the store. They are not simulated, hashed or sent, but a long-running host keeps every column that any player was near. To remove one, the store must report when a batch is written, which it does not do yet.
 - **A column is read from the store inside the tick in which it wakes,** and that waits for pending writes. It has not been slow yet. The solution is to read ahead: a column wakes when a character is one sector away, so the columns beyond, in the direction of movement, can be read in the background (`work::start_task`). It would wake on the same tick as now, and the tick would only have to wait after a portal or when a player joins.
 - **A column that cannot be read wakes up empty,** with a line in the log, and is then saved in that state.
 - **Messages to objects at rest are lost,** and the sender is not told. Only the host can wake a partition, by sending it a message.

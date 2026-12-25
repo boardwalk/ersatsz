@@ -10,6 +10,7 @@
 #include "dungeon/generator.h"
 #include "far.h"
 #include "follower.h"
+#include "forget_checks.h"
 #include "game/host.h"
 #include "game/level.h"
 #include "game/planner.h"
@@ -2128,6 +2129,8 @@ int run(const char* map_path) {
     check_planner(map, keep.get_path());
     keep.clear();
     hostcheck::check_saving(map, keep.get_path());
+    keep.clear();
+    hostcheck::check_forgetting(map, keep.get_path());
     keep.clear();
     hostcheck::check_characters(map);
     check_player_progress(map, keep.get_path());

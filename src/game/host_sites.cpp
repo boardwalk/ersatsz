@@ -248,7 +248,69 @@ void Host::finish_coming_sites() {
     }
 }
 
-// Objects are created only here. Saved sites already have theirs.
+namespace {
+
+std::vector<PartitionMessage> collect_objects(const world::Level& level,
+                                              const places::PlacedSite& site) {
+    std::vector<PartitionMessage> messages = make_object_messages(site);
+    // Only the first site has one, because one at every site would be too many.
+    if (site.number == 1 && level.land) {
+        messages.push_back(make_bind_point_message(*level.land, site));
+    }
+    return messages;
+}
+
+} // namespace
+
+// Returns false if the dungeon of a site there is not made yet.
+bool Host::fill_column(world::Sector column) {
+    if (!world_) {
+        return false;
+    }
+    places::PlacedSites& places = *world_->places;
+    const Square cells = get_square(column);
+    static_cast<void>(places.load_area(cells.low, cells.high));
+    std::vector<PartitionMessage> messages;
+    for (const places::KnownSite* site : places.find_in_area(cells.low, cells.high)) {
+        // One that is still coming brings its objects itself.
+        if (!is_placed(*site)) {
+            continue;
+        }
+        if (!site->made) {
+            return false;
+        }
+        for (PartitionMessage& each : collect_objects(level_, *site->made)) {
+            if (get_column(each.at) == column) {
+                messages.push_back(std::move(each));
+            }
+        }
+    }
+    send_all_to_partitions(std::move(messages));
+    return true;
+}
+
+void Host::fill_bare_columns() {
+    if (!world_) {
+        return;
+    }
+    columns_->forget_next(simulation_->get_tick());
+    for (const std::unique_ptr<ActivePlayer>& active : players_) {
+        if (active->out_of_world) {
+            continue;
+        }
+        const world::Sector middle = get_column(get_feet(*active));
+        for (std::int32_t south = -1; south <= 1; ++south) {
+            for (std::int32_t east = -1; east <= 1; ++east) {
+                const world::Sector column(middle.x + east, 0, middle.z + south);
+                if (columns_->is_bare(column) && fill_column(column)) {
+                    columns_->set_filled(column);
+                }
+            }
+        }
+    }
+}
+
+// The site's objects appear at once. Later, fill_bare_columns makes them again.
 void Host::finish_site(std::uint32_t number) {
     if (!world_) {
         return;
@@ -265,11 +327,7 @@ void Host::finish_site(std::uint32_t number) {
     const places::PlacedSite& site = *world.places->find(number)->made;
     world.unsaved_sites.try_emplace(number);
     world.changed_sites.try_emplace(number);
-    send_all_to_partitions(make_object_messages(site));
-    // Only the first site has one, because one at every site would be too many.
-    if (number == 1 && level_.land) {
-        send_to_partition(make_bind_point_message(*level_.land, site));
-    }
+    send_all_to_partitions(collect_objects(level_, site));
     update_ground();
     site_stamps_.insert_or_assign(number, last_stamp_);
 }
