@@ -1,9 +1,14 @@
 #pragma once
 
+#include "dungeon/generator.h"
+#include "dungeon/plan.h"
 #include "world/level.h"
+#include "world/position.h"
+#include "world/spaces.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 #include <variant>
@@ -31,4 +36,21 @@ template <typename T>
         }
     }
     return portals;
+}
+
+// Returns true if every room but the start has a spawner. The spaces start with
+// the rooms.
+[[nodiscard]] inline bool has_spawners(const dungeon::GeneratedDungeon& made) {
+    for (std::size_t room = 0; room < made.plan.rooms.size(); ++room) {
+        const bool found =
+            std::ranges::any_of(made.level.objects, [&](const world::LevelObject& object) {
+                return object.kind == "spawner" &&
+                       world::is_inside(made.level.spaces.at(room),
+                                        world::add_offset(object.position, {0.0F, 0.8F, 0.0F}));
+            });
+        if (found == (room == dungeon::kStartRoom)) {
+            return false;
+        }
+    }
+    return true;
 }

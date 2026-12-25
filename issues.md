@@ -84,7 +84,6 @@ Decisions and explanations belong in the code and the commits, and things that m
 ## What a client sees
 
 - **Sites pop into view at 2 km.** A client gets a whole site within 256 m of its players (and keeps it to 384 m), and only the outside up to 2 km (and keeps it to 2.2 km). From high ground a tower could be seen from further away. The outside is about a twentieth of the memory of the whole, but still 5 MB, mostly for the tower.
-- **A site seen through a portal depends on the player's distance to it.** A portal to a distant place would show only the outside of a site there, or nothing. All portals now lead from a dungeon to its own entrance.
 - **A client makes a site again each time it needs one,** which takes 0.2 ms on the main thread. The client's stage makes the same dungeon a second time for drawing.
 
 ## The transport
@@ -113,7 +112,7 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 - **The camera can jump through a portal,** if it loses sight of the character through the doorway before its own eye is through. That happens when the character turns to the side right after going through, as the bot does. The camera can then be in the ground on the other side.
 - **A character in a doorway has a faint seam** where its two halves meet, because their shading differs.
 - **Only one doorway shows its view:** the nearest visible one within 100 m. Others are flat and have the colour of the sky, including a doorway seen through a doorway.
-- **A doorway only shows what is already loaded.** All exits lead to a place near their own dungeon, so this is not visible yet. A portal to a distant place would show the land around the camera instead.
+- **The far side of a portal is not loaded ahead of time,** so a portal to a distant place would show little, and what is there would only appear after going through. The land is coarse, because its detail follows the camera. Sites are missing beyond 2 km, and only their outsides are there beyond 256 m. The columns are asleep, so there are no objects, even on the host. No portal leads far yet: every exit leads to a place near its own dungeon. The far side of a near portal should count as a second place where the player is. The host would keep its columns awake and send its sites, and the client would build its land in detail. That costs up to twice the work near such a portal, so it should only start within some distance (the view through is drawn within 100 m).
 
 ## Frame rate
 
@@ -149,7 +148,7 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 - **Delays of more than 0.25 s are dropped.** A frame runs at most 15 ticks, and the rest of the time is lost, so the world runs slower than the clock. That is harmless alone. In a shared game, a slow machine would have to catch up or be corrected, and nothing does that yet.
 - **Partitions step one after another on one thread.** Each has all it needs to step alone: its own characters, and the others as they were when the tick began. To use several threads, each needs its own scratch memory for the physics engine, and the shapes of the ground, which are now made as they are collected, must allow for it.
 - **Characters cannot push each other or walking objects.** They are solid to each other. Whether they should push, or stand on each other, has not been tried in play.
-- **Baddies come from one spawner:** it is a few metres from where a world's first character starts (`make_spawner_message`). Sites have none, and neither do single levels.
+- **A baddie forgets a character as soon as it loses sight of it,** even behind a pillar, and walks home.
 - **A baddie does not show that it winds up, strikes or is hurt,** and it vanishes in one instant. Only the debug view `collisions` shows the strike.
 - **`Simulation::get_objects` makes and sorts a new list of every object each time.** Drawing calls it several times a frame, and once more each tick. Measured 2026-12-24 with 100 baddies: about 0.1% of a tick, so it is untidy rather than slow.
 - **Nothing stops a script of a kind from keeping state in a variable of its own.** Only the values of an object are saved, sent and rolled back, so such a script would make machines differ, and a `look` would go out of date.

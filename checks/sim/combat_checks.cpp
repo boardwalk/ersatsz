@@ -47,6 +47,9 @@ public:
             std::move(kind), world::normalize(get_place(offset)), std::move(values));
         simulation_.send_to_partition(message.at, message.name, message.values);
     }
+    void remove_site(double site) {
+        simulation_.send_to_partition(start_, "remove_site_objects", {{"site", site}});
+    }
     // Offsets are from the start.
     void move_character(world::Vec3 offset) {
         sim::CharacterObjects objects = simulation_.remove_character(kWho);
@@ -178,7 +181,7 @@ void check_baddie_life(Expect& expect) {
     arena.step(5);
     expect(arena.measure_baddie(home) >= 0.0F, "a spawner does not make a baddie");
     expect(arena.count_swings_to_kill() == 3, "a baddie does not go after three swings");
-    arena.step(18 * kSecond);
+    arena.step(298 * kSecond);
     expect(!arena.find_baddie(), "a spawner makes the next baddie too soon");
     arena.step(3 * kSecond);
     expect(arena.find_baddie().has_value(), "a spawner does not make another baddie");
@@ -195,6 +198,27 @@ void check_baddie_life(Expect& expect) {
     expect(back >= 0.0F && back < 1.5F, "a baddie does not go home");
 }
 
+// A closed door hides the character, until it is gone. Then the baddie goes with
+// the site of its spawner.
+void check_sight(Expect& expect) {
+    constexpr double kSite = 7.0;
+    const world::Vec3 home(6.0F, 0.0F, 0.0F);
+    Arena arena;
+    arena.add_object("door", {3.0F, 0.0F, -10.0F},
+                     {{"box", world::Vec3(0.5F, 4.0F, 20.0F)}, {"lock", 1.0}});
+    arena.step(5);
+    arena.add_object("spawner", home, {{"makes", std::string("baddie")}, {"site", kSite}});
+    arena.step(3 * kSecond);
+    const float behind = arena.measure_baddie(home);
+    expect(behind >= 0.0F && behind < 0.5F, "a baddie goes after a character behind a door");
+    arena.move_character({9.0F, 0.0F, 0.0F});
+    arena.step(kSecond);
+    expect(arena.measure_baddie(home) > 1.0F, "a baddie does not go after a character in sight");
+    arena.remove_site(kSite);
+    arena.step(5);
+    expect(!arena.find_baddie(), "a baddie stays when the site of its spawner goes");
+}
+
 } // namespace
 
 bool check_combat() {
@@ -202,6 +226,7 @@ bool check_combat() {
     check_death(expect);
     check_healing(expect);
     check_baddie_life(expect);
+    check_sight(expect);
     return expect.is_good();
 }
 

@@ -44,6 +44,7 @@ Rooms are designed by hand (`room_designs.cpp`), in cells from the north-west co
 - **Doorways:** each in the middle of a column's side, on a floor of the lattice, at least 9 cells in from the edge of the block. That leaves room for a ramp with some level floor at both ends.
 - **Paths:** the cells that lead from each doorway to the hub, a place to stand in the room. They cross whatever the room has in it, and must work in both directions.
 - **Keys:** cells where a key can lie, which can be reached in a straight line from the hub.
+- **Spawners:** cells where a spawner of baddies can be. Each room but the start gets at least one, and the seed decides how many of the rest are used.
 - **Gold path:** for a goal room, the cells from the hub to the plinth where the exit stands.
 
 ## Outside the envelope

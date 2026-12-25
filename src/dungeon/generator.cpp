@@ -13,6 +13,7 @@
 #include <optional>
 #include <ranges>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -846,9 +847,9 @@ void check_cutting(const world::Box& envelope, const Cutting& cutting) {
 class DungeonBuilder {
 public:
     DungeonBuilder(const Plan& plan, const Layout& layout, const world::Box& envelope,
-                   const std::optional<Cutting>& cutting)
+                   const std::optional<Cutting>& cutting, chance::Stream chance)
         : plan_(plan), layout_(layout), envelope_(envelope), lattice_(get_lattice(envelope)),
-          cutting_(cutting), builder_(envelope.low) {}
+          cutting_(cutting), chance_(chance), builder_(envelope.low) {}
 
     world::Level build() {
         for (const PlacedRoom& room : layout_.rooms) {
@@ -858,6 +859,7 @@ public:
             add_passage(passage);
         }
         add_locks();
+        add_spawners();
         const PlacedRoom& start = layout_.rooms.at(kStartRoom);
         std::vector<world::Box> entrance_air;
         add_straight_passage(
@@ -1118,6 +1120,26 @@ private:
         }
     }
 
+    // At least one in every room but the start.
+    void add_spawners() {
+        for (std::size_t index = 0; index < layout_.rooms.size(); ++index) {
+            if (index == kStartRoom) {
+                continue;
+            }
+            const PlacedRoom& room = layout_.rooms.at(index);
+            const std::vector<world::Cell>& places = room.get_design().spawners;
+            const std::uint32_t count =
+                1 + chance_.choose_below(static_cast<std::uint32_t>(places.size()));
+            for (const world::Cell place : places | std::views::take(count)) {
+                builder_.get_level().objects.push_back({
+                    .kind = "spawner",
+                    .position = builder_.get_position(get_cell_in_room(room, place)),
+                    .values = {{"makes", std::string("baddie")}},
+                });
+            }
+        }
+    }
+
     // Returns the last cell before the plinth, and the top of the plinth.
     [[nodiscard]] std::array<world::Cell, 2> get_gold_approach() const {
         const PlacedRoom& goal = layout_.rooms.at(kGoalRoom);
@@ -1213,6 +1235,7 @@ private:
     world::Box envelope_;
     Lattice lattice_;
     std::optional<Cutting> cutting_;
+    chance::Stream chance_;
     LevelBuilder builder_;
 };
 
@@ -1328,7 +1351,7 @@ GeneratedDungeon generate(std::uint64_t seed, const world::Box& envelope,
             chance::Stream chance(make_seed(seed, (1ULL << 32U) + attempts));
             const std::optional<Layout> layout = Fitter(plan, lattice, chance).find_layout();
             if (layout) {
-                DungeonBuilder maker(plan, *layout, envelope, cutting);
+                DungeonBuilder maker(plan, *layout, envelope, cutting, chance);
                 world::Level dungeon = maker.build();
                 return {
                     .level = std::move(dungeon),

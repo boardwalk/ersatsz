@@ -20,6 +20,9 @@ local CLOSE = 1.2 -- metres
 -- It leaves characters alone that are further than this from its home.
 local MAX_FROM_HOME = 30 -- metres
 local AT_HOME = 1 -- metres
+-- It looks from this height, in metres, along a line this thick.
+local EYES = 1.2
+local SIGHT_RADIUS = 0.1
 
 local MAX_HEALTH = 30 -- three swings
 
@@ -47,8 +50,14 @@ local function get_ground_distance(to: vector): number
     return math.sqrt(to.x * to.x + to.z * to.z)
 end
 
--- Returns the offset to the nearest character that it goes after.
-local function find_target(self: Self, sim: types.Sim, from_home: vector): vector?
+-- Walls, floors and closed doors are in the way.
+local function can_see(self: Self, sim: types.Sim, place: types.Place, to: vector): boolean
+    local eyes = sim:add_offset(place, vector.create(0, EYES, 0))
+    return sim:measure_clear(self, eyes, to, SIGHT_RADIUS) >= vector.magnitude(to) - SIGHT_RADIUS
+end
+
+-- Returns the offset to the nearest character that it sees and goes after.
+local function find_target(self: Self, sim: types.Sim, place: types.Place, from_home: vector): vector?
     local nearest: vector?
     for _, other in sim:find_near(self, SIGHT) do
         if is_target(other) then
@@ -56,6 +65,7 @@ local function find_target(self: Self, sim: types.Sim, from_home: vector): vecto
             if
                 get_ground_distance(from_home + to) <= MAX_FROM_HOME
                 and (not nearest or get_ground_distance(to) < get_ground_distance(nearest))
+                and can_see(self, sim, place, to)
             then
                 nearest = to
             end
@@ -93,7 +103,7 @@ local baddie: types.Kind<Baddie> = {
             self.home = home
         end
         local from_home = sim:get_place_offset(home, place)
-        local target = find_target(self, sim, from_home)
+        local target = find_target(self, sim, place, from_home)
         local push = NO_PUSH
         -- It stands still until the strike is over, and keeps facing the same way.
         if (self.attack or STRIKE.last) >= STRIKE.last then

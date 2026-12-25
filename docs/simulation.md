@@ -67,8 +67,8 @@ The numbers are at the top of each script in `assets/kinds`.
 
 - **Health** is the values `health` and `max_health` (`shared/health.luau`). A character has 50, and heals after 5 seconds without harm. The interface shows it.
 - **Death.** A character without health goes to its `bind_place` with full health and everything that it holds. That is where it first stood, until it uses a `bind_point`. The host puts one bind point beside the entrance of the first site.
-- **A baddie** goes after the nearest character and strikes about once a second for 5 points. It stands still while it winds up, so one can step aside. Three swings destroy it. It leaves alone whoever is more than 30 m from its home, and walks back.
-- **A spawner** makes a baddie, and another 20 seconds after that one is gone. Time only counts while a character is within 100 m. It has no look, so only its marker shows it. The host puts one near where a world's first character starts.
+- **A baddie** goes after the nearest character and strikes about once a second for 5 points. It stands still while it winds up, so one can step aside. Three swings destroy it. It only goes after a character that it can see within 12 m: walls, floors and closed doors are in the way. It leaves alone whoever is more than 30 m from its home, and walks back.
+- **A spawner** makes a baddie, and another 5 minutes after that one is gone. Time only counts while a character is within 100 m. It has no look, so only its marker shows it. Generated dungeons have them (see [dungeons.md](dungeons.md)), and what they make goes when the site does. A bot cannot fight, so its dungeons have none.
 
 ## Looks
 

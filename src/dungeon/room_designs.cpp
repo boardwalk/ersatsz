@@ -41,6 +41,7 @@ RoomDesign make_box_room(std::string_view name, std::int32_t half_width, std::in
         design.hub + world::Cell(-key_offset, 0, key_offset),
         design.hub + world::Cell(-key_offset, 0, -key_offset),
     };
+    design.spawners = {design.hub + world::Cell(-4, 0, 4), design.hub + world::Cell(4, 0, -4)};
     return design;
 }
 
@@ -59,6 +60,7 @@ RoomDesign make_plain_room() {
 
 RoomDesign make_closet() {
     RoomDesign design = make_box_room("closet", 6, 10, kEverySide, false);
+    design.spawners = {design.hub};
     design.can_be_start = true;
     return design;
 }
@@ -73,6 +75,7 @@ RoomDesign make_hall() {
         }
     }
     design.keys = {{23, 0, 23}, {17, 0, 23}, {17, 0, 17}};
+    design.spawners = {{16, 0, 20}, {24, 0, 20}, {20, 0, 25}};
     return design;
 }
 
@@ -131,6 +134,7 @@ RoomDesign make_pit() {
             .insert(design.paths.at(west_doorway).end(), stones.begin(), stones.end());
     }
     design.keys = {{65, 8, 26}, {65, 8, 14}, {57, 8, 14}};
+    design.spawners = {{61, 8, 17}, {18, 8, 24}};
     return design;
 }
 
@@ -157,6 +161,7 @@ RoomDesign make_pillars() {
         {{20, 0, 11}, {16, 0, 20}},
     };
     design.gold_path = {{20, 0, 27}, {26, 2, 27}, {26, 4, 20}, {26, 5, 13}};
+    design.spawners = {{14, 0, 16}, {14, 0, 25}};
     return design;
 }
 
@@ -180,6 +185,7 @@ RoomDesign make_steps() {
         {{13, 0, 20}, {14, 0, 20}},
     };
     design.keys = {{14, 0, 25}, {14, 0, 15}, {13, 0, 23}};
+    design.spawners = {design.hub};
     return design;
 }
 
@@ -218,6 +224,9 @@ RoomDesign rotate_quarter(const RoomDesign& design) {
     }
     for (world::Cell& key : result.keys) {
         key = rotate_quarter(key, depth);
+    }
+    for (world::Cell& spawner : result.spawners) {
+        spawner = rotate_quarter(spawner, depth);
     }
     for (world::Cell& cell : result.gold_path) {
         cell = rotate_quarter(cell, depth);

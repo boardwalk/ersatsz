@@ -65,6 +65,8 @@ struct RoomDesign {
     // One for each doorway, from just inside it to the hub.
     std::vector<std::vector<world::Cell>> paths;
     std::vector<world::Cell> keys;
+    // Used from the first on. A room may use only some of them.
+    std::vector<world::Cell> spawners;
     // Only for goal rooms: from the hub to the foot of the plinth.
     std::vector<world::Cell> gold_path;
     bool can_be_start = false;

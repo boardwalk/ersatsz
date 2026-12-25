@@ -1711,10 +1711,10 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
     expect(!game::open_world(*map, setup, &taken) && taken,
            "a world that is open cannot be opened by another host");
     const std::vector<std::string> left_objects = describe_saved_objects(*again->state.store);
-    expect(count_of(left_objects, "spawner") == 1 && count_of(left_objects, "bind_point") == 1 &&
+    expect(count_of(left_objects, "spawner") >= 2 && count_of(left_objects, "bind_point") == 1 &&
                count_of(left_objects, "door") >= 2 &&
                count_of(left_objects, "key") == count_of(left_objects, "door"),
-           "a world saves one spawner, one bind point, and the keys and doors of its sites");
+           "a world saves one bind point, and the spawners, keys and doors of its sites");
     check_reopened_world(map, setup, std::move(*again), left_objects, left_at);
 }
 

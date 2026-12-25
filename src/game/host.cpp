@@ -429,6 +429,11 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     simulation_->set_grant_callback([this](world::Sector column, sim::IdRange range) {
         report_change(IdsGranted{.column = column, .range = range}, std::vector{column});
     });
+    if (bot_) {
+        // The bot cannot fight.
+        std::erase_if(level_.objects,
+                      [](const world::LevelObject& each) { return each.kind == "spawner"; });
+    }
     // The messages below create nothing that a saved world already has.
     if (world_) {
         if (const std::optional<sim::ObjectsState> kept = std::exchange(world_->objects, {})) {
@@ -1021,10 +1026,6 @@ void Host::join_player(session::ClientId client, const Join& request) {
         }
     } else if (!saved) {
         choose_start(joined);
-        // The only source of baddies for now.
-        if (all.empty() && level_.land) {
-            send_to_partition(make_spawner_message(*level_.land, player.start));
-        }
         at = player.start;
     }
     absent_trails_.erase(number);

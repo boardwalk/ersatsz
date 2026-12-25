@@ -541,7 +541,11 @@ struct Walked {
 Walked walk(const world::Level& dungeon, const world::Position& start,
             const std::vector<world::Position>& places, std::size_t ticks) {
     sim::Simulation simulation(dungeon.pieces, {}, {}, game::load_kinds());
-    send_objects(simulation, dungeon);
+    // The bot cannot fight.
+    world::Level peaceful = dungeon;
+    std::erase_if(peaceful.objects,
+                  [](const world::LevelObject& each) { return each.kind == "spawner"; });
+    send_objects(simulation, peaceful);
     simulation.add_character(kWho, start);
     bot::Walker walker(places);
     for (std::size_t tick = 0; tick < ticks && walker.count_places_reached() < places.size();

@@ -806,6 +806,7 @@ struct MadeChecks {
     bool circuit = true;
     bool way_out = true;
     bool locks = true;
+    bool spawners = true;
 };
 
 // The portal must stand in open air where the gold was, a metre before the last
@@ -913,7 +914,7 @@ void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) 
     std::vector<double> doors;
     for (const world::LevelObject& content : dungeon.objects) {
         const auto* lock = find_object_value<double>(content, "lock");
-        if (content.kind == "portal") {
+        if (content.kind == "portal" || content.kind == "spawner") {
             continue;
         }
         if (lock == nullptr) {
@@ -1054,6 +1055,10 @@ bool is_valid_design(const dungeon::RoomDesign& piece) {
     for (const Cell place : piece.gold_path) {
         good = good && can_stand_at(piece, place);
     }
+    good = good && !piece.spawners.empty();
+    for (const Cell place : piece.spawners) {
+        good = good && can_stand_at(piece, place);
+    }
     return good;
 }
 
@@ -1190,6 +1195,7 @@ void check_made_envelopes() {
             const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(seed, other);
             check_made(made, found);
             check_made_locks(made, found);
+            found.spawners = found.spawners && has_spawners(made);
             most_rooms = std::max(most_rooms, made.plan.rooms.size());
             least_rooms = std::min(least_rooms, made.plan.rooms.size());
             // More attempts would mean it had to use the smallest plan.
@@ -1197,7 +1203,7 @@ void check_made_envelopes() {
         }
     }
     expect(found.sound && found.pieces && found.spaces && found.apart && found.placed &&
-               found.hollow && found.circuit && found.way_out && found.locks,
+               found.hollow && found.circuit && found.way_out && found.locks && found.spawners,
            "envelopes of other shapes give valid dungeons");
     expect(least_rooms == 2 && most_rooms > 8, "a larger envelope gives a larger dungeon");
     expect(fitted, "no dungeon had to use the smallest plan as a fallback");
@@ -1278,6 +1284,7 @@ void check_made_dungeons() {
             seed, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
         check_made(made, found);
         check_made_locks(made, found);
+        found.spawners = found.spawners && has_spawners(made);
         stacked += has_one_over_another(made.level) ? 1 : 0;
         most_tries = std::max(most_tries, made.attempts);
     }
@@ -1292,6 +1299,7 @@ void check_made_dungeons() {
            "a dungeon's circuit reaches the gold and ends at the start, and its drops are listed");
     expect(found.way_out, "the gold is a way out, to a place to stand on the field");
     expect(found.locks, "each lock has a door in a passage and a key on a floor");
+    expect(found.spawners, "every room of a dungeon but the first has a spawner");
     expect(most_tries < 24 * 8, "no dungeon had to use the smallest plan as a fallback");
     expect(stacked > 0 && stacked < 64,
            "some dungeons have one space above another, and some do not");

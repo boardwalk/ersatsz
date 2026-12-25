@@ -6,13 +6,15 @@ local types = require("@sim")
 type Spawner = {
     -- The kind that it makes.
     makes: string,
+    -- The site that it belongs to. Its baddies go when the site does.
+    site: number?,
     -- The last one that it made.
     made: types.Object?,
     -- Ticks until the next one, once the last is gone.
     wait: number?,
 }
 
-local WAIT = 1200 -- ticks: 20 seconds
+local WAIT = 18000 -- ticks: 5 minutes
 -- Time only passes while a character is this near, in metres. Further away, what
 -- it made could be asleep, which looks the same from here as being gone.
 local NEAR = 100
@@ -44,7 +46,7 @@ local spawner: types.Kind<Spawner> = {
             self.wait = wait
             return
         end
-        self.made = sim:make(self.makes, place, { walks = true, home = place })
+        self.made = sim:make(self.makes, place, { walks = true, home = place, site = self.site })
         self.wait = nil
     end,
 }
