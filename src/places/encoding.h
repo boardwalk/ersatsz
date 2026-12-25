@@ -18,6 +18,7 @@ template <typename Fields> void describe(Fields& fields, Site& site) {
 template <typename Fields> void describe(Fields& fields, Placement& placement) {
     fields("site", placement.site);
     fields("seed", placement.seed);
+    fields("attempt", placement.attempt);
 }
 
 template <typename Fields> void describe(Fields& fields, Stay& stay) {

@@ -846,7 +846,7 @@ bool has_valid_way_out(const world::Level& dungeon) {
 
 void check_made(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
     const world::Level& dungeon = made.level;
-    found.sound = found.sound && dungeon::is_solvable(made.plan) && made.attempts >= 1;
+    found.sound = found.sound && dungeon::is_solvable(made.plan);
 
     for (std::size_t i = 0; i < dungeon.pieces.size(); ++i) {
         const Vec3 size = dungeon.pieces.at(i).size;
@@ -1186,7 +1186,6 @@ void check_made_envelopes() {
     MadeChecks found;
     std::size_t most_rooms = 0;
     std::size_t least_rooms = 99;
-    bool fitted = true;
     for (const Cell shape : shapes) {
         const Cell size(shape.x * dungeon::kColumnCells, shape.y * dungeon::kFloorCells,
                         shape.z * dungeon::kColumnCells);
@@ -1198,15 +1197,13 @@ void check_made_envelopes() {
             found.spawners = found.spawners && has_spawners(made);
             most_rooms = std::max(most_rooms, made.plan.rooms.size());
             least_rooms = std::min(least_rooms, made.plan.rooms.size());
-            // More attempts would mean it had to use the smallest plan.
-            fitted = fitted && made.attempts <= 24 * 8;
+            found.sound = found.sound && made.attempt < 24 * 8;
         }
     }
     expect(found.sound && found.pieces && found.spaces && found.apart && found.placed &&
                found.hollow && found.circuit && found.way_out && found.locks && found.spawners,
            "envelopes of other shapes give valid dungeons");
     expect(least_rooms == 2 && most_rooms > 8, "a larger envelope gives a larger dungeon");
-    expect(fitted, "no dungeon had to use the smallest plan as a fallback");
     const auto refused = [](Cell size) {
         try {
             static_cast<void>(
@@ -1277,7 +1274,7 @@ void check_portals() {
 
 void check_made_dungeons() {
     MadeChecks found;
-    std::uint32_t most_tries = 0;
+    int refitted = 0;
     int stacked = 0;
     for (std::uint64_t seed = 1; seed <= 64; ++seed) {
         const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(
@@ -1286,7 +1283,7 @@ void check_made_dungeons() {
         check_made_locks(made, found);
         found.spawners = found.spawners && has_spawners(made);
         stacked += has_one_over_another(made.level) ? 1 : 0;
-        most_tries = std::max(most_tries, made.attempts);
+        refitted += made.attempt < 24 ? 0 : 1;
     }
     expect(found.sound, "every generated dungeon has a solvable plan");
     expect(found.pieces, "every piece of a dungeon has a size, and no two overlap");
@@ -1300,7 +1297,7 @@ void check_made_dungeons() {
     expect(found.way_out, "the gold is a way out, to a place to stand on the field");
     expect(found.locks, "each lock has a door in a passage and a key on a floor");
     expect(found.spawners, "every room of a dungeon but the first has a spawner");
-    expect(most_tries < 24 * 8, "no dungeon had to use the smallest plan as a fallback");
+    expect(refitted <= 3, "nearly every dungeon has a layout for its first plan");
     expect(stacked > 0 && stacked < 64,
            "some dungeons have one space above another, and some do not");
     check_made_envelopes();
@@ -2888,6 +2885,12 @@ void check_places() {
     const places::Site& site = first.placement.site;
     const dungeon::GeneratedDungeon made =
         dungeon::generate_dungeon(first.placement.seed, site.envelope, site.cutting);
+    dungeon::GeneratedDungeon once;
+    for (std::uint64_t seed = 1; once.attempt == 0; ++seed) {
+        once = places::make_site_dungeon(site, seed);
+        const auto again = places::make_site_dungeon(site, seed, once.attempt);
+        expect(has_same_pieces(once.level.pieces, again.level.pieces), "a dungeon is made again");
+    }
     const world::Box cut = dungeon::get_cutting_air(site.envelope, site.cutting);
     std::size_t grouped = 0;
     // No two groups may have the same id.

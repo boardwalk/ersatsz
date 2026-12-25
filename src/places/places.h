@@ -22,6 +22,8 @@ namespace places {
 struct Placement {
     Site site;
     std::uint64_t seed = 0;
+    // The attempt that makes the dungeon, so that no failed ones are repeated.
+    std::uint32_t attempt = 0;
 
     bool operator==(const Placement&) const = default;
 };

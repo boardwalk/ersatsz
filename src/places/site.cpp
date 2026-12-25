@@ -371,8 +371,10 @@ find_way_to_site(const world::Land& land, world::Cell from, const Site& site,
     return path;
 }
 
-dungeon::GeneratedDungeon make_site_dungeon(const Site& site, std::uint64_t seed) {
-    dungeon::GeneratedDungeon result = generate_dungeon(seed, site.envelope, site.cutting);
+dungeon::GeneratedDungeon make_site_dungeon(const Site& site, std::uint64_t seed,
+                                            std::uint32_t first_attempt) {
+    dungeon::GeneratedDungeon result =
+        generate_dungeon(seed, site.envelope, site.cutting, first_attempt);
     for (const world::Box& box : site.tower) {
         result.level.pieces.push_back(make_grid_piece(world::Shape::Box, box));
     }

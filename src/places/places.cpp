@@ -82,8 +82,11 @@ void check_site(const Site& site) {
 
 PlacedSite make_placed_site(std::uint32_t number, const Placement& placement) {
     check_site(placement.site);
-    return build_placed_site(number, placement,
-                             make_site_dungeon(placement.site, placement.seed).level, true);
+    dungeon::GeneratedDungeon made =
+        make_site_dungeon(placement.site, placement.seed, placement.attempt);
+    Placement found = placement;
+    found.attempt = made.attempt;
+    return build_placed_site(number, found, std::move(made.level), true);
 }
 
 PlacedSite make_placed_exterior(std::uint32_t number, const Placement& placement) {

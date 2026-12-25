@@ -133,7 +133,7 @@ RENDER_CHECKS = {
     "menu": ["--scene", "menu", "--frames", "30", "--interface", "main"],
     # The exit of a generated dungeon, with the view through its doorway.
     "doorway": [
-        "--scene", "made", "--frames", "3850", "--camera", "-0.7,0.15,6",
+        "--scene", "made", "--frames", "2875", "--camera", "-0.7,0.15,6",
     ],  # fmt: skip
 }
 # Settings for some of the checks. The others use the defaults.

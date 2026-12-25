@@ -1,0 +1,21 @@
+---
+name: dungeon-generation
+description: "2026-12-25: dungeons are to be more interesting and their generation is to move to Luau; made on request off the main thread, only the seed and the attempt that worked are saved; chests come after; why layouts used to fail"
+metadata:
+  type: project
+---
+
+**The user, 2026-12-25:** dungeons are "not that interesting": few room designs, dull rooms, dull connections, and no reason to go in rather than fight baddies on the land. "There needs to be something extra waiting for you or drawing you to travel through the dungeon": a chest with more coins than a baddie, "maybe baddies drop 1 coin and chests drop 20 or something". They proposed generation in Luau, to keep game code out of C++ and because rules about rooms fit a script. This replaces their choice of C++ on 2026-12-14 ([[design-direction]]).
+
+**Decided by them the same day:**
+- Generation does not run on the main thread: "you make a request for a dungeon of particular specs, and the response comes back later. not within a single tick."
+- The result is not saved: "resist saving the result of dungeon generation for a bit longer". I had proposed that the host saves and sends it. Only the seed and the number of the attempt that worked are kept.
+- Fixing the retries or moving first, either order.
+
+**Built first, in C++ (how it works is in docs/dungeons.md):** 98% of first plans fit (was 85%), 73% on the first attempt (was 32%). Rooms used to be put down without taking any back, and loops were connected last, so plans with loops and drops mostly failed (31% fit). The check that mattered: after each room, every room must still have enough free doorways. Trying more placements for each attempt only made it slower, and placing rooms of loops first hardly helped. World format 22.
+
+**Still true, for the talk about layouts:** plans are small by their own rules, not because they fail to fit: 6.9 rooms of the 12 allowed, 0.3 loops and 1.4 locks each (2,000 seeds).
+
+**Next, in order:** the move to Luau with the same rules, compared seed by seed with the C++ version; the chest; then layouts and rooms, to be talked through with the user first.
+
+See [[game-planner]], [[placements]], [[work-out-of-frames]].

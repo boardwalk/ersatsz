@@ -3,7 +3,7 @@
 `src/dungeon` makes a dungeon from a seed, inside a box of the world called its envelope. The same seed and envelope always give the same dungeon. There are three steps:
 
 1. A plan is grown: which rooms there are, and which passages join them (`plan.h`).
-2. The plan is fitted into a lattice. Each room gets a design, a place and a rotation, and each passage gets a route (`generator.cpp`).
+2. The plan is fitted into a lattice. Each room gets a design, a place and a rotation, and each passage gets a route (`layout.h`).
 3. The result is cut out of the rock and turned into a level (`generator.cpp`).
 
 `first.h` is separate: a small dungeon placed by hand, which tests use a lot.
@@ -32,9 +32,11 @@
 - The envelope is divided into columns of 20 m by 20 m, and floors of 4 m. It must have at least two columns from west to east, one from north to south, and five floors.
 - A room takes up a block of the lattice. A bend in a passage takes its own floor and the one above, and a ramp takes three floors in the columns at both its ends. Nothing else can use those floors, but other floors of the same column are free.
 - Rooms are placed one by one, outwards from the start. Each has a doorway that faces a doorway of a room already placed, on the same floor or one up or down. Going down is more likely than going up.
-- The passages that are left close loops. Each gets a route with as few bends as possible, found by a search with random choices.
+- The other passages close loops. Each gets its route as soon as both its rooms are placed, while there is still space between them. It has as few bends as possible.
+- After each room, every room must still have enough doorways with space in front of them for the passages to come. If it does not, or if a passage finds no route, the room is taken back and put somewhere else.
 - A drop comes out 4 m up the wall of the room it leads to, which is too high to jump back up.
-- If a plan does not fit after 24 attempts, another is made with fewer rooms. After eight plans, the smallest plan is used.
+- An attempt ends after 20 placements, because starting over is faster than trying every way to go on from a bad start. If a plan does not fit after 24 attempts, another is made with fewer rooms. After eight plans, the smallest plan is used. About 98 in 100 dungeons get their first plan.
+- The attempt that worked is saved and sent along with the seed, so that a known dungeon is made again without the failed ones. If the rules have changed and it no longer works, the attempts go on from there.
 
 ## Room designs
 

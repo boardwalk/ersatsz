@@ -16,10 +16,11 @@ namespace dungeon {
 
 struct GeneratedDungeon {
     world::Level level;
+    // The number of the attempt that worked, from 0.
+    std::uint32_t attempt = 0;
     // The rest is for tests.
     Plan plan;
     std::vector<std::string_view> room_names;
-    std::uint32_t attempts = 0;
     // Places to stand above and below each drop, and on both sides of each door.
     std::vector<std::array<world::Position, 2>> drops;
     std::vector<std::array<world::Position, 2>> doors;
@@ -58,7 +59,8 @@ struct Cutting {
 
 // Puts a cutting beside the dungeon. Throws if it is too steep or too low.
 [[nodiscard]] GeneratedDungeon generate_dungeon(std::uint64_t seed, const world::Box& envelope,
-                                                const Cutting& cutting);
+                                                const Cutting& cutting,
+                                                std::uint32_t first_attempt = 0);
 
 // Makes only what generate_dungeon() puts outside the envelope.
 [[nodiscard]] world::Level make_exterior(const world::Box& envelope, const Cutting& cutting);

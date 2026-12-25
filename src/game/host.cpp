@@ -36,7 +36,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 21;
+constexpr std::uint64_t kFormat = 22;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
@@ -1394,6 +1394,7 @@ void Host::replace_site(std::uint32_t number, std::uint64_t seed) {
     }
     places::Placement placement = site->placement;
     placement.seed = seed;
+    placement.attempt = 0;
     const places::PlacedSite old_site = *site;
     try {
         static_cast<void>(places.put(number, placement));

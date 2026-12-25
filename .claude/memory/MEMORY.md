@@ -69,3 +69,4 @@
 - [Reading the time](reading-the-time.md) — 2026-12-23: src/timing is the only clock access; one `now` per frame after the events; Stopwatch and Deadline for the rest; linted by a cheap text search
 - [File lengths](file-lengths.md) — 2026-12-23: lint of 1,000 lines with ceilings for longer files that only come down; level_stage.cpp split into seat, joining, shown_sites and stage_state.h; the renderer split under way, a piece at a time on the user's word
 - [The world keeps running](world-keeps-running.md) — 2026-12-24: awake time and world time, the two clocks for timers in scripts; the world should feel always running beneath you, so world time catches up while the server was off
+- [Dungeon generation](dungeon-generation.md) — 2026-12-25: dungeons to be more interesting, with chests; generation moves to Luau, made on request off the main thread, only the seed and the attempt saved; layouts fixed first in C++

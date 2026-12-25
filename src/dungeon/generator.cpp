@@ -1,5 +1,6 @@
 #include "dungeon/generator.h"
 
+#include "dungeon/layout.h"
 #include "world/pieces.h"
 #include "world/spaces.h"
 
@@ -12,6 +13,7 @@
 #include <numeric>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -23,8 +25,6 @@ namespace {
 
 // All measurements are in cells.
 constexpr std::int32_t kRampLength = 2 * kFloorCells;
-// In floors. Leaves room for a start room three floors high.
-constexpr std::int32_t kEntranceBelowTop = 3;
 constexpr std::int32_t kTrenchHalfWidth = 4;
 constexpr std::int32_t kRockAbove = 4;
 constexpr std::int32_t kRockBelow = 8;
@@ -38,14 +38,7 @@ constexpr std::int32_t kCuttingWall = 4;
 
 constexpr std::uint32_t kLayoutsPerPlan = 24;
 constexpr std::uint32_t kRandomPlans = 8;
-
-constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
-
-struct Lattice {
-    std::int32_t east = 0;
-    std::int32_t south = 0;
-    std::int32_t floors = 0;
-};
+constexpr std::uint32_t kMaxAttempts = (kRandomPlans + 64) * kLayoutsPerPlan;
 
 constexpr Lattice get_lattice(const world::Box& envelope) {
     return {
@@ -59,592 +52,6 @@ constexpr world::Cell get_entrance_cell(Lattice lattice) {
     return {0, (lattice.floors - kEntranceBelowTop) * kFloorCells,
             ((lattice.south / 2) * kColumnCells) + (kColumnCells / 2)};
 }
-
-// A column and a floor of the lattice.
-struct Spot {
-    std::int32_t x = 0;
-    std::int32_t z = 0;
-    std::int32_t floor = 0;
-};
-
-constexpr bool is_same_column(Spot a, Spot b) {
-    return a.x == b.x && a.z == b.z;
-}
-
-constexpr std::int32_t count_columns_between(Spot a, Spot b) {
-    const std::int32_t east = a.x > b.x ? a.x - b.x : b.x - a.x;
-    const std::int32_t south = a.z > b.z ? a.z - b.z : b.z - a.z;
-    return east + south;
-}
-
-constexpr Spot get_neighbour(Spot spot, world::Side side) {
-    return {
-        .x = spot.x + get_direction(side).x,
-        .z = spot.z + get_direction(side).z,
-        .floor = spot.floor,
-    };
-}
-
-// One bit for each floor of a column, the lowest first.
-using Floors = std::uint32_t;
-
-constexpr Floors make_floors(std::int32_t first, std::int32_t count) {
-    return ((1U << static_cast<std::uint32_t>(count)) - 1U) << static_cast<std::uint32_t>(first);
-}
-
-// The air of a bend reaches into the floor above.
-constexpr Floors get_bend_floors(std::int32_t floor) {
-    return make_floors(floor, 2);
-}
-
-// The air of a ramp goes from the lower floor to above the upper one. Level
-// passages need no more than their bends.
-constexpr Floors get_ramp_floors(std::int32_t first, std::int32_t second) {
-    return first == second ? 0U : make_floors(std::min(first, second), 3);
-}
-
-struct PlacedRoom {
-    const RoomDesign* rotated_design = nullptr;
-    Spot spot;
-    std::vector<bool> used_doorways;
-    std::size_t entrance_doorway = kNone;
-
-    [[nodiscard]] const RoomDesign& get_design() const {
-        return *rotated_design;
-    }
-};
-
-struct Route {
-    std::size_t from_door = 0;
-    std::size_t to_door = 0;
-    std::vector<Spot> bends;
-};
-
-struct Layout {
-    std::vector<PlacedRoom> rooms;
-    std::vector<Route> routes;
-};
-
-const std::vector<std::array<RoomDesign, 4>>& get_rotated_designs() {
-    static const std::vector<std::array<RoomDesign, 4>> designs = [] {
-        std::vector<std::array<RoomDesign, 4>> result;
-        for (const RoomDesign& design : get_room_designs()) {
-            result.push_back({
-                rotate_design(design, 0),
-                rotate_design(design, 1),
-                rotate_design(design, 2),
-                rotate_design(design, 3),
-            });
-        }
-        return result;
-    }();
-    return designs;
-}
-
-Spot get_spot(const PlacedRoom& room, const Doorway& doorway) {
-    return {
-        .x = room.spot.x + (doorway.sill.x / kColumnCells),
-        .z = room.spot.z + (doorway.sill.z / kColumnCells),
-        .floor = room.spot.floor + (doorway.sill.y / kFloorCells),
-    };
-}
-
-using Sides = std::array<world::Side, 4>;
-
-// Fits a plan into a lattice. Every floor of a column has at most one owner: a
-// room or a bend.
-class Fitter {
-public:
-    Fitter(const Plan& plan, Lattice lattice, chance::Stream& chance)
-        : plan_(plan), lattice_(lattice), chance_(chance),
-          owners_(static_cast<std::size_t>(lattice.east * lattice.south * lattice.floors),
-                  kNobody) {
-        layout_.rooms.resize(plan.rooms.size());
-        layout_.routes.resize(plan.passages.size());
-    }
-
-    std::optional<Layout> find_layout() {
-        std::vector<bool> connected(plan_.passages.size(), false);
-        if (!put_start_room() || !put_rooms(connected)) {
-            return std::nullopt;
-        }
-        for (std::size_t passage = 0; passage < plan_.passages.size(); ++passage) {
-            if (!connected.at(passage) && !connect_rooms(passage)) {
-                return std::nullopt;
-            }
-        }
-        return layout_;
-    }
-
-private:
-    static constexpr std::size_t kNobody = kNone;
-    // For each passage.
-    static constexpr std::uint32_t kMaxSearchSteps = 20000;
-
-    std::vector<std::size_t> shuffle_indices(std::size_t count) {
-        std::vector<std::size_t> order(count);
-        std::ranges::iota(order, std::size_t{0});
-        for (std::size_t last = count; last > 1; --last) {
-            std::swap(order.at(last - 1),
-                      order.at(chance_.choose_below(static_cast<std::uint32_t>(last))));
-        }
-        return order;
-    }
-
-    Sides shuffle_sides() {
-        Sides order = {
-            world::Side::East,
-            world::Side::South,
-            world::Side::West,
-            world::Side::North,
-        };
-        for (std::size_t last = order.size() - 1; last > 0; --last) {
-            std::swap(order.at(last),
-                      order.at(chance_.choose_below(static_cast<std::uint32_t>(last + 1))));
-        }
-        return order;
-    }
-
-    [[nodiscard]] bool is_on_lattice(Spot spot) const {
-        return spot.x >= 0 && spot.x < lattice_.east && spot.z >= 0 && spot.z < lattice_.south;
-    }
-
-    [[nodiscard]] std::size_t get_index(Spot spot, std::int32_t floor) const {
-        const auto count = [](std::int32_t value) { return static_cast<std::size_t>(value); };
-        return (((count(spot.z) * count(lattice_.east)) + count(spot.x)) * count(lattice_.floors)) +
-               count(floor);
-    }
-
-    [[nodiscard]] std::size_t& get_owner(Spot spot, std::int32_t floor) {
-        return owners_.at(get_index(spot, floor));
-    }
-
-    [[nodiscard]] std::size_t get_owner(Spot spot, std::int32_t floor) const {
-        return owners_.at(get_index(spot, floor));
-    }
-
-    [[nodiscard]] bool is_free_for(Spot spot, Floors floors, std::size_t owner) const {
-        if (!is_on_lattice(spot) || (floors >> static_cast<std::uint32_t>(lattice_.floors)) != 0) {
-            return false;
-        }
-        for (std::int32_t floor = 0; floor < lattice_.floors; ++floor) {
-            const std::size_t current = get_owner(spot, floor);
-            if ((floors & (1U << static_cast<std::uint32_t>(floor))) != 0 && current != kNobody &&
-                current != owner) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    void assign_floors(Spot spot, Floors floors, std::size_t owner) {
-        for (std::int32_t floor = 0; floor < lattice_.floors; ++floor) {
-            if ((floors & (1U << static_cast<std::uint32_t>(floor))) != 0) {
-                get_owner(spot, floor) = owner;
-            }
-        }
-    }
-
-    void release_floors(std::size_t owner) {
-        std::ranges::replace(owners_, owner, kNobody);
-    }
-
-    // Returns false if the block does not fit there.
-    bool reserve_block(const RoomDesign& design, Spot corner, std::size_t owner) {
-        if (corner.floor < 0 || corner.floor + design.size.y > lattice_.floors) {
-            return false;
-        }
-        const Floors floors = make_floors(corner.floor, design.size.y);
-        const auto each_column = [&](const auto& visit) {
-            for (std::int32_t x = 0; x < design.size.x; ++x) {
-                for (std::int32_t z = 0; z < design.size.z; ++z) {
-                    if (!visit(Spot{.x = corner.x + x, .z = corner.z + z, .floor = corner.floor})) {
-                        return false;
-                    }
-                }
-            }
-            return true;
-        };
-        if (!each_column([&](Spot spot) { return is_free_for(spot, floors, kNobody); })) {
-            return false;
-        }
-        return each_column([&](Spot spot) {
-            assign_floors(spot, floors, owner);
-            return true;
-        });
-    }
-
-    [[nodiscard]] bool is_suitable(const RoomDesign& design, std::size_t room) const {
-        std::size_t doors_needed = room == kStartRoom ? 1 : 0;
-        std::size_t drops_needed = 0;
-        for (const Passage& passage : plan_.passages) {
-            doors_needed += passage.from == room || passage.to == room ? 1 : 0;
-            drops_needed += passage.kind == PassageKind::Drop && passage.to == room ? 1 : 0;
-        }
-        const auto keys_needed = static_cast<std::size_t>(std::ranges::count(plan_.keys, room));
-        const auto drop_doorways = static_cast<std::size_t>(std::ranges::count_if(
-            design.doorways, [](const Doorway& doorway) { return doorway.takes_drop; }));
-        return design.doorways.size() >= doors_needed && drop_doorways >= drops_needed &&
-               design.keys.size() >= keys_needed &&
-               design.gold_path.empty() == (room != kGoalRoom) &&
-               (room != kStartRoom || design.can_be_start);
-    }
-
-    // In random order, with all four rotations of each.
-    std::vector<const RoomDesign*> find_designs(std::size_t room) {
-        std::vector<const RoomDesign*> designs;
-        const std::vector<std::array<RoomDesign, 4>>& all = get_rotated_designs();
-        for (const std::size_t index : shuffle_indices(all.size())) {
-            if (!is_suitable(all.at(index).front(), room)) {
-                continue;
-            }
-            for (const std::size_t quarters : shuffle_indices(4)) {
-                designs.push_back(&all.at(index).at(quarters));
-            }
-        }
-        return designs;
-    }
-
-    bool put_start_room() {
-        const Spot entrance = {
-            .x = 0,
-            .z = lattice_.south / 2,
-            .floor = lattice_.floors - kEntranceBelowTop,
-        };
-        for (const RoomDesign* design : find_designs(kStartRoom)) {
-            for (std::size_t index = 0; index < design->doorways.size(); ++index) {
-                const Doorway& doorway = design->doorways.at(index);
-                if (doorway.side != world::Side::West || doorway.sill.x >= kColumnCells) {
-                    continue;
-                }
-                PlacedRoom room = {
-                    .rotated_design = design,
-                    .spot = {},
-                    .used_doorways = {},
-                    .entrance_doorway = index,
-                };
-                room.spot = {
-                    .x = 0,
-                    .z = entrance.z - (doorway.sill.z / kColumnCells),
-                    .floor = entrance.floor - (doorway.sill.y / kFloorCells),
-                };
-                if (reserve_block(*design, room.spot, kStartRoom)) {
-                    room.used_doorways.assign(design->doorways.size(), false);
-                    room.used_doorways.at(index) = true;
-                    layout_.rooms.at(kStartRoom) = std::move(room);
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    // Sets `connected` for the passages that this settles.
-    bool put_rooms(std::vector<bool>& connected) {
-        std::vector<bool> placed(plan_.rooms.size(), false);
-        placed.at(kStartRoom) = true;
-        std::vector<std::size_t> queue = {kStartRoom};
-        for (std::size_t head = 0; head < queue.size(); ++head) {
-            const std::size_t current = queue.at(head);
-            for (std::size_t index = 0; index < plan_.passages.size(); ++index) {
-                const Passage& passage = plan_.passages.at(index);
-                if (passage.from != current && passage.to != current) {
-                    continue;
-                }
-                const std::size_t next = passage.from == current ? passage.to : passage.from;
-                if (placed.at(next)) {
-                    continue;
-                }
-                if (!put_room_beside(next, current, index)) {
-                    return false;
-                }
-                placed.at(next) = true;
-                connected.at(index) = true;
-                queue.push_back(next);
-            }
-        }
-        return true;
-    }
-
-    // Returns the floors to try, best first. Level and down are twice as
-    // likely as up.
-    std::array<std::int32_t, 3> choose_floors(std::int32_t floor, const Passage& passage,
-                                              bool from_placed) {
-        if (passage.kind == PassageKind::Drop) {
-            const std::int32_t drop_floor = from_placed ? floor - 1 : floor + 1;
-            return {drop_floor, drop_floor, drop_floor};
-        }
-        const std::uint32_t roll = chance_.choose_below(5);
-        if (roll < 2) {
-            return {floor, floor - 1, floor + 1};
-        }
-        if (roll < 4) {
-            return {floor - 1, floor, floor + 1};
-        }
-        return {floor + 1, floor, floor - 1};
-    }
-
-    bool put_room_beside(std::size_t room, std::size_t placed, std::size_t passage) {
-        for (const RoomDesign* design : find_designs(room)) {
-            PlacedRoom new_room = {
-                .rotated_design = design,
-                .spot = {},
-                .used_doorways = {},
-                .entrance_doorway = kNone,
-            };
-            new_room.used_doorways.assign(design->doorways.size(), false);
-            if (connect_room(new_room, room, placed, passage)) {
-                layout_.rooms.at(room) = std::move(new_room);
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // Finds two doorways that can face each other, and puts the new room
-    // there.
-    bool connect_room(PlacedRoom& new_room, std::size_t room, std::size_t placed,
-                      std::size_t passage_index) {
-        const Passage& passage = plan_.passages.at(passage_index);
-        PlacedRoom& placed_room = layout_.rooms.at(placed);
-        const bool drop = passage.kind == PassageKind::Drop;
-        for (const std::size_t placed_door :
-             shuffle_indices(placed_room.get_design().doorways.size())) {
-            const Doorway& placed_doorway = placed_room.get_design().doorways.at(placed_door);
-            if (placed_room.used_doorways.at(placed_door) ||
-                (drop && passage.to == placed && !placed_doorway.takes_drop)) {
-                continue;
-            }
-            for (const std::size_t new_door :
-                 shuffle_indices(new_room.get_design().doorways.size())) {
-                const Doorway& new_doorway = new_room.get_design().doorways.at(new_door);
-                if (new_doorway.side != get_opposite_side(placed_doorway.side) ||
-                    (drop && passage.to == room && !new_doorway.takes_drop)) {
-                    continue;
-                }
-                if (put_room_at_doorway(new_room, room, new_doorway,
-                                        get_spot(placed_room, placed_doorway), placed_doorway.side,
-                                        placed, passage)) {
-                    placed_room.used_doorways.at(placed_door) = true;
-                    new_room.used_doorways.at(new_door) = true;
-                    layout_.routes.at(passage_index).from_door =
-                        passage.from == room ? new_door : placed_door;
-                    layout_.routes.at(passage_index).to_door =
-                        passage.from == room ? placed_door : new_door;
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    bool put_room_at_doorway(PlacedRoom& new_room, std::size_t room, const Doorway& doorway,
-                             Spot placed_spot, world::Side side, std::size_t placed,
-                             const Passage& passage) {
-        const Spot facing = get_neighbour(placed_spot, side);
-        for (const std::int32_t floor :
-             choose_floors(placed_spot.floor, passage, passage.from == placed)) {
-            new_room.spot = {
-                .x = facing.x - (doorway.sill.x / kColumnCells),
-                .z = facing.z - (doorway.sill.z / kColumnCells),
-                .floor = floor - (doorway.sill.y / kFloorCells),
-            };
-            if (!reserve_block(new_room.get_design(), new_room.spot, room)) {
-                continue;
-            }
-            const Spot doorway_spot = {.x = facing.x, .z = facing.z, .floor = floor};
-            const Floors ramp =
-                passage.kind == PassageKind::Drop ? 0U : get_ramp_floors(placed_spot.floor, floor);
-            if (is_free_for(doorway_spot, ramp, room) && is_free_for(placed_spot, ramp, placed)) {
-                assign_floors(doorway_spot, ramp, room);
-                assign_floors(placed_spot, ramp, placed);
-                return true;
-            }
-            release_floors(room);
-        }
-        return false;
-    }
-
-    struct PassageEnds {
-        std::size_t from = 0; // the first room
-        std::size_t to = 0;   // the second room
-        Spot start;           // the doorway in the first room
-        world::Side start_side = world::Side::East;
-        Spot end; // the doorway in the second room
-        world::Side end_side = world::Side::East;
-        bool is_drop = false;
-    };
-
-    // Checks the last part of a passage, from its last bend to the doorway.
-    [[nodiscard]] bool can_arrive(const PassageEnds& ends, Spot spot, std::size_t owner) const {
-        if (!is_same_column(spot, get_neighbour(ends.end, ends.end_side))) {
-            return false;
-        }
-        if (ends.is_drop) {
-            return spot.floor == ends.end.floor + 1;
-        }
-        const Floors ramp = get_ramp_floors(spot.floor, ends.end.floor);
-        return std::abs(spot.floor - ends.end.floor) <= 1 && is_free_for(spot, ramp, owner) &&
-               is_free_for(ends.end, ramp, ends.to);
-    }
-
-    [[nodiscard]] bool can_bend(const PassageEnds& ends, const std::vector<Spot>& path, Spot next,
-                                std::size_t owner, std::int32_t bends_left) const {
-        const Spot target = get_neighbour(ends.end, ends.end_side);
-        if (!is_on_lattice(next) || next.floor < 0 || next.floor + 2 > lattice_.floors ||
-            count_columns_between(next, target) > bends_left - 1) {
-            return false;
-        }
-        // A drop must arrive one floor above the doorway.
-        const std::int32_t target_floor = ends.is_drop ? ends.end.floor + 1 : ends.end.floor;
-        if (std::abs(target_floor - next.floor) > bends_left - (ends.is_drop ? 1 : 0)) {
-            return false;
-        }
-        // Ramps at the ends need floors in the columns of both doorways, so
-        // those count as visited too.
-        const bool is_visited =
-            is_same_column(next, ends.end) ||
-            std::ranges::any_of(path, [next](Spot spot) { return is_same_column(spot, next); });
-        const Spot current = path.back();
-        const Floors ramp = get_ramp_floors(current.floor, next.floor);
-        return !is_visited && is_free_for(next, get_bend_floors(next.floor) | ramp, kNobody) &&
-               is_free_for(current, ramp, owner);
-    }
-
-    bool connect_rooms(std::size_t index) {
-        const Passage& passage = plan_.passages.at(index);
-        PlacedRoom& from = layout_.rooms.at(passage.from);
-        PlacedRoom& to = layout_.rooms.at(passage.to);
-        const bool is_drop = passage.kind == PassageKind::Drop;
-        std::uint32_t search_steps = 0;
-        for (const std::size_t from_door : shuffle_indices(from.get_design().doorways.size())) {
-            for (const std::size_t to_door : shuffle_indices(to.get_design().doorways.size())) {
-                const Doorway& from_doorway = from.get_design().doorways.at(from_door);
-                const Doorway& to_doorway = to.get_design().doorways.at(to_door);
-                if (from.used_doorways.at(from_door) || to.used_doorways.at(to_door) ||
-                    (is_drop && !to_doorway.takes_drop)) {
-                    continue;
-                }
-                const PassageEnds ends = {
-                    .from = passage.from,
-                    .to = passage.to,
-                    .start = get_spot(from, from_doorway),
-                    .start_side = from_doorway.side,
-                    .end = get_spot(to, to_doorway),
-                    .end_side = to_doorway.side,
-                    .is_drop = is_drop,
-                };
-                if (connect_doorways(index, ends, search_steps)) {
-                    from.used_doorways.at(from_door) = true;
-                    to.used_doorways.at(to_door) = true;
-                    layout_.routes.at(index).from_door = from_door;
-                    layout_.routes.at(index).to_door = to_door;
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    bool connect_doorways(std::size_t index, const PassageEnds& ends, std::uint32_t& search_steps) {
-        const Spot first = get_neighbour(ends.start, ends.start_side);
-        const Spot last = get_neighbour(ends.end, ends.end_side);
-        if (is_same_column(first, ends.end)) {
-            if (ends.end_side != get_opposite_side(ends.start_side) ||
-                !can_arrive(ends, ends.start, ends.from)) {
-                return false;
-            }
-            add_route(index, ends, {ends.start});
-            return true;
-        }
-        const std::int32_t min_bends = count_columns_between(first, last) + 1;
-        // Extra bends only help in pairs.
-        for (std::int32_t bends = min_bends; bends <= min_bends + 6; bends += 2) {
-            std::vector<Spot> path = {ends.start};
-            if (find_path(ends, path, bends, search_steps)) {
-                add_route(index, ends, path);
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // Searches with backtracking for a path with exactly this many bends.
-    bool find_path(const PassageEnds& ends, std::vector<Spot>& path, std::int32_t bends,
-                   std::uint32_t& search_steps) {
-        // There are 12 ways on from each spot: four sides, each level, up or
-        // down.
-        struct Choice {
-            Sides order{};
-            std::uint32_t first_rise = 0;
-            std::size_t tried = 0;
-        };
-        const auto make_choice = [this] {
-            return Choice{
-                .order = shuffle_sides(),
-                .first_rise = chance_.choose_below(3),
-                .tried = 0,
-            };
-        };
-        std::vector<Choice> choices = {make_choice()};
-        while (!choices.empty() && search_steps < kMaxSearchSteps) {
-            search_steps += 1;
-            const Spot current = path.back();
-            const bool is_at_doorway = path.size() == 1;
-            const std::size_t owner = is_at_doorway ? ends.from : kNobody;
-            const std::int32_t bends_left = bends - (static_cast<std::int32_t>(path.size()) - 1);
-            if (bends_left == 0 && can_arrive(ends, current, owner)) {
-                return true;
-            }
-            Choice& current_choice = choices.back();
-            if (bends_left == 0 || current_choice.tried == 12) {
-                choices.pop_back();
-                path.pop_back();
-                continue;
-            }
-            const world::Side side = current_choice.order.at(current_choice.tried / 3);
-            const std::int32_t rise =
-                static_cast<std::int32_t>((current_choice.first_rise + current_choice.tried) % 3U) -
-                1;
-            current_choice.tried += 1;
-            Spot next = get_neighbour(current, side);
-            next.floor += rise;
-            if ((!is_at_doorway || side == ends.start_side) &&
-                can_bend(ends, path, next, owner, bends_left)) {
-                path.push_back(next);
-                choices.push_back(make_choice());
-            }
-        }
-        return false;
-    }
-
-    void add_route(std::size_t index, const PassageEnds& ends, const std::vector<Spot>& path) {
-        std::vector<std::size_t> owners = {ends.from};
-        for (std::size_t i = 1; i < path.size(); ++i) {
-            owners.push_back(plan_.rooms.size() + bend_count_);
-            bend_count_ += 1;
-            assign_floors(path.at(i), get_bend_floors(path.at(i).floor), owners.back());
-            layout_.routes.at(index).bends.push_back(path.at(i));
-        }
-        std::vector<Spot> spots = path;
-        spots.push_back(ends.end);
-        owners.push_back(ends.to);
-        for (std::size_t i = 1; i < spots.size(); ++i) {
-            const bool is_drop = ends.is_drop && i + 1 == spots.size();
-            const Floors ramp =
-                is_drop ? 0U : get_ramp_floors(spots.at(i - 1).floor, spots.at(i).floor);
-            assign_floors(spots.at(i - 1), ramp, owners.at(i - 1));
-            assign_floors(spots.at(i), ramp, owners.at(i));
-        }
-    }
-
-    const Plan& plan_;
-    Lattice lattice_;
-    chance::Stream& chance_;
-    Layout layout_;
-    std::vector<std::size_t> owners_;
-    std::size_t bend_count_ = 0;
-};
 
 // Collects hollows and parts, and then fills the rest with rock. Positions are
 // relative to `base`.
@@ -1239,8 +646,8 @@ private:
     LevelBuilder builder_;
 };
 
-GeneratedDungeon generate(std::uint64_t seed, const world::Box& envelope,
-                          const std::optional<Cutting>& cutting);
+GeneratedDungeon generate(std::uint64_t seed, std::uint32_t first_attempt,
+                          const world::Box& envelope, const std::optional<Cutting>& cutting);
 
 // Gives each attempt its own seed.
 constexpr std::uint64_t make_seed(std::uint64_t seed, std::uint64_t index) {
@@ -1251,6 +658,17 @@ constexpr std::uint64_t make_seed(std::uint64_t seed, std::uint64_t index) {
 constexpr std::size_t get_max_rooms(Lattice lattice) {
     const std::int32_t room_slots = lattice.east * lattice.south * (lattice.floors / 2);
     return static_cast<std::size_t>(std::clamp(room_slots / 5, 2, 24));
+}
+
+// Later plans get fewer rooms, down to three, and the last ones are the
+// smallest plan.
+Plan make_plan(std::uint64_t seed, std::uint32_t index, std::size_t max_rooms) {
+    if (index >= kRandomPlans) {
+        return make_smallest_plan();
+    }
+    const std::size_t min_rooms = std::min<std::size_t>(max_rooms, 3);
+    const std::size_t fewer = ((max_rooms - min_rooms) * index) / (kRandomPlans - 1);
+    return generate_plan(make_seed(seed, index), max_rooms - fewer);
 }
 
 world::Level make_test_level(const RoomDesign& design, world::Cell corner) {
@@ -1304,13 +722,13 @@ world::Box get_cutting_air(const world::Box& envelope, const Cutting& cutting) {
 }
 
 GeneratedDungeon generate_dungeon(std::uint64_t seed, const world::Box& envelope) {
-    return generate(seed, envelope, std::nullopt);
+    return generate(seed, 0, envelope, std::nullopt);
 }
 
 GeneratedDungeon generate_dungeon(std::uint64_t seed, const world::Box& envelope,
-                                  const Cutting& cutting) {
+                                  const Cutting& cutting, std::uint32_t first_attempt) {
     check_cutting(envelope, cutting);
-    return generate(seed, envelope, cutting);
+    return generate(seed, first_attempt, envelope, cutting);
 }
 
 world::Level make_exterior(const world::Box& envelope, const Cutting& cutting) {
@@ -1323,45 +741,31 @@ world::Level make_exterior(const world::Box& envelope, const Cutting& cutting) {
 
 namespace {
 
-GeneratedDungeon generate(std::uint64_t seed, const world::Box& envelope,
-                          const std::optional<Cutting>& cutting) {
+GeneratedDungeon generate(std::uint64_t seed, std::uint32_t first_attempt,
+                          const world::Box& envelope, const std::optional<Cutting>& cutting) {
     const Lattice lattice = get_lattice(envelope);
     if (lattice.east < 2 || lattice.south < 1 || lattice.floors < 5 ||
         lattice.floors > kMaxEnvelopeFloors || lattice.east > kMaxEnvelopeColumns ||
         lattice.south > kMaxEnvelopeColumns) {
         throw std::invalid_argument("an envelope is too small or too big for a dungeon");
     }
-    const std::size_t max_rooms = get_max_rooms(lattice);
-    const std::size_t min_rooms = std::min<std::size_t>(max_rooms, 3);
-    std::uint32_t attempts = 0;
-    // Later plans get fewer rooms, down to three. Then the smallest plan is
-    // tried until it fits.
-    for (std::uint32_t plan_index = 0;; ++plan_index) {
-        if (plan_index > kRandomPlans + 64) {
+    for (std::uint32_t attempt = first_attempt;; ++attempt) {
+        if (attempt >= kMaxAttempts) {
             throw std::logic_error("the smallest plan of a dungeon has no layout");
         }
-        const std::size_t rooms =
-            max_rooms - (((max_rooms - min_rooms) * std::min(plan_index, kRandomPlans - 1)) /
-                         (kRandomPlans - 1));
-        const Plan plan = plan_index < kRandomPlans
-                              ? generate_plan(make_seed(seed, plan_index), rooms)
-                              : make_smallest_plan();
-        for (std::uint32_t layout_index = 0; layout_index < kLayoutsPerPlan; ++layout_index) {
-            attempts += 1;
-            chance::Stream chance(make_seed(seed, (1ULL << 32U) + attempts));
-            const std::optional<Layout> layout = Fitter(plan, lattice, chance).find_layout();
-            if (layout) {
-                DungeonBuilder maker(plan, *layout, envelope, cutting, chance);
-                world::Level dungeon = maker.build();
-                return {
-                    .level = std::move(dungeon),
-                    .plan = plan,
-                    .room_names = maker.get_room_names(),
-                    .attempts = attempts,
-                    .drops = maker.find_drops(),
-                    .doors = maker.find_doors(),
-                };
-            }
+        const Plan plan = make_plan(seed, attempt / kLayoutsPerPlan, get_max_rooms(lattice));
+        chance::Stream chance(make_seed(seed, (1ULL << 32U) + attempt));
+        if (const std::optional<Layout> layout = find_layout(plan, lattice, chance)) {
+            DungeonBuilder maker(plan, *layout, envelope, cutting, chance);
+            world::Level dungeon = maker.build();
+            return {
+                .level = std::move(dungeon),
+                .attempt = attempt,
+                .plan = plan,
+                .room_names = maker.get_room_names(),
+                .drops = maker.find_drops(),
+                .doors = maker.find_doors(),
+            };
         }
     }
 }
