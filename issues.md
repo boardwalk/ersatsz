@@ -149,7 +149,7 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 - **Partitions step one after another on one thread.** Each has all it needs to step alone: its own characters, and the others as they were when the tick began. To use several threads, each needs its own scratch memory for the physics engine, and the shapes of the ground, which are now made as they are collected, must allow for it.
 - **Characters cannot push each other or walking objects.** They are solid to each other. Whether they should push, or stand on each other, has not been tried in play.
 - **A baddie forgets a character as soon as it loses sight of it,** even behind a pillar, and walks home.
-- **A baddie does not show that it winds up, strikes or is hurt,** and it vanishes in one instant. Only the debug view `collisions` shows the strike.
+- **A baddie does not show that it winds up, strikes or is hurt.** Only the debug view `collisions` shows the strike.
 - **`Simulation::get_objects` makes and sorts a new list of every object each time.** Drawing calls it several times a frame, and once more each tick. Measured 2026-12-24 with 100 baddies: about 0.1% of a tick, so it is untidy rather than slow.
 - **Nothing stops a script of a kind from keeping state in a variable of its own.** Only the values of an object are saved, sent and rolled back, so such a script would make machines differ, and a `look` would go out of date.
 - **Nothing confirms that a bind point was used.** The user wants an animation or something like it one day (2026-12-24), and no saved value for it.

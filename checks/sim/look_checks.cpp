@@ -37,6 +37,10 @@ bool check_looks() {
            "a door's look does not depend on just its box and its lock");
     expect(baddie && sim::is_look_current(*baddie, {{"attack", 12.0}}),
            "a baddie's look depends on values that it does not use");
+    const std::optional<sim::Look> hurt = get_look("baddie", {{"health", 10.0}});
+    const std::optional<sim::Look> dead = get_look("baddie", {{"health", 0.0}});
+    expect(baddie && hurt && dead && hurt->parts == baddie->parts && dead->parts != baddie->parts,
+           "a dead baddie does not look different from a living one");
     expect(!get_look("spawner"), "a spawner has a look, so no marker shows it");
     return expect.is_good();
 }

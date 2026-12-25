@@ -1,7 +1,8 @@
--- Makes a baddie, or another walking object, and a new one some time after it is
--- gone. Only a marker shows where the spawner is.
+-- Makes a baddie, or another walking object, and a new one some time after it
+-- dies. Only a marker shows where the spawner is.
 
 local types = require("@sim")
+local health = require("./shared/health")
 
 type Spawner = {
     -- The kind that it makes.
@@ -10,7 +11,7 @@ type Spawner = {
     site: number?,
     -- The last one that it made.
     made: types.Object?,
-    -- The world time of the next one, once the last is gone.
+    -- The world time of the next one, once the last is dead or gone.
     due: number?,
 }
 
@@ -31,7 +32,7 @@ end
 local spawner: types.Kind<Spawner> = {
     step = function(self, sim)
         local made = self.made
-        if made and made.kind ~= nil then
+        if made and made.kind ~= nil and not health.is_dead(made) then
             if self.due then
                 self.due = nil
             end

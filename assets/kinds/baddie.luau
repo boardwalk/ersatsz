@@ -1,6 +1,6 @@
 -- A baddie. It walks up to the nearest character in sight and strikes at it
 -- about once a second, after a moment in which one can step aside. It does not
--- go far from its home.
+-- go far from its home. Once dead, its body lies there for some time.
 
 local types = require("@sim")
 local attack = require("./shared/attack")
@@ -11,6 +11,8 @@ local movement = require("./shared/movement")
 type Baddie = movement.Moving & attack.Attacking & health.Living & {
     -- The place that it goes back to.
     home: types.Place?,
+    -- The world time when its body goes, once it is dead.
+    gone_at: number?,
 }
 type Self = types.Self<Baddie>
 
@@ -25,6 +27,7 @@ local EYES = 1.2
 local SIGHT_RADIUS = 0.1
 
 local MAX_HEALTH = 30 -- three swings
+local BODY_STAYS = 180 -- seconds of world time
 
 local function is_target(other: types.Object): boolean
     return other.kind == "character" and not other.flying
@@ -84,13 +87,29 @@ local function get_push(to: vector, close: number): vector
     return vector.create(to.x * pace, 0, to.z * pace)
 end
 
+-- The body still falls to the ground, and is as solid as before.
+local function step_dead(self: Self, sim: types.Sim)
+    local now = sim:get_world_time()
+    local gone_at: number = self.gone_at or now + BODY_STAYS
+    if not self.gone_at then
+        self.gone_at = gone_at
+        attack.stop(self)
+    end
+    if now >= gone_at then
+        sim:destroy(self)
+        return
+    end
+    movement.step(self, sim, { push = NO_PUSH, jump = false, jump_pressed = false, down = false })
+end
+
 local COLOR = vector.create(0.78, 0.16, 0.14)
+local DEAD_COLOR = vector.create(0.35, 0.35, 0.36)
 
 local baddie: types.Kind<Baddie> = {
     step = function(self, sim)
         health.take_damage(self, sim, MAX_HEALTH)
         if self.health == 0 then
-            sim:destroy(self)
+            step_dead(self, sim)
             return
         end
         local place = sim:get_place(self)
@@ -122,8 +141,8 @@ local baddie: types.Kind<Baddie> = {
         movement.step(self, sim, { push = push, jump = false, jump_pressed = false, down = false })
         attack.step(self, sim, STRIKE, near)
     end,
-    look = function()
-        return looks.make_body(COLOR)
+    look = function(self)
+        return looks.make_body(if self.health == 0 then DEAD_COLOR else COLOR)
     end,
 }
 

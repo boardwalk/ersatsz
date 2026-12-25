@@ -62,7 +62,7 @@ local SWING: attack.Style = {
     radius = 0.35,
     damage = 10,
     is_target = function(other)
-        return other.kind ~= "character"
+        return other.kind ~= "character" and not health.is_dead(other)
     end,
 }
 

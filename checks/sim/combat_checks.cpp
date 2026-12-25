@@ -68,10 +68,16 @@ public:
     [[nodiscard]] world::Vec3 get_feet() const {
         return world::get_offset(start_, simulation_.get_character(kWho).feet);
     }
-    [[nodiscard]] std::optional<sim::ObjectInfo> find_baddie() const {
-        const std::vector<sim::ObjectInfo> all = simulation_.get_objects();
-        const auto found = std::ranges::find(all, "baddie", &sim::ObjectInfo::kind);
-        return found != all.end() ? std::optional(*found) : std::nullopt;
+    // Finds a living one, or a dead one.
+    [[nodiscard]] std::optional<sim::ObjectInfo> find_baddie(bool dead = false) const {
+        for (const sim::ObjectInfo& each : simulation_.get_objects()) {
+            if (each.kind == "baddie" &&
+                dead == (simulation_.get_value(each.id, "health") != nullptr &&
+                         get_number(each.id, "health") <= 0.0)) {
+                return each;
+            }
+        }
+        return std::nullopt;
     }
     // The distance of the baddie from an offset, or -1 without a baddie.
     [[nodiscard]] float measure_baddie(world::Vec3 from) const {
@@ -82,7 +88,7 @@ public:
         const world::Vec3 to = world::get_offset(start_, baddie->position) - from;
         return std::hypot(to.x, to.z);
     }
-    // Swings until the baddie is gone.
+    // Swings until the baddie is dead.
     int count_swings_to_kill() {
         int swings = 0;
         while (find_baddie() && swings < 10) {
@@ -180,7 +186,7 @@ void check_baddie_life(Expect& expect) {
     arena.add_object("spawner", home, {{"makes", std::string("baddie")}});
     arena.step(5);
     expect(arena.measure_baddie(home) >= 0.0F, "a spawner does not make a baddie");
-    expect(arena.count_swings_to_kill() == 3, "a baddie does not go after three swings");
+    expect(arena.count_swings_to_kill() == 3, "a baddie does not die after three swings");
     arena.step(298 * kSecond);
     expect(!arena.find_baddie(), "a spawner makes the next baddie too soon");
     arena.step(3 * kSecond);
@@ -198,6 +204,47 @@ void check_baddie_life(Expect& expect) {
     expect(back >= 0.0F && back < 1.5F, "a baddie does not go home");
 }
 
+// A dead baddie stays for three minutes. It does not move or strike, and nobody
+// can walk through it.
+void check_dead_baddie(Expect& expect) {
+    Arena arena;
+    arena.add_object("baddie", {1.5F, 0.0F, 0.0F}, {{"walks", true}});
+    // Kill it while it strikes.
+    arena.step(60);
+    static_cast<void>(arena.count_swings_to_kill());
+    arena.step(kSecond);
+    const std::optional<sim::ObjectInfo> body = arena.find_baddie(true);
+    if (!body) {
+        expect(false, "a dead baddie leaves no body");
+        return;
+    }
+    const auto measure_apart = [&] {
+        const std::optional<sim::ObjectInfo> now = arena.find_baddie(true);
+        const world::Vec3 to =
+            now ? world::get_offset(arena.get_simulation().get_character(kWho).feet, now->position)
+                : world::Vec3();
+        return std::hypot(to.x, to.z);
+    };
+    const double health = arena.get_health();
+    float nearest = measure_apart();
+    for (int tick = 0; tick < 3 * kSecond; ++tick) {
+        arena.step(1, sim::make_push_input(1.0F, 0.0F));
+        nearest = std::min(nearest, measure_apart());
+    }
+    arena.step(10 * kSecond);
+    const std::optional<sim::ObjectInfo> later = arena.find_baddie(true);
+    expect(later && world::get_offset(body->position, later->position) == world::Vec3(),
+           "a dead baddie moves");
+    expect(arena.get_health() >= health &&
+               arena.get_simulation().get_value(body->id, "hit_radius") == nullptr,
+           "a dead baddie strikes");
+    expect(nearest > 0.6F && nearest < 0.8F, "a character does not stop at a dead baddie");
+    arena.step(160 * kSecond);
+    expect(arena.find_baddie(true).has_value(), "a dead baddie goes too soon");
+    arena.step(10 * kSecond);
+    expect(!arena.find_baddie(true), "a dead baddie does not go");
+}
+
 // The time of a spawner goes on while nobody is near and it is asleep.
 void check_spawner_away(Expect& expect) {
     const world::Vec3 home(1.5F, 0.0F, 0.0F);
@@ -210,6 +257,7 @@ void check_spawner_away(Expect& expect) {
     arena.move_character({5.0F, 0.0F, 0.0F});
     arena.step(5);
     expect(!arena.find_baddie(), "a spawner does not wait for its time while nobody is near");
+    expect(!arena.find_baddie(true), "a dead baddie stays longer while nobody is near");
     arena.move_character(kFar);
     arena.step(100 * kSecond);
     arena.move_character({5.0F, 0.0F, 0.0F});
@@ -245,6 +293,7 @@ bool check_combat() {
     check_death(expect);
     check_healing(expect);
     check_baddie_life(expect);
+    check_dead_baddie(expect);
     check_spawner_away(expect);
     check_sight(expect);
     return expect.is_good();
