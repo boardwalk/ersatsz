@@ -17,7 +17,10 @@ from pathlib import Path
 from PIL import Image, ImageChops
 
 CHANNEL_TOLERANCE = 24  # out of 255
-PIXEL_TOLERANCE = 0.001  # of all pixels
+# Of all pixels: 46 in a picture of 640x360. An AMD GPU and Mesa's software device
+# differ in at most 20, and the smallest thing that must be noticed, the character on
+# the map, covers 90.
+PIXEL_TOLERANCE = 0.0002
 
 
 def read_picture(path: Path) -> Image.Image:

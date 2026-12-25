@@ -1,5 +1,7 @@
 #include "render/resources.h"
 
+#include <VkBootstrap.h>
+
 namespace render {
 
 std::string describe_failure(const char* call, VkResult result) {
@@ -106,6 +108,14 @@ void convert_layout(VkCommandBuffer commands, VkImage image, VkImageLayout from,
     dependency.imageMemoryBarrierCount = 1;
     dependency.pImageMemoryBarriers = &barrier;
     vkCmdPipelineBarrier2(commands, &dependency);
+}
+
+bool request_exact_lines(vkb::PhysicalDevice& device) {
+    VkPhysicalDeviceLineRasterizationFeaturesEXT lines{};
+    lines.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_FEATURES_EXT;
+    lines.bresenhamLines = VK_TRUE;
+    return device.enable_extension_if_present(VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME) &&
+           device.enable_extension_features_if_present(lines);
 }
 
 } // namespace render

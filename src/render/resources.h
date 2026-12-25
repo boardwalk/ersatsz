@@ -7,6 +7,10 @@
 #include <expected>
 #include <string>
 
+namespace vkb {
+struct PhysicalDevice;
+}
+
 // Buffers and images on the graphics card, for the parts of the renderer.
 namespace render {
 
@@ -66,5 +70,19 @@ inline constexpr VkImageSubresourceLayers kWholeColor{
 // Waits for all earlier commands.
 void convert_layout(VkCommandBuffer commands, VkImage image, VkImageLayout from, VkImageLayout to,
                     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT);
+
+// Without this, each device chooses which pixels a line covers, and the pictures
+// of the checks differ. Returns false if the device cannot do it.
+[[nodiscard]] bool request_exact_lines(vkb::PhysicalDevice& device);
+
+// For the rasterization state of a pipeline that draws only lines.
+inline constexpr VkPipelineRasterizationLineStateCreateInfoEXT kExactLines{
+    .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_LINE_STATE_CREATE_INFO_EXT,
+    .pNext = nullptr,
+    .lineRasterizationMode = VK_LINE_RASTERIZATION_MODE_BRESENHAM_EXT,
+    .stippledLineEnable = VK_FALSE,
+    .lineStippleFactor = 0,
+    .lineStipplePattern = 0,
+};
 
 } // namespace render

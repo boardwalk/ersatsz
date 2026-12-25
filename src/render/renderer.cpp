@@ -892,6 +892,7 @@ private:
         VkPhysicalDeviceFeatures edges{};
         edges.fillModeNonSolid = VK_TRUE;
         can_draw_wires_ = chosen->enable_features_if_present(edges);
+        has_exact_lines_ = request_exact_lines(*chosen);
         if (!can_draw_wires_) {
             logging::log_info(kLog, "{} cannot draw only edges, so wireframes are not shown",
                               device_name_);
@@ -1181,9 +1182,10 @@ private:
             };
             pipeline_info.stageCount = static_cast<std::uint32_t>(stages.size());
             pipeline_info.pStages = stages.data();
-            assembly.topology = kind.pipeline == &line_pipeline_
-                                    ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST
-                                    : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+            const bool is_lines = kind.pipeline == &line_pipeline_;
+            assembly.topology =
+                is_lines ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+            raster.pNext = is_lines && has_exact_lines_ ? &kExactLines : nullptr;
             result = vkCreateGraphicsPipelines(device_.device, VK_NULL_HANDLE, 1, &pipeline_info,
                                                nullptr, kind.pipeline);
             if (result != VK_SUCCESS) {
@@ -2761,6 +2763,7 @@ private:
     VkPipeline wire_pipeline_ = VK_NULL_HANDLE;
     VkPipeline line_pipeline_ = VK_NULL_HANDLE;
     bool can_draw_wires_ = false;
+    bool has_exact_lines_ = false;
     VkPipeline doorway_pipeline_ = VK_NULL_HANDLE;
     Overlay overlay_;
     VkDescriptorSetLayout present_set_layout_ = VK_NULL_HANDLE;
