@@ -20,10 +20,11 @@ namespace bindings {
 
 class Editor {
 public:
-    // `top_layer` covers all the others. A gamepad must always keep a binding
-    // for `required`, or its player could not get out of the menus.
-    Editor(std::vector<const Layer*> layers, const Layer& top_layer, const Action& required)
-        : layers_(std::move(layers)), top_layer_(top_layer), required_(required) {}
+    // `top_layer` always covers the layers before it, but not the ones after it.
+    // A gamepad always keeps a binding for each of `required`.
+    Editor(std::vector<const Layer*> layers, const Layer& top_layer,
+           std::vector<const Action*> required)
+        : layers_(std::move(layers)), top_layer_(top_layer), required_(std::move(required)) {}
 
     // Returns true if the interface should not see the event.
     bool handle(const SDL_Event& event);
@@ -53,6 +54,9 @@ private:
     [[nodiscard]] std::vector<std::size_t> find_shown(const std::vector<Binding>& bound) const;
     [[nodiscard]] std::vector<Binding> filter_shown(const std::vector<Binding>& bound) const;
     [[nodiscard]] bool is_changed(const Action& action) const;
+    // `count` is the number of bindings for the device on the screen.
+    [[nodiscard]] bool is_binding_needed(const Action& action, std::size_t count) const;
+    [[nodiscard]] bool is_always_covered(const Layer& layer) const;
     // Returns the names of actions that use the same input.
     [[nodiscard]] std::string find_conflicts(const Action& action, const Binding& binding) const;
     [[nodiscard]] interface::EditedControl describe_edited_control(const Action& action,
@@ -78,7 +82,7 @@ private:
 
     std::vector<const Layer*> layers_;
     const Layer& top_layer_;
-    const Action& required_;
+    std::vector<const Action*> required_;
     bool is_open_ = false;
     DeviceKind shown_ = DeviceKind::Keyboard;
     // The device that was last used, and the type of the last gamepad.

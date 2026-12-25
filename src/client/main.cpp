@@ -522,8 +522,14 @@ bool play_stage(const client::Options& options, render::Renderer& renderer, clie
     client::StageEventFilter stage_filter;
     client::WindowControls controls;
     bindings::Editor editor(
-        {&client::kWorldLayer, &client::kMapLayer, &client::kInventoryLayer, &client::kWindowLayer},
-        client::kWindowLayer, client::kShowMenu);
+        {
+            &client::kWorldLayer,
+            &client::kMapLayer,
+            &client::kInventoryLayer,
+            &client::kWindowLayer,
+            &client::kMenuLayer,
+        },
+        client::kWindowLayer, {&client::kShowMenu, &client::kBack});
     // Work spread over frames uses the time each frame leaves spare.
     FrameMeasure measure = start_measuring(options.headless ? nullptr : window, began);
     while (running) {

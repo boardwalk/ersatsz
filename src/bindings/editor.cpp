@@ -118,13 +118,23 @@ bool Editor::is_changed(const Action& action) const {
     return filter_shown(action.get_bindings()) != filter_shown(get_default_bindings(action));
 }
 
-// Only within a layer, or with the top layer. The others may share buttons on
-// purpose. A hold does not conflict with a press.
+bool Editor::is_binding_needed(const Action& action, std::size_t count) const {
+    return shown_ == DeviceKind::Gamepad && count == 1 && std::ranges::contains(required_, &action);
+}
+
+bool Editor::is_always_covered(const Layer& layer) const {
+    return std::ranges::find(layers_, &layer) < std::ranges::find(layers_, &top_layer_);
+}
+
+// Only within a layer, or with one that always covers it. The others may share
+// buttons on purpose. A hold does not conflict with a press.
 std::string Editor::find_conflicts(const Action& action, const Binding& binding) const {
     std::string names;
     for (const Layer* layer : layers_) {
         const bool same_layer = layer == &action.get_layer();
-        if (!same_layer && layer != &top_layer_ && &action.get_layer() != &top_layer_) {
+        const bool is_covered = (layer == &top_layer_ && is_always_covered(action.get_layer())) ||
+                                (&action.get_layer() == &top_layer_ && is_always_covered(*layer));
+        if (!same_layer && !is_covered) {
             continue;
         }
         for (const Action* other : layer->get_actions()) {
@@ -195,7 +205,7 @@ interface::EditedControl Editor::describe_edited_control(const Action& action,
             .label = make_label(pressed, gamepad_type_),
             .way = can_be_held(binding) ? get_press_kind_name(binding.press_kind) : "",
             .shared = find_conflicts(action, binding),
-            .needed = &action == &required_ && shown_ == DeviceKind::Gamepad && bound.size() == 1,
+            .needed = is_binding_needed(action, bound.size()),
         });
     }
     if (listening_) {
@@ -378,9 +388,7 @@ void Editor::unbind(std::uint64_t which) {
     }
     std::vector<Binding> to = editing_->get_bindings();
     const std::vector<std::size_t> shown = find_shown(to);
-    const bool needed =
-        editing_ == &required_ && shown_ == DeviceKind::Gamepad && shown.size() == 1;
-    if (which == 0 || which > shown.size() || needed) {
+    if (which == 0 || which > shown.size() || is_binding_needed(*editing_, shown.size())) {
         return;
     }
     to.erase(to.begin() +

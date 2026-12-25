@@ -28,7 +28,10 @@ const bindings::Action kChart(kField, "chart", Kind::Button, {"key:m"}, "see the
 const bindings::Layer kPaper("paper", "A layer that is sometimes on.");
 const bindings::Action kFold(kPaper, "fold", Kind::Button, {"key:m"}, "put the chart away");
 const bindings::Layer kAlways("always", "The top layer.");
-const bindings::Action kOptions(kAlways, "options", Kind::Button, {"pad:start"}, "options");
+const bindings::Action kOptions(kAlways, "options", Kind::Button, {"pad:start", "key:o"},
+                                "options");
+const bindings::Layer kMenus("menus", "A layer over the top one that is sometimes on.");
+const bindings::Action kUndo(kMenus, "undo", Kind::Button, {"pad:east", "key:o"}, "undo");
 
 constexpr timing::Time kStart;
 constexpr std::chrono::seconds kSecond(1);
@@ -76,7 +79,7 @@ SDL_Event make_motion_event(float right) {
 class Editing {
 public:
     Editing(const char* device, const char* layer, const char* name)
-        : editor_({&kField, &kPaper, &kAlways}, kAlways, kOptions) {
+        : editor_({&kField, &kPaper, &kAlways, &kMenus}, kAlways, {&kOptions, &kUndo}) {
         ask(interface::ShowControls{});
         ask(interface::ControlsDevice{.device = device});
         ask(interface::EditControl{.layer = layer, .name = name});
@@ -140,7 +143,7 @@ void check_shown_controls() {
     Editing pad("gamepad", "field", "leap");
     const interface::Controls told = pad.describe_controls();
     const interface::ControlGroup& field = told.groups.at(0);
-    expect(told.groups.size() == 3 && field.name == "Field" &&
+    expect(told.groups.size() == 4 && field.name == "Field" &&
                field.controls.at(3).title == "Go home" &&
                field.controls.at(0).bound == "Left stick" && field.controls.at(5).bound.empty(),
            "the editor lists every action, with its binding on the device shown");
@@ -202,8 +205,15 @@ void check_binding_buttons() {
 
     pad.ask(interface::EditControl{.layer = "always", .name = "options"});
     pad.ask(interface::Unbind{.which = 1});
-    expect(write_bindings(kOptions) == "pad:start" && pad.get_edited().bound.at(0).needed,
+    expect(write_bindings(kOptions) == "pad:start | key:o" && pad.get_edited().bound.at(0).needed,
            "the last gamepad binding that opens the menu cannot be removed");
+    pad.ask(interface::EditControl{.layer = "menus", .name = "undo"});
+    pad.ask(interface::Unbind{.which = 1});
+    expect(write_bindings(kUndo) == "pad:east | key:o" && pad.get_edited().bound.at(0).needed,
+           "the last gamepad binding that goes back cannot be removed");
+    pad.ask(interface::ControlsDevice{.device = "keyboard"});
+    expect(pad.get_edited().bound.at(0).shared.empty(),
+           "a layer that is sometimes over the top one conflicts with it");
 }
 
 void check_other_devices() {

@@ -397,6 +397,9 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     const auto show_menu = [&] {
         static_cast<void>(main.handle_event({.kind = "action", .name = "show_menu", .text = ""}));
     };
+    const auto go_back = [&] {
+        static_cast<void>(main.handle_event({.kind = "action", .name = "back", .text = ""}));
+    };
     show_menu();
     const auto key = [&](const char* name) {
         static_cast<void>(main.handle_event({.kind = "key_down", .name = name, .text = ""}));
@@ -422,7 +425,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     roomy.joining->page = "device";
     expect(main.get_error().empty() && draw_frame(main, roomy).size() > readout + 5,
            "a new player is asked which device to use");
-    static_cast<void>(press("east"));
+    go_back();
     added = main.take_requests();
     expect(get_only_request<interface::Back>(added) != nullptr, "adding a player can be cancelled");
     static_cast<void>(draw_frame(main, untimed));
@@ -460,7 +463,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
            "choosing a binding asks for a new one");
     controls.controls->editing->asked = "Press a button.";
     static_cast<void>(draw_frame(main, controls));
-    key("escape");
+    go_back();
     changing = main.take_requests();
     expect(main.get_error().empty() &&
                get_only_request<interface::StopBinding>(changing) != nullptr,
@@ -489,7 +492,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
     expect(get_only_request<interface::LoginSaved>(requests) != nullptr &&
                get_only_request<interface::LoginSaved>(requests)->name == "ann",
            "the button chooses the first account, and logs in with it");
-    static_cast<void>(press("east"));
+    go_back();
     requests = main.take_requests();
     expect(get_only_request<interface::Back>(requests) != nullptr,
            "going back asks for the page before");
@@ -530,7 +533,7 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
            "logging in with the box ticked saves the login");
     drawn = at_page("login", "", true, "", "ann");
     static_cast<void>(press("south"));
-    static_cast<void>(press("east"));
+    go_back();
     expect(main.get_error().empty() && main.take_requests().empty(),
            "nothing more is requested while the game is busy");
     joining.joining->characters = {
@@ -631,6 +634,9 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     const auto show_menu = [&] {
         static_cast<void>(main.handle_event({.kind = "action", .name = "show_menu", .text = ""}));
     };
+    const auto go_back = [&] {
+        static_cast<void>(main.handle_event({.kind = "action", .name = "back", .text = ""}));
+    };
     const auto key = [&](const char* name) {
         static_cast<void>(main.handle_event({.kind = "key_down", .name = name, .text = ""}));
     };
@@ -645,7 +651,7 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     static_cast<void>(press("south"));
     static_cast<void>(draw_frame(main, untimed));
     const std::size_t panel = draw_frame(main, untimed).size();
-    static_cast<void>(press("east"));
+    go_back();
     expect(main.get_error().empty() && menu > closed && panel > menu &&
                draw_frame(main, untimed).size() == menu,
            "the main menu opens the settings, and comes back from them");
@@ -685,7 +691,7 @@ void check_menus(text::Fonts& fonts, text::FaceId face) {
     static_cast<void>(press("south"));
     static_cast<void>(draw_frame(main, at_menu));
     const std::size_t set = draw_frame(main, at_menu).size();
-    static_cast<void>(press("east"));
+    go_back();
     static_cast<void>(draw_frame(main, at_menu));
     expect(main.get_error().empty() && set != choices &&
                draw_frame(main, at_menu).size() == choices,

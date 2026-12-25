@@ -56,7 +56,7 @@ Every widget takes these:
 | `ui.checkbox` | words, `checked`, `on_change(checked)` | |
 | `ui.slider` | `value`, `min = 0`, `max = 1`, `step = 0`, `on_change(value)`, `on_release(value)` | `on_change` runs while it moves and `on_release` when it is released. A step of 0 moves freely. |
 | `ui.menu` | `choices`, `selected`, `on_change(index, choice)` | One of several, stepped through with its arrows. |
-| `ui.field` | `text`, `secret`, `on_edit(text)`, `on_commit(text)` | A line to type in. Return, Tab or a click elsewhere commits it, and Escape undoes it. `secret` shows stars. |
+| `ui.field` | `text`, `secret`, `on_edit(text)`, `on_commit(text)` | A line to type in. Return, Tab or a click elsewhere commits it, and going back undoes it. `secret` shows stars. |
 
 `pad` is room inside the edges.
 
@@ -77,7 +77,7 @@ Every widget takes these:
 | `level` | Higher windows are drawn over lower ones. At one level, the last one opened is on top. |
 | `input` | If false, the mouse goes through it. |
 | `modal` | Takes the keyboard and the gamepad while it is open. |
-| `on_back(window)` | Runs on Escape or the east button while it is the modal window. |
+| `on_back(window)` | Runs when the player goes back (the action `back`, on Escape and the east button by default) while it is the modal window. |
 
 Its functions:
 

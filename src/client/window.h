@@ -47,6 +47,7 @@ private:
     struct DeviceState {
         DeviceState();
 
+        bindings::Player menu_player; // gets each event first
         bindings::Player player;
         SDL_Event last_event{};
     };

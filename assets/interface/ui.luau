@@ -1012,9 +1012,6 @@ function ui.field(props: FieldProps?): Node
             focus_next(node, if e.shift then -1 else 1)
         elseif e.name == "return" or e.name == "keypad_enter" then
             set_focus(nil)
-        elseif e.name == "escape" then
-            state.edit = nil
-            set_focus(nil)
         end
         return true
     end
@@ -1559,8 +1556,6 @@ local function handle_command(win: Window, e: host.Event)
             move_focus_toward(win, way[1], way[2])
         elseif KEY_CLICKS[e.name] and not e.repeated then
             call_on_click(node)
-        elseif e.name == "escape" and win.on_back then
-            win.on_back(win)
         end
     elseif e.kind == "pad_down" then
         local way = PAD_MOVES[e.name]
@@ -1568,8 +1563,6 @@ local function handle_command(win: Window, e: host.Event)
             move_focus_toward(win, way[1], way[2])
         elseif e.name == "south" then
             call_on_click(node)
-        elseif e.name == "east" and win.on_back then
-            win.on_back(win)
         end
     end
 end
@@ -1708,8 +1701,26 @@ local function handle_mouse_up(e: host.MouseUp): boolean
     return true
 end
 
+-- Leaves the text field in use as it was before, or else calls `on_back` of the
+-- modal window. Returns false if there is neither.
+local function go_back(): boolean
+    local field = find_focus()
+    if field and field.typing then
+        field.state.edit = nil
+        set_focus(nil)
+        return true
+    end
+    local win = find_modal()
+    if win and win.on_back then
+        win.on_back(win)
+    end
+    return win ~= nil
+end
+
 function ui.handle_event(e: host.Event): boolean
-    if e.kind == "mouse_move" then
+    if e.kind == "action" then
+        return e.name == "back" and go_back()
+    elseif e.kind == "mouse_move" then
         return handle_mouse_move(e)
     elseif e.kind == "mouse_down" then
         return handle_mouse_down(e)

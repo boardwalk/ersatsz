@@ -40,18 +40,6 @@ bool send_to_interface(interface::Host* host, const Stage& stage, const SDL_Even
     return given && host->handle_event(*given);
 }
 
-// Returns whether the interface used the action. Escape goes to an open window
-// first, which goes back.
-bool send_action(interface::Host* host, const Stage& stage, const SDL_Event& event,
-                 const bindings::Action& action) {
-    if (host == nullptr || !stage.can_interface_take(event)) {
-        return false;
-    }
-    const bool is_escape = event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE;
-    return (is_escape && send_to_interface(host, stage, event)) ||
-           host->handle_event({.kind = "action", .name = action.get_key(), .text = ""});
-}
-
 // Saves the setting too.
 void set_fullscreen(bool on) {
     if (on == kFullscreen.get()) {
@@ -124,7 +112,9 @@ bool WindowControls::handle_event(interface::Host* host, const Stage& stage, con
     }
     DeviceState& state = devices_[*from];
     state.last_event = event;
-    const bool taken = handle_presses(host, stage, state, state.player.handle(event), requests);
+    const bool taken =
+        handle_presses(host, stage, state, state.menu_player.handle(event), requests) ||
+        handle_presses(host, stage, state, state.player.handle(event), requests);
     if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
         devices_.erase(*from);
     }
@@ -134,8 +124,10 @@ bool WindowControls::handle_event(interface::Host* host, const Stage& stage, con
 void WindowControls::update(interface::Host* host, const Stage& stage, timing::Time now,
                             WindowRequests& requests) {
     for (auto& [number, device] : devices_) {
-        handle_presses(host, stage, device, device.player.update_holds(now), requests);
-        device.player.finish_tick();
+        for (bindings::Player* player : {&device.menu_player, &device.player}) {
+            handle_presses(host, stage, device, player->update_holds(now), requests);
+            player->finish_tick();
+        }
     }
 }
 
@@ -154,14 +146,19 @@ bool WindowControls::handle_presses(interface::Host* host, const Stage& stage,
         } else if (press.action == &kToggleFullscreen) {
             requests.toggle_fullscreen = true;
             used = true;
-        } else if (press.action == &kShowMenu || press.action == &kCloseInventory) {
-            used = send_action(host, stage, device.last_event, *press.action) || used;
+        } else if ((press.action == &kBack || press.action == &kShowMenu ||
+                    press.action == &kCloseInventory) &&
+                   host != nullptr && stage.can_interface_take(device.last_event)) {
+            used = host->handle_event(
+                       {.kind = "action", .name = press.action->get_key(), .text = ""}) ||
+                   used;
         }
     }
     return used;
 }
 
 WindowControls::DeviceState::DeviceState() {
+    menu_player.set_layers({&kMenuLayer});
     player.set_layers({
         &kWorldLayer,
         &kMapLayer,

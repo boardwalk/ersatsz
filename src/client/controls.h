@@ -96,4 +96,9 @@ inline const bindings::Action kCloseInventory(kInventoryLayer, "close_inventory"
                                               bindings::Kind::Button, {"key:i"},
                                               "close the inventory");
 
+// Goes before all others, but only while a window of the interface is open.
+inline const bindings::Layer kMenuLayer("menus", "In menus and other windows.");
+inline const bindings::Action kBack(kMenuLayer, "back", bindings::Kind::Button,
+                                    {"pad:east", "key:escape"}, "go back");
+
 } // namespace client

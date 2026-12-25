@@ -1,5 +1,6 @@
 #include "client/joining.h"
 
+#include "client/controls.h"
 #include "client/seat.h"
 #include "logging/logging.h"
 #include "net/noise.h"
@@ -19,12 +20,13 @@ using bindings::Device;
 using bindings::get_device;
 using bindings::kKeyboard;
 
-// Escape and east go back, so they do not claim a device.
+// The buttons that go back do not claim a device.
 bool can_claim_device(const SDL_Event& event) {
-    return (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
-            event.key.key != SDLK_ESCAPE) ||
-           (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-            event.gbutton.button != SDL_GAMEPAD_BUTTON_EAST);
+    bindings::Player player;
+    player.set_layers({&kMenuLayer});
+    return ((event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) ||
+            event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) &&
+           player.handle(event).empty();
 }
 
 std::string_view get_device_name(std::optional<Device> device) {
