@@ -9,7 +9,6 @@
 #include "world/level.h"
 
 #include <cstdint>
-#include <deque>
 #include <memory>
 #include <vector>
 
@@ -30,7 +29,8 @@ struct StageState {
     // building land from the host's map.
     std::unique_ptr<HostConnection> connection;
     world::Level level;
-    std::deque<world::Portal> portals;
+    // As the simulation had them after the last tick.
+    std::vector<world::Portal> portals;
     // Drawn by every seat.
     view::LevelMeshes level_meshes;
     std::shared_ptr<view::LandPool> land_pool;

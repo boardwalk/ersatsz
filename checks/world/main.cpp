@@ -13,6 +13,7 @@
 #include "land/map.h"
 #include "land/map_land.h"
 #include "land/walk.h"
+#include "level_objects.h"
 #include "places/encoding.h"
 #include "places/places.h"
 #include "places/rooms.h"
@@ -815,8 +816,9 @@ bool has_valid_way_out(const world::Level& dungeon) {
             return world::is_inside(space, place);
         });
     };
-    bool right = dungeon.portals.size() == 1;
-    for (const world::Portal& portal : dungeon.portals) {
+    const std::vector<world::Portal> portals = find_portals(dungeon);
+    bool right = portals.size() == 1;
+    for (const world::Portal& portal : portals) {
         const bool faces_east = portal.facing % 2U == 0;
         for (const float aside : {-0.9F, 0.0F, 0.9F}) {
             for (const float up :
@@ -907,16 +909,13 @@ void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) 
             return world::is_inside(space, point);
         });
     };
-    const auto carried = [](const world::LevelObject& content, std::string_view name) {
-        const auto at =
-            std::ranges::find(content.values, name, [](const auto& each) { return each.first; });
-        return at != content.values.end() ? &at->second : nullptr;
-    };
     std::vector<double> keys;
     std::vector<double> doors;
     for (const world::LevelObject& content : dungeon.objects) {
-        const auto* which = carried(content, "lock");
-        const double* lock = which != nullptr ? std::get_if<double>(which) : nullptr;
+        const auto* lock = find_object_value<double>(content, "lock");
+        if (content.kind == "portal") {
+            continue;
+        }
         if (lock == nullptr) {
             found.locks = false;
         } else if (content.kind == "key") {
@@ -929,8 +928,7 @@ void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) 
                                                                     {0.1F, -0.25F, 0.1F})) == 1;
         } else if (content.kind == "door") {
             doors.push_back(*lock);
-            const auto* box = carried(content, "box");
-            const Vec3* size = box != nullptr ? std::get_if<Vec3>(box) : nullptr;
+            const auto* size = find_object_value<Vec3>(content, "box");
             const Position door = size != nullptr
                                       ? world::add_offset(content.position, *size * 0.5F)
                                       : content.position;
@@ -1146,10 +1144,11 @@ void check_made_envelopes() {
         }
         const world::Box& trench = dungeon.spaces.back().boxes.front();
         const world::Box& first_trench = first.level.spaces.back().boxes.front();
-        same_outside = same_outside && is_same(dungeon.start, first.level.start) &&
-                       is_same(dungeon.portals.front().to, first.level.portals.front().to) &&
-                       trench.low == first_trench.low && trench.size == first_trench.size &&
-                       is_same(dungeon.circuit.front(), first.level.circuit.front());
+        same_outside =
+            same_outside && is_same(dungeon.start, first.level.start) &&
+            is_same(find_portals(dungeon).front().to, find_portals(first.level).front().to) &&
+            trench.low == first_trench.low && trench.size == first_trench.size &&
+            is_same(dungeon.circuit.front(), first.level.circuit.front());
     }
     expect(within, "a dungeon's roofed air is all inside its envelope");
     expect(same_outside, "everything outside the envelope is the same for every seed");
@@ -2892,7 +2891,7 @@ void check_places() {
         }
     }
     expect(first.dungeon.pieces.size() == made.level.pieces.size() + 3 &&
-               grouped == first.dungeon.pieces.size() && first.dungeon.portals.size() == 1 &&
+               grouped == first.dungeon.pieces.size() && find_portals(first.dungeon).size() == 1 &&
                first.hole.low == cut.low && first.hole.size == cut.size &&
                group_ids.size() == first.groups.size() + second.groups.size(),
            "a placed site has its dungeon and tower in groups, a hole over its cutting, and ids of "
@@ -2915,23 +2914,22 @@ void check_places() {
                outside.dungeon.pieces.size() <= walls + 4 + site.tower.size() &&
                outside.dungeon.pieces.size() < first.dungeon.pieces.size() &&
                std::ranges::all_of(outside.dungeon.pieces, among_whole) &&
-               outside.dungeon.portals.empty() && outside.dungeon.objects.empty() &&
-               outside.dungeon.spaces.size() == 1 && outside.dungeon.open_space_count == 1 &&
-               outside.hole == first.hole && outside.area == first.area,
+               outside.dungeon.objects.empty() && outside.dungeon.spaces.size() == 1 &&
+               outside.dungeon.open_space_count == 1 && outside.hole == first.hole &&
+               outside.area == first.area,
            "a site seen from outside has the same cutting, exit block, tower and hole as the whole "
            "site");
 
-    const places::NearbyParts all =
-        places.find_parts_in_area(first.area.low, first.area.low + first.area.size);
-    std::size_t near_groups = 0;
-    for (const places::PlacedSite::Group* group : all.groups) {
-        near_groups += group->id >> 16U == 1 ? 1 : 0;
-    }
-    const places::NearbyParts none =
-        places.find_parts_in_area(hill - Cell(20'000, 0, 20'000), hill - Cell(19'000, 0, 19'000));
-    expect(near_groups == first.groups.size() && !all.portals.empty() && none.groups.empty() &&
-               none.portals.empty(),
-           "a search over a square finds exactly what is placed there");
+    const std::vector<const places::PlacedSite::Group*> all =
+        places.find_groups_in_area(first.area.low, first.area.low + first.area.size);
+    const auto near_groups = static_cast<std::size_t>(std::ranges::count_if(
+        all, [](const places::PlacedSite::Group* group) { return group->id >> 16U == 1; }));
+    expect(
+        near_groups == first.groups.size() &&
+            places
+                .find_groups_in_area(hill - Cell(20'000, 0, 20'000), hill - Cell(19'000, 0, 19'000))
+                .empty(),
+        "a search over a square finds exactly what is placed there");
 
     expect(places::add_entered_site(player, 2) && !places::add_entered_site(player, 2) &&
                places::add_finished_site(player, 1) && !places::add_finished_site(player, 1) &&

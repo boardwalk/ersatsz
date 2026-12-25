@@ -1133,13 +1133,13 @@ private:
     void add_exit_portal(world::Cell destination) {
         const auto [previous, plinth_top] = get_gold_approach();
         const world::Cell direction = plinth_top - previous;
-        builder_.get_level().portals.push_back({
+        builder_.get_level().objects.push_back(world::make_portal_object({
             .position = builder_.get_position(plinth_top),
             .facing =
                 std::abs(direction.x) >= std::abs(direction.z) ? std::uint8_t{0} : std::uint8_t{1},
             .to = builder_.get_position(destination),
             .quarter_turns = 0,
-        });
+        }));
     }
 
     void add_room_to_circuit(const PlacedRoom& room, std::size_t door, bool inwards) {

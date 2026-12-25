@@ -96,7 +96,6 @@ public:
         }
         state_.level = std::get<game::WorldInfo>(std::move(messages_.front())).level;
         messages_.erase(messages_.begin());
-        state_.portals.assign(state_.level.portals.begin(), state_.level.portals.end());
         state_.level_meshes = view::add_piece_meshes(renderer, state_.level);
         sites_.set_base_level();
         if (replayed) {
@@ -255,6 +254,9 @@ public:
         for (const std::unique_ptr<Seat>& seat : seats_) {
             seat->finish_tick(true);
         }
+        // After the seats, which look for the portal that a character has just
+        // gone through. It may be gone by now.
+        state_.portals = state_.connection->get_simulation().get_portals();
         update_other_characters();
         state_.looks.update(state_.connection->get_simulation());
         process_messages(true);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sim/object.h"
+#include "world/level.h"
 
 #include <cstdint>
 #include <functional>
@@ -16,6 +17,7 @@
 namespace sim {
 
 class StateHasher;
+struct Surroundings;
 
 // `owner` is zero if it lies in the world. A held object has no position of
 // its own.
@@ -70,8 +72,7 @@ struct ColumnContents {
     std::vector<Object> objects;
 };
 
-// Everything in an awake column, for a client that holds only part of the
-// simulation.
+// Everything in an awake column, for a client that holds only some of them.
 struct ColumnObjects {
     world::Sector column;
     Values values;
@@ -103,17 +104,6 @@ public:
 
 // Returns the state with every column asleep.
 [[nodiscard]] ObjectsState unload_columns(ObjectsState state);
-
-struct SolidBox {
-    ObjectId id = 0;
-    world::Position corner;
-    world::Vec3 size;
-
-    bool operator==(const SolidBox& other) const {
-        return id == other.id && corner.sector == other.corner.sector &&
-               corner.offset == other.corner.offset && size == other.size;
-    }
-};
 
 inline constexpr std::string_view kCharacterKind = "character";
 inline constexpr std::string_view kPartitionKind = "partition";
@@ -195,7 +185,8 @@ public:
     void end_tick();
 
     // In this column and the ones next to it.
-    [[nodiscard]] std::vector<SolidBox> find_solid_boxes(world::Sector column) const;
+    [[nodiscard]] Surroundings find_surroundings(world::Sector column) const;
+    [[nodiscard]] std::vector<world::Portal> get_portals() const;
 
     [[nodiscard]] std::vector<std::pair<ObjectId, world::Position>> find_walkers() const;
     void update_motion(ObjectId id, const world::Position& position, world::Vec3 velocity);
@@ -218,8 +209,7 @@ private:
         IdPool ids;
         std::vector<Object> objects;
     };
-    // Everything that is saved and hashed for a column, in the order of
-    // ColumnObjects but not copied.
+    // The same as ColumnObjects, but not copied.
     struct ColumnView {
         world::Sector column;
         const Values* values;
@@ -273,8 +263,7 @@ private:
     // Ignores objects that `holder` does not hold, or that already exist.
     void add_held_objects(ObjectId holder, std::vector<Object> objects);
     void destroy(ObjectId id);
-    // Removes objects that hold each other in a circle, which damaged saves
-    // could contain.
+    // Removes objects that hold each other in a circle, as in a damaged save.
     void remove_cycles();
     // Adds everything that `holder` holds, at any depth, in no useful order.
     void find_held_objects(ObjectId holder, std::vector<const Object*>& found) const;

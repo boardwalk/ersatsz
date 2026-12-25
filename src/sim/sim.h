@@ -65,7 +65,6 @@ struct PlacedPieces {
         std::vector<world::Piece> pieces;
     };
     std::vector<Group> groups;
-    std::vector<world::Portal> portals;
 };
 
 // Finds the pieces placed over a square. `high` is not in the square, and
@@ -105,10 +104,9 @@ struct CharacterView {
 class Simulation {
 public:
     // `ground_source` and `placed_source` add ground near characters as they
-    // move, on top of `pieces` and `portals`.
+    // move, on top of `pieces`.
     explicit Simulation(const std::vector<world::Piece>& pieces, GroundSource ground_source = {},
-                        std::vector<world::Portal> portals = {}, PlacedSource placed_source = {},
-                        Kinds kinds = {});
+                        PlacedSource placed_source = {}, Kinds kinds = {});
     ~Simulation();
     Simulation(const Simulation&) = delete;
     Simulation& operator=(const Simulation&) = delete;
@@ -164,6 +162,8 @@ public:
     [[nodiscard]] std::vector<ObjectInfo> get_objects() const;
     [[nodiscard]] std::vector<ObjectInfo> get_held_objects(ObjectId holder) const;
     [[nodiscard]] std::vector<Object> copy_held_objects(ObjectId holder) const;
+    // Lowest id first.
+    [[nodiscard]] std::vector<world::Portal> get_portals() const;
     [[nodiscard]] CharacterObjects copy_character(CharacterId id) const;
     [[nodiscard]] std::vector<ColumnContents> get_column_contents() const;
     [[nodiscard]] const Value* get_value(ObjectId id, std::string_view name) const;

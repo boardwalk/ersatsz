@@ -29,7 +29,7 @@ struct GroundShape {
 // Everything that partitions share. It does not change while they step.
 struct SharedShapes {
     SharedShapes(const std::vector<world::Piece>& pieces, GroundSource ground_,
-                 PlacedSource nearby_, std::vector<world::Portal> portals_);
+                 PlacedSource nearby_);
 
     [[nodiscard]] JPH::Ref<JPH::CharacterVirtualSettings>
     make_character_settings(CharacterId id) const;
@@ -49,7 +49,6 @@ struct SharedShapes {
     GroundSource ground_source;
     PlacedSource placed_source;
     JPH::Ref<JPH::CharacterVirtualSettings> character_settings;
-    std::vector<world::Portal> portals;
     struct StartChunk {
         world::Cell chunk;
         JPH::Ref<JPH::Shape> shape;

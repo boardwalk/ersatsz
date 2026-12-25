@@ -1733,12 +1733,12 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
     const world::Position start = opened->level.start;
     // A portal near the start leads here.
     const world::Position far_east = world::add_offset(start, {3000.0F, 0.0F, 0.0F});
-    opened->level.portals.push_back({
+    opened->level.objects.push_back(world::make_portal_object({
         .position = world::add_offset(start, {8.0F, 0.0F, 0.0F}),
         .facing = 0,
         .to = far_east,
         .quarter_turns = 0,
-    });
+    }));
     session::Server host(
         game::create_host(std::move(opened->level), std::move(opened->state), map, false));
     // Two clients with one player each, and a third with a slow link whose

@@ -88,7 +88,7 @@ void run_script(const std::filesystem::path& folder, const std::string& source) 
     std::filesystem::create_directory(folder);
     static_cast<void>(files::write(folder / "partition.luau", source));
     const physics::Runtime runtime;
-    sim::Simulation simulation({}, {}, {}, {}, sim::load_kinds(folder));
+    sim::Simulation simulation({}, {}, {}, sim::load_kinds(folder));
     simulation.send_to_partition({}, "wake", {{"at", world::Position()}});
     simulation.step({});
 }

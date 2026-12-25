@@ -16,6 +16,7 @@
 #include "land/land.h"
 #include "look_checks.h"
 #include "physics/runtime.h"
+#include "portal_checks.h"
 #include "sim/hash.h"
 #include "sim/ids.h"
 #include "sim/sim.h"
@@ -111,8 +112,7 @@ std::size_t count_held_by(const sim::Snapshot& snapshot, sim::ObjectId holder) {
 constexpr sim::CharacterId kWho = 1;
 
 sim::Simulation make_simulation(const Site& site) {
-    sim::Simulation simulation(site.level.pieces, site.ground, site.level.portals, site.nearby,
-                               game::load_kinds());
+    sim::Simulation simulation(site.level.pieces, site.ground, site.nearby, game::load_kinds());
     send_objects(simulation, site.level);
     simulation.add_character(kWho, site.level.start);
     sim::CharacterId next = kWho;
@@ -183,23 +183,15 @@ Site make_placed_site(const world::Level& level) {
     };
     world::Level given = level;
     given.pieces.clear();
-    given.portals.clear();
     return {
         .level = std::move(given),
         .ground = {},
         .nearby =
-            [groups = std::move(groups), portals = level.portals, over](world::Cell low,
-                                                                        world::Cell high) {
+            [groups = std::move(groups), over](world::Cell low, world::Cell high) {
                 sim::PlacedPieces placed;
                 for (const Group& group : groups) {
                     if (over(low, high, group.low, group.high)) {
                         placed.groups.push_back({.id = group.id, .pieces = group.pieces});
-                    }
-                }
-                for (const world::Portal& portal : portals) {
-                    const world::Box reach = world::get_portal_bounds(portal);
-                    if (over(low, high, reach.low, reach.low + reach.size)) {
-                        placed.portals.push_back(portal);
                     }
                 }
                 return placed;
@@ -279,18 +271,18 @@ world::Level make_course(world::Cell base) {
         .position = world::make_position(base + world::Cell(90, 0, 0)),
         .values = {{"box", world::convert_to_metres({2, 6, kCourseWide})}, {"lock", 1.0}},
     });
-    made.portals.push_back({
+    made.objects.push_back(world::make_portal_object({
         .position = world::make_position(base + world::Cell(120, 0, middle)),
         .facing = 0,
         .to = world::make_position(base + world::Cell(128, 0, middle)),
         .quarter_turns = 0,
-    });
-    made.portals.push_back({
+    }));
+    made.objects.push_back(world::make_portal_object({
         .position = world::make_position(base + world::Cell(150, 0, middle)),
         .facing = 0,
         .to = world::make_position(base + world::Cell(6, 0, middle)),
         .quarter_turns = 0,
-    });
+    }));
     made.start = world::make_position(base + world::Cell(4, 0, middle));
     return made;
 }
@@ -510,7 +502,7 @@ bool check_standing_on_turned() {
         };
         const world::Position top =
             world::add_offset(slab.position, world::rotate(slab.rotation, {3.0F, 1.0F, 3.0F}));
-        sim::Simulation simulation({slab}, {}, {}, {}, game::load_kinds());
+        sim::Simulation simulation({slab}, {}, {}, game::load_kinds());
         simulation.add_character(kWho, world::add_offset(top, {0.0F, 1.5F, 0.0F}));
         for (int tick = 0; tick < 180; ++tick) {
             simulation.step({});
@@ -548,7 +540,7 @@ struct Walked {
 
 Walked walk(const world::Level& dungeon, const world::Position& start,
             const std::vector<world::Position>& places, std::size_t ticks) {
-    sim::Simulation simulation(dungeon.pieces, {}, dungeon.portals, {}, game::load_kinds());
+    sim::Simulation simulation(dungeon.pieces, {}, {}, game::load_kinds());
     send_objects(simulation, dungeon);
     simulation.add_character(kWho, start);
     bot::Walker walker(places);
@@ -830,7 +822,7 @@ bool check_baddie() {
     const world::Position start = world::make_position(base + world::Cell(4, 0, 10));
     const world::Position lair = world::make_position(base + world::Cell(24, 0, 10));
     const sim::Rules rules = {.characters_collide = true};
-    sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
+    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
     tell(simulation, game::make_object_message("baddie", lair, {{"walks", true}}));
     simulation.add_character(kWho, start);
     sim::Snapshot midway;
@@ -858,7 +850,7 @@ bool check_baddie() {
                      static_cast<double>(std::hypot(shoved.x, shoved.z)));
         good = false;
     }
-    sim::Simulation again(floor, {}, {}, {}, game::load_kinds());
+    sim::Simulation again(floor, {}, {}, game::load_kinds());
     if (!again.restore(midway)) {
         return false;
     }
@@ -877,7 +869,7 @@ bool check_baddie() {
 // the same.
 bool check_resting_columns(const std::vector<world::Piece>& floor, const world::Position& at) {
     const world::Position far = world::add_offset(at, {4.0F * world::kSectorSize, 0.0F, 0.0F});
-    sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
+    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
     tell(simulation, game::make_object_message("key", at, {{"lock", 7.0}}));
     simulation.add_character(kWho, world::add_offset(at, {3.0F, 0.0F, 0.0F}));
     const auto put_at = [&](sim::Simulation& which, const world::Position& where) {
@@ -894,7 +886,7 @@ bool check_resting_columns(const std::vector<world::Piece>& floor, const world::
     const bool rests = get_other_objects(simulation).empty();
     // A simulation with no storage only gets the key back if it is given the
     // column.
-    sim::Simulation following(floor, {}, {}, {}, game::load_kinds());
+    sim::Simulation following(floor, {}, {}, game::load_kinds());
     following.set_storage(sim::get_empty_storage());
     const bool followed =
         following.restore(simulation.save()) && following.hash() == simulation.hash();
@@ -936,7 +928,7 @@ bool check_ownership() {
     };
     const world::Position at = world::make_position(base + world::Cell(4, 0, 10));
     constexpr sim::CharacterId kOther = kWho + 1;
-    sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
+    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
     tell(simulation, game::make_object_message("key", at, {{"lock", 7.0}}));
     simulation.add_character(kWho, at);
     simulation.add_character(kOther, at);
@@ -965,7 +957,7 @@ bool check_ownership() {
     sim::CharacterObjects left = simulation.remove_character(kWho);
     std::vector<sim::Object>& held = left.held_objects;
     steps(4);
-    sim::Simulation again(floor, {}, {}, {}, game::load_kinds());
+    sim::Simulation again(floor, {}, {}, game::load_kinds());
     expect(left.character.id == kWho && left.character.kind == sim::kCharacterKind &&
                held.size() == 1 && held.front().kind == "key" && held.front().owner == kWho &&
                keys() == 0 && simulation.get_held_objects(kOther).empty() &&
@@ -1014,7 +1006,7 @@ bool check_putting_down() {
     };
     const world::Position at = world::make_position(base + world::Cell(10, 0, 10));
     constexpr sim::CharacterId kOther = kWho + 1;
-    sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
+    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
     tell(simulation, game::make_object_message("key", at, {{"lock", 4.0}}));
     simulation.add_character(kWho, at);
     // Both face east, so the key is in front of the other one.
@@ -1086,7 +1078,7 @@ bool check_using() {
     };
     const world::Position at = world::make_position(base + world::Cell(10, 0, 10));
     constexpr sim::CharacterId kOther = kWho + 1;
-    sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
+    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
     const auto lay = [&](std::string_view kind, double lock, float east) {
         sim::Values carrying = {{"lock", lock}};
         if (kind == "door") {
@@ -1188,7 +1180,7 @@ bool check_site_objects() {
                                world::Surface::Stone, world::Side::East),
     };
     const world::Position at = world::make_position(base + world::Cell(4, 0, 10));
-    sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
+    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
     const auto lay = [&](std::string_view kind, double site, double index, float east) {
         sim::Values carrying = {{"lock", 0.0}, {"index", index}, {"site", site}};
         if (kind == "door") {
@@ -1310,7 +1302,8 @@ int run(std::size_t ticks) {
         good = false;
     }
     good = check_ids() && good;
-    good = check_baddie() && simcheck::check_combat() && simcheck::check_looks() && good;
+    good = check_baddie() && simcheck::check_combat() && simcheck::check_looks() &&
+           simcheck::check_portals() && good;
     good = check_ownership() && good;
     good = check_using() && good;
     good = check_site_objects() && good;

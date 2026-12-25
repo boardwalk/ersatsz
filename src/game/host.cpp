@@ -35,7 +35,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 18;
+constexpr std::uint64_t kFormat = 19;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
@@ -410,7 +410,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
                                          ? game::make_land_ground(*level_.land)
                                          : sim::GroundSource();
     simulation_ = std::make_unique<sim::Simulation>(
-        level_.pieces, ground, level_.portals,
+        level_.pieces, ground,
         world_ ? game::make_site_lookup(*world_->places) : sim::PlacedSource(), std::move(kinds));
     // Followers need to know what each column wakes with.
     columns_ =
@@ -607,33 +607,28 @@ ColumnGroups find_groups(const std::vector<PartId>& awake) {
     return groups;
 }
 
-} // namespace
-
 // A portal counts if it is over the column or one beside it.
-void Host::add_groups_through_portals(PartId column, const std::map<PartId, std::size_t>& group_of,
-                                      std::set<std::size_t>& groups) const {
-    const auto leads = [&](const world::Portal& portal) {
+void add_groups_through_portals(const std::vector<world::Portal>& portals, PartId column,
+                                const std::map<PartId, std::size_t>& group_of,
+                                std::set<std::size_t>& groups) {
+    for (const world::Portal& portal : portals) {
         const PartId at = get_column(portal.position);
         const auto far = group_of.find(get_column(portal.to));
         if (std::abs(at.x - column.x) <= 1 && std::abs(at.z - column.z) <= 1 &&
             far != group_of.end()) {
             groups.insert(far->second);
         }
-    };
-    std::ranges::for_each(level_.portals, leads);
-    if (world_) {
-        const Square near = get_square(column, 1);
-        for (const places::PlacedSite* site : world_->places->find_in_area(near.low, near.high)) {
-            std::ranges::for_each(site->dungeon.portals, leads);
-        }
     }
 }
+
+} // namespace
 
 // Groups cannot affect each other within a tick (sim/objects.h). Players also
 // hold the groups behind nearby portals, to see and walk through them.
 std::vector<std::vector<PartId>>
 Host::find_parts_in_reach(const std::vector<std::vector<Entity>>& players) const {
     const ColumnGroups groups = find_groups(simulation_->find_waking_columns());
+    const std::vector<world::Portal> portals = simulation_->get_portals();
     std::vector<std::vector<PartId>> result;
     for (const std::vector<Entity>& each : players) {
         std::set<std::size_t> player_groups;
@@ -645,7 +640,7 @@ Host::find_parts_in_reach(const std::vector<std::vector<Entity>>& players) const
             if (const auto group = groups.group_of.find(column); group != groups.group_of.end()) {
                 player_groups.insert(group->second);
             }
-            add_groups_through_portals(column, groups.group_of, player_groups);
+            add_groups_through_portals(portals, column, groups.group_of, player_groups);
         }
         std::vector<PartId>& parts = result.emplace_back();
         for (const std::size_t group : player_groups) {

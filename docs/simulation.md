@@ -31,6 +31,7 @@ The camera and the interface are outside the simulation, and run on each client 
 
 - An object has an id that is never reused, a kind, an owner, a position and named values. The simulation stores values without interpreting them, apart from those named below.
 - `box` makes an object solid, and `walks` gives it a body like a character's. `facing` is the way a body faces, which a portal turns, and `travels` counts the times that it went through a portal or was sent elsewhere. Nothing collides with a character whose `flying` is true.
+- `leads_to`, a place, makes a lying object a portal to there. `facing` is the way through its doorway, and `quarter_turns` is how far it turns whatever goes through. The engine moves bodies through it and draws it, for any kind of object. `assets/kinds/portal.luau` only says that there is nothing else to draw.
 - `hit_from`, `hit_to` and `hit_radius` give an object with a body a hit shape: a capsule around the line between two offsets from its feet. It pushes nothing. See Hits below.
 - An object either lies in the world, and belongs to the partition there, or is held by another object.
 - A player's character is an object of the kind `character`, with an id that the host chose. Scripts can read its values like any other object's. It always has a body, which a player's input moves. Only the host adds and removes it: a turn that gives or destroys a character is not applied.

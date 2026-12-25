@@ -2,6 +2,7 @@
 
 #include "sim/encoding.h"
 #include "sim/state_hash.h"
+#include "sim/surroundings.h"
 #include "world/level.h"
 
 #include <algorithm>
@@ -1062,8 +1063,8 @@ void Objects::update_motion(ObjectId id, const world::Position& position, world:
     insert(std::move(object));
 }
 
-std::vector<SolidBox> Objects::find_solid_boxes(world::Sector column) const {
-    std::vector<SolidBox> boxes;
+Surroundings Objects::find_surroundings(world::Sector column) const {
+    std::vector<const Object*> nearby;
     for (std::int32_t south = -1; south <= 1; ++south) {
         for (std::int32_t east = -1; east <= 1; ++east) {
             const auto found = columns_.find({column.x + east, 0, column.z + south});
@@ -1071,15 +1072,24 @@ std::vector<SolidBox> Objects::find_solid_boxes(world::Sector column) const {
                 continue;
             }
             for (const Object& object : found->second.objects) {
-                const Value* box = find_value(object.values, kBox);
-                if (const auto* size = box != nullptr ? std::get_if<world::Vec3>(box) : nullptr) {
-                    boxes.push_back({.id = object.id, .corner = object.position, .size = *size});
-                }
+                nearby.push_back(&object);
             }
         }
     }
-    std::ranges::sort(boxes, {}, &SolidBox::id);
-    return boxes;
+    return find_surroundings_among(std::move(nearby));
+}
+
+std::vector<world::Portal> Objects::get_portals() const {
+    std::vector<std::pair<ObjectId, world::Portal>> found;
+    for (const auto& [column, contents] : columns_) {
+        for (const Object& object : contents.objects) {
+            if (const std::optional<world::Portal> portal = make_portal(object)) {
+                found.emplace_back(object.id, *portal);
+            }
+        }
+    }
+    std::ranges::sort(found, {}, &std::pair<ObjectId, world::Portal>::first);
+    return found | std::views::values | std::ranges::to<std::vector>();
 }
 
 namespace {

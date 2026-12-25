@@ -179,6 +179,10 @@ inline constexpr std::string_view kWalks = "walks";
 inline constexpr std::string_view kFacing = "facing";
 inline constexpr std::string_view kTravels = "travels";
 
+// A lying object with this place is a portal to there, and kFacing its way through.
+inline constexpr std::string_view kLeadsTo = "leads_to";
+inline constexpr std::string_view kQuarterTurns = "quarter_turns";
+
 // The hit shape of an object with a body. See Hits in docs/simulation.md.
 inline constexpr std::string_view kHitFrom = "hit_from";
 inline constexpr std::string_view kHitTo = "hit_to";

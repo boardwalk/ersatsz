@@ -94,7 +94,7 @@ bool check_competing_turns(const std::vector<world::Piece>& floor, const world::
     kinds.emplace("partition", std::make_unique<Setting>());
     kinds.emplace("pile", std::make_unique<Pile>());
     kinds.emplace("grabber", std::make_unique<Grabber>());
-    sim::Simulation simulation(floor, {}, {}, {}, std::move(kinds));
+    sim::Simulation simulation(floor, {}, {}, std::move(kinds));
     simulation.send_to_partition(at, "set", {{"at", at}});
     simulation.add_character(kWho, at);
     for (int tick = 0; tick < 4; ++tick) {
@@ -119,7 +119,7 @@ bool check_competing_turns(const std::vector<world::Piece>& floor, const world::
 bool check_character_object(const std::vector<world::Piece>& floor, const world::Position& at) {
     sim::Kinds kinds = game::load_kinds();
     kinds.emplace("meddler", std::make_unique<Meddler>());
-    sim::Simulation simulation(floor, {}, {}, {}, std::move(kinds));
+    sim::Simulation simulation(floor, {}, {}, std::move(kinds));
     simulation.add_character(kWho, at);
     const world::Position beside = world::normalize(world::add_offset(at, {1.5F, 0.0F, 0.0F}));
     const sim::Object meddler{
@@ -167,7 +167,7 @@ bool check_character_object(const std::vector<world::Piece>& floor, const world:
     left.character.position = world::add_offset(at, {20.0F, 0.0F, 0.0F});
     simulation.add_character(std::move(left));
     steps(2);
-    sim::Simulation again(floor, {}, {}, {}, game::load_kinds());
+    sim::Simulation again(floor, {}, {}, game::load_kinds());
     const bool returns = faces_south(simulation.get_value(kWho, sim::kFacing)) &&
                          again.restore(simulation.save()) && again.hash() == simulation.hash();
     if (!is_object || !stays || !leaves || !returns) {
@@ -202,7 +202,7 @@ public:
 
     SwingTest(const std::vector<world::Piece>& floor, const world::Position& at,
               const std::vector<world::Vec3>& dummies, bool has_wall)
-        : simulation_(floor, {}, {}, {}, make_kinds()) {
+        : simulation_(floor, {}, {}, make_kinds()) {
         simulation_.add_character(kWho, at);
         auto add = [&, id = kFirst](std::string kind, world::Vec3 offset,
                                     sim::Values values) mutable {
@@ -378,7 +378,7 @@ std::size_t send_random_requests(chance::Stream& stream, sim::Simulation& simula
 }
 
 bool check_refused_requests(const std::vector<world::Piece>& floor, const world::Position& at) {
-    sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
+    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
     simulation.add_character(kWho, at);
     const sim::Value object = sim::ObjectRef{.id = 5000};
     const std::vector<std::pair<std::string, sim::Values>> wrong = {
@@ -414,7 +414,7 @@ bool check_any_input(const std::vector<world::Piece>& floor, const world::Positi
     const std::vector<sim::CharacterId> players = {kWho, kWho + 1};
     sim::Kinds kinds = game::load_kinds();
     const sim::RequestTypes requests = kinds.at("character")->get_request_types();
-    sim::Simulation simulation(floor, {}, {}, {}, std::move(kinds));
+    sim::Simulation simulation(floor, {}, {}, std::move(kinds));
     for (const sim::CharacterId player : players) {
         simulation.add_character(player, at);
     }

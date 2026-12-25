@@ -444,7 +444,7 @@ std::optional<world::Portal> Seat::find_visible_doorway(const world::Position& e
     const render::Vec3 ahead = render::normalize(convert_to_render(world::get_offset(eye, target)));
     std::optional<world::Portal> nearest;
     float nearest_away = kMaxSeeThroughDistance;
-    for (const world::Portal& portal : portals_) {
+    for (const world::Portal& portal : find_doorways()) {
         const world::Position middle =
             world::add_offset(portal.position, {0.0F, world::kPortalHeight * 0.5F, 0.0F});
         const render::Vec3 to_middle = convert_to_render(world::get_offset(eye, middle));
@@ -973,10 +973,19 @@ std::vector<render::Instance> Seat::create_object_instances(const world::Positio
     return instances;
 }
 
+// The simulation may already have dropped the one that the camera has yet to go
+// through, if the character is now far away.
+std::vector<world::Portal> Seat::find_doorways() const {
+    std::vector<world::Portal> doorways = portals_;
+    if (crossed_portal_ && !std::ranges::contains(doorways, *crossed_portal_)) {
+        doorways.push_back(*crossed_portal_);
+    }
+    return doorways;
+}
+
 std::vector<render::Instance> Seat::create_portal_instances(const world::Position& view) const {
     std::vector<render::Instance> instances;
-    instances.reserve(portals_.size());
-    for (const world::Portal& portal : portals_) {
+    for (const world::Portal& portal : find_doorways()) {
         instances.push_back(
             {.mesh = cube_, .transform = get_doorway_transform(portal, view), .color = {}});
     }

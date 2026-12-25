@@ -44,6 +44,8 @@ struct Portal {
     std::uint8_t facing = 0;
     Position to;
     std::uint8_t quarter_turns = 0;
+
+    bool operator==(const Portal&) const = default;
 };
 
 constexpr float kPortalWidth = 2.0F;
@@ -70,16 +72,16 @@ constexpr float kPortalHeight = 3.0F;
 [[nodiscard]] bool is_portal_crossed(const Portal& portal, const Position& from,
                                      const Position& to);
 
-// The cells in which the doorway can be crossed.
-[[nodiscard]] Box get_portal_bounds(const Portal& portal);
-
 // An object that is in the level at the start. The script of its kind
 // (assets/kinds) gives its values their meaning.
 struct LevelObject {
     std::string kind;
     Position position;
-    std::vector<std::pair<std::string, std::variant<bool, double, std::string, Vec3>>> values;
+    std::vector<std::pair<std::string, std::variant<bool, double, std::string, Vec3, Position>>>
+        values;
 };
+
+[[nodiscard]] LevelObject make_portal_object(const Portal& portal);
 
 struct Level {
     std::vector<Piece> pieces;
@@ -88,7 +90,6 @@ struct Level {
     std::size_t open_space_count = 0;
     Space sky; // all the air above the ground
     std::optional<Land> land;
-    std::vector<Portal> portals;
     std::vector<LevelObject> objects;
     Position start;
     // A walk from the start to the gold, and back by another way. Tests use it

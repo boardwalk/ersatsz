@@ -198,21 +198,17 @@ std::vector<const PlacedSite*> PlacedSites::find_in_area(world::Cell low, world:
     return sites;
 }
 
-NearbyParts PlacedSites::find_parts_in_area(world::Cell low, world::Cell high) const {
-    NearbyParts nearby;
+std::vector<const PlacedSite::Group*> PlacedSites::find_groups_in_area(world::Cell low,
+                                                                       world::Cell high) const {
+    std::vector<const PlacedSite::Group*> groups;
     for (const PlacedSite* site : find_in_area(low, high)) {
         for (const PlacedSite::Group& group : site->groups) {
             if (is_overlapping(group.area, low, high)) {
-                nearby.groups.push_back(&group);
-            }
-        }
-        for (const world::Portal& portal : site->dungeon.portals) {
-            if (is_overlapping(get_portal_bounds(portal), low, high)) {
-                nearby.portals.push_back(portal);
+                groups.push_back(&group);
             }
         }
     }
-    return nearby;
+    return groups;
 }
 
 std::vector<world::Box> PlacedSites::get_areas(world::Cell low, world::Cell high) {

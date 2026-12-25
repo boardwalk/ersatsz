@@ -55,7 +55,7 @@ bool is_near(world::Vec3 a, world::Vec3 b) {
 } // namespace
 
 bool check_collisions(const std::vector<world::Piece>& floor, const world::Position& at) {
-    sim::Simulation simulation(floor, {}, {}, {}, game::load_kinds());
+    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
     simulation.add_character(kWho, at);
     const world::Position here = world::normalize(at);
     const world::Vec3 door_offset(3.0F, 0.0F, 0.0F);

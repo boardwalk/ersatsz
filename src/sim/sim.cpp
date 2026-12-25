@@ -11,6 +11,7 @@
 #include "sim/queries.h"
 #include "sim/shared_shapes.h"
 #include "sim/state_hash.h"
+#include "sim/surroundings.h"
 
 #include "physics/layers.h"
 
@@ -58,11 +59,6 @@ world::Sector get_column(world::Sector sector) {
 world::Cell get_chunk(const world::Position& position) {
     const world::Cell chunk = world::get_chunk(world::get_cell(position));
     return {chunk.x, 0, chunk.z};
-}
-
-bool is_same(const world::Portal& a, const world::Portal& b) {
-    return a.position == b.position && a.to == b.to && a.facing == b.facing &&
-           a.quarter_turns == b.quarter_turns;
 }
 
 struct Character {
@@ -337,9 +333,10 @@ public:
         }
     }
 
-    void set_solid_boxes(std::vector<SolidBox> boxes) {
-        if (boxes != solid_boxes_) {
-            solid_boxes_ = std::move(boxes);
+    void set_surroundings(Surroundings nearby) {
+        portals_ = std::move(nearby.portals);
+        if (nearby.boxes != solid_boxes_) {
+            solid_boxes_ = std::move(nearby.boxes);
             update_solid_bodies();
         }
     }
@@ -570,7 +567,6 @@ private:
 
     // Groups get the ids after the ground's.
     void add_placed(const std::vector<world::Cell>& centers) {
-        placed_portals_.clear();
         groups_.clear();
         first_solid_id_ = first_ground_id_ + kSlots;
         if (!shared_.placed_source) {
@@ -584,13 +580,6 @@ private:
                 shared_.placed_source(center - reach, center + reach + chunk);
             for (const PlacedPieces::Group& group : placed.groups) {
                 add_group(group);
-            }
-            for (const world::Portal& portal : placed.portals) {
-                if (std::ranges::none_of(placed_portals_, [&](const world::Portal& each) {
-                        return is_same(each, portal);
-                    })) {
-                    placed_portals_.push_back(portal);
-                }
             }
         }
     }
@@ -682,23 +671,17 @@ private:
             character.destination.reset();
             return;
         }
-        if (shared_.portals.empty() && placed_portals_.empty()) {
+        if (portals_.empty()) {
             return;
         }
         const world::Vec3 lift(0.0F, kCharacterHalfHeight + kCharacterRadius, 0.0F);
         const world::Position old_feet = get_feet(character);
         const world::Position from = world::add_offset(origin_, character.start + lift);
         const world::Position to = world::add_offset(old_feet, lift);
-        const world::Portal* entered = nullptr;
-        const std::vector<world::Portal>& level_portals = shared_.portals;
-        for (const std::vector<world::Portal>* portals : {&level_portals, &placed_portals_}) {
-            for (const world::Portal& portal : *portals) {
-                if (entered == nullptr && world::is_portal_crossed(portal, from, to)) {
-                    entered = &portal;
-                }
-            }
-        }
-        if (entered == nullptr) {
+        const auto entered = std::ranges::find_if(portals_, [&](const world::Portal& portal) {
+            return world::is_portal_crossed(portal, from, to);
+        });
+        if (entered == portals_.end()) {
             return;
         }
         const world::Position exit = world::get_exit_position(*entered, old_feet);
@@ -740,7 +723,8 @@ private:
     // In the order of their bodies' ids.
     std::vector<std::uint64_t> groups_;
     std::int32_t lowest_ground_cell_ = std::numeric_limits<std::int32_t>::max();
-    std::vector<world::Portal> placed_portals_;
+    // Of the objects nearby, as they were when the tick began.
+    std::vector<world::Portal> portals_;
     std::vector<SolidBox> solid_boxes_;
     std::uint32_t first_ground_id_ = 0;
     std::uint32_t first_solid_id_ = 0;
@@ -757,10 +741,9 @@ constexpr std::string_view kFallsName = "falls";
 
 class Simulation::State final : public Bodies {
 public:
-    State(const std::vector<world::Piece>& pieces, GroundSource ground,
-          std::vector<world::Portal> portals, PlacedSource nearby, Kinds kinds)
-        : shared_(pieces, std::move(ground), std::move(nearby), std::move(portals)),
-          objects_(std::move(kinds)) {
+    State(const std::vector<world::Piece>& pieces, GroundSource ground, PlacedSource nearby,
+          Kinds kinds)
+        : shared_(pieces, std::move(ground), std::move(nearby)), objects_(std::move(kinds)) {
         objects_.set_bodies(*this);
     }
 
@@ -1208,7 +1191,7 @@ private:
                           [&](const auto& each) { return !groups.contains(each.first); });
         }
         for (const auto& [column, partition] : partitions_) {
-            partition->set_solid_boxes(objects_.find_solid_boxes(column));
+            partition->set_surroundings(objects_.find_surroundings(column));
             partition->update_hit_shapes(objects_);
         }
     }
@@ -1224,9 +1207,9 @@ private:
 };
 
 Simulation::Simulation(const std::vector<world::Piece>& pieces, GroundSource ground_source,
-                       std::vector<world::Portal> portals, PlacedSource placed_source, Kinds kinds)
-    : state_(std::make_unique<State>(pieces, std::move(ground_source), std::move(portals),
-                                     std::move(placed_source), std::move(kinds))) {}
+                       PlacedSource placed_source, Kinds kinds)
+    : state_(std::make_unique<State>(pieces, std::move(ground_source), std::move(placed_source),
+                                     std::move(kinds))) {}
 Simulation::~Simulation() = default;
 Simulation::Simulation(Simulation&&) noexcept = default;
 Simulation& Simulation::operator=(Simulation&&) noexcept = default;
@@ -1316,6 +1299,10 @@ std::optional<ObjectId> Simulation::find_usable_object(CharacterId id) const {
     const Value* usable = get_value(id, "usable");
     const ObjectRef* object = usable != nullptr ? std::get_if<ObjectRef>(usable) : nullptr;
     return object != nullptr ? std::optional(object->id) : std::nullopt;
+}
+
+std::vector<world::Portal> Simulation::get_portals() const {
+    return state_->get_objects().get_portals();
 }
 
 std::vector<Object> Simulation::copy_held_objects(ObjectId holder) const {

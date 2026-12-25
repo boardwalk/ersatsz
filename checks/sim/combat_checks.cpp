@@ -28,7 +28,7 @@ constexpr int kSecond = sim::kTicksPerSecond;
 // One character on level ground, and a second floor far to the east.
 class Arena {
 public:
-    Arena() : simulation_(make_floors(), {}, {}, {}, game::load_kinds()) {
+    Arena() : simulation_(make_floors(), {}, {}, game::load_kinds()) {
         simulation_.add_character(kWho, start_);
     }
 

@@ -16,7 +16,6 @@
 #include <SDL3/SDL.h>
 
 #include <cstdint>
-#include <deque>
 #include <optional>
 #include <string>
 #include <vector>
@@ -145,6 +144,7 @@ private:
     void update_fades(float seconds);
     [[nodiscard]] std::vector<render::Instance>
     create_object_instances(const world::Position& view) const;
+    [[nodiscard]] std::vector<world::Portal> find_doorways() const;
     [[nodiscard]] std::vector<render::Instance>
     create_portal_instances(const world::Position& view) const;
     [[nodiscard]] std::vector<render::Instance> create_body_instances(const world::Position& view,
@@ -172,7 +172,7 @@ private:
     std::uint64_t character_number_;
     std::string name_;
     const world::Level& level_;
-    const std::deque<world::Portal>& portals_;
+    const std::vector<world::Portal>& portals_;
     std::optional<bindings::Device> device_;
     session::Seat seat_;
     sim::CharacterId character_id_;

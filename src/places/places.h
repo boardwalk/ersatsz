@@ -44,11 +44,6 @@ struct PlacedSite {
     std::vector<Group> groups;
 };
 
-struct NearbyParts {
-    std::vector<const PlacedSite::Group*> groups;
-    std::vector<world::Portal> portals;
-};
-
 // Both of these throw if the dungeon cannot be made in the site.
 [[nodiscard]] PlacedSite make_placed_site(std::uint32_t number, const Placement& placement);
 
@@ -110,7 +105,8 @@ public:
     // These two return only what is loaded, sorted by number.
     [[nodiscard]] std::vector<const PlacedSite*> find_in_area(world::Cell low,
                                                               world::Cell high) const;
-    [[nodiscard]] NearbyParts find_parts_in_area(world::Cell low, world::Cell high) const;
+    [[nodiscard]] std::vector<const PlacedSite::Group*> find_groups_in_area(world::Cell low,
+                                                                            world::Cell high) const;
 
     // These two load the area first.
     [[nodiscard]] std::vector<world::Box> get_areas(world::Cell low, world::Cell high);

@@ -102,7 +102,7 @@ Decisions and explanations belong in the code and the commits, and things that m
 
 On 2026-12-18 the user asked for the game's own rules to be separate from simulating and replicating. Since 2026-12-19 the code for sessions (`src/session`, and the client's connections and tape) uses only `src/game/seam.h` from the game, and `build.py lint` checks this. These places are not separate yet:
 
-- **The player's character and portals are built into the partitions.** Keys, doors and baddies are objects with scripts (`assets/kinds`), and the character's rules are separate from the physics engine (`sim/character.*`, `sim/body.h`). But `sim/sim.cpp` still makes the character's body, steps it and moves it through portals, and the character's rules name keys and doors. A character owns objects by its id but is not an object itself, and the host adds and removes it.
+- **Bodies are built into the partitions.** What an object does is in its script (`assets/kinds`), but `sim/sim.cpp` still makes the bodies of characters and walking objects, steps the physics engine, and moves bodies through portals.
 - **The client's connections and tape are general code in the client's folder** (`client/host_connection.*`, `client/tape.*`), because they are made from the client's options.
 - **The player's id is sent twice,** in the game's welcome and in the general message about the seat. The welcome also has the character's id twice, because it is the same as its number (2026-12-19).
 - **`game::Host` does too much:** accounts, characters, sites, starting places, modes, the bot and saving.

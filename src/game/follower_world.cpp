@@ -9,12 +9,10 @@ namespace game {
 
 sim::PlacedSource make_site_lookup(const places::PlacedSites& places) {
     return [&places](world::Cell low, world::Cell high) {
-        const places::NearbyParts near = places.find_parts_in_area(low, high);
         sim::PlacedPieces placed;
-        for (const places::PlacedSite::Group* group : near.groups) {
+        for (const places::PlacedSite::Group* group : places.find_groups_in_area(low, high)) {
             placed.groups.push_back({.id = group->id, .pieces = group->pieces});
         }
-        placed.portals = near.portals;
         return placed;
     };
 }
@@ -34,7 +32,7 @@ FollowerWorld::FollowerWorld(world::Level level, sim::Kinds kinds) : level_(std:
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? make_land_ground(*level_.land)
                                          : sim::GroundSource();
-    simulation_ = std::make_unique<Simulation>(level_.pieces, ground, level_.portals,
+    simulation_ = std::make_unique<Simulation>(level_.pieces, ground,
                                                make_site_lookup(placed_sites_), std::move(kinds));
     // The host sends what a column contains as it wakes, and the ids it may
     // use.

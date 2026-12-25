@@ -164,8 +164,6 @@ private:
     // or nothing if all followers need it.
     void report_change(Change change, std::optional<std::vector<PartId>> touched);
     [[nodiscard]] PartId get_character_column(sim::CharacterId character) const;
-    void add_groups_through_portals(PartId column, const std::map<PartId, std::size_t>& group_of,
-                                    std::set<std::size_t>& groups) const;
     void add_character(sim::CharacterObjects added);
     [[nodiscard]] sim::CharacterObjects remove_character(sim::CharacterId id);
     void set_modes(sim::CharacterId id, std::uint8_t modes);

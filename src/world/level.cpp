@@ -35,9 +35,17 @@ bool is_portal_crossed(const Portal& portal, const Position& from, const Positio
     return std::abs(sideways) <= half_width && crossing.y >= 0.0F && crossing.y <= kPortalHeight;
 }
 
-Box get_portal_bounds(const Portal& portal) {
-    const Cell middle = get_cell(portal.position);
-    return {.low = middle + Cell(-3, 0, -3), .size = {6, 7, 6}};
+LevelObject make_portal_object(const Portal& portal) {
+    return {
+        .kind = "portal",
+        .position = portal.position,
+        .values =
+            {
+                {"leads_to", portal.to},
+                {"facing", rotate_quarters({1.0F, 0.0F, 0.0F}, portal.facing)},
+                {"quarter_turns", static_cast<double>(portal.quarter_turns)},
+            },
+    };
 }
 
 } // namespace world

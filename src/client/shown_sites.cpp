@@ -111,14 +111,12 @@ void ShownSites::erase_site(std::uint32_t number, std::vector<world::Box>& holes
 // Builds the level again from the base level and the sites.
 void ShownSites::rebuild_level() {
     world::Level level = base_level_;
-    state_.portals.assign(level.portals.begin(), level.portals.end());
     state_.level_meshes.pieces.resize(base_piece_count_);
     for (const auto& [number, shown] : sites_) {
         if (level.land) {
             level.land->holes.push_back(shown.site.hole);
         }
         places::add_spaces(level, shown.site.dungeon);
-        state_.portals.append_range(shown.site.dungeon.portals);
         state_.level_meshes.pieces.push_back({
             .meshes = shown.pieces,
             .place_meshes = shown.places,
