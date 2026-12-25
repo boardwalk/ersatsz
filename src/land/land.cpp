@@ -38,7 +38,9 @@ constexpr std::int64_t kMoundHeight = std::int64_t{10} * world::kStepsPerMetre;
 
 // Below 65,536, and always the same for the same crossing.
 std::int64_t get_lattice_value(std::uint32_t x, std::uint32_t z, std::uint32_t which) {
-    return chance::hash_cell(x, z, which) & 0xFFFFU;
+    const std::uint64_t crossing = (std::uint64_t{z} << 32U) | x;
+    return static_cast<std::int64_t>(chance::scramble(which ^ chance::scramble(crossing)) &
+                                     0xFFFFU);
 }
 
 // As a part of whole cubed.

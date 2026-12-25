@@ -19,18 +19,6 @@ inline constexpr std::uint64_t kStep = 0x9e3779b97f4a7c15ULL;
     return mix_bits(value + kStep);
 }
 
-// Hashes a cell of a lattice, for generating land.
-[[nodiscard]] constexpr std::uint32_t hash_cell(std::uint32_t x, std::uint32_t z,
-                                                std::uint32_t which) {
-    std::uint32_t bits = (x * 0x9E3779B1U) ^ (z * 0x85EBCA77U) ^ (which * 0xC2B2AE3DU);
-    bits ^= bits >> 15U;
-    bits *= 0x2C1B3C6DU;
-    bits ^= bits >> 12U;
-    bits *= 0x297A2D39U;
-    bits ^= bits >> 15U;
-    return bits;
-}
-
 class Stream {
 public:
     explicit constexpr Stream(std::uint64_t seed) : state_(seed) {}
