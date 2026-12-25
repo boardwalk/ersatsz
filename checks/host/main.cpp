@@ -9,6 +9,7 @@
 #include "crash_checks.h"
 #include "dungeon/generator.h"
 #include "far.h"
+#include "follower.h"
 #include "game/host.h"
 #include "game/level.h"
 #include "game/planner.h"
@@ -64,7 +65,9 @@ namespace {
 
 using check::expect;
 using hostcheck::Far;
+using hostcheck::Follower;
 using hostcheck::measure_distance;
+using hostcheck::sort_messages;
 using hostcheck::walk_square;
 
 // The host's messages since the last look, sorted by type.
@@ -84,30 +87,6 @@ struct Heard {
     std::vector<session::SeatCleared> left;
 };
 
-// The messages on the host's own link. `following` has those that a simulation
-// follows, and `said` has all of them.
-struct Sorted {
-    std::deque<session::HostMessage> following;
-    std::deque<session::HostMessage> said;
-};
-
-// Holds on to every link, so that a later link cannot get the address of an
-// earlier one.
-Sorted& sort_messages(const std::shared_ptr<session::Link>& link) {
-    static std::map<std::shared_ptr<session::Link>, Sorted> all;
-    Sorted& piles = all[link];
-    for (; !link->to_client.empty(); link->to_client.pop_front()) {
-        session::HostMessage& each = link->to_client.front();
-        if (std::holds_alternative<game::WorldInfo>(each) ||
-            std::holds_alternative<session::FollowStarted>(each) ||
-            std::holds_alternative<session::TickUpdate>(each)) {
-            piles.following.push_back(each);
-        }
-        piles.said.push_back(std::move(each));
-    }
-    return piles;
-}
-
 Heard receive_all(session::Server& host) {
     host.receive_messages();
     Heard all;
@@ -122,9 +101,9 @@ Heard receive_all(session::Server& host) {
             all.lists.push_back(*list);
         } else if (const auto* placed = std::get_if<game::SiteShown>(&each)) {
             all.placed += 1;
-            all.sites.push_back(placed->site.number);
-            all.told_sites[placed->site.number] = placed->site.placement.site;
-            all.whole[placed->site.number] = placed->site.is_complete;
+            all.sites.push_back(placed->number);
+            all.told_sites[placed->number] = placed->placement.site;
+            all.whole[placed->number] = placed->is_complete;
         } else if (const auto* unplaced = std::get_if<game::SiteHidden>(&each)) {
             all.gone.push_back(unplaced->number);
         } else if (std::holds_alternative<game::WorldInfo>(each)) {
@@ -142,121 +121,6 @@ Heard send_request(session::Server& host, const session::ClientMessage& what) {
     host.get_link()->to_host.push_back(what);
     return receive_all(host);
 }
-
-// A client with its own simulation, kept in step only by the messages on its
-// link.
-struct Follower {
-    // Shares the link of the host's own client, and holds all that its
-    // players reach. With `apart` it has no players, and holds nothing.
-    explicit Follower(session::Server& host, bool apart = false)
-        : Follower(apart ? host.connect() : host.get_link(), apart) {}
-    Follower(std::shared_ptr<session::Link> own, bool apart) : link(std::move(own)), apart(apart) {
-        link->to_host.emplace_back(session::Follow{});
-    }
-
-    // True if every tick so far matched the host's, and no part with a
-    // character in it is missing.
-    [[nodiscard]] bool is_in_step(const session::Server& host) {
-        return apply_messages(host) && (apart || has_all(host));
-    }
-
-    // Only looks at parts with a character in them. The host may briefly have
-    // others, which belong to no client.
-    [[nodiscard]] bool has_all(const session::Server& host) const {
-        return std::ranges::all_of(
-            host.get_simulation().get_occupied_columns(), [&](game::PartId part) {
-                return std::ranges::binary_search(replica->get_held_parts(), part) ||
-                       host.get_simulation().save_column(part).characters.empty();
-            });
-    }
-
-    // Returns false if a tick did not match the host's.
-    [[nodiscard]] bool apply_messages(const session::Server& host) {
-        std::deque<session::HostMessage>& told =
-            apart ? link->to_client : sort_messages(link).following;
-        for (; !told.empty(); told.pop_front()) {
-            const session::HostMessage& each = told.front();
-            if (std::unique_ptr<game::FollowerWorld> world =
-                    kinds ? game::create_follower_world(each, kinds())
-                          : game::create_follower_world(each)) {
-                if (replica == nullptr) {
-                    replica = std::make_unique<session::Replica>(std::move(world));
-                }
-            } else if (std::holds_alternative<game::SiteShown>(each) ||
-                       std::holds_alternative<game::AccountsInfo>(each)) {
-            } else if (replica == nullptr) {
-                good = false;
-            } else if (const auto* began = std::get_if<session::FollowStarted>(&each)) {
-                good = replica->start(*began) && good;
-            } else if (const auto* ticked = std::get_if<session::TickUpdate>(&each)) {
-                good = replica->apply_tick(*ticked) && good;
-                ticks += 1;
-                for (const auto& [character, input] : ticked->inputs) {
-                    asked_of.insert(character);
-                }
-                for (const session::CharacterLook& looking : ticked->looks) {
-                    looks_of.insert(looking.character);
-                }
-            }
-        }
-        // Each tick was compared by its hash. The host's current state may
-        // already differ, for instance by a site it has just placed.
-        return good && replica && replica->is_started() &&
-               replica->get_simulation().get_tick() == host.get_simulation().get_tick();
-    }
-
-    [[nodiscard]] bool has_character(sim::CharacterId character) const {
-        return replica != nullptr && replica->get_simulation().has_character(character);
-    }
-
-    // The land has one hole for each site.
-    [[nodiscard]] std::size_t count_holes() const {
-        if (replica == nullptr || !replica->get_world().get_level().land) {
-            return 0;
-        }
-        return replica->get_world().get_level().land->holes.size();
-    }
-
-    // True if it has exactly those of `sites` that are over the parts it holds.
-    [[nodiscard]] bool has_sites(const std::map<std::uint32_t, places::Site>& sites) const {
-        if (replica == nullptr || !replica->get_world().get_level().land) {
-            return false;
-        }
-        constexpr std::int32_t kRound = (sim::kGroundChunks + 2) * world::kChunkCells;
-        const auto column = [](std::int32_t cell) {
-            return world::divide_down(cell, world::kSectorCells);
-        };
-        std::vector<world::Box> over;
-        for (const auto& [number, site] : sites) {
-            const world::Box extent = places::get_site_area(site);
-            bool held = false;
-            for (std::int32_t south = column(extent.low.z - kRound);
-                 south <= column(extent.low.z + extent.size.z + kRound); ++south) {
-                for (std::int32_t east = column(extent.low.x - kRound);
-                     east <= column(extent.low.x + extent.size.x + kRound); ++east) {
-                    held = held || std::ranges::binary_search(replica->get_held_parts(),
-                                                              game::PartId{east, 0, south});
-                }
-            }
-            if (held) {
-                over.push_back(dungeon::get_cutting_air(site.envelope, site.cutting));
-            }
-        }
-        return replica->get_world().get_level().land->holes == over;
-    }
-
-    std::shared_ptr<session::Link> link;
-    bool apart;
-    std::unique_ptr<session::Replica> replica;
-    bool good = true;
-    int ticks = 0;
-    // Set when the host has other kinds of object than the game's own.
-    std::function<sim::Kinds()> kinds;
-    // The characters it was told the input of, and those it was told the look
-    // of.
-    std::set<sim::CharacterId> asked_of;
-    std::set<sim::CharacterId> looks_of;
-};
 
 // For a seat of the host's own client.
 std::vector<game::CharacterInfo> request_characters(session::Server& host, session::Seat seat) {
@@ -1560,9 +1424,8 @@ void check_recipes() {
 
 void check_site_validation(const places::Placement& placed) {
     const auto refused = [](const places::Placement& placement) {
-        places::PlacedSites places;
         try {
-            static_cast<void>(places.add(placement));
+            static_cast<void>(places::make_placed_site(1, placement));
         } catch (const std::exception&) {
             return true;
         }
@@ -1699,7 +1562,7 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
     }
     places::PlacedSites& kept_places = *again->state.places;
     const bool none_read = kept_places.get_sites().empty();
-    const places::PlacedSite* kept_first = kept_places.find_or_load(1);
+    const places::KnownSite* kept_first = kept_places.find_or_load(1);
     expect(none_read && kept_first != nullptr && kept_places.find_or_load(2) != nullptr &&
                kept_places.get_sites().size() == 2,
            "no site is loaded when the world opens, and the saved ones are there when needed");
@@ -1883,8 +1746,8 @@ void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
             return;
         }
         const world::Position by = world::add_offset(opened->level.start, {3.0F, 0.0F, 3.0F});
-        // One replaces the first site after a second, and the other removes the
-        // second site a second later.
+        // One replaces the first site, which takes a second from when it asks,
+        // and the other removes the second site after that.
         sim::ObjectsState objects;
         objects.next_id = sim::IdAllocator::kFirstId + sim::IdAllocator::kBlockSize;
         objects.objects.push_back({
@@ -1906,7 +1769,7 @@ void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
             .kind = "asks",
             .owner = 0,
             .position = by,
-            .values = {{"ask", std::string("remove_site")}, {"site", 2.0}, {"wait", 120.0}},
+            .values = {{"ask", std::string("remove_site")}, {"site", 2.0}, {"wait", 180.0}},
             .velocity = {},
         });
         opened->state.objects = std::move(objects);
@@ -1948,10 +1811,16 @@ void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
         expect(follower.is_in_step(host) && follower.has_sites(there) &&
                    std::ranges::count(before.sites, 1U) == 0 && before.gone.empty(),
                "the follower has the sites over its parts, and is told nothing else about them");
+        const Heard coming = ticks(60);
+        expect(std::ranges::count(coming.sites, 1U) == 0 && follower.is_in_step(host) &&
+                   follower.has_sites(there),
+               "a new dungeon does not replace the old one until everyone has had time to make it");
         const Heard changed = ticks(60);
         expect(std::ranges::count(changed.sites, 1U) == 1 && changed.gone.empty() &&
                    follower.is_in_step(host) && follower.has_sites(there),
                "a rule changes a site, and a client that sees it gets the new version");
+        expect(follower.ticks_ahead.contains(1) && follower.ticks_ahead.at(1) >= 55,
+               "a client is told of a new dungeon a second before it is there");
         const Heard taken = ticks(60);
         expect(taken.gone == std::vector<std::uint32_t>{2} && !there.contains(2) &&
                    follower.is_in_step(host) && follower.has_sites(there),
@@ -1968,7 +1837,7 @@ void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
     const world::Cell round(4000 * world::kCellsPerMetre, 0, 4000 * world::kCellsPerMetre);
     const bool none_read = places.get_sites().empty();
     const bool came = places.load_area(from - round, from + round);
-    const places::PlacedSite* one = places.find(1);
+    const places::KnownSite* one = places.find(1);
     expect(none_read && came && one != nullptr &&
                one->placement.seed == static_cast<std::uint64_t>(kSeed) &&
                places.find(2) == nullptr && places.find_or_load(2) == nullptr &&
@@ -1995,8 +1864,9 @@ void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
     };
     std::size_t locks = 0;
     for (const auto& [number, site] : places.get_sites()) {
+        const places::PlacedSite made = places::make_placed_site(number, site.placement);
         locks += static_cast<std::size_t>(
-            std::ranges::count(site.dungeon.objects, "door", &world::LevelObject::kind));
+            std::ranges::count(made.dungeon.objects, "door", &world::LevelObject::kind));
     }
     expect(one != nullptr && locks > 0 && count_of("door") == locks && count_of("key") == locks &&
                count_of("site") == places.get_sites().size() && count_of("asks") == 0,
@@ -2028,7 +1898,9 @@ public:
                                                      std::int32_t /*reach*/) const override {
         return {};
     }
-    void handle_placed(std::uint32_t /*number*/) override {}
+    std::uint32_t add_site(const places::Placement& placement) override {
+        return placed_sites_.add(placement);
+    }
 
 private:
     const world::Land& land_;

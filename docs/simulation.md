@@ -2,7 +2,7 @@
 
 `src/sim` holds all shared game state and the one function that changes it, `Simulation::step`. The same state and inputs give the same next state, bit for bit, on every machine. Nothing here may read the clock, draw, or use random numbers.
 
-The C library's `sin`, `exp`, `pow` and others are not the same on every machine: their last bit depends on the library and on the processor. So C++ code here may not use them, and `sim/script_math.cpp` has a list of what scripts may use of `math` and `vector`:
+The C library's `sin`, `exp`, `pow` and others are not the same on every machine: their last bit depends on the library and on the processor. So C++ code here may not use them, and `script/approved_math.cpp` has a list of what scripts may use of `math` and `vector`:
 
 - Everything on the list gives the same result everywhere. The trigonometric functions are Jolt's, which work in 32-bit floats, and the rest is plain arithmetic and `sqrt`.
 - Scripts must be compiled with `ScriptMath::make_bytecode`. Otherwise Luau's compiler calls its own `math.sin` directly, even if the library has another one or none.

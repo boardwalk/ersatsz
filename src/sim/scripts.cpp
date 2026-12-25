@@ -1,13 +1,12 @@
 #include "sim/scripts.h"
 
 #include "sim/script_functions.h"
-#include "sim/script_math.h"
 #include "sim/sim.h"
 
-#include "files/files.h"
 #include "logging/logging.h"
 #include "lua.h"
 #include "lualib.h"
+#include "script/machine.h"
 
 #include <algorithm>
 #include <array>
@@ -30,77 +29,20 @@ namespace {
 
 const logging::Tag kLog("sim.kinds");
 
-int print(lua_State* L) {
-    std::string line;
-    const int count = lua_gettop(L);
-    for (int i = 1; i <= count; ++i) {
-        std::size_t size = 0;
-        const char* text = luaL_tolstring(L, i, &size);
-        line.append(i > 1 ? "\t" : "").append(text, size);
-        lua_pop(L, 1);
-    }
-    logging::log_info(kLog, "{}", line);
-    return 0;
-}
-
-lua_State* make_lua_state() {
-    lua_State* L = luaL_newstate();
-    luaL_openlibs(L);
-    return L;
-}
-
 struct ValueReader;
 
-// The Lua state that all kinds share, and the turn being taken.
+// The scripts that all kinds share, and the turn being taken.
 struct ScriptState {
-    ScriptState() : state(make_lua_state()), math(state) {}
-    ~ScriptState() {
-        lua_close(state);
-    }
-    ScriptState(const ScriptState&) = delete;
-    ScriptState& operator=(const ScriptState&) = delete;
-    ScriptState(ScriptState&&) = delete;
-    ScriptState& operator=(ScriptState&&) = delete;
+    explicit ScriptState(std::filesystem::path folder)
+        : machine(kLog, std::move(folder), "@sim"), state(machine.get_state()) {}
 
+    script::Machine machine;
     lua_State* state;
-    ScriptMath math;
     int sim_ref = LUA_NOREF;
-    // The scripts that kinds share, by name, once they have run.
-    int modules_ref = LUA_NOREF;
     // Stands for the object in a `get_` function (ValueReader).
     int value_reader_ref = LUA_NOREF;
     ValueReader** value_reader = nullptr;
-    std::filesystem::path shared_folder;
 };
-
-// Kinds are part of the game, so an error in one is a bug. The game stops,
-// because it cannot do without what the script should have done.
-[[noreturn]] void stop_for_script_error(std::string_view what) {
-    logging::log_error(kLog, "a script failed: {}", what);
-    std::abort();
-}
-
-// Runs where the error happened, and adds the calls that led to it.
-int add_trace(lua_State* L) {
-    luaL_traceback(L, L, luaL_tolstring(L, 1, nullptr), 1);
-    return 1;
-}
-
-// Calls the function under `count` arguments, for `results` results.
-void call_script(lua_State* L, int count, int results) {
-    const int handler = lua_gettop(L) - count;
-    lua_pushcfunction(L, add_trace, "add_trace");
-    lua_insert(L, handler);
-    if (lua_pcall(L, count, results, handler) != LUA_OK) {
-        const char* message = lua_tostring(L, -1);
-        stop_for_script_error(message != nullptr ? message : "no message");
-    }
-    lua_remove(L, handler);
-}
-
-ScriptState& get_script_state(lua_State* L) {
-    return *static_cast<ScriptState*>(lua_callbacks(L)->userdata);
-}
 
 // References to a script's functions, and the requests it declares.
 struct Functions {
@@ -156,16 +98,17 @@ std::optional<world::Vec3> read_vector(lua_State* L, const char* name) {
 }
 
 // Reads and removes what a `get_look` function returned.
-std::vector<LookPart> read_look_parts(lua_State* L) {
+std::vector<LookPart> read_look_parts(const script::Machine& machine) {
+    lua_State* L = machine.get_state();
     if (!lua_istable(L, -1)) {
-        stop_for_script_error("a get_look function does not return a list of parts");
+        machine.stop("a get_look function does not return a list of parts");
     }
     std::vector<LookPart> parts;
     const int count = lua_objlen(L, -1);
     for (int i = 1; i <= count; ++i) {
         lua_rawgeti(L, -1, i);
         if (!lua_istable(L, -1)) {
-            stop_for_script_error("a part of a look is not a table");
+            machine.stop("a part of a look is not a table");
         }
         lua_getfield(L, -1, "shape");
         const std::string_view shape = luaL_tolstring(L, -1, nullptr);
@@ -175,7 +118,7 @@ std::vector<LookPart> read_look_parts(lua_State* L) {
         const std::optional<world::Vec3> size = read_vector(L, "size");
         const std::optional<world::Vec3> color = read_vector(L, "color");
         if (!is_known || !size || !color) {
-            stop_for_script_error("a part of a look needs a known shape, a size and a color");
+            machine.stop("a part of a look needs a known shape, a size and a color");
         }
         parts.push_back({
             .shape = is_capsule ? LookShape::Capsule : LookShape::Box,
@@ -190,9 +133,10 @@ std::vector<LookPart> read_look_parts(lua_State* L) {
 }
 
 // Reads and removes what a `get_use_reach` function returned.
-std::optional<float> read_use_reach(lua_State* L) {
+std::optional<float> read_use_reach(const script::Machine& machine) {
+    lua_State* L = machine.get_state();
     if (!lua_isnoneornil(L, -1) && lua_type(L, -1) != LUA_TNUMBER) {
-        stop_for_script_error("a get_use_reach function does not return a number or nil");
+        machine.stop("a get_use_reach function does not return a number or nil");
     }
     const std::optional<float> reach =
         lua_isnil(L, -1) ? std::nullopt : std::optional(static_cast<float>(lua_tonumber(L, -1)));
@@ -234,9 +178,9 @@ public:
         if (!functions_.get_look) {
             return {};
         }
-        return ask<std::optional<Look>>(*functions_.get_look, values, [](lua_State* L) {
-            return Look{.parts = read_look_parts(L)};
-        });
+        return ask<std::optional<Look>>(
+            *functions_.get_look, values,
+            [](const script::Machine& machine) { return Look{.parts = read_look_parts(machine)}; });
     }
 
     [[nodiscard]] const RequestTypes& get_request_types() const override {
@@ -254,10 +198,10 @@ private:
         Turn* const outer = replace_turn(L, nullptr);
         lua_getref(L, function);
         lua_getref(L, vm_->value_reader_ref);
-        call_script(L, 1, 1);
+        vm_->machine.call(1, 1);
         replace_turn(L, outer);
         *vm_->value_reader = nullptr;
-        return {.result = read(L), .read_values = std::move(reader.read_values)};
+        return {.result = read(vm_->machine), .read_values = std::move(reader.read_values)};
     }
 
     void call(Turn& turn, int function, std::initializer_list<ObjectId> arguments) const {
@@ -274,7 +218,7 @@ private:
                 lua_pushnil(L);
             }
         }
-        call_script(L, 2 + static_cast<int>(arguments.size()), 0);
+        vm_->machine.call(2 + static_cast<int>(arguments.size()), 0);
         replace_turn(L, outer);
     }
 
@@ -282,65 +226,8 @@ private:
     Functions functions_;
 };
 
-// Pushes the script as a function, or an error. Returns false for an error.
-bool load_script(lua_State* L, const ScriptState& vm, const std::filesystem::path& file,
-                 const std::string& source) {
-    const std::string chunk_name = "=" + file.filename().string();
-    const ScriptMath::Bytecode code = vm.math.make_bytecode(source);
-    return luau_load(L, chunk_name.c_str(), code.bytes.get(), code.size, 0) == 0;
-}
-
-constexpr std::string_view kSharedPrefix = "./shared/";
-
-// Returns nil for "@sim", which scripts require only for its types. Runs a
-// script that kinds share once, and returns what it returned.
-int require(lua_State* L) {
-    const std::string_view path = luaL_checkstring(L, 1);
-    if (path == "@sim") {
-        lua_pushnil(L);
-        return 1;
-    }
-    const std::string name(path.substr(std::min(path.size(), kSharedPrefix.size())));
-    const bool is_plain = !name.empty() && std::ranges::all_of(name, [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-    });
-    if (!path.starts_with(kSharedPrefix) || !is_plain) {
-        luaL_error(L, "require: \"%s\" must be @sim, or ./shared/NAME for a shared script",
-                   std::string(path).c_str());
-    }
-    const ScriptState& vm = get_script_state(L);
-    lua_getref(L, vm.modules_ref);
-    lua_getfield(L, -1, name.c_str());
-    if (!lua_isnil(L, -1)) {
-        return 1;
-    }
-    lua_pop(L, 1);
-    const std::filesystem::path file = vm.shared_folder / (name + ".luau");
-    const std::optional<std::string> source = files::read(file);
-    if (!source) {
-        luaL_error(L, "require: %s does not exist", file.string().c_str());
-    }
-    if (!load_script(L, vm, file, *source)) {
-        lua_error(L);
-    }
-    lua_call(L, 0, 1);
-    lua_pushvalue(L, -1);
-    lua_setfield(L, -3, name.c_str());
-    return 1;
-}
-
-// Removes everything that could make machines differ.
-void open_libraries(ScriptState& vm) {
+void add_functions(ScriptState& vm) {
     lua_State* L = vm.state;
-    lua_callbacks(L)->userdata = &vm;
-    lua_pushcfunction(L, print, "print");
-    lua_setglobal(L, "print");
-    lua_pushcfunction(L, require, "require");
-    lua_setglobal(L, "require");
-    for (const char* gone : {"os", "debug"}) {
-        lua_pushnil(L);
-        lua_setglobal(L, gone);
-    }
     add_object_fields(L);
     const std::span<const ScriptFunction> functions = get_script_functions();
     lua_createtable(L, 0, static_cast<int>(functions.size()) + 1);
@@ -353,11 +240,7 @@ void open_libraries(ScriptState& vm) {
     lua_setreadonly(L, -1, 1);
     vm.sim_ref = lua_ref(L, -1);
     lua_pop(L, 1);
-    lua_newtable(L);
-    vm.modules_ref = lua_ref(L, -1);
-    lua_pop(L, 1);
     add_value_reader(vm);
-    luaL_sandbox(L);
 }
 
 constexpr std::array<std::pair<std::string_view, ValueType>, 5> kValueTypes = {
@@ -371,10 +254,11 @@ constexpr std::array<std::pair<std::string_view, ValueType>, 5> kValueTypes = {
 };
 
 // Reads the table on top of the stack: the type of each value of a request.
-std::map<std::string, ValueType, std::less<>> read_value_types(lua_State* L,
+std::map<std::string, ValueType, std::less<>> read_value_types(const script::Machine& machine,
                                                                const std::string& what) {
+    lua_State* L = machine.get_state();
     if (!lua_istable(L, -1)) {
-        stop_for_script_error(what + " is not a table");
+        machine.stop(what + " is not a table");
     }
     std::map<std::string, ValueType, std::less<>> types;
     for (lua_pushnil(L); lua_next(L, -2) != 0; lua_pop(L, 1)) {
@@ -383,7 +267,7 @@ std::map<std::string, ValueType, std::less<>> read_value_types(lua_State* L,
         const auto* found =
             std::ranges::find(kValueTypes, type, &std::pair<std::string_view, ValueType>::first);
         if (found == kValueTypes.end() || name == "what" || name == "from") {
-            stop_for_script_error(std::format("{}.{} cannot be a {}", what, name, type));
+            machine.stop(std::format("{}.{} cannot be a {}", what, name, type));
         }
         types.emplace(name, found->second);
         lua_pop(L, 2);
@@ -392,16 +276,12 @@ std::map<std::string, ValueType, std::less<>> read_value_types(lua_State* L,
 }
 
 // Loads and runs the script of a kind.
-Functions load_functions(const ScriptState& vm, const std::filesystem::path& file) {
-    const std::string source = files::read(file).value_or("");
-    const std::string script = file.filename().string();
-    lua_State* L = vm.state;
-    if (!load_script(L, vm, file, source)) {
-        stop_for_script_error(lua_tostring(L, -1));
-    }
-    call_script(L, 0, 1);
+Functions load_functions(const script::Machine& machine, const std::string& name) {
+    const std::string script = name + ".luau";
+    lua_State* L = machine.get_state();
+    machine.run(name);
     if (!lua_istable(L, -1)) {
-        stop_for_script_error(script + " does not return a table");
+        machine.stop(script + " does not return a table");
     }
     const auto get_function = [&](const char* name) {
         lua_getfield(L, -1, name);
@@ -420,10 +300,11 @@ Functions load_functions(const ScriptState& vm, const std::filesystem::path& fil
     lua_getfield(L, -1, "requests");
     if (lua_istable(L, -1)) {
         for (lua_pushnil(L); lua_next(L, -2) != 0; lua_pop(L, 1)) {
-            const std::string name = luaL_tolstring(L, -2, nullptr);
+            const std::string request = luaL_tolstring(L, -2, nullptr);
             lua_pop(L, 1);
             functions.requests.emplace(
-                name, read_value_types(L, std::format("{}: requests.{}", script, name)));
+                request,
+                read_value_types(machine, std::format("{}: requests.{}", script, request)));
         }
     }
     lua_pop(L, 2);
@@ -563,12 +444,11 @@ Kinds load_kinds(const std::filesystem::path& folder) {
         return kinds;
     }
     std::ranges::sort(files);
-    const std::shared_ptr<ScriptState> vm = std::make_shared<ScriptState>();
-    vm->shared_folder = folder / "shared";
-    open_libraries(*vm);
+    const std::shared_ptr<ScriptState> vm = std::make_shared<ScriptState>(folder);
+    add_functions(*vm);
     for (const std::filesystem::path& file : files) {
-        kinds.emplace(file.stem().string(),
-                      std::make_unique<ScriptedKind>(vm, load_functions(*vm, file)));
+        const std::string name = file.stem().string();
+        kinds.emplace(name, std::make_unique<ScriptedKind>(vm, load_functions(vm->machine, name)));
     }
     return kinds;
 }

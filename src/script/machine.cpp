@@ -1,0 +1,139 @@
+#include "script/machine.h"
+
+#include "files/files.h"
+#include "lualib.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <optional>
+#include <utility>
+
+namespace script {
+
+namespace {
+
+lua_State* make_lua_state() {
+    lua_State* L = luaL_newstate();
+    luaL_openlibs(L);
+    return L;
+}
+
+// Runs where the error happened, and adds the calls that led to it.
+int add_trace(lua_State* L) {
+    luaL_traceback(L, L, luaL_tolstring(L, 1, nullptr), 1);
+    return 1;
+}
+
+const Machine& get_machine(lua_State* L) {
+    return *static_cast<const Machine*>(lua_tolightuserdata(L, lua_upvalueindex(1)));
+}
+
+} // namespace
+
+Machine::Machine(const logging::Tag& tag, std::filesystem::path folder, std::string types)
+    : tag_(tag), folder_(std::move(folder)), types_(std::move(types)), state_(make_lua_state()),
+      math_(state_) {
+    lua_State* L = state_;
+    lua_pushlightuserdata(L, this);
+    lua_pushcclosure(L, print, "print", 1);
+    lua_setglobal(L, "print");
+    lua_pushlightuserdata(L, this);
+    lua_pushcclosure(L, require, "require", 1);
+    lua_setglobal(L, "require");
+    for (const char* gone : {"os", "debug"}) {
+        lua_pushnil(L);
+        lua_setglobal(L, gone);
+    }
+    lua_newtable(L);
+    modules_ref_ = lua_ref(L, -1);
+    lua_pop(L, 1);
+    luaL_sandbox(L);
+}
+
+Machine::~Machine() {
+    lua_close(state_);
+}
+
+void Machine::run(const std::string& name) const {
+    if (!load(state_, name)) {
+        const char* message = lua_tostring(state_, -1);
+        stop(message != nullptr ? message : "no message");
+    }
+    call(0, 1);
+}
+
+void Machine::call(int count, int results) const {
+    lua_State* L = state_;
+    const int handler = lua_gettop(L) - count;
+    lua_pushcfunction(L, add_trace, "add_trace");
+    lua_insert(L, handler);
+    if (lua_pcall(L, count, results, handler) != LUA_OK) {
+        const char* message = lua_tostring(L, -1);
+        stop(message != nullptr ? message : "no message");
+    }
+    lua_remove(L, handler);
+}
+
+void Machine::stop(std::string_view what) const {
+    logging::log_error(tag_, "a script failed: {}", what);
+    std::abort();
+}
+
+int Machine::print(lua_State* L) {
+    std::string line;
+    const int count = lua_gettop(L);
+    for (int i = 1; i <= count; ++i) {
+        std::size_t size = 0;
+        const char* text = luaL_tolstring(L, i, &size);
+        line.append(i > 1 ? "\t" : "").append(text, size);
+        lua_pop(L, 1);
+    }
+    logging::log_info(get_machine(L).tag_, "{}", line);
+    return 0;
+}
+
+bool Machine::load(lua_State* L, const std::string& name) const {
+    const std::filesystem::path file = folder_ / (name + ".luau");
+    const std::optional<std::string> source = files::read(file);
+    if (!source) {
+        lua_pushfstring(L, "%s does not exist", file.string().c_str());
+        return false;
+    }
+    const std::string chunk_name = "=" + file.filename().string();
+    const ApprovedMath::Bytecode code = math_.make_bytecode(*source);
+    return luau_load(L, chunk_name.c_str(), code.bytes.get(), code.size, 0) == 0;
+}
+
+// Runs each script once.
+int Machine::require(lua_State* L) {
+    const Machine& machine = get_machine(L);
+    const std::string_view path = luaL_checkstring(L, 1);
+    if (path == machine.types_) {
+        lua_pushnil(L);
+        return 1;
+    }
+    constexpr std::string_view kHere = "./";
+    const std::string name(path.substr(std::min(path.size(), kHere.size())));
+    const bool is_plain = !name.empty() && std::ranges::all_of(name, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '/';
+    });
+    if (!path.starts_with(kHere) || !is_plain) {
+        luaL_error(L, "require: \"%s\" must be %s, or ./NAME for another script",
+                   std::string(path).c_str(), machine.types_.c_str());
+    }
+    lua_getref(L, machine.modules_ref_);
+    lua_getfield(L, -1, name.c_str());
+    if (!lua_isnil(L, -1)) {
+        return 1;
+    }
+    lua_pop(L, 1);
+    if (!machine.load(L, name)) {
+        lua_error(L);
+    }
+    lua_call(L, 0, 1);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, name.c_str());
+    return 1;
+}
+
+} // namespace script

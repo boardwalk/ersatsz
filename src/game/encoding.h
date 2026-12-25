@@ -137,15 +137,15 @@ template <typename Fields> void describe(Fields& fields, ModesSet& set) {
     fields("modes", set.modes);
 }
 
-// The receiver builds levels and sites from their recipes (MessageRestorer).
+// The receiver builds levels from their recipes (MessageRestorer).
 template <typename Fields> void describe(Fields& fields, WorldInfo& world) {
     fields("recipe", world.recipe);
 }
 
 template <typename Fields> void describe(Fields& fields, SiteShown& shown) {
-    fields("number", shown.site.number);
-    fields("placement", shown.site.placement);
-    fields("is_complete", shown.site.is_complete);
+    fields("number", shown.number);
+    fields("placement", shown.placement);
+    fields("is_complete", shown.is_complete);
 }
 template <typename Fields> void describe(Fields& fields, SiteHidden& hidden) {
     fields("number", hidden.number);
@@ -154,6 +154,10 @@ template <typename Fields> void describe(Fields& fields, SiteRemoved& removed) {
     fields("number", removed.number);
 }
 
+template <typename Fields> void describe(Fields& fields, SiteComing& coming) {
+    fields("number", coming.number);
+    fields("placement", coming.placement);
+}
 template <typename Fields> void describe(Fields& fields, SiteAdded& added) {
     fields("number", added.number);
     fields("placement", added.placement);

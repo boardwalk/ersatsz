@@ -8,8 +8,8 @@
 #include "common/check.h"
 #include "lua.h"
 #include "lualib.h"
+#include "script/approved_math.h"
 #include "sim/hash.h"
-#include "sim/script_math.h"
 
 #include <bit>
 #include <cmath>
@@ -231,13 +231,13 @@ int run(bool dump) {
 
     lua_State* state = luaL_newstate();
     luaL_openlibs(state);
-    const sim::ScriptMath math(state);
+    const script::ApprovedMath math(state);
     lua_pushlightuserdata(state, &report);
     lua_pushcclosure(state, add_value, "emit", 1);
     lua_setglobal(state, "emit");
     luaL_sandbox(state);
 
-    const sim::ScriptMath::Bytecode code = math.make_bytecode(kScript);
+    const script::ApprovedMath::Bytecode code = math.make_bytecode(kScript);
     // A script that does not compile comes back as bytecode that raises the
     // error when loaded, so this covers both.
     const bool loaded = luau_load(state, "=scriptcheck", code.bytes.get(), code.size, 0) == 0;

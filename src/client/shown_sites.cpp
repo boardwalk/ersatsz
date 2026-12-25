@@ -1,16 +1,36 @@
 #include "client/shown_sites.h"
 
-#include "places/places.h"
+#include "logging/logging.h"
 
 #include <algorithm>
+#include <exception>
+#include <optional>
 #include <utility>
 
 namespace client {
 
 namespace {
 
-// Building the meshes of a site placed during play.
+const logging::Tag kLog("client.sites");
+
+// Adding a site placed during play.
 const work::Kind kSiteWork("client.site");
+
+// Works on any thread. Returns nothing if this build cannot make the dungeon.
+std::optional<MadeSite> make_site(const game::SiteShown& shown) {
+    try {
+        MadeSite made{
+            .site = shown.is_complete ? places::make_placed_site(shown.number, shown.placement)
+                                      : places::make_placed_exterior(shown.number, shown.placement),
+            .meshes = {},
+        };
+        made.meshes = view::make_site_meshes(made.site.dungeon);
+        return made;
+    } catch (const std::exception& error) {
+        logging::log_error(kLog, "could not make site {}: {}", shown.number, error.what());
+        return std::nullopt;
+    }
+}
 
 } // namespace
 
@@ -21,15 +41,14 @@ void ShownSites::set_base_level() {
 
 void ShownSites::add_site(const game::SiteShown& site, std::vector<world::Box>& holes, bool aside) {
     // Replace a pending site with the same number.
-    forget_pending_site(site.site.number);
+    forget_pending_site(site.number);
     if (!aside) {
-        insert_site(site, view::make_site_meshes(site.site.dungeon), holes);
+        insert_site(make_site(site), holes);
         return;
     }
     pending_sites_.push_back({
-        .placed = site,
-        .meshes =
-            work::start_task([made = site.site.dungeon] { return view::make_site_meshes(made); }),
+        .number = site.number,
+        .made = work::start_task([site = site] { return make_site(site); }),
     });
 }
 
@@ -40,9 +59,9 @@ void ShownSites::remove_site(std::uint32_t number, std::vector<world::Box>& hole
 
 void ShownSites::finish_pending_sites(std::vector<world::Box>& holes, bool all) {
     while (!pending_sites_.empty() &&
-           (all || (pending_sites_.front().meshes.is_ready() && work::can_begin(kSiteWork)))) {
+           (all || (pending_sites_.front().made.is_ready() && work::can_begin(kSiteWork)))) {
         const work::ItemTimer timed(kSiteWork);
-        insert_site(pending_sites_.front().placed, pending_sites_.front().meshes.take(), holes);
+        insert_site(pending_sites_.front().made.take(), holes);
         pending_sites_.pop_front();
     }
 }
@@ -50,8 +69,8 @@ void ShownSites::finish_pending_sites(std::vector<world::Box>& holes, bool all) 
 // Lets the unfinished work run out by itself.
 void ShownSites::forget_pending_site(std::uint32_t number) {
     for (auto each = pending_sites_.begin(); each != pending_sites_.end();) {
-        if (each->placed.site.number == number) {
-            abandoned_sites_.push_back(std::move(each->meshes));
+        if (each->number == number) {
+            abandoned_sites_.push_back(std::move(each->made));
             each = pending_sites_.erase(each);
         } else {
             ++each;
@@ -72,11 +91,16 @@ render::MeshId ShownSites::add_site_mesh(render::PackedMesh mesh_data) {
 }
 
 // Replaces any site with the same number.
-void ShownSites::insert_site(const game::SiteShown& placed, view::SiteMeshes meshes,
-                             std::vector<world::Box>& holes) {
-    erase_site(placed.site.number, holes);
+void ShownSites::insert_site(std::optional<MadeSite> made, std::vector<world::Box>& holes) {
+    if (!made) {
+        return;
+    }
+    auto& [site, meshes] = *made;
+    const std::uint32_t number = site.number;
+    erase_site(number, holes);
+    holes.push_back(site.hole);
     ShownSite shown{
-        .site = placed.site,
+        .site = std::move(site),
         .origin = meshes.origin,
         .pieces = {},
         .places = {},
@@ -87,9 +111,8 @@ void ShownSites::insert_site(const game::SiteShown& placed, view::SiteMeshes mes
     for (render::PackedMesh& mesh : meshes.places) {
         shown.places.push_back(add_site_mesh(std::move(mesh)));
     }
-    sites_.insert_or_assign(placed.site.number, std::move(shown));
+    sites_.insert_or_assign(number, std::move(shown));
     rebuild_level();
-    holes.push_back(placed.site.hole);
 }
 
 void ShownSites::erase_site(std::uint32_t number, std::vector<world::Box>& holes) {

@@ -11,7 +11,7 @@
 
 // Numbers in the simulation must be the same on every machine, but sin, exp,
 // pow and others of the C library differ in the last bit.
-namespace sim {
+namespace script {
 
 // Whatever else a library has is removed.
 struct ApprovedLibrary {
@@ -20,10 +20,10 @@ struct ApprovedLibrary {
 };
 [[nodiscard]] std::span<const ApprovedLibrary> get_approved_libraries();
 
-class ScriptMath {
+class ApprovedMath {
 public:
     // Call after luaL_openlibs and before luaL_sandbox.
-    explicit ScriptMath(lua_State* L);
+    explicit ApprovedMath(lua_State* L);
 
     struct Bytecode {
         std::unique_ptr<char, decltype(&std::free)> bytes;
@@ -37,4 +37,4 @@ private:
     std::vector<std::string> disabled_builtins_;
 };
 
-} // namespace sim
+} // namespace script

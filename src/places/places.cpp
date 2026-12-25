@@ -6,8 +6,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -109,18 +109,39 @@ std::vector<world::Sector> get_site_columns(const Site& site) {
     return columns;
 }
 
-const PlacedSite& PlacedSites::add(const Placement& placement) {
-    return put(next_number_, placement);
-}
-
-const PlacedSite& PlacedSites::put(std::uint32_t number, const Placement& placement) {
-    PlacedSite site = make_placed_site(number, placement);
+void PlacedSites::insert(KnownSite site) {
+    const std::uint32_t number = site.number;
     next_number_ = std::max(next_number_, number + 1);
     static_cast<void>(remove(number));
-    for (const world::Sector column : get_site_columns(placement.site)) {
+    for (const world::Sector column : get_site_columns(site.placement.site)) {
         numbers_by_column_[column].push_back(number);
     }
-    return sites_.insert_or_assign(number, std::move(site)).first->second;
+    sites_.emplace(number, std::move(site));
+}
+
+std::uint32_t PlacedSites::add(const Placement& placement) {
+    const std::uint32_t number = next_number_;
+    insert({
+        .number = number,
+        .placement = placement,
+        .area = get_site_area(placement.site),
+        .made = nullptr,
+    });
+    return number;
+}
+
+void PlacedSites::put(const std::shared_ptr<const PlacedSite>& made) {
+    insert({
+        .number = made->number,
+        .placement = made->placement,
+        .area = made->area,
+        .made = made,
+    });
+}
+
+void PlacedSites::remove_invalid(std::uint32_t number) {
+    static_cast<void>(remove(number));
+    invalid_.insert(number);
 }
 
 bool PlacedSites::remove(std::uint32_t number) {
@@ -135,23 +156,25 @@ bool PlacedSites::remove(std::uint32_t number) {
     return true;
 }
 
-const PlacedSite* PlacedSites::find_or_load(std::uint32_t number) {
-    if (const PlacedSite* loaded = find(number)) {
+const KnownSite* PlacedSites::find_or_load(std::uint32_t number) {
+    if (const KnownSite* loaded = find(number)) {
         return loaded;
     }
     if (storage_ == nullptr || invalid_.contains(number)) {
         return nullptr;
     }
     const std::optional<Placement> placement = storage_->load(number);
-    if (!placement) {
-        return nullptr;
-    }
-    try {
-        return &put(number, *placement);
-    } catch (const std::exception&) {
+    if (!placement || !is_valid(placement->site)) {
         invalid_.insert(number);
         return nullptr;
     }
+    insert({
+        .number = number,
+        .placement = *placement,
+        .area = get_site_area(placement->site),
+        .made = nullptr,
+    });
+    return find(number);
 }
 
 bool PlacedSites::load_area(world::Cell low, world::Cell high) {
@@ -176,7 +199,7 @@ bool PlacedSites::load_area(world::Cell low, world::Cell high) {
     return found_new;
 }
 
-std::vector<const PlacedSite*> PlacedSites::find_in_area(world::Cell low, world::Cell high) const {
+std::vector<const KnownSite*> PlacedSites::find_in_area(world::Cell low, world::Cell high) const {
     std::vector<std::uint32_t> numbers;
     for (std::int32_t south = world::divide_down(low.z, world::kSectorCells);
          south <= world::divide_down(high.z - 1, world::kSectorCells); ++south) {
@@ -191,9 +214,9 @@ std::vector<const PlacedSite*> PlacedSites::find_in_area(world::Cell low, world:
     std::ranges::sort(numbers);
     const auto duplicates = std::ranges::unique(numbers);
     numbers.erase(duplicates.begin(), duplicates.end());
-    std::vector<const PlacedSite*> sites;
+    std::vector<const KnownSite*> sites;
     for (const std::uint32_t number : numbers) {
-        const PlacedSite& site = sites_.at(number);
+        const KnownSite& site = sites_.at(number);
         if (is_overlapping(site.area, low, high)) {
             sites.push_back(&site);
         }
@@ -204,8 +227,11 @@ std::vector<const PlacedSite*> PlacedSites::find_in_area(world::Cell low, world:
 std::vector<const PlacedSite::Group*> PlacedSites::find_groups_in_area(world::Cell low,
                                                                        world::Cell high) const {
     std::vector<const PlacedSite::Group*> groups;
-    for (const PlacedSite* site : find_in_area(low, high)) {
-        for (const PlacedSite::Group& group : site->groups) {
+    for (const KnownSite* site : find_in_area(low, high)) {
+        if (!site->made) {
+            continue;
+        }
+        for (const PlacedSite::Group& group : site->made->groups) {
             if (is_overlapping(group.area, low, high)) {
                 groups.push_back(&group);
             }
@@ -217,7 +243,7 @@ std::vector<const PlacedSite::Group*> PlacedSites::find_groups_in_area(world::Ce
 std::vector<world::Box> PlacedSites::get_areas(world::Cell low, world::Cell high) {
     static_cast<void>(load_area(low, high));
     std::vector<world::Box> areas;
-    for (const PlacedSite* site : find_in_area(low, high)) {
+    for (const KnownSite* site : find_in_area(low, high)) {
         areas.push_back(site->area);
     }
     return areas;
@@ -226,7 +252,7 @@ std::vector<world::Box> PlacedSites::get_areas(world::Cell low, world::Cell high
 std::vector<world::Box> PlacedSites::get_obstacles(world::Cell low, world::Cell high) {
     static_cast<void>(load_area(low, high));
     std::vector<world::Box> obstacles;
-    for (const PlacedSite* site : find_in_area(low, high)) {
+    for (const KnownSite* site : find_in_area(low, high)) {
         for (const world::Box& obstacle : get_site_obstacles(site->placement.site)) {
             obstacles.push_back(obstacle);
         }

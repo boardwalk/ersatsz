@@ -436,7 +436,8 @@ bool check_world_land(const char* map_path, std::optional<world::Cell> start, in
     host.receive_messages();
     for (const session::HostMessage& told : host.get_link()->to_client) {
         if (const game::SiteShown* placed = std::get_if<game::SiteShown>(&told)) {
-            level.land->holes.push_back(placed->site.hole);
+            level.land->holes.push_back(
+                places::make_placed_exterior(placed->number, placed->placement).hole);
         } else if (const game::Welcome* welcome = std::get_if<game::Welcome>(&told)) {
             level.start = welcome->start;
         }

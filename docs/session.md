@@ -27,7 +27,7 @@ A client only holds some parts of the simulation: those that its players' charac
 A `TickUpdate` covers only the parts that the client holds. It is applied in this order:
 
 1. `dropped_parts`: drop the parts that the client no longer holds.
-2. `changes`: apply what was done since the last tick. First come changes to parts that the client held and still holds, then what the game itself adds for the parts now held, such as sites.
+2. `changes`: apply what was done since the last tick. First come changes to parts that the client held and still holds, then what the game itself adds for the parts now held, such as sites. It may also tell clients of sites that they will need soon (`SiteComing`), which changes nothing in the simulation.
 3. `full_parts`: replace these parts completely. They are new to the client, or a change to them also involved a part that it does not hold.
 4. `empty_parts`: start holding these parts, which have nothing in them yet.
 5. `start_changes`: apply what the host changed as the tick began, such as columns that woke and ids that were granted.

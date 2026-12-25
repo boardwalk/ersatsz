@@ -281,42 +281,6 @@ world::Cell choose_start_cell(const land::MapLand& map, std::uint64_t number, in
     return cell;
 }
 
-// Allows for ground being gathered around a body, not only under it. In cells.
-constexpr std::int32_t kSiteMargin = (sim::kGroundChunks + 2) * world::kChunkCells;
-
-// In cells. Sites stay shown a little further out than where they appear, so
-// that they do not flicker at the edge.
-constexpr std::int32_t kShowWholeWithin = 256 * world::kCellsPerMetre;
-constexpr std::int32_t kKeepWholeWithin = 384 * world::kCellsPerMetre;
-constexpr std::int32_t kShowWithin = 2000 * world::kCellsPerMetre;
-constexpr std::int32_t kKeepShownWithin = 2200 * world::kCellsPerMetre;
-
-// The cells of a column and of `more` columns on each side.
-struct Square {
-    world::Cell low;
-    world::Cell high;
-};
-Square get_square(PartId column, std::int32_t more = 0) {
-    const std::int32_t across = world::kSectorCells;
-    return {
-        .low = world::Cell((column.x - more) * across, 0, (column.z - more) * across),
-        .high = world::Cell((column.x + more + 1) * across, 0, (column.z + more + 1) * across),
-    };
-}
-
-// Horizontal distance to the nearest of `from`, in cells.
-double get_distance(const world::Box& extent, const std::vector<world::Cell>& from) {
-    double least = std::numeric_limits<double>::infinity();
-    for (const world::Cell at : from) {
-        const std::int32_t east =
-            std::max({extent.low.x - at.x, at.x - (extent.low.x + extent.size.x), 0});
-        const std::int32_t south =
-            std::max({extent.low.z - at.z, at.z - (extent.low.z + extent.size.z), 0});
-        least = std::min(least, std::hypot(east, south));
-    }
-    return least;
-}
-
 // Returns nothing if it is missing or negative.
 std::optional<double> get_number(const sim::Message& message, std::string_view name) {
     const sim::Value* value = sim::find_value(message.values, name);
@@ -397,9 +361,10 @@ public:
         }
         return seen;
     }
-    void handle_placed(std::uint32_t number) override {
-        host_.handle_new_site(number);
-        host_.save();
+    std::uint32_t add_site(const places::Placement& placement) override {
+        const std::uint32_t number = placed_sites_.add(placement);
+        host_.add_coming_site(number, placement, true);
+        return number;
     }
 
 private:
@@ -412,7 +377,6 @@ Host::Host(world::Level level, std::optional<WorldState> world,
            std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe, sim::Kinds kinds)
     : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
       world_(std::move(world)), bot_(bot) {
-    update_standing_sites();
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? game::make_land_ground(*level_.land)
                                          : sim::GroundSource();
@@ -489,48 +453,6 @@ void Host::remove_client(session::ClientId client) {
     client_sites_.erase(client);
 }
 
-// Returns the changes that give the client exactly the sites over `parts`.
-std::vector<Change> Host::collect_follower_changes(session::ClientId client,
-                                                   const std::vector<PartId>& parts, bool all) {
-    update_standing_sites();
-    ClientSites& sites = client_sites_[client];
-    if (all) {
-        sites.followed.clear();
-    } else if (sites.followed_stamp == last_stamp_ && sites.followed_parts == parts) {
-        return {};
-    }
-    sites.followed_stamp = last_stamp_;
-    sites.followed_parts = parts;
-    std::map<std::uint32_t, std::uint64_t> wanted;
-    if (world_) {
-        const places::PlacedSites& places = *world_->places;
-        const world::Cell margin(kSiteMargin, 0, kSiteMargin);
-        for (const PartId part : parts) {
-            const Square near = get_square(part);
-            for (const places::PlacedSite* site :
-                 places.find_in_area(near.low - margin, near.high + margin)) {
-                wanted.emplace(site->number, site_stamps_.at(site->number));
-            }
-        }
-    }
-    std::map<std::uint32_t, std::uint64_t>& followed = sites.followed;
-    std::vector<Change> changes;
-    for (const auto& [number, stamp] : followed) {
-        if (!wanted.contains(number)) {
-            changes.emplace_back(SiteRemoved{.number = number});
-        }
-    }
-    for (const auto& [number, stamp] : wanted) {
-        const auto old = followed.find(number);
-        if (old == followed.end() || old->second != stamp) {
-            changes.emplace_back(
-                SiteAdded{.number = number, .placement = get_sites().at(number).placement});
-        }
-    }
-    followed = std::move(wanted);
-    return changes;
-}
-
 void Host::add_inputs(Inputs& inputs) {
     for (const std::unique_ptr<ActivePlayer>& active : players_) {
         if (active->walker && !active->out_of_world) {
@@ -555,7 +477,7 @@ void Host::finish_tick() {
     if (planner_) {
         planner_->run_tick();
     }
-    update_standing_sites();
+    finish_coming_sites();
     load_sites_near_players();
     send_sites();
     // Limits what is lost if the program crashes. The world only changes while
@@ -572,15 +494,6 @@ void Host::report_change(Change change, std::optional<std::vector<PartId>> touch
         server_->add_change(std::move(change), std::move(touched));
     }
 }
-
-namespace {
-
-PartId get_column(const world::Position& place) {
-    const world::Sector sector = world::normalize(place).sector;
-    return {sector.x, 0, sector.z};
-}
-
-} // namespace
 
 PartId Host::get_character_column(sim::CharacterId character) const {
     return get_column(simulation_->get_character(character).feet);
@@ -812,25 +725,6 @@ void Host::add_character(sim::CharacterObjects added) {
     simulation_->add_character(std::move(added));
 }
 
-// Covers more than the parts that a character wakes.
-void Host::load_sites_near(const world::Position& at) {
-    if (!world_) {
-        return;
-    }
-    const Square near = get_square(get_column(at), 2);
-    if (world_->places->load_area(near.low, near.high)) {
-        update_standing_sites();
-    }
-}
-
-void Host::load_sites_near_players() {
-    for (const std::unique_ptr<ActivePlayer>& active : players_) {
-        if (!active->out_of_world) {
-            load_sites_near(get_feet(*active));
-        }
-    }
-}
-
 sim::CharacterObjects Host::remove_character(sim::CharacterId id) {
     report_change(CharacterRemoved{.character = id}, std::vector{get_character_column(id)});
     return simulation_->remove_character(id);
@@ -1057,7 +951,6 @@ void Host::join_player(session::ClientId client, const Join& request) {
         account->characters.push_back(number);
         save_account(*account);
     }
-    update_standing_sites();
     send_sites();
     save();
 }
@@ -1125,6 +1018,10 @@ void Host::choose_start(ActivePlayer& active) {
             "trying somewhere else",
             player.number, from.x / (1000.0 * world::kCellsPerMetre),
             from.z / (1000.0 * world::kCellsPerMetre));
+    }
+    // Nobody can see them appear.
+    while (!coming_sites_.empty()) {
+        finish_site(coming_sites_.begin()->first);
     }
     active.out_of_world = false;
 }
@@ -1211,7 +1108,7 @@ void Host::save() {
         for (const world::Sector column : was_over) {
             batch.erase(make_site_column_key(column, number));
         }
-        if (const places::PlacedSite* site = world_->places->find(number)) {
+        if (const places::KnownSite* site = world_->places->find(number)) {
             batch.put(make_key(kSitePrefix, number), encode_record(site->placement));
             for (const world::Sector column : places::get_site_columns(site->placement.site)) {
                 batch.put(make_site_column_key(column, number), std::string());
@@ -1235,197 +1132,6 @@ void Host::save() {
         batch.put(make_key(kPlayerPrefix, saved.player.number), encode_record(saved));
     }
     world_->store->write(std::move(batch));
-}
-
-const std::map<std::uint32_t, places::PlacedSite>& Host::get_sites() const {
-    static const std::map<std::uint32_t, places::PlacedSite> kNone;
-    return world_ ? world_->places->get_sites() : kNone;
-}
-
-void Host::update_land_holes() {
-    if (!level_.land) {
-        return;
-    }
-    level_.land->holes.clear();
-    for (const auto& [number, site] : get_sites()) {
-        level_.land->holes.push_back(site.hole);
-    }
-}
-
-// Called wherever site_stamps_ is used, since the planner loads sites too.
-void Host::update_standing_sites() {
-    // Loaded sites always include the standing ones, so equal sizes mean
-    // nothing is new.
-    if (!world_ || world_->places->get_sites().size() == site_stamps_.size()) {
-        return;
-    }
-    for (const auto& [number, site] : world_->places->get_sites()) {
-        if (site_stamps_.try_emplace(number, last_stamp_ + 1).second) {
-            last_stamp_ += 1;
-        }
-    }
-    update_land_holes();
-    // There is no simulation yet during construction.
-    if (simulation_) {
-        simulation_->reload_ground();
-    }
-}
-
-// Objects are created only for new sites. Saved ones already have theirs.
-void Host::handle_new_site(std::uint32_t number) {
-    if (!world_) {
-        return;
-    }
-    WorldState& world = *world_;
-    const places::PlacedSite* site = world.places->find(number);
-    if (site == nullptr) {
-        return;
-    }
-    world.unsaved_sites.try_emplace(number);
-    world.changed_sites.try_emplace(number);
-    send_all_to_partitions(make_object_messages(*site));
-    // Only the first site has one, because one at every site would be too many.
-    if (number == 1 && level_.land) {
-        send_to_partition(make_bind_point_message(*level_.land, *site));
-    }
-    update_standing_sites();
-}
-
-void Host::send_sites() {
-    if (!world_) {
-        return;
-    }
-    // Movements shorter than this are ignored.
-    constexpr std::int32_t kMoved = 8 * world::kCellsPerMetre;
-    places::PlacedSites& places = *world_->places;
-    const auto has_barely_moved = [](world::Cell was, world::Cell now) {
-        return std::abs(was.x - now.x) < kMoved && std::abs(was.z - now.z) < kMoved;
-    };
-    for (auto& [client, sites] : client_sites_) {
-        std::vector<world::Cell> positions;
-        for (const std::unique_ptr<ActivePlayer>& active : players_) {
-            if (active->client == client) {
-                positions.push_back(world::get_cell(get_feet(*active)));
-            }
-        }
-        if (sites.shown_stamp == last_stamp_ &&
-            std::ranges::equal(sites.positions, positions, has_barely_moved)) {
-            continue;
-        }
-        // Load the sites within reach first.
-        const world::Cell reach(kKeepShownWithin, 0, kKeepShownWithin);
-        bool loaded = false;
-        for (const world::Cell at : positions) {
-            loaded = places.load_area(at - reach, at + reach + world::Cell(1, 0, 1)) || loaded;
-        }
-        if (loaded) {
-            update_standing_sites();
-        }
-        sites.shown_stamp = last_stamp_;
-        sites.positions = std::move(positions);
-        send_sites_to(client, sites);
-    }
-}
-
-void Host::send_sites_to(session::ClientId client, ClientSites& sites) {
-    if (!world_) {
-        return;
-    }
-    const places::PlacedSites& places = *world_->places;
-    // Remove the ones that are gone or too far away.
-    std::erase_if(sites.shown, [&](const auto& shown) {
-        const places::PlacedSite* site = places.find(shown.first);
-        if (site != nullptr && get_distance(site->area, sites.positions) <= kKeepShownWithin) {
-            return false;
-        }
-        server_->send(client, SiteHidden{.number = shown.first});
-        return true;
-    });
-    std::map<std::uint32_t, const places::PlacedSite*> nearby;
-    const world::Cell reach(kKeepShownWithin, 0, kKeepShownWithin);
-    for (const world::Cell at : sites.positions) {
-        for (const places::PlacedSite* site :
-             places.find_in_area(at - reach, at + reach + world::Cell(1, 0, 1))) {
-            nearby.emplace(site->number, site);
-        }
-    }
-    for (const auto& [number, found] : nearby) {
-        const places::PlacedSite& site = *found;
-        const double distance = get_distance(site.area, sites.positions);
-        const auto old = sites.shown.find(number);
-        const bool was_shown = old != sites.shown.end();
-        const ShownSite current{
-            .stamp = site_stamps_.at(number),
-            .whole = distance <= kShowWholeWithin ||
-                     (was_shown && old->second.whole && distance <= kKeepWholeWithin),
-        };
-        if (was_shown ? old->second == current : distance > kShowWithin) {
-            continue;
-        }
-        server_->send(
-            client,
-            SiteShown{
-                .site = current.whole ? site : places::make_placed_exterior(number, site.placement),
-            });
-        sites.shown.insert_or_assign(number, current);
-    }
-}
-
-// Removes the site's objects that nobody holds.
-void Host::clear_site(const places::PlacedSite& site) {
-    if (!world_) {
-        return;
-    }
-    WorldState& world = *world_;
-    const std::vector<world::Sector> columns = places::get_site_columns(site.placement.site);
-    world.unsaved_sites.insert_or_assign(site.number, columns);
-    world.changed_sites.insert_or_assign(site.number, columns);
-    send_all_to_partitions(make_removal_messages(site));
-}
-
-void Host::replace_site(std::uint32_t number, std::uint64_t seed) {
-    if (!world_) {
-        return;
-    }
-    places::PlacedSites& places = *world_->places;
-    const places::PlacedSite* site = places.find_or_load(number);
-    if (site == nullptr || site->placement.seed == seed) {
-        return;
-    }
-    places::Placement placement = site->placement;
-    placement.seed = seed;
-    placement.attempt = 0;
-    const places::PlacedSite old_site = *site;
-    try {
-        static_cast<void>(places.put(number, placement));
-    } catch (const std::exception&) {
-        // That seed does not work here, so keep the old dungeon.
-        return;
-    }
-    clear_site(old_site);
-    site_stamps_.erase(number);
-    handle_new_site(number);
-    save();
-}
-
-void Host::remove_site(std::uint32_t number) {
-    if (!world_) {
-        return;
-    }
-    places::PlacedSites& places = *world_->places;
-    const places::PlacedSite* site = places.find_or_load(number);
-    if (site == nullptr) {
-        return;
-    }
-    clear_site(*site);
-    static_cast<void>(places.remove(number));
-    site_stamps_.erase(number);
-    last_stamp_ += 1;
-    update_land_holes();
-    if (simulation_) {
-        simulation_->reload_ground();
-    }
-    save();
 }
 
 // The messages come from assets/kinds/site.luau: characters going in and out

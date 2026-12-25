@@ -1,10 +1,8 @@
 #pragma once
 
-#include "dungeon/generator.h"
-#include "dungeon/plan.h"
 #include "world/level.h"
+#include "world/pieces.h"
 #include "world/position.h"
-#include "world/spaces.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,19 +36,14 @@ template <typename T>
     return portals;
 }
 
-// Returns true if every room but the start has a spawner. The spaces start with
-// the rooms.
-[[nodiscard]] inline bool has_spawners(const dungeon::GeneratedDungeon& made) {
-    for (std::size_t room = 0; room < made.plan.rooms.size(); ++room) {
-        const bool found =
-            std::ranges::any_of(made.level.objects, [&](const world::LevelObject& object) {
-                return object.kind == "spawner" &&
-                       world::is_inside(made.level.spaces.at(room),
-                                        world::add_offset(object.position, {0.0F, 0.8F, 0.0F}));
-            });
-        if (found == (room == dungeon::kStartRoom)) {
-            return false;
-        }
-    }
-    return true;
+// Counts the level's pieces that a point is inside.
+[[nodiscard]] inline std::ptrdiff_t count_solid_at(const world::Level& level,
+                                                   const world::Position& point) {
+    return std::ranges::count_if(level.pieces, [&point](const world::Piece& piece) {
+        const world::Vec3 at =
+            world::rotate_back(piece.rotation, world::get_offset(piece.position, point));
+        const world::Vec3 size = piece.size;
+        return at.x > 0.0F && at.x < size.x && at.z > 0.0F && at.z < size.z && at.y > 0.0F &&
+               at.y < world::get_top_height(piece, at.x, at.z);
+    });
 }

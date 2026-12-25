@@ -3,6 +3,7 @@
     "lintErrors": true,
     "aliases": {
         "sim": "./types/sim",
-        "planner": "./types/planner"
+        "planner": "./types/planner",
+        "dungeon": "./types/dungeon"
     }
 }

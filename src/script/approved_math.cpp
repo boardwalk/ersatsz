@@ -1,4 +1,4 @@
-#include "sim/script_math.h"
+#include "script/approved_math.h"
 
 #include "luacode.h"
 #include "lualib.h"
@@ -10,7 +10,7 @@
 #include <array>
 #include <format>
 
-namespace sim {
+namespace script {
 
 namespace {
 
@@ -64,7 +64,7 @@ std::span<const ApprovedLibrary> get_approved_libraries() {
     return kLibraries;
 }
 
-ScriptMath::ScriptMath(lua_State* L) {
+ApprovedMath::ApprovedMath(lua_State* L) {
     for (const ApprovedLibrary& library : kLibraries) {
         const std::string library_name(library.name);
         lua_getglobal(L, library_name.c_str());
@@ -93,7 +93,7 @@ ScriptMath::ScriptMath(lua_State* L) {
     lua_pop(L, 1);
 }
 
-ScriptMath::Bytecode ScriptMath::make_bytecode(std::string_view source) const {
+ApprovedMath::Bytecode ApprovedMath::make_bytecode(std::string_view source) const {
     std::vector<const char*> disabled;
     disabled.reserve(disabled_builtins_.size() + 1);
     for (const std::string& name : disabled_builtins_) {
@@ -109,4 +109,4 @@ ScriptMath::Bytecode ScriptMath::make_bytecode(std::string_view source) const {
     return {.bytes = {bytes, &std::free}, .size = size};
 }
 
-} // namespace sim
+} // namespace script

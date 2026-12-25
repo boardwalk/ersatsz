@@ -7,6 +7,7 @@
 #include "game/object_messages.h"
 #include "game/planner.h"
 #include "game/seam.h"
+#include "game/site_maker.h"
 #include "land/land.h"
 #include "land/map_land.h"
 #include "physics/runtime.h"
@@ -186,20 +187,23 @@ private:
     void move_player(ActivePlayer& active, const world::Position& feet);
     // Does not wait for the disk.
     void save();
-    [[nodiscard]] const std::map<std::uint32_t, places::PlacedSite>& get_sites() const;
+    [[nodiscard]] const std::map<std::uint32_t, places::KnownSite>& get_sites() const;
+    [[nodiscard]] std::uint64_t get_stamp(std::uint32_t number) const;
     struct ClientSites;
-    // Makes holes and ground for newly loaded sites.
-    void update_standing_sites();
-    void handle_new_site(std::uint32_t number);
+    [[nodiscard]] bool make_site(std::uint32_t number, const places::Placement& placement);
+    void add_coming_site(std::uint32_t number, const places::Placement& placement, bool is_new);
+    [[nodiscard]] bool is_placed(const places::KnownSite& site) const;
+    void finish_coming_sites();
+    void finish_site(std::uint32_t number);
     void load_sites_near(const world::Position& at);
     void load_sites_near_players();
     // Sends each client the sites that its players can see.
     void send_sites();
     void send_sites_to(session::ClientId client, ClientSites& sites);
-    void update_land_holes();
+    void update_ground();
     void replace_site(std::uint32_t number, std::uint64_t seed);
     void remove_site(std::uint32_t number);
-    void clear_site(const places::PlacedSite& site);
+    void clear_site(const places::KnownSite& site);
     void handle_rule_messages();
     [[nodiscard]] ActivePlayer* find_named_player(const sim::Message& message,
                                                   std::string_view name);
@@ -214,12 +218,27 @@ private:
     session::Server* server_ = nullptr;
     std::map<session::ClientId, ClientInfo> clients_;
     bool bot_;
-    // Each site gets a new stamp when it is added or changed.
+    // Sites that are placed or replaced at a later tick, with their new
+    // dungeon.
+    struct ComingSite {
+        places::Placement placement;
+        std::uint64_t due_tick = 0;
+        bool is_new = true;
+    };
+    std::map<std::uint32_t, ComingSite> coming_sites_;
+    SiteMaker site_maker_;
+    // A site gets a new stamp when it is placed or replaced, and has none if it
+    // was only loaded.
     std::map<std::uint32_t, std::uint64_t> site_stamps_;
     // Raised whenever any site changes.
     std::uint64_t last_stamp_ = 0;
-    // The sites a client has, by stamp. `followed` are those in its
-    // simulation, and `shown` are those it draws.
+    struct FollowerSites {
+        std::map<std::uint32_t, std::uint64_t> wanted; // with their stamps
+        std::map<std::uint32_t, places::Placement> coming;
+    };
+    [[nodiscard]] FollowerSites find_follower_sites(const std::vector<PartId>& parts) const;
+    // The sites that a client simulates and draws, by stamp, and the seeds of
+    // those it was told may come.
     struct ShownSite {
         std::uint64_t stamp = 0;
         bool whole = false;
@@ -228,6 +247,7 @@ private:
     };
     struct ClientSites {
         std::map<std::uint32_t, std::uint64_t> followed;
+        std::map<std::uint32_t, std::uint64_t> announced;
         std::vector<PartId> followed_parts;
         std::uint64_t followed_stamp = 0;
         std::map<std::uint32_t, ShownSite> shown;

@@ -1,27 +1,27 @@
 #pragma once
 
-#include "dungeon/plan.h"
-#include "dungeon/room_designs.h"
 #include "world/level.h"
 #include "world/position.h"
 
 #include <array>
 #include <cstdint>
-#include <string_view>
+#include <string>
 #include <vector>
 
-// Makes a dungeon from a seed, inside a box of the world: its envelope.
-// docs/dungeons.md explains how.
+// Makes a dungeon from a seed, inside a box of the world: its envelope. The scripts in
+// assets/dungeon design the inside, and this cuts it out of the rock (docs/dungeons.md). Works on
+// any thread.
 namespace dungeon {
+
+constexpr std::int32_t kColumnCells = 40;
+constexpr std::int32_t kFloorCells = 8;
 
 struct GeneratedDungeon {
     world::Level level;
     // The number of the attempt that worked, from 0.
     std::uint32_t attempt = 0;
-    // The rest is for tests.
-    Plan plan;
-    std::vector<std::string_view> room_names;
-    // Places to stand above and below each drop, and on both sides of each door.
+    std::vector<std::string> room_names;
+    // For tests: places to stand below and above each drop, and beside each door.
     std::vector<std::array<world::Position, 2>> drops;
     std::vector<std::array<world::Position, 2>> doors;
 };
@@ -68,7 +68,12 @@ struct Cutting {
 // The middle of the bottom edge of the entrance.
 [[nodiscard]] world::Position get_entrance(const world::Box& envelope);
 
-// Puts each design in a block of rock, with a circuit along all its paths.
-[[nodiscard]] std::vector<world::Level> make_design_test_levels(world::Cell low);
+// A room in a block of rock, with a circuit along all its paths.
+struct RoomSample {
+    std::string name;
+    world::Level level;
+};
+// Returns one of each design, for tests.
+[[nodiscard]] std::vector<RoomSample> make_room_samples(world::Cell low);
 
 } // namespace dungeon

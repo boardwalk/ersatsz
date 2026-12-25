@@ -140,11 +140,13 @@ struct JoinRefused {
     static constexpr std::string_view kNameTaken = "name_taken";
 };
 
-// A site near one of the client's players. Far sites come without their
-// insides, and are sent again when a player gets closer.
+// A site for the client to make and draw. Far ones have no insides, and are
+// sent again when a player gets closer.
 struct SiteShown {
     static constexpr std::string_view kName = "site_shown";
-    places::PlacedSite site;
+    std::uint32_t number = 0;
+    places::Placement placement;
+    bool is_complete = true;
 };
 struct SiteHidden {
     static constexpr std::string_view kName = "site_hidden";

@@ -1,6 +1,6 @@
 ---
 name: dungeon-generation
-description: "2026-12-25: dungeons are to be more interesting and their generation is to move to Luau; made on request off the main thread, only the seed and the attempt that worked are saved; chests come after; why layouts used to fail"
+description: "2026-12-25: dungeons are to be more interesting; their generation is in Luau (assets/dungeon), made in the background on request, only the seed and the attempt that worked are saved; the chest is next, then layouts and rooms with the user"
 metadata:
   type: project
 ---
@@ -16,6 +16,8 @@ metadata:
 
 **Still true, for the talk about layouts:** plans are small by their own rules, not because they fail to fit: 6.9 rooms of the 12 allowed, 0.3 loops and 1.4 locks each (2,000 seeds).
 
-**Next, in order:** the move to Luau with the same rules, compared seed by seed with the C++ version; the chest; then layouts and rooms, to be talked through with the user first.
+**Moved to Luau the same day, with the same rules** (docs/dungeons.md has how, and when a dungeon is made). Compared with the C++ version: about 23,000 dungeons over six envelope sizes, none different. Slower: median 0.6 ms, 99% about 25 ms, worst about 80 ms in the usual size (C++: 0.1, 2.7, 5 ms), fine in the background. The user agreed to the timing beforehand: a new dungeon comes a moment after it is chosen, clients are told of it early, and the game waits if one is missing, as going on would let players fall through floors. Checks: `ersatsz-dungeoncheck`, with the rules of plans and rooms tested in Luau (`checks/dungeon/*.luau`). World format still 22.
+
+**Next, in order:** the chest; then layouts and rooms, to be talked through with the user first.
 
 See [[game-planner]], [[placements]], [[work-out-of-frames]].

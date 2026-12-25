@@ -41,7 +41,7 @@ create_follower_world(const session::HostMessage& message, sim::Kinds kinds);
 // False for a level that has no recipe.
 [[nodiscard]] bool can_encode(const session::HostMessage& message);
 
-// Rebuilds the levels and sites that arrive as recipes.
+// Rebuilds the levels that arrive as recipes, and checks sites.
 class MessageRestorer {
 public:
     explicit MessageRestorer(std::string map_path);

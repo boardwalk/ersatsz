@@ -3,7 +3,6 @@
 #include "game/level.h"
 #include "game/object_messages.h"
 
-#include <exception>
 #include <optional>
 #include <utility>
 
@@ -36,16 +35,8 @@ bool MessageRestorer::restore(session::HostMessage& message) {
         }
         map_ = std::move(level->map);
         world->level = std::move(level->level);
-    } else if (auto* placed = std::get_if<SiteShown>(&message)) {
-        try {
-            const places::PlacedSite& site = placed->site;
-            placed->site = site.is_complete
-                               ? places::make_placed_site(site.number, site.placement)
-                               : places::make_placed_exterior(site.number, site.placement);
-        } catch (const std::exception&) {
-            // This build cannot make the dungeon.
-            return false;
-        }
+    } else if (const auto* shown = std::get_if<SiteShown>(&message)) {
+        return places::is_valid(shown->placement.site);
     }
     return true;
 }

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -46,7 +47,8 @@ struct PlacedSite {
     std::vector<Group> groups;
 };
 
-// Both of these throw if the dungeon cannot be made in the site.
+// Both of these work on any thread, and throw if the dungeon cannot be made in
+// the site.
 [[nodiscard]] PlacedSite make_placed_site(std::uint32_t number, const Placement& placement);
 
 [[nodiscard]] PlacedSite make_placed_exterior(std::uint32_t number, const Placement& placement);
@@ -68,6 +70,14 @@ public:
     [[nodiscard]] virtual std::optional<Placement> load(std::uint32_t number) = 0;
 };
 
+// A site that is in the world. Its dungeon is only made when it is needed.
+struct KnownSite {
+    std::uint32_t number = 0;
+    Placement placement;
+    world::Box area;
+    std::shared_ptr<const PlacedSite> made; // or null
+};
+
 class PlacedSites {
 public:
     // The storage must outlive this object.
@@ -75,18 +85,22 @@ public:
         storage_ = &storage;
     }
 
-    // Uses the next number. The reference is valid until that site changes or
-    // is removed.
-    const PlacedSite& add(const Placement& placement);
-    // Adds or replaces a site. If this throws, nothing has changed.
-    const PlacedSite& put(std::uint32_t number, const Placement& placement);
+    // Adds a site that is not made yet. Returns its number, which is the next one.
+    std::uint32_t add(const Placement& placement);
+    // Adds a site that is made, or replaces the one with its number.
+    void put(const std::shared_ptr<const PlacedSite>& made);
     // Returns false if there was no such site.
     bool remove(std::uint32_t number);
 
-    [[nodiscard]] const std::map<std::uint32_t, PlacedSite>& get_sites() const {
+    // Removes a site that cannot be made, and does not load it again.
+    void remove_invalid(std::uint32_t number);
+
+    [[nodiscard]] const std::map<std::uint32_t, KnownSite>& get_sites() const {
         return sites_;
     }
-    [[nodiscard]] const PlacedSite* find(std::uint32_t number) const {
+    // This and the functions below return pointers that are valid until that
+    // site changes or is removed.
+    [[nodiscard]] const KnownSite* find(std::uint32_t number) const {
         const auto found = sites_.find(number);
         return found == sites_.end() ? nullptr : &found->second;
     }
@@ -97,16 +111,16 @@ public:
         next_number_ = std::max(next_number_, next);
     }
 
-    // Returns null if there is no such site, or if it cannot be made.
-    [[nodiscard]] const PlacedSite* find_or_load(std::uint32_t number);
+    [[nodiscard]] const KnownSite* find_or_load(std::uint32_t number);
 
     // Loads the sites that touch the area. `high` is exclusive, here and
     // below. Returns true if there were new ones.
     bool load_area(world::Cell low, world::Cell high);
 
-    // These two return only what is loaded, sorted by number.
-    [[nodiscard]] std::vector<const PlacedSite*> find_in_area(world::Cell low,
-                                                              world::Cell high) const;
+    // Returns the loaded sites, sorted by number.
+    [[nodiscard]] std::vector<const KnownSite*> find_in_area(world::Cell low,
+                                                             world::Cell high) const;
+    // Returns the pieces of the sites that are made.
     [[nodiscard]] std::vector<const PlacedSite::Group*> find_groups_in_area(world::Cell low,
                                                                             world::Cell high) const;
 
@@ -115,10 +129,12 @@ public:
     [[nodiscard]] std::vector<world::Box> get_obstacles(world::Cell low, world::Cell high);
 
 private:
-    std::map<std::uint32_t, PlacedSite> sites_;
+    void insert(KnownSite site);
+
+    std::map<std::uint32_t, KnownSite> sites_;
     std::map<world::Sector, std::vector<std::uint32_t>> numbers_by_column_;
     std::set<world::Sector> loaded_columns_;
-    // Saved sites that cannot be made.
+    // Saved sites that are not valid or cannot be made.
     std::set<std::uint32_t> invalid_;
     SiteStorage* storage_ = nullptr;
     std::uint32_t next_number_ = 1;

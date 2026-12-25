@@ -27,6 +27,11 @@ using sim::Simulation;
 using PartId = world::Sector;
 using Part = sim::ColumnSnapshot;
 
+[[nodiscard]] inline PartId get_column(const world::Position& place) {
+    const world::Sector sector = world::normalize(place).sector;
+    return {sector.x, 0, sector.z};
+}
+
 [[nodiscard]] PartId get_part(const Simulation& simulation, Entity entity);
 
 // Exactly one must exist while any simulation does.
@@ -111,6 +116,13 @@ struct RequestMade {
     std::string name;
     sim::Values values;
 };
+// A site that may be added soon, so that a follower can make its dungeon in the
+// background. It changes nothing yet.
+struct SiteComing {
+    static constexpr std::string_view kName = "site_coming";
+    std::uint32_t number = 0;
+    places::Placement placement;
+};
 // Followers only have the sites over the parts they hold.
 struct SiteAdded {
     static constexpr std::string_view kName = "site_added";
@@ -136,6 +148,6 @@ struct ModesSet {
 };
 using Change =
     std::variant<CharacterAdded, CharacterRemoved, ObjectPlaced, ColumnWoken, PartitionMessage,
-                 RequestMade, SiteAdded, SiteRemoved, ModesSet, IdsGranted>;
+                 RequestMade, SiteComing, SiteAdded, SiteRemoved, ModesSet, IdsGranted>;
 
 } // namespace game

@@ -11,10 +11,10 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
-#include <exception>
 #include <new>
 #include <ranges>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace game {
@@ -98,7 +98,7 @@ Square make_square(world::Cell middle, std::int32_t reach) {
     };
 }
 
-world::Position get_middle(const places::PlacedSite& site) {
+world::Position get_middle(const places::KnownSite& site) {
     return get_middle(site.area, site.placement.site.cutting.ramp_top);
 }
 
@@ -149,9 +149,9 @@ struct Planner::ScriptApi {
         } else if (name == "inside") {
             const world::Cell at = world::get_cell(player.at);
             const Square here = make_square(at, 0);
-            const std::vector<const places::PlacedSite*> over =
+            const std::vector<const places::KnownSite*> over =
                 get_planner(L).access_.get_placed_sites().find_in_area(here.low, here.high);
-            const auto in = std::ranges::find_if(over, [&](const places::PlacedSite* site) {
+            const auto in = std::ranges::find_if(over, [&](const places::KnownSite* site) {
                 return is_inside(site->placement.site.envelope, at);
             });
             if (in == over.end()) {
@@ -176,7 +176,7 @@ struct Planner::ScriptApi {
     static int get_place_field(lua_State* L) {
         const std::uint32_t number = get_value<std::uint32_t>(L, 1, kPlaceTag, "a place");
         const std::string_view name = luaL_checkstring(L, 2);
-        const places::PlacedSite* site =
+        const places::KnownSite* site =
             get_planner(L).access_.get_placed_sites().find_or_load(number);
         if (site == nullptr) {
             luaL_error(L, "place %u does not exist any more", number);
@@ -226,7 +226,7 @@ struct Planner::ScriptApi {
         const Square area = make_square(world::get_cell(at), convert_to_cells(metres));
         static_cast<void>(places.load_area(area.low, area.high));
         std::vector<std::pair<double, std::uint32_t>> found;
-        for (const places::PlacedSite* site : places.find_in_area(area.low, area.high)) {
+        for (const places::KnownSite* site : places.find_in_area(area.low, area.high)) {
             if (const double distance = get_distance(at, get_middle(*site)); distance <= metres) {
                 found.emplace_back(distance, site->number);
             }
@@ -456,21 +456,13 @@ std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
     if (!held.site) {
         return std::nullopt;
     }
-    std::uint32_t number = 0;
-    try {
-        number = access_.get_placed_sites()
-                     .add({.site = *held.site, .seed = places::make_site_seed(*held.site)})
-                     .number;
-    } catch (const std::exception& error) {
-        logging::log_warning(kLog, "could not make a dungeon in a spot: {}", error.what());
-        return std::nullopt;
-    }
+    const std::uint32_t number =
+        access_.add_site({.site = *held.site, .seed = places::make_site_seed(*held.site)});
     logging::log_info(kLog, "placed {} {}, on ground that was in view for {:.0f} s",
                       held.spot.kind->name, number, held.spot.noticed_seconds);
     if (turn_) {
         turn_->placed_count += 1;
     }
-    access_.handle_placed(number);
     return number;
 }
 
@@ -588,10 +580,11 @@ void Planner::end_turn(double wait) {
 
 bool Planner::is_ready() const {
     const auto done = [](const auto& waits) {
-        if constexpr (requires { waits.ready(); }) {
-            return waits.ready();
-        } else {
+        using Waits = std::decay_t<decltype(waits)>;
+        if constexpr (std::is_same_v<Waits, std::monostate>) {
             return true;
+        } else {
+            return waits.is_ready();
         }
     };
     return std::visit(done, turn_->pending);

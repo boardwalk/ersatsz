@@ -1,13 +1,15 @@
 // Checks the game's Luau scripts with Luau's type checker and linter, and with
 // rules of its own against misspelt fields and numbers that differ by machine. docs/interface.md
-// explains how to run it. The .luaurc in assets is for the kinds and the planner, and the one in
+// explains how to run it. The .luaurc in assets is for the kinds, the planner and
+// dungeons, and the one in
 // assets/interface for the interface.
 
+#include "dungeon/interior.h"
 #include "files/files.h"
 #include "game/planner.h"
 #include "interface/host.h"
 #include "interface/settings_script.h"
-#include "sim/script_math.h"
+#include "script/approved_math.h"
 #include "sim/scripts.h"
 
 #include "Luau/Ast.h"
@@ -23,6 +25,7 @@
 #include "Luau/Type.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -38,7 +41,8 @@
 namespace {
 
 constexpr const char* kGame = "assets";
-constexpr const char* kKinds = "assets/kinds/";
+// These must do the same on every machine.
+constexpr std::array kSameEverywhere = {"assets/kinds/", "assets/dungeon/"};
 constexpr const char* kInterface = "assets/interface";
 constexpr const char* kTests = "tools/luaucheck/checks";
 
@@ -47,6 +51,7 @@ std::vector<std::pair<std::filesystem::path, std::string>> make_type_files() {
     const std::filesystem::path game = std::filesystem::path(kGame) / "types";
     const std::filesystem::path interface = std::filesystem::path(kInterface) / "types";
     return {
+        {game / "dungeon.luau", std::string(dungeon::get_script_types())},
         {game / "sim.luau", sim::get_script_types()},
         {game / "planner.luau", game::Planner::get_script_types()},
         {interface / "host.luau", interface::write_host_types()},
@@ -288,7 +293,7 @@ public:
         if (global == nullptr) {
             return true;
         }
-        for (const sim::ApprovedLibrary& library : sim::get_approved_libraries()) {
+        for (const script::ApprovedLibrary& library : script::get_approved_libraries()) {
             if (library.name == global->name.value &&
                 std::ranges::find(library.members, node->index.value) == library.members.end()) {
                 found_.push_back({
@@ -322,7 +327,7 @@ bool report_unportable(const Luau::Frontend& frontend, const std::string& name) 
     const std::vector<Unportable> found = find_unportable(frontend, name);
     for (const Unportable& each : found) {
         print_problem(name, each.at, "Unportable",
-                      each.what + " may differ between machines, so the simulation cannot use it");
+                      each.what + " may differ between machines, so scripts here cannot use it");
     }
     return found.empty();
 }
@@ -436,7 +441,9 @@ PartResult check_part(const std::string& folder) {
     for (const std::string& script : find_scripts(folder)) {
         const Luau::CheckResult result = frontend.check(script);
         const bool reported = report(frontend, script, result);
-        const bool portable = !script.starts_with(kKinds) || report_unportable(frontend, script);
+        const bool must_be_portable = std::ranges::any_of(
+            kSameEverywhere, [&](const char* part) { return script.starts_with(part); });
+        const bool portable = !must_be_portable || report_unportable(frontend, script);
         if (!report_extra_fields(frontend, script) || !reported || !portable) {
             ++checked.failures;
         }

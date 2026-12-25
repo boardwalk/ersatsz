@@ -96,7 +96,7 @@ make_object_messages(const places::PlacedSite& site) {
 
 // Objects that somebody holds stay with them.
 [[nodiscard]] inline std::vector<PartitionMessage>
-make_removal_messages(const places::PlacedSite& site) {
+make_removal_messages(const places::KnownSite& site) {
     std::vector<PartitionMessage> messages;
     for (const world::Sector column : places::get_site_columns(site.placement.site)) {
         messages.push_back({

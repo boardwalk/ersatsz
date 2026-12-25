@@ -1,12 +1,28 @@
 # Dungeons
 
-`src/dungeon` makes a dungeon from a seed, inside a box of the world called its envelope. The same seed and envelope always give the same dungeon. There are three steps:
+A dungeon is made from a seed, inside a box of the world called its envelope. The same seed and envelope always give the same dungeon. The scripts in `assets/dungeon` decide everything inside the envelope, in three steps:
 
-1. A plan is grown: which rooms there are, and which passages join them (`plan.h`).
-2. The plan is fitted into a lattice. Each room gets a design, a place and a rotation, and each passage gets a route (`layout.h`).
-3. The result is cut out of the rock and turned into a level (`generator.cpp`).
+1. A plan is grown: which rooms there are, and which passages join them (`plan.luau`).
+2. The plan is fitted into a lattice. Each room gets a design, a place and a rotation, and each passage gets a route (`layout.luau`).
+3. The air, the parts and the objects of each room and passage are listed (`level.luau`).
 
-`first.h` is separate: a small dungeon placed by hand, which tests use a lot.
+`src/dungeon` runs the scripts, cuts what they return out of the rock, and adds what is outside the envelope. `src/dungeon/first.h` is separate: a small dungeon placed by hand, which tests use a lot.
+
+## The scripts
+
+- `main.luau` returns a function that takes a request and returns a dungeon. `assets/types/dungeon.luau` has the types of both. All positions are in cells from the envelope's lowest corner, so a script does not know where in the world the dungeon is.
+- Every machine has to make the same dungeon. So the scripts get their random numbers from the request, and can only use the same approved functions as the simulation's scripts (see [simulation.md](simulation.md)).
+- They run on any thread. Each thread has its own Lua state, so a script must not remember anything from one dungeon to the next.
+- An error in a script ends the program, because a dungeon that is missing on one machine cannot be played.
+- They are read once by each thread, so a change to them needs a restart.
+
+## When a dungeon is made
+
+Most dungeons take about a millisecond, but a few take fifty or more, which is too long for one tick. So the host and the clients make them in the background (`game::SiteMaker`), before they are needed:
+
+- **A new site** is placed one second after the planner chooses it. The host tells the clients at once (`SiteComing`), so they have that second too. The delay is a number of ticks, so it does not depend on how fast a machine is. A site gets a new dungeon in the same way, and keeps the old one until then.
+- **A saved site** is made when a player is within four columns of it. Clients are told one column before it is in a part that they hold.
+- **If it is not ready in time**, the game waits for it. Otherwise players could fall through floors that are not there yet. This happens when a player joins or is moved to a place inside a dungeon.
 
 ## Plans
 
@@ -40,7 +56,7 @@
 
 ## Room designs
 
-Rooms are designed by hand (`room_designs.cpp`), in cells from the north-west corner of the lowest floor. A design has:
+Rooms are designed by hand (`rooms.luau`), in cells from the north-west corner of the lowest floor. A design has:
 
 - **Air and parts:** boxes of air that do not overlap, and what stands in them.
 - **Doorways:** each in the middle of a column's side, on a floor of the lattice, at least 9 cells in from the edge of the block. That leaves room for a ramp with some level floor at both ends.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/simulation_types.h"
+#include "game/site_maker.h"
 #include "land/land.h"
 #include "places/places.h"
 #include "world/level.h"
@@ -49,6 +50,7 @@ private:
 
     world::Level level_;
     places::PlacedSites placed_sites_;
+    SiteMaker site_maker_;
     std::unique_ptr<Simulation> simulation_;
 };
 

@@ -1,7 +1,6 @@
 #include "game/follower_world.h"
 
 #include <algorithm>
-#include <exception>
 #include <utility>
 #include <variant>
 
@@ -44,7 +43,7 @@ void FollowerWorld::update_sites() {
     if (level_.land) {
         level_.land->holes.clear();
         for (const auto& [number, placed] : placed_sites_.get_sites()) {
-            level_.land->holes.push_back(placed.hole);
+            level_.land->holes.push_back(placed.made->hole);
         }
     }
     simulation_->reload_ground();
@@ -52,17 +51,16 @@ void FollowerWorld::update_sites() {
 
 bool FollowerWorld::put_site(const SiteAdded& sited) {
     // Skip sites that are already the same.
-    if (const places::PlacedSite* existing = placed_sites_.find(sited.number);
+    if (const places::KnownSite* existing = placed_sites_.find(sited.number);
         existing != nullptr && existing->placement == sited.placement) {
         return true;
     }
-    try {
-        // A site's number and placement always give the same site.
-        static_cast<void>(placed_sites_.put(sited.number, sited.placement));
-    } catch (const std::exception&) {
-        // This build cannot make the dungeon.
+    const std::shared_ptr<const places::PlacedSite> made =
+        site_maker_.finish(sited.number, sited.placement);
+    if (!made) {
         return false;
     }
+    placed_sites_.put(made);
     update_sites();
     return true;
 }
@@ -99,9 +97,13 @@ bool FollowerWorld::apply_change(const Change& change) {
         simulation_->grant_ids(ids->column, ids->range);
     } else if (const auto* site = std::get_if<SiteAdded>(&change)) {
         return put_site(*site);
-    } else if (const auto* removed_site = std::get_if<SiteRemoved>(&change);
-               removed_site != nullptr && placed_sites_.remove(removed_site->number)) {
-        update_sites();
+    } else if (const auto* coming = std::get_if<SiteComing>(&change)) {
+        site_maker_.start(coming->number, coming->placement);
+    } else if (const auto* removed_site = std::get_if<SiteRemoved>(&change)) {
+        site_maker_.cancel(removed_site->number);
+        if (placed_sites_.remove(removed_site->number)) {
+            update_sites();
+        }
     }
     return true;
 }
@@ -143,16 +145,11 @@ bool FollowerWorld::copy_from(const FollowerWorld& other) {
         static_cast<void>(placed_sites_.remove(number));
     }
     for (const auto& [number, each] : other.placed_sites_.get_sites()) {
-        const places::PlacedSite* existing = placed_sites_.find(number);
-        if (existing != nullptr && existing->placement == each.placement) {
-            continue;
+        const places::KnownSite* existing = placed_sites_.find(number);
+        if (existing == nullptr || existing->made != each.made) {
+            placed_sites_.put(each.made);
+            changed = true;
         }
-        try {
-            static_cast<void>(placed_sites_.put(number, each.placement));
-        } catch (const std::exception&) {
-            return false;
-        }
-        changed = true;
     }
     if (changed) {
         update_sites();

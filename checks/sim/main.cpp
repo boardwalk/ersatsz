@@ -11,7 +11,6 @@
 #include "common/check.h"
 #include "dungeon/first.h"
 #include "dungeon/generator.h"
-#include "dungeon/room_designs.h"
 #include "game/object_messages.h"
 #include "land/land.h"
 #include "look_checks.h"
@@ -576,7 +575,7 @@ bool check_playing(const dungeon::GeneratedDungeon& made, const char* what, std:
     }
     for (const std::array<world::Position, 2>& drop : made.drops) {
         drops += 1;
-        if (walk(dungeon, drop.at(1), {drop.at(1), drop.at(0)}, kClimbTicks).round) {
+        if (walk(dungeon, drop.at(0), {drop.at(0), drop.at(1)}, kClimbTicks).round) {
             std::println(
                 stderr, "ersatsz-simcheck: the bot climbed a drop in the {} generated from seed {}",
                 what, seed);
@@ -599,12 +598,10 @@ bool check_playing(const dungeon::GeneratedDungeon& made, const char* what, std:
 // Walks every path of each room design, out and back.
 bool check_room_designs() {
     bool good = true;
-    const std::vector<world::Level> trials =
-        dungeon::make_design_test_levels(dungeon::kFirstDungeonBase);
-    for (const auto& [trial, design] : std::views::zip(trials, dungeon::get_room_designs())) {
-        if (!walk(trial, trial.start, trial.circuit, kMadeTicks).round) {
+    for (const auto& [name, sample] : dungeon::make_room_samples(dungeon::kFirstDungeonBase)) {
+        if (!walk(sample, sample.start, sample.circuit, kMadeTicks).round) {
             std::println(stderr, "ersatsz-simcheck: the bot did not finish the room design {}",
-                         design.name);
+                         name);
             good = false;
         }
     }
@@ -636,10 +633,8 @@ bool check_made_dungeons() {
                              doors) &&
                good;
     }
-    std::println("ersatsz-simcheck: {} room designs, {} generated dungeons with {} drops and {} "
-                 "locked doors",
-                 dungeon::get_room_designs().size(), kMadeDungeons + (2 * kOtherShapes), drops,
-                 doors);
+    std::println("ersatsz-simcheck: {} generated dungeons with {} drops and {} locked doors",
+                 kMadeDungeons + (2 * kOtherShapes), drops, doors);
     return good;
 }
 

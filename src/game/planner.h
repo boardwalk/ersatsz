@@ -48,7 +48,8 @@ public:
         // The places players have seen near a point. `reach` is in cells.
         [[nodiscard]] virtual places::Viewpoints find_remembered(world::Cell near,
                                                                  std::int32_t reach) const = 0;
-        virtual void handle_placed(std::uint32_t number) = 0;
+        // Returns the number of the new site.
+        virtual std::uint32_t add_site(const places::Placement& placement) = 0;
     };
 
     // If the script cannot run, this logs an error and never places anything.

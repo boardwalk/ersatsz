@@ -39,7 +39,7 @@ A portal is an upright doorway in the air, 2 m wide and 3 m high. Whatever goes 
 - `find_rooms` looks for level, unoccupied rectangles of land. `SpotSearch` does this for each kind of site, and adds what the planner needs to choose between them. `make_site` then fits a site into a room, if the ground there is suitable.
 - All of this uses integers and depends only on the land, so every machine finds the same rooms and makes the same sites.
 - Each placed site has a number that is never reused. What is saved is its `Placement`: where everything is, and the seed of its dungeon with the attempt that worked. The dungeon is made again from those each time, inside the saved envelope, so newer rules for dungeons still fit the site.
-- Sites are loaded when someone comes near or when they are asked for by number. Opening a world loads none.
+- Sites are loaded when someone comes near or when they are asked for by number. Opening a world loads none. A loaded site has only its `Placement` until its dungeon is needed (see [dungeons.md](dungeons.md)).
 - Placed sites can be changed and removed, so the world depends on what has been done to it, and not only on the map.
 
 ## Trails

@@ -144,7 +144,7 @@ RENDER_CHECK_REFERENCES = ROOT / "checks" / "pictures"
 # The game's own files in a package, as patterns under assets/. They get the same places
 # next to the program (src/assets). Large files are not included: the game downloads
 # them, as listed in the manifest (see build.py publish).
-SHIPPED_ASSETS = ("interface/*.luau", "kinds/**/*.luau", "planner.luau", "fetched.txt")
+SHIPPED_ASSETS = ("interface/*.luau", "kinds/**/*.luau", "dungeon/*.luau", "planner.luau", "fetched.txt")
 # The files under assets/ that the game downloads, the folder where publish puts them in
 # sealed form, the address where the game gets them, and the number of days that an
 # unused file stays there for older releases.
@@ -221,12 +221,14 @@ MODULES = [
     # Bindings of actions to buttons, sticks and keys.
     Module("bindings", built=("SDL",)),
     Module("image", libraries=("stb",)),
+    # Runs the Luau scripts that must do the same on every machine.
+    Module("script", libraries=("Jolt", "Luau")),
     # Positions, pieces and levels.
     Module("world"),
     # The land, made from the map of the world.
     Module("land"),
     # Dungeons, generated or made by hand.
-    Module("dungeon"),
+    Module("dungeon", libraries=("Luau",)),
     # The sites that are placed in the world near players.
     Module("places"),
     Module("physics", libraries=("Jolt",)),
@@ -265,6 +267,7 @@ MODULES = [
             "bindings",
             "render",
             "image",
+            "script",
             "world", "land", "dungeon", "places",
             "physics",
             "sim",
@@ -284,13 +287,18 @@ MODULES = [
     ),
     # --- The checks. `build.py check` runs all of them except land.
     Module("checks", folder="checks/common"),
-    define_check("sim", uses=("logging", "assets", "record", "world", "land", "dungeon", "places", "physics", "sim", "bot")),
-    define_check("script", uses=("record", "world", "land", "physics", "sim"), libraries=("Luau",)),
-    define_check("world", uses=("record", "world", "land", "dungeon", "places")),
+    define_check("sim", uses=("logging", "assets", "record", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot")),
+    define_check("script", uses=("record", "script", "world", "land", "physics", "sim"), libraries=("Luau",)),
+    define_check(
+        "dungeon",
+        uses=("logging", "work", "assets", "record", "script", "world", "dungeon"),
+        libraries=("Luau",),
+    ),
+    define_check("world", uses=("assets", "record", "script", "world", "land", "dungeon", "places")),
     define_check("net", uses=("net",)),
     define_check("logging", uses=("logging",)),
     define_check("files"),
-    define_check("fault", uses=("settings", "record", "world", "land", "physics", "sim")),
+    define_check("fault", uses=("settings", "record", "script", "world", "land", "physics", "sim")),
     define_check("fetch", uses=("assets", "seal", "fetch")),
     define_check("work", uses=("logging", "work")),
     define_check("settings", uses=("logging", "settings")),
@@ -306,7 +314,7 @@ MODULES = [
         "host",
         uses=(
             "logging", "work", "assets",
-            "record", "store", "world", "land", "dungeon", "places", "physics", "sim", "bot", "account", "session", "game",
+            "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot", "account", "session", "game",
             "net",
         ),  # fmt: skip
     ),
@@ -315,13 +323,13 @@ MODULES = [
         "land",
         uses=(
             "logging", "work", "assets",
-            "view", "render", "image", "record", "store", "world", "land", "dungeon", "places", "physics", "sim", "bot",
+            "view", "render", "image", "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot",
             "account", "session", "game", "net",
         ),  # fmt: skip
     ),
     # --- The tools.
     # Makes the map of the world.
-    define_tool("mapgen", "ersatsz-mapgen", uses=("record", "world", "land", "dungeon", "places", "image")),
+    define_tool("mapgen", "ersatsz-mapgen", uses=("logging", "assets", "record", "script", "world", "land", "dungeon", "places", "image")),
     # Shows and changes the contents of a store as text.
     define_tool("store", "ersatsz-store", name="storetool", uses=("logging", "record", "store", "account", "net")),
     # Seals a file that the game downloads, for `build.py publish`.
@@ -332,7 +340,7 @@ MODULES = [
         "ersatsz-luaucheck",
         uses=(
             "logging", "fault", "work", "assets", "interface", "text", "settings",
-            "record", "store", "world", "land", "dungeon", "places", "physics", "sim", "bot", "account", "session", "game",
+            "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot", "account", "session", "game",
             "net",
         ),  # fmt: skip
         libraries=("LuauAnalysis",),
@@ -687,7 +695,7 @@ def run_checks(plan: Plan, config: str, output: Path) -> None:
         programs = {
             name: start([plan.programs[name]])
             for name in (
-                "worldcheck", "settingscheck", "bindingscheck", "storecheck", "netcheck", "textcheck",
+                "dungeoncheck", "worldcheck", "settingscheck", "bindingscheck", "storecheck", "netcheck", "textcheck",
                 "interfacecheck",
                 "luaucheck",
                 "loggingcheck",
