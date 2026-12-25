@@ -104,11 +104,6 @@ template <typename Fields> void describe(Fields& fields, CharacterRemoved& remov
     fields("character", removed.character);
 }
 
-template <typename Fields> void describe(Fields& fields, ObjectPlaced& placed) {
-    fields("object", placed.object);
-    fields("at", placed.at);
-}
-
 template <typename Fields> void describe(Fields& fields, ColumnWoken& woken) {
     fields("column", woken.column);
     fields("values", woken.values);

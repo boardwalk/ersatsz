@@ -282,39 +282,6 @@ void check_resent_ticks() {
            "a silent client is sent little until it answers, and then everything it missed");
 }
 
-// Leaves at every moment before, during and after taking the key.
-void check_key_kept_on_leaving() {
-    constexpr std::uint64_t kLock = 7;
-    int lost = 0;
-    int taken = 0;
-    for (int leaves = 0; leaves < 30; ++leaves) {
-        world::Level level = make_floor_level();
-        put_lock(level, kLock);
-        session::Server host(game::create_host(std::move(level), std::nullopt, nullptr, false));
-        static_cast<void>(receive_all(host));
-        static_cast<void>(
-            send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
-        for (int tick = 0; tick < leaves; ++tick) {
-            const sim::CharacterId who = host.get_simulation().get_characters().front();
-            host.get_link()->to_host.emplace_back(
-                session::Input{.seat = 1, .input = walk_west_and_use(tick)});
-            host.run_tick();
-            taken += is_key_held_by(host.get_simulation(), who, kLock) ? 1 : 0;
-        }
-        static_cast<void>(send_request(host, game::Leave{.seat = 1}));
-        host.run_tick();
-        host.run_tick();
-        // With no player near, the level's objects are not in the simulation.
-        lost += host.get_simulation().get_objects().empty() ? 0 : 1;
-        static_cast<void>(
-            send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}}));
-        host.run_tick();
-        lost += is_key_on_ground(host.get_simulation(), kLock) ? 0 : 1;
-    }
-    expect(lost == 0 && taken > 0, "a key is on the ground again after the character that was "
-                                   "taking it leaves, also when it rests with nobody there");
-}
-
 void check_shared_level() {
     world::Level level = make_floor_level();
     constexpr std::uint64_t kLock = 7;
@@ -351,13 +318,13 @@ void check_shared_level() {
     expect(is_key_held_by(simulation, taker, kLock) && !is_key_on_ground(simulation, kLock),
            "removing one player does not affect a key that another holds");
     static_cast<void>(send_request(host, game::Leave{.seat = 1}));
-    expect(is_key_on_ground(simulation, kLock),
-           "a key is back on the ground after its holder leaves");
+    expect(count_keys(simulation, simulation.get_objects(), kLock) == 0,
+           "a key leaves the level with its holder");
     for (int tick = 0; tick < 10; ++tick) {
         host.run_tick();
     }
     expect(follower.is_in_step(host) && follower.ticks > 5,
-           "the follower matches the host after keys are taken and put back");
+           "the follower matches the host after a key is taken and leaves");
 }
 
 // Counts its uses.
@@ -2135,7 +2102,6 @@ int run(const char* map_path) {
     check_looks();
     check_recipes();
     check_resent_ticks();
-    check_key_kept_on_leaving();
     check_shared_level();
     check_used_once();
     check_flying();

@@ -36,7 +36,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 23;
+constexpr std::uint64_t kFormat = 24;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
@@ -1034,11 +1034,6 @@ void Host::remove_player(session::ClientId client, Seat seat) {
     if (active == nullptr) {
         return;
     }
-    if (!world_ && !active->out_of_world) {
-        // Outside a saved world the character is destroyed, so give the level its objects
-        // back first.
-        put_back_objects(active->character);
-    }
     save();
     take_out_of_world(*active);
     if (planner_) {
@@ -1060,31 +1055,9 @@ bool Host::is_clear_of_others(const ActivePlayer& active, const world::Position&
     });
 }
 
-void Host::put_back_objects(sim::CharacterId character) {
-    for (const sim::ObjectInfo& held : simulation_->get_held_objects(character)) {
-        const sim::Value* carried = simulation_->get_value(held.id, "index");
-        const double* index = carried != nullptr ? std::get_if<double>(carried) : nullptr;
-        if (index == nullptr || *index < 0.0 ||
-            *index >= static_cast<double>(level_.objects.size())) {
-            continue;
-        }
-        const world::Position& at = level_.objects.at(static_cast<std::size_t>(*index)).position;
-        report_change(ObjectPlaced{.object = held.id, .at = at},
-                      std::vector{get_character_column(character), get_column(at)});
-        simulation_->put_object(held.id, at);
-    }
-}
-
 void Host::move_player(ActivePlayer& active, const world::Position& feet) {
-    // If others are playing, only this player's objects are reset.
-    if (!world_ && !active.out_of_world) {
-        put_back_objects(active.character);
-    }
     take_out_of_world(active);
     active.out_of_world = false;
-    if (!world_ && players_.size() == 1) {
-        send_all_to_partitions(make_object_messages(level_));
-    }
     active.kept.character.position = feet;
     add_character(std::exchange(active.kept, {}));
 }

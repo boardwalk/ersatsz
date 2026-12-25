@@ -1,6 +1,7 @@
 #include "sim/objects.h"
 
 #include "sim/encoding.h"
+#include "sim/sim.h"
 #include "sim/state_hash.h"
 #include "sim/surroundings.h"
 #include "world/level.h"
@@ -20,6 +21,10 @@ namespace {
 
 world::Sector get_column(const world::Position& place) {
     return {place.sector.x, 0, place.sector.z};
+}
+
+double get_seconds(std::uint64_t tick) {
+    return static_cast<double>(tick) / double{kTicksPerSecond};
 }
 
 float get_length(world::Vec3 metres) {
@@ -262,49 +267,6 @@ private:
     std::size_t asked_;
 };
 
-namespace {
-
-// Contents stay stored after a column wakes, so that a simulation restored to
-// an earlier tick loads the same ones.
-class MemoryStorage final : public ColumnStorage {
-public:
-    [[nodiscard]] ColumnContents load(world::Sector column) override {
-        const auto found = columns_.find(column);
-        return found == columns_.end()
-                   ? ColumnContents{.column = column, .values = {}, .objects = {}}
-                   : found->second;
-    }
-
-    void save(ColumnContents contents, bool replace) override {
-        ColumnContents& existing = columns_[contents.column];
-        if (replace) {
-            existing = std::move(contents);
-            return;
-        }
-        existing.column = contents.column;
-        existing.objects.append_range(std::views::as_rvalue(contents.objects));
-        std::ranges::sort(existing.objects, {}, &Object::id);
-    }
-
-private:
-    std::map<world::Sector, ColumnContents> columns_;
-};
-
-class EmptyStorage final : public ColumnStorage {
-public:
-    [[nodiscard]] ColumnContents load(world::Sector column) override {
-        return {.column = column, .values = {}, .objects = {}};
-    }
-    void save(ColumnContents /*contents*/, bool /*replace*/) override {}
-};
-
-} // namespace
-
-ColumnStorage& get_empty_storage() {
-    static EmptyStorage nobody;
-    return nobody;
-}
-
 ObjectsState unload_columns(ObjectsState state) {
     IdAllocator allocator;
     allocator.restore(state.next_id, std::move(state.free_ids));
@@ -320,8 +282,7 @@ ObjectsState unload_columns(ObjectsState state) {
 }
 
 Objects::Objects(Kinds kinds)
-    : kinds_(std::move(kinds)), own_storage_(std::make_unique<MemoryStorage>()),
-      storage_(own_storage_.get()) {}
+    : kinds_(std::move(kinds)), own_storage_(make_memory_storage()), storage_(own_storage_.get()) {}
 
 Objects::~Objects() = default;
 
@@ -617,15 +578,6 @@ void Objects::set_object_value(ObjectId id, std::string_view name, Value value) 
     }
 }
 
-void Objects::put_object(ObjectId id, const world::Position& position) {
-    if (find_object(id) != nullptr && !is_character(id)) {
-        Object object = take(id);
-        object.owner = 0;
-        object.position = world::normalize(position);
-        insert(std::move(object));
-    }
-}
-
 void Objects::find_held_objects(ObjectId holder, std::vector<const Object*>& found) const {
     std::size_t next = found.size();
     while (true) {
@@ -891,6 +843,28 @@ bool Objects::can_apply(const TurnRequests& turn) const {
     return std::ranges::all_of(turn.requests, can_run);
 }
 
+void Objects::give(const Give& given) {
+    // The same turn may have destroyed it already.
+    if (find_object(given.id) == nullptr) {
+        return;
+    }
+    Object object = take(given.id);
+    if (const world::Position* position = std::get_if<world::Position>(&given.destination)) {
+        object.owner = 0;
+        object.position = world::normalize(*position);
+        const Kind* kind = find_kind(object);
+        const double stays = kind != nullptr ? kind->get_decay_time(object.values) : kDecayTime;
+        set_value(object.values, kDecaysAt, get_seconds(tick_) + stays);
+    } else {
+        object.owner = std::get<ObjectId>(given.destination);
+        object.position = {};
+        object.velocity = {};
+        set_value(object.values, kDecaysAt, {});
+    }
+    insert(std::move(object));
+    changed_.insert(given.id);
+}
+
 void Objects::apply(TurnRequests turn) {
     for (auto& step : turn.requests) {
         if (SetValue* change = std::get_if<SetValue>(&step)) {
@@ -900,23 +874,8 @@ void Objects::apply(TurnRequests turn) {
                 set_value(found->values, change->name, std::move(change->value));
                 changed_.insert(change->id);
             }
-        } else if (const Give* give = std::get_if<Give>(&step)) {
-            // This turn may have destroyed it already.
-            if (find_object(give->id) == nullptr) {
-                continue;
-            }
-            Object object = take(give->id);
-            if (const world::Position* position =
-                    std::get_if<world::Position>(&give->destination)) {
-                object.owner = 0;
-                object.position = world::normalize(*position);
-            } else {
-                object.owner = std::get<ObjectId>(give->destination);
-                object.position = {};
-                object.velocity = {};
-            }
-            insert(std::move(object));
-            changed_.insert(give->id);
+        } else if (const Give* given = std::get_if<Give>(&step)) {
+            give(*given);
         } else if (const Destroy* destroyed = std::get_if<Destroy>(&step)) {
             destroy(destroyed->id);
             changed_.insert(destroyed->id);
@@ -1000,6 +959,23 @@ void Objects::take_turns(std::uint64_t tick, std::map<ObjectId, Controls> contro
     }
 }
 
+void Objects::remove_decayed() {
+    const double now = get_seconds(tick_);
+    std::vector<ObjectId> decayed;
+    for (const world::Sector column : awake_) {
+        for (const Object& object : columns_[column].objects) {
+            const Value* value = find_value(object.values, kDecaysAt);
+            const double* at = value != nullptr ? std::get_if<double>(value) : nullptr;
+            if (at != nullptr && *at <= now && !is_character(object.id)) {
+                decayed.push_back(object.id);
+            }
+        }
+    }
+    for (const ObjectId id : decayed) {
+        destroy(id);
+    }
+}
+
 void Objects::end_tick() {
     changed_.clear();
     for (TurnRequests& turn : std::exchange(turns_, {})) {
@@ -1008,6 +984,7 @@ void Objects::end_tick() {
         }
     }
     changed_.clear();
+    remove_decayed();
     // Ordered by sender, so that every machine delivers them the same way.
     std::ranges::stable_sort(sent_messages_, {},
                              [](const ObjectMessage& each) { return each.message.from; });

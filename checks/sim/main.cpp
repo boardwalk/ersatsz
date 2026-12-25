@@ -9,6 +9,7 @@
 #include "collision_checks.h"
 #include "combat_checks.h"
 #include "common/check.h"
+#include "decay_checks.h"
 #include "dungeon/first.h"
 #include "dungeon/generator.h"
 #include "expect.h"
@@ -984,15 +985,16 @@ bool check_ownership() {
     expect(keys() == 1 && simulation.get_held_objects(kWho).size() == 1 &&
                simulation.get_held_objects(kOther).empty(),
            "a character that came back does not hold exactly what it held");
-    simulation.put_object(simulation.get_held_objects(kWho).front().id,
-                          world::add_offset(at, {12.0F, 0.0F, 0.0F}));
+    static_cast<void>(simulation.remove_character(kOther));
+    ask(simulation, kWho, "drop", simulation.get_held_objects(kWho).front().id);
     steps(2);
     expect(count_on_ground(simulation.save(), "key") == 1,
            "an object put on the ground does not exist");
-    static_cast<void>(simulation.remove_character(kOther));
-    simulation.add_character(kOther, world::add_offset(at, {12.0F, 0.0F, 0.0F}));
+    const sim::CharacterObjects dropper = simulation.remove_character(kWho);
+    simulation.add_character(kOther, dropper.character.position);
     steps(2);
     use_nearest_objects(simulation);
+    simulation.add_character(kWho, at);
     expect(keys() == 1 && simulation.get_held_objects(kOther).size() == 1 &&
                simulation.get_held_objects(kWho).empty(),
            "a character used a key on the ground and did not get it");
@@ -1290,7 +1292,7 @@ int run(std::size_t ticks) {
            simcheck::check_looks() && simcheck::check_portals() && good;
     good = check_ownership() && good;
     good = check_using() && good;
-    good = simcheck::check_locks() && good;
+    good = simcheck::check_locks() && simcheck::check_decay() && good;
     good = check_standing_on_turned() && good;
     good = check_made_dungeons() && check::count_failures() == 0 && good;
     return good ? 0 : 1;

@@ -179,11 +179,7 @@ private:
     [[nodiscard]] world::Position get_feet(const ActivePlayer& active) const;
     [[nodiscard]] bool is_clear_of_others(const ActivePlayer& active,
                                           const world::Position& at) const;
-    // Outside a saved world, puts the level's own objects back where they
-    // started.
-    void put_back_objects(sim::CharacterId character);
-    // Moves the character as if it were new. Outside a saved world this also
-    // resets what it held, and the whole level if nobody else is playing.
+    // Moves the character as if it were new, with what it holds.
     void move_player(ActivePlayer& active, const world::Position& feet);
     // Does not wait for the disk.
     void save();

@@ -14,7 +14,7 @@ type Baddie = movement.Moving & melee_attack.Attacking & health.Living & {
     -- The place that it goes back to.
     home: types.Place?,
     -- The world time when its body goes, once it is dead.
-    gone_at: number?,
+    decays_at: number?,
     -- True while it carries its loot, and false once that is taken.
     has_loot: boolean?,
 }
@@ -95,15 +95,9 @@ end
 
 -- The body still falls to the ground, and is as solid as before.
 local function step_dead(self: Self, sim: types.Sim)
-    local now = sim:get_world_time()
-    local gone_at: number = self.gone_at or now + BODY_STAYS
-    if not self.gone_at then
-        self.gone_at = gone_at
+    if not self.decays_at then
+        self.decays_at = sim:get_world_time() + BODY_STAYS
         melee_attack.stop(self)
-    end
-    if now >= gone_at then
-        sim:destroy(self)
-        return
     end
     movement.step(self, sim, { push = NO_PUSH, jump = false, jump_pressed = false, down = false })
 end

@@ -81,8 +81,6 @@ bool FollowerWorld::apply_change(const Change& change) {
     } else if (const auto* woken = std::get_if<ColumnWoken>(&change)) {
         simulation_->load_column(
             {.column = woken->column, .values = woken->values, .objects = woken->objects});
-    } else if (const auto* placed = std::get_if<ObjectPlaced>(&change)) {
-        simulation_->put_object(placed->object, placed->at);
     } else if (const auto* message = std::get_if<PartitionMessage>(&change)) {
         simulation_->send_to_partition(message->at, message->name, message->values);
     } else if (const auto* request = std::get_if<RequestMade>(&change)) {

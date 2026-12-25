@@ -100,6 +100,7 @@ public:
     virtual void save(ColumnContents contents, bool replace) = 0;
 };
 
+[[nodiscard]] std::unique_ptr<ColumnStorage> make_memory_storage();
 // Stores nothing. For followers, which get their columns from the host.
 [[nodiscard]] ColumnStorage& get_empty_storage();
 
@@ -168,7 +169,6 @@ public:
     bool send_request(ObjectId id, std::string name, Values values);
     // Changes a value between ticks. Setting nothing removes it.
     void set_object_value(ObjectId id, std::string_view name, Value value);
-    void put_object(ObjectId id, const world::Position& position);
     // Includes objects inside objects.
     [[nodiscard]] std::vector<Object> copy_held_objects(ObjectId holder) const;
     // Ignores held objects that are not the character's, or that already
@@ -260,6 +260,7 @@ private:
     // Also true for the column itself.
     [[nodiscard]] bool is_awake_beside(world::Sector column, world::Sector other) const;
     [[nodiscard]] bool can_apply(const TurnRequests& turn) const;
+    void give(const Give& given);
     void apply(TurnRequests turn);
     void insert(Object object);
     // Leaves whatever it holds in place.
@@ -268,6 +269,7 @@ private:
     // Ignores objects that `holder` does not hold, or that already exist.
     void add_held_objects(ObjectId holder, std::vector<Object> objects);
     void destroy(ObjectId id);
+    void remove_decayed();
     // Removes objects that hold each other in a circle, as in a damaged save.
     void remove_cycles();
     // Adds everything that `holder` holds, at any depth, in no useful order.

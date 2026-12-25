@@ -49,6 +49,7 @@ struct Functions {
     std::optional<int> step;
     std::optional<int> use;
     std::optional<int> get_use_reach;
+    std::optional<int> get_decay_time;
     std::optional<int> get_look;
     RequestTypes requests;
 };
@@ -144,6 +145,17 @@ std::optional<float> read_use_reach(const script::Machine& machine) {
     return reach;
 }
 
+// Reads and removes what a `get_decay_time` function returned.
+double read_decay_time(const script::Machine& machine) {
+    lua_State* L = machine.get_state();
+    if (lua_type(L, -1) != LUA_TNUMBER) {
+        machine.stop("a get_decay_time function does not return a number");
+    }
+    const double seconds = lua_tonumber(L, -1);
+    lua_pop(L, 1);
+    return seconds;
+}
+
 // In metres, for a kind that has a `use` function but does not say.
 constexpr float kUseReach = 1.75F;
 
@@ -166,6 +178,12 @@ public:
             return {.result = kUseReach, .read_values = {}};
         }
         return ask<std::optional<float>>(*functions_.get_use_reach, values, read_use_reach);
+    }
+
+    [[nodiscard]] double get_decay_time(const Values& values) const override {
+        return functions_.get_decay_time
+                   ? ask<double>(*functions_.get_decay_time, values, read_decay_time).result
+                   : kDecayTime;
     }
 
     void use(Turn& turn, ObjectId character, ObjectId with) const override {
@@ -294,6 +312,7 @@ Functions load_functions(const script::Machine& machine, const std::string& name
         .step = get_function("step"),
         .use = get_function("use"),
         .get_use_reach = get_function("get_use_reach"),
+        .get_decay_time = get_function("get_decay_time"),
         .get_look = get_function("get_look"),
         .requests = {},
     };
@@ -414,6 +433,10 @@ export type Kind<Carrying = {}> = {
     -- is no use now. Without this function, it is 1.75 for a kind with `use`.
     -- Characters prefer objects with a longer reach.
     get_use_reach: ((self: Carrying) -> number?)?,
+    -- Returns how long the object lies there after someone puts it down, in
+    -- seconds of world time. With `math.huge` it stays. Without this function,
+    -- it is 10 minutes. An object can also set `self.decays_at` itself.
+    get_decay_time: ((self: Carrying) -> number)?,
     -- Returns what the object looks like. Only the program that draws calls it.
     -- Without this function, only a marker shows the object.
     get_look: ((self: Carrying) -> Look)?,

@@ -172,6 +172,10 @@ export type Kind<Carrying = {}> = {
     -- is no use now. Without this function, it is 1.75 for a kind with `use`.
     -- Characters prefer objects with a longer reach.
     get_use_reach: ((self: Carrying) -> number?)?,
+    -- Returns how long the object lies there after someone puts it down, in
+    -- seconds of world time. With `math.huge` it stays. Without this function,
+    -- it is 10 minutes. An object can also set `self.decays_at` itself.
+    get_decay_time: ((self: Carrying) -> number)?,
     -- Returns what the object looks like. Only the program that draws calls it.
     -- Without this function, only a marker shows the object.
     get_look: ((self: Carrying) -> Look)?,

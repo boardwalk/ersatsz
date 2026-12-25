@@ -90,11 +90,6 @@ struct CharacterRemoved {
     static constexpr std::string_view kName = "character_removed";
     sim::CharacterId character = 0;
 };
-struct ObjectPlaced {
-    static constexpr std::string_view kName = "object_placed";
-    sim::ObjectId object = 0;
-    world::Position at;
-};
 // The contents of a column that wakes at the next tick.
 struct ColumnWoken {
     static constexpr std::string_view kName = "column_woken";
@@ -146,8 +141,7 @@ struct ModesSet {
     sim::CharacterId character = 0;
     std::uint8_t modes = 0;
 };
-using Change =
-    std::variant<CharacterAdded, CharacterRemoved, ObjectPlaced, ColumnWoken, PartitionMessage,
-                 RequestMade, SiteComing, SiteAdded, SiteRemoved, ModesSet, IdsGranted>;
+using Change = std::variant<CharacterAdded, CharacterRemoved, ColumnWoken, PartitionMessage,
+                            RequestMade, SiteComing, SiteAdded, SiteRemoved, ModesSet, IdsGranted>;
 
 } // namespace game

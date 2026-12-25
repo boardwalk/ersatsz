@@ -144,6 +144,8 @@ template <typename T> struct Answer {
 
 [[nodiscard]] bool is_current(const Values& read_values, const Values& values);
 
+inline constexpr double kDecayTime = 600.0; // seconds, for kinds that do not say
+
 class Kind {
 public:
     Kind() = default;
@@ -162,6 +164,11 @@ public:
     // The turn of an object that `user` uses, with another object or zero.
     virtual void use(Turn& /*turn*/, ObjectId /*user*/, ObjectId /*with*/) const {}
 
+    // In seconds of world time.
+    [[nodiscard]] virtual double get_decay_time(const Values& /*values*/) const {
+        return kDecayTime;
+    }
+
     // Only for drawing. Returns nothing for a kind that does not say.
     [[nodiscard]] virtual Answer<std::optional<Look>> get_look(const Values& /*values*/) const {
         return {};
@@ -178,6 +185,9 @@ using Kinds = std::map<std::string, std::unique_ptr<Kind>, std::less<>>;
 // An object with this value is solid: a box of this size in metres, from its
 // position as the lowest corner.
 inline constexpr std::string_view kBox = "box";
+
+// The world time in seconds when a lying object disappears.
+inline constexpr std::string_view kDecaysAt = "decays_at";
 
 // Set to true for a body like a character's, or for ground around an object without one.
 inline constexpr std::string_view kWalks = "walks";

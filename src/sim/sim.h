@@ -138,9 +138,6 @@ public:
     // Returns false, and does nothing, if the character's kind refuses it.
     bool send_request(CharacterId id, std::string name, Values values = {});
 
-    // Takes the object from whoever holds it.
-    void put_object(ObjectId object, const world::Position& position);
-
     // A character that was removed goes to its object's position.
     void add_character(CharacterId id, const world::Position& position);
     void add_character(CharacterObjects added);

@@ -26,6 +26,8 @@ metadata:
 
 **Step 1 built 2026-12-25, keys and doors** (docs/simulation.md): a `lock` object looks after both. The key knows its door, not the other way round. A door opens from its far side without a key, the user's condition for letting it come back at any time. No extra rule for plans was needed: one that nobody can get stuck in, whichever keys they leave behind, is also fine when every door locks again (85,000 solvable random plans, none different). A value named `box` makes any object solid, so the lock calls it `door_size`. World format 23.
 
-**Next, in order:** dropped items decay; forgetting columns; the chest (20 coins straight into the pile, baddies down to 1, one beside the exit and one in each dead end without a key, refills after 10 minutes); then layouts and rooms, to be talked through with the user first.
+**Step 2 built the same day, dropped items decay** (`decays_at` and `get_decay_time`, docs/simulation.md, Objects). "Never" is `math.huge`. A baddie's body uses the same value instead of its own timer. Outside a saved world, a leaving player's keys used to be put back by the host; removed, as locks bring them back. No kind of the game has a `get_decay_time` yet. World format 24.
+
+**Next, in order:** forgetting columns; the chest (20 coins straight into the pile, baddies down to 1, one beside the exit and one in each dead end without a key, refills after 10 minutes); then layouts and rooms, to be talked through with the user first.
 
 See [[game-planner]], [[placements]], [[work-out-of-frames]].
