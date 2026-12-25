@@ -86,7 +86,7 @@ bool check_looks() {
                !sim::is_current(read, {{"box", box}, {"lock", 2.0}}) &&
                !sim::is_current(read, {{"box", box}}),
            "a door's look does not depend on just its box and its lock");
-    expect(sim::is_current(ask("baddie").read_values, {{"attack", 12.0}}),
+    expect(sim::is_current(ask("baddie").read_values, {{"melee_attack", 12.0}}),
            "a baddie's look depends on values that it does not use");
     const std::optional<sim::Look> hurt = get_look("baddie", {{"health", 10.0}});
     const std::optional<sim::Look> dead = get_look("baddie", {{"health", 0.0}});

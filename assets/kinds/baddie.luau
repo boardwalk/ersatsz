@@ -4,13 +4,13 @@
 -- first character to use it gets what the baddie carried.
 
 local types = require("@sim")
-local attack = require("./shared/attack")
 local coins = require("./shared/coins")
 local health = require("./shared/health")
 local looks = require("./shared/looks")
+local melee_attack = require("./shared/melee_attack")
 local movement = require("./shared/movement")
 
-type Baddie = movement.Moving & attack.Attacking & health.Living & {
+type Baddie = movement.Moving & melee_attack.Attacking & health.Living & {
     -- The place that it goes back to.
     home: types.Place?,
     -- The world time when its body goes, once it is dead.
@@ -30,7 +30,7 @@ local AT_HOME = 1 -- metres
 local EYES = 1.2
 local SIGHT_RADIUS = 0.1
 
-local MAX_HEALTH = 30 -- three swings
+local MAX_HEALTH = 30 -- three hits
 local BODY_STAYS = 180 -- seconds of world time
 local COINS = 5
 local LOOT_REACH = 1.75 -- metres
@@ -39,7 +39,7 @@ local function is_target(other: types.Object): boolean
     return other.kind == "character" and not other.flying
 end
 
-local STRIKE: attack.Style = {
+local STRIKE: melee_attack.Style = {
     ticks = 60,
     first = 25,
     last = 30,
@@ -99,7 +99,7 @@ local function step_dead(self: Self, sim: types.Sim)
     local gone_at: number = self.gone_at or now + BODY_STAYS
     if not self.gone_at then
         self.gone_at = gone_at
-        attack.stop(self)
+        melee_attack.stop(self)
     end
     if now >= gone_at then
         sim:destroy(self)
@@ -139,13 +139,13 @@ local baddie: types.Kind<Baddie> = {
         local target = find_target(self, sim, place, from_home)
         local push = NO_PUSH
         -- It stands still until the strike is over, and keeps facing the same way.
-        if (self.attack or STRIKE.last) >= STRIKE.last then
+        if (self.melee_attack or STRIKE.last) >= STRIKE.last then
             push = if target then get_push(target, CLOSE) else get_push(-from_home, AT_HOME)
         end
         local near = target ~= nil
             and get_ground_distance(target) <= STRIKE_REACH
             and math.abs(target.y) <= STRIKE_HEIGHT
-        if target and near and not self.attack then
+        if target and near and not self.melee_attack then
             local distance = get_ground_distance(target)
             if distance > 0 then
                 self.facing = vector.create(target.x / distance, 0, target.z / distance)
@@ -153,7 +153,7 @@ local baddie: types.Kind<Baddie> = {
             push = NO_PUSH
         end
         movement.step(self, sim, { push = push, jump = false, jump_pressed = false, down = false })
-        attack.step(self, sim, STRIKE, near)
+        melee_attack.step(self, sim, STRIKE, near)
     end,
     get_use_reach = function(self)
         return if can_loot(self) then LOOT_REACH else nil

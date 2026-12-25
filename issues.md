@@ -153,7 +153,7 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 - **`Simulation::get_objects` makes and sorts a new list of every object each time.** Drawing calls it several times a frame, and once more each tick. Measured 2026-12-24 with 100 baddies: about 0.1% of a tick, so it is untidy rather than slow.
 - **Nothing stops a script of a kind from keeping state in a variable of its own.** Only the values of an object are saved, sent and rolled back, so such a script would make machines differ, and a `look` would go out of date.
 - **Nothing confirms that a bind point was used.** The user wants an animation or something like it one day (2026-12-24), and no saved value for it.
-- **One can stand on a baddie's head,** where neither can hit the other: the swing passes above it, and it does not strike upwards (measured 2026-12-24).
+- **One can stand on a baddie's head,** where neither can hit the other: the melee attack passes above it, and it does not strike upwards (measured 2026-12-24).
 - **A baddie walks home in a straight line,** so anything in the way can hold it up. Its spawner does not mind.
 - **Objects have only two kinds of body:** a still box, or a walking capsule that moves like a character and never faster than a run. Kinds do not define their appearance either. The client draws everything that walks as a red character without a shadow, and has its own drawing for keys and doors.
 - **The range of objects is counted in whole columns, not distance.** Everything in the nine columns around a character gets turns, and a script can look equally far, which is 256 to 512 m. The planned limit of about 100 m does not exist.

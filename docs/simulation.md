@@ -60,9 +60,9 @@ The camera and the interface are outside the simulation, and run on each client 
 Whatever hurts goes through a shape in the physics engine, so that what hits is what the debug view shows.
 
 - **Hit shapes.** A script sets the three `hit_` values on its own object. At the end of each tick, the physics engine's shape is made again from them, at the object's new position, so a snapshot needs nothing more. In its next turn the script calls `sim:find_hits`, which returns the characters and walking objects that the shape touches. They are all where they were when the tick began, so the order of the turns does not matter. Without the values there is no shape.
-- **Attacks.** `assets/kinds/shared/attack.luau` moves a hit shape in front of the attacker, one step a tick, for the character's swing and the baddie's strike. Each step first measures how far the way is clear, and the blade ends there, so walls and doors stop it. On a slope it follows the ground. It remembers in `attack_hurt` what it has hurt, so one attack hurts each object once.
+- **Melee attacks.** `assets/kinds/shared/melee_attack.luau` moves a hit shape in front of the attacker, one step a tick, for characters and baddies. Each step first measures how far the way is clear, and the shape ends there, so walls and doors stop it. On a slope it follows the ground. It remembers in `melee_attack_hurt` what it has hurt, so one attack hurts each object once.
 - **Paths.** `sim:find_path_hit` finds the first thing that a ball hits on its way: ground, a wall, a door, a portal, a character or a walking object. It needs no body, so whatever flies can use it. The ball can have another size for characters and walking objects than for the rest. It tests the whole way of a tick, so nothing is too thin or too fast to be hit. Characters are where they were when the tick began.
-- **Ranged attacks.** `shared/ranged_attack.luau` makes a `projectile` object in the direction of the camera, a little higher. Its numbers come from a style, like those of a swing, so another attack of the same sort can have its own speed or range. The projectile moves itself, one path a tick, and is gone when it hits something or its range ends. It only hurts what it hits first. For bodies it is as wide as the blade of a swing, and for walls thinner, so that it does not catch on one beside the attacker. Nothing draws it yet, but the debug view `collisions` shows its path in both sizes. Portals stop it, because only bodies go through them.
+- **Ranged attacks.** `shared/ranged_attack.luau` makes a `projectile` object in the direction of the camera, a little higher. Its numbers come from a style, like those of a melee attack, so another attack of the same sort can have its own speed or range. The projectile moves itself, one path a tick, and is gone when it hits something or its range ends. It only hurts what it hits first. For bodies it is as wide as the hit shape of a melee attack, and for walls thinner, so that it does not catch on one beside the attacker. Nothing draws it yet, but the debug view `collisions` shows its path in both sizes. Portals stop it, because only bodies go through them.
 - A script may still measure distances for other things, such as how far a baddie sees.
 
 ## Time
@@ -84,7 +84,7 @@ The numbers are at the top of each script in `assets/kinds`.
 
 - **Health** is the values `health` and `max_health` (`shared/health.luau`). A character has 50, and heals after 5 seconds without harm. The interface shows it.
 - **Death.** A character without health goes to its `bind_place` with full health and everything that it holds. That is where it first stood, until it uses a `bind_point`. The host puts one bind point beside the entrance of the first site.
-- **A character's attacks** are a swing (`slot_1`) and a ranged attack (`slot_2`), each for 10 points. A swing takes 0.3 seconds. A projectile leaves after 0.15 seconds and goes up to 50 m, and the next one can start after 0.8. The character cannot swing until the projectile has left.
+- **A character's attacks** are a melee attack (`slot_1`) and a ranged attack (`slot_2`), each for 10 points. A melee attack takes 0.3 seconds. A projectile leaves after 0.15 seconds and goes up to 50 m, and the next one can start after 0.8. A melee attack cannot start until the projectile has left.
 - **A baddie** goes after the nearest character and strikes about once a second for 5 points. It stands still while it winds up, so one can step aside. Three hits kill it. Its body then turns grey and lies there for 3 minutes of world time, as solid as before, but does nothing. A baddie carries 5 coins, and the first character to use its body gets them. It only goes after a character that it can see within 12 m: walls, floors and closed doors are in the way. It leaves alone whoever is more than 30 m from its home, and walks back.
 - **Coins** are an object with an `amount`. A character has them in one pile: more coins join it (`shared/coins.luau`).
 - **A spawner** makes a baddie, and another 5 minutes of world time after that one dies, once a character is within 100 m. It has no look, so only its marker shows it. Generated dungeons have them (see [dungeons.md](dungeons.md)), and what they make goes when the site does. A bot cannot fight, so its dungeons have none.
@@ -111,7 +111,7 @@ The debug view `collisions` shows the outlines of everything that collides. Choo
 | Blue | the ground and pieces |
 | Orange | solid objects, such as doors |
 | Yellow | characters and walking objects |
-| Cyan | for a second: hit shapes, such as the swing, at every place they were |
+| Cyan | for a second: hit shapes, such as that of a melee attack, at every place they were |
 | Red | where a character touches something, with a line in the direction it is pushed |
 | Pink | a test by a script, such as looking for the ground, up to what it hit |
 | Purple | a test that hit nothing |

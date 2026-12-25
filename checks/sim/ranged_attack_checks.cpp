@@ -186,7 +186,7 @@ void check_hits(Expect& expect) {
            "a portal does not stop a projectile");
 }
 
-// The projectile is as wide as the swing for a baddie, and thinner for a wall.
+// The projectile is as wide as a melee attack for a baddie, and thinner for a wall.
 void check_width(Expect& expect) {
     Field field;
     field.add_object("baddie", {17.0F, 0.0F, 0.6F}, {{"walks", true}});
@@ -227,12 +227,12 @@ void check_pace(Expect& expect) {
     field.step(1, both);
     field.step(1);
     field.step(1, sim::make_input({"slot_1"}));
-    expect(field.get_simulation().get_value(kWho, "attack") == nullptr,
-           "a character swings before its projectile has left");
+    expect(field.get_simulation().get_value(kWho, "melee_attack") == nullptr,
+           "a melee attack starts before the projectile has left");
     field.step(kSecond / 4);
     field.step(1, sim::make_input({"slot_1"}));
-    expect(field.get_simulation().get_value(kWho, "attack") != nullptr,
-           "a character cannot swing once its projectile has left");
+    expect(field.get_simulation().get_value(kWho, "melee_attack") != nullptr,
+           "a melee attack cannot start once the projectile has left");
 }
 
 // Goes back to each tick of a flight, and gets the same result again, also in a

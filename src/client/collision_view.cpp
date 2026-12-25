@@ -169,7 +169,7 @@ void CollisionView::update_ghosts(const std::vector<sim::CollisionShape>& shapes
     std::erase_if(ghosts_, [](const Ghost& each) { return each.ticks_left <= 0; });
     std::vector<sim::CollisionShape> gone;
     for (const sim::CollisionShape& before : previous_) {
-        // Hit shapes come and go with every swing.
+        // Hit shapes come and go with every melee attack.
         if (before.kind != sim::CollisionShape::Kind::Hit &&
             std::ranges::none_of(shapes, [&](const sim::CollisionShape& each) {
                 return is_same_object(each, before);

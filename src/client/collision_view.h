@@ -64,7 +64,7 @@ private:
     // Only the objects and characters of the last tick.
     std::vector<sim::CollisionShape> previous_;
     std::vector<Ghost> ghosts_;
-    // Hit shapes of the last second, because a swing is too fast to see.
+    // Hit shapes of the last second, because a melee attack is too fast to see.
     std::vector<Ghost> swept_;
     std::vector<ShownQuery> queries_;
     std::uint32_t views_ = 0;

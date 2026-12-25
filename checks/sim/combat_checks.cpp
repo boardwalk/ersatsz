@@ -112,15 +112,15 @@ public:
         const world::Vec3 to = world::get_offset(start_, baddie->position) - from;
         return std::hypot(to.x, to.z);
     }
-    // Swings until the baddie is dead.
-    int count_swings_to_kill() {
-        int swings = 0;
-        while (find_baddie() && swings < 10) {
+    // Attacks until the baddie is dead.
+    int count_attacks_to_kill() {
+        int attacks = 0;
+        while (find_baddie() && attacks < 10) {
             push_button("slot_1");
             step(kSecond / 2);
-            swings += 1;
+            attacks += 1;
         }
-        return swings;
+        return attacks;
     }
     [[nodiscard]] const sim::Simulation& get_simulation() const {
         return simulation_;
@@ -210,7 +210,7 @@ void check_baddie_life(Expect& expect) {
     arena.add_object("spawner", home, {{"makes", std::string("baddie")}});
     arena.step(5);
     expect(arena.measure_baddie(home) >= 0.0F, "a spawner does not make a baddie");
-    expect(arena.count_swings_to_kill() == 3, "a baddie does not die after three swings");
+    expect(arena.count_attacks_to_kill() == 3, "a baddie does not die after three melee attacks");
     arena.step(298 * kSecond);
     expect(!arena.find_baddie(), "a spawner makes the next baddie too soon");
     arena.step(3 * kSecond);
@@ -235,7 +235,7 @@ void check_dead_baddie(Expect& expect) {
     arena.add_object("baddie", {1.5F, 0.0F, 0.0F}, {{"walks", true}});
     // Kill it while it strikes.
     arena.step(60);
-    static_cast<void>(arena.count_swings_to_kill());
+    static_cast<void>(arena.count_attacks_to_kill());
     arena.step(kSecond);
     const std::optional<sim::ObjectInfo> body = arena.find_baddie(true);
     if (!body) {
@@ -281,7 +281,7 @@ void check_loot(Expect& expect) {
     arena.push_button(sim::kUseControl);
     arena.step(5);
     expect(arena.get_coins(kWho).empty(), "a living baddie gives its coins away");
-    static_cast<void>(arena.count_swings_to_kill());
+    static_cast<void>(arena.count_attacks_to_kill());
     arena.step(5);
     const std::optional<sim::ObjectInfo> body = arena.find_baddie(true);
     expect(body && arena.get_coins(body->id) == Amounts{5.0} && can_use(),
@@ -314,7 +314,7 @@ void check_shared_loot(Expect& expect) {
     Arena arena;
     arena.add_object("baddie", {1.5F, 0.0F, 0.0F}, {{"walks", true}});
     arena.step(5);
-    static_cast<void>(arena.count_swings_to_kill());
+    static_cast<void>(arena.count_attacks_to_kill());
     arena.add_other({0.0F, 0.0F, -0.75F});
     arena.step(5);
     const std::optional<sim::ObjectInfo> body = arena.find_baddie(true);
@@ -348,7 +348,7 @@ void check_spawner_away(Expect& expect) {
     Arena arena;
     arena.add_object("spawner", home, {{"makes", std::string("baddie")}});
     arena.step(5);
-    static_cast<void>(arena.count_swings_to_kill());
+    static_cast<void>(arena.count_attacks_to_kill());
     arena.move_character(kFar);
     arena.step(200 * kSecond);
     arena.move_character({5.0F, 0.0F, 0.0F});

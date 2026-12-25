@@ -1,16 +1,16 @@
--- Attacks with a blade that comes out in front, for characters and baddies. The
--- blade is a hit shape (see `find_hits`), and sends `hurt` to what it touches.
+-- Melee attacks, for characters and baddies. A hit shape (see `find_hits`) comes
+-- out in front, and the attack sends `hurt` to what it touches.
 
 local types = require("@sim")
 
 -- The values that this script keeps on the attacker.
 export type Attacking = {
     -- The tick of the attack that it is in, from 1, while it attacks.
-    attack: number?,
+    melee_attack: number?,
     -- The ids that this attack has hurt, with a space before and after each.
-    attack_hurt: string?,
+    melee_attack_hurt: string?,
     facing: vector?,
-    -- The shape of the blade while it is out.
+    -- The hit shape while it is out.
     hit_from: vector?,
     hit_to: vector?,
     hit_radius: number?,
@@ -18,11 +18,11 @@ export type Attacking = {
 
 export type Style = {
     ticks: number,
-    -- The blade is out from this tick of the attack to this one.
+    -- The hit shape is out from this tick of the attack to this one.
     first: number,
     last: number,
     -- It sweeps from this angle on one side of the front to the other, in
-    -- radians. 0 is a strike straight ahead.
+    -- radians. 0 is straight ahead.
     side: number,
     -- In metres, from the middle of the attacker, without the rounded end.
     length: number,
@@ -31,19 +31,19 @@ export type Style = {
     is_target: (types.Object) -> boolean,
 }
 
-local attack = {}
+local melee_attack = {}
 
 local EAST = vector.create(1, 0, 0)
 -- In metres.
-local BLADE_HEIGHT = 0.8
-local BLADE_START = 0.3
+local HEIGHT = 0.8
+local START = 0.3
 -- The size of the ball that looks for walls. It has to be thinner than the
 -- attacker, who can stand against one.
-local BLADE_CLEAR = 0.2
+local CLEAR = 0.2
 
--- Moves the blade to its place for a tick of the attack, along the ground and no
--- further than the first wall.
-local function move_blade(self: types.Self<Attacking>, sim: types.Sim, style: Style, tick: number)
+-- Moves the hit shape to its place for a tick of the attack, along the ground and
+-- no further than the first wall.
+local function move_hit_shape(self: types.Self<Attacking>, sim: types.Sim, style: Style, tick: number)
     local feet = sim:get_place(self)
     if not feet then
         return
@@ -55,15 +55,15 @@ local function move_blade(self: types.Self<Attacking>, sim: types.Sim, style: St
     local way = vector.create(facing.x * cos - facing.z * sin, 0, facing.x * sin + facing.z * cos)
     local up = sim:get_ground_normal(self)
     way = vector.normalize(way - up * vector.dot(way, up))
-    local middle = vector.create(0, BLADE_HEIGHT, 0)
+    local middle = vector.create(0, HEIGHT, 0)
     local from = sim:add_offset(feet, middle)
-    local length = sim:measure_clear(self, from, way * style.length, BLADE_CLEAR)
-    self.hit_from = middle + way * math.min(BLADE_START, length)
+    local length = sim:measure_clear(self, from, way * style.length, CLEAR)
+    self.hit_from = middle + way * math.min(START, length)
     self.hit_to = middle + way * length
     self.hit_radius = style.radius
 end
 
-local function remove_blade(self: types.Self<Attacking>)
+local function remove_hit_shape(self: types.Self<Attacking>)
     if self.hit_radius then
         self.hit_from = nil
         self.hit_to = nil
@@ -71,49 +71,49 @@ local function remove_blade(self: types.Self<Attacking>)
     end
 end
 
--- Hurts whatever the blade touches, once in each attack.
+-- Hurts whatever the hit shape touches, once in each attack.
 local function send_hurt_to_touched(self: types.Self<Attacking>, sim: types.Sim, style: Style)
     for _, other in sim:find_hits(self) do
         local name = `{other} `
-        local hurt = self.attack_hurt or " "
+        local hurt = self.melee_attack_hurt or " "
         if style.is_target(other) and not string.find(hurt, " " .. name, 1, true) then
             sim:send(other, "hurt", { damage = style.damage })
-            self.attack_hurt = hurt .. name
+            self.melee_attack_hurt = hurt .. name
         end
     end
 end
 
 -- Ends the attack, if there is one.
-function attack.stop(self: types.Self<Attacking>)
-    if self.attack then
-        self.attack = nil
-        self.attack_hurt = nil
-        remove_blade(self)
+function melee_attack.stop(self: types.Self<Attacking>)
+    if self.melee_attack then
+        self.melee_attack = nil
+        self.melee_attack_hurt = nil
+        remove_hit_shape(self)
     end
 end
 
 -- Goes on with an attack, or starts one if `wanted`. Call it every tick, after
--- moving, because the blade starts from the new place.
-function attack.step(self: types.Self<Attacking>, sim: types.Sim, style: Style, wanted: boolean)
-    local before = self.attack
+-- moving, because the hit shape starts from the new place.
+function melee_attack.step(self: types.Self<Attacking>, sim: types.Sim, style: Style, wanted: boolean)
+    local before = self.melee_attack
     if before == nil then
         if wanted then
-            self.attack = 1
+            self.melee_attack = 1
         end
         return
     end
     send_hurt_to_touched(self, sim, style)
     local tick = before + 1
     if tick > style.ticks then
-        attack.stop(self)
+        melee_attack.stop(self)
         return
     end
     if tick >= style.first and tick <= style.last then
-        move_blade(self, sim, style, tick)
+        move_hit_shape(self, sim, style, tick)
     else
-        remove_blade(self)
+        remove_hit_shape(self)
     end
-    self.attack = tick
+    self.melee_attack = tick
 end
 
-return attack
+return melee_attack

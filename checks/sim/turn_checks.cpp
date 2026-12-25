@@ -196,11 +196,11 @@ public:
 
 // A character that faces east, with dummies around it and maybe a wall in
 // front.
-class SwingTest {
+class MeleeTest {
 public:
     static constexpr sim::ObjectId kFirst = sim::IdAllocator::kFirstId + 5;
 
-    SwingTest(const std::vector<world::Piece>& floor, const world::Position& at,
+    MeleeTest(const std::vector<world::Piece>& floor, const world::Position& at,
               const std::vector<world::Vec3>& dummies, bool has_wall)
         : simulation_(floor, {}, {}, make_kinds()) {
         simulation_.add_character(kWho, at);
@@ -231,19 +231,19 @@ public:
                              {.characters_collide = true});
         }
     }
-    void restore(const SwingTest& other) {
+    void restore(const MeleeTest& other) {
         static_cast<void>(simulation_.restore(other.simulation_.save()));
     }
     [[nodiscard]] std::uint64_t hash() const {
         return simulation_.hash();
     }
-    // Returns true if the blade is among the shapes that the physics engine has.
-    [[nodiscard]] bool has_blade() const {
+    // Returns true if the hit shape is among the shapes that the physics engine has.
+    [[nodiscard]] bool has_hit_shape() const {
         return std::ranges::contains(simulation_.get_collisions().shapes,
                                      sim::CollisionShape::Kind::Hit, &sim::CollisionShape::kind);
     }
-    [[nodiscard]] bool is_swinging() const {
-        return simulation_.get_value(kWho, "attack") != nullptr;
+    [[nodiscard]] bool is_attacking() const {
+        return simulation_.get_value(kWho, "melee_attack") != nullptr;
     }
     // Counts for each dummy, in order.
     [[nodiscard]] std::vector<double> get_hurts() const {
@@ -269,11 +269,11 @@ private:
 
 } // namespace
 
-bool check_swing(const std::vector<world::Piece>& floor, const world::Position& at) {
+bool check_melee_attack(const std::vector<world::Piece>& floor, const world::Position& at) {
     bool good = true;
     const auto expect = [&](bool right, const char* wrong) {
         if (!right) {
-            std::println(stderr, "ersatsz-simcheck: in a swing, {}", wrong);
+            std::println(stderr, "ersatsz-simcheck: in a melee attack, {}", wrong);
             good = false;
         }
     };
@@ -285,27 +285,28 @@ bool check_swing(const std::vector<world::Piece>& floor, const world::Position& 
         {2.7F, 0.0F, 0.0F},
         {-0.8F, 0.0F, 0.0F},
     };
-    SwingTest open(floor, at, around, false);
+    MeleeTest open(floor, at, around, false);
     open.step(4, false);
-    expect(!open.is_swinging() && open.get_hurts() == std::vector{0.0, 0.0, 0.0, 0.0},
+    expect(!open.is_attacking() && open.get_hurts() == std::vector{0.0, 0.0, 0.0, 0.0},
            "something is hurt without one");
     open.step(6, true);
-    expect(open.is_swinging() && open.has_blade(), "there is no blade");
-    SwingTest restored(floor, at, around, false);
+    expect(open.is_attacking() && open.has_hit_shape(), "there is no hit shape");
+    MeleeTest restored(floor, at, around, false);
     restored.restore(open);
     open.step(40, true);
     restored.step(40, true);
     expect(open.hash() == restored.hash(), "loading a snapshot halfway changes the result");
-    expect(!open.is_swinging() && !open.has_blade(), "holding the button starts another");
-    expect(open.get_hurts() == std::vector{1.0, 1.0, 0.0, 0.0},
-           "not everything that the blade touches is hurt, or more than that, or more than once");
+    expect(!open.is_attacking() && !open.has_hit_shape(), "holding the button starts another");
+    expect(
+        open.get_hurts() == std::vector{1.0, 1.0, 0.0, 0.0},
+        "not everything that the hit shape touches is hurt, or more than that, or more than once");
     open.step(1, false);
     open.step(40, true);
     expect(open.get_hurts() == std::vector{2.0, 2.0, 0.0, 0.0}, "the second one does not hurt");
-    SwingTest walled(floor, at, {{1.5F, 0.0F, 0.0F}}, true);
+    MeleeTest walled(floor, at, {{1.5F, 0.0F, 0.0F}}, true);
     walled.step(4, false);
     walled.step(40, true);
-    expect(walled.get_hurts() == std::vector{0.0}, "the blade goes through a wall");
+    expect(walled.get_hurts() == std::vector{0.0}, "the hit shape goes through a wall");
     return good;
 }
 

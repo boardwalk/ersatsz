@@ -17,9 +17,9 @@ bool check_competing_turns(const std::vector<world::Piece>& floor, const world::
 // come back with it, but only the host takes it out.
 bool check_character_object(const std::vector<world::Piece>& floor, const world::Position& at);
 
-// A swing hurts what the blade touches, once for each press, and not through a
-// wall. Uses the game's own character.
-bool check_swing(const std::vector<world::Piece>& floor, const world::Position& at);
+// A melee attack hurts what its hit shape touches, once for each press, and not
+// through a wall. Uses the game's own character.
+bool check_melee_attack(const std::vector<world::Piece>& floor, const world::Position& at);
 
 // A character refuses requests that its kind does not declare, and nothing that
 // a player can send makes a script fail, which would stop the program.

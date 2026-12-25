@@ -1,17 +1,17 @@
 -- A player's character. It reads its player's controls, moves, uses and drops
--- objects, and attacks. The skill in slot 1 is a swing, a blade that sweeps
+-- objects, and attacks. The skill in slot 1 is a melee attack, which sweeps
 -- across the front and hurts what it touches. The one in slot 2 is a ranged
 -- attack, which goes where the camera looks. When its health runs out, it goes
 -- back to its bind place with full health.
 
 local types = require("@sim")
-local attack = require("./shared/attack")
 local health = require("./shared/health")
 local looks = require("./shared/looks")
+local melee_attack = require("./shared/melee_attack")
 local movement = require("./shared/movement")
 local ranged_attack = require("./shared/ranged_attack")
 
-type Character = movement.Moving & attack.Attacking & ranged_attack.Attacking & health.Living & {
+type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attacking & health.Living & {
     -- The object that `use` would use now, for the client to show.
     usable: types.Object?,
     -- Ticks until health comes back, while some is missing.
@@ -54,7 +54,7 @@ local MAX_HEALTH = 50
 local HEAL_AFTER = 300 -- ticks: 5 seconds
 local HEAL_EACH = 12 -- ticks: 5 points a second
 
-local SWING: attack.Style = {
+local MELEE: melee_attack.Style = {
     ticks = 18, -- 0.3 seconds
     first = 3,
     last = 10,
@@ -72,7 +72,7 @@ local RANGED: ranged_attack.Style = {
     speed = 35,
     gravity = 10,
     range = 50,
-    -- The same as the swing's.
+    -- The same as the melee attack's.
     radius = 0.35,
     damage = 10,
 }
@@ -223,7 +223,7 @@ local function step_health(self: Self, sim: types.Sim): boolean
     if left <= 0 then
         self.health = MAX_HEALTH
         self.heal_in = nil
-        attack.stop(self)
+        melee_attack.stop(self)
         ranged_attack.stop(self)
         if self.bind_place then
             sim:travel(self, self.bind_place)
@@ -280,10 +280,11 @@ local character: types.Kind<Character> = {
             jump_pressed = sim:is_pressed(self, "jump"),
             down = sim:is_held(self, "down"),
         })
-        -- One attack at a time, but it can swing once the projectile has left.
+        -- One attack at a time, but a melee attack can start once the projectile
+        -- has left.
         local is_preparing = ranged_attack.is_preparing(self, RANGED)
-        attack.step(self, sim, SWING, sim:is_pressed(self, "slot_1") and not is_preparing)
-        ranged_attack.step(self, sim, RANGED, sim:is_pressed(self, "slot_2") and not self.attack)
+        melee_attack.step(self, sim, MELEE, sim:is_pressed(self, "slot_1") and not is_preparing)
+        ranged_attack.step(self, sim, RANGED, sim:is_pressed(self, "slot_2") and not self.melee_attack)
     end,
     get_look = function()
         return looks.make_body(COLOR)
