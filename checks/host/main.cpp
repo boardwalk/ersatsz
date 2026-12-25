@@ -1866,11 +1866,13 @@ void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
     for (const auto& [number, site] : places.get_sites()) {
         const places::PlacedSite made = places::make_placed_site(number, site.placement);
         locks += static_cast<std::size_t>(
-            std::ranges::count(made.dungeon.objects, "door", &world::LevelObject::kind));
+            std::ranges::count(made.dungeon.objects, "lock", &world::LevelObject::kind));
     }
-    expect(one != nullptr && locks > 0 && count_of("door") == locks && count_of("key") == locks &&
-               count_of("site") == places.get_sites().size() && count_of("asks") == 0,
-           "the changed site has its new keys, doors and site object, and none of the old ones");
+    expect(one != nullptr && locks > 0 && count_of("lock") == locks && count_of("door") == locks &&
+               count_of("key") == locks && count_of("site") == places.get_sites().size() &&
+               count_of("asks") == 0,
+           "the changed site has its new locks, doors, keys and site object, and none of the old "
+           "ones");
 }
 
 // A world for a planner, with one player who stands still.

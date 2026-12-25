@@ -591,7 +591,7 @@ std::vector<std::string> Seat::get_status() const {
         if (out) {
             status.emplace_back("you left by the way out: done");
         }
-        const auto there = std::ranges::count(level_.objects, "key", &world::LevelObject::kind);
+        const auto there = std::ranges::count(level_.objects, "lock", &world::LevelObject::kind);
         if (there > 0) {
             status.push_back(keys + " of " + std::to_string(there));
         }

@@ -225,7 +225,8 @@ void check_made(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
     found.way_out = found.way_out && has_valid_way_out(dungeon);
 }
 
-// Each lock must have its door in one space, and its key on a floor.
+// Each lock must have its door in one space, facing away from the side that needs
+// the key, and its key on a floor.
 void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
     const world::Level& dungeon = made.level;
     const auto spaces_at = [&dungeon](const Position& point) {
@@ -233,37 +234,43 @@ void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) 
             return world::is_inside(space, point);
         });
     };
-    std::vector<double> keys;
-    std::vector<double> doors;
+    std::vector<double> numbers;
     for (const world::LevelObject& content : dungeon.objects) {
-        const auto* lock = find_object_value<double>(content, "lock");
         if (content.kind == "portal" || content.kind == "spawner") {
             continue;
         }
-        if (lock == nullptr) {
+        const auto* number = find_object_value<double>(content, "lock");
+        const auto* size = find_object_value<Vec3>(content, "door_size");
+        const auto* into = find_object_value<Vec3>(content, "into");
+        const auto* key_offset = find_object_value<Vec3>(content, "key_offset");
+        if (content.kind != "lock" || number == nullptr || size == nullptr || into == nullptr ||
+            key_offset == nullptr) {
             found.locks = false;
-        } else if (content.kind == "key") {
-            keys.push_back(*lock);
-            const Position key = world::add_offset(content.position, {0.0F, 0.8F, 0.0F});
-            found.locks = found.locks && spaces_at(key) == 1 && count_solid_at(dungeon, key) == 0 &&
-                          // Looks a little to one side, as the key may lie on the line
-                          // between two blocks.
-                          count_solid_at(dungeon, world::add_offset(content.position,
-                                                                    {0.1F, -0.25F, 0.1F})) == 1;
-        } else if (content.kind == "door") {
-            doors.push_back(*lock);
-            const auto* size = find_object_value<Vec3>(content, "box");
-            const Position door = size != nullptr
-                                      ? world::add_offset(content.position, *size * 0.5F)
-                                      : content.position;
-            found.locks = found.locks && size != nullptr && size->x > 0.0F && size->y > 0.0F &&
-                          size->z > 0.0F && spaces_at(door) == 1 &&
-                          count_solid_at(dungeon, door) == 0;
+            continue;
         }
+        const Position at_key = world::add_offset(content.position, *key_offset);
+        const Position key = world::add_offset(at_key, {0.0F, 0.8F, 0.0F});
+        const Position door = world::add_offset(content.position, *size * 0.5F);
+        found.locks = found.locks && spaces_at(key) == 1 && count_solid_at(dungeon, key) == 0 &&
+                      // Looks a little to one side, as the key may lie on the line
+                      // between two blocks.
+                      count_solid_at(dungeon, world::add_offset(at_key, {0.1F, -0.25F, 0.1F})) == 1;
+        found.locks = found.locks && size->x > 0.0F && size->y > 0.0F && size->z > 0.0F &&
+                      spaces_at(door) == 1 && count_solid_at(dungeon, door) == 0;
+        const auto measure_along = [&](const Position& point) {
+            const Vec3 to = world::get_offset(door, point);
+            return (to.x * into->x) + (to.z * into->z);
+        };
+        found.locks =
+            found.locks && std::ranges::any_of(made.doors, [&](const auto& sides) {
+                const float before = measure_along(sides.at(0));
+                return before < 0.0F && before > -10.0F && measure_along(sides.at(1)) > 0.0F;
+            });
+        numbers.push_back(*number);
     }
     std::vector<double> locks(made.doors.size());
     std::ranges::generate(locks, [next = 0.0] mutable { return next++; });
-    found.locks = found.locks && keys == locks && doors == locks;
+    found.locks = found.locks && numbers == locks;
 }
 
 // Returns true if every room but the start has a spawner. The spaces begin with

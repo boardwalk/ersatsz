@@ -11,8 +11,10 @@
 #include "common/check.h"
 #include "dungeon/first.h"
 #include "dungeon/generator.h"
+#include "expect.h"
 #include "game/object_messages.h"
 #include "land/land.h"
+#include "lock_checks.h"
 #include "look_checks.h"
 #include "physics/runtime.h"
 #include "portal_checks.h"
@@ -262,14 +264,15 @@ world::Level make_course(world::Cell base) {
     put({40, 0, 0}, {8, 2, kCourseWide}, world::Shape::Ramp, world::Side::West);
     const std::int32_t middle = kCourseWide / 2;
     made.objects.push_back({
-        .kind = "key",
-        .position = world::make_position(base + world::Cell(70, 0, middle)),
-        .values = {{"lock", 1.0}},
-    });
-    made.objects.push_back({
-        .kind = "door",
+        .kind = "lock",
         .position = world::make_position(base + world::Cell(90, 0, 0)),
-        .values = {{"box", world::convert_to_metres({2, 6, kCourseWide})}, {"lock", 1.0}},
+        .values =
+            {
+                {"door_size", world::convert_to_metres({2, 6, kCourseWide})},
+                {"into", world::Vec3(1.0F, 0.0F, 0.0F)},
+                {"key_offset", world::convert_to_metres({-20, 0, middle})},
+                {"lock", 1.0},
+            },
     });
     made.objects.push_back(world::make_portal_object({
         .position = world::make_position(base + world::Cell(120, 0, middle)),
@@ -556,7 +559,7 @@ Walked walk(const world::Level& dungeon, const world::Position& start,
         .round =
             walker.count_places_reached() >= places.size() && simulation.count_falls(kWho) == 0,
         .portals = simulation.count_travels(kWho),
-        .doors = count_of(dungeon, "door") - count_of(simulation.save(), "door"),
+        .doors = count_of(dungeon, "lock") - count_of(simulation.save(), "door"),
     };
 }
 
@@ -567,7 +570,7 @@ bool check_playing(const dungeon::GeneratedDungeon& made, const char* what, std:
     bool good = true;
     const world::Level& dungeon = made.level;
     const Walked round = walk(dungeon, dungeon.start, dungeon.circuit, kMadeTicks);
-    if (!round.round || round.portals != 1 || round.doors != count_of(dungeon, "door")) {
+    if (!round.round || round.portals != 1 || round.doors != count_of(dungeon, "lock")) {
         std::println(stderr,
                      "ersatsz-simcheck: the bot did not finish the {} generated from seed {}", what,
                      seed);
@@ -588,6 +591,13 @@ bool check_playing(const dungeon::GeneratedDungeon& made, const char* what, std:
             std::println(stderr,
                          "ersatsz-simcheck: the bot got through a door without its key in the {} "
                          "generated from seed {}",
+                         what, seed);
+            good = false;
+        }
+        if (!walk(dungeon, door.at(1), {door.at(1), door.at(0)}, kClimbTicks).round) {
+            std::println(stderr,
+                         "ersatsz-simcheck: a door did not open from behind in the {} generated "
+                         "from seed {}",
                          what, seed);
             good = false;
         }
@@ -1069,6 +1079,43 @@ bool check_putting_down() {
     return good;
 }
 
+// An object of a site is not made twice, however often the host asks.
+bool check_site_objects() {
+    const world::Position at = world::make_position(world::Cell(600, 40, -1900));
+    sim::Simulation simulation({}, {}, {}, game::load_kinds());
+    // Keeps the column awake.
+    simulation.add_character(kWho, at);
+    simcheck::Expect expect;
+    const auto lay = [&](double site, float east) {
+        tell(simulation,
+             game::make_object_message("coins", world::add_offset(at, {east, 0.0F, 0.0F}),
+                                       {{"amount", 1.0}, {"index", 1.0}, {"site", site}}));
+    };
+    const auto remove = [&](double site) {
+        simulation.send_to_partition(at, "remove_site_objects", {{"site", site}});
+    };
+    const auto count_after_steps = [&] {
+        simulation.step({});
+        simulation.step({});
+        const sim::Snapshot saved = simulation.save();
+        return count_of(saved, "coins");
+    };
+    lay(1.0, 10.0F);
+    lay(1.0, 10.0F);
+    lay(2.0, 5.0F);
+    expect(count_after_steps() == 2, "an object of a site was made twice in one tick");
+    lay(1.0, 10.0F);
+    expect(count_after_steps() == 2, "an object of a site was made again while it was there");
+    // Removed and made again in one tick.
+    remove(1.0);
+    lay(1.0, 12.0F);
+    expect(count_after_steps() == 2,
+           "a site made again does not have its new objects instead of the old ones");
+    remove(1.0);
+    expect(count_after_steps() == 1, "removing a site did not remove exactly its own objects");
+    return expect.is_good();
+}
+
 bool check_using() {
     const world::Cell base(600, 40, -1800);
     const std::vector<world::Piece> floor = {
@@ -1079,14 +1126,16 @@ bool check_using() {
     const world::Position at = world::make_position(base + world::Cell(10, 0, 10));
     constexpr sim::CharacterId kOther = kWho + 1;
     sim::Simulation simulation(floor, {}, {}, game::load_kinds());
-    const auto lay = [&](std::string_view kind, double lock, float east) {
-        sim::Values carrying = {{"lock", lock}};
-        if (kind == "door") {
-            sim::set_value(carrying, "box", world::Vec3(1.0F, 3.0F, 1.0F));
-        }
+    const auto lay_lock = [&](double lock, float door, float key) {
+        const world::Position place = world::add_offset(at, {door, 0.0F, 0.0F});
         tell(simulation,
-             game::make_object_message(std::string(kind), world::add_offset(at, {east, 0.0F, 0.0F}),
-                                       std::move(carrying)));
+             game::make_object_message("lock", place,
+                                       {
+                                           {"door_size", world::Vec3(1.0F, 3.0F, 1.0F)},
+                                           {"into", world::Vec3(1.0F, 0.0F, 0.0F)},
+                                           {"key_offset", world::Vec3(key - door, 0.0F, 0.0F)},
+                                           {"lock", lock},
+                                       }));
     };
     const auto lock_of = [&](std::optional<sim::ObjectId> id) {
         const sim::Value* lock = id ? simulation.get_value(*id, "lock") : nullptr;
@@ -1108,23 +1157,25 @@ bool check_using() {
             good = false;
         }
     };
-    // Two keys within reach and one too far, and two doors further on.
-    lay("key", 1.0, -1.0F);
-    lay("key", 2.0, 1.2F);
-    lay("key", 3.0, 6.0F);
-    lay("door", 1.0, 9.0F);
-    lay("door", 2.0, 12.0F);
+    // Two keys within reach and one too far, and their doors further on.
+    lay_lock(1.0, 9.0F, -1.0F);
+    lay_lock(2.0, 12.0F, 1.2F);
+    lay_lock(3.0, 14.0F, 6.0F);
     simulation.add_character(kWho, at);
     simulation.add_character(kOther, world::add_offset(at, {9.0F, 0.0F, -1.0F}));
     const auto face = [&](float east) {
         simulation.step({{kWho, sim::make_push_input(east, 0.0F)}});
         simulation.step({});
     };
+    // A lock makes its door and key a tick after it is made itself.
+    simulation.step({});
     face(1.0F);
     std::map<double, sim::ObjectId> keys;
     std::map<double, sim::ObjectId> shut;
     for (const sim::ObjectInfo& object : get_other_objects(simulation)) {
-        (object.kind == "key" ? keys : shut)[lock_of(object.id)] = object.id;
+        if (object.kind != "lock") {
+            (object.kind == "key" ? keys : shut)[lock_of(object.id)] = object.id;
+        }
     }
     expect(simulation.get_character(kWho).facing.x > 0.9F &&
                simulation.find_usable_object(kWho) == keys[2.0] &&
@@ -1133,7 +1184,7 @@ bool check_using() {
     // The other character is at the first door, without a key.
     push_button(simulation, kWho, sim::kUseControl);
     push_button(simulation, kOther, sim::kUseControl);
-    expect(simulation.get_held_objects(kWho).size() == 1 && doors() == 2,
+    expect(simulation.get_held_objects(kWho).size() == 1 && doors() == 3,
            "a character did not take the key in front of it, or a door opened without a key");
     face(-1.0F);
     push_button(simulation, kWho, sim::kUseControl);
@@ -1143,20 +1194,20 @@ bool check_using() {
     // A player may ask about any object, so the script must check it.
     ask(simulation, kOther, "use", keys[1.0]);
     expect(simulation.get_held_objects(kWho).size() == 2 &&
-               simulation.get_held_objects(kOther).empty() && doors() == 2,
+               simulation.get_held_objects(kOther).empty() && doors() == 3,
            "a character used an object that another one holds");
     put(8.5F);
     face(1.0F);
     ask(simulation, kWho, "use", keys[2.0]);
-    expect(simulation.get_held_objects(kWho).size() == 2 && doors() == 2,
+    expect(simulation.get_held_objects(kWho).size() == 2 && doors() == 3,
            "a door opened with the wrong key");
     ask(simulation, kWho, "use", keys[1.0]);
-    expect(simulation.get_held_objects(kWho).size() == 1 && doors() == 1,
+    expect(simulation.get_held_objects(kWho).size() == 1 && doors() == 2,
            "a door used with its key did not disappear together with the key");
     // With no key named, a door uses the right one if the character has it.
     put(11.5F);
     push_button(simulation, kWho, sim::kUseControl);
-    expect(simulation.get_held_objects(kWho).empty() && doors() == 0,
+    expect(simulation.get_held_objects(kWho).empty() && doors() == 1,
            "a door used by a character that holds its key did not disappear together with the key");
     // Two inputs merged into one tick, and a predicted input.
     const sim::Input pushed = sim::make_push_input(1.0F, 0.0F);
@@ -1167,74 +1218,7 @@ bool check_using() {
                sim::predict_input(both) == both,
            "a short press is lost when two inputs are merged, or a held control is let go by a "
            "prediction");
-    return check_putting_down() && good;
-}
-
-// A key only opens doors of its own site, and an object of a site is not laid
-// twice.
-bool check_site_objects() {
-    const world::Cell base(600, 40, -1900);
-    const std::vector<world::Piece> floor = {
-        world::make_grid_piece(world::Shape::Box,
-                               {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
-                               world::Surface::Stone, world::Side::East),
-    };
-    const world::Position at = world::make_position(base + world::Cell(4, 0, 10));
-    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
-    const auto lay = [&](std::string_view kind, double site, double index, float east) {
-        sim::Values carrying = {{"lock", 0.0}, {"index", index}, {"site", site}};
-        if (kind == "door") {
-            sim::set_value(carrying, "box", world::Vec3(1.0F, 3.0F, 1.0F));
-        }
-        tell(simulation,
-             game::make_object_message(std::string(kind), world::add_offset(at, {east, 0.0F, 0.0F}),
-                                       std::move(carrying)));
-    };
-    const auto steps = [&](int ticks) {
-        for (int tick = 0; tick < ticks; ++tick) {
-            simulation.step({});
-        }
-    };
-    const auto count = [&](std::string_view kind) { return count_of(simulation.save(), kind); };
-    bool good = true;
-    const auto expect = [&](bool held, const char* what) {
-        if (!held) {
-            std::println(stderr, "ersatsz-simcheck: {}", what);
-            good = false;
-        }
-    };
-    lay("key", 1.0, 0.0, 0.0F);
-    simulation.add_character(kWho, at);
-    steps(4);
-    use_nearest_objects(simulation);
-    lay("door", 2.0, 1.0, 0.5F);
-    steps(2);
-    use_nearest_objects(simulation);
-    expect(simulation.get_held_objects(kWho).size() == 1 && count("door") == 1,
-           "a site's key opened another site's door");
-    lay("door", 1.0, 1.0, 10.0F);
-    lay("door", 1.0, 1.0, 10.0F);
-    steps(2);
-    lay("door", 1.0, 1.0, 10.0F);
-    steps(2);
-    expect(count("door") == 2, "an object of a site was placed twice");
-    // Removed and laid again in one tick.
-    simulation.send_to_partition(at, "remove_site_objects", {{"site", 1.0}});
-    lay("door", 1.0, 1.0, 12.0F);
-    steps(2);
-    expect(count("door") == 2,
-           "a site placed again does not have its new objects instead of the old ones");
-    simulation.send_to_partition(at, "remove_site_objects", {{"site", 1.0}});
-    steps(2);
-    expect(count("door") == 1 && simulation.get_held_objects(kWho).size() == 1,
-           "removing a site did not remove exactly the objects on its ground");
-    // The other site's door would be the nearest.
-    simulation.send_to_partition(at, "remove_site_objects", {{"site", 2.0}});
-    lay("door", 1.0, 1.0, 0.5F);
-    steps(4);
-    use_nearest_objects(simulation);
-    expect(count("door") == 0, "a site's key did not open its own door");
-    return good;
+    return check_putting_down() && check_site_objects() && good;
 }
 
 int run(std::size_t ticks) {
@@ -1306,7 +1290,7 @@ int run(std::size_t ticks) {
            simcheck::check_looks() && simcheck::check_portals() && good;
     good = check_ownership() && good;
     good = check_using() && good;
-    good = check_site_objects() && good;
+    good = simcheck::check_locks() && good;
     good = check_standing_on_turned() && good;
     good = check_made_dungeons() && check::count_failures() == 0 && good;
     return good ? 0 : 1;

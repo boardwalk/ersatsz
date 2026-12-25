@@ -1,6 +1,6 @@
 ---
 name: dungeon-generation
-description: "2026-12-25: dungeons are to be more interesting; their generation is in Luau (assets/dungeon), made in the background on request, only the seed and the attempt that worked are saved; the chest is next, then layouts and rooms with the user"
+description: "2026-12-25: dungeons are to be more interesting; their generation is in Luau (assets/dungeon), made in the background on request, only the seed and the attempt that worked are saved; everything placed is to come back by itself (keys and doors built, decay and forgetting columns next), then the chest, then layouts and rooms with the user"
 metadata:
   type: project
 ---
@@ -18,6 +18,14 @@ metadata:
 
 **Moved to Luau the same day, with the same rules** (docs/dungeons.md has how, and when a dungeon is made). Compared with the C++ version: about 23,000 dungeons over six envelope sizes, none different. Slower: median 0.6 ms, 99% about 25 ms, worst about 80 ms in the usual size (C++: 0.1, 2.7, 5 ms), fine in the background. The user agreed to the timing beforehand: a new dungeon comes a moment after it is chosen, clients are told of it early, and the game waits if one is missing, as going on would let players fall through floors. Checks: `ersatsz-dungeoncheck`, with the rules of plans and rooms tested in Luau (`checks/dungeon/*.luau`). World format still 22.
 
-**Next, in order:** the chest; then layouts and rooms, to be talked through with the user first.
+**Everything comes back, agreed with the user 2026-12-25, before the chest.** Asked how chests refill, they answered that "every One should be reusable": no dungeon is a one-time one, unless a use for that is found. The rules are for the whole world, not for dungeons:
+- What the world places comes back by itself, also with players near. Whoever is near stops the forgetting, and the design has to live with that ("we need to make the design of the game work within that constraint").
+- Nothing is taken from players: they keep keys. No moving people out, no keys that cannot leave.
+- What a player drops decays, 10 minutes by default.
+- Cleaning up is the default and saving is opt-in ("err on the side of cleaning up our garbage unless we opt in"), one value `decays_at`: not set, forgotten once nobody has been near for 10 minutes of world time and made again from the seed; a time, gone then; never, always saved. The simulation sets it when an object is put down and clears it when it is picked up; a kind says how long with `get_decay_time`. Forgetting is by column and knows nothing about dungeons; sites and dungeon parameters stay in their own records. A partition's own values are the opt-in for facts without an object.
+
+**Step 1 built 2026-12-25, keys and doors** (docs/simulation.md): a `lock` object looks after both. The key knows its door, not the other way round. A door opens from its far side without a key, the user's condition for letting it come back at any time. No extra rule for plans was needed: one that nobody can get stuck in, whichever keys they leave behind, is also fine when every door locks again (85,000 solvable random plans, none different). A value named `box` makes any object solid, so the lock calls it `door_size`. World format 23.
+
+**Next, in order:** dropped items decay; forgetting columns; the chest (20 coins straight into the pile, baddies down to 1, one beside the exit and one in each dead end without a key, refills after 10 minutes); then layouts and rooms, to be talked through with the user first.
 
 See [[game-planner]], [[placements]], [[work-out-of-frames]].

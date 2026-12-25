@@ -1,11 +1,14 @@
--- A key. A character that uses it picks it up. It is used up on its door.
+-- A key. A character that uses it picks it up. It opens only the door that it was
+-- made for, not one that replaces it, and is used up by that.
 
 local types = require("@sim")
 local looks = require("./shared/looks")
 
 type Key = {
-    -- The number of its lock, within its site.
+    -- The number that gives it its colour, the same as its door's.
     lock: number,
+    -- The door that it was made for.
+    opens: types.Object?,
     -- The site's number, if it belongs to one.
     site: number?,
 }

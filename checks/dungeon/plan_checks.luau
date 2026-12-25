@@ -35,7 +35,7 @@ local function make_plan(room_count, passages, keys)
 end
 
 -- Returns true if the plan is solvable and its tour takes every passage, never
--- goes up a drop or through a door without its key, and ends at the goal.
+-- goes up a drop or into a door without its key, and ends at the goal.
 local function has_full_tour(plan)
     if not plans.is_solvable(plan) then
         return false
@@ -55,7 +55,7 @@ local function has_full_tour(plan)
             plans.get_room_before(plan, step) ~= at
             or at == GOAL
             or (step < 0 and passage.is_drop)
-            or (passage.lock and not held[passage.lock])
+            or (step > 0 and passage.lock and not held[passage.lock])
         then
             return false
         end
@@ -107,6 +107,11 @@ local function check_locks()
         has_full_tour(make_plan(4, { open(START, 3), open(3, 4), open(4, GOAL, 1) }, { 3 })),
         "a plan with the key above a passage that leads back up is solvable"
     )
+    -- The only way to the key leads through its door from behind.
+    local behind = { open(START, 3), open(3, 5, 1), open(START, 4), open(4, 5), open(3, GOAL) }
+    expect(has_full_tour(make_plan(5, behind, { 5 })), "a door opens from behind without its key")
+    local ahead = { open(START, 3, 1), open(3, 4), open(3, GOAL) }
+    expect(not plans.is_solvable(make_plan(4, ahead, { 4 })), "a door does not open from the front without its key")
     expect(not plans.is_solvable(make_keyed(GOAL)), "a plan with a key behind its own door is not solvable")
     expect(
         not plans.is_solvable(make_plan(4, { open(START, 3, 1), open(3, 4), open(4, GOAL, 1) }, { 3 })),

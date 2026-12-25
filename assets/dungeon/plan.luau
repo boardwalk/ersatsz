@@ -8,8 +8,8 @@ export type Passage = {
     to: number,
     -- Too high to jump back up, so it only goes from `from` to `to`.
     is_drop: boolean,
-    -- The key that opens its door. The door is at `from`, and only passages
-    -- that are not drops have one.
+    -- The key that opens its door. The door is at `from`, and opens without the
+    -- key from the other side. Only passages that are not drops have one.
     lock: number?,
 }
 
@@ -92,7 +92,7 @@ end
 
 local function can_take(ways: Ways, step: Step, keys: number): boolean
     local lock = ways.plan.passages[math.abs(step)].lock
-    return lock == nil or bit32.btest(keys, get_key_bit(lock))
+    return lock == nil or step < 0 or bit32.btest(keys, get_key_bit(lock))
 end
 
 -- Finds every state that a player can get to, nearest first. Also returns the
@@ -183,7 +183,7 @@ local function is_well_formed(plan: Plan): boolean
 end
 
 -- Checks that the player can never get stuck, whichever keys they pick up or
--- leave behind.
+-- leave behind. That includes when every door locks again behind them.
 function plans.is_solvable(plan: Plan): boolean
     if not is_well_formed(plan) then
         return false

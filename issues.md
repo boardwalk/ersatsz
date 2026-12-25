@@ -22,7 +22,6 @@ Decisions and explanations belong in the code and the commits, and things that m
 - **A baddie's turn takes longer with more baddies near it,** because each one looks at everything within reach. Measured in release on 2026-12-24 with 100 idle ones close together: 1.1 ms a tick, about 45% in looking for a target (each goes through the list from `find_near`, and every value it reads is a separate call that looks the object up again) and 45% in moving, mostly Jolt, though they stand still. Repeating ticks after a wrong prediction multiplies this. The user wants `find_near` left alone until more scripts show what they need from it; looking less often or cheaper reads would help any script.
 - **The site script checks everything near it in every tick,** to find the characters. That matters on a remote client, which simulates about nine ticks for each one that it receives. Every script that only needs characters has this cost.
 - **A site only remembers who was inside while it is awake.** If a character is taken out of a dungeon and is later put directly at its exit, which only an admin can do, that counts as completing it.
-- **A held key survives its lock.** When a site is changed or removed, its doors and the keys on the ground are removed too, but not a key that a character holds. A new version of the site has the same number and the same lock numbers, so the old key opens the new door.
 
 ## Several players on one screen
 
@@ -165,7 +164,6 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 - **A dropped object is hidden behind the character.** It lies 0.8 m in front, so the character is between it and the camera until one of them turns.
 - **Dropping an object in the air does nothing, without a message.** If there is no ground within 64 m below, for example when flying high, the character keeps it.
 - **Held objects get no turns and no messages.** Messages to them are lost. The character that holds one can use it.
-- **A key held by an absent character is not in the world.** In a saved world, its door stays shut for everyone until that character returns. A single level puts the keys of a leaving player back.
 - **Unloaded columns stay in the host's memory until it stops** (`game::ColumnStore`), as well as in the store. They are not simulated, hashed or sent, but a long-running host keeps every column that any player was near. To remove one, the store must report when a batch is written, which it does not do yet.
 - **A column is read from the store inside the tick in which it wakes,** and that waits for pending writes. It has not been slow yet. The solution is to read ahead: a column wakes when a character is one sector away, so the columns beyond, in the direction of movement, can be read in the background (`work::start_task`). It would wake on the same tick as now, and the tick would only have to wait after a portal or when a player joins.
 - **A column that cannot be read wakes up empty,** with a line in the log, and is then saved in that state.

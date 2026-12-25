@@ -46,7 +46,7 @@ The camera and the interface are outside the simulation, and run on each client 
 - A script sets values only on its own object. To change something about another object, it sends a message, and that object's script decides what to do in its next turn. It can also give and destroy other objects, and make new ones, within the same area.
 - The changes that a turn asks for are applied when the tick ends, either all of them or none. None are applied if an object it changes is gone, or was changed by an earlier turn in the same tick. The script is not told, and sees the result in its next turn.
 - A script moves the body of its own object at once, so the move stays even if the turn's changes are not applied. Others see it from the next tick, and bodies collide with where others were when the tick began. `assets/kinds/shared/movement.luau` has walking, jumping and flying, for characters and for objects that walk. An object whose kind has no script does not move.
-- One object uses another with `sim:use`. The used object gets a turn of its own for its `use` function, right then. The object decides what happens, which may be nothing, as when a door has no key.
+- One object uses another with `sim:use`. The used object gets a turn of its own for its `use` function, right then. The object decides what happens, which may be nothing, as when nobody has the key of a door.
 - A character uses the object that lights up, which `character.luau` chooses each tick by a score. Straight ahead, it is the distance as a share of the object's reach, and to the side up to twice as much. The lowest wins. Objects behind the character do not count, unless they are at its feet. The reach comes from the kind's `get_use_reach`, which returns nil when it is no use to use the object, as for an empty body.
 - `assets/kinds/character.luau` is the script of a player's character. It moves, finds the object in front that `use` would use, puts held objects down, and decides what each skill slot does.
 - Harm goes by message. An attack sends `hurt`, with an amount of `damage`, to what it touches, and each kind decides in its next turn what that does to it.
@@ -78,7 +78,7 @@ Scripts choose between two kinds of time. The question is whether something shou
 - **World time** is `sim:get_world_time()`, in seconds. Store the time when something is due, not how long is left, because a sleeping object cannot count. It is the simulation's tick, so every machine agrees on it.
 - The host saves the tick with the date (`world/time`, `src/game/world_time.h`), and adds the time that has passed when it opens the world again. After a crash, that covers the time since the last save. Without a saved world, the time starts at zero.
 
-## Health and baddies
+## Health, baddies and locks
 
 The numbers are at the top of each script in `assets/kinds`.
 
@@ -87,6 +87,8 @@ The numbers are at the top of each script in `assets/kinds`.
 - **A character's attacks** are a melee attack (`slot_1`) and a ranged attack (`slot_2`), each for 10 points. A melee attack takes 0.3 seconds. A projectile leaves after 0.15 seconds and goes up to 50 m, and the next one can start after 0.8. A melee attack cannot start until the projectile has left.
 - **A baddie** goes after the nearest character and strikes about once a second for 5 points. It stands still while it winds up, so one can step aside. Three hits kill it. Its body then turns grey and lies there for 3 minutes of world time, as solid as before, but does nothing. A baddie carries 5 coins, and the first character to use its body gets them. It only goes after a character that it can see within 12 m: walls, floors and closed doors are in the way. It leaves alone whoever is more than 30 m from its home, and walks back.
 - **Coins** are an object with an `amount`. A character has them in one pile: more coins join it (`shared/coins.luau`).
+- **A lock** makes a door and a key for it, and has no look either (`lock.luau`). The key names its door by id, so it opens that door and not the one that replaces it. Using the door uses up the key. From its far side a door opens without one, so nobody is shut in when it comes back.
+- **Keys and doors come back** in world time: a key 1 minute after someone takes it, while its door is locked, and the door 10 minutes after it was opened, with a new key. A door waits while someone stands in the doorway. Players keep the keys they have, but the keys of a door that was opened are worth nothing.
 - **A spawner** makes a baddie, and another 5 minutes of world time after that one dies, once a character is within 100 m. It has no look, so only its marker shows it. Generated dungeons have them (see [dungeons.md](dungeons.md)), and what they make goes when the site does. A bot cannot fight, so its dungeons have none.
 
 ## Looks

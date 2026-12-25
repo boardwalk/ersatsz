@@ -164,8 +164,8 @@ local function get_key_cells(plan: Plan, layout: Layout): { vector }
     return cells
 end
 
--- Adds each key, and its door just outside the first room of the passage,
--- where it is always level.
+-- Adds the lock of each key. Its door is just outside the first room of the
+-- passage, where it is always level.
 local function add_locks(level: types.Level, plan: Plan, passages: { PlacedPassage }, key_cells: { vector })
     local doorways: { PlacedDoorway } = {}
     for index, passage in plan.passages do
@@ -182,11 +182,15 @@ local function add_locks(level: types.Level, plan: Plan, passages: { PlacedPassa
         local low = vector.min(a, b)
         local size = vector.max(a, b) - low + vector.create(0, HEIGHT, 0)
         -- Locks are numbered from 0 in the world.
-        table.insert(level.objects, { kind = "key", at = cell, values = { lock = key - 1 } })
         table.insert(level.objects, {
-            kind = "door",
+            kind = "lock",
             at = low,
-            values = { lock = key - 1, box = size * lattice.CELL_METRES },
+            values = {
+                lock = key - 1,
+                door_size = size * lattice.CELL_METRES,
+                into = direction,
+                key_offset = (cell - low) * lattice.CELL_METRES,
+            },
         })
     end
 end

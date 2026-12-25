@@ -433,7 +433,12 @@ bool check_any_input(const std::vector<world::Piece>& floor, const world::Positi
             lay("key", {{"lock", 1.0}});
             lay("bind_point", {{"box", world::Vec3(0.5F, 1.25F, 0.5F)}});
             lay("spawner", {{"makes", std::string("baddie")}});
-            lay("door", {{"lock", 1.0}, {"box", world::Vec3(1.0F, 3.0F, 1.0F)}});
+            lay("lock", {
+                            {"lock", 1.0},
+                            {"door_size", world::Vec3(1.0F, 3.0F, 1.0F)},
+                            {"into", world::Vec3(1.0F, 0.0F, 0.0F)},
+                            {"key_offset", world::Vec3(-2.0F, 0.0F, 0.0F)},
+                        });
         }
         sim::Inputs inputs;
         for (const sim::CharacterId player : players) {

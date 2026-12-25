@@ -1,5 +1,6 @@
--- A locked door. A character that holds its key and uses it opens it, which
--- removes both the door and the key.
+-- A locked door. A character that uses it opens it with a key that was made for
+-- it, or without one from its far side, so that nobody is ever shut in. That
+-- removes the door and the key, and its lock (lock.luau) makes new ones later.
 
 local types = require("@sim")
 local looks = require("./shared/looks")
@@ -7,17 +8,24 @@ local looks = require("./shared/looks")
 type Door = {
     -- Its size in metres.
     box: vector,
-    -- The number of its lock, within its site.
+    -- The way through it to its far side.
+    into: vector,
+    -- The number that gives it its colour.
     lock: number,
     -- The site's number, if it belongs to one.
     site: number?,
 }
+type Self = types.Self<Door>
 
-local function is_matching_key(self: Door, object: types.Object): boolean
-    return object.kind == "key" and object.lock == self.lock and object.site == self.site
+local function is_behind(self: Self, sim: types.Sim, who: types.Object): boolean
+    return vector.dot(sim:get_offset(self, who) - self.box / 2, self.into) > 0
 end
 
-local function find_key(self: Door, sim: types.Sim, who: types.Object): types.Object?
+local function is_matching_key(self: Self, object: types.Object): boolean
+    return object.kind == "key" and object.opens == self
+end
+
+local function find_key(self: Self, sim: types.Sim, who: types.Object): types.Object?
     for _, object in sim:get_held(who) do
         if is_matching_key(self, object) then
             return object
@@ -28,6 +36,10 @@ end
 
 local door: types.Kind<Door> = {
     use = function(self, sim, who, with)
+        if is_behind(self, sim, who) then
+            sim:destroy(self)
+            return
+        end
         local key = with or find_key(self, sim, who)
         if key and is_matching_key(self, key) then
             sim:destroy(key)
