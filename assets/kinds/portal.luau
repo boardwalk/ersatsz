@@ -13,7 +13,7 @@ type Portal = {
 }
 
 local portal: types.Kind<Portal> = {
-    look = function()
+    get_look = function()
         return {}
     end,
 }

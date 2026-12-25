@@ -1,9 +1,11 @@
 -- A baddie. It walks up to the nearest character in sight and strikes at it
 -- about once a second, after a moment in which one can step aside. It does not
--- go far from its home. Once dead, its body lies there for some time.
+-- go far from its home. Once dead, its body lies there for some time, and the
+-- first character to use it gets what the baddie carried.
 
 local types = require("@sim")
 local attack = require("./shared/attack")
+local coins = require("./shared/coins")
 local health = require("./shared/health")
 local looks = require("./shared/looks")
 local movement = require("./shared/movement")
@@ -13,6 +15,8 @@ type Baddie = movement.Moving & attack.Attacking & health.Living & {
     home: types.Place?,
     -- The world time when its body goes, once it is dead.
     gone_at: number?,
+    -- True while it carries its loot, and false once that is taken.
+    has_loot: boolean?,
 }
 type Self = types.Self<Baddie>
 
@@ -28,6 +32,8 @@ local SIGHT_RADIUS = 0.1
 
 local MAX_HEALTH = 30 -- three swings
 local BODY_STAYS = 180 -- seconds of world time
+local COINS = 5
+local LOOT_REACH = 1.75 -- metres
 
 local function is_target(other: types.Object): boolean
     return other.kind == "character" and not other.flying
@@ -102,6 +108,10 @@ local function step_dead(self: Self, sim: types.Sim)
     movement.step(self, sim, { push = NO_PUSH, jump = false, jump_pressed = false, down = false })
 end
 
+local function can_loot(self: Baddie): boolean
+    return self.health == 0 and self.has_loot == true
+end
+
 local COLOR = vector.create(0.78, 0.16, 0.14)
 local DEAD_COLOR = vector.create(0.35, 0.35, 0.36)
 
@@ -120,6 +130,10 @@ local baddie: types.Kind<Baddie> = {
         local home: types.Place = self.home or place
         if not self.home then
             self.home = home
+        end
+        if self.has_loot == nil then
+            sim:make("coins", self, { amount = COINS })
+            self.has_loot = true
         end
         local from_home = sim:get_place_offset(home, place)
         local target = find_target(self, sim, place, from_home)
@@ -141,7 +155,28 @@ local baddie: types.Kind<Baddie> = {
         movement.step(self, sim, { push = push, jump = false, jump_pressed = false, down = false })
         attack.step(self, sim, STRIKE, near)
     end,
-    look = function(self)
+    get_use_reach = function(self)
+        return if can_loot(self) then LOOT_REACH else nil
+    end,
+    use = function(self, sim, who)
+        if not can_loot(self) then
+            return
+        end
+        local amount = 0
+        for _, object in sim:get_held(self) do
+            if object.kind == "coins" then
+                amount += object.amount
+                sim:destroy(object)
+            else
+                sim:give(object, who)
+            end
+        end
+        if amount > 0 then
+            coins.add(sim, who, amount)
+        end
+        self.has_loot = false
+    end,
+    get_look = function(self)
         return looks.make_body(if self.health == 0 then DEAD_COLOR else COLOR)
     end,
 }

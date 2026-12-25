@@ -31,8 +31,7 @@ local EAST = vector.create(1, 0, 0)
 -- itself, until the stick changes direction by more than this.
 local STEER_AGAIN = math.rad(25)
 
--- In metres, from USE_FROM above the feet to the nearest point of the object.
-local USE_REACH = 1.75
+-- Distances to objects are from this far above the feet, in metres.
 local USE_FROM = 0.8
 -- Facing does not matter for objects this near.
 local AT_FEET = 0.5
@@ -117,21 +116,37 @@ local function get_reach_offset(self: Self, sim: types.Sim, other: types.Object)
     return to
 end
 
--- Finds the nearest usable object within reach, and not behind unless at the
--- feet.
-local function find_usable(self: Self, sim: types.Sim): types.Object?
+-- Returns the distance to a usable object as a share of its reach, and up to
+-- double that for one to the side. The lowest is the best to use.
+local function get_use_score(self: Self, sim: types.Sim, other: types.Object): number?
+    local reach = sim:get_use_reach(other)
+    if not reach then
+        return nil
+    end
+    local offset = get_reach_offset(self, sim, other)
+    local distance = vector.magnitude(offset)
+    if distance >= reach then
+        return nil
+    end
+    local score = distance / reach
+    local along = math.sqrt(offset.x * offset.x + offset.z * offset.z)
+    if along <= AT_FEET then
+        return score
+    end
     local facing = self.facing or EAST
+    local ahead = (offset.x * facing.x + offset.z * facing.z) / along
+    return if ahead >= 0 then score * (2 - ahead) else nil
+end
+
+-- Finds the object that `use` would use.
+local function find_usable(self: Self, sim: types.Sim): types.Object?
     local found: types.Object? = nil
-    local nearest = USE_REACH
+    local best = math.huge
     for _, other in sim:find_near(self, USE_SEARCH) do
-        local offset = get_reach_offset(self, sim, other)
-        local distance = vector.magnitude(offset)
-        local behind = math.sqrt(offset.x * offset.x + offset.z * offset.z) > AT_FEET
-            and offset.x * facing.x + offset.z * facing.z < 0
-        local nearer = distance < nearest or (found == nil and distance == nearest)
-        if not behind and nearer and sim:is_usable(other) then
+        local score = get_use_score(self, sim, other)
+        if score and score < best then
             found = other
-            nearest = distance
+            best = score
         end
     end
     return found
@@ -253,7 +268,7 @@ local character: types.Kind<Character> = {
         })
         attack.step(self, sim, SWING, sim:is_pressed(self, "slot_1"))
     end,
-    look = function()
+    get_look = function()
         return looks.make_body(COLOR)
     end,
 }

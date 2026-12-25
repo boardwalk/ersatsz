@@ -57,7 +57,7 @@ Turn& get_turn(lua_State* L) {
     // Coroutines have their own state, so look in the main one.
     auto* turn = static_cast<Turn*>(lua_getthreaddata(lua_mainthread(L)));
     if (turn == nullptr) {
-        luaL_error(L, "only the step and used functions of a kind can do this");
+        luaL_error(L, "only the step and use functions of a kind can do this");
     }
     return *turn;
 }
@@ -410,9 +410,13 @@ int find_hits(lua_State* L) {
     return 1;
 }
 
-// sim:is_usable(object)
-int check_usable(lua_State* L) {
-    push_truth(L, get_turn(L).is_usable(get_object(L, 2)));
+// sim:get_use_reach(object)
+int get_use_reach(lua_State* L) {
+    if (const std::optional<float> reach = get_turn(L).get_use_reach(get_object(L, 2))) {
+        lua_pushnumber(L, static_cast<double>(*reach));
+    } else {
+        lua_pushnil(L);
+    }
     return 1;
 }
 
@@ -624,16 +628,18 @@ constexpr std::array<ScriptFunction, 31> kFunctions = {
         .about = "Returns the offset in metres from one place to another.",
     },
     ScriptFunction{
-        .name = "is_usable",
-        .function = check_usable,
-        .type = "(self: Sim, object: Handle) -> boolean",
-        .about = "Returns true if the object's kind has a `used` function.",
+        .name = "get_use_reach",
+        .function = get_use_reach,
+        .type = "(self: Sim, object: Handle) -> number?",
+        .about =
+            "Returns how far away the object can be used from, in metres, or nil if it cannot\n"
+            "be used now. Its kind says so (`get_use_reach`).",
     },
     ScriptFunction{
         .name = "use",
         .function = use_object,
         .type = "(self: Sim, object: Handle, with: Handle?) -> ()",
-        .about = "Runs the object's `used` function as a turn of its own, with the object whose\n"
+        .about = "Runs the object's `use` function as a turn of its own, with the object whose\n"
                  "turn it is as the user.",
     },
     ScriptFunction{

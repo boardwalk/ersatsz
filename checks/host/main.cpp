@@ -500,12 +500,12 @@ void check_shared_level() {
 class Bell final : public sim::Kind {
 public:
     void step(sim::Turn& /*turn*/) const override {}
-    [[nodiscard]] bool is_usable() const override {
-        return true;
+    [[nodiscard]] sim::Answer<std::optional<float>>
+    get_use_reach(const sim::Values& /*values*/) const override {
+        return {.result = 1.75F, .read_values = {}};
     }
     void use(sim::Turn& turn, sim::ObjectId /*who*/, sim::ObjectId /*with*/) const override {
-        const sim::Value* rung = turn.get_value(turn.get_self(), "rung");
-        const double* times = rung != nullptr ? std::get_if<double>(rung) : nullptr;
+        const double* times = std::get_if<double>(turn.get_value(turn.get_self(), "rung"));
         turn.set_value("rung", (times != nullptr ? *times : 0.0) + 1.0);
     }
 };

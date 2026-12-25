@@ -644,6 +644,7 @@ std::vector<render::Instance> Seat::create_other_characters(const world::Positio
             instances.append_range(other->create_instances_for_others(view));
         }
     }
+    const sim::ObjectId usable = find_usable_object().value_or(0);
     // Characters without a seat move in straight lines between ticks.
     for (const StageState::OtherCharacter& other : state_.other_characters) {
         const world::Vec3 step = world::get_offset(other.previous.feet, other.latest.feet);
@@ -651,8 +652,12 @@ std::vector<render::Instance> Seat::create_other_characters(const world::Positio
         const world::Position feet =
             jumped ? other.latest.feet
                    : world::add_offset(other.previous.feet, step * std::min(tick_fraction_, 1.0F));
-        instances.append_range(create_look_instances(state_, state_.looks.find_look(other.id), view,
-                                                     feet, other.latest.facing));
+        std::vector<render::Instance> parts = create_look_instances(
+            state_, state_.looks.find_look(other.id), view, feet, other.latest.facing);
+        if (other.id == usable) {
+            brighten(parts);
+        }
+        instances.append_range(std::move(parts));
     }
     return instances;
 }

@@ -49,7 +49,7 @@ lua_State* make_lua_state() {
     return L;
 }
 
-struct LookReader;
+struct ValueReader;
 
 // The Lua state that all kinds share, and the turn being taken.
 struct ScriptState {
@@ -67,9 +67,9 @@ struct ScriptState {
     int sim_ref = LUA_NOREF;
     // The scripts that kinds share, by name, once they have run.
     int modules_ref = LUA_NOREF;
-    // Stands for the object in a `look` function (LookReader).
-    int look_reader_ref = LUA_NOREF;
-    LookReader** look_reader = nullptr;
+    // Stands for the object in a `get_` function (ValueReader).
+    int value_reader_ref = LUA_NOREF;
+    ValueReader** value_reader = nullptr;
     std::filesystem::path shared_folder;
 };
 
@@ -106,22 +106,22 @@ ScriptState& get_script_state(lua_State* L) {
 struct Functions {
     std::optional<int> step;
     std::optional<int> use;
-    std::optional<int> look;
+    std::optional<int> get_use_reach;
+    std::optional<int> get_look;
     RequestTypes requests;
 };
 
-// Gives a `look` function the values of an object, and notes which ones it
-// reads.
-struct LookReader {
+// Gives a `get_` function the values of an object, and notes which ones it reads.
+struct ValueReader {
     const Values* values = nullptr;
     Values read_values;
 };
 
-int read_look_value(lua_State* L) {
-    LookReader* const reader = *static_cast<LookReader**>(lua_touserdata(L, 1));
+int read_own_value(lua_State* L) {
+    ValueReader* const reader = *static_cast<ValueReader**>(lua_touserdata(L, 1));
     const std::string_view name = luaL_checkstring(L, 2);
     if (reader == nullptr) {
-        luaL_error(L, "the object of a look function cannot be used after it returns");
+        luaL_error(L, "the object of a get_ function cannot be used after it returns");
     }
     const Value* value = find_value(*reader->values, name);
     if (find_value(reader->read_values, name) == nullptr) {
@@ -132,16 +132,16 @@ int read_look_value(lua_State* L) {
 }
 
 // It is userdata, so a script cannot set a value or go through all of them.
-void add_look_reader(ScriptState& vm) {
+void add_value_reader(ScriptState& vm) {
     lua_State* L = vm.state;
-    vm.look_reader = static_cast<LookReader**>(lua_newuserdata(L, sizeof(LookReader*)));
-    *vm.look_reader = nullptr;
+    vm.value_reader = static_cast<ValueReader**>(lua_newuserdata(L, sizeof(ValueReader*)));
+    *vm.value_reader = nullptr;
     lua_createtable(L, 0, 1);
-    lua_pushcfunction(L, read_look_value, "read_look_value");
+    lua_pushcfunction(L, read_own_value, "read_own_value");
     lua_setfield(L, -2, "__index");
     lua_setreadonly(L, -1, 1);
     lua_setmetatable(L, -2);
-    vm.look_reader_ref = lua_ref(L, -1);
+    vm.value_reader_ref = lua_ref(L, -1);
     lua_pop(L, 1);
 }
 
@@ -155,10 +155,10 @@ std::optional<world::Vec3> read_vector(lua_State* L, const char* name) {
     return read;
 }
 
-// Reads and removes what a `look` function returned.
+// Reads and removes what a `get_look` function returned.
 std::vector<LookPart> read_look_parts(lua_State* L) {
     if (!lua_istable(L, -1)) {
-        stop_for_script_error("a look function does not return a list of parts");
+        stop_for_script_error("a get_look function does not return a list of parts");
     }
     std::vector<LookPart> parts;
     const int count = lua_objlen(L, -1);
@@ -189,6 +189,20 @@ std::vector<LookPart> read_look_parts(lua_State* L) {
     return parts;
 }
 
+// Reads and removes what a `get_use_reach` function returned.
+std::optional<float> read_use_reach(lua_State* L) {
+    if (!lua_isnoneornil(L, -1) && lua_type(L, -1) != LUA_TNUMBER) {
+        stop_for_script_error("a get_use_reach function does not return a number or nil");
+    }
+    const std::optional<float> reach =
+        lua_isnil(L, -1) ? std::nullopt : std::optional(static_cast<float>(lua_tonumber(L, -1)));
+    lua_pop(L, 1);
+    return reach;
+}
+
+// In metres, for a kind that has a `use` function but does not say.
+constexpr float kUseReach = 1.75F;
+
 class ScriptedKind final : public Kind {
 public:
     ScriptedKind(std::shared_ptr<ScriptState> vm, Functions functions)
@@ -200,8 +214,14 @@ public:
         }
     }
 
-    [[nodiscard]] bool is_usable() const override {
-        return functions_.use.has_value();
+    [[nodiscard]] Answer<std::optional<float>> get_use_reach(const Values& values) const override {
+        if (!functions_.use) {
+            return {};
+        }
+        if (!functions_.get_use_reach) {
+            return {.result = kUseReach, .read_values = {}};
+        }
+        return ask<std::optional<float>>(*functions_.get_use_reach, values, read_use_reach);
     }
 
     void use(Turn& turn, ObjectId character, ObjectId with) const override {
@@ -210,19 +230,13 @@ public:
         }
     }
 
-    // Without a turn, so the script can only read the values.
-    [[nodiscard]] std::optional<Look> get_look(const Values& values) const override {
-        if (!functions_.look) {
-            return std::nullopt;
+    [[nodiscard]] Answer<std::optional<Look>> get_look(const Values& values) const override {
+        if (!functions_.get_look) {
+            return {};
         }
-        lua_State* L = vm_->state;
-        LookReader reader{.values = &values, .read_values = {}};
-        *vm_->look_reader = &reader;
-        lua_getref(L, *functions_.look);
-        lua_getref(L, vm_->look_reader_ref);
-        call_script(L, 1, 1);
-        *vm_->look_reader = nullptr;
-        return Look{.parts = read_look_parts(L), .read_values = std::move(reader.read_values)};
+        return ask<std::optional<Look>>(*functions_.get_look, values, [](lua_State* L) {
+            return Look{.parts = read_look_parts(L)};
+        });
     }
 
     [[nodiscard]] const RequestTypes& get_request_types() const override {
@@ -230,6 +244,22 @@ public:
     }
 
 private:
+    // Without a turn, even during one, so the script can only read the values.
+    // `read` takes the result off the stack.
+    template <typename T, typename Read>
+    [[nodiscard]] Answer<T> ask(int function, const Values& values, Read read) const {
+        lua_State* L = vm_->state;
+        ValueReader reader{.values = &values, .read_values = {}};
+        *vm_->value_reader = &reader;
+        Turn* const outer = replace_turn(L, nullptr);
+        lua_getref(L, function);
+        lua_getref(L, vm_->value_reader_ref);
+        call_script(L, 1, 1);
+        replace_turn(L, outer);
+        *vm_->value_reader = nullptr;
+        return {.result = read(L), .read_values = std::move(reader.read_values)};
+    }
+
     void call(Turn& turn, int function, std::initializer_list<ObjectId> arguments) const {
         lua_State* L = vm_->state;
         // One turn can start another, by using an object.
@@ -326,7 +356,7 @@ void open_libraries(ScriptState& vm) {
     lua_newtable(L);
     vm.modules_ref = lua_ref(L, -1);
     lua_pop(L, 1);
-    add_look_reader(vm);
+    add_value_reader(vm);
     luaL_sandbox(L);
 }
 
@@ -382,8 +412,9 @@ Functions load_functions(const ScriptState& vm, const std::filesystem::path& fil
     };
     Functions functions{
         .step = get_function("step"),
-        .use = get_function("used"),
-        .look = get_function("look"),
+        .use = get_function("use"),
+        .get_use_reach = get_function("get_use_reach"),
+        .get_look = get_function("get_look"),
         .requests = {},
     };
     lua_getfield(L, -1, "requests");
@@ -491,14 +522,21 @@ export type Kind<Carrying = {}> = {
     -- Runs every tick for each object of the kind that lies in the world.
     step: ((self: Self<Carrying>, sim: Sim) -> ())?,
     -- Runs when another object uses this one (`sim:use`). `with` is another
-    -- object that the user chose to use it with. Without this function, the
-    -- object cannot be used.
-    used: ((self: Self<Carrying>, sim: Sim, who: Object, with: Object?) -> ())?,
-    -- Returns what the object looks like, from its values, which it cannot
-    -- change. Only the program that draws calls it, and again only when a value
-    -- that it read has changed.
+    -- object that the user chose to use it with. It may do nothing.
+    use: ((self: Self<Carrying>, sim: Sim, who: Object, with: Object?) -> ())?,
+
+    -- The `get_` functions return something about an object from its values,
+    -- which they cannot change. They are only called again when a value that
+    -- they read has changed.
+
+    -- Returns how far away the object can be used from, in metres, or nil if it
+    -- is no use now. Without this function, it is 1.75 for a kind with `use`.
+    -- Characters prefer objects with a longer reach.
+    get_use_reach: ((self: Carrying) -> number?)?,
+    -- Returns what the object looks like. Only the program that draws calls it.
     -- Without this function, only a marker shows the object.
-    look: ((self: Carrying) -> Look)?,
+    get_look: ((self: Carrying) -> Look)?,
+
     -- What a character's player can ask of it, by name (`sim:get_requests`).
     -- They come from other machines, so anything not declared is ignored.
     requests: { [string]: RequestValues }?,

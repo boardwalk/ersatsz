@@ -97,7 +97,8 @@ public:
     // Null if the turn's object has no body.
     [[nodiscard]] virtual Body* get_body() = 0;
 
-    [[nodiscard]] virtual bool is_usable(ObjectId id) const = 0;
+    // In metres. Returns nothing for an object that cannot be used now.
+    [[nodiscard]] virtual std::optional<float> get_use_reach(ObjectId id) const = 0;
     // Runs the kind's `use` in a turn of the object's own. `with` may be zero.
     virtual void use(ObjectId id, ObjectId with) = 0;
 
@@ -132,11 +133,15 @@ struct LookPart {
 // Says how to draw an object. The simulation never uses it.
 struct Look {
     std::vector<LookPart> parts;
-    // Read by the `look` function, with nothing for a missing one.
+};
+
+// The result of a `get_` function of a kind, and all values that it depends on.
+template <typename T> struct Answer {
+    T result = {};
     Values read_values;
 };
 
-[[nodiscard]] bool is_look_current(const Look& look, const Values& values);
+[[nodiscard]] bool is_current(const Values& read_values, const Values& values);
 
 class Kind {
 public:
@@ -149,15 +154,16 @@ public:
 
     virtual void step(Turn& turn) const = 0;
 
-    [[nodiscard]] virtual bool is_usable() const {
-        return false;
+    [[nodiscard]] virtual Answer<std::optional<float>>
+    get_use_reach(const Values& /*values*/) const {
+        return {};
     }
     // The turn of an object that `user` uses, with another object or zero.
     virtual void use(Turn& /*turn*/, ObjectId /*user*/, ObjectId /*with*/) const {}
 
     // Only for drawing. Returns nothing for a kind that does not say.
-    [[nodiscard]] virtual std::optional<Look> get_look(const Values& /*values*/) const {
-        return std::nullopt;
+    [[nodiscard]] virtual Answer<std::optional<Look>> get_look(const Values& /*values*/) const {
+        return {};
     }
 
     [[nodiscard]] virtual const RequestTypes& get_request_types() const {

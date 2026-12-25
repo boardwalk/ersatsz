@@ -1,11 +1,10 @@
 #pragma once
 
 #include "render/renderer.h"
+#include "sim/answers.h"
 #include "sim/object.h"
 #include "sim/sim.h"
 
-#include <cstdint>
-#include <map>
 #include <optional>
 #include <vector>
 
@@ -19,22 +18,15 @@ class Looks {
 public:
     Looks();
 
-    // Call after every tick. Asks a script about new objects, and again when a
-    // value that it read has changed.
+    // Call after every tick.
     void update(const sim::Simulation& simulation);
 
     // Returns nothing for an object that is held, unknown or without a look.
     [[nodiscard]] const sim::Look* find_look(sim::ObjectId object) const;
 
 private:
-    struct Known {
-        std::optional<sim::Look> look;
-        // Of the last update that found the object in the world.
-        std::uint64_t update = 0;
-    };
     sim::Kinds kinds_;
-    std::map<sim::ObjectId, Known> known_;
-    std::uint64_t updates_ = 0;
+    sim::Answers<std::optional<sim::Look>> looks_{&sim::Kind::get_look};
 };
 
 // `facing` is a direction along the ground, and east for an object without a

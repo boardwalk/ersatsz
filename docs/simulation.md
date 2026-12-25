@@ -45,7 +45,8 @@ The camera and the interface are outside the simulation, and run on each client 
 - A script sets values only on its own object. To change something about another object, it sends a message, and that object's script decides what to do in its next turn. It can also give and destroy other objects, and make new ones, within the same area.
 - The changes that a turn asks for are applied when the tick ends, either all of them or none. None are applied if an object it changes is gone, or was changed by an earlier turn in the same tick. The script is not told, and sees the result in its next turn.
 - A script moves the body of its own object at once, so the move stays even if the turn's changes are not applied. Others see it from the next tick, and bodies collide with where others were when the tick began. `assets/kinds/shared/movement.luau` has walking, jumping and flying, for characters and for objects that walk. An object whose kind has no script does not move.
-- One object uses another with `sim:use`. The used object gets a turn of its own for its `used` function, right then.
+- One object uses another with `sim:use`. The used object gets a turn of its own for its `use` function, right then. The object decides what happens, which may be nothing, as when a door has no key.
+- A character uses the object that lights up, which `character.luau` chooses each tick by a score. Straight ahead, it is the distance as a share of the object's reach, and to the side up to twice as much. The lowest wins. Objects behind the character do not count, unless they are at its feet. The reach comes from the kind's `get_use_reach`, which returns nil when it is no use to use the object, as for an empty body.
 - `assets/kinds/character.luau` is the script of a player's character. It moves, finds the object in front that `use` would use, puts held objects down, and decides what each skill slot does.
 - Harm goes by message. An attack sends `hurt`, with an amount of `damage`, to what it touches, and each kind decides in its next turn what that does to it.
 - A body can go anywhere in the world with `sim:travel`, when the tick ends. It takes the same way as a character in a portal, so clients follow it there. `sim:set_place` is for places close by.
@@ -80,15 +81,17 @@ The numbers are at the top of each script in `assets/kinds`.
 
 - **Health** is the values `health` and `max_health` (`shared/health.luau`). A character has 50, and heals after 5 seconds without harm. The interface shows it.
 - **Death.** A character without health goes to its `bind_place` with full health and everything that it holds. That is where it first stood, until it uses a `bind_point`. The host puts one bind point beside the entrance of the first site.
-- **A baddie** goes after the nearest character and strikes about once a second for 5 points. It stands still while it winds up, so one can step aside. Three swings kill it. Its body then turns grey and lies there for 3 minutes of world time, as solid as before, but does nothing. It only goes after a character that it can see within 12 m: walls, floors and closed doors are in the way. It leaves alone whoever is more than 30 m from its home, and walks back.
+- **A baddie** goes after the nearest character and strikes about once a second for 5 points. It stands still while it winds up, so one can step aside. Three swings kill it. Its body then turns grey and lies there for 3 minutes of world time, as solid as before, but does nothing. A baddie carries 5 coins, and the first character to use its body gets them. It only goes after a character that it can see within 12 m: walls, floors and closed doors are in the way. It leaves alone whoever is more than 30 m from its home, and walks back.
+- **Coins** are an object with an `amount`. A character has them in one pile: more coins join it (`shared/coins.luau`).
 - **A spawner** makes a baddie, and another 5 minutes of world time after that one dies, once a character is within 100 m. It has no look, so only its marker shows it. Generated dungeons have them (see [dungeons.md](dungeons.md)), and what they make goes when the site does. A bot cannot fight, so its dungeons have none.
 
 ## Looks
 
-The `look` function of a kind says what its objects look like, as a list of parts: boxes and capsules with a size, a place and a colour. Kinds that look alike share `assets/kinds/shared/looks.luau`.
+The `get_look` function of a kind says what its objects look like, as a list of parts: boxes and capsules with a size, a place and a colour. Kinds that look alike share `assets/kinds/shared/looks.luau`.
 
-- It gets the object's values and nothing else, and cannot change them. The client has its own copy of the scripts for this (`src/client/looks.cpp`), so drawing cannot affect the simulation. The simulation and servers never call it.
-- It says what to show, not how each frame looks. The client notes which values the function read, and asks again only when a tick has changed one of those. So the result may depend on nothing else, such as a variable that the script keeps. The client also moves objects smoothly between ticks itself.
+- It is one of the `get_` functions of a kind, and `get_use_reach` is another. They get the object's values and nothing else, and cannot change them. Whoever asks notes which values the function read, and only calls it again when one of those has changed (`src/sim/answers.h`). So the result may depend on nothing else, such as a variable that the script keeps.
+- The client has its own copy of the scripts for looks (`src/client/looks.cpp`), so drawing cannot affect the simulation. The simulation and servers never call `get_look`.
+- It says what to show, not how each frame looks. The client moves objects smoothly between ticks itself.
 - Held objects are not drawn. An object without a look only has a marker.
 
 ## Markers

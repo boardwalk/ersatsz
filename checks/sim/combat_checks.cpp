@@ -22,6 +22,7 @@ namespace simcheck {
 namespace {
 
 constexpr sim::CharacterId kWho = 1;
+constexpr sim::CharacterId kOther = 2;
 constexpr double kFullHealth = 50.0;
 constexpr int kSecond = sim::kTicksPerSecond;
 
@@ -36,6 +37,19 @@ public:
         for (int tick = 0; tick < ticks; ++tick) {
             simulation_.step({{kWho, input}}, {.characters_collide = true});
         }
+    }
+    void add_other(world::Vec3 offset) {
+        simulation_.add_character(kOther, world::normalize(get_place(offset)));
+    }
+    // Both characters hold it, for one tick.
+    void push_both(std::string_view name) {
+        step(1);
+        const sim::Input input = sim::make_input({name});
+        simulation_.step({{kWho, input}, {kOther, input}}, {.characters_collide = true});
+    }
+    void drop(sim::ObjectId object) {
+        static_cast<void>(
+            simulation_.send_request(kWho, "drop", {{"object", sim::ObjectRef{.id = object}}}));
     }
     // Holds it for one tick.
     void push_button(std::string_view name) {
@@ -78,6 +92,16 @@ public:
             }
         }
         return std::nullopt;
+    }
+    // The amount in each pile of coins that someone holds.
+    [[nodiscard]] std::vector<double> get_coins(sim::ObjectId holder) const {
+        std::vector<double> amounts;
+        for (const sim::ObjectInfo& each : simulation_.get_objects()) {
+            if (each.kind == "coins" && each.owner == holder) {
+                amounts.push_back(get_number(each.id, "amount"));
+            }
+        }
+        return amounts;
     }
     // The distance of the baddie from an offset, or -1 without a baddie.
     [[nodiscard]] float measure_baddie(world::Vec3 from) const {
@@ -245,6 +269,79 @@ void check_dead_baddie(Expect& expect) {
     expect(!arena.find_baddie(true), "a dead baddie does not go");
 }
 
+void check_loot(Expect& expect) {
+    using Amounts = std::vector<double>;
+    Arena arena;
+    const auto can_use = [&] {
+        return arena.get_simulation().find_usable_object(kWho).has_value();
+    };
+    arena.add_object("baddie", {1.5F, 0.0F, 0.0F}, {{"walks", true}});
+    arena.step(5);
+    expect(arena.find_baddie().has_value() && !can_use(), "a living baddie can be used");
+    arena.push_button(sim::kUseControl);
+    arena.step(5);
+    expect(arena.get_coins(kWho).empty(), "a living baddie gives its coins away");
+    static_cast<void>(arena.count_swings_to_kill());
+    arena.step(5);
+    const std::optional<sim::ObjectInfo> body = arena.find_baddie(true);
+    expect(body && arena.get_coins(body->id) == Amounts{5.0} && can_use(),
+           "a dead baddie has no coins to take");
+    arena.push_button(sim::kUseControl);
+    arena.step(5);
+    expect(body && arena.get_coins(kWho) == Amounts{5.0} && arena.get_coins(body->id).empty(),
+           "a dead baddie does not hand over its coins");
+    expect(!can_use(), "an empty body can be used");
+    arena.add_object("coins", {0.5F, 0.0F, 0.0F}, {{"amount", 3.0}});
+    arena.step(5);
+    arena.push_button(sim::kUseControl);
+    arena.step(5);
+    expect(arena.get_coins(kWho) == Amounts{8.0} && arena.get_coins(0).empty(),
+           "coins from the ground do not join the pile that a character has");
+    for (const sim::ObjectInfo& held : arena.get_simulation().get_held_objects(kWho)) {
+        arena.drop(held.id);
+    }
+    arena.step(5);
+    expect(arena.get_coins(kWho).empty() && arena.get_coins(0) == Amounts{8.0},
+           "a character cannot drop its coins");
+    arena.push_button(sim::kUseControl);
+    arena.step(5);
+    expect(arena.get_coins(kWho) == Amounts{8.0} && arena.get_coins(0).empty(),
+           "a character cannot pick up the coins that it dropped");
+}
+
+// Two characters loot one body in the same tick.
+void check_shared_loot(Expect& expect) {
+    Arena arena;
+    arena.add_object("baddie", {1.5F, 0.0F, 0.0F}, {{"walks", true}});
+    arena.step(5);
+    static_cast<void>(arena.count_swings_to_kill());
+    arena.add_other({0.0F, 0.0F, -0.75F});
+    arena.step(5);
+    const std::optional<sim::ObjectInfo> body = arena.find_baddie(true);
+    expect(body && arena.get_simulation().find_usable_object(kWho) == body->id &&
+               arena.get_simulation().find_usable_object(kOther) == body->id,
+           "two characters cannot both reach a body");
+    arena.push_both(sim::kUseControl);
+    arena.step(5);
+    std::vector<double> coins = arena.get_coins(kWho);
+    coins.append_range(arena.get_coins(kOther));
+    expect(coins == std::vector<double>{5.0}, "two characters both get the coins of one body");
+}
+
+// Of two keys in reach, it is the one ahead, even if the one to the side is nearer.
+void check_choice(Expect& expect) {
+    Arena arena;
+    arena.add_object("key", {0.0F, 0.0F, 0.6F}, {{"lock", 1.0}});
+    arena.step(5);
+    const std::optional<sim::ObjectId> side = arena.get_simulation().find_usable_object(kWho);
+    expect(side && arena.get_number(*side, "lock") == 1.0, "a key to the side cannot be used");
+    arena.add_object("key", {0.9F, 0.0F, 0.0F}, {{"lock", 2.0}});
+    arena.step(5);
+    const std::optional<sim::ObjectId> ahead = arena.get_simulation().find_usable_object(kWho);
+    expect(ahead && arena.get_number(*ahead, "lock") == 2.0,
+           "a nearer key to the side is chosen over the one ahead");
+}
+
 // The time of a spawner goes on while nobody is near and it is asleep.
 void check_spawner_away(Expect& expect) {
     const world::Vec3 home(1.5F, 0.0F, 0.0F);
@@ -294,6 +391,9 @@ bool check_combat() {
     check_healing(expect);
     check_baddie_life(expect);
     check_dead_baddie(expect);
+    check_loot(expect);
+    check_shared_loot(expect);
+    check_choice(expect);
     check_spawner_away(expect);
     check_sight(expect);
     return expect.is_good();

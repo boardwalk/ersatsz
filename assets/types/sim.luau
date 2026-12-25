@@ -124,9 +124,10 @@ export type Sim = {
     read get_world_time: (self: Sim) -> number,
     -- Returns the offset in metres from one place to another.
     read get_place_offset: (self: Sim, from: Place, to: Place) -> vector,
-    -- Returns true if the object's kind has a `used` function.
-    read is_usable: (self: Sim, object: Handle) -> boolean,
-    -- Runs the object's `used` function as a turn of its own, with the object whose
+    -- Returns how far away the object can be used from, in metres, or nil if it cannot
+    -- be used now. Its kind says so (`get_use_reach`).
+    read get_use_reach: (self: Sim, object: Handle) -> number?,
+    -- Runs the object's `use` function as a turn of its own, with the object whose
     -- turn it is as the user.
     read use: (self: Sim, object: Handle, with: Handle?) -> (),
     -- Sends a message to another object, for its next turn. It may never be read.
@@ -150,14 +151,21 @@ export type Kind<Carrying = {}> = {
     -- Runs every tick for each object of the kind that lies in the world.
     step: ((self: Self<Carrying>, sim: Sim) -> ())?,
     -- Runs when another object uses this one (`sim:use`). `with` is another
-    -- object that the user chose to use it with. Without this function, the
-    -- object cannot be used.
-    used: ((self: Self<Carrying>, sim: Sim, who: Object, with: Object?) -> ())?,
-    -- Returns what the object looks like, from its values, which it cannot
-    -- change. Only the program that draws calls it, and again only when a value
-    -- that it read has changed.
+    -- object that the user chose to use it with. It may do nothing.
+    use: ((self: Self<Carrying>, sim: Sim, who: Object, with: Object?) -> ())?,
+
+    -- The `get_` functions return something about an object from its values,
+    -- which they cannot change. They are only called again when a value that
+    -- they read has changed.
+
+    -- Returns how far away the object can be used from, in metres, or nil if it
+    -- is no use now. Without this function, it is 1.75 for a kind with `use`.
+    -- Characters prefer objects with a longer reach.
+    get_use_reach: ((self: Carrying) -> number?)?,
+    -- Returns what the object looks like. Only the program that draws calls it.
     -- Without this function, only a marker shows the object.
-    look: ((self: Carrying) -> Look)?,
+    get_look: ((self: Carrying) -> Look)?,
+
     -- What a character's player can ask of it, by name (`sim:get_requests`).
     -- They come from other machines, so anything not declared is ignored.
     requests: { [string]: RequestValues }?,

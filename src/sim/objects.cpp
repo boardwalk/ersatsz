@@ -150,21 +150,22 @@ public:
         return find_body();
     }
 
-    [[nodiscard]] bool is_usable(ObjectId id) const override {
+    [[nodiscard]] std::optional<float> get_use_reach(ObjectId id) const override {
         const Object* object = find_visible(id);
-        const auto kind =
-            object != nullptr ? objects_.kinds_.find(object->kind) : objects_.kinds_.end();
-        return kind != objects_.kinds_.end() && kind->second->is_usable();
+        const Kind* kind = object != nullptr ? objects_.find_kind(*object) : nullptr;
+        return kind != nullptr ? objects_.use_reaches_.ask(id, *kind, object->values)
+                               : std::nullopt;
     }
 
     void use(ObjectId id, ObjectId with) override {
-        if (!is_usable(id)) {
+        const Object* used = find_visible(id);
+        const Kind* kind = used != nullptr ? objects_.find_kind(*used) : nullptr;
+        if (kind == nullptr) {
             return;
         }
-        const Object* used = objects_.find_object(id);
         const world::Position* place = objects_.find_position(*used);
         ObjectTurn turn(objects_, get_column(*place), used, place);
-        objects_.kinds_.find(used->kind)->second->use(turn, self_, with);
+        kind->use(turn, self_, with);
     }
 
     void set_value(std::string_view name, Value value) override {
@@ -595,9 +596,8 @@ void Objects::send_to_partition(const world::Position& position, std::string nam
 
 bool Objects::send_request(ObjectId id, std::string name, Values values) {
     const Object* object = find_character(id);
-    const auto kind = object != nullptr ? kinds_.find(object->kind) : kinds_.end();
-    if (kind == kinds_.end() ||
-        !is_valid_request(kind->second->get_request_types(), name, values)) {
+    const Kind* kind = object != nullptr ? find_kind(*object) : nullptr;
+    if (kind == nullptr || !is_valid_request(kind->get_request_types(), name, values)) {
         return false;
     }
     object_messages_.push_back({
@@ -743,6 +743,11 @@ const Object* Objects::find_object(ObjectId id) const {
 
 Object* Objects::find_object(ObjectId id) {
     return const_cast<Object*>(std::as_const(*this).find_object(id)); // NOLINT
+}
+
+const Kind* Objects::find_kind(const Object& object) const {
+    const auto found = kinds_.find(object.kind);
+    return found != kinds_.end() ? found->second.get() : nullptr;
 }
 
 const Object* Objects::find_character(ObjectId id) const {
@@ -984,10 +989,9 @@ void Objects::take_turns(std::uint64_t tick, std::map<ObjectId, Controls> contro
             partition_kind->second->step(turn);
         }
         for (const Object& object : columns_[column].objects) {
-            const auto kind = kinds_.find(object.kind);
-            if (kind != kinds_.end()) {
+            if (const Kind* kind = find_kind(object)) {
                 ObjectTurn turn(*this, column, &object, &object.position);
-                kind->second->step(turn);
+                kind->step(turn);
             }
         }
     }
@@ -1013,6 +1017,7 @@ void Objects::end_tick() {
     request_inboxes_.clear();
     partition_inboxes_.clear();
     controls_.clear();
+    use_reaches_.forget_unasked();
 }
 
 std::vector<std::pair<ObjectId, world::Position>> Objects::find_walkers() const {
@@ -1133,14 +1138,6 @@ std::vector<ObjectInfo> Objects::get_held_objects(ObjectId holder) const {
 const Value* Objects::get_value(ObjectId id, std::string_view name) const {
     const Object* found = find_object(id);
     return found != nullptr ? find_value(found->values, name) : nullptr;
-}
-
-bool is_look_current(const Look& look, const Values& values) {
-    return std::ranges::all_of(look.read_values, [&](const auto& read) {
-        const Value* now = find_value(values, read.first);
-        return now != nullptr ? *now == read.second
-                              : std::holds_alternative<std::monostate>(read.second);
-    });
 }
 
 const Values* Objects::get_values(ObjectId id) const {

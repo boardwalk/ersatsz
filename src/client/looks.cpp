@@ -23,28 +23,19 @@ render::Quat make_turn(world::Vec3 way) {
 Looks::Looks() : kinds_(game::load_kinds()) {}
 
 void Looks::update(const sim::Simulation& simulation) {
-    updates_ += 1;
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
-        if (object.owner != 0) {
-            continue;
-        }
-        const auto [found, is_new] = known_.try_emplace(object.id);
-        Known& known = found->second;
-        known.update = updates_;
-        const sim::Values* values = simulation.get_values(object.id);
-        if (values == nullptr ||
-            (!is_new && (!known.look || sim::is_look_current(*known.look, *values)))) {
-            continue;
-        }
         const auto kind = kinds_.find(object.kind);
-        known.look = kind != kinds_.end() ? kind->second->get_look(*values) : std::nullopt;
+        const sim::Values* values = simulation.get_values(object.id);
+        if (object.owner == 0 && kind != kinds_.end() && values != nullptr) {
+            static_cast<void>(looks_.ask(object.id, *kind->second, *values));
+        }
     }
-    std::erase_if(known_, [&](const auto& each) { return each.second.update != updates_; });
+    looks_.forget_unasked();
 }
 
 const sim::Look* Looks::find_look(sim::ObjectId object) const {
-    const auto found = known_.find(object);
-    return found != known_.end() && found->second.look ? &*found->second.look : nullptr;
+    const std::optional<sim::Look>* const look = looks_.find(object);
+    return look != nullptr && *look ? &**look : nullptr;
 }
 
 std::vector<render::Instance> create_look_instances(const StageState& state, const sim::Look* look,

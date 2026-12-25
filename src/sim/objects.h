@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim/answers.h"
 #include "sim/object.h"
 #include "world/level.h"
 
@@ -243,6 +244,8 @@ private:
 
     [[nodiscard]] const Object* find_object(ObjectId id) const;
     [[nodiscard]] Object* find_object(ObjectId id);
+    // Returns null for an unknown kind.
+    [[nodiscard]] const Kind* find_kind(const Object& object) const;
     [[nodiscard]] const Object* find_character(ObjectId id) const;
     [[nodiscard]] const world::Position* find_position(const Object& object) const;
     [[nodiscard]] bool is_present(ObjectId id) const;
@@ -272,6 +275,7 @@ private:
     void unload_column(world::Sector column);
 
     Kinds kinds_;
+    Answers<std::optional<float>> use_reaches_{&Kind::get_use_reach};
     // Used until set_storage is called.
     std::unique_ptr<ColumnStorage> own_storage_;
     ColumnStorage* storage_;

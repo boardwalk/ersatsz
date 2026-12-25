@@ -27,14 +27,14 @@ local function find_key(self: Door, sim: types.Sim, who: types.Object): types.Ob
 end
 
 local door: types.Kind<Door> = {
-    used = function(self, sim, who, with)
+    use = function(self, sim, who, with)
         local key = with or find_key(self, sim, who)
         if key and is_matching_key(self, key) then
             sim:destroy(key)
             sim:destroy(self)
         end
     end,
-    look = function(self)
+    get_look = function(self)
         return looks.make_box(self.box, looks.get_lock_color(self.lock))
     end,
 }

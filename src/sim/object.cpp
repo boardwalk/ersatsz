@@ -55,6 +55,14 @@ bool is_valid_value(const Value& value, ValueType type) {
 
 } // namespace
 
+bool is_current(const Values& read_values, const Values& values) {
+    return std::ranges::all_of(read_values, [&](const auto& read) {
+        const Value* now = find_value(values, read.first);
+        return now != nullptr ? *now == read.second
+                              : std::holds_alternative<std::monostate>(read.second);
+    });
+}
+
 bool is_valid_request(const RequestTypes& types, std::string_view name, const Values& values) {
     const auto request = types.find(name);
     if (request == types.end() || values.size() != request->second.size()) {
