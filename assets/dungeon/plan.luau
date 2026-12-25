@@ -155,6 +155,7 @@ local function count_passages(plan: Plan, room: number): number
     end
     return count
 end
+plans.count_passages = count_passages
 
 -- Checks the goal, the doors and the keys, but not if the plan can be solved.
 local function is_well_formed(plan: Plan): boolean

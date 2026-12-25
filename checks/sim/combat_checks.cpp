@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -37,6 +39,11 @@ public:
         for (int tick = 0; tick < ticks; ++tick) {
             simulation_.step({{kWho, input}}, {.characters_collide = true});
         }
+    }
+    // Lets world time pass, as while the world is closed.
+    void wait(int ticks) {
+        simulation_.set_tick(simulation_.get_tick() + static_cast<std::uint64_t>(ticks));
+        step(2);
     }
     void add_other(world::Vec3 offset) {
         simulation_.add_character(kOther, world::normalize(get_place(offset)));
@@ -284,28 +291,28 @@ void check_loot(Expect& expect) {
     static_cast<void>(arena.count_attacks_to_kill());
     arena.step(5);
     const std::optional<sim::ObjectInfo> body = arena.find_baddie(true);
-    expect(body && arena.get_coins(body->id) == Amounts{5.0} && can_use(),
+    expect(body && arena.get_coins(body->id) == Amounts{1.0} && can_use(),
            "a dead baddie has no coins to take");
     arena.push_button(sim::kUseControl);
     arena.step(5);
-    expect(body && arena.get_coins(kWho) == Amounts{5.0} && arena.get_coins(body->id).empty(),
+    expect(body && arena.get_coins(kWho) == Amounts{1.0} && arena.get_coins(body->id).empty(),
            "a dead baddie does not hand over its coins");
     expect(!can_use(), "an empty body can be used");
     arena.add_object("coins", {0.5F, 0.0F, 0.0F}, {{"amount", 3.0}});
     arena.step(5);
     arena.push_button(sim::kUseControl);
     arena.step(5);
-    expect(arena.get_coins(kWho) == Amounts{8.0} && arena.get_coins(0).empty(),
+    expect(arena.get_coins(kWho) == Amounts{4.0} && arena.get_coins(0).empty(),
            "coins from the ground do not join the pile that a character has");
     for (const sim::ObjectInfo& held : arena.get_simulation().get_held_objects(kWho)) {
         arena.drop(held.id);
     }
     arena.step(5);
-    expect(arena.get_coins(kWho).empty() && arena.get_coins(0) == Amounts{8.0},
+    expect(arena.get_coins(kWho).empty() && arena.get_coins(0) == Amounts{4.0},
            "a character cannot drop its coins");
     arena.push_button(sim::kUseControl);
     arena.step(5);
-    expect(arena.get_coins(kWho) == Amounts{8.0} && arena.get_coins(0).empty(),
+    expect(arena.get_coins(kWho) == Amounts{4.0} && arena.get_coins(0).empty(),
            "a character cannot pick up the coins that it dropped");
 }
 
@@ -325,7 +332,35 @@ void check_shared_loot(Expect& expect) {
     arena.step(5);
     std::vector<double> coins = arena.get_coins(kWho);
     coins.append_range(arena.get_coins(kOther));
-    expect(coins == std::vector<double>{5.0}, "two characters both get the coins of one body");
+    expect(coins == std::vector<double>{1.0}, "two characters both get the coins of one body");
+}
+
+// Two characters open a chest in the same tick, and one opens it again later.
+void check_chest(Expect& expect) {
+    Arena arena;
+    arena.add_object("chest", {1.2F, 0.0F, -0.5F}, {{"box", world::Vec3(1.0F, 0.75F, 1.0F)}});
+    arena.add_other({0.0F, 0.0F, -0.75F});
+    arena.step(5);
+    const auto can_use = [&] {
+        return arena.get_simulation().find_usable_object(kWho).has_value();
+    };
+    const auto count_coins = [&] {
+        std::vector<double> coins = arena.get_coins(kWho);
+        coins.append_range(arena.get_coins(kOther));
+        return std::accumulate(coins.begin(), coins.end(), 0.0);
+    };
+    expect(can_use() && count_coins() == 0.0, "a full chest cannot be opened");
+    arena.push_both(sim::kUseControl);
+    arena.step(5);
+    expect(count_coins() == 20.0 && !can_use(),
+           "a chest does not give its coins once, and is empty then");
+    arena.wait(599 * kSecond);
+    expect(!can_use(), "a chest fills up too soon");
+    arena.wait(kSecond);
+    expect(can_use(), "a chest does not fill up after ten minutes");
+    arena.push_button(sim::kUseControl);
+    arena.step(5);
+    expect(count_coins() == 40.0, "a chest that filled up does not give its coins again");
 }
 
 // Of two keys in reach, it is the one ahead, even if the one to the side is nearer.
@@ -393,6 +428,7 @@ bool check_combat() {
     check_dead_baddie(expect);
     check_loot(expect);
     check_shared_loot(expect);
+    check_chest(expect);
     check_choice(expect);
     check_spawner_away(expect);
     check_sight(expect);

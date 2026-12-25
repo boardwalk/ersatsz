@@ -33,7 +33,7 @@ local SIGHT_RADIUS = 0.1
 
 local MAX_HEALTH = 30 -- three hits
 local BODY_STAYS = 180 -- seconds of world time
-local COINS = 5
+local COINS = 1
 local LOOT_REACH = 1.75 -- metres
 
 local function is_target(other: types.Object): boolean

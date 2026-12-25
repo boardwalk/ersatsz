@@ -63,6 +63,7 @@ Rooms are designed by hand (`rooms.luau`), in cells from the north-west corner o
 - **Paths:** the cells that lead from each doorway to the hub, a place to stand in the room. They cross whatever the room has in it, and must work in both directions.
 - **Keys:** cells where a key can lie, which can be reached in a straight line from the hub.
 - **Spawners:** cells where a spawner of baddies can be. Each room but the start gets at least one, and the seed decides how many of the rest are used.
+- **Chest:** the place of the chest in a goal room, beside the exit. Other rooms have none in their design: a chest stands in each dead end without a key, where the first key would lie.
 - **Gold path:** for a goal room, the cells from the hub to the plinth where the exit stands.
 
 ## Outside the envelope

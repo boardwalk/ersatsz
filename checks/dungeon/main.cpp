@@ -136,7 +136,13 @@ struct MadeChecks {
     bool way_out = true;
     bool locks = true;
     bool spawners = true;
+    bool chests = true;
 };
+
+bool is_good(const MadeChecks& found) {
+    return found.pieces && found.spaces && found.apart && found.placed && found.hollow &&
+           found.circuit && found.way_out && found.locks && found.spawners && found.chests;
+}
 
 // The portal must stand in open air where the gold was, a metre before the last
 // place, and lead to clear ground outside.
@@ -236,15 +242,14 @@ void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) 
     };
     std::vector<double> numbers;
     for (const world::LevelObject& content : dungeon.objects) {
-        if (content.kind == "portal" || content.kind == "spawner") {
+        if (content.kind != "lock") {
             continue;
         }
         const auto* number = find_object_value<double>(content, "lock");
         const auto* size = find_object_value<Vec3>(content, "door_size");
         const auto* into = find_object_value<Vec3>(content, "into");
         const auto* key_offset = find_object_value<Vec3>(content, "key_offset");
-        if (content.kind != "lock" || number == nullptr || size == nullptr || into == nullptr ||
-            key_offset == nullptr) {
+        if (number == nullptr || size == nullptr || into == nullptr || key_offset == nullptr) {
             found.locks = false;
             continue;
         }
@@ -273,6 +278,42 @@ void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) 
     found.locks = found.locks && numbers == locks;
 }
 
+// Returns the number of chests, or nothing if one is in the wrong place. The goal
+// is the second space and has one, and no other room has a chest and a key.
+std::optional<std::size_t> count_chests(const dungeon::GeneratedDungeon& made) {
+    const world::Level& dungeon = made.level;
+    std::vector<std::size_t> rooms_with_chest;
+    std::vector<std::size_t> rooms_with_key;
+    const auto find_room = [&](const Position& at) {
+        const auto found = std::ranges::find_if(
+            dungeon.spaces, [&](const world::Space& space) { return world::is_inside(space, at); });
+        return static_cast<std::size_t>(found - dungeon.spaces.begin());
+    };
+    for (const world::LevelObject& content : dungeon.objects) {
+        if (const auto* offset = find_object_value<Vec3>(content, "key_offset")) {
+            rooms_with_key.push_back(
+                find_room(world::add_offset(content.position, *offset + Vec3(0.0F, 0.8F, 0.0F))));
+        }
+        const auto* size = find_object_value<Vec3>(content, "box");
+        if (content.kind != "chest" || size == nullptr) {
+            continue;
+        }
+        const Position middle = world::add_offset(content.position, *size * 0.5F);
+        const Position below = world::add_offset(middle, {0.1F, -(size->y * 0.5F) - 0.25F, 0.1F});
+        if (count_solid_at(dungeon, middle) != 0 || count_solid_at(dungeon, below) != 1) {
+            return std::nullopt;
+        }
+        rooms_with_chest.push_back(find_room(middle));
+    }
+    const bool right = std::ranges::count(rooms_with_chest, 1U) == 1 &&
+                       std::ranges::none_of(rooms_with_chest, [&](std::size_t room) {
+                           return room == 0 || room >= made.room_names.size() ||
+                                  std::ranges::count(rooms_with_chest, room) != 1 ||
+                                  std::ranges::contains(rooms_with_key, room);
+                       });
+    return right ? std::optional(rooms_with_chest.size()) : std::nullopt;
+}
+
 // Returns true if every room but the start has a spawner. The spaces begin with
 // the rooms, and the start is the first.
 bool has_spawners(const dungeon::GeneratedDungeon& made) {
@@ -288,6 +329,12 @@ bool has_spawners(const dungeon::GeneratedDungeon& made) {
         }
     }
     return true;
+}
+
+void check_made_objects(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
+    check_made_locks(made, found);
+    found.spawners = found.spawners && has_spawners(made);
+    found.chests = found.chests && count_chests(made).has_value();
 }
 
 // Prints what a script in checks/dungeon found, which it returns as a list.
@@ -414,16 +461,13 @@ void check_made_envelopes() {
         for (std::uint64_t seed = 1; seed <= 12; ++seed) {
             const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(seed, other);
             check_made(made, found);
-            check_made_locks(made, found);
-            found.spawners = found.spawners && has_spawners(made);
+            check_made_objects(made, found);
             most_rooms = std::max(most_rooms, made.room_names.size());
             least_rooms = std::min(least_rooms, made.room_names.size());
             fitted = fitted && made.attempt < 24 * 8;
         }
     }
-    expect(fitted && found.pieces && found.spaces && found.apart && found.placed && found.hollow &&
-               found.circuit && found.way_out && found.locks && found.spawners,
-           "envelopes of other shapes give valid dungeons");
+    expect(fitted && is_good(found), "envelopes of other shapes give valid dungeons");
     expect(least_rooms == 2 && most_rooms > 8, "a larger envelope gives a larger dungeon");
     const auto refused = [](Cell size) {
         try {
@@ -462,12 +506,13 @@ void check_made_dungeons() {
     MadeChecks found;
     int refitted = 0;
     int stacked = 0;
+    int with_more_chests = 0;
     for (std::uint64_t seed = 1; seed <= 64; ++seed) {
         const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(
             seed, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
         check_made(made, found);
-        check_made_locks(made, found);
-        found.spawners = found.spawners && has_spawners(made);
+        check_made_objects(made, found);
+        with_more_chests += count_chests(made).value_or(0) > 1 ? 1 : 0;
         stacked += has_one_over_another(made.level) ? 1 : 0;
         refitted += made.attempt < 24 ? 0 : 1;
     }
@@ -482,6 +527,8 @@ void check_made_dungeons() {
     expect(found.way_out, "the gold is a way out, to a place to stand on the field");
     expect(found.locks, "each lock has a door in a passage and a key on a floor");
     expect(found.spawners, "every room of a dungeon but the first has a spawner");
+    expect(found.chests && with_more_chests > 5 && with_more_chests < 64,
+           "a dungeon has a chest at its goal, and some have more, in rooms without a key");
     expect(refitted <= 3, "nearly every dungeon has a layout for its first plan");
     expect(stacked > 0 && stacked < 64,
            "some dungeons have one space above another, and some do not");

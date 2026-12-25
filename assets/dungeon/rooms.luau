@@ -34,6 +34,8 @@ export type Design = {
     spawners: { vector },
     -- Only for goal rooms: from the hub to the foot of the plinth.
     gold_path: { vector }?,
+    -- The place of its chest. Without it, a chest goes where the first key would.
+    chest: vector?,
     can_be_start: boolean,
 }
 
@@ -116,6 +118,7 @@ local function make_dais(): Design
     table.remove(design.doorways, 1)
     design.keys = {}
     design.gold_path = { cell(26, 0, 20) }
+    design.chest = cell(26, 0, 15)
     design.can_be_start = false
     return design
 end
@@ -165,7 +168,8 @@ local function make_pit(): Design
     }
 end
 
--- Three pillars, each higher than the last, with the goal on top.
+-- Three pillars, each higher than the last, with the goal on top and a chest on a
+-- ledge beside it.
 local function make_pillars(): Design
     local hub = cell(16, 0, 20)
     return {
@@ -175,7 +179,7 @@ local function make_pillars(): Design
         parts = {
             make_block(cell(24, 0, 25), cell(28, 2, 29)),
             make_block(cell(24, 0, 18), cell(28, 4, 22)),
-            make_block(cell(24, 0, 11), cell(28, 5, 15)),
+            make_block(cell(24, 0, 11), cell(31, 5, 15)),
         },
         doorways = {
             { sill = cell(20, 0, 31), side = "south", takes_drop = false, path = { cell(20, 0, 29), hub } },
@@ -186,6 +190,7 @@ local function make_pillars(): Design
         keys = {},
         spawners = { cell(14, 0, 16), cell(14, 0, 25) },
         gold_path = { cell(20, 0, 27), cell(26, 2, 27), cell(26, 4, 20), cell(26, 5, 13) },
+        chest = cell(30, 5, 13),
         can_be_start = false,
     }
 end
@@ -264,6 +269,7 @@ function rooms.rotate(design: Design): Design
     rotated.hub = rotate(design.hub)
     rotated.keys = rotate_all(design.keys)
     rotated.spawners = rotate_all(design.spawners)
+    rotated.chest = if design.chest then rotate(design.chest) else nil
     rotated.gold_path = if design.gold_path then rotate_all(design.gold_path) else nil
     return rotated
 end

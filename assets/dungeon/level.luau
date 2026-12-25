@@ -21,6 +21,7 @@ local RAMP_LENGTH = 2 * lattice.FLOOR_CELLS
 local PLINTH_HALF_WIDTH = 2
 local PLINTH_HEIGHT = 1
 local DOOR_THICKNESS = 1
+local CHEST_SIZE = vector.create(2, 1.5, 2)
 
 local function get_origin(room: layouts.PlacedRoom): vector
     return room.spot * lattice.SPOT_CELLS
@@ -210,6 +211,22 @@ local function add_spawners(level: types.Level, layout: Layout, chance: types.Ch
     end
 end
 
+-- Adds a chest in the goal room, and in each dead end without a key.
+local function add_chests(level: types.Level, plan: Plan, layout: Layout)
+    for index = plans.START + 1, #layout.rooms do
+        local room = layout.rooms[index]
+        local is_dead_end = plans.count_passages(plan, index) == 1 and not table.find(plan.keys, index)
+        local cell = room.design.chest or room.design.keys[1]
+        if is_dead_end and cell then
+            table.insert(level.objects, {
+                kind = "chest",
+                at = get_origin(room) + cell - vector.create(CHEST_SIZE.x / 2, 0, CHEST_SIZE.z / 2),
+                values = { box = CHEST_SIZE * lattice.CELL_METRES },
+            })
+        end
+    end
+end
+
 -- Adds the exit on its plinth, and the way to it from the hub. Returns the way
 -- through it.
 local function add_exit(level: types.Level, design: Design, origin: vector): vector
@@ -340,6 +357,7 @@ function levels.make(
     local key_cells = get_key_cells(plan, layout)
     add_locks(level, plan, passages, key_cells)
     add_spawners(level, layout, chance)
+    add_chests(level, plan, layout)
     add_circuit(level, plan, layout, passages, key_cells)
     add_barriers(level, plan, passages)
     return level

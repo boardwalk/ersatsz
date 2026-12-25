@@ -92,6 +92,10 @@ bool check_looks() {
     const std::optional<sim::Look> dead = get_look("baddie", {{"health", 0.0}});
     expect(baddie && hurt && dead && hurt->parts == baddie->parts && dead->parts != baddie->parts,
            "a dead baddie does not look different from a living one");
+    const std::optional<sim::Look> full = get_look("chest", {{"box", box}});
+    const std::optional<sim::Look> empty = get_look("chest", {{"box", box}, {"full_at", 9.0}});
+    expect(full && empty && full->parts != empty->parts,
+           "an empty chest does not look different from a full one");
     expect(!get_look("spawner"), "a spawner has a look, so no marker shows it");
     check_answers(expect);
     return expect.is_good();

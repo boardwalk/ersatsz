@@ -123,6 +123,25 @@ local function has_valid_boxes(design)
     return #design.air > 0
 end
 
+-- A chest is two cells wide, and must stand clear of the plinth of the exit.
+local function has_valid_chest(design)
+    local chest = design.chest or design.keys[1]
+    if not chest then
+        return false
+    end
+    for _, corner in { vector.zero, vector.create(-1, 0, 0), vector.create(0, 0, -1), vector.create(-1, 0, -1) } do
+        if not can_stand_at(design, chest + corner) then
+            return false
+        end
+    end
+    local gold = design.gold_path and design.gold_path[#design.gold_path]
+    if not gold then
+        return true
+    end
+    local away = vector.abs(chest - gold)
+    return chest.y == gold.y and math.max(away.x, away.z) >= 3 and vector.magnitude(away) <= 6
+end
+
 local function has_valid_places(design)
     for _, key in design.keys do
         if key.y ~= design.hub.y then
@@ -135,6 +154,7 @@ local function has_valid_places(design)
         and can_stand_at_all(design, design.keys)
         and can_stand_at_all(design, design.spawners)
         and can_stand_at_all(design, design.gold_path or {})
+        and has_valid_chest(design)
 end
 
 local function is_same_design(a, b)

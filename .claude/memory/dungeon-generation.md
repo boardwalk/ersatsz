@@ -1,6 +1,6 @@
 ---
 name: dungeon-generation
-description: "2026-12-25: dungeons are to be more interesting; their generation is in Luau (assets/dungeon), made in the background on request, only the seed and the attempt that worked are saved; everything placed is to come back by itself (keys and doors built, decay and forgetting columns next), then the chest, then layouts and rooms with the user"
+description: "2026-12-25: dungeons are to be more interesting; their generation is in Luau (assets/dungeon), made in the background on request, only the seed and the attempt that worked are saved; everything placed comes back by itself, drops decay, chests; all built; next are layouts and rooms with the user"
 metadata:
   type: project
 ---
@@ -30,6 +30,8 @@ metadata:
 
 **Step 3 built the same day, forgetting columns** (docs/saved-world.md, Forgetting). The host sends a site's objects again to a column that is "bare" (new or forgotten) when a player comes near. Found while building: columns are forgotten one by one, so a maker (lock, spawner) can be new while its old key or baddie lies in the next column; what they make knows its maker and goes with it (`shared/made.luau`). World format 25.
 
-**Next, in order:** the chest (20 coins straight into the pile, baddies down to 1, one beside the exit and one in each dead end without a key, refills after 10 minutes); then layouts and rooms, to be talked through with the user first.
+**Step 4 built the same day, the chest** (docs/simulation.md): 20 coins straight into the pile, baddies down to 1, one beside the exit and one in each dead end without a key, full again after 10 minutes. The places were my proposal. In 64 dungeons: 1.5 chests each on average, and 38 have only the one at the exit, because few dead ends are without a key.
+
+**Next:** layouts and rooms, to be talked through with the user first.
 
 See [[game-planner]], [[placements]], [[work-out-of-frames]].
