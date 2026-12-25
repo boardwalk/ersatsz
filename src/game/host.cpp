@@ -3,6 +3,7 @@
 #include "assets/assets.h"
 #include "chance/chance.h"
 #include "game/object_messages.h"
+#include "game/world_time.h"
 #include "land/map.h"
 #include "logging/logging.h"
 #include "places/encoding.h"
@@ -35,12 +36,13 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 19;
+constexpr std::uint64_t kFormat = 20;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
 constexpr std::string_view kFormatKey = "world/format";
 constexpr std::string_view kObjectsKey = "world/objects";
+constexpr std::string_view kTimeKey = "world/time";
 constexpr std::string_view kSitePrefix = "site/";
 constexpr std::string_view kSiteColumnPrefix = "column_site/";
 constexpr std::string_view kNextSiteKey = "world/next_site";
@@ -188,6 +190,11 @@ bool read_world(WorldState& state) {
     state.places->set_storage(*state.stored_sites);
     if (const std::optional<std::string> bytes = state.store->get(kObjectsKey)) {
         good = good && read_record(*bytes, state.objects.emplace());
+    }
+    if (const std::optional<std::string> bytes = state.store->get(kTimeKey)) {
+        SavedTime time;
+        good = good && read_record(*bytes, time);
+        state.tick = get_tick_now(time);
     }
     // A new world has no number yet.
     const std::optional<std::string> realm = state.store->get(account::kRealmKey);
@@ -436,6 +443,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     }
     // The messages below create nothing that a saved world already has.
     if (world_) {
+        simulation_->set_tick(world_->tick);
         if (const std::optional<sim::ObjectsState> kept = std::exchange(world_->objects, {})) {
             simulation_->restore_objects(*kept);
         }
@@ -1213,6 +1221,7 @@ void Host::save() {
         }
     }
     batch.put(std::string(kNextSiteKey), encode_record(world_->places->get_next_number()));
+    batch.put(std::string(kTimeKey), encode_record(make_saved_time(simulation_->get_tick())));
     batch.put(std::string(kObjectsKey),
               encode_record(sim::unload_columns(simulation_->save().objects)));
     columns_->save(batch, simulation_->get_column_contents(), lost);

@@ -82,6 +82,7 @@ CLOCK_READS = {
         "src/client/hosts.cpp",
         "src/client/host_connection.cpp",
     ),
+    r"\btiming::get_calendar_seconds\b": ("src/game/world_time.h",),
 }
 
 

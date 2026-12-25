@@ -76,6 +76,7 @@ public:
     Turn& operator=(Turn&&) = delete;
 
     [[nodiscard]] virtual ObjectId get_self() const = 0;
+    [[nodiscard]] virtual std::uint64_t get_tick() const = 0;
 
     // Sees this partition and the ones next to it.
     [[nodiscard]] virtual std::optional<ObjectInfo> find_object(ObjectId id) const = 0;

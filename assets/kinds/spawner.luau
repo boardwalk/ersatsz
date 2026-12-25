@@ -10,13 +10,13 @@ type Spawner = {
     site: number?,
     -- The last one that it made.
     made: types.Object?,
-    -- Ticks until the next one, once the last is gone.
-    wait: number?,
+    -- The world time of the next one, once the last is gone.
+    due: number?,
 }
 
-local WAIT = 18000 -- ticks: 5 minutes
--- Time only passes while a character is this near, in metres. Further away, what
--- it made could be asleep, which looks the same from here as being gone.
+local WAIT = 300 -- seconds of world time
+-- It only looks while a character is this near, in metres. Further away, the last
+-- one could be asleep, which looks the same from here as being gone.
 local NEAR = 100
 
 local function is_character_near(self: types.Self<Spawner>, sim: types.Sim): boolean
@@ -32,8 +32,8 @@ local spawner: types.Kind<Spawner> = {
     step = function(self, sim)
         local made = self.made
         if made and made.kind ~= nil then
-            if self.wait then
-                self.wait = nil
+            if self.due then
+                self.due = nil
             end
             return
         end
@@ -41,13 +41,14 @@ local spawner: types.Kind<Spawner> = {
         if not place or not is_character_near(self, sim) then
             return
         end
-        local wait = if made then (self.wait or WAIT) - 1 else 0
-        if wait > 0 then
-            self.wait = wait
+        if made and not self.due then
+            self.due = sim:get_world_time() + WAIT
+        end
+        if self.due and sim:get_world_time() < self.due then
             return
         end
         self.made = sim:make(self.makes, place, { walks = true, home = place, site = self.site })
-        self.wait = nil
+        self.due = nil
     end,
 }
 

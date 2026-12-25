@@ -10,6 +10,7 @@ Numbers in keys have ten digits, so that keys sort by number. Values are encoded
 | `world/realm` | The world's own random number, which is mixed into the passwords of its accounts. |
 | `world/next_site` | The number of the next site. Numbers are never reused. |
 | `world/objects` | What the simulation keeps besides the objects themselves: unused ids, and messages not handled yet (`sim::ObjectsState`). |
+| `world/time` | The world's tick, and the date when it was saved (`game::SavedTime`). |
 | `account/NAME` | An account (`account::Account`). |
 | `column/EAST/SOUTH` | The contents of a column of sectors, if it has any (`sim::ColumnContents`). Read when the column wakes. |
 | `site/N` | The placement of site N (`places::Placement`). Read when the site is first needed. |

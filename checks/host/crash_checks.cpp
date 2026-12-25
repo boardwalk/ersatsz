@@ -5,6 +5,10 @@
 #include "common/check.h"
 #include "game/host.h"
 #include "game/messages.h"
+#include "game/world_time.h"
+#include "record/cbor.h"
+#include "record/fields.h"
+#include "record/value.h"
 #include "session/server.h"
 #include "sim/ids.h"
 #include "sim/object.h"
@@ -44,8 +48,6 @@ std::optional<std::string> read_saved_player(const std::filesystem::path& keep) 
     return store ? (*store)->get("player/0000000001") : std::nullopt;
 }
 
-} // namespace
-
 void check_saving_while_playing(const std::shared_ptr<const land::MapLand>& map,
                                 const std::filesystem::path& keep) {
     std::optional<game::OpenedWorld> opened =
@@ -72,6 +74,74 @@ void check_saving_while_playing(const std::shared_ptr<const land::MapLand>& map,
     }
     expect(before.has_value() && after.has_value() && before != after,
            "a host saves its players each minute, while they play");
+}
+
+void check_world_time(const std::shared_ptr<const land::MapLand>& map,
+                      const std::filesystem::path& keep) {
+    const auto open = [&] {
+        return game::open_world(*map, {.start = {}, .save_folder = keep, .block = 4, .levels = 11});
+    };
+    constexpr std::uint64_t kPlayed = 90;
+    constexpr std::uint64_t kHour = std::uint64_t{3600} * sim::kTicksPerSecond;
+    {
+        std::optional<game::OpenedWorld> opened = open();
+        if (!opened) {
+            expect(false, "a world is made to close for a while");
+            return;
+        }
+        session::Server host(
+            game::create_host(std::move(opened->level), std::move(opened->state), map, false));
+        for (std::uint64_t tick = 0; tick < kPlayed; ++tick) {
+            host.run_tick();
+        }
+    }
+    std::uint64_t closed_at = 0;
+    {
+        // Pretend that it was closed an hour ago.
+        const auto store = store::Store::open(keep / "world");
+        const std::optional<std::string> bytes = store ? (*store)->get("world/time") : std::nullopt;
+        const std::optional<record::Value> value = bytes ? record::read_cbor(*bytes) : std::nullopt;
+        game::SavedTime time;
+        if (!value || !record::read_value(*value, time)) {
+            expect(false, "a world saves its time");
+            return;
+        }
+        closed_at = time.tick;
+        time.saved_at -= 3600;
+        store::Batch batch;
+        batch.put("world/time", record::write_cbor(record::make_value(time)));
+        (*store)->write(std::move(batch));
+    }
+    std::optional<game::OpenedWorld> again = open();
+    if (!again) {
+        expect(false, "a closed world opens again");
+        return;
+    }
+    session::Server host(
+        game::create_host(std::move(again->level), std::move(again->state), map, false));
+    const std::uint64_t now = host.get_simulation().get_tick();
+    expect(closed_at == kPlayed && now >= closed_at + kHour && now < closed_at + (2 * kHour),
+           "the time of a world goes on while it is closed");
+    // A distant client starts with a tick this high.
+    Far far(host, {.delay = 3, .jitter = 1, .loss = 0.05F, .seed = 4});
+    far.lag.get_link()->to_host.emplace_back(
+        game::Login{.seat = 1, .name = "ann", .proof = {1, 2, 3}});
+    far.lag.get_link()->to_host.emplace_back(game::Join{.seat = 1, .character = {}, .name = "Ann"});
+    for (int tick = 0; tick < 120; ++tick) {
+        far.run_both(host);
+    }
+    const session::PredictionStats stats = far.ahead.get_stats();
+    expect(far.welcomes.size() == 1 && stats.mismatches == 0 && stats.confirmed > now &&
+               stats.predicted > stats.confirmed,
+           "a distant client follows a world that has been closed");
+}
+
+} // namespace
+
+void check_saving(const std::shared_ptr<const land::MapLand>& map,
+                  const std::filesystem::path& keep) {
+    check_saving_while_playing(map, keep / "playing");
+    check_world_time(map, keep / "closed");
 }
 
 namespace {

@@ -119,6 +119,9 @@ export type Sim = {
     read get_place: (self: Sim, object: Handle) -> Place?,
     -- Returns the place at an offset in metres from another.
     read add_offset: (self: Sim, place: Place, offset: vector) -> Place,
+    -- Returns the world's time in seconds, which goes on while this object sleeps and
+    -- while the world is closed.
+    read get_world_time: (self: Sim) -> number,
     -- Returns the offset in metres from one place to another.
     read get_place_offset: (self: Sim, from: Place, to: Place) -> vector,
     -- Returns true if the object's kind has a `used` function.

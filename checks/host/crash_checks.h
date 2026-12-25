@@ -9,9 +9,10 @@
 // its characters.
 namespace hostcheck {
 
-// A host saves while the game goes on, so a crash loses at most a minute.
-void check_saving_while_playing(const std::shared_ptr<const land::MapLand>& map,
-                                const std::filesystem::path& keep);
+// A host saves while the game goes on, so a crash loses at most a minute. World
+// time goes on while a world is closed.
+void check_saving(const std::shared_ptr<const land::MapLand>& map,
+                  const std::filesystem::path& keep);
 
 // A character gets no invalid requests. One that dies goes back to its bind
 // place, however far, and a distant client stays in step.

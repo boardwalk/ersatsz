@@ -198,6 +198,25 @@ void check_baddie_life(Expect& expect) {
     expect(back >= 0.0F && back < 1.5F, "a baddie does not go home");
 }
 
+// The time of a spawner goes on while nobody is near and it is asleep.
+void check_spawner_away(Expect& expect) {
+    const world::Vec3 home(1.5F, 0.0F, 0.0F);
+    Arena arena;
+    arena.add_object("spawner", home, {{"makes", std::string("baddie")}});
+    arena.step(5);
+    static_cast<void>(arena.count_swings_to_kill());
+    arena.move_character(kFar);
+    arena.step(200 * kSecond);
+    arena.move_character({5.0F, 0.0F, 0.0F});
+    arena.step(5);
+    expect(!arena.find_baddie(), "a spawner does not wait for its time while nobody is near");
+    arena.move_character(kFar);
+    arena.step(100 * kSecond);
+    arena.move_character({5.0F, 0.0F, 0.0F});
+    arena.step(5);
+    expect(arena.find_baddie().has_value(), "a spawner's time stops while nobody is near");
+}
+
 // A closed door hides the character, until it is gone. Then the baddie goes with
 // the site of its spawner.
 void check_sight(Expect& expect) {
@@ -226,6 +245,7 @@ bool check_combat() {
     check_death(expect);
     check_healing(expect);
     check_baddie_life(expect);
+    check_spawner_away(expect);
     check_sight(expect);
     return expect.is_good();
 }

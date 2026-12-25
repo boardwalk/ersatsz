@@ -61,6 +61,19 @@ Whatever hurts goes through a shape in the physics engine, so that what hits is 
 - **Attacks.** `assets/kinds/shared/attack.luau` moves a hit shape in front of the attacker, one step a tick, for the character's swing and the baddie's strike. Each step first measures how far the way is clear, and the blade ends there, so walls and doors stop it. On a slope it follows the ground. It remembers in `attack_hurt` what it has hurt, so one attack hurts each object once.
 - A script may still measure distances for other things, such as how far a baddie sees.
 
+## Time
+
+Scripts choose between two kinds of time. The question is whether something should go on without anyone there.
+
+| | Goes on | For |
+|---|---|---|
+| **Awake time** | while the object gets turns | an enchantment, a cooldown, a lever that holds a door open |
+| **World time** | always, also while the world is closed | respawning, crops, a shop's stock, day and night |
+
+- **Awake time** is counted by the script, a turn at a time. A character's stops when its player leaves, and that of other objects when nobody is near. Held objects get no turns, so whoever holds them has to count.
+- **World time** is `sim:get_world_time()`, in seconds. Store the time when something is due, not how long is left, because a sleeping object cannot count. It is the simulation's tick, so every machine agrees on it.
+- The host saves the tick with the date (`world/time`, `src/game/world_time.h`), and adds the time that has passed when it opens the world again. After a crash, that covers the time since the last save. Without a saved world, the time starts at zero.
+
 ## Health and baddies
 
 The numbers are at the top of each script in `assets/kinds`.
@@ -68,7 +81,7 @@ The numbers are at the top of each script in `assets/kinds`.
 - **Health** is the values `health` and `max_health` (`shared/health.luau`). A character has 50, and heals after 5 seconds without harm. The interface shows it.
 - **Death.** A character without health goes to its `bind_place` with full health and everything that it holds. That is where it first stood, until it uses a `bind_point`. The host puts one bind point beside the entrance of the first site.
 - **A baddie** goes after the nearest character and strikes about once a second for 5 points. It stands still while it winds up, so one can step aside. Three swings destroy it. It only goes after a character that it can see within 12 m: walls, floors and closed doors are in the way. It leaves alone whoever is more than 30 m from its home, and walks back.
-- **A spawner** makes a baddie, and another 5 minutes after that one is gone. Time only counts while a character is within 100 m. It has no look, so only its marker shows it. Generated dungeons have them (see [dungeons.md](dungeons.md)), and what they make goes when the site does. A bot cannot fight, so its dungeons have none.
+- **A spawner** makes a baddie, and another 5 minutes of world time after that one is gone, once a character is within 100 m. It has no look, so only its marker shows it. Generated dungeons have them (see [dungeons.md](dungeons.md)), and what they make goes when the site does. A bot cannot fight, so its dungeons have none.
 
 ## Looks
 

@@ -896,7 +896,7 @@ public:
             partition->begin_tick();
         }
         // The scripts move the bodies in their turns.
-        objects_.take_turns(get_controls(inputs));
+        objects_.take_turns(tick_, get_controls(inputs));
         turn_body_.reset();
         for (const auto& [column, partition] : partitions_) {
             partition->finish_tick(inputs);
@@ -940,6 +940,10 @@ public:
 
     [[nodiscard]] std::uint64_t get_tick() const {
         return tick_;
+    }
+
+    void set_tick(std::uint64_t tick) {
+        tick_ = tick;
     }
 
     [[nodiscard]] Collisions get_collisions() const {
@@ -1265,6 +1269,10 @@ void Simulation::reload_ground() {
 
 void Simulation::step(const Inputs& inputs, const Rules& rules) {
     state_->step(inputs, rules);
+}
+
+void Simulation::set_tick(std::uint64_t tick) {
+    state_->set_tick(tick);
 }
 
 std::uint64_t Simulation::get_tick() const {

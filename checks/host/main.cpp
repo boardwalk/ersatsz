@@ -2287,7 +2287,7 @@ int run(const char* map_path) {
     keep.clear();
     check_planner(map, keep.get_path());
     keep.clear();
-    hostcheck::check_saving_while_playing(map, keep.get_path());
+    hostcheck::check_saving(map, keep.get_path());
     keep.clear();
     hostcheck::check_characters(map);
     check_player_progress(map, keep.get_path());

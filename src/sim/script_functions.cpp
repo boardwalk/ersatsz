@@ -382,6 +382,12 @@ int get_place_offset(lua_State* L) {
     return 1;
 }
 
+// sim:get_world_time()
+int get_world_time(lua_State* L) {
+    lua_pushnumber(L, static_cast<double>(get_turn(L).get_tick()) / double{kTicksPerSecond});
+    return 1;
+}
+
 // sim:find_ground(self, place, reach)
 int find_ground(lua_State* L) {
     const std::optional<world::Position> ground =
@@ -458,7 +464,7 @@ int destroy_object(lua_State* L) {
     return 0;
 }
 
-constexpr std::array<ScriptFunction, 30> kFunctions = {
+constexpr std::array<ScriptFunction, 31> kFunctions = {
     ScriptFunction{
         .name = "find_near",
         .function = find_near,
@@ -603,6 +609,13 @@ constexpr std::array<ScriptFunction, 30> kFunctions = {
         .function = add_place_offset,
         .type = "(self: Sim, place: Place, offset: vector) -> Place",
         .about = "Returns the place at an offset in metres from another.",
+    },
+    ScriptFunction{
+        .name = "get_world_time",
+        .function = get_world_time,
+        .type = "(self: Sim) -> number",
+        .about = "Returns the world's time in seconds, which goes on while this object sleeps and\n"
+                 "while the world is closed.",
     },
     ScriptFunction{
         .name = "get_place_offset",

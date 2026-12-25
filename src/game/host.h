@@ -44,6 +44,7 @@ struct WorldState {
     std::unique_ptr<places::PlacedSites> places;
     // As loaded, until the simulation takes them.
     std::optional<sim::ObjectsState> objects;
+    std::uint64_t tick = 0;
     // Keeps other processes out. Declared before the store, so that it is
     // released after the store closes.
     std::optional<files::FileLock> claim;

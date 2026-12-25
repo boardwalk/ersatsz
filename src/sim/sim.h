@@ -113,7 +113,8 @@ public:
     Simulation(Simulation&&) noexcept;
     Simulation& operator=(Simulation&&) noexcept;
 
-    // Call these two before anything else, for a saved world.
+    // Call these three before anything else, for a saved world.
+    void set_tick(std::uint64_t tick);
     void restore_objects(const ObjectsState& state);
     void set_storage(ColumnStorage& storage);
 

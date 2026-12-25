@@ -42,6 +42,9 @@ public:
     [[nodiscard]] ObjectId get_self() const override {
         return self_;
     }
+    [[nodiscard]] std::uint64_t get_tick() const override {
+        return objects_.tick_;
+    }
 
     [[nodiscard]] std::optional<ObjectInfo> find_object(ObjectId id) const override {
         const Object* object = find_visible(id);
@@ -971,7 +974,8 @@ void Objects::begin_tick() {
     }
 }
 
-void Objects::take_turns(std::map<ObjectId, Controls> controls) {
+void Objects::take_turns(std::uint64_t tick, std::map<ObjectId, Controls> controls) {
+    tick_ = tick;
     controls_ = std::move(controls);
     const auto partition_kind = kinds_.find(kPartitionKind);
     for (const world::Sector column : awake_) {
