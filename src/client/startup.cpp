@@ -11,6 +11,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -60,19 +61,34 @@ bool parse_size(const std::string& text, render::Extent& size) {
     return true;
 }
 
+// A kind of dungeon and a seed may follow the name, as in made:crypt:7, made:crypt
+// and made:7. Returns false if the seed is invalid.
+bool parse_scene(std::string_view value, Options& options) {
+    const std::size_t colon = value.find(':');
+    options.scene = value.substr(0, colon);
+    if (colon == std::string_view::npos) {
+        return true;
+    }
+    std::string_view rest = value.substr(colon + 1);
+    if (!rest.empty() && (rest.front() < '0' || rest.front() > '9')) {
+        const std::size_t end = rest.find(':');
+        options.dungeon = rest.substr(0, end);
+        if (end == std::string_view::npos) {
+            return true;
+        }
+        rest = rest.substr(end + 1);
+    }
+    const auto [end, error] = std::from_chars(rest.data(), rest.data() + rest.size(), options.seed);
+    return error == std::errc() && end == rest.data() + rest.size();
+}
+
 // Returns false if the option is unknown or its value is invalid.
 bool parse_option_with_value(std::string_view name, const char* value, Options& options) {
-    if (name == "--scene") {
+    if (name == "--screenshot") {
+        options.screenshot_path = value;
+    } else if (name == "--scene") {
         options.scene_given = true;
-        // A seed may follow the name, as in made:7.
-        const std::string_view scene = value;
-        const std::size_t colon = scene.find(':');
-        options.scene = scene.substr(0, colon);
-        if (colon != std::string_view::npos) {
-            char* end = nullptr;
-            options.seed = std::strtoull(value + colon + 1, &end, 10);
-            return end != value + colon + 1 && *end == '\0';
-        }
+        return parse_scene(value, options);
     } else if (name == "--camera") {
         options.has_camera = parse_numbers(value, options.camera);
         return options.has_camera;
@@ -82,8 +98,6 @@ bool parse_option_with_value(std::string_view name, const char* value, Options& 
     } else if (name == "--away") {
         options.has_lag = parse_numbers(value, options.lag);
         return options.has_lag;
-    } else if (name == "--screenshot") {
-        options.screenshot_path = value;
     } else if (name == "--size") {
         return parse_size(value, options.size);
     } else if (name == "--character") {
@@ -193,8 +207,7 @@ std::unique_ptr<Stage> create_stage(const Options& options, render::Renderer& re
     }
     const int levels = static_cast<int>(std::lround(kLandLevels.get()));
     if (options.scene == "made") {
-        // 4 columns east, 8 floors, and 4 columns south.
-        return make_generated_stage(renderer, options.seed, world::Cell(4, 8, 4), has_bot(options),
+        return make_generated_stage(renderer, options.dungeon, options.seed, has_bot(options),
                                     make_host_options(options));
     }
     if (options.scene == "land") {
@@ -326,8 +339,8 @@ create_host(const Options& options, const std::optional<std::filesystem::path>& 
         return create_level_host(game::make_first_dungeon_recipe(), options.bot);
     }
     if (options.scene == "made") {
-        return create_level_host(
-            game::make_generated_dungeon_recipe(options.seed, world::Cell(4, 8, 4)), options.bot);
+        return create_level_host(game::make_generated_dungeon_recipe(options.dungeon, options.seed),
+                                 options.bot);
     }
     if (options.scene == "land") {
         return create_level_host(
@@ -345,6 +358,8 @@ create_configured_stage(const Options& options, render::Renderer& renderer,
         // Already logged.
     } else if (stage == nullptr && options.scene == "world") {
         logging::log_error(kLog, "could not start the world");
+    } else if (stage == nullptr && options.scene == "made") {
+        logging::log_error(kLog, "there is no kind of dungeon named {}", options.dungeon);
     } else if (stage == nullptr) {
         logging::log_error(kLog, "unknown scene {}", options.scene);
     } else {

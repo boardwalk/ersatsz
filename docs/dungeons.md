@@ -8,6 +8,8 @@ A dungeon is made from a seed, inside a box of the world called its envelope. Th
 
 `src/dungeon` runs the scripts, cuts what they return out of the rock, and adds what is outside the envelope. `src/dungeon/first.h` is separate: a small dungeon placed by hand, which tests use a lot.
 
+There are several kinds of dungeon, listed in `kinds.luau` with the size of the envelope and how to make the plan. A new kind needs an entry there and a rule in `assets/planner.luau` for where it goes, but no C++. For now there are two. A small one, named `dungeon`, has a plan grown from its seed, as described below. A crypt has a plan made by hand (`crypt.luau`), with 25 rooms and a larger envelope, and only its layout depends on the seed. [dungeon-reasons.md](dungeon-reasons.md) says what a crypt is and what is still to come.
+
 ## The scripts
 
 - `main.luau` returns a function that takes a request and returns a dungeon. `assets/types/dungeon.luau` has the types of both. All positions are in cells from the envelope's lowest corner, so a script does not know where in the world the dungeon is.
@@ -37,10 +39,12 @@ Most dungeons take about a millisecond, but a few take fifty or more, which is t
   | 2 in 10 | Lock a passage, and put its key somewhere. |
 
 - A passage is open, and can be walked both ways, or it is a drop, which only goes down.
+- A passage can also be barred. Its door has no key and only opens from inside the passage, so it counts as going one way, from the other end. Only the crypt has one.
 - The goal has the way out in it. It has one passage, which leads into it, and nothing is beyond it.
 - Each lock has one door and one key, and a key opens no other door. Keys are kept once picked up. The door is at the passage's first room. From the other side it opens without the key.
 - A lock goes on a passage that the player must take to reach the goal, if there is one. Its key lies somewhere that can be reached without it: half the time in a new side room, and otherwise in a dead end, if there is one. It avoids the rooms next to its own door, if possible.
 - A plan is solvable if the goal can be reached from everywhere that the player can get to, with whatever keys they may have picked up or left behind. So there is no way to get stuck, not even when the doors lock again behind them ([simulation.md](simulation.md)). This is checked by going through every room with every set of keys.
+- A plan made by hand can also name the designs that suit a room, give rooms a chest or a bind point, and ask for a layout with no room lower than the goal.
 - A rule is undone if the plan is no longer solvable, or no longer has a tour: one walk that takes every passage and ends at the goal.
 
 ## The lattice
@@ -51,7 +55,7 @@ Most dungeons take about a millisecond, but a few take fifty or more, which is t
 - The other passages close loops. Each gets its route as soon as both its rooms are placed, while there is still space between them. It has as few bends as possible.
 - After each room, every room must still have enough doorways with space in front of them for the passages to come. If it does not, or if a passage finds no route, the room is taken back and put somewhere else.
 - A drop comes out 4 m up the wall of the room it leads to, which is too high to jump back up.
-- An attempt ends after 20 placements, because starting over is faster than trying every way to go on from a bad start. If a plan does not fit after 24 attempts, another is made with fewer rooms. After eight plans, the smallest plan is used. About 98 in 100 dungeons get their first plan.
+- An attempt ends after two placements for each room and six more, because starting over is faster than trying every way to go on from a bad start. If a plan does not fit after 24 attempts, another is made with fewer rooms. After eight plans, the smallest plan is used. About 98 in 100 dungeons get their first plan.
 - The attempt that worked is saved and sent along with the seed, so that a known dungeon is made again without the failed ones. If the rules have changed and it no longer works, the attempts go on from there.
 
 ## Room designs
@@ -63,8 +67,10 @@ Rooms are designed by hand (`rooms.luau`), in cells from the north-west corner o
 - **Paths:** the cells that lead from each doorway to the hub, a place to stand in the room. They cross whatever the room has in it, and must work in both directions.
 - **Keys:** cells where a key can lie, which can be reached in a straight line from the hub.
 - **Spawners:** cells where a spawner of baddies can be. Each room but the start gets at least one, and the seed decides how many of the rest are used.
-- **Chest:** the place of the chest in a goal room, beside the exit. Other rooms have none in their design: a chest stands in each dead end without a key, where the first key would lie.
+- **Chest:** the place of the chest in a goal room, beside the exit. In other rooms a chest stands where the first key would lie. Plans grown from a seed have one in each dead end without a key.
 - **Gold path:** for a goal room, the cells from the hub to the plinth where the exit stands.
+
+A design is common if any plan can use it. The others, such as the gallery, are only for plans that name them.
 
 ## Outside the envelope
 

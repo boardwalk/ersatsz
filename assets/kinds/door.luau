@@ -1,17 +1,19 @@
--- A locked door. A character that uses it opens it with a key that was made for
--- it, or without one from its far side, so that nobody is ever shut in. That
+-- A locked or barred door. A character that uses it opens it with a key that was
+-- made for it, or without one from its far side, so that nobody is ever shut in. That
 -- removes the door and the key, and its lock (lock.luau) makes new ones later.
 
 local types = require("@sim")
 local looks = require("./shared/looks")
+
+local BARRED_COLOR = vector.create(0.36, 0.24, 0.14)
 
 type Door = {
     -- Its size in metres.
     box: vector,
     -- The way through it to its far side.
     into: vector,
-    -- The number that gives it its colour.
-    lock: number,
+    -- The number that gives it its colour. Barred doors have none, and no key.
+    lock: number?,
     -- The site's number, if it belongs to one.
     site: number?,
 }
@@ -47,7 +49,7 @@ local door: types.Kind<Door> = {
         end
     end,
     get_look = function(self)
-        return looks.make_box(self.box, looks.get_lock_color(self.lock))
+        return looks.make_box(self.box, if self.lock then looks.get_lock_color(self.lock) else BARRED_COLOR)
     end,
 }
 

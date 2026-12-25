@@ -222,6 +222,43 @@ local function make_steps(): Design
     }
 end
 
+-- A long, straight room with doorways at both ends and along both sides.
+local function make_gallery(): Design
+    local hub = cell(40, 0, 20)
+    local doorways: { Doorway } = {
+        { sill = cell(71, 0, 20), side = "east", takes_drop = false, path = { cell(69, 0, 20), hub } },
+        { sill = cell(9, 0, 20), side = "west", takes_drop = false, path = { cell(11, 0, 20), hub } },
+    }
+    for _, x in { 20, 60 } do
+        for _, side in { "south", "north" } :: { Side } do
+            local out = lattice.DIRECTIONS[side]
+            local beside = cell(x, 0, 20)
+            table.insert(doorways, {
+                sill = beside + out * 6,
+                side = side,
+                takes_drop = false,
+                path = { beside + out * 4, beside, hub },
+            })
+        end
+    end
+    local parts = {}
+    for _, x in { 28, 50 } do
+        table.insert(parts, make_block(cell(x, 0, 14), cell(x + 2, 10, 16)))
+        table.insert(parts, make_block(cell(x, 0, 24), cell(x + 2, 10, 26)))
+    end
+    return {
+        name = "gallery",
+        size = cell(2, 2, 1),
+        air = { make_box(cell(9, 0, 14), cell(71, 10, 26)) },
+        parts = parts,
+        doorways = doorways,
+        hub = hub,
+        keys = { cell(40, 0, 24), cell(36, 0, 16), cell(44, 0, 16) },
+        spawners = { cell(28, 0, 20), cell(52, 0, 20), cell(36, 0, 23) },
+        can_be_start = false,
+    }
+end
+
 local NEXT_SIDES: { [Side]: Side } = { east = "south", south = "west", west = "north", north = "east" }
 
 -- Rotates a design from east to south.
@@ -282,8 +319,9 @@ local function make_rotations(design: Design): { Design }
     return rotations
 end
 
--- Each design with its four rotations.
-local DESIGNS: { { Design } } = {
+-- Each design with its four rotations. The common ones are for any plan, and the
+-- others only for plans that name them.
+local COMMON_DESIGNS: { { Design } } = {
     make_rotations(make_plain_room()),
     make_rotations(make_closet()),
     make_rotations(make_hall()),
@@ -292,6 +330,10 @@ local DESIGNS: { { Design } } = {
     make_rotations(make_pillars()),
     make_rotations(make_steps()),
 }
+rooms.COMMON_DESIGNS = COMMON_DESIGNS
+
+local DESIGNS = table.clone(COMMON_DESIGNS)
+table.insert(DESIGNS, make_rotations(make_gallery()))
 rooms.DESIGNS = DESIGNS
 
 return rooms

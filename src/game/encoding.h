@@ -56,6 +56,7 @@ template <typename Fields> void describe(Fields& fields, MoveCharacter& move) {
 template <typename Fields> void describe(Fields& fields, Recipe& recipe) {
     fields("kind", recipe.kind);
     fields("parameters", recipe.parameters);
+    fields("dungeon", recipe.dungeon);
 }
 
 template <typename Fields> void describe(Fields& fields, CharacterInfo& character) {

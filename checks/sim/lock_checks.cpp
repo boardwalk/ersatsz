@@ -36,17 +36,19 @@ constexpr float kAway = 0.0F;
 // A character on level ground with one lock.
 class Hall {
 public:
-    Hall() : simulation_(make_floor(), {}, {}, game::load_kinds()) {
+    explicit Hall(bool is_barred = false) : simulation_(make_floor(), {}, {}, game::load_kinds()) {
         simulation_.add_character(kWho, start_);
+        sim::Values values = {
+            {"door_size", world::Vec3(1.0F, 3.0F, 1.0F)},
+            {"into", world::Vec3(1.0F, 0.0F, 0.0F)},
+            {"site", kSite},
+        };
+        if (!is_barred) {
+            sim::set_value(values, "key_offset", world::Vec3(kKey - kDoor, 0.0F, 0.0F));
+            sim::set_value(values, "lock", 0.0);
+        }
         const game::PartitionMessage message =
-            game::make_object_message("lock", get_place(kDoor),
-                                      {
-                                          {"door_size", world::Vec3(1.0F, 3.0F, 1.0F)},
-                                          {"into", world::Vec3(1.0F, 0.0F, 0.0F)},
-                                          {"key_offset", world::Vec3(kKey - kDoor, 0.0F, 0.0F)},
-                                          {"lock", 0.0},
-                                          {"site", kSite},
-                                      });
+            game::make_object_message("lock", get_place(kDoor), std::move(values));
         simulation_.send_to_partition(message.at, message.name, message.values);
         step(4);
     }
@@ -178,6 +180,18 @@ void check_far_side(Expect& expect) {
     expect(hall.has_objects(0, 0, 1), "a door that opens from its far side uses up a key");
 }
 
+void check_barred(Expect& expect) {
+    Hall hall(true);
+    expect(hall.has_objects(1, 0, 0), "a barred door has a key");
+    hall.use_from(kBefore, 1.0F);
+    expect(hall.has_objects(1, 0, 0), "a barred door opens from the front");
+    hall.use_from(kBehind, -1.0F);
+    expect(hall.has_objects(0, 0, 0), "a barred door does not open from its far side");
+    hall.move_to(kAway);
+    hall.wait(11 * kMinute);
+    expect(hall.has_objects(1, 0, 0), "a barred door does not come back");
+}
+
 // A maker that was forgotten makes everything again, so what it made before must
 // go. While it may only be asleep, that must stay.
 void check_left_over(Expect& expect) {
@@ -199,6 +213,7 @@ bool check_locks() {
     check_left_over(expect);
     check_key(expect);
     check_far_side(expect);
+    check_barred(expect);
     return expect.is_good();
 }
 

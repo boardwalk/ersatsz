@@ -25,13 +25,13 @@ constexpr world::Cell kWorldStart(-32'694'200, 0, -14'393'400);
 struct Recipe {
     std::string kind;
     std::vector<std::int64_t> parameters;
+    std::string dungeon; // the kind of a generated dungeon
 
     bool operator==(const Recipe&) const = default;
 };
 
-// `shape` is columns east, floors, and columns south.
 [[nodiscard]] Recipe make_first_dungeon_recipe();
-[[nodiscard]] Recipe make_generated_dungeon_recipe(std::uint64_t seed, world::Cell shape);
+[[nodiscard]] Recipe make_generated_dungeon_recipe(std::string kind, std::uint64_t seed);
 [[nodiscard]] Recipe make_trial_land_recipe(int levels);
 [[nodiscard]] Recipe make_world_recipe(bool level, world::Cell start, int block, int levels);
 

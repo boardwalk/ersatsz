@@ -129,9 +129,8 @@ struct PlayerSetup {
 std::unique_ptr<Stage> make_dungeon_stage(render::Renderer& renderer, bool bot,
                                           const HostOptions& options = {});
 
-// `shape` is columns east, floors, and columns south.
-std::unique_ptr<Stage> make_generated_stage(render::Renderer& renderer, std::uint64_t seed,
-                                            world::Cell shape, bool bot,
+std::unique_ptr<Stage> make_generated_stage(render::Renderer& renderer, const std::string& kind,
+                                            std::uint64_t seed, bool bot,
                                             const HostOptions& options = {});
 
 // `levels` is the number of detail levels. `deterministic` waits for terrain

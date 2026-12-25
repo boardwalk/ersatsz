@@ -49,11 +49,20 @@ struct Interior {
 };
 
 struct Request {
+    std::string_view kind;
     std::uint64_t seed = 0;
     world::Cell size;
     world::Cell entrance;
     std::uint32_t first_attempt = 0;
 };
+
+// `shape` is the usual size of the envelope: columns east, floors, and columns south.
+struct Kind {
+    std::string name;
+    world::Cell shape;
+};
+// The kinds in assets/dungeon/kinds.luau.
+[[nodiscard]] const std::vector<Kind>& get_kinds();
 
 // Returns nothing if no attempt works out.
 [[nodiscard]] std::optional<Interior> make_interior(const Request& request);

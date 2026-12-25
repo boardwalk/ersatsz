@@ -231,8 +231,19 @@ void check_made(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
     found.way_out = found.way_out && has_valid_way_out(dungeon);
 }
 
+// The key must lie on a floor, in one space.
+bool is_key_in_place(const world::Level& dungeon, const Position& at) {
+    const Position key = world::add_offset(at, {0.0F, 0.8F, 0.0F});
+    const auto spaces = std::ranges::count_if(
+        dungeon.spaces, [&key](const world::Space& space) { return world::is_inside(space, key); });
+    // Looks a little to one side, as the key may lie on the line between two
+    // blocks.
+    return spaces == 1 && count_solid_at(dungeon, key) == 0 &&
+           count_solid_at(dungeon, world::add_offset(at, {0.1F, -0.25F, 0.1F})) == 1;
+}
+
 // Each lock must have its door in one space, facing away from the side that needs
-// the key, and its key on a floor.
+// the key, and its key on a floor. Barred doors have neither a number nor a key.
 void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
     const world::Level& dungeon = made.level;
     const auto spaces_at = [&dungeon](const Position& point) {
@@ -249,17 +260,11 @@ void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) 
         const auto* size = find_object_value<Vec3>(content, "door_size");
         const auto* into = find_object_value<Vec3>(content, "into");
         const auto* key_offset = find_object_value<Vec3>(content, "key_offset");
-        if (number == nullptr || size == nullptr || into == nullptr || key_offset == nullptr) {
+        if (size == nullptr || into == nullptr || (number == nullptr) != (key_offset == nullptr)) {
             found.locks = false;
             continue;
         }
-        const Position at_key = world::add_offset(content.position, *key_offset);
-        const Position key = world::add_offset(at_key, {0.0F, 0.8F, 0.0F});
         const Position door = world::add_offset(content.position, *size * 0.5F);
-        found.locks = found.locks && spaces_at(key) == 1 && count_solid_at(dungeon, key) == 0 &&
-                      // Looks a little to one side, as the key may lie on the line
-                      // between two blocks.
-                      count_solid_at(dungeon, world::add_offset(at_key, {0.1F, -0.25F, 0.1F})) == 1;
         found.locks = found.locks && size->x > 0.0F && size->y > 0.0F && size->z > 0.0F &&
                       spaces_at(door) == 1 && count_solid_at(dungeon, door) == 0;
         const auto measure_along = [&](const Position& point) {
@@ -271,9 +276,15 @@ void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) 
                 const float before = measure_along(sides.at(0));
                 return before < 0.0F && before > -10.0F && measure_along(sides.at(1)) > 0.0F;
             });
-        numbers.push_back(*number);
+        if (number != nullptr) {
+            numbers.push_back(*number);
+            found.locks =
+                found.locks &&
+                is_key_in_place(dungeon, world::add_offset(content.position, *key_offset));
+        }
     }
-    std::vector<double> locks(made.doors.size());
+    std::ranges::sort(numbers);
+    std::vector<double> locks(made.doors.size() - count_barred_doors(dungeon));
     std::ranges::generate(locks, [next = 0.0] mutable { return next++; });
     found.locks = found.locks && numbers == locks;
 }
@@ -397,12 +408,12 @@ std::vector<world::Piece> find_pieces_outside(const world::Level& dungeon,
 // A dungeon must stay in its envelope, and look the same outside it for every
 // seed.
 void check_made_envelopes() {
-    const world::Box envelope = dungeon::make_default_envelope(dungeon::kFirstDungeonBase);
-    const dungeon::GeneratedDungeon first = dungeon::generate_dungeon(1, envelope);
+    const world::Box envelope = dungeon::make_envelope("dungeon", dungeon::kFirstDungeonBase);
+    const dungeon::GeneratedDungeon first = dungeon::generate_dungeon("dungeon", 1, envelope);
     bool within = true;
     bool same_outside = true;
     for (std::uint64_t seed = 1; seed <= 32; ++seed) {
-        const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(seed, envelope);
+        const dungeon::GeneratedDungeon made = dungeon::generate_dungeon("dungeon", seed, envelope);
         const world::Level& dungeon = made.level;
         for (std::size_t space = 0; space + dungeon.open_space_count < dungeon.spaces.size();
              ++space) {
@@ -427,7 +438,7 @@ void check_made_envelopes() {
     bool same_shell = true;
     const std::vector<world::Piece> shell = find_pieces_outside(first.level, envelope);
     for (std::uint64_t seed = 2; seed <= 16; ++seed) {
-        const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(seed, envelope);
+        const dungeon::GeneratedDungeon made = dungeon::generate_dungeon("dungeon", seed, envelope);
         const std::vector<world::Piece> other = find_pieces_outside(made.level, envelope);
         same_shell = same_shell && other.size() == shell.size();
         for (std::size_t i = 0; same_shell && i < shell.size(); ++i) {
@@ -459,7 +470,8 @@ void check_made_envelopes() {
                         shape.z * dungeon::kColumnCells);
         const world::Box other = {.low = dungeon::kFirstDungeonBase, .size = size};
         for (std::uint64_t seed = 1; seed <= 12; ++seed) {
-            const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(seed, other);
+            const dungeon::GeneratedDungeon made =
+                dungeon::generate_dungeon("dungeon", seed, other);
             check_made(made, found);
             check_made_objects(made, found);
             most_rooms = std::max(most_rooms, made.room_names.size());
@@ -471,8 +483,8 @@ void check_made_envelopes() {
     expect(least_rooms == 2 && most_rooms > 8, "a larger envelope gives a larger dungeon");
     const auto refused = [](Cell size) {
         try {
-            static_cast<void>(
-                dungeon::generate_dungeon(1, {.low = dungeon::kFirstDungeonBase, .size = size}));
+            static_cast<void>(dungeon::generate_dungeon(
+                "dungeon", 1, {.low = dungeon::kFirstDungeonBase, .size = size}));
         } catch (const std::invalid_argument&) {
             return true;
         }
@@ -483,6 +495,38 @@ void check_made_envelopes() {
                !refused({160, dungeon::kMaxEnvelopeFloors * dungeon::kFloorCells, 160}),
            "an envelope with more than the maximum number of floors is refused, and one with "
            "exactly that many is not");
+}
+
+// A crypt has the same rooms for every seed, but not the same layout. The great
+// tomb is the lowest room.
+void check_crypts() {
+    MadeChecks found;
+    bool same_rooms = true;
+    bool lowest = true;
+    std::uint32_t most_attempts = 0;
+    std::set<std::size_t> piece_counts;
+    const world::Box envelope = dungeon::make_envelope("crypt", dungeon::kFirstDungeonBase);
+    for (std::uint64_t seed = 1; seed <= 24; ++seed) {
+        const dungeon::GeneratedDungeon made = dungeon::generate_dungeon("crypt", seed, envelope);
+        check_made(made, found);
+        check_made_objects(made, found);
+        same_rooms =
+            same_rooms && made.room_names.size() == 25 && made.doors.size() == 3 &&
+            count_barred_doors(made.level) == 1 &&
+            std::ranges::count(made.level.objects, "bind_point", &world::LevelObject::kind) == 1;
+        const world::Space& goal = made.level.spaces.at(1);
+        for (std::size_t room = 0; room < made.room_names.size(); ++room) {
+            lowest = lowest &&
+                     made.level.spaces.at(room).boxes.front().low.y >= goal.boxes.front().low.y;
+        }
+        most_attempts = std::max(most_attempts, made.attempt);
+        piece_counts.insert(made.level.pieces.size());
+    }
+    expect(is_good(found), "crypts are valid dungeons");
+    expect(same_rooms, "a crypt has 25 rooms, two locked doors, a barred one and a bind point");
+    expect(lowest, "the great tomb is the lowest room of a crypt");
+    expect(piece_counts.size() > 12, "crypts have different layouts");
+    expect(most_attempts < 200, "a layout for a crypt is found soon");
 }
 
 // Ignores the spaces that are open to the sky.
@@ -509,7 +553,7 @@ void check_made_dungeons() {
     int with_more_chests = 0;
     for (std::uint64_t seed = 1; seed <= 64; ++seed) {
         const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(
-            seed, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
+            "dungeon", seed, dungeon::make_envelope("dungeon", dungeon::kFirstDungeonBase));
         check_made(made, found);
         check_made_objects(made, found);
         with_more_chests += count_chests(made).value_or(0) > 1 ? 1 : 0;
@@ -539,11 +583,11 @@ void check_made_dungeons() {
     bool moves = true;
     for (std::uint64_t seed = 1; seed <= 8; ++seed) {
         const dungeon::GeneratedDungeon here = dungeon::generate_dungeon(
-            seed, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
+            "dungeon", seed, dungeon::make_envelope("dungeon", dungeon::kFirstDungeonBase));
         const dungeon::GeneratedDungeon again = dungeon::generate_dungeon(
-            seed, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
+            "dungeon", seed, dungeon::make_envelope("dungeon", dungeon::kFirstDungeonBase));
         const dungeon::GeneratedDungeon there = dungeon::generate_dungeon(
-            seed, dungeon::make_default_envelope(dungeon::kFirstDungeonBase + shift));
+            "dungeon", seed, dungeon::make_envelope("dungeon", dungeon::kFirstDungeonBase + shift));
         repeats = repeats && here.room_names == again.room_names &&
                   here.level.pieces.size() == again.level.pieces.size() &&
                   here.level.circuit.size() == again.level.circuit.size();
@@ -561,10 +605,10 @@ void check_made_dungeons() {
     }
     expect(repeats, "a seed always gives the same dungeon");
     expect(moves, "a dungeon is the same at every place");
-    const dungeon::GeneratedDungeon one =
-        dungeon::generate_dungeon(1, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
-    const dungeon::GeneratedDungeon two =
-        dungeon::generate_dungeon(2, dungeon::make_default_envelope(dungeon::kFirstDungeonBase));
+    const dungeon::GeneratedDungeon one = dungeon::generate_dungeon(
+        "dungeon", 1, dungeon::make_envelope("dungeon", dungeon::kFirstDungeonBase));
+    const dungeon::GeneratedDungeon two = dungeon::generate_dungeon(
+        "dungeon", 2, dungeon::make_envelope("dungeon", dungeon::kFirstDungeonBase));
     expect(one.room_names != two.room_names || one.level.pieces.size() != two.level.pieces.size(),
            "another seed gives another dungeon");
 }
@@ -572,11 +616,12 @@ void check_made_dungeons() {
 // An error in a script stops the game, so this makes many dungeons, in the
 // background as the game does. Each thread has its own state of the scripts.
 void check_many_dungeons() {
-    const world::Box envelope = dungeon::make_default_envelope(dungeon::kFirstDungeonBase);
+    const world::Box envelope = dungeon::make_envelope("dungeon", dungeon::kFirstDungeonBase);
     const auto make_some = [envelope](std::uint64_t first) {
         std::vector<std::size_t> sizes;
         for (std::uint64_t seed = first; seed < first + 100; ++seed) {
-            const dungeon::GeneratedDungeon made = dungeon::generate_dungeon(seed, envelope);
+            const dungeon::GeneratedDungeon made =
+                dungeon::generate_dungeon("dungeon", seed, envelope);
             sizes.push_back(made.level.pieces.size() + (std::size_t{1000} * made.attempt));
         }
         return sizes;
@@ -603,6 +648,7 @@ int main() {
         check_scripts();
         check_room_samples();
         check_made_dungeons();
+        check_crypts();
         check_many_dungeons();
         return check::print_summary("ersatsz-dungeoncheck");
     });

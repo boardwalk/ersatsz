@@ -27,7 +27,8 @@ struct Options {
     bool map_land = false;
     bool open_map = false;
     std::string scene = "world";
-    // For the "made" scene.
+    // For the "made" scene. The kind is one in assets/dungeon/kinds.luau.
+    std::string dungeon = "dungeon";
     std::uint64_t seed = 1;
     std::optional<std::string> save_folder;
     std::optional<std::string> settings;

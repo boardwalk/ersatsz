@@ -223,7 +223,7 @@ bool is_valid(const Site& site) {
             return is_in_world(box.low) && box.size.x > 0 && box.size.y > 0 && box.size.z > 0 &&
                    box.size.x <= kWidest && box.size.y <= kWidest && box.size.z <= kWidest;
         });
-    return is_envelope_valid && is_cutting_valid && is_tower_valid;
+    return dungeon::has_kind(site.kind) && is_envelope_valid && is_cutting_valid && is_tower_valid;
 }
 
 std::vector<world::Box> get_site_obstacles(const Site& site) {
@@ -270,17 +270,17 @@ world::Box get_site_area(const Site& site) {
     return area;
 }
 
-world::Cell get_site_room_size() {
-    const world::Cell usual_size = dungeon::make_default_envelope({}).size;
+world::Cell get_site_room_size(std::string_view kind) {
+    const world::Cell usual_size = dungeon::make_envelope(kind, {}).size;
     return {usual_size.x + kMaxCuttingLength, 0, usual_size.z};
 }
 
-std::optional<Site> make_site(const world::Land& land, const Room& room) {
+std::optional<Site> make_site(const world::Land& land, const Room& room, std::string_view kind) {
     if (land.map == nullptr) {
         return std::nullopt;
     }
     const auto align = [](std::int32_t at) { return world::divide_down(at, kAlign) * kAlign; };
-    const world::Box usual_envelope = dungeon::make_default_envelope({});
+    const world::Box usual_envelope = dungeon::make_envelope(kind, {});
     // The envelope is at the east end of the room. It is the cutting that must
     // be aligned, not the envelope.
     const std::int32_t cutting_offset =
@@ -291,6 +291,7 @@ std::optional<Site> make_site(const world::Land& land, const Room& room) {
         land, corner,
         corner + world::Cell(usual_envelope.size.x + kCuttingWall, 0, usual_envelope.size.z));
     Site site;
+    site.kind = kind;
     site.envelope = {
         .low =
             {
@@ -374,7 +375,7 @@ find_way_to_site(const world::Land& land, world::Cell from, const Site& site,
 dungeon::GeneratedDungeon make_site_dungeon(const Site& site, std::uint64_t seed,
                                             std::uint32_t first_attempt) {
     dungeon::GeneratedDungeon result =
-        generate_dungeon(seed, site.envelope, site.cutting, first_attempt);
+        generate_dungeon(site.kind, seed, site.envelope, site.cutting, first_attempt);
     for (const world::Box& box : site.tower) {
         result.level.pieces.push_back(make_grid_piece(world::Shape::Box, box));
     }

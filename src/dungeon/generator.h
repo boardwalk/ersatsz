@@ -6,15 +6,18 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
-// Makes a dungeon from a seed, inside a box of the world: its envelope. The scripts in
-// assets/dungeon design the inside, and this cuts it out of the rock (docs/dungeons.md). Works on
-// any thread.
+// Cuts a dungeon that the scripts in assets/dungeon design out of the rock in a box of
+// the world, its envelope (docs/dungeons.md). Works on any thread.
 namespace dungeon {
 
 constexpr std::int32_t kColumnCells = 40;
 constexpr std::int32_t kFloorCells = 8;
+
+[[nodiscard]] std::vector<std::string> get_kind_names();
+[[nodiscard]] bool has_kind(std::string_view name);
 
 struct GeneratedDungeon {
     world::Level level;
@@ -26,17 +29,17 @@ struct GeneratedDungeon {
     std::vector<std::array<world::Position, 2>> doors;
 };
 
-[[nodiscard]] constexpr world::Box make_default_envelope(world::Cell low) {
-    return {.low = low, .size = {4 * kColumnCells, 8 * kFloorCells, 4 * kColumnCells}};
-}
+// Throws if there is no such kind, here and below.
+[[nodiscard]] world::Box make_envelope(std::string_view kind, world::Cell low);
 
 constexpr std::int32_t kMaxEnvelopeFloors = 31;
 constexpr std::int32_t kMaxEnvelopeColumns = 8;
 
 // Puts a field over the dungeon. Throws if the size is unsuitable.
-[[nodiscard]] GeneratedDungeon generate_dungeon(std::uint64_t seed, const world::Box& envelope);
+[[nodiscard]] GeneratedDungeon generate_dungeon(std::string_view kind, std::uint64_t seed,
+                                                const world::Box& envelope);
 
-constexpr std::int32_t kCuttingStep = 8; // in cells
+constexpr std::int32_t kCuttingStep = 8;
 
 // A way down to a dungeon under the land. Heights are in cells of the world.
 struct Cutting {
@@ -58,8 +61,8 @@ struct Cutting {
 [[nodiscard]] world::Box get_cutting_air(const world::Box& envelope, const Cutting& cutting);
 
 // Puts a cutting beside the dungeon. Throws if it is too steep or too low.
-[[nodiscard]] GeneratedDungeon generate_dungeon(std::uint64_t seed, const world::Box& envelope,
-                                                const Cutting& cutting,
+[[nodiscard]] GeneratedDungeon generate_dungeon(std::string_view kind, std::uint64_t seed,
+                                                const world::Box& envelope, const Cutting& cutting,
                                                 std::uint32_t first_attempt = 0);
 
 // Makes only what generate_dungeon() puts outside the envelope.
@@ -68,12 +71,11 @@ struct Cutting {
 // The middle of the bottom edge of the entrance.
 [[nodiscard]] world::Position get_entrance(const world::Box& envelope);
 
-// A room in a block of rock, with a circuit along all its paths.
+// A room design in a block of rock, with a circuit along all its paths, for tests.
 struct RoomSample {
     std::string name;
     world::Level level;
 };
-// Returns one of each design, for tests.
 [[nodiscard]] std::vector<RoomSample> make_room_samples(world::Cell low);
 
 } // namespace dungeon

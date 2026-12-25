@@ -244,7 +244,7 @@ void check_coming_back(const std::shared_ptr<const land::MapLand>& map,
             return std::get<std::string>(each.second) == kind;
         });
     };
-    expect(count("spawner") > 0 && count("site") > 0 && count("bind_point") == 1,
+    expect(count("spawner") > 0 && count("site") > 0 && count("bind_point") >= 1,
            "a player sees what the world places near them");
     const Visit soon = make_visit(map, keep, 5);
     expect(soon.seen == first.seen, "a world opened again soon is as it was");

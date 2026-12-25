@@ -531,6 +531,7 @@ bool check_standing_on_turned() {
 // to try to climb a drop.
 constexpr std::uint64_t kMadeDungeons = 16;
 constexpr std::uint64_t kOtherShapes = 4;
+constexpr std::uint64_t kCrypts = 2;
 constexpr std::size_t kMadeTicks = std::size_t{60} * 60 * 10;
 constexpr std::size_t kClimbTicks = std::size_t{60} * 10;
 
@@ -625,7 +626,8 @@ bool check_made_dungeons() {
     std::size_t doors = 0;
     for (std::uint64_t seed = 1; seed <= kMadeDungeons; ++seed) {
         good = check_playing(dungeon::generate_dungeon(
-                                 seed, dungeon::make_default_envelope(dungeon::kFirstDungeonBase)),
+                                 "dungeon", seed,
+                                 dungeon::make_envelope("dungeon", dungeon::kFirstDungeonBase)),
                              "dungeon", seed, drops, doors) &&
                good;
     }
@@ -638,14 +640,22 @@ bool check_made_dungeons() {
         .size = {8 * dungeon::kColumnCells, 5 * dungeon::kFloorCells, 2 * dungeon::kColumnCells},
     };
     for (std::uint64_t seed = 1; seed <= kOtherShapes; ++seed) {
-        good = check_playing(dungeon::generate_dungeon(seed, shaft), "shaft", seed, drops, doors) &&
+        good = check_playing(dungeon::generate_dungeon("dungeon", seed, shaft), "shaft", seed,
+                             drops, doors) &&
                good;
-        good = check_playing(dungeon::generate_dungeon(seed, gallery), "gallery", seed, drops,
-                             doors) &&
+        good = check_playing(dungeon::generate_dungeon("dungeon", seed, gallery), "gallery", seed,
+                             drops, doors) &&
+               good;
+    }
+    for (std::uint64_t seed = 1; seed <= kCrypts; ++seed) {
+        good = check_playing(
+                   dungeon::generate_dungeon(
+                       "crypt", seed, dungeon::make_envelope("crypt", dungeon::kFirstDungeonBase)),
+                   "crypt", seed, drops, doors) &&
                good;
     }
     std::println("ersatsz-simcheck: {} generated dungeons with {} drops and {} locked doors",
-                 kMadeDungeons + (2 * kOtherShapes), drops, doors);
+                 kMadeDungeons + (2 * kOtherShapes) + kCrypts, drops, doors);
     return good;
 }
 

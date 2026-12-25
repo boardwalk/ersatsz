@@ -72,6 +72,10 @@ public:
         };
     }
 
+    [[nodiscard]] std::vector<Kind> read_kinds() const {
+        return read_field("kinds", &Reader::read_list<&Reader::read_kind>);
+    }
+
     template <auto kReadEach>
     [[nodiscard]] std::vector<std::invoke_result_t<decltype(kReadEach), const Reader&>>
     read_list() const {
@@ -137,6 +141,13 @@ private:
         }
         return {static_cast<std::int32_t>(read.x), static_cast<std::int32_t>(read.y),
                 static_cast<std::int32_t>(read.z)};
+    }
+
+    [[nodiscard]] Kind read_kind() const {
+        return {
+            .name = read_field("name", &Reader::read_text),
+            .shape = read_field("shape", &Reader::read_cell),
+        };
     }
 
     [[nodiscard]] world::Box read_box() const {
@@ -244,7 +255,9 @@ public:
     [[nodiscard]] std::optional<Interior> generate(const Request& request) const {
         lua_State* L = machine_.get_state();
         push_function("generate");
-        lua_createtable(L, 0, 4);
+        lua_createtable(L, 0, 5);
+        lua_pushlstring(L, request.kind.data(), request.kind.size());
+        lua_setfield(L, -2, "kind");
         push_cell(L, request.size);
         lua_setfield(L, -2, "size");
         push_cell(L, request.entrance);
@@ -261,6 +274,14 @@ public:
         }
         lua_pop(L, 1);
         return interior;
+    }
+
+    [[nodiscard]] std::vector<Kind> read_kinds() const {
+        lua_State* L = machine_.get_state();
+        lua_getref(L, main_ref_);
+        std::vector<Kind> kinds = Reader(machine_).read_kinds();
+        lua_pop(L, 1);
+        return kinds;
     }
 
     [[nodiscard]] std::vector<Interior> make_samples() const {
@@ -292,6 +313,11 @@ const Generator& get_generator() {
 
 } // namespace
 
+const std::vector<Kind>& get_kinds() {
+    static const std::vector<Kind> kinds = get_generator().read_kinds();
+    return kinds;
+}
+
 std::optional<Interior> make_interior(const Request& request) {
     return get_generator().generate(request);
 }
@@ -314,6 +340,8 @@ export type Chance = {
 }
 
 export type Request = {
+    -- The name of one of the generator's kinds.
+    read kind: string,
     -- The size of the envelope. All sizes and positions are in cells of half a
     -- metre: east, up and south. Positions are from its lowest corner.
     read size: vector,
@@ -366,8 +394,15 @@ export type Level = {
     doors: { { from: vector, to: vector } },
 }
 
+export type Kind = {
+    read name: string,
+    -- The usual size of its envelope: columns east, floors, and columns south.
+    read shape: vector,
+}
+
 -- assets/dungeon/main.luau returns this.
 export type Generator = {
+    read kinds: { read [number]: Kind },
     -- Returns nil if no attempt works out.
     generate: (request: Request) -> Level?,
     -- Returns each room design by itself, for tests.

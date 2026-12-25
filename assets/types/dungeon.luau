@@ -11,6 +11,8 @@ export type Chance = {
 }
 
 export type Request = {
+    -- The name of one of the generator's kinds.
+    read kind: string,
     -- The size of the envelope. All sizes and positions are in cells of half a
     -- metre: east, up and south. Positions are from its lowest corner.
     read size: vector,
@@ -63,8 +65,15 @@ export type Level = {
     doors: { { from: vector, to: vector } },
 }
 
+export type Kind = {
+    read name: string,
+    -- The usual size of its envelope: columns east, floors, and columns south.
+    read shape: vector,
+}
+
 -- assets/dungeon/main.luau returns this.
 export type Generator = {
+    read kinds: { read [number]: Kind },
     -- Returns nil if no attempt works out.
     generate: (request: Request) -> Level?,
     -- Returns each room design by itself, for tests.

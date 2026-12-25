@@ -1,6 +1,7 @@
 -- Checks the plans of dungeons. Returns a list of what should be true, each
 -- with whether it is.
 
+local crypt = require("./crypt")
 local plans = require("./plan")
 
 -- Makes simple random numbers (Park and Miller's method), which are good enough
@@ -30,6 +31,10 @@ local function drop(from, to, lock)
     return { from = from, to = to, is_drop = true, lock = lock }
 end
 
+local function open_from_inside(from, to)
+    return { from = from, to = to, is_drop = false, is_barred = true }
+end
+
 local function make_plan(room_count, passages, keys)
     return { room_count = room_count, passages = passages, keys = keys or {} }
 end
@@ -54,7 +59,7 @@ local function has_full_tour(plan)
         if
             plans.get_room_before(plan, step) ~= at
             or at == GOAL
-            or (step < 0 and passage.is_drop)
+            or (step < 0 and (passage.is_drop or passage.is_barred))
             or (step > 0 and passage.lock and not held[passage.lock])
         then
             return false
@@ -121,6 +126,11 @@ local function check_locks()
         not plans.is_solvable(make_plan(4, { open(START, 3), drop(3, 4, 1), open(4, GOAL) }, { 3 })),
         "a plan with a door on a drop is not solvable"
     )
+    local tunnel = { open(START, 3), open(3, 4), open_from_inside(4, START), open(4, GOAL) }
+    expect(has_full_tour(make_plan(4, tunnel)), "a barred door opens from its passage")
+    local shut = { open(START, 3), open_from_inside(4, START), open(4, 5), open(5, GOAL) }
+    expect(not plans.is_solvable(make_plan(5, shut)), "a barred door does not open from its room")
+    expect(has_full_tour(crypt.make_plan()), "a crypt is solvable")
 end
 
 -- Each lock needs one door, on an open passage, and a key outside the goal.

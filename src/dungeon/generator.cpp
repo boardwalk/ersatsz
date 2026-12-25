@@ -11,6 +11,7 @@
 #include <optional>
 #include <ranges>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -266,8 +267,11 @@ void add_cutting_exterior(LevelBuilder& builder, const world::Box& envelope, con
     builder.add_walk_outside({cutting.approach}, builder.get_position(destination));
 }
 
-GeneratedDungeon generate(std::uint64_t seed, std::uint32_t first_attempt,
+GeneratedDungeon generate(std::string_view kind, std::uint64_t seed, std::uint32_t first_attempt,
                           const world::Box& envelope, const std::optional<Cutting>& cutting) {
+    if (!has_kind(kind)) {
+        throw std::invalid_argument("there is no such kind of dungeon");
+    }
     const std::int32_t east = envelope.size.x / kColumnCells;
     const std::int32_t south = envelope.size.z / kColumnCells;
     const std::int32_t floors = envelope.size.y / kFloorCells;
@@ -276,6 +280,7 @@ GeneratedDungeon generate(std::uint64_t seed, std::uint32_t first_attempt,
         throw std::invalid_argument("an envelope is too small or too big for a dungeon");
     }
     const std::optional<Interior> interior = make_interior({
+        .kind = kind,
         .seed = seed,
         .size = envelope.size,
         .entrance = get_entrance_cell(envelope),
@@ -324,14 +329,36 @@ world::Box get_cutting_air(const world::Box& envelope, const Cutting& cutting) {
     };
 }
 
-GeneratedDungeon generate_dungeon(std::uint64_t seed, const world::Box& envelope) {
-    return generate(seed, 0, envelope, std::nullopt);
+std::vector<std::string> get_kind_names() {
+    return get_kinds() | std::views::transform(&Kind::name) | std::ranges::to<std::vector>();
 }
 
-GeneratedDungeon generate_dungeon(std::uint64_t seed, const world::Box& envelope,
-                                  const Cutting& cutting, std::uint32_t first_attempt) {
+bool has_kind(std::string_view name) {
+    return std::ranges::contains(get_kinds(), name, &Kind::name);
+}
+
+world::Box make_envelope(std::string_view kind, world::Cell low) {
+    const auto found = std::ranges::find(get_kinds(), kind, &Kind::name);
+    if (found == get_kinds().end()) {
+        throw std::invalid_argument("there is no such kind of dungeon");
+    }
+    const world::Cell shape = found->shape;
+    return {
+        .low = low,
+        .size = {shape.x * kColumnCells, shape.y * kFloorCells, shape.z * kColumnCells},
+    };
+}
+
+GeneratedDungeon generate_dungeon(std::string_view kind, std::uint64_t seed,
+                                  const world::Box& envelope) {
+    return generate(kind, seed, 0, envelope, std::nullopt);
+}
+
+GeneratedDungeon generate_dungeon(std::string_view kind, std::uint64_t seed,
+                                  const world::Box& envelope, const Cutting& cutting,
+                                  std::uint32_t first_attempt) {
     check_cutting(envelope, cutting);
-    return generate(seed, first_attempt, envelope, cutting);
+    return generate(kind, seed, first_attempt, envelope, cutting);
 }
 
 world::Level make_exterior(const world::Box& envelope, const Cutting& cutting) {

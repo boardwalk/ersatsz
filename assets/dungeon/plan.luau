@@ -11,6 +11,8 @@ export type Passage = {
     -- The key that opens its door. The door is at `from`, and opens without the
     -- key from the other side. Only passages that are not drops have one.
     lock: number?,
+    -- Its door is at `to`, and has no key. It only opens from inside the passage.
+    is_barred: boolean?,
 }
 
 export type Plan = {
@@ -19,6 +21,13 @@ export type Plan = {
     passages: { Passage },
     -- The room that each key lies in.
     keys: { number },
+    -- The names of the designs that suit a room. Without them, any common one does.
+    designs: { [number]: { string } },
+    -- The rooms with a chest, and with a bind point.
+    chests: { number },
+    bind_points: { number },
+    -- No room may be lower than the goal.
+    is_goal_lowest: boolean,
 }
 
 -- Walking through a passage: its number, or minus that to go from `to` to `from`.
@@ -67,7 +76,8 @@ local function make_ways(plan: Plan): Ways
         if passage.from ~= GOAL then
             table.insert(steps[passage.from], index)
         end
-        if not passage.is_drop and passage.to ~= GOAL then
+        -- Whoever goes back through a barred door may find it shut again later.
+        if not (passage.is_drop or passage.is_barred) and passage.to ~= GOAL then
             table.insert(steps[passage.to], -index)
         end
     end
@@ -155,7 +165,6 @@ local function count_passages(plan: Plan, room: number): number
     end
     return count
 end
-plans.count_passages = count_passages
 
 -- Checks the goal, the doors and the keys, but not if the plan can be solved.
 local function is_well_formed(plan: Plan): boolean
@@ -169,7 +178,7 @@ local function is_well_formed(plan: Plan): boolean
         end
         local lock = passage.lock
         if lock then
-            if doors[lock] ~= 0 or passage.is_drop then
+            if doors[lock] ~= 0 or passage.is_drop or passage.is_barred then
                 return false
             end
             doors[lock] = 1
@@ -338,6 +347,10 @@ function plans.make_smallest(): Plan
         room_count = 2,
         passages = { { from = START, to = GOAL, is_drop = false } },
         keys = {},
+        designs = {},
+        chests = { GOAL },
+        bind_points = {},
+        is_goal_lowest = false,
     }
 end
 
@@ -346,7 +359,10 @@ local function copy_plan(plan: Plan): Plan
     for index, passage in plan.passages do
         passages[index] = table.clone(passage)
     end
-    return { room_count = plan.room_count, passages = passages, keys = table.clone(plan.keys) }
+    local copy = table.clone(plan)
+    copy.passages = passages
+    copy.keys = table.clone(plan.keys)
+    return copy
 end
 
 local function can_add_passage(plan: Plan, room: number): boolean
@@ -546,6 +562,17 @@ local RULES: { Rule } = {
     add_lock,
 }
 
+-- Returns the goal, and each dead end without a key.
+local function find_chest_rooms(plan: Plan): { number }
+    local found = {}
+    for room = START + 1, plan.room_count do
+        if count_passages(plan, room) == 1 and not table.find(plan.keys, room) then
+            table.insert(found, room)
+        end
+    end
+    return found
+end
+
 -- Undoes a rule if the plan is not solvable any more, or has no complete tour.
 -- This always ends, because insert_room always works.
 function plans.make(chance: types.Chance, max_rooms: number): Plan
@@ -563,6 +590,7 @@ function plans.make(chance: types.Chance, max_rooms: number): Plan
             end
         end
     end
+    plan.chests = find_chest_rooms(plan)
     return plan
 end
 

@@ -10,6 +10,7 @@
 namespace places {
 
 template <typename Fields> void describe(Fields& fields, Site& site) {
+    fields("kind", site.kind);
     fields("envelope", site.envelope);
     fields("cutting", site.cutting);
     fields("tower", site.tower);

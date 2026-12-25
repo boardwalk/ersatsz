@@ -6,6 +6,7 @@
 #include "account/account.h"
 #include "chance/chance.h"
 #include "common/check.h"
+#include "common/level_objects.h"
 #include "crash_checks.h"
 #include "dungeon/generator.h"
 #include "far.h"
@@ -1378,13 +1379,11 @@ void check_recipes() {
         recipe.parameters.at(4) = levels;
         return recipe;
     };
-    expect(made(game::make_generated_dungeon_recipe(3, world::Cell(4, 8, 4))) &&
-               !made(game::make_generated_dungeon_recipe(3, world::Cell(100'000, 8, 4))) &&
-               !made(game::make_generated_dungeon_recipe(3, world::Cell(4, 8, 100'000))) &&
-               !made(game::make_generated_dungeon_recipe(3, world::Cell(4, 100, 4))) &&
+    expect(made(game::make_generated_dungeon_recipe("dungeon", 3)) &&
+               !made(game::make_generated_dungeon_recipe("palace", 3)) &&
                !made(game::make_trial_land_recipe(0)) &&
                !made(game::make_trial_land_recipe(100'000)),
-           "a dungeon or land of an unsupported size is refused");
+           "an unknown kind of dungeon, or land of an unsupported size, is refused");
     expect(!made(world(0, 0, 11)) && !made(world(0, -4, 11)) && !made(world(0, 1'000'000, 11)) &&
                !made(world(0, 4, 0)) && !made(world(1'099'511'627'776, 4, 11)),
            "land with blocks of size zero, or with an impossible position, is refused");
@@ -1401,6 +1400,8 @@ void check_site_validation(const places::Placement& placed) {
     };
     places::Placement wide = placed;
     wide.site.envelope.size.x = 1'000'000;
+    places::Placement unknown = placed;
+    unknown.site.kind = "palace";
     places::Placement far = placed;
     far.site.envelope.low.x = 2'000'000'000;
     places::Placement long_cut = placed;
@@ -1411,7 +1412,7 @@ void check_site_validation(const places::Placement& placed) {
     const world::Box storey = towers.site.tower.front();
     towers.site.tower.assign(1000, storey);
     expect(places::is_valid(placed.site) && !refused(placed) && refused(wide) && refused(far) &&
-               refused(long_cut) && refused(towers),
+               refused(long_cut) && refused(towers) && refused(unknown),
            "a saved site is made again, and an impossible one is refused");
 }
 
@@ -1542,10 +1543,11 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
     expect(!game::open_world(*map, setup, &taken) && taken,
            "a world that is open cannot be opened by another host");
     const std::vector<std::string> left_objects = describe_saved_objects(*again->state.store);
-    expect(count_of(left_objects, "spawner") >= 2 && count_of(left_objects, "bind_point") == 1 &&
-               count_of(left_objects, "door") >= 2 &&
-               count_of(left_objects, "key") == count_of(left_objects, "door"),
-           "a world saves one bind point, and the spawners, keys and doors of its sites");
+    // The first site is a crypt, which has a bind point and a door without a key.
+    expect(count_of(left_objects, "spawner") >= 2 && count_of(left_objects, "bind_point") == 2 &&
+               count_of(left_objects, "door") >= 3 &&
+               count_of(left_objects, "key") == count_of(left_objects, "door") - 1,
+           "a world saves the bind points, spawners, keys and doors of its sites");
     check_reopened_world(map, setup, std::move(*again), left_objects, left_at);
 }
 
@@ -1831,13 +1833,15 @@ void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
             }));
     };
     std::size_t locks = 0;
+    std::size_t barred = 0;
     for (const auto& [number, site] : places.get_sites()) {
         const places::PlacedSite made = places::make_placed_site(number, site.placement);
         locks += static_cast<std::size_t>(
             std::ranges::count(made.dungeon.objects, "lock", &world::LevelObject::kind));
+        barred += count_barred_doors(made.dungeon);
     }
     expect(one != nullptr && locks > 0 && count_of("lock") == locks && count_of("door") == locks &&
-               count_of("key") == locks && count_of("site") == places.get_sites().size() &&
+               count_of("key") == locks - barred && count_of("site") == places.get_sites().size() &&
                count_of("asks") == 0,
            "the changed site has its new locks, doors, keys and site object, and none of the old "
            "ones");

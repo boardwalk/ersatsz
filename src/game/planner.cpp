@@ -182,7 +182,7 @@ struct Planner::ScriptApi {
             luaL_error(L, "place %u does not exist any more", number);
         }
         if (name == "kind") {
-            lua_pushstring(L, "dungeon");
+            lua_pushstring(L, site->placement.site.kind.c_str());
         } else if (name == "number") {
             lua_pushnumber(L, number);
         } else if (name == "at") {
@@ -287,9 +287,10 @@ struct Planner::ScriptApi {
         planner.turn_->way_target = spot;
         planner.turn_->pending =
             work::start_task([land = planner.access_.get_land(), from, room = spot->spot.room,
+                              kind = spot->spot.kind->name,
                               obstacles = planner.access_.get_placed_sites().get_obstacles(
                                   area.low, area.high)] -> std::optional<places::Site> {
-                std::optional<places::Site> site = places::make_site(land, room);
+                std::optional<places::Site> site = places::make_site(land, room, kind);
                 return site && places::find_way_to_site(land, from, *site, obstacles)
                            ? site
                            : std::nullopt;
@@ -451,7 +452,7 @@ std::optional<std::uint32_t> Planner::fill_spot(SpotState& held) {
         return std::nullopt;
     }
     if (!held.site) {
-        held.site = places::make_site(access_.get_land(), held.spot.room);
+        held.site = places::make_site(access_.get_land(), held.spot.room, held.spot.kind->name);
     }
     if (!held.site) {
         return std::nullopt;

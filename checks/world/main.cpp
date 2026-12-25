@@ -1798,7 +1798,8 @@ std::optional<SiteAndWay> find_site_from(const world::Land& land, world::Cell fr
     std::ranges::stable_sort(
         spots, {}, [](const places::Spot& spot) { return std::max(spot.noticed_seconds, 10.0F); });
     for (const places::Spot& spot : spots) {
-        const std::optional<places::Site> site = places::make_site(land, spot.room);
+        const std::optional<places::Site> site =
+            places::make_site(land, spot.room, spot.kind->name);
         if (!site) {
             continue;
         }
@@ -1880,8 +1881,9 @@ void check_sites() {
     // The land must not change the dungeon inside the envelope.
     const std::uint64_t seed = places::make_site_seed(site);
     const dungeon::GeneratedDungeon made =
-        dungeon::generate_dungeon(seed, site.envelope, site.cutting);
-    const dungeon::GeneratedDungeon in_field = dungeon::generate_dungeon(seed, site.envelope);
+        dungeon::generate_dungeon("dungeon", seed, site.envelope, site.cutting);
+    const dungeon::GeneratedDungeon in_field =
+        dungeon::generate_dungeon("dungeon", seed, site.envelope);
     expect(made.room_names == in_field.room_names,
            "a dungeon under the land is the same as in a field, for the same seed and envelope");
     const world::Box cut = dungeon::get_cutting_air(site.envelope, site.cutting);
@@ -1903,7 +1905,7 @@ void check_sites() {
 
     const auto refused = [&](const dungeon::Cutting& cutting) {
         try {
-            static_cast<void>(dungeon::generate_dungeon(seed, site.envelope, cutting));
+            static_cast<void>(dungeon::generate_dungeon("dungeon", seed, site.envelope, cutting));
         } catch (const std::invalid_argument&) {
             return true;
         }
@@ -2113,7 +2115,7 @@ void check_places() {
 
     const places::Site& site = first.placement.site;
     const dungeon::GeneratedDungeon made =
-        dungeon::generate_dungeon(first.placement.seed, site.envelope, site.cutting);
+        dungeon::generate_dungeon("dungeon", first.placement.seed, site.envelope, site.cutting);
     dungeon::GeneratedDungeon once;
     for (std::uint64_t seed = 1; once.attempt == 0; ++seed) {
         once = places::make_site_dungeon(site, seed);

@@ -6,25 +6,29 @@
 #include "places/trail.h"
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace places {
 
 const SiteKind* find_kind(std::string_view name) {
-    static const std::array kinds = {
-        SiteKind{
-            .name = "dungeon",
-            .room_size = get_site_room_size(),
-            .max_unevenness = 40 * world::kStepsPerMetre,
-            .height = kTowerHeight,
-            .has_west_entrance = true,
-        },
-    };
-    const auto* const found = std::ranges::find(kinds, name, &SiteKind::name);
-    return found != kinds.end() ? found : nullptr;
+    static const std::vector<SiteKind> kinds = [] {
+        std::vector<SiteKind> made;
+        for (const std::string& kind : dungeon::get_kind_names()) {
+            made.push_back({
+                .name = kind,
+                .room_size = get_site_room_size(kind),
+                .max_unevenness = 40 * world::kStepsPerMetre,
+                .height = kTowerHeight,
+                .has_west_entrance = true,
+            });
+        }
+        return made;
+    }();
+    const auto found = std::ranges::find(kinds, name, &SiteKind::name);
+    return found != kinds.end() ? &*found : nullptr;
 }
 
 std::vector<Spot> SpotSearch::find_spots() const {

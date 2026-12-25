@@ -7,6 +7,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 // A dungeon under the land of a map, with a cutting that leads down to it and
@@ -14,6 +16,7 @@
 namespace places {
 
 struct Site {
+    std::string kind; // one of dungeon::get_kind_names()
     world::Box envelope;
     dungeon::Cutting cutting;
     // From the bottom up.
@@ -39,10 +42,11 @@ struct Site {
 constexpr std::int32_t kTowerHeight = 84;
 
 // Enough for a cutting on ground that rises a little.
-[[nodiscard]] world::Cell get_site_room_size();
+[[nodiscard]] world::Cell get_site_room_size(std::string_view kind);
 
 // Returns nothing if the ground is unsuitable.
-[[nodiscard]] std::optional<Site> make_site(const world::Land& land, const Room& room);
+[[nodiscard]] std::optional<Site> make_site(const world::Land& land, const Room& room,
+                                            std::string_view kind);
 
 // Finds a walk to the top of the cutting that avoids the obstacles. Returns
 // nothing if it would need too long a detour.

@@ -21,6 +21,7 @@ local RAMP_LENGTH = 2 * lattice.FLOOR_CELLS
 local PLINTH_HALF_WIDTH = 2
 local PLINTH_HEIGHT = 1
 local DOOR_THICKNESS = 1
+local BIND_POINT_SIZE = vector.create(1, 2.5, 1)
 local CHEST_SIZE = vector.create(2, 1.5, 2)
 
 local function get_origin(room: layouts.PlacedRoom): vector
@@ -165,34 +166,33 @@ local function get_key_cells(plan: Plan, layout: Layout): { vector }
     return cells
 end
 
--- Adds the lock of each key. Its door is just outside the first room of the
--- passage, where it is always level.
+-- Adds the lock of each door. The door is just outside the room of its
+-- doorway, where the passage is always level.
 local function add_locks(level: types.Level, plan: Plan, passages: { PlacedPassage }, key_cells: { vector })
-    local doorways: { PlacedDoorway } = {}
-    for index, passage in plan.passages do
-        if passage.lock then
-            doorways[passage.lock] = passages[index].from
-        end
-    end
-    for key, cell in key_cells do
-        local doorway = doorways[key]
+    local function add_lock(doorway: PlacedDoorway, key: number?)
         local direction = lattice.DIRECTIONS[doorway.side]
         local across = vector.create(direction.z, 0, direction.x) * HALF_WIDTH
         local a = doorway.sill + across
         local b = doorway.sill - across + direction * DOOR_THICKNESS
         local low = vector.min(a, b)
         local size = vector.max(a, b) - low + vector.create(0, HEIGHT, 0)
-        -- Locks are numbered from 0 in the world.
-        table.insert(level.objects, {
-            kind = "lock",
-            at = low,
-            values = {
-                lock = key - 1,
-                door_size = size * lattice.CELL_METRES,
-                into = direction,
-                key_offset = (cell - low) * lattice.CELL_METRES,
-            },
-        })
+        local values: { [string]: boolean | number | string | vector } = {
+            door_size = size * lattice.CELL_METRES,
+            into = direction,
+        }
+        if key then
+            -- Locks are numbered from 0 in the world.
+            values.lock = key - 1
+            values.key_offset = (key_cells[key] - low) * lattice.CELL_METRES
+        end
+        table.insert(level.objects, { kind = "lock", at = low, values = values })
+    end
+    for index, passage in plan.passages do
+        if passage.lock then
+            add_lock(passages[index].from, passage.lock)
+        elseif passage.is_barred then
+            add_lock(passages[index].to)
+        end
     end
 end
 
@@ -211,19 +211,23 @@ local function add_spawners(level: types.Level, layout: Layout, chance: types.Ch
     end
 end
 
--- Adds a chest in the goal room, and in each dead end without a key.
-local function add_chests(level: types.Level, plan: Plan, layout: Layout)
-    for index = plans.START + 1, #layout.rooms do
+-- Adds a solid object to a room. Its size is in cells.
+local function add_solid(level: types.Level, kind: string, room: layouts.PlacedRoom, cell: vector, size: vector)
+    table.insert(level.objects, {
+        kind = kind,
+        at = get_origin(room) + cell - vector.create(size.x // 2, 0, size.z // 2),
+        values = { box = size * lattice.CELL_METRES },
+    })
+end
+
+local function add_chests_and_bind_points(level: types.Level, plan: Plan, layout: Layout)
+    for _, index in plan.chests do
         local room = layout.rooms[index]
-        local is_dead_end = plans.count_passages(plan, index) == 1 and not table.find(plan.keys, index)
-        local cell = room.design.chest or room.design.keys[1]
-        if is_dead_end and cell then
-            table.insert(level.objects, {
-                kind = "chest",
-                at = get_origin(room) + cell - vector.create(CHEST_SIZE.x / 2, 0, CHEST_SIZE.z / 2),
-                values = { box = CHEST_SIZE * lattice.CELL_METRES },
-            })
-        end
+        add_solid(level, "chest", room, room.design.chest or room.design.keys[1], CHEST_SIZE)
+    end
+    for _, index in plan.bind_points do
+        local room = layout.rooms[index]
+        add_solid(level, "bind_point", room, room.design.keys[1], BIND_POINT_SIZE)
     end
 end
 
@@ -314,6 +318,8 @@ local function add_barriers(level: types.Level, plan: Plan, passages: { PlacedPa
             table.insert(level.drops, { from = cells[#cells], to = cells[#cells - 1] })
         elseif passage.lock then
             table.insert(level.doors, { from = cells[1], to = cells[2] })
+        elseif passage.is_barred then
+            table.insert(level.doors, { from = cells[#cells], to = cells[#cells - 1] })
         end
     end
 end
@@ -357,7 +363,7 @@ function levels.make(
     local key_cells = get_key_cells(plan, layout)
     add_locks(level, plan, passages, key_cells)
     add_spawners(level, layout, chance)
-    add_chests(level, plan, layout)
+    add_chests_and_bind_points(level, plan, layout)
     add_circuit(level, plan, layout, passages, key_cells)
     add_barriers(level, plan, passages)
     return level

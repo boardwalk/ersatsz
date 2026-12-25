@@ -6,6 +6,7 @@
 #include "world/position.h"
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -15,7 +16,7 @@ namespace places {
 
 // Sizes are in cells, and `max_unevenness` is in steps.
 struct SiteKind {
-    std::string_view name;
+    std::string name;
     world::Cell room_size;
     std::int32_t max_unevenness = 0;
     std::int32_t height = 0;

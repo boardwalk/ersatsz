@@ -38,7 +38,8 @@ export type Layout = {
 local layouts = {}
 
 -- Starting over is faster than trying every way to go on from a bad start.
-local PLACEMENTS = 20
+local SPARE_PLACEMENTS = 6
+local PLACEMENTS_PER_ROOM = 2
 
 local NOBODY = 0
 
@@ -250,9 +251,12 @@ end
 -- Returns every rotation of every design that suits a room, in random order.
 local function find_designs(fitter: Fitter, room: number): { Design }
     local designs: { Design } = {}
-    for _, index in shuffle(#rooms.DESIGNS, fitter.chance) do
-        local rotations = rooms.DESIGNS[index]
-        if is_suitable(fitter.plan, rotations[1], room) then
+    local names = fitter.plan.designs[room]
+    local candidates = if names then rooms.DESIGNS else rooms.COMMON_DESIGNS
+    for _, index in shuffle(#candidates, fitter.chance) do
+        local rotations = candidates[index]
+        local is_named = not names or table.find(names, rotations[1].name) ~= nil
+        if is_named and is_suitable(fitter.plan, rotations[1], room) then
             for _, quarter in shuffle(#rotations, fitter.chance) do
                 table.insert(designs, rotations[quarter])
             end
@@ -297,7 +301,7 @@ local function choose_floors(fitter: Fitter, floor: number, stage: Stage): { num
         return { if passage.from == stage.neighbour then floor - 1 else floor + 1 }
     end
     local roll = fitter.chance:choose_below(5)
-    if roll < 2 then
+    if roll < 2 or (roll == 4 and fitter.plan.is_goal_lowest) then
         return { floor, floor - 1, floor + 1 }
     elseif roll < 4 then
         return { floor - 1, floor, floor + 1 }
@@ -568,6 +572,16 @@ local function connect_loops(fitter: Fitter, loops: { number }): boolean
     return true
 end
 
+local function is_goal_low_enough(fitter: Fitter): boolean
+    local placed = fitter.state.layout.rooms
+    for _, room in placed do
+        if fitter.plan.is_goal_lowest and room.spot.y < placed[plans.GOAL].spot.y then
+            return false
+        end
+    end
+    return true
+end
+
 type Choice = {
     options: { Option },
     tried: number,
@@ -597,7 +611,8 @@ function layouts.find(plan: Plan, size: vector, entrance: vector, chance: types.
     -- Takes back the last room when the next one fits nowhere.
     local choices = { make_choice(stages[1]) }
     local placements = 0
-    while #choices > 0 and placements < PLACEMENTS do
+    local most_placements = SPARE_PLACEMENTS + PLACEMENTS_PER_ROOM * plan.room_count
+    while #choices > 0 and placements < most_placements do
         local depth = #choices
         local choice = choices[depth]
         choice.tried += 1
@@ -612,10 +627,11 @@ function layouts.find(plan: Plan, size: vector, entrance: vector, chance: types.
         end
         placements += 1
         if connect_loops(fitter, stages[depth].loops) and has_ways_on(fitter, stages, depth + 1) then
-            if depth == #stages then
+            if depth < #stages then
+                table.insert(choices, make_choice(stages[depth + 1]))
+            elseif is_goal_low_enough(fitter) then
                 return fitter.state.layout
             end
-            table.insert(choices, make_choice(stages[depth + 1]))
         end
     end
     return nil
