@@ -17,6 +17,7 @@
 #include "look_checks.h"
 #include "physics/runtime.h"
 #include "portal_checks.h"
+#include "ranged_attack_checks.h"
 #include "sim/hash.h"
 #include "sim/ids.h"
 #include "sim/sim.h"
@@ -1306,8 +1307,8 @@ int run(std::size_t ticks) {
         good = false;
     }
     good = check_ids() && good;
-    good = check_baddie() && simcheck::check_combat() && simcheck::check_looks() &&
-           simcheck::check_portals() && good;
+    good = check_baddie() && simcheck::check_combat() && simcheck::check_ranged_attack() &&
+           simcheck::check_looks() && simcheck::check_portals() && good;
     good = check_ownership() && good;
     good = check_using() && good;
     good = check_site_objects() && good;

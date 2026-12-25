@@ -6,6 +6,7 @@
 
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 
@@ -36,6 +37,28 @@ private:
     Queries::Targets targets_;
 };
 
+JPH::RShapeCast make_cast(const JPH::Shape* shape, world::Vec3 from, world::Vec3 offset) {
+    return JPH::RShapeCast::sFromWorldTransform(shape, JPH::Vec3::sReplicate(1.0F),
+                                                JPH::RMat44::sTranslation(convert_to_jolt(from)),
+                                                convert_to_jolt(offset));
+}
+
+// Characters are not in the physics engine's world, so its queries miss them.
+std::optional<float> find_character_hit(const JPH::RShapeCast& cast,
+                                        const JPH::CharacterVirtual& character) {
+    const JPH::Mat44 place = character.GetCenterOfMassTransform().ToMat44();
+    JPH::AABox swept = cast.mShapeWorldBounds;
+    swept.Encapsulate(JPH::AABox(swept.mMin + cast.mDirection, swept.mMax + cast.mDirection));
+    if (!swept.Overlaps(character.GetShape()->GetWorldSpaceBounds(place, JPH::Vec3::sOne()))) {
+        return std::nullopt;
+    }
+    JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
+    JPH::CollisionDispatch::sCastShapeVsShapeWorldSpace(
+        JPH::ShapeCast(cast), JPH::ShapeCastSettings(), character.GetShape(), JPH::Vec3::sOne(), {},
+        place, JPH::SubShapeIDCreator(), JPH::SubShapeIDCreator(), hit);
+    return hit.HadHit() ? std::optional(hit.mHit.mFraction) : std::nullopt;
+}
+
 } // namespace
 
 std::optional<float> Queries::find_ray_hit(const world::Position& from, world::Vec3 offset,
@@ -54,20 +77,35 @@ std::optional<float> Queries::find_ray_hit(const world::Position& from, world::V
 
 std::optional<float> Queries::find_shape_hit(const JPH::Shape* shape, const world::Position& from,
                                              world::Vec3 offset, Targets targets) const {
-    const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
-        shape, JPH::Vec3::sReplicate(1.0F),
-        JPH::RMat44::sTranslation(convert_to_jolt(world::get_offset(origin_, from))),
-        convert_to_jolt(offset));
-    const JPH::ShapeCastSettings settings;
     JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
-    physics_.GetNarrowPhaseQuery().CastShape(cast, settings, JPH::RVec3::sZero(), hit,
-                                             BroadPhaseTargets(targets), ObjectTargets(targets));
+    physics_.GetNarrowPhaseQuery().CastShape(
+        make_cast(shape, world::get_offset(origin_, from), offset), JPH::ShapeCastSettings(),
+        JPH::RVec3::sZero(), hit, BroadPhaseTargets(targets), ObjectTargets(targets));
     std::optional<float> fraction;
     if (hit.HadHit()) {
         fraction = hit.mHit.mFraction;
     }
     add_made(shape, from, offset, fraction);
     return fraction;
+}
+
+std::optional<Queries::BodyHit>
+Queries::find_body_hit(const JPH::Shape* shape, const world::Position& from, world::Vec3 offset,
+                       const std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>>& bodies,
+                       ObjectId ignored) const {
+    const JPH::RShapeCast cast = make_cast(shape, world::get_offset(origin_, from), offset);
+    std::optional<BodyHit> first;
+    for (const auto& [id, body] : bodies) {
+        if (id == ignored) {
+            continue;
+        }
+        const std::optional<float> fraction = find_character_hit(cast, *body);
+        if (fraction && (!first || *fraction < first->fraction)) {
+            first = {.fraction = *fraction, .body = id};
+        }
+    }
+    add_made(shape, from, offset, first ? std::optional(first->fraction) : std::nullopt);
+    return first;
 }
 
 void Queries::add_made(const JPH::Shape* shape, const world::Position& from, world::Vec3 offset,

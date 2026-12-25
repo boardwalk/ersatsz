@@ -404,6 +404,31 @@ int measure_clear(lua_State* L) {
     return 1;
 }
 
+// sim:has_ground(self)
+int check_ground(lua_State* L) {
+    const Turn& turn = get_turn(L);
+    check_self(L, turn, 2);
+    push_truth(L, turn.get_solids() != nullptr);
+    return 1;
+}
+
+// sim:find_path_hit(self, from, offset, radius, body_radius, ignored)
+int find_path_hit(lua_State* L) {
+    const Turn& turn = get_turn(L);
+    check_self(L, turn, 2);
+    const Solids* solids = turn.get_solids();
+    if (solids == nullptr) {
+        luaL_error(L, "this object has no ground around it; ask with sim:has_ground");
+    }
+    const ObjectId ignored = lua_isnoneornil(L, 7) ? 0 : get_object(L, 7);
+    const std::optional<PathHit> hit = solids->find_path_hit(
+        get_place(L, 3), get_vector(L, 4), static_cast<float>(luaL_checknumber(L, 5)),
+        static_cast<float>(luaL_checknumber(L, 6)), ignored);
+    push_value(L, hit ? Value(static_cast<double>(hit->distance)) : Value());
+    push_value(L, hit && hit->object != 0 ? Value(ObjectRef{.id = hit->object}) : Value());
+    return 2;
+}
+
 // sim:find_hits(self)
 int find_hits(lua_State* L) {
     push_objects(L, get_body(L).find_hits());
@@ -468,7 +493,7 @@ int destroy_object(lua_State* L) {
     return 0;
 }
 
-constexpr std::array<ScriptFunction, 31> kFunctions = {
+constexpr std::array<ScriptFunction, 33> kFunctions = {
     ScriptFunction{
         .name = "find_near",
         .function = find_near,
@@ -525,7 +550,7 @@ constexpr std::array<ScriptFunction, 31> kFunctions = {
         .function = check_body,
         .type = "(self: Sim, me: Handle) -> boolean",
         .about = "Returns true if this object has a body. The functions below that take `me`\n"
-                 "need one.",
+                 "need one, except `has_ground` and `find_path_hit`.",
     },
     ScriptFunction{
         .name = "is_on_ground",
@@ -591,6 +616,26 @@ constexpr std::array<ScriptFunction, 31> kFunctions = {
         .type = "(self: Sim, me: Handle, from: Place, offset: vector, radius: number) -> number",
         .about = "Returns how many metres a ball can move along an offset before it hits the\n"
                  "ground or a wall.",
+    },
+    ScriptFunction{
+        .name = "has_ground",
+        .function = check_ground,
+        .type = "(self: Sim, me: Handle) -> boolean",
+        .about = "Returns true if `find_path_hit` works now. An object without a body gets the\n"
+                 "ground around it while `me.needs_ground` is true, from the tick after it is\n"
+                 "set or the object wakes up.",
+    },
+    ScriptFunction{
+        .name = "find_path_hit",
+        .function = find_path_hit,
+        .type = "(self: Sim, me: Handle, from: Place, offset: vector, radius: number, "
+                "body_radius: number, ignored: Handle?) -> (number?, Object?)",
+        .about =
+            "Finds the first thing that a ball hits along an offset: ground, a wall, a door, a\n"
+            "portal, a character or a walking object. Returns the distance to it, or nil if\n"
+            "nothing is in the way, and the character or walking object if it is one. For\n"
+            "those, the ball has the size `body_radius`, and they are where they were when\n"
+            "the tick began. The way must stay within 16 m of this object.",
     },
     ScriptFunction{
         .name = "find_hits",

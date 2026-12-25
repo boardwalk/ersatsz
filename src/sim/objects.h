@@ -189,7 +189,9 @@ public:
     [[nodiscard]] Surroundings find_surroundings(world::Sector column) const;
     [[nodiscard]] std::vector<world::Portal> get_portals() const;
 
-    [[nodiscard]] std::vector<std::pair<ObjectId, world::Position>> find_walkers() const;
+    // The awake lying objects with this value set to true, lowest id first.
+    [[nodiscard]] std::vector<std::pair<ObjectId, world::Position>>
+    find_marked(std::string_view name) const;
     void update_motion(ObjectId id, const world::Position& position, world::Vec3 velocity);
     // Turns the way an object faces, and counts the journey in kTravels.
     void apply_travel(ObjectId id, std::uint8_t quarter_turns);

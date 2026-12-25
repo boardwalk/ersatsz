@@ -94,8 +94,9 @@ public:
     // Its player's controls, in the turn of a character. Null in other turns.
     [[nodiscard]] virtual const Controls* get_controls() const = 0;
 
-    // Null if the turn's object has no body.
+    // Null without a body, or without ground around the object.
     [[nodiscard]] virtual Body* get_body() = 0;
+    [[nodiscard]] virtual const Solids* get_solids() const = 0;
 
     // In metres. Returns nothing for an object that cannot be used now.
     [[nodiscard]] virtual std::optional<float> get_use_reach(ObjectId id) const = 0;
@@ -178,8 +179,9 @@ using Kinds = std::map<std::string, std::unique_ptr<Kind>, std::less<>>;
 // position as the lowest corner.
 inline constexpr std::string_view kBox = "box";
 
-// An object with this value set to true has a body like a character's.
+// Set to true for a body like a character's, or for ground around an object without one.
 inline constexpr std::string_view kWalks = "walks";
+inline constexpr std::string_view kNeedsGround = "needs_ground";
 
 // The way a body faces along the ground, which its script sets and portals turn,
 // and the count of times that it used a portal or was sent elsewhere.

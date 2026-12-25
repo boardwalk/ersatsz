@@ -18,6 +18,11 @@ function health.is_dead(object: types.Object): boolean
     return object.health ~= nil and object.health <= 0
 end
 
+-- Returns true for whatever the attacks of characters hurt.
+function health.is_enemy(object: types.Object): boolean
+    return object.kind ~= "character" and not health.is_dead(object)
+end
+
 -- Takes the damage of this tick from the health, which starts at `max`. Returns
 -- the damage.
 function health.take_damage(self: types.Self<Living>, sim: types.Sim, max: number): number

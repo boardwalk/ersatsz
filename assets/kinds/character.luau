@@ -1,6 +1,7 @@
 -- A player's character. It reads its player's controls, moves, uses and drops
--- objects, and swings. The skill in slot 1 is the swing, a blade that sweeps
--- across the front and hurts what it touches. When its health runs out, it goes
+-- objects, and attacks. The skill in slot 1 is a swing, a blade that sweeps
+-- across the front and hurts what it touches. The one in slot 2 is a ranged
+-- attack, which goes where the camera looks. When its health runs out, it goes
 -- back to its bind place with full health.
 
 local types = require("@sim")
@@ -8,8 +9,9 @@ local attack = require("./shared/attack")
 local health = require("./shared/health")
 local looks = require("./shared/looks")
 local movement = require("./shared/movement")
+local ranged_attack = require("./shared/ranged_attack")
 
-type Character = movement.Moving & attack.Attacking & health.Living & {
+type Character = movement.Moving & attack.Attacking & ranged_attack.Attacking & health.Living & {
     -- The object that `use` would use now, for the client to show.
     usable: types.Object?,
     -- Ticks until health comes back, while some is missing.
@@ -60,9 +62,19 @@ local SWING: attack.Style = {
     length = 1.8,
     radius = 0.35,
     damage = 10,
-    is_target = function(other)
-        return other.kind ~= "character" and not health.is_dead(other)
-    end,
+    is_target = health.is_enemy,
+}
+
+local RANGED: ranged_attack.Style = {
+    ticks = 48, -- 0.8 seconds
+    leaves = 9, -- 0.15 seconds
+    lift = math.rad(14),
+    speed = 35,
+    gravity = 10,
+    range = 50,
+    -- The same as the swing's.
+    radius = 0.35,
+    damage = 10,
 }
 
 -- Returns an angle between -pi and pi.
@@ -177,7 +189,8 @@ local function drop(self: Self, sim: types.Sim, held: types.Object?)
         return
     end
     local below = find_ground_below(self, sim, feet)
-    local offset = (self.facing or EAST) * DROP_BEFORE
+    local facing: vector = self.facing or EAST
+    local offset = facing * DROP_BEFORE
     local over = sim:add_offset(feet, vector.create(0, DROP_OVER, 0))
     local clear = sim:measure_clear(self, over, offset, DROP_ROUND)
     local ahead = find_ground_below(self, sim, sim:add_offset(feet, offset * (clear / DROP_BEFORE)))
@@ -211,6 +224,7 @@ local function step_health(self: Self, sim: types.Sim): boolean
         self.health = MAX_HEALTH
         self.heal_in = nil
         attack.stop(self)
+        ranged_attack.stop(self)
         if self.bind_place then
             sim:travel(self, self.bind_place)
         end
@@ -266,7 +280,10 @@ local character: types.Kind<Character> = {
             jump_pressed = sim:is_pressed(self, "jump"),
             down = sim:is_held(self, "down"),
         })
-        attack.step(self, sim, SWING, sim:is_pressed(self, "slot_1"))
+        -- One attack at a time, but it can swing once the projectile has left.
+        local is_preparing = ranged_attack.is_preparing(self, RANGED)
+        attack.step(self, sim, SWING, sim:is_pressed(self, "slot_1") and not is_preparing)
+        ranged_attack.step(self, sim, RANGED, sim:is_pressed(self, "slot_2") and not self.attack)
     end,
     get_look = function()
         return looks.make_body(COLOR)

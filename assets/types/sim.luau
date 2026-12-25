@@ -83,7 +83,7 @@ export type Sim = {
     -- Returns true in the first tick that a control is not at rest.
     read is_pressed: (self: Sim, me: Handle, name: string) -> boolean,
     -- Returns true if this object has a body. The functions below that take `me`
-    -- need one.
+    -- need one, except `has_ground` and `find_path_hit`.
     read has_body: (self: Sim, me: Handle) -> boolean,
     -- Returns true if the body stands on something.
     read is_on_ground: (self: Sim, me: Handle) -> boolean,
@@ -110,6 +110,16 @@ export type Sim = {
     -- Returns how many metres a ball can move along an offset before it hits the
     -- ground or a wall.
     read measure_clear: (self: Sim, me: Handle, from: Place, offset: vector, radius: number) -> number,
+    -- Returns true if `find_path_hit` works now. An object without a body gets the
+    -- ground around it while `me.needs_ground` is true, from the tick after it is
+    -- set or the object wakes up.
+    read has_ground: (self: Sim, me: Handle) -> boolean,
+    -- Finds the first thing that a ball hits along an offset: ground, a wall, a door, a
+    -- portal, a character or a walking object. Returns the distance to it, or nil if
+    -- nothing is in the way, and the character or walking object if it is one. For
+    -- those, the ball has the size `body_radius`, and they are where they were when
+    -- the tick began. The way must stay within 16 m of this object.
+    read find_path_hit: (self: Sim, me: Handle, from: Place, offset: vector, radius: number, body_radius: number, ignored: Handle?) -> (number?, Object?),
     -- Returns the characters and walking objects that this object's hit shape touches,
     -- lowest id first. The shape is a capsule of radius `me.hit_radius` around the
     -- line from `me.hit_from` to `me.hit_to`, which are offsets from the feet. It

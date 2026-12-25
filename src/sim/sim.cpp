@@ -5,6 +5,7 @@
 #include "sim/body_state.h"
 #include "sim/convert.h"
 #include "sim/encoding.h"
+#include "sim/ground_slots.h"
 #include "sim/hash.h"
 #include "sim/hit_shapes.h"
 #include "sim/nearby_characters.h"
@@ -46,19 +47,8 @@ namespace {
 // Bodies in one partition.
 constexpr JPH::uint kMostBodies = 8192;
 
-// A partition has a slot for each chunk it may have ground for: its column,
-// plus kGroundChunks on every side.
-constexpr std::int32_t kSectorChunks = world::kSectorCells / world::kChunkCells;
-constexpr std::int32_t kSlotsAcross = kSectorChunks + (2 * kGroundChunks);
-constexpr std::uint32_t kSlots = kSlotsAcross * kSlotsAcross;
-
 world::Sector get_column(world::Sector sector) {
     return {sector.x, 0, sector.z};
-}
-
-world::Cell get_chunk(const world::Position& position) {
-    const world::Cell chunk = world::get_chunk(world::get_cell(position));
-    return {chunk.x, 0, chunk.z};
 }
 
 struct Character {
@@ -101,8 +91,9 @@ struct CharacterMotion {
     world::Vec3 velocity;
 };
 
-// The characters in one column, and the ground near them.
-class Partition {
+// The characters in one column, and the ground near them and near the objects
+// that need it.
+class Partition final : public Solids {
 public:
     Partition(SharedShapes& shared, world::Sector column)
         : shared_(shared), column_(column),
@@ -121,7 +112,7 @@ public:
         update_solid_bodies();
         finish_ground_change();
     }
-    ~Partition() = default;
+    ~Partition() override = default;
     Partition(const Partition&) = delete;
     Partition& operator=(const Partition&) = delete;
     Partition(Partition&&) = delete;
@@ -131,7 +122,7 @@ public:
         return origin_;
     }
     [[nodiscard]] bool is_empty() const {
-        return characters_.empty();
+        return characters_.empty() && ground_users_.empty();
     }
     [[nodiscard]] const std::vector<Character>& get_characters() const {
         return characters_;
@@ -140,7 +131,7 @@ public:
         std::vector<world::Cell> chunks;
         chunks.reserve(slots_.size());
         for (const std::int32_t slot : slots_) {
-            chunks.push_back(get_chunk_in_slot(slot));
+            chunks.push_back(get_chunk_in_slot(column_, slot));
         }
         return chunks;
     }
@@ -185,6 +176,17 @@ public:
 
     void clear() {
         characters_.clear();
+    }
+
+    void clear_ground_users() {
+        ground_users_.clear();
+    }
+    void add_ground_user(ObjectId id, const world::Position& position) {
+        ground_users_.emplace_back(id, get_ground_chunk(position));
+    }
+    [[nodiscard]] bool has_ground_user(ObjectId id) const {
+        return std::ranges::contains(ground_users_, id,
+                                     [](const auto& each) { return each.first; });
     }
 
     [[nodiscard]] const Character& get_character(CharacterId id) const {
@@ -240,6 +242,33 @@ public:
         const JPH::Ref<JPH::Shape> ball = new JPH::SphereShape(radius);
         return queries_.find_shape_hit(ball, from, offset, Queries::Targets::Still).value_or(1.0F) *
                length;
+    }
+
+    // Portals stop it, because only bodies go through them.
+    [[nodiscard]] std::optional<PathHit> find_path_hit(const world::Position& from,
+                                                       world::Vec3 offset, float radius,
+                                                       float body_radius,
+                                                       ObjectId ignored) const override {
+        const world::Position end = world::add_offset(from, offset);
+        std::optional<float> stop;
+        for (const world::Portal& each : portals_) {
+            if (const std::optional<float> share = world::find_portal_crossing(each, from, end)) {
+                stop = std::min(*share, stop.value_or(1.0F));
+            }
+        }
+        world::Vec3 way = offset * stop.value_or(1.0F);
+        const JPH::Ref<JPH::Shape> ball = new JPH::SphereShape(radius);
+        if (const auto still = queries_.find_shape_hit(ball, from, way, Queries::Targets::Still)) {
+            stop = still;
+            way = way * *still;
+        }
+        const float length = convert_to_jolt(way).Length();
+        const JPH::Ref<JPH::Shape> body_ball = new JPH::SphereShape(body_radius);
+        if (const std::optional<Queries::BodyHit> hit =
+                queries_.find_body_hit(body_ball, from, way, nearby_bodies_, ignored)) {
+            return PathHit{.distance = hit->fraction * length, .object = hit->body};
+        }
+        return stop ? std::optional(PathHit{.distance = length, .object = 0}) : std::nullopt;
     }
 
     // Asks the physics engine for every body it has, so that nothing can be
@@ -494,14 +523,19 @@ public:
         if (!shared_.has_sources()) {
             return;
         }
-        std::vector<world::Cell> centers;
-        for (const Character& character : characters_) {
-            const world::Cell center = get_chunk(get_feet(character));
-            if (std::ranges::find(centers, center) == centers.end()) {
+        std::vector<GroundCenter> centers;
+        const auto add_center = [&](GroundCenter center) {
+            if (!std::ranges::contains(centers, center)) {
                 centers.push_back(center);
             }
+        };
+        for (const Character& character : characters_) {
+            add_center({.chunk = get_ground_chunk(get_feet(character)), .reach = kGroundChunks});
         }
-        std::set<std::int32_t> slots = find_slots(centers);
+        for (const auto& [id, chunk] : ground_users_) {
+            add_center({.chunk = chunk, .reach = kObjectGroundChunks});
+        }
+        std::set<std::int32_t> slots = find_slots(column_, centers);
         if (slots == slots_ && !force) {
             return;
         }
@@ -536,26 +570,13 @@ private:
         };
     }
 
-    [[nodiscard]] std::set<std::int32_t> find_slots(const std::vector<world::Cell>& centers) const {
-        std::set<std::int32_t> slots;
-        for (const world::Cell center : centers) {
-            for (std::int32_t south = -kGroundChunks; south <= kGroundChunks; ++south) {
-                for (std::int32_t east = -kGroundChunks; east <= kGroundChunks; ++east) {
-                    slots.insert(get_slot(center + world::Cell(east * world::kChunkCells, 0,
-                                                               south * world::kChunkCells)));
-                }
-            }
-        }
-        return slots;
-    }
-
     // Each chunk's body has an id made from its slot.
     void add_ground() {
         if (!shared_.ground_source) {
             return;
         }
         for (const std::int32_t slot : slots_) {
-            const GroundShape& ground = shared_.get_ground(get_chunk_in_slot(slot));
+            const GroundShape& ground = shared_.get_ground(get_chunk_in_slot(column_, slot));
             if (ground.shape != nullptr) {
                 lowest_ground_cell_ = std::min(lowest_ground_cell_, ground.corner.y);
                 ground_bodies_.push_back(
@@ -565,29 +586,30 @@ private:
         }
     }
 
-    // Groups get the ids after the ground's.
-    void add_placed(const std::vector<world::Cell>& centers) {
+    // Groups get the ids after the ground's, in the order of their own.
+    void add_placed(const std::vector<GroundCenter>& centers) {
         groups_.clear();
         first_solid_id_ = first_ground_id_ + kSlots;
         if (!shared_.placed_source) {
             return;
         }
-        const world::Cell reach(kGroundChunks * world::kChunkCells, 0,
-                                kGroundChunks * world::kChunkCells);
-        const world::Cell chunk(world::kChunkCells, 0, world::kChunkCells);
-        for (const world::Cell center : centers) {
-            const PlacedPieces placed =
-                shared_.placed_source(center - reach, center + reach + chunk);
-            for (const PlacedPieces::Group& group : placed.groups) {
-                add_group(group);
-            }
+        std::vector<PlacedPieces::Group> found;
+        for (const auto& [chunk, reach] : centers) {
+            const auto low = -reach * world::kChunkCells;
+            const auto high = (reach + 1) * world::kChunkCells;
+            PlacedPieces placed = shared_.placed_source(chunk + world::Cell(low, 0, low),
+                                                        chunk + world::Cell(high, 0, high));
+            found.append_range(std::views::as_rvalue(placed.groups));
+        }
+        std::ranges::sort(found, {}, &PlacedPieces::Group::id);
+        const auto repeats = std::ranges::unique(found, {}, &PlacedPieces::Group::id);
+        found.erase(repeats.begin(), repeats.end());
+        for (const PlacedPieces::Group& group : found) {
+            add_group(group);
         }
     }
 
     void add_group(const PlacedPieces::Group& group) {
-        if (std::ranges::find(groups_, group.id) != groups_.end()) {
-            return;
-        }
         groups_.push_back(group.id);
         const GroundShape& ground = shared_.get_group(group);
         if (ground.shape != nullptr) {
@@ -604,17 +626,6 @@ private:
 
     [[nodiscard]] world::Position get_feet(const Character& character) const {
         return world::add_offset(origin_, convert_from_jolt(character.body->GetPosition()));
-    }
-
-    [[nodiscard]] std::int32_t get_slot(world::Cell chunk) const {
-        const world::Cell offset = chunk - world::get_first_cell(column_);
-        return (((offset.z / world::kChunkCells) + kGroundChunks) * kSlotsAcross) +
-               (offset.x / world::kChunkCells) + kGroundChunks;
-    }
-    [[nodiscard]] world::Cell get_chunk_in_slot(std::int32_t slot) const {
-        const world::Cell first = world::get_first_cell(column_);
-        return {first.x + (((slot % kSlotsAcross) - kGroundChunks) * world::kChunkCells), 0,
-                first.z + (((slot / kSlotsAcross) - kGroundChunks) * world::kChunkCells)};
     }
 
     JPH::BodyID add_body(const JPH::Shape* shape, world::Vec3 at, std::uint32_t id) {
@@ -711,6 +722,8 @@ private:
     Queries queries_{physics_, origin_};
     // Lowest id first. Declared after physics_, which they live in.
     std::vector<Character> characters_;
+    // The objects with kNeedsGround, and the chunk that each is in.
+    std::vector<std::pair<ObjectId, world::Cell>> ground_users_;
     // Copies of the characters nearby, as they were when the tick began.
     std::map<CharacterId, JPH::Ref<JPH::CharacterVirtual>> nearby_bodies_;
     NearbyCharacters nearby_characters_;
@@ -757,6 +770,16 @@ public:
             return nullptr;
         }
         return &turn_body_.emplace(*partitions_.at(column->second), id);
+    }
+
+    [[nodiscard]] const Solids* find_solids(ObjectId id) const override {
+        if (const auto column = column_of_character_.find(id);
+            column != column_of_character_.end()) {
+            return partitions_.at(column->second).get();
+        }
+        const auto user = std::ranges::find_if(
+            partitions_, [&](const auto& each) { return each.second->has_ground_user(id); });
+        return user != partitions_.end() ? user->second.get() : nullptr;
     }
 
     bool send_request(CharacterId id, std::string name, Values values) {
@@ -840,7 +863,7 @@ public:
         const world::Sector column = column_of_character_.at(id);
         partitions_.at(column)->remove_character(id);
         column_of_character_.erase(id);
-        remove_empty_partitions();
+        update_partitions();
         update_surroundings();
         return objects_.take_character(id);
     }
@@ -933,7 +956,7 @@ public:
             }
         }
         update_walkers();
-        remove_empty_partitions();
+        update_partitions();
         update_surroundings();
         tick_ += 1;
     }
@@ -990,7 +1013,7 @@ public:
             restored = open_partition(character.column).restore_character(character) && restored;
             column_of_character_[character.id] = character.column;
         }
-        remove_empty_partitions();
+        update_partitions();
         update_surroundings();
         tick_ = snapshot.tick;
         return restored;
@@ -1056,7 +1079,7 @@ public:
 
     void drop_column(world::Sector column) {
         clear_column(column);
-        remove_empty_partitions();
+        update_partitions();
         update_surroundings();
     }
 
@@ -1076,7 +1099,7 @@ public:
             static_cast<void>(open_partition(column).restore_character(character));
             column_of_character_[character.id] = column;
         }
-        remove_empty_partitions();
+        update_partitions();
         update_surroundings();
     }
 
@@ -1148,7 +1171,8 @@ private:
 
     // Gives a body to each awake object that walks, and to no other object.
     void update_walkers() {
-        const std::vector<std::pair<ObjectId, world::Position>> walkers = objects_.find_walkers();
+        const std::vector<std::pair<ObjectId, world::Position>> walkers =
+            objects_.find_marked(kWalks);
         const auto is_walker = [&](ObjectId id) {
             const auto found = std::ranges::lower_bound(
                 walkers, id, {}, [](const auto& each) { return each.first; });
@@ -1172,7 +1196,15 @@ private:
         }
     }
 
-    void remove_empty_partitions() {
+    // Keeps a partition for each column with a body or an object that needs
+    // ground, and no others.
+    void update_partitions() {
+        for (const auto& [column, partition] : partitions_) {
+            partition->clear_ground_users();
+        }
+        for (const auto& [id, place] : objects_.find_marked(kNeedsGround)) {
+            open_partition(get_column(place.sector)).add_ground_user(id, place);
+        }
         std::erase_if(partitions_, [](const auto& each) { return each.second->is_empty(); });
     }
 

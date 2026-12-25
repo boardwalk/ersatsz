@@ -69,6 +69,10 @@ constexpr float kPortalHeight = 3.0F;
 // The reverse of get_exit_position().
 [[nodiscard]] Position get_entry_position(const Portal& portal, const Position& position);
 
+// Returns the share of the way at which it goes through the portal, if it does.
+[[nodiscard]] std::optional<float> find_portal_crossing(const Portal& portal, const Position& from,
+                                                        const Position& to);
+
 [[nodiscard]] bool is_portal_crossed(const Portal& portal, const Position& from,
                                      const Position& to);
 

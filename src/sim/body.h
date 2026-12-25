@@ -6,7 +6,8 @@
 #include <optional>
 #include <vector>
 
-// The body of a character or walking object, for the script that moves it.
+// An object's turn reaches the physics engine through these: the body of a
+// character or walking object, and anything solid around it.
 namespace sim {
 
 class Body {
@@ -50,7 +51,29 @@ public:
     [[nodiscard]] virtual std::vector<ObjectId> find_hits() const = 0;
 };
 
-// Finds the bodies that turns may move.
+struct PathHit {
+    float distance = 0.0F;
+    ObjectId object = 0; // zero for the ground, walls, doors and portals
+};
+
+// Everything solid around an object, as it was when the tick began.
+class Solids {
+public:
+    Solids() = default;
+    virtual ~Solids() = default;
+    Solids(const Solids&) = delete;
+    Solids& operator=(const Solids&) = delete;
+    Solids(Solids&&) = delete;
+    Solids& operator=(Solids&&) = delete;
+
+    // Finds the first thing that a ball hits. Bodies meet it with `body_radius`.
+    [[nodiscard]] virtual std::optional<PathHit> find_path_hit(const world::Position& from,
+                                                               world::Vec3 offset, float radius,
+                                                               float body_radius,
+                                                               ObjectId ignored) const = 0;
+};
+
+// Finds the bodies that turns may move, and what is around objects.
 class Bodies {
 public:
     Bodies() = default;
@@ -63,6 +86,10 @@ public:
     // Returns null if the object has no body. The result is valid until the
     // next call.
     [[nodiscard]] virtual Body* find_body(ObjectId id) = 0;
+
+    // Returns null if the object has neither a body nor kNeedsGround, or only
+    // since this tick began.
+    [[nodiscard]] virtual const Solids* find_solids(ObjectId id) const = 0;
 };
 
 } // namespace sim

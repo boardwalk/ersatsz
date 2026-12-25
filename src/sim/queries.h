@@ -5,10 +5,12 @@
 
 #include <Jolt/Jolt.h>
 
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -43,6 +45,16 @@ public:
     [[nodiscard]] std::optional<float> find_shape_hit(const JPH::Shape* shape,
                                                       const world::Position& from,
                                                       world::Vec3 offset, Targets targets) const;
+
+    struct BodyHit {
+        float fraction = 1.0F;
+        ObjectId body = 0;
+    };
+    // Finds the first of `bodies` that a shape hits along an offset, except `ignored`.
+    [[nodiscard]] std::optional<BodyHit>
+    find_body_hit(const JPH::Shape* shape, const world::Position& from, world::Vec3 offset,
+                  const std::map<ObjectId, JPH::Ref<JPH::CharacterVirtual>>& bodies,
+                  ObjectId ignored) const;
 
 private:
     void add_made(const JPH::Shape* shape, const world::Position& from, world::Vec3 offset,

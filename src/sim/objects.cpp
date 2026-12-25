@@ -149,6 +149,9 @@ public:
     [[nodiscard]] Body* get_body() override {
         return find_body();
     }
+    [[nodiscard]] const Solids* get_solids() const override {
+        return objects_.bodies_ != nullptr ? objects_.bodies_->find_solids(self_) : nullptr;
+    }
 
     [[nodiscard]] std::optional<float> get_use_reach(ObjectId id) const override {
         const Object* object = find_visible(id);
@@ -1020,23 +1023,23 @@ void Objects::end_tick() {
     use_reaches_.forget_unasked();
 }
 
-std::vector<std::pair<ObjectId, world::Position>> Objects::find_walkers() const {
-    std::vector<std::pair<ObjectId, world::Position>> walkers;
+std::vector<std::pair<ObjectId, world::Position>>
+Objects::find_marked(std::string_view name) const {
+    std::vector<std::pair<ObjectId, world::Position>> marked;
     for (const world::Sector column : awake_) {
         const auto found = columns_.find(column);
         if (found == columns_.end()) {
             continue;
         }
         for (const Object& object : found->second.objects) {
-            const Value* value = find_value(object.values, kWalks);
-            if (const bool* walks = value != nullptr ? std::get_if<bool>(value) : nullptr;
-                walks != nullptr && *walks) {
-                walkers.emplace_back(object.id, object.position);
+            if (const Value* value = find_value(object.values, name);
+                value != nullptr && *value == Value(true)) {
+                marked.emplace_back(object.id, object.position);
             }
         }
     }
-    std::ranges::sort(walkers, {}, [](const auto& each) { return each.first; });
-    return walkers;
+    std::ranges::sort(marked, {}, [](const auto& each) { return each.first; });
+    return marked;
 }
 
 void Objects::apply_travel(ObjectId id, std::uint8_t quarter_turns) {
