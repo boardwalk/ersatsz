@@ -176,6 +176,10 @@ public:
     [[nodiscard]] float measure_clear_distance(CharacterId id, const world::Position& from,
                                                world::Vec3 offset, float radius) const;
 
+    // Returns where a ball ends that slides along walls.
+    [[nodiscard]] world::Position move_ball(CharacterId id, const world::Position& from,
+                                            world::Vec3 offset, float radius) const;
+
     // Returns what the physics engine holds now, to draw it.
     [[nodiscard]] Collisions get_collisions() const;
 

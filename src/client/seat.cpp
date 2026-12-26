@@ -77,6 +77,15 @@ constexpr world::Vec3 kMiddle(0.0F, sim::kCharacterHalfHeight + sim::kCharacterR
 // The camera lines up with a doorway the character will reach within this many
 // seconds.
 constexpr float kDoorwayLookahead = 1.5F;
+// The camera's ball is smaller than the room it wants by this, so that it does
+// not scrape along every wall.
+constexpr float kBallGap = 0.02F;
+// The shortest path, in metres, along which the camera looks ahead.
+constexpr float kMinLookahead = 0.1F;
+// The camera sees through gaps of this radius, in metres. A place for it needs a
+// wider one, or it would lose the character as soon as it is there.
+constexpr float kSight = 0.05F;
+constexpr float kClearSight = 0.2F;
 
 // Movement between ticks is drawn as a jump if over kMaxSmoothStep metres, a
 // line if it misses the speeds by over kMaxCurveError, and else a curve.
@@ -810,7 +819,7 @@ void Seat::follow_character(float seconds) {
     const world::Position eye = camera_.get_shot().eye;
     const FollowCamera::Subject followed = get_camera_subject();
     camera_.update(followed, seconds);
-    keep_camera_out_of_walls(followed, seconds);
+    move_camera_ball(followed, seconds);
     if (crossed_portal_) {
         const world::Position new_eye = camera_.get_shot().eye;
         // The drawn character lags the simulated one, so it may not be through the
@@ -866,23 +875,33 @@ void Seat::reset_camera() {
     focus_ = camera_.get_shot().aim;
     current_place_ = find_place(focus_);
     camera_.snap_to(get_camera_subject());
-    keep_camera_out_of_walls(get_camera_subject(), 0.0F);
+    move_camera_ball(get_camera_subject(), 0.0F);
     focus_ = camera_.get_shot().aim;
 }
 
-// Sweeps a ball from the character to the camera, now and a moment ahead,
-// and pulls the camera in so that it stays clear of walls.
-void Seat::keep_camera_out_of_walls(const FollowCamera::Subject& followed, float seconds) {
-    if (crossed_portal_ || !connection_->get_simulation().has_character(character_id_)) {
-        camera_.forget_walls();
-        previous_pivot_.reset();
-        return;
-    }
+// `width` is the radius of the gap that it needs to see through.
+bool Seat::can_see(const world::Position& from, const world::Position& to, float width) const {
+    const world::Vec3 line = world::get_offset(from, to);
+    return connection_->get_simulation().measure_clear_distance(character_id_, from, line, width) >=
+           std::hypot(line.x, line.y, line.z) - 0.05F;
+}
+
+// Returns the offset from `pivot` where a camera fits that wants to be at `out`.
+// Beside a wall that is further along the wall, and otherwise in front of it.
+world::Vec3 Seat::find_camera_room(const world::Position& pivot, world::Vec3 out) const {
     const sim::Simulation& simulation = connection_->get_simulation();
     const float room = FollowCamera::get_wall_clearance();
-    const world::Position pivot = FollowCamera::get_pivot(followed);
-    // With a wall close behind the character, raise the camera by the least that gives
-    // enough room.
+    const world::Position slid = simulation.move_ball(character_id_, pivot, out, room);
+    if (can_see(pivot, slid, kClearSight)) {
+        return world::get_offset(pivot, slid);
+    }
+    const float wanted = std::hypot(out.x, out.y, out.z);
+    return out * (simulation.measure_clear_distance(character_id_, pivot, out, room) / wanted);
+}
+
+// With a wall close behind the character, returns the least rise that gives the
+// camera enough room.
+float Seat::find_camera_rise(const world::Position& pivot) const {
     constexpr float kRiseStep = 5.0F * std::numbers::pi_v<float> / 180.0F;
     float raised = 0.0F;
     float most_room = -1.0F;
@@ -890,41 +909,70 @@ void Seat::keep_camera_out_of_walls(const FollowCamera::Subject& followed, float
         static_cast<int>(std::floor((FollowCamera::get_max_raise() / kRiseStep) + 1.0e-3F));
     for (int step = 0; step <= steps; ++step) {
         const float rise = static_cast<float>(step) * kRiseStep;
-        const world::Vec3 line = world::get_offset(pivot, camera_.get_raised_shot(rise).eye);
-        const float distance = std::sqrt((line.x * line.x) + (line.y * line.y) + (line.z * line.z));
-        const float wanted_room = std::min(FollowCamera::get_raise_clearance(), distance);
-        const float clear = std::min(
-            simulation.measure_clear_distance(character_id_, pivot, line, room), wanted_room);
+        const world::Vec3 out = world::get_offset(pivot, camera_.get_raised_shot(rise).eye);
+        const float wanted =
+            std::min(FollowCamera::get_raise_clearance(), std::hypot(out.x, out.y, out.z));
+        const world::Vec3 found = find_camera_room(pivot, out);
+        const float clear = std::min(std::hypot(found.x, found.y, found.z), wanted);
         if (clear > most_room + 0.05F) {
             most_room = clear;
             raised = rise;
         }
-        if (clear >= wanted_room - 0.01F) {
+        if (clear >= wanted - 0.01F) {
             break;
         }
     }
-    camera_.raise(raised, seconds);
+    return raised;
+}
+
+// Moves the camera's ball towards where the camera wants to be, as far as walls
+// let it and the character stays in sight.
+void Seat::move_camera_ball(const FollowCamera::Subject& followed, float seconds) {
+    const sim::Simulation& simulation = connection_->get_simulation();
+    if (crossed_portal_ || !simulation.has_character(character_id_)) {
+        // The walls that are known are on the character's side.
+        camera_.raise(0.0F, seconds);
+        const world::Vec3 move =
+            camera_.calculate_move(camera_.get_unobstructed_shot().eye, seconds);
+        camera_.finish_move(world::add_offset(camera_.get_ball_position(), move), seconds);
+        return;
+    }
+    const float room = FollowCamera::get_wall_clearance();
+    const world::Position pivot = FollowCamera::get_pivot(followed);
+    camera_.raise(find_camera_rise(pivot), seconds);
     const world::Vec3 out = world::get_offset(pivot, camera_.get_unobstructed_shot().eye);
-    const float free = simulation.measure_clear_distance(character_id_, pivot, out, room);
-    // Skip the look-ahead when standing still, after a jump of over 8 m, or when
-    // heading into a wall.
-    float ahead = free;
-    if (previous_pivot_ && seconds > 0.0F) {
-        const world::Vec3 moved = world::get_offset(*previous_pivot_, pivot) *
-                                  (FollowCamera::get_wall_lookahead() / seconds);
-        const float distance =
-            std::sqrt((moved.x * moved.x) + (moved.y * moved.y) + (moved.z * moved.z));
-        if (distance >= 0.05F && distance <= 8.0F &&
-            simulation.measure_clear_distance(character_id_, pivot, moved, room) >=
-                distance - 0.1F) {
-            ahead = simulation.measure_clear_distance(character_id_,
-                                                      world::add_offset(pivot, moved), out, room);
+    world::Vec3 to = find_camera_room(pivot, out);
+    // Also find what will soon hide the character, unless it runs into a wall.
+    const world::Vec3 path = followed.velocity * FollowCamera::get_wall_lookahead();
+    const float length = std::hypot(path.x, path.y, path.z);
+    if (length >= kMinLookahead &&
+        simulation.measure_clear_distance(character_id_, pivot, path, room) >=
+            length - kMinLookahead) {
+        const world::Vec3 later = find_camera_room(world::add_offset(pivot, path), out);
+        if (std::hypot(later.x, later.y, later.z) < std::hypot(to.x, to.y, to.z)) {
+            to = later;
         }
     }
-    if (seconds > 0.0F) {
-        previous_pivot_ = pivot;
+    const bool hidden = !can_see(pivot, camera_.get_ball_position(), kSight);
+    hidden_seconds_ = hidden ? hidden_seconds_ + seconds : 0.0F;
+    // A door may have closed between the two.
+    constexpr float kLongestHidden = 0.6F;
+    if (seconds <= 0.0F || hidden_seconds_ > kLongestHidden) {
+        hidden_seconds_ = 0.0F;
+        jump_pending_ = true;
+        last_seen_ = pivot;
+        camera_.put_ball_at(world::add_offset(pivot, find_camera_room(pivot, out)));
+        return;
     }
-    camera_.keep_out_of_walls(pivot, free, ahead, seconds);
+    if (!hidden) {
+        last_seen_ = pivot;
+    }
+    // Come round a corner as if pulled by a string.
+    const world::Position goal = hidden ? last_seen_ : world::add_offset(pivot, to);
+    camera_.finish_move(simulation.move_ball(character_id_, camera_.get_ball_position(),
+                                             camera_.calculate_move(goal, seconds),
+                                             std::max(0.05F, room - kBallGap)),
+                        seconds);
 }
 
 void Seat::update_fades(float seconds) {

@@ -71,24 +71,6 @@ struct Spring {
     void step(float from, float to, float half_life, float seconds);
 };
 
-// Shortens the distance from a character to the camera, for example, when
-// walls are in the way. Eases in before a wall is hit, and back out after.
-class ReachLimiter {
-public:
-    void reset();
-
-    // `free` is the distance to a wall now, and `ahead` the expected one
-    // shortly. The last two are half lives.
-    float update(float wanted, float free, float ahead, float seconds, float coming_in,
-                 float going_out);
-
-private:
-    Spring shortening_;
-    // The distances missing at the last update.
-    float shortfall_ = 0.0F;
-    float shortfall_ahead_ = 0.0F;
-};
-
 static_assert(ease_linearly(0.5F) == 0.5F && ease_linearly(-1.0F) == 0.0F &&
               ease_linearly(2.0F) == 1.0F);
 static_assert(ease_in(0.0F) == 0.0F && ease_in(0.5F) == 0.25F && ease_in(1.0F) == 1.0F);

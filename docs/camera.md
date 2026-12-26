@@ -15,7 +15,7 @@ The camera's movement (`camera_rig.h`, `camera_world.h`):
 | Part | Taken? |
 |---|---|
 | Critically damped spring, set by its half-life, and exact for a goal that moves in a straight line during a frame | Yes, as `ease::Spring`. The version that overshoots was left out, because only the drone used it. |
-| Moving in for walls, and looking ahead for them | Yes, on 2026-12-21. See Walls. |
+| Moving in for walls, and looking ahead for them | From 2026-12-21 to 2026-12-26. Now the camera has weight instead, and only the looking ahead is left. See Walls. |
 | The drone (dead zones, lookahead, overshoot, pull-back, dip on landing, tow) | No. It is the old part of bzr's camera. |
 | The world rig: one framing for walking and one for running, blended by speed, on one spring | Yes |
 | A camera beside the shoulder | No. bzr's default is straight behind. |
@@ -100,26 +100,40 @@ One test by hand, walking straight in at 0, 0.6 and 0.9 m off the middle: the ey
 
 ## Walls
 
-Since 2026-12-21 the camera stays out of walls, which allowed the cut view to be removed. The code is `FollowCamera::keep_out_of_walls`, `ease::ReachLimiter`, `sim::Simulation::measure_clear_distance` and the stage's `keep_camera_out_of_walls`. The settings are `wall_room`, `wall_ease`, `wall_release` and `wall_ahead`, and those that start with `wall_rise`.
+The camera is a ball of 0.3 m with weight (`CameraBall`), since 2026-12-26. It has its own position and speed, it is pulled towards where it should be, and it slides along walls. It is only put somewhere at once at a cut, or if it has not seen the character for 0.6 s, for example because a door closed between them. `Seat::move_camera_ball` moves it, with `sim::Simulation::move_ball` and `measure_clear_distance`, which sweep a ball against the still bodies. The settings start with `wall_`.
 
-- **The sweep.** A sphere of 0.3 m is swept from the followed point on the character, 1.3 m up, to the wanted position of the camera, with a Jolt shape cast against the still bodies. The camera stops where the sphere stops, and keeps its direction. A wall never turns it. The sweep starts where the player is drawn, not where they are simulated, or the camera would shake at the tick rate next to a wall.
+- **Where it should be.** A ball slides from the followed point on the character, 1.3 m up, towards the wanted position of the camera. Next to a wall it ends further along the wall. If the character cannot be seen from there, the place is in front of the wall on the straight line instead. Everything starts where the player is drawn, not where they are simulated, or the camera would shake at the tick rate next to a wall.
+- **The pull.** The ball is on a critically damped spring, with a half-life of 0.15 s when walls bring it closer (`wall_ease`) and 0.4 s on the way back (`wall_release`). The character carries the ball along, and the ball follows the camera's turns by its share of the wanted distance. So nothing lags when no wall is near, and a turn does not fling the ball past a character that is close to it.
+- **Looking ahead.** The same search is done from where the character will be in 0.35 s (`wall_ahead`), unless it is running into a wall. The closer of the two places counts.
+- **Corners.** If the ball loses sight of the character, it is pulled to where the character last was in sight, like on a string around the corner.
+- **The view.** The camera keeps its direction. It only turns, at most 150 degrees a second, if the character would otherwise be more than 15 degrees off the middle (`wall_turn`), or 9 degrees up or down.
 - **The aim.** The camera's aim decides which space it looks into. It is the point on the camera's line nearest to the wanted aim, at least 0.5 m ahead.
-- **Easing.** `ease::ReachLimiter` stores how much shorter the distance is than wanted. A wall that is suddenly in the way moves the camera in at once, or it would see through the wall. After the wall, it moves out again with a half-life of 0.4 s. Because the difference is stored and not the distance, the camera is exactly at the wanted place when nothing is in the way.
-- **Looking ahead.** A second sweep starts where the followed point will be in 0.25 s at its current speed. If that finds a wall, the camera starts to move in early, with a half-life of 0.1 s.
-- **Rising.** If a wall close behind the character leaves less than 1.5 m (`wall_rise_room`), the camera rises, in steps of 5 degrees up to 45 (`wall_rise_most`), by the least that gives enough room. If no step does, it uses the one with the most room. It rises with a half-life of 0.15 s and returns with 0.6 s. This is added to the player's pitch, so the pitch is unchanged after the wall.
+- **Rising.** If a wall close behind the character leaves less than 1.5 m (`wall_rise_room`), the camera rises, in steps of 5 degrees up to 45 (`wall_rise_most`), by the least that gives enough room. If no step does, it uses the one with the most room. It rises with a half-life of 0.4 s and returns with 0.8 s. This is added to the player's pitch, so the pitch is unchanged after the wall.
 - **Fading.** The character fades out when the camera is within 0.5 m of it, and is invisible within 0.1 m, so that the camera never shows it from inside. Its shadow stays.
-- **At portals,** walls are ignored while the camera is on the other side from the character.
+- **At portals,** the ball goes through walls while the camera is on the other side from the character.
 
-A wall that suddenly appears, such as a pillar next to a jump, still brings the camera in at once for about a sixth of a second while it rises. In bot runs the camera rose in 50 of 12,000 frames in the generated dungeon, and in none in the other one.
+Before, the camera was always on the straight line from the character, and a wall that touched the line put it in front of the wall at once. Measured on 23 minutes of the user's play on 2026-12-26, before and after:
 
-Two earlier versions were wrong, both because they used the point that the camera aims at. That point is on a spring, a metre or more behind the character.
+| | Before | After |
+|---|---|---|
+| Fastest | 337 m/s | 28 m/s |
+| Faster than 20 m/s | 10.4 times a minute | 0.7 |
+| Faster than 12 m/s | 17.3 times a minute | 9.2, mostly from the camera's own turning |
+| Within a metre of the character | 1.5% of the time | 0.1% |
+| Character hidden | almost never | 0.3% of the time, 0.4 s at the longest |
 
-1. The sweep started at the character, and the camera turned to keep looking at the aim. Close to a wall, it swung around when the character jumped between pillars.
-2. The sweep went through the aim, as bzr's goes through its shoulder point. bzr's point is fixed to the character and does not lag. Here the first part of the sweep hit corners that the character had just passed. For a quarter of a second, the camera jumped onto the character or looked away from it into the wall. In three recordings, it turned by more than 130 degrees in one frame.
+The price is that a corner can hide the character for a moment.
+
+Things that were tried and were worse:
+
+1. Taking only the distance on the straight line as the place to go to. Beside a wall, the line touches the wall at a flat angle close to the character, so running along a wall brought the camera in onto the character.
+2. Letting the ball follow all of the camera's turning when it was close to the character. That threw it past the character.
+3. Always looking straight at the character. The view turned too fast when the ball was close.
+4. Waiting 0.2 to 0.4 s before coming in. The character was hidden twice as long.
+5. Sweeping through the point that the camera aims at, as bzr does through its shoulder point. The aim is on a spring, a metre or more behind the character, so the sweep hit corners that the character had just passed.
 
 Measurements in bzr:
 
-- In a dungeon, looking ahead reduced jumps of more than a metre from 3 a minute to 0.7, and the strongest jolts by three quarters.
 - Including the camera's own turning in the prediction was wrong. Two of three warnings were false, because a turning camera usually stops or turns back before it reaches the wall. It also brought the camera too close: the player said that it felt like being inside the character's head.
 - The prediction must stop if the followed point itself is heading into a wall, because the player will turn.
 - A distance that was learned from how narrow a place is was tried and removed. It kept changing between close and far.

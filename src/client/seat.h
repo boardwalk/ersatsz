@@ -144,7 +144,11 @@ private:
     void follow_character(float seconds);
     void handle_travel(const world::Position& feet_before);
     void reset_camera();
-    void keep_camera_out_of_walls(const FollowCamera::Subject& followed, float seconds);
+    [[nodiscard]] bool can_see(const world::Position& from, const world::Position& to,
+                               float width) const;
+    [[nodiscard]] world::Vec3 find_camera_room(const world::Position& pivot, world::Vec3 out) const;
+    [[nodiscard]] float find_camera_rise(const world::Position& pivot) const;
+    void move_camera_ball(const FollowCamera::Subject& followed, float seconds);
     void update_fades(float seconds);
     [[nodiscard]] std::vector<render::Instance>
     create_object_instances(const world::Position& view) const;
@@ -221,8 +225,9 @@ private:
     // Set while the character has gone through a portal and the camera has
     // not.
     std::optional<world::Portal> crossed_portal_;
-    // Of the last frame, to look for walls ahead.
-    std::optional<world::Position> previous_pivot_;
+    // Since the camera last saw the character.
+    float hidden_seconds_ = 0.0F;
+    world::Position last_seen_;
     world::Vec3 crossing_direction_;
     bindings::Player controls_;
     bool wants_to_leave_ = false;

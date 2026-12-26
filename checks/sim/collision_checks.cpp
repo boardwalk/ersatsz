@@ -124,6 +124,13 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
     static_cast<void>(simulation.measure_clear_distance(kWho, at, {1.0F, 0.0F, 0.0F}, 0.1F));
     expect(simulation.get_collisions().queries.size() == 1,
            "there is a test that was not made in a tick, such as the camera's");
+    // Down into the floor at an angle, which leaves only the way along it.
+    const world::Position start =
+        world::add_offset(simulation.get_character(kWho).feet, {0.0F, 0.5F, 0.0F});
+    const world::Vec3 slid =
+        world::get_offset(start, simulation.move_ball(kWho, start, {0.5F, -2.0F, 0.0F}, 0.2F));
+    expect(std::abs(slid.x - 0.5F) < 0.01F && std::abs(slid.y + 0.3F) < 0.02F,
+           "a ball does not slide along the floor");
     expect(simulation.hash() == hash, "asking changed the simulation");
     return good;
 }

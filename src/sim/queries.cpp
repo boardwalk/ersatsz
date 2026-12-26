@@ -8,7 +8,10 @@
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+
+#include <algorithm>
 
 namespace sim {
 
@@ -87,6 +90,38 @@ std::optional<float> Queries::find_shape_hit(const JPH::Shape* shape, const worl
     }
     add_made(shape, from, offset, fraction);
     return fraction;
+}
+
+world::Position Queries::move_ball(const world::Position& from, world::Vec3 offset,
+                                   float radius) const {
+    constexpr int kMostHits = 5;
+    // The gap kept to a wall, so that the next sweep does not start in it.
+    constexpr float kGap = 0.005F;
+    const JPH::Ref<JPH::Shape> ball = new JPH::SphereShape(radius);
+    JPH::Vec3 at = convert_to_jolt(world::get_offset(origin_, from));
+    JPH::Vec3 left = convert_to_jolt(offset);
+    for (int hits = 0; hits < kMostHits && !left.IsNearZero(); ++hits) {
+        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
+        const JPH::RShapeCast cast = JPH::RShapeCast::sFromWorldTransform(
+            ball, JPH::Vec3::sReplicate(1.0F), JPH::RMat44::sTranslation(at), left);
+        physics_.GetNarrowPhaseQuery().CastShape(
+            cast, JPH::ShapeCastSettings(), JPH::RVec3::sZero(), hit,
+            BroadPhaseTargets(Targets::Still), ObjectTargets(Targets::Still));
+        if (!hit.HadHit()) {
+            at += left;
+            break;
+        }
+        const JPH::Vec3 normal = -hit.mHit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sAxisY());
+        if (hit.mHit.mFraction <= 0.0F) {
+            at += normal * (hit.mHit.mPenetrationDepth + kGap);
+        }
+        const float length = left.Length();
+        const float moved = std::max(0.0F, (hit.mHit.mFraction * length) - kGap) / length;
+        at += left * moved;
+        left *= 1.0F - moved;
+        left -= normal * std::min(0.0F, left.Dot(normal));
+    }
+    return world::add_offset(origin_, {at.GetX(), at.GetY(), at.GetZ()});
 }
 
 std::optional<Queries::BodyHit>
