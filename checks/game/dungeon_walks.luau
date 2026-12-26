@@ -11,7 +11,6 @@ local SETS: { { kind: string, seeds: number, shape: vector? } } = {
     { kind = "dungeon", seeds = 4, shape = vector.create(2, 16, 2) },
     { kind = "dungeon", seeds = 4, shape = vector.create(8, 5, 2) },
     { kind = "crypt", seeds = 2 },
-    { kind = "chasm", seeds = 2 },
 }
 
 -- Returns true if a bot can go the way, without falling out of the world.

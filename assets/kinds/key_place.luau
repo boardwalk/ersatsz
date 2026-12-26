@@ -3,7 +3,6 @@
 -- key place is.
 
 local types = require("@sim")
-local door_locks = require("./shared/door_locks")
 local health = require("./shared/health")
 
 type KeyPlace = {
@@ -89,7 +88,7 @@ local key_place: types.Kind<KeyPlace> = {
         local place = sim:get_place(self)
         local door = find_door(self, sim)
         -- Without a door in reach, it may only be asleep.
-        if not place or not door or not door_locks.is_locked(door, self.lock) then
+        if not place or not door or door.lock ~= self.lock then
             return
         end
         local is_there = is_key_there(self, sim)

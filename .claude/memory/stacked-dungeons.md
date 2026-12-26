@@ -1,11 +1,11 @@
 ---
 name: stacked-dungeons
-description: "2026-12-25: the new kind of dungeon, rooms around a chasm with walkways and an endless pit; the user's rules (jumps on the main way in under 40%, falling kills, baddies stop at edges but may be pushed later); one made by hand, played and liked; then the generator (kind `chasm`), built and to be played"
+description: "2026-12-25: a kind of dungeon with rooms around a chasm, walkways and an endless pit; built, played and removed the same day, last in commit 33ab073; the user's rules, what playing it showed, and their thoughts on why good dungeons are hard to make by rule; dungeon design is tabled"
 metadata:
   type: project
 ---
 
-Agreed with the user on 2026-12-25, after the measures and pictures ([[measuring-dungeons]]). The plan and what is built are in docs/stacked-dungeons.md.
+Agreed with the user on 2026-12-25, after the measures and pictures ([[measuring-dungeons]]). docs/stacked-dungeons.md has what it was. **Removed the same day** with the user's agreement (see the end); the text below is from while it was there.
 
 **The user asked for** "things like walkways and real endless pits, and more circumstances where you can tell it's a 3D space and the rooms stack and connect."
 
@@ -29,3 +29,9 @@ Agreed with the user on 2026-12-25, after the measures and pictures ([[measuring
 Known weak point: few baddies can be shot safely (about a quarter, hoped for half).
 
 **Agreed after that:** no single generator for everything. Different kinds are to be joined in one dungeon, "in a way that isn't jarring but gives variety". Goals are a part of their own, to "add on to over time and mix and match". The first two I proposed: a baddie that has the key, and several locks on the last door with keys in any order. Both built the same day, and to be played: `assets/dungeon/goals.luau` chooses, `locks.luau` adds them to any kind of dungeon; the chasm uses both, the small dungeons and crypts only the baddie. A `lock` now makes only the door, and a `key_place` makes the key. The falling baddies were a real bug (rounding in the edge test, and sliding along a wall), fixed since a carrier can fall too. See [[measuring-dungeons]] for what limits all this: the user's stamina for playing them.
+
+**Tabled by the user (2026-12-25):** "It's exhausting and I need to think about it." Do not bring dungeon design up again unasked. They played chasm 3 with the new goals: "it's not like I had to be strategic"; several keys "just means I had to kill more stuff" and "I just kept running around until I ran into the last key that I needed". My reading, which they have not agreed to: a player has to know something before choosing (see the key or the door first), and the choices must differ and not all be needed. My proposal, not answered: one chasm by hand with three keys in view from the entrance and a door that needs any two.
+
+**Removed 2026-12-25,** agreed by the user after I listed what was not hooked up: the chasm generator, the one made by hand, the pit, doors with several keys, pits in the measuring tool, and the host's replacing and removing of sites (see [[placements]]). Commit `33ab073` is the last with all of it. Baddies still stop at edges, and still carry keys in the small dungeons and crypts.
+
+**The user while agreeing:** "I do like the chasm variant, but I don't think we figured out how to bring it all together yet." Perhaps it is their "bias toward minimalism", and interesting dungeons need "a lot of different components that go into them and a lot of code to mix everything together". "It seems like there must be a set of rules that encode precisely what makes a good dungeon", but that may be like "writing self-driving car software in pure C++ with no AI model": years of brain and cultural evolution in a few rules, "which may simply be impossible".

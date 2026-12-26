@@ -1,11 +1,9 @@
 -- The kinds of dungeon. To add one, add it here and to assets/planner.luau.
 
-local chasm = require("./chasm")
 local crypt = require("./crypt")
 local lattice = require("./lattice")
 local planned = require("./planned")
 local plans = require("./plan")
-local stacked = require("./stacked")
 local types = require("@dungeon")
 
 export type Kind = {
@@ -52,10 +50,6 @@ local kinds: { Kind } = {
             return planned.generate(request, crypt.make_plan)
         end,
     },
-    -- Rooms around a chasm. Not placed in the world yet.
-    { name = "chasm", shape = chasm.SHAPE, generate = chasm.generate },
-    -- The same idea made by hand, to compare with. Not placed in the world yet.
-    { name = "stacked", shape = stacked.SHAPE, generate = stacked.generate },
 }
 
 return kinds

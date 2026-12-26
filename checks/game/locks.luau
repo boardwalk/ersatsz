@@ -10,35 +10,31 @@ local BEFORE = 4
 local INSIDE = 5.5
 local BEHIND = 7
 local AWAY = 0
+local KEY = -5
 local EAST, WEST = vector.create(1, 0, 0), vector.create(-1, 0, 0)
 
 type Hall = { world: types.World, who: number }
+type Key = "lying" | "carried"
 
 local function get_place(east: number): vector
     return vector.create(east, 0, 0)
 end
 
-local function get_key_place(number: number): number
-    return -5 - 4 * number
-end
-
--- Each key is true if a baddie carries it.
-local function make_hall(check: types.Check, keys: { boolean }): Hall
+-- Without a key, the door is barred.
+local function make_hall(check: types.Check, key: Key?): Hall
     local world = check.make_world({ { low = vector.create(-20, -1, -10), size = vector.create(40, 1, 20) } })
     local who = world:add_character(get_place(AWAY))
     world:add_object("lock", get_place(DOOR), {
         door_size = vector.create(1, 3, 1),
         into = EAST,
         site = SITE,
-        lock = if #keys > 0 then 0 else nil,
-        lock_count = if #keys > 0 then #keys else nil,
+        lock = if key then 0 else nil,
     })
-    for index, is_carried in keys do
-        local at = get_key_place(index - 1)
-        world:add_object("key_place", get_place(at), {
-            door_offset = get_place(DOOR - at),
-            is_carried = is_carried,
-            lock = index - 1,
+    if key then
+        world:add_object("key_place", get_place(KEY), {
+            door_offset = get_place(DOOR - KEY),
+            is_carried = key == "carried",
+            lock = 0,
             site = SITE,
         })
     end
@@ -69,8 +65,8 @@ local function use_from(hall: Hall, east: number, way: vector)
     hall.world:step(4)
 end
 
-local function take_key(hall: Hall, number: number)
-    use_from(hall, get_key_place(number), EAST)
+local function take_key(hall: Hall)
+    use_from(hall, KEY, EAST)
 end
 
 local function count_lying(hall: Hall, kind: string): number
@@ -83,10 +79,10 @@ local function count_lying(hall: Hall, kind: string): number
     return count
 end
 
-local function check_one_key(check: types.Check)
-    local hall = make_hall(check, { false })
+local function check_key(check: types.Check)
+    local hall = make_hall(check, "lying")
     check.expect(count_lying(hall, "door") == 1 and count_lying(hall, "key") == 1, "a lock has a door and a key")
-    take_key(hall, 0)
+    take_key(hall)
     check.expect(count_lying(hall, "key") == 0, "a character takes the key")
     skip_minutes(hall, 2)
     check.expect(count_lying(hall, "key") == 1, "another key comes while the door is shut, as the first may be lost")
@@ -94,16 +90,16 @@ local function check_one_key(check: types.Check)
     check.expect(count_lying(hall, "door") == 0, "the first key still opens the door")
     move_to(hall, AWAY)
     skip_minutes(hall, 11)
-    take_key(hall, 0)
+    take_key(hall)
     use_from(hall, BEFORE, EAST)
     check.expect(count_lying(hall, "door") == 0, "a door that came back has a key that opens it")
 end
 
 local function check_ways_out(check: types.Check)
-    for _, keys in { {}, { false }, { false, false } } :: { { boolean } } do
-        local hall = make_hall(check, keys)
+    for _, key in { "none", "lying" } do
+        local hall = make_hall(check, if key == "lying" then key else nil)
         use_from(hall, BEFORE, EAST)
-        check.expect(count_lying(hall, "door") == 1, "a door stays shut without its keys")
+        check.expect(count_lying(hall, "door") == 1, "a door stays shut without its key")
         use_from(hall, BEHIND, WEST)
         check.expect(count_lying(hall, "door") == 0, "a door opens from its far side without a key")
         move_to(hall, INSIDE)
@@ -114,34 +110,30 @@ local function check_ways_out(check: types.Check)
     end
 end
 
-local function check_many_keys(check: types.Check)
-    local hall = make_hall(check, { false, false })
-    take_key(hall, 1)
-    use_from(hall, BEFORE, EAST)
-    check.expect(count_lying(hall, "door") == 1, "a door with two locks stays shut after one key")
-    move_to(hall, AWAY)
-    skip_minutes(hall, 5)
-    check.expect(count_lying(hall, "key") == 1, "no key comes back for a lock that is open")
-    take_key(hall, 0)
-    use_from(hall, BEFORE, EAST)
-    check.expect(count_lying(hall, "door") == 0, "a door opens after its keys in any order")
-end
-
 local function check_lost_carrier(check: types.Check)
-    local hall = make_hall(check, { true })
+    local hall = make_hall(check, "carried")
     local world = hall.world
     check.expect(#world:find_objects("baddie") == 1 and count_lying(hall, "key") == 0, "a baddie carries the key")
-    -- A pit all around it.
-    local below = vector.create(0, -0.5, 0)
-    world:add_object("pit", get_place(get_key_place(0)) + below, { size = vector.create(6, 1, 6), site = 2 })
-    world:step(10)
-    check.expect(#world:find_objects("baddie") == 0, "a pit takes the baddie with the key")
-    world:remove_site(2)
+    move_to(hall, KEY - 1.5)
+    world:push(hall.who, EAST)
+    world:step(1)
+    world:push(hall.who, vector.zero)
+    for _ = 1, 10 do
+        world:hold(hall.who, { "slot_1" })
+        world:step(1)
+        world:hold(hall.who, {})
+        world:step(59)
+    end
+    local dead = world:find_objects("baddie")[1]
+    check.expect(dead.values.health == 0, "a character kills the baddie with the key")
+    move_to(hall, AWAY)
+    -- First its body goes, and then the next one is due.
+    skip_minutes(hall, 4)
     skip_minutes(hall, 2)
     local baddies, keys = world:find_objects("baddie"), world:find_objects("key")
     check.expect(
-        #baddies == 1 and #keys == 1 and keys[1].owner == baddies[1].id,
-        "another baddie comes with a key after a pit took the first"
+        #baddies == 1 and baddies[1].id ~= dead.id and #keys == 1 and keys[1].owner == baddies[1].id,
+        "another baddie comes with a key after the first one's body is gone"
     )
 end
 
@@ -150,7 +142,7 @@ end
 local function check_left_over(check: types.Check)
     for _, kind in { "key", "baddie" } do
         for _, distance in { 2000, 20 } do
-            local hall = make_hall(check, {})
+            local hall = make_hall(check)
             hall.world:add_object(kind, get_place(AWAY), {
                 lock = 0,
                 made_at = { place = get_place(distance) },
@@ -167,9 +159,8 @@ local function check_left_over(check: types.Check)
 end
 
 return function(check: types.Check)
-    check_one_key(check)
+    check_key(check)
     check_ways_out(check)
-    check_many_keys(check)
     check_lost_carrier(check)
     check_left_over(check)
 end

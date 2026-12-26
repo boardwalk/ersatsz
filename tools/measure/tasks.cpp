@@ -58,13 +58,7 @@ std::string describe_tasks(const Map& map) {
         if (now == 0) {
             break;
         }
-        const std::ptrdiff_t doors = std::ranges::count_if(map.door_marks, [&](Marks door) {
-            return (door & now) != 0 && (door & left & ~now) == 0;
-        });
-        text += describe_keys(map, now) + ", ";
-        if (doors > 0) {
-            text += count_objects(doors, "door") + ", ";
-        }
+        text += describe_keys(map, now) + ", " + count_objects(std::popcount(now), "door") + ", ";
         left &= ~now;
     }
     return text + "exit";
@@ -73,7 +67,7 @@ std::string describe_tasks(const Map& map) {
 Offers find_offers(const Map& map, const Route& fastest) {
     Offers offers;
     for (std::size_t chest = 0; chest < map.chest_count; ++chest) {
-        const auto mark = Marks{1} << (map.door_mark_count + chest);
+        const auto mark = Marks{1} << (map.door_count + chest);
         if ((fastest.chests & mark) != 0) {
             continue;
         }

@@ -1,6 +1,5 @@
 -- Harm to whatever can be hurt. It arrives as `hurt` messages with an amount of
--- `damage`, and each kind decides what happens when its health runs out. With
--- `leaves_no_body`, as from a pit, whatever would leave a body is gone at once.
+-- `damage`, and each kind decides what happens when its health runs out.
 
 local types = require("@sim")
 
@@ -41,16 +40,6 @@ function health.take_damage(self: types.Self<Living>, sim: types.Sim, max: numbe
         self.health = math.max((self.health or max) - damage, 0)
     end
     return damage
-end
-
--- Returns true if what hurt it in this tick leaves no body behind.
-function health.should_vanish(self: types.Self<Living>, sim: types.Sim): boolean
-    for _, message in sim:get_messages(self) do
-        if message.what == "hurt" and message.leaves_no_body then
-            return true
-        end
-    end
-    return false
 end
 
 return health

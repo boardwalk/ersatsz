@@ -34,7 +34,6 @@ local OBJECTS: { { kind: string, values: { [string]: any } } } = {
             lock = 1,
             door_size = vector.create(1, 3, 1),
             into = vector.create(1, 0, 0),
-            lock_count = 2,
         },
     },
     { kind = "spawner", values = { makes = "baddie" } },
@@ -48,7 +47,6 @@ return function(check: types.Check)
     local accepted = 0
     for tick = 0, TICKS - 1 do
         if tick % REFILL == 0 then
-            world:remove_site(1)
             for index, object in OBJECTS do
                 local place = choose_vector() * 4
                 local values = table.clone(object.values)

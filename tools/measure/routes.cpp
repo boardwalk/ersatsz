@@ -82,7 +82,6 @@ private:
         if (move.window > 0.0F) {
             cost += kJumpCare + (wish_.taste.jump * kOrdinaryWindow / double{move.window});
         }
-        cost += move.is_deadly ? wish_.taste.deadly_jump : 0.0;
         return cost;
     }
 
@@ -99,7 +98,7 @@ private:
     void take_move(Queue<double>& open, std::size_t at, SpotIndex spot, Marks held,
                    const Move& move) {
         const Spot& to = map_.spots.at(move.to);
-        if ((move.needs & ~held) != 0 || (wish_.avoids_pits && move.is_deadly) || is_blocked(to)) {
+        if ((move.needs & ~held) != 0 || is_blocked(to)) {
             return;
         }
         const Marks marks = held | ((move.gives | to.gives) & used_ & ~wish_.closed);

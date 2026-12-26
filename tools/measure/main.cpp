@@ -135,18 +135,17 @@ std::string describe_spaces(const Measured& measured, const measure::Route& rout
 }
 
 void print_route(std::string_view name, const measure::Traits& traits) {
-    std::print("{:<10}{:>8.1f} s{:>9}{:>8}{:>10.2f} s{:>10.1f} s{:>8}", name, traits.seconds,
+    std::print("{:<10}{:>8.1f} s{:>9}{:>8}{:>10.2f} s{:>10.1f} s", name, traits.seconds,
                traits.baddies, traits.chests,
-               traits.hardest_jump / static_cast<float>(sim::kTicksPerSecond), traits.worst_miss,
-               traits.deadly_jumps);
+               traits.hardest_jump / static_cast<float>(sim::kTicksPerSecond), traits.worst_miss);
 }
 
 void print_dungeon(const std::string& kind, const Measured& measured) {
     std::println("{} {}: {} rooms, {} baddies, {} chests, {} doors", kind, measured.seed,
                  measured.map.room_count, measured.map.baddie_count, measured.map.chest_count,
                  measured.map.door_count);
-    std::println("\n{:<10}{:>10}{:>9}{:>8}{:>12}{:>12}{:>8}{:>8}", "player", "time", "baddies",
-                 "chests", "jump time", "worst miss", "deadly", "apart");
+    std::println("\n{:<10}{:>10}{:>9}{:>8}{:>12}{:>12}{:>8}", "player", "time", "baddies", "chests",
+                 "jump time", "worst miss", "apart");
     for (const measure::Player& player : measured.played.players) {
         print_route(player.name, player.traits);
         std::println("{:>7.0f}%  {}", 100.0 * player.apart,

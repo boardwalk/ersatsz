@@ -1,14 +1,12 @@
 -- Looks after a locked door, and brings it back some time after someone opens it. Its
--- keys come from key places (key_place.luau). A barred door has no key, and only
+-- key comes from a key place (key_place.luau). A barred door has no key, and only
 -- opens from its far side. Only a marker shows where the lock is.
 
 local types = require("@sim")
 
 type Lock = {
-    -- The number of the door's first key, and how many keys it needs, with the
-    -- numbers after that. Both are missing if the door is barred.
+    -- The number of the door's key. Barred doors have none.
     lock: number?,
-    lock_count: number?,
     -- In metres. The door's corner is at the lock. This is not named `box`, which
     -- would make the lock itself solid.
     door_size: vector,
@@ -45,7 +43,6 @@ local function make_door(self: Self, sim: types.Sim, place: types.Place)
         box = self.door_size,
         into = self.into,
         lock = self.lock,
-        lock_count = self.lock_count,
         site = self.site,
     })
     self.door_due = nil

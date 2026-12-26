@@ -153,7 +153,7 @@ function findFloors(dungeon) {
         votes.get(space).set(floor, (votes.get(space).get(floor) ?? 0) + 1);
     });
     const homes = new Map([...votes].map(([space, counts]) => [space, [...counts].sort((a, b) => b[1] - a[1])[0][0]]));
-    // Except for what is more than a storey away from there, as in a chasm.
+    // Except for what is more than a storey away from there.
     const findFloor = (index) => {
         const floor = Math.round(dungeon.y[index] / STOREY);
         const home = homes.get(dungeon.space[index]) ?? floor;

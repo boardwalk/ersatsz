@@ -155,10 +155,6 @@ local DEAD_COLOR = vector.create(0.35, 0.35, 0.36)
 local baddie: types.Kind<Baddie> = {
     step = function(self, sim)
         health.take_damage(self, sim, MAX_HEALTH)
-        if health.should_vanish(self, sim) then
-            sim:destroy(self)
-            return
-        end
         if self.health == 0 then
             step_dead(self, sim)
             return

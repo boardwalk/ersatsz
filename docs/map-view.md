@@ -24,7 +24,7 @@ Dungeons will become larger and more complicated than they are now. The map help
 - A wall has a gap where the space opens into another one, even if that one is not uncovered yet. So the ways to continue are visible.
 - Pillars, ramps and platforms in a room are drawn as they are. They are the pieces in the air of a space.
 - The character is drawn where it is.
-- Every uncovered floor is visible, and the player turns the camera to see between them. Hiding the floors above the character can come later, if stacked dungeons need it.
+- Every uncovered floor is visible, and the player turns the camera to see between them. Hiding the floors above the character can come later, if a dungeon needs it.
 - It uses the colours and light of the world for now.
 
 **How it is drawn.** The map's meshes are in the GPU scene, in a view of its own for each player. While a player looks at the map, their pane draws that view with the map camera. The renderer needed nothing new.

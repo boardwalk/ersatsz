@@ -8,7 +8,7 @@ A dungeon is made from a seed, inside a box of the world called its envelope. Th
 
 `src/dungeon` runs the scripts, cuts what they return out of the rock, and adds what is outside the envelope. `src/dungeon/first.h` is separate: a small dungeon placed by hand, which tests use a lot.
 
-There are several kinds of dungeon, listed in `kinds.luau` with the size of the envelope and the function that makes it. A new kind needs an entry there and a rule in `assets/planner.luau` for where it goes, but no C++. Two are made from a plan (`planned.luau`), in the three steps above. A small one, named `dungeon`, has a plan grown from its seed, as described below. A crypt has a plan made by hand (`crypt.luau`), with 25 rooms and a larger envelope, and only its layout depends on the seed. [dungeon-reasons.md](dungeon-reasons.md) says what a crypt is and what is still to come. Two more have rooms around a chasm, and are made in another way ([stacked-dungeons.md](stacked-dungeons.md)): `chasm` has a generator of its own, and `stacked` is a single dungeon made by hand, to compare with. The world has neither yet.
+There are two kinds of dungeon, listed in `kinds.luau` with the size of the envelope and the function that makes it. A new kind needs an entry there and a rule in `assets/planner.luau` for where it goes, but no C++. Both are made from a plan (`planned.luau`), in the three steps above. A small one, named `dungeon`, has a plan grown from its seed, as described below. A crypt has a plan made by hand (`crypt.luau`), with 25 rooms and a larger envelope, and only its layout depends on the seed. [dungeon-reasons.md](dungeon-reasons.md) says what a crypt is. A third kind, with rooms around a chasm, was taken out again ([stacked-dungeons.md](stacked-dungeons.md)).
 
 ## The scripts
 
@@ -22,7 +22,7 @@ There are several kinds of dungeon, listed in `kinds.luau` with the size of the 
 
 Most dungeons take about a millisecond, but a few take fifty or more, which is too long for one tick. So the host and the clients make them in the background (`game::SiteMaker`), before they are needed:
 
-- **A new site** is placed one second after the planner chooses it. The host tells the clients at once (`SiteComing`), so they have that second too. The delay is a number of ticks, so it does not depend on how fast a machine is. A site gets a new dungeon in the same way, and keeps the old one until then.
+- **A new site** is placed one second after the planner chooses it. The host tells the clients at once (`SiteComing`), so they have that second too. The delay is a number of ticks, so it does not depend on how fast a machine is.
 - **A saved site** is made when a player is within four columns of it. Clients are told one column before it is in a part that they hold.
 - **If it is not ready in time**, the game waits for it. Otherwise players could fall through floors that are not there yet. This happens when a player joins or is moved to a place inside a dungeon.
 
@@ -41,7 +41,7 @@ Most dungeons take about a millisecond, but a few take fifty or more, which is t
 - A passage is open, and can be walked both ways, or it is a drop, which only goes down.
 - A passage can also be barred. Its door has no key and only opens from inside the passage, so it counts as going one way, from the other end. Only the crypt has one.
 - The goal has the way out in it. It has one passage, which leads into it, and nothing is beyond it.
-- Each lock has one door and one key, and a key opens no other door. A baddie carries the key 3 times in 10 (`goals.luau`), but never in the first room. Keys are kept once picked up. The door is at the passage's first room. From the other side it opens without the key.
+- Each lock has one door and one key, and a key opens no other door. A baddie carries the key 3 times in 10, but never in the first room. Keys are kept once picked up. The door is at the passage's first room. From the other side it opens without the key.
 - A lock goes on a passage that the player must take to reach the goal, if there is one. Its key lies somewhere that can be reached without it: half the time in a new side room, and otherwise in a dead end, if there is one. It avoids the rooms next to its own door, if possible.
 - A plan is solvable if the goal can be reached from everywhere that the player can get to, with whatever keys they may have picked up or left behind. So there is no way to get stuck, not even when the doors lock again behind them ([simulation.md](simulation.md)). This is checked by going through every room with every set of keys.
 - A plan made by hand can also name the designs that suit a room, give rooms a chest or a bind point, and ask for a layout with no room lower than the goal.

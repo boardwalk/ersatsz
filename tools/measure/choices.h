@@ -17,9 +17,8 @@ struct Traits {
     int chests = 0;
     // The ticks in which a press works, for the hardest jump. kEasyTicks without one.
     float hardest_jump = 0.0F;
-    // The most seconds that missing one jump costs, if it is not over a pit.
+    // The most seconds that missing one jump costs.
     float worst_miss = 0.0F;
-    int deadly_jumps = 0; // over a pit
 };
 
 struct OtherWay {

@@ -132,7 +132,7 @@ def check_clock_reads(sources: list[str]) -> None:
 # part in. The ordinary words also have other meanings in the engine, such as a key of
 # the keyboard, so they are only wrong as the kind of an object.
 ENGINE_KINDS = {"character", "partition", "portal"}
-ORDINARY_WORDS = {"door", "key", "lock", "pit", "site"}
+ORDINARY_WORDS = {"door", "key", "lock", "site"}
 
 
 def check_game_names(sources: list[str]) -> None:

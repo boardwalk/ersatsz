@@ -53,7 +53,7 @@ local function has_full_tour(plan)
     for _, step in tour do
         local passage = plan.passages[math.abs(step)]
         if
-            plans.get_room_before(plan, step) ~= at
+            (if step > 0 then passage.from else passage.to) ~= at
             or at == GOAL
             or (step < 0 and (passage.is_drop or passage.is_barred))
             or (step > 0 and passage.lock and not held[passage.lock])

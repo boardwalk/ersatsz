@@ -87,7 +87,6 @@ Played play(const Map& map) {
                                                                .baddie = kAlways,
                                                                .baddie_shot_first = kAlways,
                                                                .jump = kSometimes,
-                                                               .deadly_jump = kAlways,
                                                            },
                                                    });
     if (careful && std::popcount(careful->met) > std::popcount(fastest->met)) {
@@ -100,7 +99,6 @@ Played play(const Map& map) {
     played.other_ways = choices.find_other_ways(*fastest);
     played.explored = choices.find_reachable();
     played.rooms = compare_rooms(map, played.players.back().route);
-    played.needs_deadly_jump = !find_route(map, {.avoids_pits = true}).has_value();
     played.sights = measure_sights(map, *fastest);
     played.tasks = describe_tasks(map);
     played.offers = find_offers(map, *fastest);
@@ -132,8 +130,6 @@ std::vector<Measure> make_measures(const Map& map, const Played& played) {
     add("its shortest time to press jump", "s",
         double{hurried.traits.hardest_jump} / sim::kTicksPerSecond);
     add("its worst missed jump", "s", double{hurried.traits.worst_miss});
-    add("its jumps over a pit", "", static_cast<double>(hurried.traits.deadly_jumps));
-    add("cannot be done without one", "", played.needs_deadly_jump ? 1.0 : 0.0);
     add("other ways out", "", static_cast<double>(played.other_ways.size()));
     add("other ways worth taking", "",
         static_cast<double>(std::ranges::count_if(played.other_ways, &OtherWay::is_real)));

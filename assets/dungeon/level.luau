@@ -1,10 +1,8 @@
 -- Turns a plan and its layout into the parts of a level, all in cells from the
 -- lowest corner of the envelope.
 
-local goals = require("./goals")
 local lattice = require("./lattice")
 local layouts = require("./layout")
-local locks = require("./locks")
 local plans = require("./plan")
 local rooms = require("./rooms")
 local types = require("@dungeon")
@@ -14,6 +12,7 @@ type Box = types.Box
 type Plan = plans.Plan
 type Layout = layouts.Layout
 type Design = rooms.Design
+type Values = { [string]: boolean | number | string | vector }
 
 local levels = {}
 
@@ -23,6 +22,8 @@ local RAMP_LENGTH = 2 * lattice.FLOOR_CELLS
 local PLINTH_HALF_WIDTH = 2
 local PLINTH_HEIGHT = 1
 local DOOR_THICKNESS = 1
+-- The percentage of keys that a baddie carries.
+local CARRIED_KEYS = 30
 local BIND_POINT_SIZE = vector.create(1, 2.5, 1)
 local CHEST_SIZE = vector.create(2, 1.5, 2)
 
@@ -168,8 +169,8 @@ local function get_key_cells(plan: Plan, layout: Layout): { vector }
     return cells
 end
 
--- Adds the lock of each door. The door is just outside the room of its
--- doorway, where the passage is always level.
+-- Adds each door with its key. The door is just outside the room of its doorway,
+-- where the passage is always level.
 local function add_locks(
     level: types.Level,
     plan: Plan,
@@ -184,14 +185,26 @@ local function add_locks(
         local b = doorway.sill - across + direction * DOOR_THICKNESS
         local low = vector.min(a, b)
         local size = vector.max(a, b) - low + vector.create(0, HEIGHT, 0)
-        local keys = {}
+        -- Locks are numbered from 0 in the world, and barred doors have no number.
+        local lock = if key then key - 1 else nil
+        table.insert(level.objects, {
+            kind = "lock",
+            at = low,
+            values = { door_size = size * lattice.CELL_METRES, into = direction, lock = lock } :: Values,
+        })
         if key then
-            -- No baddie waits in the first room.
-            local is_carried = plan.keys[key] ~= plans.START and goals.is_carried(chance)
-            keys[1] = { at = key_cells[key], is_carried = is_carried }
+            local at = key_cells[key]
+            table.insert(level.objects, {
+                kind = "key_place",
+                at = at,
+                values = {
+                    lock = lock,
+                    door_offset = (low - at) * lattice.CELL_METRES,
+                    -- No baddie waits in the first room.
+                    is_carried = plan.keys[key] ~= plans.START and chance:choose_below(100) < CARRIED_KEYS,
+                } :: Values,
+            })
         end
-        -- Locks are numbered from 0 in the world.
-        locks.add(level, { low = low, size = size }, direction, (key or 1) - 1, keys)
     end
     for index, passage in plan.passages do
         if passage.lock then

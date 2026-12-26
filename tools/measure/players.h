@@ -39,8 +39,6 @@ struct Played {
     std::vector<OtherWay> other_ways;
     Explored explored;
     std::vector<SeenRoom> rooms;
-    // Every way to the exit has a jump over a pit.
-    bool needs_deadly_jump = false;
     Sights sights;
     std::string tasks;
     Offers offers;

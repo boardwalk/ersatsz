@@ -25,8 +25,7 @@ constexpr double kBlockEvery = 2.0; // seconds
 
 bool is_better(const Traits& a, const Traits& b) {
     return a.seconds < b.seconds || a.baddies < b.baddies || a.chests > b.chests ||
-           a.hardest_jump > b.hardest_jump || a.worst_miss < b.worst_miss ||
-           a.deadly_jumps < b.deadly_jumps;
+           a.hardest_jump > b.hardest_jump || a.worst_miss < b.worst_miss;
 }
 
 } // namespace
@@ -80,7 +79,6 @@ Traits Choices::get_traits(const Route& route) const {
         .chests = std::popcount(route.chests),
         .hardest_jump = static_cast<float>(kEasyTicks),
         .worst_miss = 0.0F,
-        .deadly_jumps = static_cast<int>(std::ranges::count_if(route.moves, &Move::is_deadly)),
     };
     for (std::size_t step = 0; step < route.moves.size(); ++step) {
         const float window = route.moves.at(step).window;

@@ -5,6 +5,8 @@ metadata:
   type: project
 ---
 
+docs/dungeon-reasons.md was cut down to what is built and decided on 2026-12-25; `33ab073` has the full plan.
+
 **On hold since later on 2026-12-25:** the user turned the story down, see [[measuring-dungeons]]. The sizes below still hold.
 
 **The user, 2026-12-25,** after my three steps for dungeons (bigger layouts, rooms with a purpose, seeing ahead: "pretty much the right ones", but "we need to zoom out"):

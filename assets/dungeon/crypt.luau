@@ -1,6 +1,5 @@
 -- The plan of a crypt, which is the same for every seed. Only its layout differs.
--- docs/dungeon-reasons.md tells what happened to it. The dead are deepest, and
--- the great tomb is last.
+-- The dead are deepest, and the great tomb is last. docs/dungeon-reasons.md has more.
 
 local plans = require("./plan")
 

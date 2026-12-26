@@ -34,8 +34,6 @@ constexpr float kMaxDrop = 10.0F;
 
 // Nobody relies on a jump that has to be timed more exactly than this. In ticks.
 constexpr float kLeastWindow = 6.0F;
-// The same for a jump over a pit, where a mistake costs more.
-constexpr float kLeastDeadlyWindow = 12.0F;
 
 // A jump over an obstacle clears it by this much. In cells.
 constexpr float kClearance = 0.5F;
@@ -63,12 +61,7 @@ struct Door {
     world::Vec3 low; // in cells from the envelope, as all below
     world::Vec3 high;
     world::Vec3 into;
-    Marks marks = 0; // that open it from the front
-};
-
-struct Pit {
-    world::Vec3 low;
-    world::Vec3 high;
+    Marks mark = 0;
 };
 
 template <typename T> const T* find_value(const world::LevelObject& object, std::string_view name) {
@@ -133,11 +126,8 @@ private:
         const world::Vec3 low = get_place(object.position);
         Door door = {.low = low, .high = low + (*size * 2.0F), .into = *into};
         // Barred doors get theirs later.
-        const auto* first = find_value<double>(object, "lock");
-        const auto* count = find_value<double>(object, "lock_count");
-        if (first != nullptr && count != nullptr) {
-            const Marks keys = (1U << static_cast<unsigned>(*count)) - 1U;
-            door.marks = keys << static_cast<unsigned>(*first);
+        if (const auto* lock = find_value<double>(object, "lock")) {
+            door.mark = Marks{1} << static_cast<unsigned>(*lock);
         }
         doors_.push_back(door);
     }
@@ -160,12 +150,12 @@ private:
     }
 
     // Gives a mark to each barred door, after those of the keys.
-    void count_door_marks() {
-        map_.door_mark_count = map_.gifts.size();
+    void add_barred_marks() {
+        std::size_t count = map_.gifts.size();
         for (Door& door : doors_) {
-            if (door.marks == 0) {
-                door.marks = Marks{1} << map_.door_mark_count;
-                map_.door_mark_count += 1;
+            if (door.mark == 0) {
+                door.mark = Marks{1} << count;
+                count += 1;
             }
         }
     }
@@ -179,15 +169,6 @@ private:
                 read_key_place(object);
             } else if (object.kind == "spawner") {
                 baddies_.push_back(place);
-            } else if (object.kind == "pit") {
-                const auto* size = find_value<world::Vec3>(object, "size");
-                if (size == nullptr) {
-                    throw std::invalid_argument("a pit has no size");
-                }
-                pits_.push_back({
-                    .low = place - world::Vec3(size->x, 0.0F, size->z),
-                    .high = place + world::Vec3(size->x, size->y * 2.0F, size->z),
-                });
             } else if (object.kind == "portal") {
                 exit_ = place;
                 const auto* facing = find_value<world::Vec3>(object, "facing");
@@ -201,8 +182,9 @@ private:
                 chests_.push_back(place + world::Vec3(box->x, 0.0F, box->z));
             }
         }
-        count_door_marks();
-        if (map_.door_mark_count + chests_.size() >= std::numeric_limits<Marks>::digits ||
+        add_barred_marks();
+        map_.door_count = doors_.size();
+        if (map_.door_count + chests_.size() >= std::numeric_limits<Marks>::digits ||
             baddies_.size() > std::numeric_limits<Baddies>::digits) {
             throw std::runtime_error(
                 "the dungeon has more doors, chests or baddies than can be counted");
@@ -210,24 +192,11 @@ private:
         for (const auto [number, chest] : std::views::enumerate(chests_)) {
             map_.gifts.push_back({
                 .place = chest,
-                .mark = Marks{1} << (map_.door_mark_count + static_cast<std::size_t>(number)),
+                .mark = Marks{1} << (map_.door_count + static_cast<std::size_t>(number)),
             });
-        }
-        map_.door_count = doors_.size();
-        for (const Door& door : doors_) {
-            map_.door_marks.push_back(door.marks);
         }
         map_.chest_count = chests_.size();
         map_.baddie_count = baddies_.size();
-    }
-
-    // Nobody can stand there, so no way leads through it.
-    [[nodiscard]] bool is_in_pit(std::int32_t x, std::int32_t z, float height) const {
-        const world::Vec3 at(static_cast<float>(x), height, static_cast<float>(z));
-        return std::ranges::any_of(pits_, [&](const Pit& pit) {
-            return at.x >= pit.low.x && at.x <= pit.high.x && at.y >= pit.low.y &&
-                   at.y <= pit.high.y && at.z >= pit.low.z && at.z <= pit.high.z;
-        });
     }
 
     void add_spots() {
@@ -235,9 +204,7 @@ private:
         for (std::int32_t z = 0; z <= envelope_.size.z; ++z) {
             for (std::int32_t x = 0; x <= envelope_.size.x; ++x) {
                 for (const float height : map_.solids.find_floors(x, z)) {
-                    if (!is_in_pit(x, z, height)) {
-                        map_.spots.push_back({.x = x, .z = z, .height = height});
-                    }
+                    map_.spots.push_back({.x = x, .z = z, .height = height});
                 }
                 map_.first_spot.push_back(static_cast<SpotIndex>(map_.spots.size()));
             }
@@ -308,7 +275,7 @@ private:
             const world::Vec3 middle = (door.low + door.high) * 0.5F;
             const float behind = ((static_cast<float>(a.x) - middle.x) * door.into.x) +
                                  ((static_cast<float>(a.z) - middle.z) * door.into.z);
-            (behind > 0.0F ? move.gives : move.needs) = door.marks;
+            (behind > 0.0F ? move.gives : move.needs) = door.mark;
         }
         moves_.at(from).push_back(move);
     }
@@ -437,27 +404,12 @@ private:
         if (window < kLeastWindow || !is_way_clear(from, to, by)) {
             return std::nullopt;
         }
-        const bool is_deadly = is_over_pit(from, by);
-        if (is_deadly && window < kLeastDeadlyWindow) {
-            return std::nullopt;
-        }
         const float seconds = abilities_.get_jump_seconds(distance, rise);
         return Move{
             .to = target,
             .seconds = seconds,
             .window = window,
-            .is_deadly = is_deadly,
         };
-    }
-
-    [[nodiscard]] bool is_over_pit(const Spot& from, Offset by) const {
-        const std::int32_t length = std::max(std::abs(by.x), std::abs(by.z));
-        return !pits_.empty() &&
-               std::ranges::any_of(std::views::iota(1, length), [&](std::int32_t part) {
-                   const std::int32_t x = from.x + (by.x * part / length);
-                   const std::int32_t z = from.z + (by.z * part / length);
-                   return is_in_pit(x, z, map_.solids.find_top_below(x, z, from.height));
-               });
     }
 
     void add_jumps() {
@@ -587,7 +539,6 @@ private:
     Map map_;
     std::vector<std::vector<Move>> moves_;
     std::vector<Door> doors_;
-    std::vector<Pit> pits_;
     std::vector<world::Vec3> chests_;
     std::vector<world::Vec3> baddies_;
     world::Vec3 exit_;

@@ -10,8 +10,6 @@ local SETS: { Set } = {
     { kind = "dungeon", seeds = 8, shape = vector.create(2, 5, 1) },
     { kind = "dungeon", seeds = 8, shape = vector.create(4, 16, 4) },
     { kind = "crypt", seeds = 24 },
-    { kind = "chasm", seeds = 24 },
-    { kind = "stacked", seeds = 1 },
 }
 
 -- An error in a script stops the game, so many are made.
@@ -55,8 +53,8 @@ local function has_matching_locks(dungeon: types.Dungeon): boolean
     local doors: { [number]: vector } = {}
     local count = 0
     for _, object in dungeon.objects do
-        for index = 0, (if object.kind == "lock" then object.values.lock_count or 0 else 0) - 1 do
-            local lock = object.values.lock + index
+        local lock = if object.kind == "lock" then object.values.lock else nil
+        if lock then
             if doors[lock] then
                 return false
             end
@@ -77,7 +75,7 @@ local function has_matching_locks(dungeon: types.Dungeon): boolean
     return count == 0
 end
 
--- Keys, chests and spawners stand on a floor, not in the rock or over a pit.
+-- Keys, chests and spawners stand on a floor, not in the rock or in the air.
 local function has_objects_in_place(dungeon: types.Dungeon, air: { types.Box }): boolean
     for _, object in dungeon.objects do
         if object.kind == "key_place" or object.kind == "chest" or object.kind == "spawner" then

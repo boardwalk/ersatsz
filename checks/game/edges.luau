@@ -1,5 +1,5 @@
--- Baddies must not walk off an edge into a pit. They did in 1 of 20 dungeons, which is
--- too seldom to see it by playing.
+-- Baddies must not walk off a high edge. They did in 1 of 20 dungeons that had some,
+-- which is too seldom to see it by playing.
 
 local types = require("@check")
 

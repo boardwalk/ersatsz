@@ -90,11 +90,6 @@ local function make_ways(plan: Plan): Ways
     return { plan = plan, steps = steps, keys = keys }
 end
 
-function plans.get_room_before(plan: Plan, step: Step): number
-    local passage = plan.passages[math.abs(step)]
-    return if step > 0 then passage.from else passage.to
-end
-
 function plans.get_room_after(plan: Plan, step: Step): number
     local passage = plan.passages[math.abs(step)]
     return if step > 0 then passage.to else passage.from
