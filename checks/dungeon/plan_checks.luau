@@ -1,5 +1,4 @@
--- Checks the plans of dungeons. Returns a list of what should be true, each
--- with whether it is.
+-- Checks the plans of dungeons (assets/dungeon/plan.luau).
 
 local crypt = require("./crypt")
 local plans = require("./plan")
@@ -18,10 +17,7 @@ end
 
 local START, GOAL = plans.START, plans.GOAL
 
-local results = {}
-local function expect(ok, what)
-    table.insert(results, { ok = ok, what = what })
-end
+local expect
 
 local function open(from, to, lock)
     return { from = from, to = to, is_drop = false, lock = lock }
@@ -212,10 +208,10 @@ local function check_bigger_plans()
     expect(toured, "larger plans, of up to eighteen and twenty-four rooms, have a tour too")
 end
 
-return function()
+return function(check)
+    expect = check.expect
     check_small_plans()
     check_locks()
     check_made_plans()
     check_bigger_plans()
-    return results
 end

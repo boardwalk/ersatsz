@@ -124,6 +124,8 @@ bool parse_option_with_value(std::string_view name, const char* value, Options& 
         options.record = value;
     } else if (name == "--log") {
         options.log = value;
+    } else if (name == "--game") {
+        options.game = value;
     } else if (name == "--interface") {
         options.interface = value;
     } else if (name == "--frames") {

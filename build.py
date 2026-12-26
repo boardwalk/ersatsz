@@ -99,7 +99,7 @@ from tools.toolchain import (
 # the same value. After an intended change to the simulation, the course, the dungeon,
 # the land or the inputs, run the check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "109233c9451e6d3d"
+CHECK_CHECKSUM = "b212f4b31e8b7727"
 
 # The checksum that checks/script must print, for the results of number arithmetic in a
 # Luau script. It must also be the same on every machine.
@@ -116,13 +116,16 @@ RENDER_CHECK_SIZE = "640x360"
 # camera is one tick behind and less precise.
 REPLAYED_CHECK = "dungeon"
 
+# The checks of the engine use a small game of their own, so that a change to the game's
+# scripts does not change the pictures.
+SMALL_GAME = ROOT / "checks" / "small_game"
 RENDER_CHECKS = {
     "dungeon": ["--scene", "dungeon", "--frames", "520"],
     # The map of the dungeon, opened in the first room.
     "map": ["--scene", "dungeon", "--frames", "300", "--open-map"],
     "land": ["--scene", "land", "--frames", "30"],
-    # The outlines of what collides, with a locked door.
-    "collisions": ["--scene", "made", "--frames", "400"],
+    # The outlines of what collides, just after a gate opened.
+    "collisions": ["--scene", "made:hall", "--frames", "460"],
     # Light and dark text over the world, at the interface's sizes, drawn by a script.
     "text": ["--scene", "land", "--frames", "30", "--interface", "text_sample"],
     # Large text, and text with an outline, a shadow and a glow.
@@ -132,9 +135,7 @@ RENDER_CHECKS = {
     # The main menu.
     "menu": ["--scene", "menu", "--frames", "30", "--interface", "main"],
     # The exit of a generated dungeon, with the view through its doorway.
-    "doorway": [
-        "--scene", "made", "--frames", "2875", "--camera", "-0.7,0.15,6",
-    ],  # fmt: skip
+    "doorway": ["--scene", "made:hall", "--frames", "680"],
 }
 # Settings for some of the checks. The others use the defaults.
 RENDER_CHECK_SETTINGS = {
@@ -287,11 +288,11 @@ MODULES = [
     ),
     # --- The checks. `build.py check` runs all of them except land.
     Module("checks", folder="checks/common"),
-    define_check("sim", uses=("logging", "assets", "record", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot")),
+    define_check("sim", uses=("logging", "assets", "record", "script", "world", "land", "dungeon", "places", "physics", "sim")),
     # Runs the checks of the game's scripts, which are scripts too.
     define_check(
         "game",
-        uses=("assets", "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim"),
+        uses=("assets", "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot"),
         libraries=("Luau",),
     ),
     define_check("script", uses=("record", "script", "world", "land", "physics", "sim"), libraries=("Luau",)),
@@ -711,7 +712,6 @@ def run_checks(plan: Plan, config: str, output: Path) -> None:
             for name in (
                 "dungeoncheck", "worldcheck", "settingscheck", "bindingscheck", "storecheck", "netcheck", "textcheck",
                 "interfacecheck",
-                "gamecheck",
                 "luaucheck",
                 "loggingcheck",
                 "filescheck",
@@ -720,6 +720,9 @@ def run_checks(plan: Plan, config: str, output: Path) -> None:
                 "workcheck",
             )  # fmt: skip
         }
+        # Each script of the game's checks by itself, so that they run at the same time.
+        for script in sorted([*ROOT.glob("checks/game/*.luau"), *ROOT.glob("checks/dungeon/*.luau")]):
+            programs[f"gamecheck {script.stem}"] = start([plan.programs["gamecheck"], script.stem])
         # The map generator checks the map that it makes. A small one is enough here.
         made = start(
             [plan.programs["mapgen"], "--across", "128", "--steps", "40", "--pixels", "64",
@@ -736,7 +739,7 @@ def run_checks(plan: Plan, config: str, output: Path) -> None:
             result = future.result()
             print(result.stdout + result.stderr, end="")
             if result.returncode != 0:
-                fail(f"{plan.programs[name].name} failed (exit code {result.returncode})")
+                fail(f"ersatsz-{name} failed (exit code {result.returncode})")
         result = made.result()
         print("".join(result.stdout.splitlines(keepends=True)[-2:]) + result.stderr, end="")
         if result.returncode != 0:
@@ -794,7 +797,7 @@ def start_rendering(
             settings.write_text(RENDER_CHECK_SETTINGS[name])
             arguments = [*arguments, "--settings", str(settings)]
         command = [
-            plan.programs["client"], "--headless", "--validate", *arguments,
+            plan.programs["client"], "--headless", "--validate", "--game", str(SMALL_GAME), *arguments,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
         ]  # fmt: skip
         frames[name] = (frame, start(command, env=environment))
@@ -857,7 +860,7 @@ def check_replay(plan: Plan, arguments: list[str], reference: Path, output: Path
     run(
         [
             plan.programs["client"], "--headless", "--validate", "--settings", "-", "--bindings", "-",
-            "--replay", str(get_recording_path(output)), "--frames", frames,
+            "--game", str(SMALL_GAME), "--replay", str(get_recording_path(output)), "--frames", frames,
             "--size", RENDER_CHECK_SIZE, "--screenshot", str(frame),
         ],
         env=make_drawing_environment(),

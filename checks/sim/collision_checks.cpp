@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <limits>
 #include <print>
+#include <utility>
 #include <vector>
 
 namespace simcheck {
@@ -58,25 +59,39 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
     sim::Simulation simulation(floor, {}, {}, game::load_kinds());
     simulation.add_character(kWho, at);
     const world::Position here = world::normalize(at);
-    const world::Vec3 door_offset(3.0F, 0.0F, 0.0F);
-    const world::Vec3 door_size(1.0F, 3.0F, 1.0F);
-    const sim::Object door_object{
+    const world::Vec3 gate_offset(3.0F, 0.0F, 0.0F);
+    const world::Vec3 gate_size(1.0F, 3.0F, 1.0F);
+    const sim::Object gate_object{
         .id = sim::IdAllocator::kFirstId + 5,
-        .kind = "door",
+        .kind = "gate",
         .owner = 0,
-        .position = world::normalize(world::add_offset(at, door_offset)),
-        .values = {{"box", door_size}, {"lock", 1.0}},
+        .position = world::normalize(world::add_offset(at, gate_offset)),
+        .values = {{"box", gate_size}},
         .velocity = {},
     };
     simulation.load_column({
         .column = {here.sector.x, 0, here.sector.z},
         .values = {},
-        .objects = {door_object},
+        .objects = {gate_object},
     });
-    // It ends running, because the script only looks for the ground then.
-    for (int tick = 0; tick < 60; ++tick) {
-        simulation.step({{kWho, tick < 50 ? sim::Input{} : sim::make_push_input(-1.0F, 0.0F)}});
+    // Its script looks for the ground when it puts something down.
+    const sim::Object ball{
+        .id = gate_object.id + 1,
+        .kind = "ball",
+        .owner = kWho,
+        .position = here,
+        .values = {},
+        .velocity = {},
+    };
+    sim::CharacterObjects holding = simulation.remove_character(kWho);
+    holding.held_objects.push_back(ball);
+    simulation.add_character(std::move(holding));
+    for (int tick = 0; tick < 50; ++tick) {
+        simulation.step({});
     }
+    static_cast<void>(
+        simulation.send_request(kWho, "drop", {{"object", sim::ObjectRef{.id = ball.id}}}));
+    simulation.step({});
     bool good = true;
     const auto expect = [&](bool right, const char* wrong) {
         if (!right) {
@@ -91,9 +106,9 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
     expect(is_near(ground.low, world::get_offset(at, piece.low)) &&
                is_near(ground.high, world::get_offset(at, piece.low) + piece.size),
            "the floor is not where its piece is");
-    const Bounds door = measure_bounds(found, Kind::Object, at);
-    expect(is_near(door.low, door_offset) && is_near(door.high, door_offset + door_size),
-           "the door is not its box");
+    const Bounds gate = measure_bounds(found, Kind::Object, at);
+    expect(is_near(gate.low, gate_offset) && is_near(gate.high, gate_offset + gate_size),
+           "the gate is not its box");
     const world::Vec3 feet = world::get_offset(at, simulation.get_character(kWho).feet);
     const Bounds body = measure_bounds(found, Kind::Character, at);
     const float width = sim::kCharacterRadius;

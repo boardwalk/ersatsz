@@ -4,9 +4,9 @@
 // is enough. Usage: ersatsz-hostcheck MAP
 
 #include "account/account.h"
+#include "assets/assets.h"
 #include "chance/chance.h"
 #include "common/check.h"
-#include "common/level_objects.h"
 #include "crash_checks.h"
 #include "dungeon/generator.h"
 #include "far.h"
@@ -148,43 +148,34 @@ world::Level make_floor_level() {
     return level;
 }
 
-// Puts a key 1.5 m west of the start, and its door far to the east.
-void put_lock(world::Level& level, std::uint64_t lock) {
-    const auto which = static_cast<double>(lock);
+// Puts a ball 1.5 m west of the start, and a gate far to the east.
+void put_ball_and_gate(world::Level& level) {
     level.objects.push_back({
-        .kind = "key",
+        .kind = "ball",
         .position = world::add_offset(level.start, {-1.5F, 0.0F, 0.0F}),
-        .values = {{"lock", which}},
+        .values = {},
     });
     level.objects.push_back({
-        .kind = "door",
+        .kind = "gate",
         .position = world::make_position(world::get_cell(level.start) + world::Cell(30, 0, -2)),
-        .values = {{"box", world::convert_to_metres({1, 4, 4})}, {"lock", which}},
+        .values = {{"box", world::convert_to_metres({1, 4, 4})}},
     });
 }
 
-std::size_t count_keys(const sim::Simulation& simulation,
-                       const std::vector<sim::ObjectInfo>& objects, std::uint64_t lock) {
-    return static_cast<std::size_t>(
-        std::ranges::count_if(objects, [&](const sim::ObjectInfo& object) {
-            const sim::Value* carried = simulation.get_value(object.id, "lock");
-            const double* number = carried != nullptr ? std::get_if<double>(carried) : nullptr;
-            return object.kind == "key" && number != nullptr &&
-                   static_cast<std::uint64_t>(*number) == lock;
-        }));
+std::ptrdiff_t count_balls(const std::vector<sim::ObjectInfo>& objects) {
+    return std::ranges::count(objects, "ball", &sim::ObjectInfo::kind);
 }
 
-// Also false if there is not exactly one such key.
-bool is_key_on_ground(const sim::Simulation& simulation, std::uint64_t lock) {
-    std::vector<sim::ObjectInfo> lying = simulation.get_objects();
-    std::erase_if(lying, [](const sim::ObjectInfo& object) { return object.owner != 0; });
-    return count_keys(simulation, simulation.get_objects(), lock) == 1 &&
-           count_keys(simulation, lying, lock) == 1;
+// Also false if there is not exactly one ball.
+bool is_ball_held_by(const sim::Simulation& simulation, sim::CharacterId who) {
+    return count_balls(simulation.get_objects()) == 1 &&
+           count_balls(simulation.get_held_objects(who)) == 1;
 }
 
-bool is_key_held_by(const sim::Simulation& simulation, sim::CharacterId who, std::uint64_t lock) {
-    return count_keys(simulation, simulation.get_objects(), lock) == 1 &&
-           count_keys(simulation, simulation.get_held_objects(who), lock) == 1;
+bool is_ball_on_ground(const sim::Simulation& simulation) {
+    const std::vector<sim::ObjectInfo> all = simulation.get_objects();
+    const auto ball = std::ranges::find(all, "ball", &sim::ObjectInfo::kind);
+    return count_balls(all) == 1 && ball->owner == 0;
 }
 
 // Presses `use` on every other tick.
@@ -286,8 +277,7 @@ void check_resent_ticks() {
 
 void check_shared_level() {
     world::Level level = make_floor_level();
-    constexpr std::uint64_t kLock = 7;
-    put_lock(level, kLock);
+    put_ball_and_gate(level);
     session::Server host(game::create_host(std::move(level), std::nullopt, nullptr, false));
     Follower follower(host);
     static_cast<void>(receive_all(host));
@@ -299,7 +289,7 @@ void check_shared_level() {
     const Heard back =
         send_request(host, game::Join{.seat = 1, .character = std::nullopt, .name = {}});
     if (second.welcomes.empty() || back.welcomes.empty()) {
-        expect(false, "two players join a level with a lock");
+        expect(false, "two players join a level with a ball");
         return;
     }
     const sim::CharacterId stander = second.welcomes.front().character;
@@ -308,7 +298,7 @@ void check_shared_level() {
     expect(measure_distance(simulation.get_character(taker).feet,
                             simulation.get_character(stander).feet) > 1.0F,
            "a player who joins after another left does not start inside the others");
-    for (int tick = 0; tick < 40 && !is_key_held_by(simulation, taker, kLock); ++tick) {
+    for (int tick = 0; tick < 40 && !is_ball_held_by(simulation, taker); ++tick) {
         host.get_link()->to_host.emplace_back(
             session::Input{.seat = 1, .input = walk_west_and_use(tick)});
         host.run_tick();
@@ -317,31 +307,16 @@ void check_shared_level() {
         host, game::MoveCharacter{.seat = 2, .feet = simulation.get_character(stander).feet}));
     host.run_tick();
     host.run_tick();
-    expect(is_key_held_by(simulation, taker, kLock) && !is_key_on_ground(simulation, kLock),
-           "removing one player does not affect a key that another holds");
+    expect(is_ball_held_by(simulation, taker) && !is_ball_on_ground(simulation),
+           "removing one player does not affect a ball that another holds");
     static_cast<void>(send_request(host, game::Leave{.seat = 1}));
-    expect(count_keys(simulation, simulation.get_objects(), kLock) == 0,
-           "a key leaves the level with its holder");
+    expect(count_balls(simulation.get_objects()) == 0, "a ball leaves the level with its holder");
     for (int tick = 0; tick < 10; ++tick) {
         host.run_tick();
     }
     expect(follower.is_in_step(host) && follower.ticks > 5,
-           "the follower matches the host after a key is taken and leaves");
+           "the follower matches the host after a ball is taken and leaves");
 }
-
-// Counts its uses.
-class Bell final : public sim::Kind {
-public:
-    void step(sim::Turn& /*turn*/) const override {}
-    [[nodiscard]] sim::Answer<std::optional<float>>
-    get_use_reach(const sim::Values& /*values*/) const override {
-        return {.result = 1.75F, .read_values = {}};
-    }
-    void use(sim::Turn& turn, sim::ObjectId /*who*/, sim::ObjectId /*with*/) const override {
-        const double* times = std::get_if<double>(turn.get_value(turn.get_self(), "rung"));
-        turn.set_value("rung", (times != nullptr ? *times : 0.0) + 1.0);
-    }
-};
 
 // `at_once` is about the client's simulation, and `then` about the host's.
 // `times` is out of `kTimes` requests.
@@ -355,17 +330,13 @@ struct Rung {
 
 Rung use_from_afar(const session::LagOptions& setup) {
     world::Level level = make_floor_level();
-    constexpr std::uint64_t kLock = 7;
-    put_lock(level, kLock);
+    put_ball_and_gate(level);
     level.objects.push_back({
         .kind = "bell",
         .position = world::add_offset(level.start, {0.0F, 0.0F, 1.0F}),
         .values = {},
     });
-    sim::Kinds kinds = game::load_kinds();
-    kinds.emplace("bell", std::make_unique<Bell>());
-    session::Server host(
-        game::create_host(std::move(level), std::nullopt, nullptr, false, {}, std::move(kinds)));
+    session::Server host(game::create_host(std::move(level), std::nullopt, nullptr, false));
     static_cast<void>(receive_all(host));
     Far far(host, setup);
     far.lag.get_link()->to_host.emplace_back(
@@ -386,8 +357,7 @@ Rung use_from_afar(const session::LagOptions& setup) {
         return {};
     }
     const sim::CharacterId who = far.welcomes.front().character;
-    // The key goes first, because the client's rules do not know the bell.
-    // It is behind the character, and after a metre's walk the bell is.
+    // After a metre's walk the ball is nearer than the bell.
     const sim::Input west = sim::make_push_input(-1.0F, 0.0F);
     const sim::Input east = sim::make_push_input(1.0F, 0.0F);
     const sim::Input use = sim::make_input({sim::kUseControl});
@@ -403,11 +373,11 @@ Rung use_from_afar(const session::LagOptions& setup) {
     }
     rest(30);
     far.run_both(host, {{1, use}});
-    rung.at_once = is_key_held_by(*far.ahead.get_simulation(), who, kLock) &&
-                   is_key_on_ground(host.get_simulation(), kLock);
+    rung.at_once = is_ball_held_by(*far.ahead.get_simulation(), who) &&
+                   is_ball_on_ground(host.get_simulation());
     rest(30);
-    rung.then = is_key_held_by(host.get_simulation(), who, kLock);
-    // Back again, and facing the bell.
+    rung.then = is_ball_held_by(host.get_simulation(), who);
+    // Back again, to the bell.
     for (int tick = 0; tick < 10; ++tick) {
         far.run_both(host, {{1, east}});
     }
@@ -426,10 +396,10 @@ Rung use_from_afar(const session::LagOptions& setup) {
     far.lag.get_link()->to_host.emplace_back(game::AskCharacter{
         .seat = 1,
         .name = "drop",
-        .values = {{"object", sim::ObjectRef{.id = found("key")}}},
+        .values = {{"object", sim::ObjectRef{.id = found("ball")}}},
     });
     turns(30);
-    rung.put_down = is_key_on_ground(host.get_simulation(), kLock);
+    rung.put_down = is_ball_on_ground(host.get_simulation());
     return rung;
 }
 
@@ -803,7 +773,7 @@ void check_flying() {
         host.run_tick();
     }
     const float risen = world::get_offset(stood, simulation.get_character(flier).feet).y;
-    // Flying is 20 m a second (assets/kinds/shared/movement.luau).
+    // Flying is 20 m a second (checks/small_game/kinds/character.luau).
     expect(std::abs(risen - 20.0F) < 0.5F && follower.is_in_step(host),
            "a flying character rises at the flying speed, and the follower matches");
     static_cast<void>(
@@ -1272,14 +1242,14 @@ std::vector<std::string> describe_saved_objects(store::Store& store) {
     return objects;
 }
 
-// Changes a player's record: its character is healthy and holds a key.
+// Changes a player's record: its character has fallen three times and holds a ball.
 void keep_held(store::Store& store, sim::CharacterId holder) {
-    const sim::Object key = {
+    const sim::Object ball = {
         .id = sim::ObjectId{1} << 62U,
-        .kind = "key",
+        .kind = "ball",
         .owner = holder,
         .position = {},
-        .values = {{"lock", 9.0}},
+        .values = {},
         .velocity = {},
     };
     const std::string name = std::format("player/{:010}", holder);
@@ -1292,18 +1262,18 @@ void keep_held(store::Store& store, sim::CharacterId holder) {
         expect(false, "a player who left has a record with their character, which holds nothing");
         return;
     }
-    sim::set_value(character.character.values, "health", 3.0);
+    sim::set_value(character.character.values, "falls", 3.0);
     record::Map player = *saved;
     player.set("character", record::make_value(character.character));
-    player.set("held_objects", record::make_value(std::vector<sim::Object>{key}));
+    player.set("held_objects", record::make_value(std::vector<sim::Object>{ball}));
     store::Batch batch;
     batch.put(name, record::write_cbor(record::Value(std::move(player))));
     store.write(std::move(batch));
 }
 
-bool is_healthy(const sim::Simulation& simulation, sim::CharacterId who) {
-    const sim::Value* health = simulation.get_value(who, "health");
-    const double* number = health != nullptr ? std::get_if<double>(health) : nullptr;
+bool has_kept_falls(const sim::Simulation& simulation, sim::CharacterId who) {
+    const sim::Value* falls = simulation.get_value(who, "falls");
+    const double* number = falls != nullptr ? std::get_if<double>(falls) : nullptr;
     return number != nullptr && *number == 3.0;
 }
 
@@ -1340,7 +1310,7 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
         host.run_tick();
         const std::vector<std::string> near = describe_objects(host.get_simulation());
         expect(host.get_simulation().get_held_objects(kHolder).size() == 1 &&
-                   is_healthy(host.get_simulation(), kHolder) && !near.empty() &&
+                   has_kept_falls(host.get_simulation(), kHolder) && !near.empty() &&
                    std::ranges::includes(left_objects, near),
                "the character is as it was and holds what it held, and the objects near it are "
                "there");
@@ -1363,7 +1333,7 @@ void check_reopened_world(const std::shared_ptr<const land::MapLand>& map,
                     send_request(host, game::Join{.seat = 1, .character = kHolder, .name = {}})
                             .welcomes.size() == 1;
     expect(same && in && host.get_simulation().get_held_objects(kHolder).size() == 1 &&
-               is_healthy(host.get_simulation(), kHolder),
+               has_kept_falls(host.get_simulation(), kHolder),
            "a character is saved with what it holds, and other objects by their columns");
 }
 
@@ -1379,7 +1349,7 @@ void check_recipes() {
         recipe.parameters.at(4) = levels;
         return recipe;
     };
-    expect(made(game::make_generated_dungeon_recipe("dungeon", 3)) &&
+    expect(made(game::make_generated_dungeon_recipe("hall", 3)) &&
                !made(game::make_generated_dungeon_recipe("palace", 3)) &&
                !made(game::make_trial_land_recipe(0)) &&
                !made(game::make_trial_land_recipe(100'000)),
@@ -1543,11 +1513,9 @@ void check_world(const std::shared_ptr<const land::MapLand>& map, const std::fil
     expect(!game::open_world(*map, setup, &taken) && taken,
            "a world that is open cannot be opened by another host");
     const std::vector<std::string> left_objects = describe_saved_objects(*again->state.store);
-    // The first site is a crypt, which has a bind point and a door without a key.
-    expect(count_of(left_objects, "spawner") >= 2 && count_of(left_objects, "bind_point") == 2 &&
-               count_of(left_objects, "door") >= 3 &&
-               count_of(left_objects, "key") == count_of(left_objects, "door") - 1,
-           "a world saves the bind points, spawners, keys and doors of its sites");
+    expect(count_of(left_objects, "site") == 2 && count_of(left_objects, "gate") == 2 &&
+               count_of(left_objects, "ball") == 2,
+           "a world saves the objects of its sites");
     check_reopened_world(map, setup, std::move(*again), left_objects, left_at);
 }
 
@@ -1676,27 +1644,6 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
            "a distant client predicts correctly while it gains and loses parts");
 }
 
-// Waits some ticks, sends the world the request it carries, and is gone.
-class Asks final : public sim::Kind {
-public:
-    void step(sim::Turn& turn) const override {
-        const auto number = [&](std::string_view name) {
-            const sim::Value* value = turn.get_value(turn.get_self(), name);
-            const double* is = value != nullptr ? std::get_if<double>(value) : nullptr;
-            return is != nullptr ? *is : 0.0;
-        };
-        if (const double wait = number("wait"); wait > 0.0) {
-            turn.set_value("wait", wait - 1.0);
-            return;
-        }
-        const sim::Value* ask = turn.get_value(turn.get_self(), "ask");
-        if (const auto* what = ask != nullptr ? std::get_if<std::string>(ask) : nullptr) {
-            turn.send_to_world(*what, {{"seed", number("seed")}, {"site", number("site")}});
-        }
-        turn.destroy(turn.get_self());
-    }
-};
-
 // Only a rule of the simulation can change what is placed, so these checks add
 // objects that do.
 void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
@@ -1722,36 +1669,30 @@ void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
         objects.next_id = sim::IdAllocator::kFirstId + sim::IdAllocator::kBlockSize;
         objects.objects.push_back({
             .id = sim::IdAllocator::kFirstId,
-            .kind = "asks",
+            .kind = "asker",
             .owner = 0,
             .position = by,
             .values =
                 {
                     {"ask", std::string("replace_site")},
+                    {"asked_site", 1.0},
                     {"seed", kSeed},
-                    {"site", 1.0},
                     {"wait", 60.0},
                 },
             .velocity = {},
         });
         objects.objects.push_back({
             .id = sim::IdAllocator::kFirstId + 1,
-            .kind = "asks",
+            .kind = "asker",
             .owner = 0,
             .position = by,
-            .values = {{"ask", std::string("remove_site")}, {"site", 2.0}, {"wait", 180.0}},
+            .values = {{"ask", std::string("remove_site")}, {"asked_site", 2.0}, {"wait", 180.0}},
             .velocity = {},
         });
         opened->state.objects = std::move(objects);
-        const auto kinds = [] {
-            sim::Kinds all = game::load_kinds();
-            all.emplace("asks", std::make_unique<Asks>());
-            return all;
-        };
-        session::Server host(game::create_host(std::move(opened->level), std::move(opened->state),
-                                               map, false, {}, kinds()));
+        session::Server host(
+            game::create_host(std::move(opened->level), std::move(opened->state), map, false));
         Follower follower(host);
-        follower.kinds = kinds;
         static_cast<void>(receive_all(host));
         // The planner may place more sites meanwhile, so this follows what the
         // host says.
@@ -1832,19 +1773,16 @@ void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
                 return object.contains(std::format(" {} ", kind));
             }));
     };
-    std::size_t locks = 0;
-    std::size_t barred = 0;
+    // A new dungeon has its gate in the same place, but every object is new.
+    std::size_t gates = 0;
     for (const auto& [number, site] : places.get_sites()) {
         const places::PlacedSite made = places::make_placed_site(number, site.placement);
-        locks += static_cast<std::size_t>(
-            std::ranges::count(made.dungeon.objects, "lock", &world::LevelObject::kind));
-        barred += count_barred_doors(made.dungeon);
+        gates += static_cast<std::size_t>(
+            std::ranges::count(made.dungeon.objects, "gate", &world::LevelObject::kind));
     }
-    expect(one != nullptr && locks > 0 && count_of("lock") == locks && count_of("door") == locks &&
-               count_of("key") == locks - barred && count_of("site") == places.get_sites().size() &&
-               count_of("asks") == 0,
-           "the changed site has its new locks, doors, keys and site object, and none of the old "
-           "ones");
+    expect(one != nullptr && gates > 0 && count_of("gate") == gates && count_of("ball") == gates &&
+               count_of("site") == places.get_sites().size() && count_of("asker") == 0,
+           "the changed site has its new objects, and none of the old ones");
 }
 
 // A world for a planner, with one player who stands still.
@@ -1901,7 +1839,7 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map,
     Stood greedy(land, opened->level.start);
     game::Planner all(greedy, script(R"(
         local before = #world:find_near(player.at, 800)
-        for _, spot in world:find({ "dungeon" }, player.at, 400, 550) do
+        for _, spot in world:find({ "hall" }, player.at, 400, 550) do
             assert(not (world:place(spot) and world:place(spot)))
         end
         assert(#world:find_near(player.at, 800) >= before)
@@ -1932,7 +1870,7 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map,
     // The player leaves during the search.
     Stood leaving(land, opened->level.start);
     game::Planner left(leaving, script(R"(
-        world:place(world:find({ "dungeon" }, player.at, 400, 550)[1])
+        world:place(world:find({ "hall" }, player.at, 400, 550)[1])
     )"));
     left.run_tick();
     left.remove_player(1);
@@ -2152,6 +2090,7 @@ int main(int argc, char** argv) {
             std::println(stderr, "usage: ersatsz-hostcheck MAP");
             return 2;
         }
+        assets::use_game("checks/small_game");
         return run(argv[1]);
     });
 }

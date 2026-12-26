@@ -24,6 +24,14 @@ export type World = {
     read hold: (self: World, id: number, buttons: { string }) -> (),
     -- Pushes the stick until this is called again. Zero lets go of it.
     read push: (self: World, id: number, way: vector) -> (),
+    -- Sets one control, each part from -1 to 1, until this is called again or `hold` is.
+    read set_control: (self: World, id: number, name: string, value: vector) -> (),
+    -- Sends a request to the character, as a panel does. Returns false if its kind does
+    -- not take it.
+    read ask: (self: World, id: number, name: string, values: { [string]: any }) -> boolean,
+    -- A bot walks to each place in turn, and uses what it can on its way. Returns false
+    -- if it takes longer than `seconds`.
+    read walk: (self: World, id: number, places: { vector }, seconds: number) -> boolean,
 
     -- The object is there after a step. For a value that is an object or a place, use
     -- { object = id } or { place = place }.
@@ -37,8 +45,36 @@ export type World = {
     read skip_seconds: (self: World, seconds: number) -> (),
 }
 
+-- A way between two places, on foot.
+export type Way = { read from: vector, read to: vector }
+
+-- A generated dungeon under a field. The scripts in assets/dungeon describe the parts.
+export type Dungeon = {
+    -- The size of its envelope. Its lowest corner is the middle.
+    read size: vector,
+    -- Where a character starts, on the field.
+    read start: vector,
+    read circuit: { vector },
+    read drops: { Way },
+    read doors: { Way },
+    -- What is solid.
+    read pieces: { Box },
+    -- The air of each room and passage.
+    read spaces: { { Box } },
+    read objects: { { read kind: string, read place: vector, read values: { [string]: any } } },
+    -- Returns a world with the dungeon in it, as it is for a bot that only walks.
+    read make_world: () -> World,
+}
+
 export type Check = {
     read make_world: (ground: { Box }) -> World,
+    -- `shape` is the size of the envelope: columns east, floors, and columns south.
+    -- Without it, the envelope has the usual size of the kind.
+    read make_dungeon: (kind: string, seed: number, shape: vector?) -> Dungeon,
+    -- Returns every room design by itself. There is no exit, and no envelope.
+    read make_room_samples: () -> { Dungeon },
+    -- The names of all controls that a player has.
+    read control_names: { string },
     read expect: (ok: boolean, what: string) -> (),
 }
 

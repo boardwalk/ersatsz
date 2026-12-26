@@ -374,7 +374,7 @@ private:
 };
 
 Host::Host(world::Level level, std::optional<WorldState> world,
-           std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe, sim::Kinds kinds)
+           std::shared_ptr<const land::MapLand> map, bool bot, Recipe recipe)
     : map_(std::move(map)), level_(std::move(level)), recipe_(std::move(recipe)),
       world_(std::move(world)), bot_(bot) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
@@ -382,7 +382,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
                                          : sim::GroundSource();
     simulation_ = std::make_unique<sim::Simulation>(
         level_.pieces, ground,
-        world_ ? game::make_site_lookup(*world_->places) : sim::PlacedSource(), std::move(kinds));
+        world_ ? game::make_site_lookup(*world_->places) : sim::PlacedSource(), load_kinds());
     // Followers need to know what each column wakes with.
     columns_ = std::make_unique<ColumnStore>(
         world_ && world_->store ? world_->store.get() : nullptr, world_ ? world_->tick : 0,
@@ -1103,8 +1103,8 @@ void Host::save() {
     world_->store->write(std::move(batch));
 }
 
-// The messages come from assets/kinds/site.luau: characters going in and out
-// of a dungeon, and requests to replace or remove a site.
+// The messages come from the scripts: characters going in and out of a dungeon,
+// and requests to replace or remove a site.
 void Host::handle_rule_messages() {
     // Handling a message may produce more, so copy the list.
     const std::vector<sim::Message> messages = simulation_->get_world_messages();
@@ -1158,9 +1158,9 @@ void Host::update_trail(ActivePlayer& active) {
 
 std::unique_ptr<session::Game> create_host(world::Level level, std::optional<WorldState> world,
                                            std::shared_ptr<const land::MapLand> map, bool bot,
-                                           Recipe recipe, sim::Kinds kinds) {
+                                           Recipe recipe) {
     return std::make_unique<Host>(std::move(level), std::move(world), std::move(map), bot,
-                                  std::move(recipe), std::move(kinds));
+                                  std::move(recipe));
 }
 
 } // namespace game

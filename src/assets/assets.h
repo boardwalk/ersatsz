@@ -14,6 +14,10 @@ namespace assets {
 // On a Mac, the app's Resources folder.
 [[nodiscard]] std::filesystem::path get_program_folder();
 
+// Looks in this folder first from now on, for the scripts of another game than the one
+// in assets/. Call it before anything is loaded.
+void use_game(std::filesystem::path folder);
+
 // `name` is under assets/. Looks beside the program and then in the folders
 // above it, so a build finds both its own assets and the repository's.
 [[nodiscard]] std::optional<std::filesystem::path> find_bundled(std::string_view name);

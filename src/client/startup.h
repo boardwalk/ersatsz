@@ -30,6 +30,8 @@ struct Options {
     // For the "made" scene. The kind is one in assets/dungeon/kinds.luau.
     std::string dungeon = "dungeon";
     std::uint64_t seed = 1;
+    // The folder with the scripts of another game than the one in assets/.
+    std::optional<std::string> game;
     std::optional<std::string> save_folder;
     std::optional<std::string> settings;
     std::optional<std::string> bindings;

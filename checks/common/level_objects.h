@@ -20,14 +20,6 @@ template <typename T>
     return found != object.values.end() ? std::get_if<T>(&found->second) : nullptr;
 }
 
-// Barred doors have no key.
-[[nodiscard]] inline std::size_t count_barred_doors(const world::Level& level) {
-    return static_cast<std::size_t>(
-        std::ranges::count_if(level.objects, [](const world::LevelObject& each) {
-            return each.kind == "lock" && find_object_value<double>(each, "lock") == nullptr;
-        }));
-}
-
 [[nodiscard]] inline std::vector<world::Portal> find_portals(const world::Level& level) {
     std::vector<world::Portal> portals;
     for (const world::LevelObject& object : level.objects) {

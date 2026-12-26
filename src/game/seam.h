@@ -31,12 +31,9 @@ using HostMessage =
 
 namespace game {
 
-// Returns nothing unless `message` is a WorldInfo. `kinds` must match the host's,
-// and by default are loaded from assets.
+// Returns nothing unless `message` is a WorldInfo.
 [[nodiscard]] std::unique_ptr<FollowerWorld>
 create_follower_world(const session::HostMessage& message);
-[[nodiscard]] std::unique_ptr<FollowerWorld>
-create_follower_world(const session::HostMessage& message, sim::Kinds kinds);
 
 // False for a level that has no recipe.
 [[nodiscard]] bool can_encode(const session::HostMessage& message);

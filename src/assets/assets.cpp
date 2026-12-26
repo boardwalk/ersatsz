@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -23,7 +24,16 @@ bool is_hash(std::string_view text) {
     return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
+std::filesystem::path& get_game_folder() {
+    static std::filesystem::path folder;
+    return folder;
+}
+
 } // namespace
+
+void use_game(std::filesystem::path folder) {
+    get_game_folder() = std::move(folder);
+}
 
 std::filesystem::path get_program_folder() {
     std::error_code error;
@@ -57,6 +67,12 @@ std::filesystem::path get_program_folder() {
 
 std::optional<std::filesystem::path> find_bundled(std::string_view name) {
     std::error_code error;
+    if (const std::filesystem::path& game = get_game_folder(); !game.empty()) {
+        std::filesystem::path there = game / name;
+        if (std::filesystem::exists(there, error)) {
+            return there;
+        }
+    }
     for (std::filesystem::path folder = get_program_folder();; folder = folder.parent_path()) {
         std::filesystem::path there = folder / "assets" / name;
         if (std::filesystem::exists(there, error)) {

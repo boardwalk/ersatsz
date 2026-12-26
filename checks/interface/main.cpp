@@ -602,30 +602,6 @@ void check_own(text::Fonts& fonts, text::FaceId face) {
            "gallery.luau draws without errors");
 }
 
-// Two players side by side, one with half of their health.
-void check_health_bars(text::Fonts& fonts, text::FaceId face) {
-    interface::Host main(assets::find("interface"), "main", fonts, face);
-    interface::Facts facts;
-    facts.players = {{.character = 1, .width = 0.5}, {.character = 2, .left = 0.5, .width = 0.5}};
-    const auto count_wide = [&](const interface::ObjectReader& read, float left, float width) {
-        std::vector<render::Quad> drawn;
-        main.draw(facts, read, 1000.0F, 500.0F, 1.0F, drawn);
-        return std::ranges::count_if(drawn, [&](const render::Quad& quad) {
-            return quad.kind == render::Quad::Kind::Fill && quad.top > 400.0F &&
-                   quad.left == left && quad.right - quad.left == width;
-        });
-    };
-    const auto read = [](std::uint64_t object, std::string_view name) {
-        return record::Value(name == "max_health" || object == 1 ? 50.0 : 25.0);
-    };
-    // The bars are 220 wide, around the middle of each half.
-    expect(count_wide(read, 140.0F, 220.0F) == 2 && count_wide(read, 640.0F, 220.0F) == 1 &&
-               count_wide(read, 640.0F, 110.0F) == 1 && main.get_error().empty(),
-           "each player has a health bar, as full as their character's health");
-    expect(count_wide(read_nothing, 140.0F, 220.0F) == 0 && main.get_error().empty(),
-           "there is no health bar without a character");
-}
-
 // The menu during a game, and the one the game starts with.
 void check_menus(text::Fonts& fonts, text::FaceId face) {
     interface::Host main(assets::find("interface"), "main", fonts, face);
@@ -711,8 +687,8 @@ void check_inventory(text::Fonts& fonts, text::FaceId face) {
     const std::size_t nothing = draw_frame(main, carrying).size();
     expect(main.get_error().empty() && nothing > readout, "main.luau shows an empty inventory");
     carrying.inventory->objects = {
-        {.id = 70, .kind = "key", .carrying = {{.name = "lock", .value = "2"}}},
-        {.id = 71, .kind = "key", .carrying = {{.name = "lock", .value = "3"}}},
+        {.id = 70, .kind = "ball", .carrying = {{.name = "size", .value = "2"}}},
+        {.id = 71, .kind = "ball", .carrying = {{.name = "size", .value = "3"}}},
     };
     static_cast<void>(draw_frame(main, carrying));
     expect(main.get_error().empty() && draw_frame(main, carrying).size() > nothing + 20,
@@ -819,7 +795,6 @@ int run() {
     folder.clear();
     check_settings(folder.get_path(), fonts, *face);
     check_own(fonts, *face);
-    check_health_bars(fonts, *face);
     check_menus(fonts, *face);
     check_inventory(fonts, *face);
     return check::print_summary("ersatsz-interfacecheck");

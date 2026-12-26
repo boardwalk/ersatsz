@@ -814,6 +814,9 @@ int main(int argc, char** argv) {
     std::string log;
     try {
         const client::Options options = client::parse_options(argc, argv);
+        if (options.game) {
+            assets::use_game(*options.game);
+        }
         if (const std::optional<std::filesystem::path> file = start_log(options)) {
             log = file->string();
         }

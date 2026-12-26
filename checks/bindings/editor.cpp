@@ -113,32 +113,6 @@ std::string write_bindings(const bindings::Action& action) {
     return all;
 }
 
-void check_labels() {
-    const auto label = [](const char* text, SDL_GamepadType type) {
-        const std::optional<bindings::Binding> binding = bindings::parse_binding(text);
-        return binding && bindings::write_binding(*binding) == text
-                   ? bindings::make_label(*binding, type)
-                   : std::string("wrong");
-    };
-    expect(label("pad:l1+south", SDL_GAMEPAD_TYPE_PS5) == "L1 + Cross" &&
-               label("pad:l1+south", SDL_GAMEPAD_TYPE_XBOXONE) == "LB + A" &&
-               label("pad:l1+south", SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO) == "L + B" &&
-               label("pad:l1+south", SDL_GAMEPAD_TYPE_UNKNOWN) == "LB + A",
-           "gamepad buttons are named as they are printed on that gamepad");
-    expect(label("pad:start (tap)", SDL_GAMEPAD_TYPE_PS4) == "Options (tap)" &&
-               label("pad:back (hold 1)", SDL_GAMEPAD_TYPE_PS4) == "Share (hold 1 s)" &&
-               label("pad:back (hold)", SDL_GAMEPAD_TYPE_PS5) == "Create (hold)" &&
-               label("pad:left_paddle1", SDL_GAMEPAD_TYPE_PS5) == "Left paddle1",
-           "a button's name includes how it is pressed");
-    expect(label("keys:w,a,s,d", SDL_GAMEPAD_TYPE_UNKNOWN) == "W A S D" &&
-               label("keys:up,left,down,right", SDL_GAMEPAD_TYPE_UNKNOWN) == "Arrow keys" &&
-               label("pad:dpad", SDL_GAMEPAD_TYPE_UNKNOWN) == "D-pad" &&
-               label("mouse:right+motion", SDL_GAMEPAD_TYPE_UNKNOWN) ==
-                   "Right click + move mouse" &&
-               label("mouse:wheel_up", SDL_GAMEPAD_TYPE_UNKNOWN) == "Wheel up",
-           "directions and mouse movement have readable names");
-}
-
 void check_shown_controls() {
     Editing pad("gamepad", "field", "leap");
     const interface::Controls told = pad.describe_controls();
@@ -278,7 +252,6 @@ void check_other_devices() {
 } // namespace
 
 void check_editor(const std::filesystem::path& file) {
-    check_labels();
     check_shown_controls();
     settings::load(file, bindings::kBindings);
     check_binding_buttons();

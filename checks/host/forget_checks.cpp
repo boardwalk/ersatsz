@@ -161,7 +161,7 @@ void check_nothing_left(const std::filesystem::path& folder) {
            "a forgotten column keeps the values of its partition");
 }
 
-// The kind and place of an object, without where it is exactly if it walks.
+// The kind and place of an object.
 using Seen = std::tuple<std::string, std::int32_t, std::int32_t, std::int32_t>;
 
 // By id, without the player's character.
@@ -169,8 +169,7 @@ std::map<sim::ObjectId, Seen> find_all_objects(const sim::Simulation& simulation
     std::map<sim::ObjectId, Seen> seen;
     for (const sim::ObjectInfo& each : simulation.get_objects()) {
         if (!sim::is_character(each.id) && each.owner == 0) {
-            const bool walks = each.kind == "baddie";
-            const world::Cell at = walks ? world::Cell() : world::get_cell(each.position);
+            const world::Cell at = world::get_cell(each.position);
             seen.emplace(each.id, Seen(each.kind, at.x, at.y, at.z));
         }
     }
@@ -220,7 +219,7 @@ Visit make_visit(const std::shared_ptr<const land::MapLand>& map, const std::fil
             host.run_tick();
         }
     };
-    // The first site takes a second to appear. Its bind point is by the exit.
+    // The first site takes a second to appear. Its objects are near enough to the exit.
     run(90);
     for (const session::HostMessage& each : sort_messages(host.get_link()).said) {
         if (const auto* shown = std::get_if<game::SiteShown>(&each);
@@ -244,7 +243,7 @@ void check_coming_back(const std::shared_ptr<const land::MapLand>& map,
             return std::get<std::string>(each.second) == kind;
         });
     };
-    expect(count("spawner") > 0 && count("site") > 0 && count("bind_point") >= 1,
+    expect(count("gate") > 0 && count("ball") > 0 && count("site") > 0,
            "a player sees what the world places near them");
     const Visit soon = make_visit(map, keep, 5);
     expect(soon.seen == first.seen, "a world opened again soon is as it was");

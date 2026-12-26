@@ -11,7 +11,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -78,9 +77,7 @@ struct Follower {
             apart ? link->to_client : sort_messages(link).following;
         for (; !told.empty(); told.pop_front()) {
             const session::HostMessage& each = told.front();
-            if (std::unique_ptr<game::FollowerWorld> world =
-                    kinds ? game::create_follower_world(each, kinds())
-                          : game::create_follower_world(each)) {
+            if (std::unique_ptr<game::FollowerWorld> world = game::create_follower_world(each)) {
                 if (replica == nullptr) {
                     replica = std::make_unique<session::Replica>(std::move(world));
                 }
@@ -169,8 +166,6 @@ struct Follower {
     // The ticks between being told of each site and getting it.
     std::map<std::uint32_t, int> announced_at;
     std::map<std::uint32_t, int> ticks_ahead;
-    // Set when the host has other kinds of object than the game's own.
-    std::function<sim::Kinds()> kinds;
     // The characters it was told the input of, and those it was told the look
     // of.
     std::set<sim::CharacterId> asked_of;

@@ -1,0 +1,148 @@
+-- A character that can do just enough for the checks of the engine: it runs, jumps
+-- and flies, and it uses objects and puts them down. The game's own character has
+-- nothing to do with it, so that the game can change without changing these checks.
+
+local types = require("@sim")
+
+type Character = {
+    -- The way it faces along the ground, of length 1.
+    facing: vector?,
+    -- The object that `use` would use now.
+    usable: types.Object?,
+    -- The place that it was first at.
+    start: types.Place?,
+    falls: number?,
+    flying: boolean?,
+}
+type Self = types.Self<Character>
+
+local RUN_SPEED = 6 -- metres a second
+local FLY_SPEED = 20
+local JUMP_SPEED = 12
+local GRAVITY = 28 -- metres a second squared
+local STEP_UP = 0.55 -- metres
+local STICK_DOWN = 0.3
+local SEARCH = 8 -- for something to use
+local UP = vector.create(0, 1, 0)
+
+-- The camera's yaw, turned by hand, turns the push. Its other part does nothing.
+local function get_push(self: Self, sim: types.Sim): vector
+    local stick = sim:get_control(self, "move")
+    if vector.magnitude(stick) == 0 then
+        return vector.zero
+    end
+    local yaw = sim:get_control(self, "camera").z * math.pi
+    local east, south = stick.x, -stick.y
+    local push = vector.create(
+        east * math.cos(yaw) + south * math.sin(yaw),
+        0,
+        south * math.cos(yaw) - east * math.sin(yaw)
+    )
+    self.facing = vector.normalize(push)
+    return push
+end
+
+local function fly(self: Self, sim: types.Sim, push: vector)
+    local place = sim:get_place(self)
+    local up = (if sim:is_held(self, "jump") then 1 else 0) - (if sim:is_held(self, "down") then 1 else 0)
+    local velocity = (push + UP * up) * FLY_SPEED
+    if place then
+        sim:set_place(self, sim:add_offset(place, velocity * sim.tick_seconds))
+    end
+    sim:set_velocity(self, velocity)
+end
+
+local function run(self: Self, sim: types.Sim, push: vector)
+    local along = push * RUN_SPEED
+    local fall = GRAVITY * sim.tick_seconds
+    if sim:is_on_ground(self) and not sim:is_pressed(self, "jump") then
+        -- Along the slope, and pressed onto it.
+        local normal = sim:get_ground_normal(self)
+        local velocity = along - UP * (vector.dot(normal, along) / normal.y)
+        sim:move(self, velocity - normal * fall, GRAVITY, STEP_UP)
+        if not sim:is_on_ground(self) then
+            sim:stick_to_ground(self, STICK_DOWN)
+        end
+        sim:set_velocity(self, velocity)
+        return
+    end
+    local rise = if sim:is_on_ground(self) then JUMP_SPEED else self.velocity.y
+    local velocity = along + UP * (rise - fall)
+    sim:move(self, velocity, GRAVITY, STEP_UP)
+    sim:set_velocity(self, velocity)
+end
+
+local function find_usable(self: Self, sim: types.Sim): types.Object?
+    local found: types.Object? = nil
+    local nearest = math.huge
+    for _, other in sim:find_near(self, SEARCH) do
+        local reach = sim:get_use_reach(other)
+        local distance = vector.magnitude(sim:get_offset(self, other))
+        if reach and distance <= reach and distance < nearest then
+            found = other
+            nearest = distance
+        end
+    end
+    return found
+end
+
+-- Puts down an object that it holds, at its feet.
+local function drop(self: Self, sim: types.Sim, held: types.Object?)
+    local place = sim:get_place(self)
+    if held and held.owner == self and place then
+        local ground = sim:find_ground(self, sim:add_offset(place, UP / 2), SEARCH)
+        if ground then
+            sim:give(held, ground)
+        end
+    end
+end
+
+local character: types.Kind<Character> = {
+    requests = { drop = { object = "object" } },
+    step = function(self, sim)
+        if not sim:has_body(self) then
+            return
+        end
+        local start: types.Place? = self.start
+        if not start then
+            start = sim:get_place(self)
+            self.start = start
+        end
+        for _, request in sim:get_requests(self) do
+            drop(self, sim, request.object)
+        end
+        local usable = find_usable(self, sim)
+        if self.usable ~= usable then
+            self.usable = usable
+        end
+        if usable and sim:is_pressed(self, "use") then
+            sim:use(usable)
+        end
+        local push = get_push(self, sim)
+        if self.flying then
+            fly(self, sim, push)
+            return
+        end
+        run(self, sim, push)
+        -- `down` takes it back to its start, however far that is, and so does a fall.
+        local has_fallen = sim:has_fallen(self)
+        if has_fallen then
+            self.falls = (self.falls or 0) + 1
+        end
+        if start and (has_fallen or sim:is_pressed(self, "down")) then
+            sim:travel(self, start)
+        end
+    end,
+    get_look = function()
+        return {
+            {
+                shape = "capsule",
+                size = vector.create(0.7, 1.6, 0.7),
+                middle = vector.create(0, 0.8, 0),
+                color = vector.create(0.25, 0.65, 0.35),
+            },
+        }
+    end,
+}
+
+return character

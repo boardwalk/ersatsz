@@ -1,4 +1,4 @@
--- Checks the room designs of dungeons. Returns a list like plan_checks.luau.
+-- Checks the room designs of dungeons (assets/dungeon/rooms.luau).
 
 local lattice = require("./lattice")
 local rooms = require("./rooms")
@@ -168,31 +168,29 @@ local function is_same_design(a, b)
     return same
 end
 
-return function()
-    local results = {}
+return function(check)
     local starts, goals, drops = 0, 0, 0
     for _, rotations in rooms.DESIGNS do
         local design = rotations[1]
         for quarter, rotated in rotations do
             local name = `the room design {design.name}, turned {quarter - 1} times,`
-            table.insert(results, { ok = has_valid_boxes(rotated), what = `{name} has valid air and parts` })
-            table.insert(results, { ok = has_valid_doorways(rotated), what = `{name} has valid doorways` })
-            table.insert(results, { ok = has_valid_places(rotated), what = `{name} has valid places to stand` })
+            check.expect(has_valid_boxes(rotated), `{name} has valid air and parts`)
+            check.expect(has_valid_doorways(rotated), `{name} has valid doorways`)
+            check.expect(has_valid_places(rotated), `{name} has valid places to stand`)
         end
-        table.insert(results, {
-            ok = is_same_design(rooms.rotate(rotations[4]), design)
+        check.expect(
+            is_same_design(rooms.rotate(rotations[4]), design)
                 and rotations[2].doorways[1].side == lattice.OPPOSITES[rotations[4].doorways[1].side],
-            what = `four quarter turns bring back the room design {design.name}`,
-        })
+            `four quarter turns bring back the room design {design.name}`
+        )
         starts += if design.can_be_start then 1 else 0
         goals += if design.gold_path then 1 else 0
         for _, doorway in design.doorways do
             drops += if doorway.takes_drop then 1 else 0
         end
     end
-    table.insert(results, {
-        ok = starts > 0 and goals > 0 and drops > 0,
-        what = "there are room designs for starts, goals and drops",
-    })
-    return results
+    check.expect(
+        starts > 0 and goals > 0 and drops > 0,
+        "there are room designs for starts, goals and drops"
+    )
 end

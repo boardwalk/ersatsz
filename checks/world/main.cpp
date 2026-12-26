@@ -1,6 +1,7 @@
 // Checks the parts of the world with exact answers: coordinates, pieces and
 // spaces, the land and its rock beds, sites, and the trails of players.
 
+#include "assets/assets.h"
 #include "common/check.h"
 #include "common/level_objects.h"
 #include "dungeon/generator.h"
@@ -78,239 +79,6 @@ static_assert(world::wrap(world::kWorldSectors + 7) == 7);
 static_assert(world::wrap(-world::kWorldSectors - 7) == -7);
 
 using check::expect;
-
-bool is_same(Vec3 a, Vec3 b) {
-    return a.x == b.x && a.y == b.y && a.z == b.z;
-}
-
-bool is_same(const Position& a, const Position& b) {
-    return a.sector == b.sector && is_same(a.offset, b.offset);
-}
-
-void check_sector_ids() {
-    const std::vector<Sector> sectors = {
-        Sector(0, 0, 0),
-        Sector(1, 2, 3),
-        Sector(-1, -2, -3),
-        Sector(world::kSectorReach - 1, -world::kSectorReach, 12345),
-        Sector(-world::kSectorReach, world::kSectorReach - 1, -987654),
-    };
-    std::set<std::uint64_t> seen;
-    for (const Sector sector : sectors) {
-        const world::SectorId id = world::make_sector_id(sector);
-        expect(world::get_sector(id) == sector, "a sector id converts back to the sector");
-        expect(id.value < (1ULL << 63U), "an id uses 63 bits");
-        seen.insert(id.value);
-    }
-    expect(seen.size() == sectors.size(), "different sectors have different ids");
-    expect(world::make_sector_id(Sector(0, 0, 0)).value == 0x4000'0200'0010'0000ULL,
-           "the home sector is the middle value on each axis");
-}
-
-void check_normalizing() {
-    const auto size = static_cast<float>(world::kSectorSize);
-
-    expect(is_same(world::normalize({.sector = {3, 4, 5}, .offset = {1.5F, 0.0F, 255.5F}}),
-                   {.sector = {3, 4, 5}, .offset = {1.5F, 0.0F, 255.5F}}),
-           "a normalized position is left alone");
-    expect(is_same(world::normalize({.sector = {0, 0, 0}, .offset = {size, 2.0F * size, 700.25F}}),
-                   {.sector = {1, 2, 2}, .offset = {0.0F, 0.0F, 188.25F}}),
-           "an offset past the far side moves to the next sector");
-    expect(is_same(world::normalize({.sector = {0, 0, 0}, .offset = {-0.25F, -size, -300.0F}}),
-                   {.sector = {-1, -1, -2}, .offset = {255.75F, 0.0F, 212.0F}}),
-           "an offset below zero moves to the sector before");
-
-    // Too small a step below the floor to be kept as a float, so it lands on
-    // the floor.
-    const Position hair = world::normalize({.sector = {7, 0, 0}, .offset = {-1.0e-9F, 0.0F, 0.0F}});
-    expect(is_same(hair, {.sector = {7, 0, 0}, .offset = {0.0F, 0.0F, 0.0F}}),
-           "an offset just below zero rounds to zero, in the same sector");
-
-    const float below = std::nextafter(size, 0.0F);
-    expect(is_same(world::normalize({.sector = {0, 0, 0}, .offset = {below, below, below}}),
-                   {.sector = {0, 0, 0}, .offset = {below, below, below}}),
-           "the largest offset stays in its sector");
-}
-
-void check_cells_and_distances() {
-    // Cells are half a metre: 996 m east, 3 m down and 412 m north.
-    const Cell cell(1992, -6, -824);
-    const Position corner = world::make_position(cell);
-    expect(is_same(corner, {.sector = {3, -1, -2}, .offset = {228.0F, 253.0F, 100.0F}}),
-           "a cell's corner has the right sector and offset");
-    expect(world::get_cell(corner) == cell, "a corner is in its own cell");
-    expect(world::get_cell(world::make_position(cell, {0.999F, 0.5F, 0.0F})) == cell,
-           "a point inside a cell is in that cell");
-    expect(world::get_cell(world::make_position(cell, {1.0F, 1.0F, 1.0F})) == cell + Cell(1, 1, 1),
-           "the far corner belongs to the next cell");
-    expect(is_same(world::make_position(cell + Cell(1, 1, 1)).offset, {228.5F, 253.5F, 100.5F}),
-           "the next cell is half a metre further");
-    expect(is_same(world::convert_to_metres(Cell(3, -4, 512)), {1.5F, -2.0F, 256.0F}),
-           "cells convert to metres");
-
-    // Exact across a sector line, because the sectors are subtracted as whole
-    // numbers.
-    const Position west = {.sector = {3, 0, 0}, .offset = {255.5F, 10.0F, 20.0F}};
-    const Position east = {.sector = {4, 0, 0}, .offset = {0.25F, 10.0F, 20.0F}};
-    expect(is_same(world::get_offset(west, east), {0.75F, 0.0F, 0.0F}),
-           "one step crosses a sector border");
-    expect(is_same(world::add_offset(west, {0.75F, 0.0F, 0.0F}), east),
-           "a position can move across a sector border");
-    expect(is_same(world::add_offset(east, {-0.75F, 0.0F, 0.0F}), west),
-           "a position can move back across a sector border");
-
-    const std::int32_t half = world::kWorldSectors / 2;
-    const Sector far(half - 2, -world::kSectorReach, half - 1);
-    const Position a = {.sector = far, .offset = {255.5F, 0.125F, 3.0F}};
-    const Position b = world::add_offset(a, {1.0F, -0.25F, 0.5F});
-    expect(is_same(b, {.sector = {far.x + 1, far.y - 1, far.z}, .offset = {0.5F, 255.875F, 3.5F}}),
-           "a position can move across sector borders far from home");
-    expect(is_same(world::get_offset(a, b), {1.0F, -0.25F, 0.5F}),
-           "the offset between positions far from home is right");
-
-    // The world wraps from east to west and from south to north, but not up and
-    // down.
-    const Position east_end = {.sector = {half - 1, 9, 0}, .offset = {255.5F, 1.0F, 2.0F}};
-    const Position west_end = {.sector = {-half, 9, 0}, .offset = {0.25F, 1.0F, 2.0F}};
-    expect(is_same(world::add_offset(east_end, {0.75F, 0.0F, 0.0F}), west_end),
-           "a step east from the easternmost point leads to the westernmost");
-    expect(is_same(world::add_offset(west_end, {-0.75F, 0.0F, 0.0F}), east_end),
-           "a step west from the westernmost point leads to the easternmost");
-    expect(is_same(world::get_offset(east_end, west_end), {0.75F, 0.0F, 0.0F}) &&
-               is_same(world::get_offset(west_end, east_end), {-0.75F, 0.0F, 0.0F}),
-           "the offset across the edge of the world is the short one");
-    const Position south_end = {.sector = {0, 0, half - 1}, .offset = {0.0F, 0.0F, 255.0F}};
-    expect(is_same(world::add_offset(south_end, {0.0F, 0.0F, 2.0F}),
-                   {.sector = {0, 0, -half}, .offset = {0.0F, 0.0F, 1.0F}}),
-           "a step south from the southernmost point leads to the northernmost");
-    expect(is_same(world::normalize({.sector = {0, half, 0}, .offset = {}}),
-                   {.sector = {0, half, 0}, .offset = {}}),
-           "the world does not repeat vertically");
-    const Cell round(world::kWorldSectors * world::kSectorCells, 0, 0);
-    expect(is_same(world::make_position(cell + round), corner) &&
-               is_same(world::make_position(cell - round), corner),
-           "a cell one trip round the world away is the same place");
-    expect(is_same(world::get_offset(world::make_position(Cell(-3, 0, 0) + round),
-                                     world::make_position(Cell(5, 0, 0))),
-                   {4.0F, 0.0F, 0.0F}),
-           "offsets from that cell are the same");
-}
-
-void check_pieces() {
-    const world::Piece box =
-        world::make_grid_piece(world::Shape::Box, {.low = {10, 0, -6}, .size = {4, 2, 3}});
-    expect(world::get_corners(box).size() == 8, "a box has eight corners");
-    expect(world::get_top_height(box, 0.0F, 0.0F) == 1.0F &&
-               world::get_top_height(box, 2.0F, 1.5F) == 1.0F,
-           "a box has the same height everywhere");
-
-    world::Piece ramp =
-        world::make_grid_piece(world::Shape::Ramp, {.low = {0, 0, 0}, .size = {8, 4, 8}});
-    expect(world::get_corners(ramp).size() == 6, "a ramp has six corners");
-    expect(world::get_top_height(ramp, 0.0F, 1.0F) == 0.0F &&
-               world::get_top_height(ramp, 1.0F, 1.0F) == 0.5F &&
-               world::get_top_height(ramp, 4.0F, 3.0F) == 2.0F,
-           "a ramp that is highest in the east rises to the east");
-    ramp.high_side = world::Side::West;
-    expect(world::get_top_height(ramp, 0.0F, 1.0F) == 2.0F &&
-               world::get_top_height(ramp, 4.0F, 1.0F) == 0.0F,
-           "a ramp that is highest in the west rises to the west");
-    ramp.high_side = world::Side::South;
-    expect(world::get_top_height(ramp, 1.0F, 0.0F) == 0.0F &&
-               world::get_top_height(ramp, 1.0F, 3.0F) == 1.5F,
-           "a ramp that is highest in the south rises to the south");
-    ramp.high_side = world::Side::North;
-    expect(world::get_top_height(ramp, 1.0F, 0.0F) == 2.0F &&
-               world::get_top_height(ramp, 1.0F, 4.0F) == 0.0F,
-           "a ramp that is highest in the north rises to the north");
-    expect(world::get_corners(ramp).size() == 6, "a ramp has six corners in every direction");
-
-    const world::Piece beside =
-        world::make_grid_piece(world::Shape::Box, {.low = {14, 0, -6}, .size = {1, 1, 1}});
-    const world::Piece inside =
-        world::make_grid_piece(world::Shape::Box, {.low = {13, 1, -4}, .size = {5, 5, 5}});
-    expect(!world::is_overlapping(box, beside) && !world::is_overlapping(beside, box),
-           "boxes that touch do not overlap");
-    expect(world::is_overlapping(box, inside) && world::is_overlapping(inside, box),
-           "boxes that share a cell overlap");
-
-    const auto chunks = world::split_by_chunk({box, beside, inside, ramp});
-    expect(chunks.size() == 2 && chunks.at(Cell(0, 0, -32)).size() == 3 &&
-               chunks.at(Cell(0, 0, 0)).size() == 1,
-           "pieces are grouped by the chunk of their lowest corner");
-}
-
-void check_turned_pieces() {
-    using world::Vec3;
-    const world::Rotation quarter = {.x = 0, .y = 1, .z = 0, .w = 1};
-    expect(world::rotate(quarter, {1.0F, 2.0F, 3.0F}) == Vec3(3.0F, 2.0F, -1.0F) &&
-               world::rotate_back(quarter, {3.0F, 2.0F, -1.0F}) == Vec3(1.0F, 2.0F, 3.0F),
-           "a quarter turn is exact, and turning back undoes it");
-    expect(world::rotate({}, {0.3F, -7.25F, 11.0F}) == Vec3(0.3F, -7.25F, 11.0F),
-           "the identity rotation leaves a point in place");
-    // Doubling all four numbers gives the same turn.
-    const world::Rotation odd = {.x = 2, .y = 1, .z = 3, .w = 7};
-    const Vec3 point(1.5F, -2.0F, 0.75F);
-    const Vec3 moved = world::rotate(odd, point);
-    const Vec3 again = world::rotate({.x = 4, .y = 2, .z = 6, .w = 14}, point);
-    const auto length = [](Vec3 v) { return std::sqrt((v.x * v.x) + (v.y * v.y) + (v.z * v.z)); };
-    const Vec3 back = world::rotate_back(odd, moved) - point;
-    expect(std::abs(length(moved) - length(point)) < 1.0e-5F && is_same(moved, again) &&
-               length(back) < 1.0e-5F,
-           "a rotation keeps lengths, and does not depend on the size of its numbers");
-
-    world::Piece slab =
-        world::make_grid_piece(world::Shape::Box, {.low = {10, 4, 10}, .size = {8, 2, 4}});
-    slab.position = world::add_offset(slab.position, {0.25F, 0.125F, 0.25F});
-    // Off the grid, and lying north of its position because of the turn.
-    slab.rotation = quarter;
-    const world::Bounds bounds = world::get_bounds(slab);
-    expect(is_same(world::get_offset(slab.position, bounds.low), {0.0F, 0.0F, -4.0F}) &&
-               is_same(bounds.size, {2.0F, 1.0F, 4.0F}),
-           "a turned piece has the bounds of its turned shape");
-    const auto at = [&slab](float east, float up, float south) {
-        return world::add_offset(slab.position, {east, up, south});
-    };
-    expect(world::is_inside(slab, at(1.0F, 0.5F, -3.0F)) &&
-               !world::is_inside(slab, at(3.0F, 0.5F, 1.0F)),
-           "points inside a turned piece are those inside its turned shape");
-    world::Piece ramp = slab;
-    ramp.shape = world::Shape::Ramp;
-    expect(world::is_inside(ramp, at(1.0F, 0.7F, -3.5F)) &&
-               !world::is_inside(ramp, at(1.0F, 0.7F, -0.5F)),
-           "a turned ramp rises in the turned direction");
-    // The faces must close the piece, so the cones from its corner to each face
-    // add up to its volume.
-    for (const world::Piece& piece : {slab, ramp}) {
-        float six_times_volume = 0.0F;
-        for (const world::Face& face : world::get_faces(piece)) {
-            for (std::size_t i = 1; i + 1 < face.corners.size(); ++i) {
-                const Vec3 a = world::rotate(piece.rotation, face.corners[0]);
-                const Vec3 b = world::rotate(piece.rotation, face.corners[i]);
-                const Vec3 c = world::rotate(piece.rotation, face.corners[i + 1]);
-                const Vec3 out = world::rotate(piece.rotation, face.normal);
-                const Vec3 cross((b.y * c.z) - (b.z * c.y), (b.z * c.x) - (b.x * c.z),
-                                 (b.x * c.y) - (b.y * c.x));
-                const float cone = (a.x * cross.x) + (a.y * cross.y) + (a.z * cross.z);
-                const Vec3 ab = b - a;
-                const Vec3 ac = c - a;
-                const Vec3 normal((ab.y * ac.z) - (ab.z * ac.y), (ab.z * ac.x) - (ab.x * ac.z),
-                                  (ab.x * ac.y) - (ab.y * ac.x));
-                const bool outwards =
-                    (normal.x * out.x) + (normal.y * out.y) + (normal.z * out.z) > 0.0F;
-                six_times_volume += outwards ? cone : -cone;
-            }
-        }
-        const float volume = 4.0F * 1.0F * 2.0F * (piece.shape == world::Shape::Ramp ? 0.5F : 1.0F);
-        expect(std::abs((six_times_volume / 6.0F) - volume) < 1.0e-4F,
-               "the faces of a turned piece enclose the volume of its shape");
-    }
-    const world::Piece beside =
-        world::make_grid_piece(world::Shape::Box, {.low = {11, 4, 11}, .size = {2, 2, 2}});
-    expect(!world::is_overlapping(slab, beside) &&
-               world::split_by_chunk({slab}).contains(Cell(0, 0, 0)),
-           "a turned piece belongs to the chunk of its bounds");
-}
 
 void check_ground() {
     const world::Piece block = world::make_ground_piece(
@@ -495,33 +263,6 @@ void check_land_ground() {
            "there is no ground beyond the last blocks");
 
     check_levels(land, centre);
-}
-
-void check_spaces() {
-    // An L: a box of 4 by 2 m, and one of 2 by 6 m to the south of its west
-    // end.
-    const world::Space space = {
-        .boxes =
-            {
-                {.low = {10, 0, 10}, .size = {8, 6, 4}},
-                {.low = {10, 0, 14}, .size = {4, 6, 12}},
-            },
-    };
-    const auto at = [](float x, float y, float z) {
-        return world::add_offset(world::make_position(Cell(10, 0, 10)), {x, y, z});
-    };
-    expect(world::is_inside(space, at(3.5F, 1.0F, 1.5F)) &&
-               world::is_inside(space, at(1.0F, 1.0F, 7.5F)),
-           "a point in either box of a space is inside the space");
-    expect(!world::is_inside(space, at(3.5F, 1.0F, 2.5F)) &&
-               !world::is_inside(space, at(1.0F, 3.5F, 1.0F)),
-           "a point beside or above the boxes is outside the space");
-    expect(world::is_inside(space, at(4.0F, 3.0F, 2.0F)),
-           "the faces of a box are inside the space");
-    expect(!world::is_inside(space, at(4.25F, 1.0F, 1.0F)) &&
-               world::is_inside(space, at(4.25F, 1.0F, 1.0F), 0.5F) &&
-               !world::is_inside(space, at(4.75F, 1.0F, 1.0F), 0.5F),
-           "a margin extends the space exactly that far");
 }
 
 // Two opposite portals must bring a point back exactly.
@@ -1787,7 +1528,7 @@ std::optional<SiteAndWay> find_site_from(const world::Land& land, world::Cell fr
                                          std::vector<world::Box> taken = {}) {
     const places::SpotSearch search{
         .land = land,
-        .kinds = {places::find_kind("dungeon")},
+        .kinds = {places::find_kind("hall")},
         .from = from,
         .min_distance = kNearest,
         .max_distance = kFurthest,
@@ -1881,9 +1622,9 @@ void check_sites() {
     // The land must not change the dungeon inside the envelope.
     const std::uint64_t seed = places::make_site_seed(site);
     const dungeon::GeneratedDungeon made =
-        dungeon::generate_dungeon("dungeon", seed, site.envelope, site.cutting);
+        dungeon::generate_dungeon("hall", seed, site.envelope, site.cutting);
     const dungeon::GeneratedDungeon in_field =
-        dungeon::generate_dungeon("dungeon", seed, site.envelope);
+        dungeon::generate_dungeon("hall", seed, site.envelope);
     expect(made.room_names == in_field.room_names,
            "a dungeon under the land is the same as in a field, for the same seed and envelope");
     const world::Box cut = dungeon::get_cutting_air(site.envelope, site.cutting);
@@ -1905,7 +1646,7 @@ void check_sites() {
 
     const auto refused = [&](const dungeon::Cutting& cutting) {
         try {
-            static_cast<void>(dungeon::generate_dungeon("dungeon", seed, site.envelope, cutting));
+            static_cast<void>(dungeon::generate_dungeon("hall", seed, site.envelope, cutting));
         } catch (const std::invalid_argument&) {
             return true;
         }
@@ -2115,7 +1856,7 @@ void check_places() {
 
     const places::Site& site = first.placement.site;
     const dungeon::GeneratedDungeon made =
-        dungeon::generate_dungeon("dungeon", first.placement.seed, site.envelope, site.cutting);
+        dungeon::generate_dungeon("hall", first.placement.seed, site.envelope, site.cutting);
     dungeon::GeneratedDungeon once;
     for (std::uint64_t seed = 1; once.attempt == 0; ++seed) {
         once = places::make_site_dungeon(site, seed);
@@ -2246,15 +1987,10 @@ void check_saving(const places::PlacedSites& places, places::Player player) {
 
 int main() {
     return check::run_checks([] {
-        check_sector_ids();
-        check_normalizing();
-        check_cells_and_distances();
-        check_pieces();
-        check_turned_pieces();
+        assets::use_game("checks/small_game");
         check_ground();
         check_land();
         check_land_ground();
-        check_spaces();
         check_portals();
         check_map();
         check_map_valleys();

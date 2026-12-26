@@ -1,7 +1,6 @@
 #include "game/seam.h"
 
 #include "game/level.h"
-#include "game/object_messages.h"
 
 #include <optional>
 #include <utility>
@@ -10,14 +9,7 @@ namespace game {
 
 std::unique_ptr<FollowerWorld> create_follower_world(const session::HostMessage& message) {
     const auto* world = std::get_if<WorldInfo>(&message);
-    return world != nullptr ? std::make_unique<FollowerWorld>(world->level, load_kinds()) : nullptr;
-}
-
-std::unique_ptr<FollowerWorld> create_follower_world(const session::HostMessage& message,
-                                                     sim::Kinds kinds) {
-    const auto* world = std::get_if<WorldInfo>(&message);
-    return world != nullptr ? std::make_unique<FollowerWorld>(world->level, std::move(kinds))
-                            : nullptr;
+    return world != nullptr ? std::make_unique<FollowerWorld>(world->level) : nullptr;
 }
 
 bool can_encode(const session::HostMessage& message) {

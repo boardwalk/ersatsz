@@ -2,23 +2,21 @@
 // first dungeon and a stretch of land are walked, and the walk is repeated in
 // other ways: far across the world, going back and replaying, and from
 // snapshots. Every tick must have the same hash. The hashes make the checksum
-// that `build.py check` compares with the recorded one. A bot also plays
-// generated dungeons. Usage: ersatsz-simcheck [TICKS]
+// that `build.py check` compares with the recorded one. It runs the small game in
+// checks/small_game, so nothing here depends on the game. Run it from the
+// repository's root. Usage: ersatsz-simcheck [TICKS]
 
-#include "bot/walker.h"
-#include "collision_checks.h"
-#include "combat_checks.h"
+#include "answer_checks.h"
+#include "assets/assets.h"
 #include "common/check.h"
 #include "decay_checks.h"
 #include "dungeon/first.h"
 #include "dungeon/generator.h"
-#include "expect.h"
 #include "game/object_messages.h"
 #include "land/land.h"
-#include "look_checks.h"
+#include "object_checks.h"
 #include "physics/runtime.h"
 #include "portal_checks.h"
-#include "ranged_attack_checks.h"
 #include "sim/hash.h"
 #include "sim/ids.h"
 #include "sim/sim.h"
@@ -71,38 +69,15 @@ Site make_dungeon_site(world::Cell base) {
     return {.level = dungeon::make_first_dungeon(base), .ground = {}, .nearby = {}};
 }
 
-void tell(sim::Simulation& simulation, game::PartitionMessage heard) {
-    simulation.send_to_partition(heard.at, std::move(heard.name), std::move(heard.values));
-}
-
-void send_objects(sim::Simulation& simulation, const world::Level& level, bool for_bot = false) {
-    for (game::PartitionMessage& heard : game::make_object_messages(level, for_bot)) {
-        tell(simulation, std::move(heard));
+void send_objects(sim::Simulation& simulation, const world::Level& level) {
+    for (game::PartitionMessage& heard : game::make_object_messages(level)) {
+        simulation.send_to_partition(heard.at, std::move(heard.name), std::move(heard.values));
     }
-}
-
-// The objects that are not players' characters.
-std::vector<sim::ObjectInfo> get_other_objects(const sim::Simulation& simulation) {
-    std::vector<sim::ObjectInfo> objects = simulation.get_objects();
-    std::erase_if(objects, [](const sim::ObjectInfo& each) { return sim::is_character(each.id); });
-    return objects;
-}
-
-std::size_t count_of(const world::Level& level, std::string_view kind) {
-    return static_cast<std::size_t>(
-        std::ranges::count(level.objects, kind, &world::LevelObject::kind));
 }
 
 std::size_t count_of(const sim::Snapshot& snapshot, std::string_view kind) {
     return static_cast<std::size_t>(
         std::ranges::count(snapshot.objects.objects, kind, &sim::Object::kind));
-}
-
-std::size_t count_on_ground(const sim::Snapshot& snapshot, std::string_view kind) {
-    return static_cast<std::size_t>(
-        std::ranges::count_if(snapshot.objects.objects, [&](const sim::Object& object) {
-            return object.kind == kind && object.owner == 0;
-        }));
 }
 
 std::size_t count_held_by(const sim::Snapshot& snapshot, sim::ObjectId holder) {
@@ -122,31 +97,6 @@ sim::Simulation make_simulation(const Site& site) {
         simulation.add_character(++next, start);
     }
     return simulation;
-}
-
-// Every character presses `use` for a tick, and lets it go for the next.
-void use_nearest_objects(sim::Simulation& simulation) {
-    sim::Inputs inputs;
-    for (const sim::CharacterId who : simulation.get_characters()) {
-        inputs[who] = sim::make_input({sim::kUseControl});
-    }
-    simulation.step(inputs);
-    simulation.step({});
-}
-
-// One character presses a button for a tick, and lets it go for the next.
-void push_button(sim::Simulation& simulation, sim::CharacterId who, std::string_view button) {
-    simulation.step({{who, sim::make_input({button})}});
-    simulation.step({});
-}
-
-// The host tells a character of a choice that its player made in a panel.
-void ask(sim::Simulation& simulation, sim::CharacterId who, std::string name,
-         sim::ObjectId object) {
-    check::expect(
-        simulation.send_request(who, std::move(name), {{"object", sim::ObjectRef{.id = object}}}),
-        "a character accepts what its player asks for");
-    simulation.step({});
 }
 
 sim::Inputs give_all_input(const Site& site, const sim::Input& input) {
@@ -241,8 +191,8 @@ constexpr world::Cell kCourseBase(4096 - 60, 40, 3000);
 constexpr std::int32_t kCourseLong = 192;
 constexpr std::int32_t kCourseWide = 12;
 
-// A corridor to the east, over a sector line: a ramp up and down, a key, its
-// door, a portal further along, and one back to the start.
+// A corridor to the east, over a sector line: a ramp up and down, a ball, a
+// gate that takes it, a portal further along, and one back to the start.
 world::Level make_course(world::Cell base) {
     world::Level made;
     const auto put = [&](world::Cell low, world::Cell size, world::Shape shape, world::Side high) {
@@ -259,29 +209,20 @@ world::Level make_course(world::Cell base) {
     block({-8, 0, -2}, {kCourseLong + 8, 4, 2});
     block({-8, 0, kCourseWide}, {kCourseLong + 8, 4, 2});
     block({-10, 0, -2}, {2, 4, kCourseWide + 4});
+    block({kCourseLong, 0, -2}, {2, 12, kCourseWide + 4});
     put({24, 0, 0}, {8, 2, kCourseWide}, world::Shape::Ramp, world::Side::East);
     block({32, 0, 0}, {8, 2, kCourseWide});
     put({40, 0, 0}, {8, 2, kCourseWide}, world::Shape::Ramp, world::Side::West);
     const std::int32_t middle = kCourseWide / 2;
     made.objects.push_back({
-        .kind = "lock",
+        .kind = "gate",
         .position = world::make_position(base + world::Cell(90, 0, 0)),
-        .values =
-            {
-                {"door_size", world::convert_to_metres({2, 6, kCourseWide})},
-                {"into", world::Vec3(1.0F, 0.0F, 0.0F)},
-                {"lock", 1.0},
-                {"lock_count", 1.0},
-            },
+        .values = {{"box", world::convert_to_metres({2, 6, kCourseWide})}},
     });
     made.objects.push_back({
-        .kind = "key_place",
+        .kind = "ball",
         .position = world::make_position(base + world::Cell(70, 0, middle)),
-        .values =
-            {
-                {"door_offset", world::convert_to_metres({20, 0, -middle})},
-                {"lock", 1.0},
-            },
+        .values = {},
     });
     made.objects.push_back(world::make_portal_object({
         .position = world::make_position(base + world::Cell(120, 0, middle)),
@@ -455,7 +396,7 @@ double count_travels(const sim::Snapshot& snapshot, sim::ObjectId who) {
     return count != nullptr ? *count : 0.0;
 }
 
-// The ticks on which a key was taken, a door opened or a portal used.
+// The ticks on which the ball was taken, the gate opened or a portal used.
 std::vector<std::size_t> find_event_ticks(const Journal& journal) {
     std::vector<std::size_t> ticks;
     for (std::size_t tick = 0; tick + 1 < journal.snapshots.size(); ++tick) {
@@ -464,7 +405,7 @@ std::vector<std::size_t> find_event_ticks(const Journal& journal) {
         const sim::Snapshot::Character& before = was.characters.front();
         const sim::Snapshot::Character& after = is.characters.front();
         if (count_held_by(was, before.id) != count_held_by(is, after.id) ||
-            count_of(was, "door") != count_of(is, "door") ||
+            count_of(was, "gate") != count_of(is, "gate") ||
             count_travels(was, before.id) != count_travels(is, after.id)) {
             ticks.push_back(tick);
         }
@@ -535,142 +476,6 @@ bool check_standing_on_turned() {
     return good;
 }
 
-// The number of generated dungeons, and the time for the bot to finish one and
-// to try to climb a drop.
-constexpr std::uint64_t kMadeDungeons = 16;
-constexpr std::uint64_t kOtherShapes = 4;
-constexpr std::uint64_t kCrypts = 2;
-constexpr std::uint64_t kChasms = 2;
-constexpr std::size_t kMadeTicks = std::size_t{60} * 60 * 10;
-constexpr std::size_t kClimbTicks = std::size_t{60} * 10;
-
-struct Walked {
-    // True if it reached the last place in time, without falling out of the
-    // world.
-    bool round = false;
-    std::uint32_t portals = 0;
-    std::size_t doors = 0;
-};
-
-Walked walk(const world::Level& dungeon, const world::Position& start,
-            const std::vector<world::Position>& places, std::size_t ticks) {
-    sim::Simulation simulation(dungeon.pieces, {}, {}, game::load_kinds());
-    send_objects(simulation, dungeon, true);
-    simulation.add_character(kWho, start);
-    bot::Walker walker(places);
-    for (std::size_t tick = 0; tick < ticks && walker.count_places_reached() < places.size();
-         ++tick) {
-        simulation.step({{kWho, walker.choose_input(simulation, kWho)}});
-    }
-    return {
-        .round =
-            walker.count_places_reached() >= places.size() && simulation.count_falls(kWho) == 0,
-        .portals = simulation.count_travels(kWho),
-        .doors = count_of(dungeon, "lock") - count_of(simulation.save(), "door"),
-    };
-}
-
-// The bot must be able to finish the dungeon, and unable to climb a drop or
-// pass a door without its key.
-bool check_playing(const dungeon::GeneratedDungeon& made, const char* what, std::uint64_t seed,
-                   std::size_t& drops, std::size_t& doors) {
-    bool good = true;
-    const world::Level& dungeon = made.level;
-    const Walked round = walk(dungeon, dungeon.start, dungeon.circuit, kMadeTicks);
-    if (!round.round || round.portals != 1 || round.doors != count_of(dungeon, "lock")) {
-        std::println(stderr,
-                     "ersatsz-simcheck: the bot did not finish the {} generated from seed {}", what,
-                     seed);
-        good = false;
-    }
-    for (const std::array<world::Position, 2>& drop : made.drops) {
-        drops += 1;
-        if (walk(dungeon, drop.at(0), {drop.at(0), drop.at(1)}, kClimbTicks).round) {
-            std::println(
-                stderr, "ersatsz-simcheck: the bot climbed a drop in the {} generated from seed {}",
-                what, seed);
-            good = false;
-        }
-    }
-    for (const std::array<world::Position, 2>& door : made.doors) {
-        doors += 1;
-        if (walk(dungeon, door.at(0), {door.at(0), door.at(1)}, kClimbTicks).round) {
-            std::println(stderr,
-                         "ersatsz-simcheck: the bot got through a door without its key in the {} "
-                         "generated from seed {}",
-                         what, seed);
-            good = false;
-        }
-        if (!walk(dungeon, door.at(1), {door.at(1), door.at(0)}, kClimbTicks).round) {
-            std::println(stderr,
-                         "ersatsz-simcheck: a door did not open from behind in the {} generated "
-                         "from seed {}",
-                         what, seed);
-            good = false;
-        }
-    }
-    return good;
-}
-
-// Walks every path of each room design, out and back.
-bool check_room_designs() {
-    bool good = true;
-    for (const auto& [name, sample] : dungeon::make_room_samples(dungeon::kFirstDungeonBase)) {
-        if (!walk(sample, sample.start, sample.circuit, kMadeTicks).round) {
-            std::println(stderr, "ersatsz-simcheck: the bot did not finish the room design {}",
-                         name);
-            good = false;
-        }
-    }
-    return good;
-}
-
-bool check_made_dungeons() {
-    bool good = check_room_designs();
-    std::size_t drops = 0;
-    std::size_t doors = 0;
-    for (std::uint64_t seed = 1; seed <= kMadeDungeons; ++seed) {
-        good = check_playing(dungeon::generate_dungeon(
-                                 "dungeon", seed,
-                                 dungeon::make_envelope("dungeon", dungeon::kFirstDungeonBase)),
-                             "dungeon", seed, drops, doors) &&
-               good;
-    }
-    const world::Box shaft = {
-        .low = dungeon::kFirstDungeonBase,
-        .size = {2 * dungeon::kColumnCells, 16 * dungeon::kFloorCells, 2 * dungeon::kColumnCells},
-    };
-    const world::Box gallery = {
-        .low = dungeon::kFirstDungeonBase,
-        .size = {8 * dungeon::kColumnCells, 5 * dungeon::kFloorCells, 2 * dungeon::kColumnCells},
-    };
-    for (std::uint64_t seed = 1; seed <= kOtherShapes; ++seed) {
-        good = check_playing(dungeon::generate_dungeon("dungeon", seed, shaft), "shaft", seed,
-                             drops, doors) &&
-               good;
-        good = check_playing(dungeon::generate_dungeon("dungeon", seed, gallery), "gallery", seed,
-                             drops, doors) &&
-               good;
-    }
-    for (std::uint64_t seed = 1; seed <= kCrypts; ++seed) {
-        good = check_playing(
-                   dungeon::generate_dungeon(
-                       "crypt", seed, dungeon::make_envelope("crypt", dungeon::kFirstDungeonBase)),
-                   "crypt", seed, drops, doors) &&
-               good;
-    }
-    for (std::uint64_t seed = 1; seed <= kChasms; ++seed) {
-        good = check_playing(
-                   dungeon::generate_dungeon(
-                       "chasm", seed, dungeon::make_envelope("chasm", dungeon::kFirstDungeonBase)),
-                   "chasm", seed, drops, doors) &&
-               good;
-    }
-    std::println("ersatsz-simcheck: {} generated dungeons with {} drops and {} locked doors",
-                 kMadeDungeons + (2 * kOtherShapes) + kCrypts + kChasms, drops, doors);
-    return good;
-}
-
 // The physics bodies differ from those of the course given at the start, so the
 // hashes do too, but the same events must happen.
 bool check_placed_course(const Site& given, std::size_t ticks, std::size_t events) {
@@ -680,7 +485,7 @@ bool check_placed_course(const Site& given, std::size_t ticks, std::size_t event
     good = report("placed, loading into a new partition", compare_from_snapshots(placed, near)) &&
            good;
     const std::vector<std::size_t> near_events = find_event_ticks(near);
-    good = report("placed, across a key, a door and a portal, loading into a new partition",
+    good = report("placed, across a ball, a gate and a portal, loading into a new partition",
                   compare_across_events(placed, near, near_events)) &&
            good;
     if (near.falls != 0 || near_events.size() != events) {
@@ -691,7 +496,7 @@ bool check_placed_course(const Site& given, std::size_t ticks, std::size_t event
     return good;
 }
 
-// The second character walks 2 m south of the first, clear of the key and the
+// The second character walks 2 m south of the first, clear of the ball and the
 // portals.
 Site make_pair_site(world::Cell base) {
     Site site = make_course_site(base);
@@ -700,7 +505,7 @@ Site make_pair_site(world::Cell base) {
 }
 
 // The first must walk exactly as it did alone, and the second must pass the
-// door that the first opened.
+// gate that the first opened.
 bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together) {
     const Site here = make_pair_site(kCourseBase);
     bool good = report(
@@ -724,17 +529,17 @@ bool check_pair(std::size_t ticks, const Journal& alone, const Journal& together
     }
     const sim::Snapshot& end = together.snapshots.back();
     const sim::Snapshot::Character& second = end.characters.at(1);
-    const world::Position& door = here.level.objects.back().position;
+    const world::Position& gate = here.level.objects.front().position;
     sim::Simulation simulation = make_simulation(here);
     if (!simulation.restore(end)) {
         return false;
     }
-    const float past_door = world::get_offset(door, simulation.get_character(kWho + 1).feet).x;
-    if (count_of(end, "door") != 0 || count_on_ground(end, "key") != 0 ||
+    const float past_gate = world::get_offset(gate, simulation.get_character(kWho + 1).feet).x;
+    if (count_of(end, "gate") != 0 || count_of(end, "ball") != 0 ||
         count_held_by(end, second.id) != 0 || count_travels(end, second.id) != 0.0 ||
-        past_door < 20.0F) {
-        std::println(stderr, "ersatsz-simcheck: a door that one character opened is still closed "
-                             "to another without the key");
+        past_gate < 20.0F) {
+        std::println(stderr, "ersatsz-simcheck: a gate that one character opened is still closed "
+                             "to another without the ball");
         good = false;
     }
     return good;
@@ -836,422 +641,8 @@ bool check_ids() {
     return good;
 }
 
-std::vector<sim::ObjectInfo> find_baddies(const sim::Simulation& simulation) {
-    std::vector<sim::ObjectInfo> baddies = simulation.get_objects();
-    std::erase_if(baddies, [](const sim::ObjectInfo& object) { return object.kind != "baddie"; });
-    return baddies;
-}
-
-// A baddie 10 m away must come up to a character without pushing it.
-bool check_baddie() {
-    constexpr int kTicks = 360;
-    constexpr int kMidway = 150;
-    const world::Cell base(4096 - 12, 40, -2000);
-    const std::vector<world::Piece> floor = {
-        world::make_grid_piece(world::Shape::Box,
-                               {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
-                               world::Surface::Stone, world::Side::East),
-    };
-    const world::Position start = world::make_position(base + world::Cell(4, 0, 10));
-    const world::Position lair = world::make_position(base + world::Cell(24, 0, 10));
-    const sim::Rules rules = {.characters_collide = true};
-    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
-    tell(simulation, game::make_object_message("baddie", lair, {{"walks", true}}));
-    simulation.add_character(kWho, start);
-    sim::Snapshot midway;
-    for (int tick = 0; tick < kTicks; ++tick) {
-        if (tick == kMidway) {
-            midway = simulation.save();
-        }
-        simulation.step({}, rules);
-    }
-    const std::vector<sim::ObjectInfo> came = find_baddies(simulation);
-    if (came.size() != 1) {
-        std::println(stderr, "ersatsz-simcheck: the placed baddie does not exist");
-        return false;
-    }
-    const world::Vec3 off =
-        world::get_offset(came.front().position, simulation.get_character(kWho).feet);
-    const world::Vec3 shoved = world::get_offset(start, simulation.get_character(kWho).feet);
-    bool good = true;
-    if (std::hypot(off.x, off.z) > 1.5F || std::hypot(off.x, off.z) < 0.6F ||
-        std::hypot(shoved.x, shoved.z) > 0.01F) {
-        std::println(stderr,
-                     "ersatsz-simcheck: a baddie did not walk up to a character and stop: it is "
-                     "{:.2f} m away, and the character moved {:.2f} m",
-                     static_cast<double>(std::hypot(off.x, off.z)),
-                     static_cast<double>(std::hypot(shoved.x, shoved.z)));
-        good = false;
-    }
-    sim::Simulation again(floor, {}, {}, game::load_kinds());
-    if (!again.restore(midway)) {
-        return false;
-    }
-    for (int tick = kMidway; tick < kTicks; ++tick) {
-        again.step({}, rules);
-    }
-    if (again.hash() != simulation.hash()) {
-        std::println(stderr,
-                     "ersatsz-simcheck: a baddie moves differently after loading a snapshot");
-        good = false;
-    }
-    return good;
-}
-
-// Objects leave the simulation when no character is near, and must come back
-// the same.
-bool check_resting_columns(const std::vector<world::Piece>& floor, const world::Position& at) {
-    const world::Position far = world::add_offset(at, {4.0F * world::kSectorSize, 0.0F, 0.0F});
-    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
-    tell(simulation, game::make_object_message("key", at, {{"lock", 7.0}}));
-    simulation.add_character(kWho, world::add_offset(at, {3.0F, 0.0F, 0.0F}));
-    const auto put_at = [&](sim::Simulation& which, const world::Position& where) {
-        static_cast<void>(which.remove_character(kWho));
-        which.add_character(kWho, where);
-        which.step({});
-        which.step({});
-    };
-    simulation.step({});
-    simulation.step({});
-    const std::vector<sim::ObjectInfo> near = get_other_objects(simulation);
-    const std::vector<sim::ColumnContents> columns = simulation.get_column_contents();
-    put_at(simulation, far);
-    const bool rests = get_other_objects(simulation).empty();
-    // A simulation with no storage only gets the key back if it is given the
-    // column.
-    sim::Simulation following(floor, {}, {}, game::load_kinds());
-    following.set_storage(sim::get_empty_storage());
-    const bool followed =
-        following.restore(simulation.save()) && following.hash() == simulation.hash();
-    put_at(simulation, world::add_offset(at, {3.0F, 0.0F, 0.0F}));
-    const std::vector<sim::ObjectInfo> back = get_other_objects(simulation);
-    put_at(following, world::add_offset(at, {3.0F, 0.0F, 0.0F}));
-    const bool without = get_other_objects(following).empty();
-    put_at(following, far);
-    static_cast<void>(following.remove_character(kWho));
-    following.add_character(kWho, world::add_offset(at, {3.0F, 0.0F, 0.0F}));
-    for (const sim::ColumnContents& column : columns) {
-        following.load_column(column);
-    }
-    following.step({});
-    following.step({});
-    const bool given = get_other_objects(following).size() == 1 &&
-                       get_other_objects(following).front().kind == "key";
-    if (near.size() != 1 || columns.size() != 1 || !rests || back.size() != 1 ||
-        back.front().id != near.front().id || back.front().kind != "key" || !followed || !without ||
-        !given) {
-        std::println(
-            stderr,
-            "ersatsz-simcheck: a column does not go to rest with nobody near, or does not wake up "
-            "the same: {} near, at rest {}, {} back, followed {}, without {}, given {}",
-            near.size(), rests ? 1 : 0, back.size(), followed ? 1 : 0, without ? 1 : 0,
-            given ? 1 : 0);
-        return false;
-    }
-    return true;
-}
-
-// An object must have one owner, and go in and out of the simulation with it.
-bool check_ownership() {
-    const world::Cell base(4096 - 12, 40, -1900);
-    const std::vector<world::Piece> floor = {
-        world::make_grid_piece(world::Shape::Box,
-                               {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
-                               world::Surface::Stone, world::Side::East),
-    };
-    const world::Position at = world::make_position(base + world::Cell(4, 0, 10));
-    constexpr sim::CharacterId kOther = kWho + 1;
-    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
-    tell(simulation, game::make_object_message("key", at, {{"lock", 7.0}}));
-    simulation.add_character(kWho, at);
-    simulation.add_character(kOther, at);
-    const auto steps = [&](int ticks) {
-        for (int tick = 0; tick < ticks; ++tick) {
-            simulation.step({});
-        }
-    };
-    const auto keys = [&] { return count_of(simulation.save(), "key"); };
-    bool good = true;
-    const auto expect = [&](bool held, const char* what) {
-        if (!held) {
-            std::println(stderr, "ersatsz-simcheck: {}", what);
-            good = false;
-        }
-    };
-    steps(4);
-    expect(count_on_ground(simulation.save(), "key") == 1,
-           "a character took a key without using it");
-    use_nearest_objects(simulation);
-    expect(
-        keys() == 1 && simulation.get_held_objects(kWho).size() == 1 &&
-            simulation.get_held_objects(kOther).empty(),
-        "two characters used one key in the same tick, and the first is not the only one with it");
-    // The key leaves with the character.
-    sim::CharacterObjects left = simulation.remove_character(kWho);
-    std::vector<sim::Object>& held = left.held_objects;
-    steps(4);
-    sim::Simulation again(floor, {}, {}, game::load_kinds());
-    expect(left.character.id == kWho && left.character.kind == sim::kCharacterKind &&
-               held.size() == 1 && held.front().kind == "key" && held.front().owner == kWho &&
-               keys() == 0 && simulation.get_held_objects(kOther).empty() &&
-               again.restore(simulation.save()) && again.hash() == simulation.hash(),
-           "the objects a character holds did not leave the simulation with it");
-    // Another's object and a duplicate must both be ignored.
-    sim::Object others = held.front();
-    others.id += 1;
-    others.owner = kOther;
-    held.push_back(others);
-    held.push_back(held.front());
-    simulation.add_character(left);
-    steps(2);
-    expect(keys() == 1 && simulation.get_held_objects(kWho).size() == 1 &&
-               simulation.get_held_objects(kOther).empty(),
-           "a character that came back does not hold exactly what it held");
-    static_cast<void>(simulation.remove_character(kOther));
-    ask(simulation, kWho, "drop", simulation.get_held_objects(kWho).front().id);
-    steps(2);
-    expect(count_on_ground(simulation.save(), "key") == 1,
-           "an object put on the ground does not exist");
-    const sim::CharacterObjects dropper = simulation.remove_character(kWho);
-    simulation.add_character(kOther, dropper.character.position);
-    steps(2);
-    use_nearest_objects(simulation);
-    simulation.add_character(kWho, at);
-    expect(keys() == 1 && simulation.get_held_objects(kOther).size() == 1 &&
-               simulation.get_held_objects(kWho).empty(),
-           "a character used a key on the ground and did not get it");
-    expect(simulation.remove_character(kWho).held_objects.empty() && keys() == 1,
-           "a character that held nothing took an object with it");
-    static_cast<void>(simulation.remove_character(kOther));
-    expect(keys() == 0 && !simulation.has_character(kOther),
-           "an object held by a character is still there after the character left");
-    return simcheck::check_competing_turns(floor, at) &&
-           simcheck::check_character_object(floor, at) && simcheck::check_melee_attack(floor, at) &&
-           simcheck::check_any_input(floor, at) && simcheck::check_collisions(floor, at) &&
-           check_resting_columns(floor, at) && good;
-}
-
-bool check_putting_down() {
-    const world::Cell base(600, 40, -1700);
-    const std::vector<world::Piece> floor = {
-        world::make_grid_piece(world::Shape::Box,
-                               {.low = base + world::Cell(0, -2, 0), .size = {20, 2, 20}},
-                               world::Surface::Stone, world::Side::East),
-    };
-    const world::Position at = world::make_position(base + world::Cell(10, 0, 10));
-    constexpr sim::CharacterId kOther = kWho + 1;
-    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
-    tell(simulation, game::make_object_message("key", at, {{"lock", 4.0}}));
-    simulation.add_character(kWho, at);
-    // Both face east, so the key is in front of the other one.
-    simulation.add_character(kOther, world::add_offset(at, {-1.2F, 0.0F, 0.0F}));
-    simulation.step({});
-    simulation.step({});
-    bool good = true;
-    const auto expect = [&](bool held, const char* what) {
-        if (!held) {
-            std::println(stderr, "ersatsz-simcheck: {}", what);
-            good = false;
-        }
-    };
-    const sim::ObjectId key = simulation.find_usable_object(kWho).value_or(0);
-    const auto seen = [&] {
-        const std::vector<sim::ObjectInfo> all = simulation.get_objects();
-        const auto found = std::ranges::find(all, key, &sim::ObjectInfo::id);
-        return found != all.end() ? *found : sim::ObjectInfo{};
-    };
-    // True if the key is on the floor, `far` metres in front of `by`.
-    const auto lies_before = [&](const sim::CharacterView& by, float far) {
-        const world::Vec3 off = world::get_offset(by.feet, seen().position);
-        const float over = world::get_offset(at, seen().position).y;
-        return seen().id == key && seen().owner == 0 && std::abs(over) < 0.05F &&
-               std::hypot(off.x - (by.facing.x * far), off.z - (by.facing.z * far)) < 0.01F;
-    };
-    push_button(simulation, kOther, sim::kUseControl);
-    ask(simulation, kWho, "drop", key);
-    expect(key != 0 && seen().owner == kOther,
-           "a character put down an object that another one holds");
-    const sim::CharacterView stood = simulation.get_character(kOther);
-    ask(simulation, kOther, "drop", key);
-    const sim::Value* lock = simulation.get_value(key, "lock");
-    expect(lies_before(stood, 0.8F) && lock != nullptr && std::get_if<double>(lock) != nullptr &&
-               *std::get_if<double>(lock) == 4.0,
-           "an object put down is not in front of the character, or has changed");
-    push_button(simulation, kOther, sim::kUseControl);
-    expect(seen().owner == kOther, "an object put down cannot be picked up again");
-    const auto put = [&](world::Vec3 off) {
-        sim::CharacterObjects moved = simulation.remove_character(kOther);
-        moved.character.position = world::add_offset(at, off);
-        simulation.add_character(std::move(moved));
-        const sim::CharacterView from = simulation.get_character(kOther);
-        ask(simulation, kOther, "drop", key);
-        return from;
-    };
-    // Past the edge of the floor, over nothing.
-    static_cast<void>(put({60.0F, 0.0F, 0.0F}));
-    expect(seen().owner == kOther, "an object was put down where there is no ground");
-    const sim::CharacterView up = put({2.0F, 5.0F, 0.0F});
-    expect(lies_before(up, 0.8F), "an object put down in the air is not on the ground below");
-    // From just inside the floor's edge, which is five metres from its middle.
-    const world::Vec3 out = simulation.get_character(kOther).facing;
-    sim::CharacterObjects moved = simulation.remove_character(kOther);
-    moved.character.position = world::add_offset(seen().position, {0.0F, 0.0F, 0.5F});
-    simulation.add_character(std::move(moved));
-    push_button(simulation, kOther, sim::kUseControl);
-    const sim::CharacterView edge = put(out * 4.8F);
-    expect(lies_before(edge, 0.0F), "an object put down at an edge fell over it");
-    return good;
-}
-
-// An object of a site is not made twice, however often the host asks.
-bool check_site_objects() {
-    const world::Position at = world::make_position(world::Cell(600, 40, -1900));
-    sim::Simulation simulation({}, {}, {}, game::load_kinds());
-    // Keeps the column awake.
-    simulation.add_character(kWho, at);
-    simcheck::Expect expect;
-    const auto lay = [&](double site, float east) {
-        tell(simulation,
-             game::make_object_message("coins", world::add_offset(at, {east, 0.0F, 0.0F}),
-                                       {{"amount", 1.0}, {"index", 1.0}, {"site", site}}));
-    };
-    const auto remove = [&](double site) {
-        simulation.send_to_partition(at, "remove_site_objects", {{"site", site}});
-    };
-    const auto count_after_steps = [&] {
-        simulation.step({});
-        simulation.step({});
-        const sim::Snapshot saved = simulation.save();
-        return count_of(saved, "coins");
-    };
-    lay(1.0, 10.0F);
-    lay(1.0, 10.0F);
-    lay(2.0, 5.0F);
-    expect(count_after_steps() == 2, "an object of a site was made twice in one tick");
-    lay(1.0, 10.0F);
-    expect(count_after_steps() == 2, "an object of a site was made again while it was there");
-    // Removed and made again in one tick.
-    remove(1.0);
-    lay(1.0, 12.0F);
-    expect(count_after_steps() == 2,
-           "a site made again does not have its new objects instead of the old ones");
-    remove(1.0);
-    expect(count_after_steps() == 1, "removing a site did not remove exactly its own objects");
-    return expect.is_good();
-}
-
-bool check_using() {
-    const world::Cell base(600, 40, -1800);
-    const std::vector<world::Piece> floor = {
-        world::make_grid_piece(world::Shape::Box,
-                               {.low = base + world::Cell(0, -2, 0), .size = {40, 2, 20}},
-                               world::Surface::Stone, world::Side::East),
-    };
-    const world::Position at = world::make_position(base + world::Cell(10, 0, 10));
-    constexpr sim::CharacterId kOther = kWho + 1;
-    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
-    const auto lay_lock = [&](double lock, float door, float key) {
-        const world::Position place = world::add_offset(at, {door, 0.0F, 0.0F});
-        tell(simulation, game::make_object_message("lock", place,
-                                                   {
-                                                       {"door_size", world::Vec3(1.0F, 3.0F, 1.0F)},
-                                                       {"into", world::Vec3(1.0F, 0.0F, 0.0F)},
-                                                       {"lock", lock},
-                                                       {"lock_count", 1.0},
-                                                   }));
-        tell(simulation,
-             game::make_object_message("key_place", world::add_offset(at, {key, 0.0F, 0.0F}),
-                                       {
-                                           {"door_offset", world::Vec3(door - key, 0.0F, 0.0F)},
-                                           {"lock", lock},
-                                       }));
-    };
-    const auto lock_of = [&](std::optional<sim::ObjectId> id) {
-        const sim::Value* lock = id ? simulation.get_value(*id, "lock") : nullptr;
-        const double* number = lock != nullptr ? std::get_if<double>(lock) : nullptr;
-        return number != nullptr ? *number : -1.0;
-    };
-    const auto put = [&](float east) {
-        sim::CharacterObjects moved = simulation.remove_character(kWho);
-        moved.character.position = world::add_offset(at, {east, 0.0F, 0.0F});
-        simulation.add_character(std::move(moved));
-        simulation.step({});
-        simulation.step({});
-    };
-    const auto doors = [&] { return count_of(simulation.save(), "door"); };
-    bool good = true;
-    const auto expect = [&](bool held, const char* what) {
-        if (!held) {
-            std::println(stderr, "ersatsz-simcheck: {}", what);
-            good = false;
-        }
-    };
-    // Two keys within reach and one too far, and their doors further on.
-    lay_lock(1.0, 9.0F, -1.0F);
-    lay_lock(2.0, 12.0F, 1.2F);
-    lay_lock(3.0, 14.0F, 6.0F);
-    simulation.add_character(kWho, at);
-    simulation.add_character(kOther, world::add_offset(at, {9.0F, 0.0F, -1.0F}));
-    const auto face = [&](float east) {
-        simulation.step({{kWho, sim::make_push_input(east, 0.0F)}});
-        simulation.step({});
-    };
-    // The door comes a tick after its lock, and the key a tick after that.
-    simulation.step({});
-    simulation.step({});
-    face(1.0F);
-    std::map<double, sim::ObjectId> keys;
-    std::map<double, sim::ObjectId> shut;
-    for (const sim::ObjectInfo& object : get_other_objects(simulation)) {
-        if (object.kind == "key" || object.kind == "door") {
-            (object.kind == "key" ? keys : shut)[lock_of(object.id)] = object.id;
-        }
-    }
-    expect(simulation.get_character(kWho).facing.x > 0.9F &&
-               simulation.find_usable_object(kWho) == keys[2.0] &&
-               simulation.find_usable_object(kOther) == shut[1.0],
-           "the object in front of a character is not the one it would use");
-    // The other character is at the first door, without a key.
-    push_button(simulation, kWho, sim::kUseControl);
-    push_button(simulation, kOther, sim::kUseControl);
-    expect(simulation.get_held_objects(kWho).size() == 1 && doors() == 3,
-           "a character did not take the key in front of it, or a door opened without a key");
-    face(-1.0F);
-    push_button(simulation, kWho, sim::kUseControl);
-    expect(simulation.get_held_objects(kWho).size() == 2 &&
-               count_on_ground(simulation.save(), "key") == 1,
-           "a character used the two keys in its reach and does not hold both");
-    // A player may ask about any object, so the script must check it.
-    ask(simulation, kOther, "use", keys[1.0]);
-    expect(simulation.get_held_objects(kWho).size() == 2 &&
-               simulation.get_held_objects(kOther).empty() && doors() == 3,
-           "a character used an object that another one holds");
-    put(8.5F);
-    face(1.0F);
-    ask(simulation, kWho, "use", keys[2.0]);
-    expect(simulation.get_held_objects(kWho).size() == 2 && doors() == 3,
-           "a door opened with the wrong key");
-    ask(simulation, kWho, "use", keys[1.0]);
-    expect(simulation.get_held_objects(kWho).size() == 1 && doors() == 2,
-           "a door used with its key did not disappear together with the key");
-    // With no key named, a door uses the right one if the character has it.
-    put(11.5F);
-    push_button(simulation, kWho, sim::kUseControl);
-    expect(simulation.get_held_objects(kWho).empty() && doors() == 1,
-           "a door used by a character that holds its key did not disappear together with the key");
-    // Two inputs merged into one tick, and a predicted input.
-    const sim::Input pushed = sim::make_push_input(1.0F, 0.0F);
-    const sim::Input both = sim::merge_inputs(sim::make_input({sim::kUseControl}), pushed);
-    expect(sim::find_control(both, sim::kUseControl) != nullptr &&
-               sim::get_control(both, sim::kMoveControl).x == 1.0F &&
-               sim::merge_inputs(pushed, sim::Input{}) == pushed &&
-               sim::predict_input(both) == both,
-           "a short press is lost when two inputs are merged, or a held control is let go by a "
-           "prediction");
-    return check_putting_down() && check_site_objects() && good;
-}
-
 int run(std::size_t ticks) {
+    assets::use_game("checks/small_game");
     const physics::Runtime runtime;
     const Site here = make_course_site(kCourseBase);
     const Site far_away = make_course_site(kCourseBase + world::get_first_cell(kFarAway));
@@ -1262,7 +653,7 @@ int run(std::size_t ticks) {
     // The snapshots above fall anywhere, so these start just before something
     // happens.
     const std::vector<std::size_t> events = find_event_ticks(journal);
-    good = report("across a key, a door and a portal, loading into a new partition",
+    good = report("across a ball, a gate and a portal, loading into a new partition",
                   compare_across_events(here, journal, events)) &&
            good;
     good = check_placed_course(here, ticks, events.size()) && good;
@@ -1301,11 +692,11 @@ int run(std::size_t ticks) {
     const double across =
         std::hypot(static_cast<double>(walk.walked.x), static_cast<double>(walk.walked.z));
     std::println("ersatsz-simcheck: {} ticks along the course, into another sector {} times, {} "
-                 "keys, doors and portals, {} falls; {} ticks in the first dungeon; {:.0f} m "
+                 "balls, gates and portals, {} falls; {} ticks in the first dungeon; {:.0f} m "
                  "across the land, into another sector {} times, {} falls; checksum {:016x}",
                  ticks, journal.sectors_entered, events.size(), journal.falls, kWanderTicks, across,
                  walk.sectors_entered, walk.falls, sum.get_hash());
-    // The walk must cross sectors and use the key, the door and a portal, or it
+    // The walk must cross sectors and use the ball, the gate and a portal, or it
     // checks too little.
     if (journal.sectors_entered == 0 || events.size() < 3 || journal.falls != 0) {
         std::println(stderr, "ersatsz-simcheck: the walk along the course failed");
@@ -1316,13 +707,12 @@ int run(std::size_t ticks) {
         good = false;
     }
     good = check_ids() && good;
-    good = check_baddie() && simcheck::check_combat() && simcheck::check_ranged_attack() &&
-           simcheck::check_looks() && simcheck::check_portals() && good;
-    good = check_ownership() && good;
-    good = check_using() && good;
+    good = simcheck::check_moving_objects() && good;
+    good = simcheck::check_answers() && good;
+    good = simcheck::check_portals() && good;
+    good = simcheck::check_objects() && good;
     good = simcheck::check_decay() && good;
-    good = check_standing_on_turned() && good;
-    good = check_made_dungeons() && check::count_failures() == 0 && good;
+    good = check_standing_on_turned() && check::count_failures() == 0 && good;
     return good ? 0 : 1;
 }
 

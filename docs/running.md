@@ -61,6 +61,7 @@ ersatsz --replay FILE --frames N --headless --screenshot FRAME.png
 - `--size WxH`: the size of the picture without a window.
 - `--camera Y,P,D`: place the camera at yaw Y and pitch P, in radians, and D metres away. It stays there until it is turned.
 - `--open-map`: start with the map open.
+- `--game FOLDER`: look for scripts in this folder first, and then in `assets/`. The checks of the engine use it with `checks/small_game`.
 - `--interface S`: use the interface script `assets/interface/S.luau` instead of `main.luau`. With `--headless`, this is needed for any interface to be drawn. `text_sample` draws a sheet of text.
 - `--validate`: turn on Vulkan's validation layers, and fail if they report anything.
 

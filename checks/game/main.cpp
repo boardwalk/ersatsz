@@ -1,9 +1,13 @@
-// Checks the game's scripts (assets/kinds), with checks that are scripts too. It runs
-// every checks/game/NAME.luau, which returns a function that gets a `Check`
-// (types/check.luau). Nothing here may name anything of the game. Run it from the
-// repository's root.
+// Checks the game's scripts (assets/kinds and assets/dungeon), with checks that are
+// scripts too. It runs every checks/game/NAME.luau, which returns a function that gets a
+// `Check` (types/check.luau), and those in checks/dungeon, which use the modules of the
+// dungeons' scripts directly. Nothing here may name anything of the game. Run it from
+// the repository's root. Usage: ersatsz-gamecheck [NAME], for only one script
 
+#include "assets/assets.h"
+#include "bot/walker.h"
 #include "common/check.h"
+#include "dungeon/generator.h"
 #include "game/object_messages.h"
 #include "logging/logging.h"
 #include "physics/runtime.h"
@@ -11,6 +15,7 @@
 #include "sim/input.h"
 #include "sim/object.h"
 #include "sim/sim.h"
+#include "world/level.h"
 #include "world/pieces.h"
 #include "world/position.h"
 
@@ -22,8 +27,11 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -31,7 +39,6 @@
 namespace {
 
 const logging::Tag kLog("game check");
-constexpr const char* kFolder = "checks/game";
 constexpr world::Cell kMiddle{100, 40, 100};
 
 world::Vec3 get_vector(lua_State* L, int index) {
@@ -171,16 +178,59 @@ int push(lua_State* L) {
     return 0;
 }
 
-int add_object(lua_State* L) {
+int set_control(lua_State* L) {
+    sim::set_control(get_world(L).inputs[get_character(L, 2)], luaL_checkstring(L, 3),
+                     get_vector(L, 4));
+    return 0;
+}
+
+// None if there is no table there.
+sim::Values get_values(lua_State* L, int index) {
     sim::Values values;
-    if (!lua_isnoneornil(L, 4)) {
-        luaL_checktype(L, 4, LUA_TTABLE);
-        for (lua_pushnil(L); lua_next(L, 4) != 0; lua_pop(L, 1)) {
-            // Only strings, because lua_tostring would change a number in place.
-            luaL_checktype(L, -2, LUA_TSTRING);
-            sim::set_value(values, lua_tostring(L, -2), get_value(L, -1));
-        }
+    if (lua_isnoneornil(L, index)) {
+        return values;
     }
+    luaL_checktype(L, index, LUA_TTABLE);
+    for (lua_pushnil(L); lua_next(L, index) != 0; lua_pop(L, 1)) {
+        // Only strings, because lua_tostring would change a number in place.
+        luaL_checktype(L, -2, LUA_TSTRING);
+        sim::set_value(values, lua_tostring(L, -2), get_value(L, -1));
+    }
+    return values;
+}
+
+int ask(lua_State* L) {
+    const sim::CharacterId who = get_character(L, 2);
+    const bool is_accepted =
+        get_world(L).simulation.send_request(who, luaL_checkstring(L, 3), get_values(L, 4));
+    lua_pushboolean(L, is_accepted ? 1 : 0);
+    return 1;
+}
+
+int walk(lua_State* L) {
+    World& world = get_world(L);
+    const sim::CharacterId who = get_character(L, 2);
+    luaL_checktype(L, 3, LUA_TTABLE);
+    std::vector<world::Position> places;
+    for (int index = 1; index <= lua_objlen(L, 3); ++index) {
+        lua_rawgeti(L, 3, index);
+        places.push_back(get_place(get_vector(L, -1)));
+        lua_pop(L, 1);
+    }
+    const auto ticks = std::llround(luaL_checknumber(L, 4) * sim::kTicksPerSecond);
+    bot::Walker walker(places);
+    for (std::int64_t tick = 0; tick < ticks && walker.count_places_reached() < places.size();
+         ++tick) {
+        world.inputs[who] = walker.choose_input(world.simulation, who);
+        world.simulation.step(world.inputs, {.characters_collide = true});
+    }
+    world.inputs[who] = {};
+    lua_pushboolean(L, walker.count_places_reached() >= places.size() ? 1 : 0);
+    return 1;
+}
+
+int add_object(lua_State* L) {
+    sim::Values values = get_values(L, 4);
     get_world(L).send(game::make_object_message(luaL_checkstring(L, 2), get_place(get_vector(L, 3)),
                                                 std::move(values)));
     return 0;
@@ -261,6 +311,9 @@ constexpr std::array kWorldMethods = {
     Method{.name = "move_character", .function = move_character},
     Method{.name = "hold", .function = set_held_buttons},
     Method{.name = "push", .function = push},
+    Method{.name = "set_control", .function = set_control},
+    Method{.name = "ask", .function = ask},
+    Method{.name = "walk", .function = walk},
     Method{.name = "add_object", .function = add_object},
     Method{.name = "remove_site", .function = remove_site},
     Method{.name = "find_objects", .function = find_objects},
@@ -268,10 +321,28 @@ constexpr std::array kWorldMethods = {
     Method{.name = "skip_seconds", .function = skip_seconds},
 };
 
-using Worlds = std::vector<std::unique_ptr<World>>;
+// Everything that the scripts of one check made.
+struct Made {
+    std::vector<std::unique_ptr<World>> worlds;
+    std::vector<std::unique_ptr<world::Level>> levels;
+};
+
+Made& get_made(lua_State* L) {
+    return *static_cast<Made*>(lua_tolightuserdata(L, lua_upvalueindex(1)));
+}
+
+World& push_world(lua_State* L, const std::vector<world::Piece>& ground) {
+    World& world = *get_made(L).worlds.emplace_back(std::make_unique<World>(ground));
+    lua_newtable(L);
+    for (const Method& method : kWorldMethods) {
+        lua_pushlightuserdata(L, &world);
+        lua_pushcclosure(L, method.function, method.name, 1);
+        lua_setfield(L, -2, method.name);
+    }
+    return world;
+}
 
 int make_world(lua_State* L) {
-    auto* worlds = static_cast<Worlds*>(lua_tolightuserdata(L, lua_upvalueindex(1)));
     luaL_checktype(L, 1, LUA_TTABLE);
     std::vector<world::Piece> ground;
     for (int index = 1; index <= lua_objlen(L, 1); ++index) {
@@ -285,12 +356,126 @@ int make_world(lua_State* L) {
                                                 world::Surface::Stone, world::Side::East));
         lua_pop(L, 1);
     }
-    World* world = worlds->emplace_back(std::make_unique<World>(ground)).get();
+    push_world(L, ground);
+    return 1;
+}
+
+int make_dungeon_world(lua_State* L) {
+    const auto& level =
+        *static_cast<const world::Level*>(lua_tolightuserdata(L, lua_upvalueindex(2)));
+    World& world = push_world(L, level.pieces);
+    for (const game::PartitionMessage& message : game::make_object_messages(level, true)) {
+        world.send(message);
+    }
+    return 1;
+}
+
+// Sets a field of the table on top of the stack to a list. `push_each` pushes one.
+template <typename List, typename Push>
+void set_list(lua_State* L, const char* name, const List& list, Push push_each) {
     lua_newtable(L);
-    for (const Method& method : kWorldMethods) {
-        lua_pushlightuserdata(L, world);
-        lua_pushcclosure(L, method.function, method.name, 1);
-        lua_setfield(L, -2, method.name);
+    int count = 0;
+    for (const auto& each : list) {
+        push_each(each);
+        count += 1;
+        lua_rawseti(L, -2, count);
+    }
+    lua_setfield(L, -2, name);
+}
+
+void push_box(lua_State* L, const world::Position& low, world::Vec3 size) {
+    lua_newtable(L);
+    push_vector(L, get_offset(low));
+    lua_setfield(L, -2, "low");
+    push_vector(L, size);
+    lua_setfield(L, -2, "size");
+}
+
+void push_way(lua_State* L, const std::array<world::Position, 2>& way) {
+    lua_newtable(L);
+    push_vector(L, get_offset(way.front()));
+    lua_setfield(L, -2, "from");
+    push_vector(L, get_offset(way.back()));
+    lua_setfield(L, -2, "to");
+}
+
+void push_level_object(lua_State* L, const world::LevelObject& object) {
+    lua_newtable(L);
+    lua_pushlstring(L, object.kind.data(), object.kind.size());
+    lua_setfield(L, -2, "kind");
+    push_vector(L, get_offset(object.position));
+    lua_setfield(L, -2, "place");
+    lua_newtable(L);
+    for (const auto& [name, value] : object.values) {
+        std::visit([&](const auto& each) { push_value(L, sim::Value(each)); }, value);
+        lua_setfield(L, -2, name.c_str());
+    }
+    lua_setfield(L, -2, "values");
+}
+
+void push_dungeon(lua_State* L, dungeon::GeneratedDungeon made, world::Cell size) {
+    Made& all = get_made(L);
+    world::Level& level =
+        *all.levels.emplace_back(std::make_unique<world::Level>(std::move(made.level)));
+    lua_newtable(L);
+    push_vector(L, world::convert_to_metres(size));
+    lua_setfield(L, -2, "size");
+    push_vector(L, get_offset(level.start));
+    lua_setfield(L, -2, "start");
+    set_list(L, "circuit", level.circuit,
+             [&](const world::Position& place) { push_vector(L, get_offset(place)); });
+    set_list(L, "drops", made.drops, [&](const auto& way) { push_way(L, way); });
+    set_list(L, "doors", made.doors, [&](const auto& way) { push_way(L, way); });
+    set_list(L, "pieces", level.pieces, [&](const world::Piece& piece) {
+        const world::Bounds bounds = world::get_bounds(piece);
+        push_box(L, bounds.low, bounds.size);
+    });
+    // The last ones are outside.
+    set_list(
+        L, "spaces",
+        std::span(std::as_const(level.spaces)).first(level.spaces.size() - level.open_space_count),
+        [&](const world::Space& space) {
+            lua_newtable(L);
+            int count = 0;
+            for (const world::Box& box : space.boxes) {
+                push_box(L, world::make_position(box.low), world::convert_to_metres(box.size));
+                count += 1;
+                lua_rawseti(L, -2, count);
+            }
+        });
+    set_list(L, "objects", level.objects,
+             [&](const world::LevelObject& object) { push_level_object(L, object); });
+    lua_pushlightuserdata(L, &all);
+    lua_pushlightuserdata(L, &level);
+    lua_pushcclosure(L, make_dungeon_world, "make_world", 2);
+    lua_setfield(L, -2, "make_world");
+}
+
+int make_dungeon(lua_State* L) {
+    const std::string kind = luaL_checkstring(L, 1);
+    const auto seed = static_cast<std::uint64_t>(luaL_checknumber(L, 2));
+    world::Box envelope = dungeon::make_envelope(kind, kMiddle);
+    if (!lua_isnoneornil(L, 3)) {
+        const world::Vec3 shape = get_vector(L, 3);
+        envelope.size = {
+            static_cast<std::int32_t>(shape.x) * dungeon::kColumnCells,
+            static_cast<std::int32_t>(shape.y) * dungeon::kFloorCells,
+            static_cast<std::int32_t>(shape.z) * dungeon::kColumnCells,
+        };
+    }
+    push_dungeon(L, dungeon::generate_dungeon(kind, seed, envelope), envelope.size);
+    return 1;
+}
+
+int make_room_samples(lua_State* L) {
+    lua_newtable(L);
+    int count = 0;
+    for (dungeon::RoomSample& sample : dungeon::make_room_samples(kMiddle)) {
+        dungeon::GeneratedDungeon made;
+        made.level = std::move(sample.level);
+        push_dungeon(L, std::move(made), {});
+        count += 1;
+        lua_rawseti(L, -2, count);
     }
     return 1;
 }
@@ -302,35 +487,57 @@ int expect(lua_State* L) {
     return 0;
 }
 
-int run() {
-    std::vector<std::string> names;
-    for (const auto& entry : std::filesystem::directory_iterator(kFolder)) {
-        if (entry.path().extension() == ".luau") {
-            names.push_back(entry.path().stem().string());
+// Pushes the table that a check gets.
+void push_check(lua_State* L, Made& made) {
+    lua_newtable(L);
+    for (const Method& method : {
+             Method{.name = "make_world", .function = make_world},
+             Method{.name = "make_dungeon", .function = make_dungeon},
+             Method{.name = "make_room_samples", .function = make_room_samples},
+             Method{.name = "expect", .function = expect},
+         }) {
+        lua_pushlightuserdata(L, &made);
+        lua_pushcclosure(L, method.function, method.name, 1);
+        lua_setfield(L, -2, method.name);
+    }
+    set_list(L, "control_names", sim::make_sample_input().controls,
+             [&](const sim::Control& control) { lua_pushstring(L, control.name.c_str()); });
+}
+
+// Runs the scripts in one of the folders of checks, or only the one named `only`.
+// `folder` is the one that the scripts require others from. Returns their number.
+std::size_t run_scripts(const std::filesystem::path& checks, const std::filesystem::path& folder,
+                        const char* types, std::string_view only) {
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::directory_iterator(checks)) {
+        if (entry.path().extension() == ".luau" && (only.empty() || entry.path().stem() == only)) {
+            files.push_back(std::filesystem::absolute(entry.path()).replace_extension());
         }
     }
-    std::ranges::sort(names);
-    check::expect(!names.empty(), "there are checks to run");
-    const physics::Runtime runtime;
-    Worlds worlds;
-    const script::Machine machine(kLog, kFolder, "@check");
+    std::ranges::sort(files);
+    Made made;
+    const script::Machine machine(kLog, folder, types);
     lua_State* L = machine.get_state();
-    for (const std::string& name : names) {
-        machine.run(name);
-        lua_newtable(L);
-        lua_pushlightuserdata(L, &worlds);
-        lua_pushcclosure(L, make_world, "make_world", 1);
-        lua_setfield(L, -2, "make_world");
-        lua_pushcfunction(L, expect, "expect");
-        lua_setfield(L, -2, "expect");
+    for (const std::filesystem::path& file : files) {
+        machine.run(file.lexically_relative(std::filesystem::absolute(folder)).generic_string());
+        push_check(L, made);
         machine.call(1, 0);
-        worlds.clear();
+        made = {};
     }
-    return check::print_summary("ersatsz-gamecheck");
+    return files.size();
+}
+
+int run(std::string_view only) {
+    const physics::Runtime runtime;
+    const std::size_t count =
+        run_scripts("checks/game", "checks/game", "@check", only) +
+        run_scripts("checks/dungeon", assets::find("dungeon"), "@dungeon", only);
+    check::expect(count > 0, "there are checks to run");
+    return check::print_summary(std::format("ersatsz-gamecheck {}", only));
 }
 
 } // namespace
 
-int main() {
-    return check::run_checks(run);
+int main(int argc, char** argv) {
+    return check::run_checks([&] { return run(argc > 1 ? argv[1] : ""); });
 }

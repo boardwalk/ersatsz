@@ -1,5 +1,7 @@
 #include "game/follower_world.h"
 
+#include "game/object_messages.h"
+
 #include <algorithm>
 #include <utility>
 #include <variant>
@@ -27,12 +29,12 @@ sim::GroundSource make_land_ground(const world::Land& land) {
     };
 }
 
-FollowerWorld::FollowerWorld(world::Level level, sim::Kinds kinds) : level_(std::move(level)) {
+FollowerWorld::FollowerWorld(world::Level level) : level_(std::move(level)) {
     const sim::GroundSource ground = level_.land && level_.land->levels >= 2
                                          ? make_land_ground(*level_.land)
                                          : sim::GroundSource();
     simulation_ = std::make_unique<Simulation>(level_.pieces, ground,
-                                               make_site_lookup(placed_sites_), std::move(kinds));
+                                               make_site_lookup(placed_sites_), load_kinds());
     // The host sends what a column contains as it wakes, and the ids it may
     // use.
     simulation_->set_storage(sim::get_empty_storage());
