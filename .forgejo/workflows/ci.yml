@@ -1,8 +1,9 @@
 # Checks every push and pull request on x86-64 Linux, and publishes each good
-# build of main as the release "latest" and on Steam. The builds for Windows and
-# the Mac are started by hand: see windows.yml and macos.yml.
+# build of main as the release "latest". The builds for Windows and the Mac, and
+# publishing to Steam, are started by hand: see windows.yml, macos.yml and
+# steam.yml.
 #
-# The first job runs in the Steam Runtime 4 SDK image, so the programs work
+# The job runs in the Steam Runtime 4 SDK image, so the programs work
 # wherever that runtime does, including the Steam Deck. The image does not have
 # Node.js, which most ready-made actions need, so every step is a plain command.
 
@@ -73,43 +74,10 @@ jobs:
         run: uv run tools/publish_release.py latest build/dist/*.tar.gz
 
       # In the cache, because Forgejo does not let a job download a release from a
-      # private repository. Packages are kept for a week, so that a failed upload
-      # can be run again.
-      - name: Leave the package for the Steam job
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      # private repository. Packages are kept for a week.
+      - name: Leave the package for steam.yml
+        if: github.ref == 'refs/heads/main'
         run: |
-          mkdir -p /cache/packages
-          find /cache/packages -name '*.tar.gz' -mtime +7 -delete
-          cp build/dist/ersatsz-linux-x86_64.tar.gz "/cache/packages/$GITHUB_SHA.tar.gz"
-
-  # Uploads the package to Steam and sets it live on a beta branch.
-  steam:
-    needs: linux
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: docker
-    container:
-      image: docker.io/steamcmd/steamcmd:ubuntu-24
-      # The package from the job above, and the build account's saved login, which
-      # Steam may change at every use. The runner's configuration must list both
-      # under valid_volumes. See docs/admin.md for logging in.
-      volumes:
-        - ersatsz-ci-cache:/cache
-        - ersatsz-steam-login:/root/.local/share/Steam
-    steps:
-      - name: Install git and Python
-        run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3
-
-      - name: Check out
-        env:
-          TOKEN: ${{ github.token }}
-        run: |
-          git init --quiet .
-          git config http.extraheader "Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
-          git fetch --quiet --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
-          git checkout --quiet FETCH_HEAD
-          git config --unset http.extraheader
-
-      - name: Upload to Steam
-        run: python3 tools/publish_steam.py "/cache/packages/$GITHUB_SHA.tar.gz"
+          mkdir -p "/cache/packages/$GITHUB_SHA"
+          find /cache/packages -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} +
+          cp build/dist/ersatsz-linux-x86_64.tar.gz "/cache/packages/$GITHUB_SHA/"

@@ -1,6 +1,6 @@
 ---
 name: windows-build
-description: 2026-12-21 — Windows is cross-built on Linux with llvm-mingw and packaged as a zip, in CI on request, never run there; the user's decisions, what the port took, and how I tried it under Wine by hand
+description: 2026-12-21 — Windows is cross-built on Linux with llvm-mingw and packaged as a zip, in CI on request, first run on real Windows 2026-12-26; the user's decisions, what the port took, and how I tried it under Wine by hand
 metadata:
   type: project
 ---
@@ -11,4 +11,4 @@ metadata:
 
 **What the port took:** `net/udp.cpp` on Winsock (WSAStartup once, `ioctlsocket` with `FIONBIO` cast to long, `SIO_UDP_CONNRESET` off so an ICMP reply does not read as a failed receive); `fault.cpp` with an unhandled-exception filter, unwinding by `RtlLookupFunctionEntry`/`RtlVirtualUnwind` from the failing context, a `SIGABRT` handler, and `SetThreadStackGuarantee`; `assets.cpp` with `GetModuleFileNameW` and `%LOCALAPPDATA%\ersatsz\assets`. The data folder is SDL's (`AppData\Roaming\ersatsz`). `tools/symbolize.py` adds a PE file's linked image base to the offsets; reading the base from memory gives the load address, as Windows rewrites it.
 
-**Tried under Wine by hand, not as a check:** with `WINEPREFIX` in the scratchpad, `WINEDLLOVERRIDES="mscoree,mshtml="`, `WINEDEBUG=-all`, no `--validate` (Wine has no Windows validation layers), and the screenshot path through `winepath -w`. Every check picture matched its reference within tolerance on RADV through Wine. Both crash kinds were caught and symbolized (with a throwaway patch, reverted). Nothing has run on real Windows yet.
+**Tried under Wine by hand, not as a check:** with `WINEPREFIX` in the scratchpad, `WINEDLLOVERRIDES="mscoree,mshtml="`, `WINEDEBUG=-all`, no `--validate` (Wine has no Windows validation layers), and the screenshot path through `winepath -w`. Every check picture matched its reference within tolerance on RADV through Wine. Both crash kinds were caught and symbolized (with a throwaway patch, reverted). The user installed it from Steam on real Windows on 2026-12-26, and everything seemed to work ([[steam-uploads]]).

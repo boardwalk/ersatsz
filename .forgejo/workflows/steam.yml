@@ -1,0 +1,41 @@
+# Uploads the game to Steam and sets it live on the beta branch "latest".
+#
+# Start this by hand on the Actions page, after the builds for Linux (ci.yml) and
+# Windows (windows.yml) have finished for the newest commit of main. It fails
+# without uploading anything if one of them is missing.
+
+name: Publish to Steam
+
+on:
+  workflow_dispatch:
+
+jobs:
+  steam:
+    if: github.ref == 'refs/heads/main'
+    runs-on: docker
+    container:
+      image: docker.io/steamcmd/steamcmd:ubuntu-24
+      # The packages, and the build account's saved login, which Steam may change
+      # at every use. The runner's configuration must list both under
+      # valid_volumes. See docs/admin.md for logging in.
+      volumes:
+        - ersatsz-ci-cache:/cache
+        - ersatsz-steam-login:/root/.local/share/Steam
+    steps:
+      - name: Install git and Python
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git python3
+
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet .
+          git config http.extraheader "Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git fetch --quiet --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+          git config --unset http.extraheader
+
+      - name: Upload to Steam
+        run: python3 tools/publish_steam.py "/cache/packages/$GITHUB_SHA"

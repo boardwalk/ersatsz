@@ -1,10 +1,13 @@
-"""Upload a Linux package to Steam, and set it live on a beta branch.
+"""Upload the packages in a folder to Steam as one build, and set it live on a beta branch.
 
-    python3 tools/publish_steam.py [--preview] PACKAGE.tar.gz
+    python3 tools/publish_steam.py [--preview] FOLDER
 
-With --preview, Steam checks everything but gets no files. This runs in the image
-steamcmd/steamcmd and only needs Python. The build account's login has to be saved in
-Steam's folder already: see docs/admin.md.
+The packages are the archives from `build.py package`, under the names they got there. A
+build only has the systems that are in its upload, so nothing is uploaded if a package is
+missing. With --preview, Steam checks everything but gets no files.
+
+This runs in the image steamcmd/steamcmd and only needs Python. The build account's login
+has to be saved in Steam's folder already: see docs/admin.md.
 """
 
 from __future__ import annotations
@@ -14,11 +17,15 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 from pathlib import Path
 
 ACCOUNT = "ersatsz1"
 APP = 5980570
-LINUX_DEPOT = 5980571
+DEPOTS = {
+    "ersatsz-linux-x86_64.tar.gz": 5980571,
+    "ersatsz-windows-x86_64.zip": 5980572,
+}
 # Players only get builds from the branch "default", which Steam lets nobody set live
 # from a script.
 BRANCH = "latest"
@@ -29,22 +36,36 @@ BUILD_SCRIPT = """"AppBuild"
     "Desc" "{description}"
     "Preview" "{preview}"
     "SetLive" "{branch}"
-    "ContentRoot" "{content}"
     "BuildOutput" "{output}"
     "Depots"
     {{
-        "{depot}"
+{depots}
+    }}
+}}
+"""
+DEPOT_SECTION = """        "{depot}"
         {{
+            "ContentRoot" "{content}"
             "FileMapping"
             {{
                 "LocalPath" "*"
                 "DepotPath" "."
                 "Recursive" "1"
             }}
-        }}
-    }}
-}}
-"""
+        }}"""
+
+
+def unpack_package(archive: Path, target: Path) -> Path:
+    """Unpack a package, and return the folder with the game's files."""
+    if archive.suffix == ".zip":
+        with zipfile.ZipFile(archive) as zipped:
+            zipped.extractall(target)
+    else:
+        with tarfile.open(archive) as tar:
+            tar.extractall(target, filter="data")
+    # The archive has everything in one folder, which players should not see.
+    [content] = target.iterdir()
+    return content
 
 
 def main() -> None:
@@ -54,24 +75,28 @@ def main() -> None:
         arguments = arguments[1:]
     if len(arguments) != 1:
         sys.exit(__doc__)
-    archive = Path(arguments[0])
+    packages = [Path(arguments[0]) / name for name in DEPOTS]
+    missing = [package.name for package in packages if not package.is_file()]
+    if missing:
+        sys.exit(f"publish_steam: {arguments[0]} does not have {' or '.join(missing)}, so nothing "
+                 "was uploaded. Run the workflow that makes it.")
     with tempfile.TemporaryDirectory() as folder:
-        packages = Path(folder) / "packages"
-        with tarfile.open(archive) as tar:
-            tar.extractall(packages, filter="data")
-        # The archive has everything in one folder, which players should not see.
-        [content] = packages.iterdir()
+        sections = []
+        for package in packages:
+            print(f"publish_steam: uploading {package.name}", flush=True)
+            depot = DEPOTS[package.name]
+            content = unpack_package(package, Path(folder) / str(depot))
+            sections.append(DEPOT_SECTION.format(depot=depot, content=content))
         output = Path(folder) / "output"
         output.mkdir()
         script = Path(folder) / "build.vdf"
         script.write_text(BUILD_SCRIPT.format(
             app=APP,
-            depot=LINUX_DEPOT,
             description=os.environ.get("GITHUB_SHA", "uploaded by hand")[:10],
             preview=int(preview),
             branch="" if preview else BRANCH,
-            content=content,
             output=output,
+            depots="\n".join(sections),
         ))
         result = subprocess.run([
             "steamcmd", "+@ShutdownOnFailedCommand", "1", "+@NoPromptForPassword", "1",
