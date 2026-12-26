@@ -24,6 +24,7 @@ struct Playable {
 
     std::optional<std::size_t> clip;
     float from = 0.0F; // seconds
+    float speed = 1.0F;
     bool once = false; // stays at the end
     // The second to be at in this tick, if it does not run by itself.
     std::optional<float> at;

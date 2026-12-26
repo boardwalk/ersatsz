@@ -92,6 +92,7 @@ function animations.get_ranged_attack(
     return { clip = "Spell_Simple_Exit", at = (tick - lower) / TICKS_PER_SECOND, above = UPPER_BODY }
 end
 
-animations.DEATH = { clip = "Death01", once = true } :: types.Animation
+-- Slower than in the file, which gives it more weight. It takes 3.4 seconds.
+animations.DEATH = { clip = "Death01", speed = 0.7, once = true } :: types.Animation
 
 return animations

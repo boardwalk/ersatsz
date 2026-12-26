@@ -14,8 +14,9 @@ namespace {
 // Is it the same thing going on? A clip that went back is not.
 bool is_going_on(const Playable& playing, const Playable& wanted) {
     return playing.clip == wanted.clip && playing.from == wanted.from &&
-           playing.once == wanted.once && playing.above == wanted.above &&
-           playing.paces == wanted.paces && playing.at.has_value() == wanted.at.has_value() &&
+           playing.speed == wanted.speed && playing.once == wanted.once &&
+           playing.above == wanted.above && playing.paces == wanted.paces &&
+           playing.at.has_value() == wanted.at.has_value() &&
            playing.at.value_or(0.0F) <= wanted.at.value_or(0.0F);
 }
 
@@ -46,7 +47,7 @@ void Body::advance_parts(Track& track, float seconds) {
     for (Part& part : track.parts) {
         part.seconds = part.playable.at
                            ? ease::move_toward(part.seconds, *part.playable.at, part.rate * seconds)
-                           : part.seconds + seconds;
+                           : part.seconds + (part.playable.speed * seconds);
     }
 }
 

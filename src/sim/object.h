@@ -164,6 +164,7 @@ struct Animation {
 
     std::string clip; // empty with `paces`
     float from = 0.0F;
+    float speed = 1.0F;
     bool once = false;
     std::optional<float> at;
     std::string above; // a bone, or empty for the whole model

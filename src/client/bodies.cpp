@@ -49,6 +49,7 @@ animation::Playable Bodies::find_clips(const Known& known, const sim::Animation&
     animation::Playable playable{
         .clip = animation.clip.empty() ? std::nullopt : find(animation.clip),
         .from = animation.from,
+        .speed = animation.speed,
         .once = animation.once,
         .at = animation.at,
         .above = animation.above.empty() ? std::nullopt : find_bone(known, animation.above),

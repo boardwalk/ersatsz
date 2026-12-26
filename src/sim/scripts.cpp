@@ -208,6 +208,7 @@ Animation read_animation(const script::Machine& machine) {
     Animation animation{
         .clip = read_text(L, "clip").value_or(std::string()),
         .from = read_number(L, "from").value_or(0.0F),
+        .speed = read_number(L, "speed").value_or(1.0F),
         .once = false,
         .at = read_number(L, "at"),
         .above = read_text(L, "above").value_or(std::string()),
@@ -579,6 +580,8 @@ export type Clip = {
     clip: string,
     -- The second of the clip where it starts, or zero.
     from: number?,
+    -- How fast it plays, or 1. Half is 0.5.
+    speed: number?,
     -- It stays at its end, instead of starting again. An object that is first seen
     -- with it is at the end already.
     once: boolean?,

@@ -1,8 +1,8 @@
 -- A player's character. It reads its player's controls, moves, uses and drops
 -- objects, and attacks. The skill in slot 1 is a melee attack, which sweeps
 -- across the front and hurts what it touches. The one in slot 2 is a ranged
--- attack, which goes where the camera looks. When its health runs out, it goes
--- back to its bind place with full health.
+-- attack, which goes where the camera looks. When its health runs out, it lies
+-- there for a moment, and then goes back to its bind place with full health.
 
 local types = require("@sim")
 local animations = require("./shared/animations")
@@ -20,6 +20,8 @@ type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attack
     -- The place it goes back to when its health runs out: where it started, or
     -- where it last used a bind point.
     bind_place: types.Place?,
+    -- The world time when it goes back there, while it is dead.
+    returns_at: number?,
     -- The direction on the ground, the player's own turning of the camera and
     -- the angle of the stick when the push began, in radians.
     steer_way: number?,
@@ -29,6 +31,7 @@ type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attack
 type Self = types.Self<Character>
 
 local EAST = vector.create(1, 0, 0)
+local NO_PUSH = vector.create(0, 0, 0)
 
 -- The stick keeps its direction on the ground while the camera turns by
 -- itself, until the stick changes direction by more than this.
@@ -54,6 +57,8 @@ local MAX_HEALTH = 50
 -- Health comes back a point at a time, once this long has passed without harm.
 local HEAL_AFTER = 300 -- ticks: 5 seconds
 local HEAL_EACH = 12 -- ticks: 5 points a second
+-- The death animation takes 3.4 of these.
+local DEAD_FOR = 4 -- seconds
 
 local MELEE: melee_attack.Style = {
     ticks = 18, -- 0.3 seconds
@@ -86,18 +91,22 @@ local function wrap_angle(angle: number): number
     return (angle + math.pi) % (2 * math.pi) - math.pi
 end
 
+local function forget_steering(self: Self)
+    if self.steer_way ~= nil then
+        self.steer_way = nil
+        self.steer_turned = nil
+        self.steer_angle = nil
+    end
+end
+
 -- Turns the stick into a push along the ground: east and south. The camera's
 -- yaw says which way is forward, in half turns. Without a camera, it is north.
 local function get_push(self: Self, sim: types.Sim): vector
     local stick = sim:get_control(self, "move")
     local length = math.sqrt(stick.x * stick.x + stick.y * stick.y)
     if length == 0 then
-        if self.steer_way ~= nil then
-            self.steer_way = nil
-            self.steer_turned = nil
-            self.steer_angle = nil
-        end
-        return vector.create(0, 0, 0)
+        forget_steering(self)
+        return NO_PUSH
     end
     local camera = sim:get_control(self, "camera")
     local turned = camera.z * math.pi
@@ -219,20 +228,34 @@ local function update_bind_place(self: Self, sim: types.Sim)
     end
 end
 
--- Takes the harm of this tick, or heals. Returns true if it ran out of health,
--- which sends it to its bind place.
-local function step_health(self: Self, sim: types.Sim): boolean
-    local damage = health.take_damage(self, sim, MAX_HEALTH)
-    local left = self.health or MAX_HEALTH
-    if left <= 0 then
-        self.health = MAX_HEALTH
+-- Lies there, and then goes to the bind place. The body still falls to the ground.
+local function step_dead(self: Self, sim: types.Sim)
+    local now = sim:get_world_time()
+    local returns_at = self.returns_at
+    if not returns_at then
+        self.returns_at = now + DEAD_FOR
         self.heal_in = nil
+        self.usable = nil
+        forget_steering(self)
         melee_attack.stop(self)
         ranged_attack.stop(self)
+    elseif now >= returns_at then
+        self.returns_at = nil
+        self.health = MAX_HEALTH
         if self.bind_place then
             sim:travel(self, self.bind_place)
         end
-        return true
+        return
+    end
+    movement.step(self, sim, { push = NO_PUSH, jump = false, jump_pressed = false, down = false })
+end
+
+-- Takes the harm of this tick, or heals.
+local function step_health(self: Self, sim: types.Sim)
+    local damage = health.take_damage(self, sim, MAX_HEALTH)
+    local left = self.health or MAX_HEALTH
+    if left == 0 then
+        return
     end
     if damage > 0 then
         self.heal_in = HEAL_AFTER
@@ -245,7 +268,6 @@ local function step_health(self: Self, sim: types.Sim): boolean
             self.heal_in = if left + 1 < MAX_HEALTH then HEAL_EACH else nil
         end
     end
-    return false
 end
 
 local COLOR = vector.create(0.22, 0.72, 0.30)
@@ -261,7 +283,9 @@ local character: types.Kind<Character> = {
             return
         end
         update_bind_place(self, sim)
-        if step_health(self, sim) then
+        step_health(self, sim)
+        if self.health == 0 then
+            step_dead(self, sim)
             return
         end
         local faced = find_usable(self, sim)
@@ -294,6 +318,9 @@ local character: types.Kind<Character> = {
         return looks.make_body(COLOR, WEAPON)
     end,
     get_animations = function(self, motion)
+        if self.health == 0 then
+            return { animations.DEATH }
+        end
         local playing: { types.Animation } = { animations.get_moving(motion) }
         if self.melee_attack then
             table.insert(playing, animations.get_melee_attack(motion, self.melee_attack, MELEE))

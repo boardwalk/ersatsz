@@ -58,7 +58,7 @@ local COINS = 1
 local LOOT_REACH = 1.75 -- metres
 
 local function is_target(other: types.Object): boolean
-    return other.kind == "character" and not other.flying
+    return other.kind == "character" and not other.flying and not health.is_dead(other)
 end
 
 local STRIKE: melee_attack.Style = {
