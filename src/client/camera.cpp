@@ -243,6 +243,7 @@ constexpr float kMinTurnRate = 10.0F * kDegree;
 constexpr float kSettledAngle = 0.5F * kDegree;
 // Metres above the foot of a 3 m doorway that the eye must pass between.
 constexpr float kAlignHalfLife = 0.15F;
+constexpr float kPassHalfLife = 0.35F;
 // The towing starts again this gently after the player turned the camera.
 constexpr float kTowHalfLife = 0.3F;
 constexpr float kMinEyeHeight = 0.5F;
@@ -462,6 +463,10 @@ float FollowCamera::get_wall_clearance() {
 
 world::Vec3 FollowCamera::calculate_move(const world::Position& goal, float seconds) const {
     return ball_.calculate_move(get_anchor(), goal, kWallEase.get(), kWallRelease.get(), seconds);
+}
+
+world::Vec3 FollowCamera::calculate_pass(const world::Position& goal, float seconds) const {
+    return ball_.calculate_pass(goal, kPassHalfLife, seconds);
 }
 
 void FollowCamera::finish_move(const world::Position& at, float seconds) {

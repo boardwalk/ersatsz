@@ -108,7 +108,6 @@ On 2026-12-18 the user asked for the game's own rules to be separate from simula
 
 ## Portals
 
-- **The camera can jump through a portal,** if it loses sight of the character through the doorway before its own eye is through. That happens when the character turns to the side right after going through, as the bot does. The camera can then be in the ground on the other side.
 - **A character in a doorway has a faint seam** where its two halves meet, because their shading differs.
 - **Only one doorway shows its view:** the nearest visible one within 100 m. Others are flat and have the colour of the sky, including a doorway seen through a doorway.
 - **The far side of a portal is not loaded ahead of time,** so a portal to a distant place would show little, and what is there would only appear after going through. The land is coarse, because its detail follows the camera. Sites are missing beyond 2 km, and only their outsides are there beyond 256 m. The columns are asleep, so there are no objects, even on the host. No portal leads far yet: every exit leads to a place near its own dungeon. The far side of a near portal should count as a second place where the player is. The host would keep its columns awake and send its sites, and the client would build its land in detail. That costs up to twice the work near such a portal, so it should only start within some distance (the view through is drawn within 100 m).

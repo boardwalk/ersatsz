@@ -24,6 +24,10 @@ public:
     [[nodiscard]] world::Vec3 calculate_move(const Anchor& anchor, const world::Position& goal,
                                              float coming_in, float going_out, float seconds) const;
 
+    // The same towards a place in the world, without being carried.
+    [[nodiscard]] world::Vec3 calculate_pass(const world::Position& goal, float half_life,
+                                             float seconds) const;
+
     // `at` is where walls let the ball go. It loses the speed that they took.
     void finish_move(const world::Position& at, const Anchor& anchor, float seconds);
 
@@ -42,6 +46,8 @@ private:
     Anchor anchor_;
     // Besides being carried, in metres a second.
     world::Vec3 speed_;
+    // In the world.
+    world::Vec3 full_speed_;
 };
 
 } // namespace client

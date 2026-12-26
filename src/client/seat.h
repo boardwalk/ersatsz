@@ -148,6 +148,8 @@ private:
                                float width) const;
     [[nodiscard]] world::Vec3 find_camera_room(const world::Position& pivot, world::Vec3 out) const;
     [[nodiscard]] float find_camera_rise(const world::Position& pivot) const;
+    [[nodiscard]] world::Position find_pass_goal(const world::Portal& portal,
+                                                 const world::Position& eye) const;
     void move_camera_ball(const FollowCamera::Subject& followed, float seconds);
     void update_fades(float seconds);
     [[nodiscard]] std::vector<render::Instance>

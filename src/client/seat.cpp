@@ -813,27 +813,16 @@ const world::Portal* Seat::find_doorway_ahead(const sim::CharacterView& characte
     return nullptr;
 }
 
-// Moves the camera through the doorway after the character, or at once if
-// it can no longer see the character through it.
+// Moves the camera after the character, also through a doorway.
 void Seat::follow_character(float seconds) {
-    const world::Position eye = camera_.get_shot().eye;
     const FollowCamera::Subject followed = get_camera_subject();
     camera_.update(followed, seconds);
     move_camera_ball(followed, seconds);
     if (crossed_portal_) {
-        const world::Position new_eye = camera_.get_shot().eye;
-        // The drawn character lags the simulated one, so it may not be through the
-        // doorway yet.
-        const world::Position middle = world::add_offset(followed.feet, kMiddle);
-        const bool character_crossed = (get_distance_across(*crossed_portal_, middle) < 0.0F) !=
-                                       (get_distance_across(*crossed_portal_, new_eye) < 0.0F);
-        const bool crossed =
-            world::is_portal_crossed(*crossed_portal_, eye, new_eye) ||
-            world::is_portal_crossed(
-                *crossed_portal_, new_eye,
-                world::add_offset(new_eye, crossing_direction_ * kCameraPassDistance)) ||
-            (character_crossed && !world::is_portal_crossed(*crossed_portal_, new_eye, middle));
-        if (crossed) {
+        const world::Vec3 past =
+            world::get_offset(crossed_portal_->position, camera_.get_shot().eye);
+        if ((past.x * crossing_direction_.x) + (past.z * crossing_direction_.z) >
+            -kCameraPassDistance) {
             camera_.move_through(*crossed_portal_);
             crossed_portal_.reset();
             jump_pending_ = true;
@@ -925,6 +914,16 @@ float Seat::find_camera_rise(const world::Position& pivot) const {
     return raised;
 }
 
+// Returns a place past the middle of the doorway that the camera has yet to go
+// through, as high as `eye`. It does not depend on where the character went.
+world::Position Seat::find_pass_goal(const world::Portal& portal,
+                                     const world::Position& eye) const {
+    constexpr float kPast = 1.0F;
+    const float height = world::get_offset(portal.position, eye).y;
+    return world::add_offset(portal.position,
+                             (crossing_direction_ * kPast) + world::Vec3(0.0F, height, 0.0F));
+}
+
 // Moves the camera's ball towards where the camera wants to be, as far as walls
 // let it and the character stays in sight.
 void Seat::move_camera_ball(const FollowCamera::Subject& followed, float seconds) {
@@ -932,8 +931,11 @@ void Seat::move_camera_ball(const FollowCamera::Subject& followed, float seconds
     if (crossed_portal_ || !simulation.has_character(character_id_)) {
         // The walls that are known are on the character's side.
         camera_.raise(0.0F, seconds);
+        const world::Position wanted = camera_.get_unobstructed_shot().eye;
         const world::Vec3 move =
-            camera_.calculate_move(camera_.get_unobstructed_shot().eye, seconds);
+            crossed_portal_
+                ? camera_.calculate_pass(find_pass_goal(*crossed_portal_, wanted), seconds)
+                : camera_.calculate_move(wanted, seconds);
         camera_.finish_move(world::add_offset(camera_.get_ball_position(), move), seconds);
         return;
     }

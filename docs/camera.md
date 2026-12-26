@@ -100,7 +100,9 @@ Three numbers were adapted:
 
 When the character is about to go through a doorway, within the next 1.5 s at its current speed, the camera lines up with it. It moves straight behind the way through, with a half-life of 0.15 s, and its pitch keeps the eye between 0.5 and 2.5 m above the foot of the doorway. It lines up with the direction of the doorway and not with a line through its middle. So if the character enters off the middle, the camera goes through at the same distance from the middle, and stays inside the opening.
 
-The character goes through first. The camera stays on its own side and follows the character as if it had not been moved, while it can see it through the doorway. The camera crosses when its eye goes through the opening. It also crosses, from wherever it is, when it can no longer see the character through the doorway, for example because the character turned off to the side.
+The character goes through first. The camera is still on its own side then, and goes through the doorway by itself, whatever the character does next: it is pulled to a place 1 m past the middle of the doorway, with a half-life of 0.35 s, and crosses when its eye is within 0.2 m of the doorway. From 4 to 5 m away that takes about half a second. After that it moves behind the character as usual.
+
+Before 2026-12-26, the camera waited until the character had pulled it through, or until it lost sight of the character. If the character stopped right after the doorway and then walked back at the exit, neither happened, and the camera stayed behind for good.
 
 While the camera is behind, it keeps the space that it was in. The point that it looks at can be past the doorway and in the ground, which would otherwise count as another place.
 

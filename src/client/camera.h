@@ -97,6 +97,8 @@ public:
     // The ball's move this frame, if there were no walls. `goal` is where it
     // may go: the unobstructed eye, or in front of a wall.
     [[nodiscard]] world::Vec3 calculate_move(const world::Position& goal, float seconds) const;
+    // The same on the way through a doorway.
+    [[nodiscard]] world::Vec3 calculate_pass(const world::Position& goal, float seconds) const;
     // `at` is where walls let it go.
     void finish_move(const world::Position& at, float seconds);
     void put_ball_at(const world::Position& at);
