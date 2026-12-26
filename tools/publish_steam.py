@@ -78,8 +78,8 @@ def main() -> None:
             "+login", ACCOUNT, "+run_app_build", str(script), "+quit",
         ], stdin=subprocess.DEVNULL)
     if result.returncode != 0:
-        sys.exit(f"publish_steam: steamcmd failed with {result.returncode}. If it has no saved "
-                 "login, log in again as described in docs/admin.md.")
+        sys.exit(f"publish_steam: steamcmd failed with {result.returncode}. See docs/admin.md for "
+                 "the usual reasons.")
 
 
 if __name__ == "__main__":
