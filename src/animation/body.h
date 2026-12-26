@@ -3,43 +3,38 @@
 #include "animation/model.h"
 #include "render/math.h"
 
-#include <array>
 #include <cstddef>
-#include <cstdint>
 #include <optional>
-#include <span>
 #include <vector>
 
 namespace animation {
 
-// The clips that a body plays. A missing one leaves the model at rest.
-struct Clips {
+// A clip, or a mix of clips for walking and running. Plays nothing for a
+// missing clip.
+struct Playable {
     struct Pace {
         std::optional<std::size_t> clip;
         float speed = 0.0F; // metres a second, for a model of its own size
+
+        bool operator==(const Pace&) const = default;
     };
 
-    std::optional<std::size_t> stand;
-    std::optional<std::size_t> jump;
-    // The feet leave the ground at this second of `jump`.
-    float jump_start = 0.0F;
-    std::optional<std::size_t> fall;
+    std::optional<std::size_t> clip;
+    float from = 0.0F; // seconds
+    // Stays at the end of the clip, instead of starting again.
+    bool once = false;
     // Slowest first. All must start with the same foot.
     std::vector<Pace> paces;
+
+    bool operator==(const Playable&) const = default;
 };
 
-struct Movement {
-    float speed = 0.0F; // along the ground, in metres a second
-    float rise = 0.0F;  // up, in metres a second
-    bool on_ground = true;
-};
-
-// Chooses what a body plays from the way it moves, and fades from one clip to
-// the next.
+// Plays what it is given, and fades from one to the next.
 class Body {
 public:
-    // Call once a frame. `scale` is the body's size compared with the model's.
-    void update(const Clips& clips, const Model& model, const Movement& movement, float scale,
+    // Call once a frame. `speed` is along the ground, in metres a second, and
+    // `scale` the body's size compared with the model's.
+    void update(const Playable& wanted, const Model& model, float speed, float scale,
                 float seconds);
 
     // As from Model::compute_boxes, for this frame and the last.
@@ -51,27 +46,26 @@ public:
     }
 
 private:
-    enum Action : std::uint8_t { kStand, kStep, kJump, kFall, kActionCount };
+    struct Part {
+        Playable playable;
+        float seconds = 0.0F;
+        float weight = 0.0F;
+        // Between which two paces it moves, and how far towards the second.
+        std::size_t slower = 0;
+        std::size_t faster = 0;
+        float to_faster = 0.0F;
+    };
 
-    [[nodiscard]] Action choose_action(const Clips& clips, const Model& model,
-                                       const Movement& movement, float seconds);
-    void move_weights(Action action, float seconds);
-    void advance_steps(const Clips& clips, const Model& model, float speed, float seconds);
-    [[nodiscard]] std::vector<Layer> choose_layers(const Clips& clips, const Model& model) const;
+    void start(const Playable& wanted);
+    void move_weights(float seconds);
+    void advance_steps(Part& part, const Model& model, float speed, float seconds);
+    [[nodiscard]] std::vector<Layer> choose_layers(const Model& model) const;
 
-    // Always add up to 1.
-    std::array<float, kActionCount> weights_{1.0F};
-    // Since each action began. That of kStep is not used.
-    std::array<float, kActionCount> seconds_{};
-    Action action_ = kStand;
-    float air_seconds_ = 0.0F;
-    float last_rise_ = 0.0F;
+    // The last is the one that it was given, and the others fade out. The
+    // weights add up to 1.
+    std::vector<Part> parts_;
     // From 0 to 1, over one step with each foot.
     float step_phase_ = 0.0F;
-    // Between which two paces it moves, and how far towards the second.
-    std::size_t slower_pace_ = 0;
-    std::size_t faster_pace_ = 0;
-    float to_faster_ = 0.0F;
     std::vector<render::Mat4> boxes_;
     std::vector<render::Mat4> previous_boxes_;
 };

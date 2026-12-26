@@ -25,6 +25,17 @@ public:
         return {
             .result = metres != nullptr ? std::optional(static_cast<float>(*metres)) : std::nullopt,
             .read_values = {{"far", read}},
+            .read_motion = {},
+        };
+    }
+    [[nodiscard]] sim::Answer<std::optional<sim::Animation>>
+    get_animation(const sim::Values& /*values*/, const sim::Values& motion) const override {
+        times_ += 1;
+        const sim::Value* speed = sim::find_value(motion, "speed");
+        return {
+            .result = sim::Animation(),
+            .read_values = {},
+            .read_motion = {{"speed", speed != nullptr ? *speed : sim::Value()}},
         };
     }
     [[nodiscard]] int get_times() const {
@@ -55,6 +66,14 @@ bool check_answers() {
     expect(reaches.find(7) != nullptr, "an answer is forgotten too soon");
     reaches.forget_unasked();
     expect(reaches.find(7) == nullptr, "an answer is never forgotten");
+    const Counter mover;
+    sim::Answers<std::optional<sim::Animation>, sim::Values> animations(&sim::Kind::get_animation);
+    static_cast<void>(animations.ask(7, mover, {}, {{"rise", 0.0}, {"speed", 1.0}}));
+    static_cast<void>(animations.ask(7, mover, {}, {{"rise", 5.0}, {"speed", 1.0}}));
+    expect(mover.get_times() == 1,
+           "a kind is asked again when a motion that it did not read changes");
+    static_cast<void>(animations.ask(7, mover, {}, {{"rise", 5.0}, {"speed", 2.0}}));
+    expect(mover.get_times() == 2, "a kind is not asked again when a motion that it read changes");
     // A script tells which values it read by reading them.
     const sim::Kinds kinds = game::load_kinds();
     const world::Vec3 box(1.0F, 3.0F, 2.0F);

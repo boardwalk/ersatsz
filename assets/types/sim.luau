@@ -58,8 +58,8 @@ export type Box = {
     color: vector,
 }
 
--- A model with bones, which moves as the object's body does. A look can have
--- one, and only that of an object with a body.
+-- A model with bones, which `get_animation` moves. A look can have one, and only
+-- that of an object with a body.
 export type Model = {
     shape: "model",
     -- A binary glTF file under assets/.
@@ -67,15 +67,35 @@ export type Model = {
     -- In metres, from its feet to its top.
     height: number,
     color: vector,
-    -- The names of the clips in the file. The feet leave the ground at the
-    -- second `jump_start` of `jump`.
-    stand: string,
-    jump: string,
-    jump_start: number,
-    fall: string,
+}
+
+-- What a model plays. It fades from one to the next.
+export type Animation = Clip | Steps
+export type Clip = {
+    -- Its name in the model's file.
+    clip: string,
+    -- The second of the clip where it starts, or zero.
+    from: number?,
+    -- It stays at its end, instead of starting again.
+    once: boolean?,
+}
+-- For walking and running. The clips must all start with the same foot.
+export type Steps = {
     -- Slowest first. The speed is that of the feet in the clip, in metres a
-    -- second at the file's own size. Speeds in between mix two clips.
+    -- second at the file's own size. The clips are mixed and played so that the
+    -- feet move as fast as the body.
     paces: { { clip: string, speed: number } },
+}
+
+-- How the body of an object moves.
+export type Motion = {
+    -- Along the ground, in metres a second.
+    read speed: number,
+    -- Up, in metres a second.
+    read rise: number,
+    read on_ground: boolean,
+    -- How long it has been off the ground.
+    read air_seconds: number,
 }
 
 -- The simulation. A turn sees its own object's values and motion as they are
@@ -200,6 +220,9 @@ export type Kind<Carrying = {}> = {
     -- Returns what the object looks like. Only the program that draws calls it.
     -- Without this function, only a marker shows the object.
     get_look: ((self: Carrying) -> Look)?,
+    -- Returns what the model of the object's look plays. This depends on the motion
+    -- too, so reading less of `motion` means fewer calls.
+    get_animation: ((self: Carrying, motion: Motion) -> Animation)?,
 
     -- What a character's player can ask of it, by name (`sim:get_requests`).
     -- They come from other machines, so anything not declared is ignored.

@@ -14,7 +14,9 @@ It began with the user's remark that the collision view is needed to see project
 
 Skinning comes later, when a real character replaces the boxes, since nearly all ready-made characters are skinned.
 
-**Left out on purpose:** state graphs, foot placement, root motion, a conversion step for models. What plays and how long it fades is our own code. Clip names are in Luau; the engine only knows standing, paces, jump and fall.
+**Left out on purpose:** state graphs, foot placement, root motion, a conversion step for models. How long a clip fades is our own code.
+
+**Scripts choose what plays, agreed 2026-12-26.** The user, about step 1, where C++ chose between standing, steps, jump and fall: "Like we're getting dangerously close to encoding too much game into the engine." So a kind has `get_animation(self, motion)`, and the engine only plays, fades and mixes. They were "a little hesitant about calling a function for every tick for every object", since most are at rest: the answer is remembered until a value or a part of the motion that it read changes. Measured: 536 calls in 880 frames with a bot, jumps and a few baddies, and none while running steadily.
 
 **The mannequin** (`assets/models/mannequin.glb`, 7.6 MB, 43 clips, CC0) is the current free Standard pack of Quaternius' Universal Animation Library, as the glTF for Unreal and Godot without root motion. itch.io refused my script, so it came from the copy in the GitHub repository NafisRayan/Animate-Rigged-Humanoid-No-Blender, commit 5821923, which has the pack's own licence file. The user, 2026-12-26: models go in Git LFS and are published (`FETCHED_ASSETS` in build.py), like `world.map`, and not in packages: "if I git clone, and then I fetch the LFS files, and then publish, everything is in place." CI has only the pointers, which is enough: its checks use the small game, and a pointer counts as a file that is there, so nothing is downloaded.
 

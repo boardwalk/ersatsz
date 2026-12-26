@@ -5,6 +5,7 @@
 -- baddie carried.
 
 local types = require("@sim")
+local animations = require("./shared/animations")
 local coins = require("./shared/coins")
 local health = require("./shared/health")
 local looks = require("./shared/looks")
@@ -290,6 +291,9 @@ local baddie: types.Kind<Baddie> = {
             looks.add_box(look, KEY_SIZE, KEY_MIDDLE, looks.get_lock_color(self.key_lock))
         end
         return look
+    end,
+    get_animation = function(_, motion)
+        return animations.get_moving(motion)
     end,
 }
 

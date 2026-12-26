@@ -5,6 +5,7 @@
 -- back to its bind place with full health.
 
 local types = require("@sim")
+local animations = require("./shared/animations")
 local health = require("./shared/health")
 local looks = require("./shared/looks")
 local melee_attack = require("./shared/melee_attack")
@@ -288,6 +289,9 @@ local character: types.Kind<Character> = {
     end,
     get_look = function()
         return looks.make_body(COLOR)
+    end,
+    get_animation = function(_, motion)
+        return animations.get_moving(motion)
     end,
 }
 

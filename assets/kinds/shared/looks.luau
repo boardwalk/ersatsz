@@ -19,15 +19,6 @@ function looks.make_body(color: vector): types.Look
             file = "models/mannequin.glb",
             height = 1.6,
             color = color,
-            stand = "Idle_Loop",
-            jump = "Jump_Start",
-            jump_start = 0.17,
-            fall = "Jump_Loop",
-            paces = {
-                { clip = "Walk_Loop", speed = 0.92 },
-                { clip = "Jog_Fwd_Loop", speed = 5.9 },
-                { clip = "Sprint_Loop", speed = 8.9 },
-            },
         },
     }
 end

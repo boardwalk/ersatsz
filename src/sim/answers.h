@@ -9,19 +9,21 @@
 
 namespace sim {
 
-// Remembers what one `get_` function of the kinds returned for each object, and
-// calls it again only if a value that it read has changed.
-template <typename T> class Answers {
+// Remembers what a `get_` function returned for each object. `Motion` is Values
+// for one that also gets the object's motion, and else nothing.
+template <typename T, typename... Motion> class Answers {
 public:
-    using Function = Answer<T> (Kind::*)(const Values&) const;
+    using Function = Answer<T> (Kind::*)(const Values&, const Motion&...) const;
 
     explicit Answers(Function function) : function_(function) {}
 
-    const T& ask(ObjectId id, const Kind& kind, const Values& values) {
+    // Calls the function again only if something that it read has changed.
+    const T& ask(ObjectId id, const Kind& kind, const Values& values, const Motion&... motion) {
         Known& known = known_[id];
         // After a rollback, an id can belong to an object of another kind.
-        if (known.kind != &kind || !is_current(known.answer.read_values, values)) {
-            known = {.kind = &kind, .answer = std::invoke(function_, kind, values)};
+        if (known.kind != &kind || !is_current(known.answer.read_values, values) ||
+            !(is_current(known.answer.read_motion, motion) && ...)) {
+            known = {.kind = &kind, .answer = std::invoke(function_, kind, values, motion...)};
         }
         known.is_asked = true;
         return known.answer.result;

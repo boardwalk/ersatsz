@@ -98,9 +98,10 @@ The numbers are at the top of each script in `assets/kinds`.
 
 The `get_look` function of a kind says what its objects look like, as a list of parts: boxes with a size, a place and a colour, and at most one model with bones, which needs an object with a body (see [render.md](render.md), Bodies). Kinds that look alike share `assets/kinds/shared/looks.luau`.
 
-- It is one of the `get_` functions of a kind, like `get_use_reach` and `get_decay_time`. They get the object's values and nothing else, and cannot change them. Whoever asks notes which values the function read, and only calls it again when one of those has changed (`src/sim/answers.h`). So the result may depend on nothing else, such as a variable that the script keeps.
+- It is one of the `get_` functions of a kind, like `get_use_reach` and `get_decay_time`. They get the object's values, and cannot change them. Whoever asks notes which values the function read, and only calls it again when one of those has changed (`src/sim/answers.h`). So the result may depend on nothing else, such as a variable that the script keeps.
 - The client has its own copy of the scripts for looks (`src/client/looks.cpp`), so drawing cannot affect the simulation. The simulation and servers never call `get_look`.
 - It says what to show, not how each frame looks. The client moves objects smoothly between ticks itself.
+- `get_animation` says what the model of a look plays: a clip, or a list of clips for walking and running. It gets the object's values and the motion of its body: its speed, whether it is on the ground, and for how long it has not been. Its answer is remembered in the same way, so nothing is called for an object at rest, or one that runs at the same speed. `assets/kinds/shared/animations.luau` has the rules for standing, stepping, jumping and falling.
 - Held objects are not drawn. An object without a look only has a marker.
 
 ## Markers

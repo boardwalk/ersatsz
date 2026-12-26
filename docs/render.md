@@ -43,9 +43,10 @@ The interface is blended in linear light. Fonts are made to look right when blen
 
 Characters and baddies are drawn as models with bones, with a box for each bone. This is part of the client, and the simulation knows nothing about it: its capsules still decide what collides, and an animation never moves a character or decides a hit.
 
-- A look names a model file, a colour, a height and the clips to play (`assets/kinds/shared/looks.luau`). `src/animation/model.cpp` reads the file, which is a binary glTF, and passes its clips to ozz-animation, which samples and blends them. The boxes come from the file's mesh: each is as large as the part of the mesh that its bone moves. Small bones, such as fingers, are part of the box of the bone they hang from.
-- `src/animation/body.cpp` chooses the clips from the way the character moves: standing, stepping, jumping or falling. It fades from one to the next in about a tenth of a second.
-- Steps keep pace with the speed, so that feet do not slide. A look lists clips from slow to fast, with the speed of the feet in each, and a speed in between mixes two of them. So the clips of a model must all start with the same foot.
+- A look names a model file, a colour and a height (`assets/kinds/shared/looks.luau`). `src/animation/model.cpp` reads the file, which is a binary glTF, and passes its clips to ozz-animation, which samples and blends them. The boxes come from the file's mesh: each is as large as the part of the mesh that its bone moves. Small bones, such as fingers, are part of the box of the bone they hang from.
+- The script of the kind chooses what the model plays, in `get_animation` ([simulation.md](simulation.md), Looks). The engine has no idea what standing or jumping is.
+- `src/animation/body.cpp` plays it, and fades from one clip to the next in about a tenth of a second.
+- Steps keep pace with the speed, so that feet do not slide. The script lists clips from slow to fast, with the speed of the feet in each, and a speed in between mixes two of them. So these clips must all start with the same foot.
 - `src/client/bodies.cpp` keeps a body for each character, and moves them once a frame.
 
 The mannequin and its clips are from Quaternius' Universal Animation Library (`assets/models/mannequin.txt`). The file is in Git LFS, and packages do not have it: the game downloads it (`assets/fetched.txt`). Run `uv run build.py publish` after changing it. It has clips for attacks, death and much more, which nothing plays yet.

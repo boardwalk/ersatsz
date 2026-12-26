@@ -39,9 +39,13 @@ struct ScriptState {
     script::Machine machine;
     lua_State* state;
     int sim_ref = LUA_NOREF;
-    // Stands for the object in a `get_` function (ValueReader).
-    int value_reader_ref = LUA_NOREF;
-    ValueReader** value_reader = nullptr;
+    // These stand for the object and its motion in a `get_` function.
+    struct ReaderSlot {
+        int ref = LUA_NOREF;
+        ValueReader** reader = nullptr;
+    };
+    ReaderSlot object_reader;
+    ReaderSlot motion_reader;
 };
 
 // References to a script's functions, and the requests it declares.
@@ -51,6 +55,7 @@ struct Functions {
     std::optional<int> get_use_reach;
     std::optional<int> get_decay_time;
     std::optional<int> get_look;
+    std::optional<int> get_animation;
     RequestTypes requests;
 };
 
@@ -64,7 +69,7 @@ int read_own_value(lua_State* L) {
     ValueReader* const reader = *static_cast<ValueReader**>(lua_touserdata(L, 1));
     const std::string_view name = luaL_checkstring(L, 2);
     if (reader == nullptr) {
-        luaL_error(L, "the object of a get_ function cannot be used after it returns");
+        luaL_error(L, "what a get_ function gets cannot be used after it returns");
     }
     const Value* value = find_value(*reader->values, name);
     if (find_value(reader->read_values, name) == nullptr) {
@@ -75,17 +80,18 @@ int read_own_value(lua_State* L) {
 }
 
 // It is userdata, so a script cannot set a value or go through all of them.
-void add_value_reader(ScriptState& vm) {
-    lua_State* L = vm.state;
-    vm.value_reader = static_cast<ValueReader**>(lua_newuserdata(L, sizeof(ValueReader*)));
-    *vm.value_reader = nullptr;
+ScriptState::ReaderSlot add_value_reader(lua_State* L) {
+    ScriptState::ReaderSlot slot;
+    slot.reader = static_cast<ValueReader**>(lua_newuserdata(L, sizeof(ValueReader*)));
+    *slot.reader = nullptr;
     lua_createtable(L, 0, 1);
     lua_pushcfunction(L, read_own_value, "read_own_value");
     lua_setfield(L, -2, "__index");
     lua_setreadonly(L, -1, 1);
     lua_setmetatable(L, -2);
-    vm.value_reader_ref = lua_ref(L, -1);
+    slot.ref = lua_ref(L, -1);
     lua_pop(L, 1);
+    return slot;
 }
 
 // Returns the vector NAME of the table on top of the stack.
@@ -121,9 +127,9 @@ std::optional<float> read_number(lua_State* L, const char* name) {
 }
 
 // Reads the list `paces` of the table on top of the stack.
-std::vector<LookModel::Pace> read_paces(const script::Machine& machine) {
+std::vector<Animation::Pace> read_paces(const script::Machine& machine) {
     lua_State* L = machine.get_state();
-    std::vector<LookModel::Pace> paces;
+    std::vector<Animation::Pace> paces;
     lua_getfield(L, -1, "paces");
     const int count = lua_istable(L, -1) ? lua_objlen(L, -1) : 0;
     for (int i = 1; i <= count; ++i) {
@@ -132,7 +138,8 @@ std::vector<LookModel::Pace> read_paces(const script::Machine& machine) {
         const std::optional<std::string> clip = is_table ? read_text(L, "clip") : std::nullopt;
         const std::optional<float> speed = is_table ? read_number(L, "speed") : std::nullopt;
         if (!clip || !speed || *speed <= (paces.empty() ? 0.0F : paces.back().speed)) {
-            machine.stop("each pace of a model needs a clip, and a higher speed than the last");
+            machine.stop(
+                "each pace of an animation needs a clip, and a higher speed than the last");
         }
         paces.push_back({.clip = *clip, .speed = *speed});
         lua_pop(L, 1);
@@ -147,23 +154,32 @@ LookModel read_look_model(const script::Machine& machine) {
     std::optional<std::string> file = read_text(L, "file");
     const std::optional<float> height = read_number(L, "height");
     const std::optional<world::Vec3> color = read_vector(L, "color");
-    std::optional<std::string> stand = read_text(L, "stand");
-    std::optional<std::string> jump = read_text(L, "jump");
-    const std::optional<float> jump_start = read_number(L, "jump_start");
-    std::optional<std::string> fall = read_text(L, "fall");
-    if (!file || !height || !color || !stand || !jump || !jump_start || !fall) {
-        machine.stop("a model in a look needs a file, a height, a color and its clips");
+    if (!file || !height || !color) {
+        machine.stop("a model in a look needs a file, a height and a color");
     }
-    return {
-        .file = std::move(*file),
-        .height = *height,
-        .color = *color,
-        .stand = std::move(*stand),
-        .jump = std::move(*jump),
-        .jump_start = *jump_start,
-        .fall = std::move(*fall),
+    return {.file = std::move(*file), .height = *height, .color = *color};
+}
+
+// Reads and removes what a `get_animation` function returned.
+Animation read_animation(const script::Machine& machine) {
+    lua_State* L = machine.get_state();
+    if (!lua_istable(L, -1)) {
+        machine.stop("a get_animation function does not return a table");
+    }
+    Animation animation{
+        .clip = read_text(L, "clip").value_or(std::string()),
+        .from = read_number(L, "from").value_or(0.0F),
+        .once = false,
         .paces = read_paces(machine),
     };
+    lua_getfield(L, -1, "once");
+    animation.once = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    if (animation.clip.empty() == animation.paces.empty()) {
+        machine.stop("an animation needs either a clip or paces");
+    }
+    lua_pop(L, 1);
+    return animation;
 }
 
 // Reads and removes what a `get_look` function returned.
@@ -245,7 +261,7 @@ public:
             return {};
         }
         if (!functions_.get_use_reach) {
-            return {.result = kUseReach, .read_values = {}};
+            return {.result = kUseReach, .read_values = {}, .read_motion = {}};
         }
         return ask<std::optional<float>>(*functions_.get_use_reach, values, read_use_reach);
     }
@@ -266,9 +282,16 @@ public:
         if (!functions_.get_look) {
             return {};
         }
-        return ask<std::optional<Look>>(
-            *functions_.get_look, values,
-            [](const script::Machine& machine) { return read_look(machine); });
+        return ask<std::optional<Look>>(*functions_.get_look, values, read_look);
+    }
+
+    [[nodiscard]] Answer<std::optional<Animation>>
+    get_animation(const Values& values, const Values& motion) const override {
+        if (!functions_.get_animation) {
+            return {};
+        }
+        return ask<std::optional<Animation>>(*functions_.get_animation, values, read_animation,
+                                             &motion);
     }
 
     [[nodiscard]] const RequestTypes& get_request_types() const override {
@@ -279,17 +302,26 @@ private:
     // Without a turn, even during one, so the script can only read the values.
     // `read` takes the result off the stack.
     template <typename T, typename Read>
-    [[nodiscard]] Answer<T> ask(int function, const Values& values, Read read) const {
+    [[nodiscard]] Answer<T> ask(int function, const Values& values, Read read,
+                                const Values* motion = nullptr) const {
         lua_State* L = vm_->state;
         ValueReader reader{.values = &values, .read_values = {}};
-        *vm_->value_reader = &reader;
+        ValueReader motion_reader{.values = motion, .read_values = {}};
+        *vm_->object_reader.reader = &reader;
+        *vm_->motion_reader.reader = motion != nullptr ? &motion_reader : nullptr;
         Turn* const outer = replace_turn(L, nullptr);
         lua_getref(L, function);
-        lua_getref(L, vm_->value_reader_ref);
-        vm_->machine.call(1, 1);
+        lua_getref(L, vm_->object_reader.ref);
+        lua_getref(L, vm_->motion_reader.ref);
+        vm_->machine.call(2, 1);
         replace_turn(L, outer);
-        *vm_->value_reader = nullptr;
-        return {.result = read(vm_->machine), .read_values = std::move(reader.read_values)};
+        *vm_->object_reader.reader = nullptr;
+        *vm_->motion_reader.reader = nullptr;
+        return {
+            .result = read(vm_->machine),
+            .read_values = std::move(reader.read_values),
+            .read_motion = std::move(motion_reader.read_values),
+        };
     }
 
     void call(Turn& turn, int function, std::initializer_list<ObjectId> arguments) const {
@@ -328,7 +360,8 @@ void add_functions(ScriptState& vm) {
     lua_setreadonly(L, -1, 1);
     vm.sim_ref = lua_ref(L, -1);
     lua_pop(L, 1);
-    add_value_reader(vm);
+    vm.object_reader = add_value_reader(L);
+    vm.motion_reader = add_value_reader(L);
 }
 
 constexpr std::array<std::pair<std::string_view, ValueType>, 5> kValueTypes = {
@@ -384,6 +417,7 @@ Functions load_functions(const script::Machine& machine, const std::string& name
         .get_use_reach = get_function("get_use_reach"),
         .get_decay_time = get_function("get_decay_time"),
         .get_look = get_function("get_look"),
+        .get_animation = get_function("get_animation"),
         .requests = {},
     };
     lua_getfield(L, -1, "requests");
@@ -463,8 +497,8 @@ export type Box = {
     color: vector,
 }
 
--- A model with bones, which moves as the object's body does. A look can have
--- one, and only that of an object with a body.
+-- A model with bones, which `get_animation` moves. A look can have one, and only
+-- that of an object with a body.
 export type Model = {
     shape: "model",
     -- A binary glTF file under assets/.
@@ -472,15 +506,35 @@ export type Model = {
     -- In metres, from its feet to its top.
     height: number,
     color: vector,
-    -- The names of the clips in the file. The feet leave the ground at the
-    -- second `jump_start` of `jump`.
-    stand: string,
-    jump: string,
-    jump_start: number,
-    fall: string,
+}
+
+-- What a model plays. It fades from one to the next.
+export type Animation = Clip | Steps
+export type Clip = {
+    -- Its name in the model's file.
+    clip: string,
+    -- The second of the clip where it starts, or zero.
+    from: number?,
+    -- It stays at its end, instead of starting again.
+    once: boolean?,
+}
+-- For walking and running. The clips must all start with the same foot.
+export type Steps = {
     -- Slowest first. The speed is that of the feet in the clip, in metres a
-    -- second at the file's own size. Speeds in between mix two clips.
+    -- second at the file's own size. The clips are mixed and played so that the
+    -- feet move as fast as the body.
     paces: { { clip: string, speed: number } },
+}
+
+-- How the body of an object moves.
+export type Motion = {
+    -- Along the ground, in metres a second.
+    read speed: number,
+    -- Up, in metres a second.
+    read rise: number,
+    read on_ground: boolean,
+    -- How long it has been off the ground.
+    read air_seconds: number,
 }
 
 -- The simulation. A turn sees its own object's values and motion as they are
@@ -531,6 +585,9 @@ export type Kind<Carrying = {}> = {
     -- Returns what the object looks like. Only the program that draws calls it.
     -- Without this function, only a marker shows the object.
     get_look: ((self: Carrying) -> Look)?,
+    -- Returns what the model of the object's look plays. This depends on the motion
+    -- too, so reading less of `motion` means fewer calls.
+    get_animation: ((self: Carrying, motion: Motion) -> Animation)?,
 
     -- What a character's player can ask of it, by name (`sim:get_requests`).
     -- They come from other machines, so anything not declared is ignored.

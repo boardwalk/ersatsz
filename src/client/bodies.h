@@ -2,12 +2,14 @@
 
 #include "animation/body.h"
 #include "animation/model.h"
+#include "client/looks.h"
 #include "render/math.h"
 #include "sim/object.h"
 #include "sim/sim.h"
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,7 +21,7 @@ class Bodies {
 public:
     // Call for each character in every frame. Does nothing if its look has no
     // model.
-    void update(sim::ObjectId id, const sim::Look* look, const sim::CharacterView& character,
+    void update(sim::ObjectId id, const Looks& looks, const sim::CharacterView& character,
                 float seconds);
 
     // Forgets the ones that were not updated since the last call.
@@ -32,15 +34,19 @@ private:
     struct Known {
         sim::LookModel look;
         const animation::Model* model = nullptr; // null if it cannot be loaded
-        animation::Clips clips;
+        sim::Animation animation;
+        animation::Playable playable;
         animation::Body body;
         bool is_updated = false;
     };
 
     const animation::Model* load_model(const std::string& file);
+    animation::Playable find_clips(const Known& known);
 
     std::map<std::string, std::unique_ptr<animation::Model>> models_;
     std::map<sim::ObjectId, Known> known_;
+    // The clips that were not found, to write each to the log once.
+    std::set<std::string> missing_clips_;
 };
 
 } // namespace client

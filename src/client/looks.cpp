@@ -19,19 +19,46 @@ render::Quat make_turn(world::Vec3 way) {
     return {0.0F, way.z > 0.0F ? -half_sin : half_sin, 0.0F, half_cos};
 }
 
+// As the type Motion in the scripts, in order of name.
+sim::Values describe_motion(const sim::CharacterView& body, int air_ticks) {
+    return {
+        {"air_seconds", static_cast<double>(air_ticks) / sim::kTicksPerSecond},
+        {"on_ground", body.on_ground},
+        {"rise", static_cast<double>(body.velocity.y)},
+        {"speed", static_cast<double>(std::hypot(body.velocity.x, body.velocity.z))},
+    };
+}
+
 } // namespace
 
 Looks::Looks() : kinds_(game::load_kinds()) {}
 
 void Looks::update(const sim::Simulation& simulation) {
+    std::map<sim::ObjectId, int> air_ticks;
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
         const auto kind = kinds_.find(object.kind);
         const sim::Values* values = simulation.get_values(object.id);
         if (object.owner == 0 && kind != kinds_.end() && values != nullptr) {
             static_cast<void>(looks_.ask(object.id, *kind->second, *values));
+            if (simulation.has_character(object.id)) {
+                const sim::CharacterView body = simulation.get_character(object.id);
+                const auto before = air_ticks_.find(object.id);
+                const int ticks = before != air_ticks_.end() ? before->second : 0;
+                int& now = air_ticks[object.id];
+                now = body.on_ground ? 0 : ticks + 1;
+                static_cast<void>(
+                    animations_.ask(object.id, *kind->second, *values, describe_motion(body, now)));
+            }
         }
     }
+    air_ticks_ = std::move(air_ticks);
     looks_.forget_unasked();
+    animations_.forget_unasked();
+}
+
+const sim::Animation* Looks::find_animation(sim::ObjectId object) const {
+    const std::optional<sim::Animation>* const animation = animations_.find(object);
+    return animation != nullptr && *animation ? &**animation : nullptr;
 }
 
 const sim::Look* Looks::find_look(sim::ObjectId object) const {

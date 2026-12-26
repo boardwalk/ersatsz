@@ -129,24 +129,11 @@ struct LookPart {
     bool operator==(const LookPart&) const = default;
 };
 
-// A model with bones, and the names of the clips that it plays. Only for an
-// object with a body.
+// A model with bones. Only for an object with a body.
 struct LookModel {
-    struct Pace {
-        std::string clip;
-        float speed = 0.0F;
-
-        bool operator==(const Pace&) const = default;
-    };
-
     std::string file; // under assets/
     float height = 0.0F;
     world::Vec3 color;
-    std::string stand;
-    std::string jump;
-    float jump_start = 0.0F;
-    std::string fall;
-    std::vector<Pace> paces;
 
     bool operator==(const LookModel&) const = default;
 };
@@ -157,10 +144,29 @@ struct Look {
     std::optional<LookModel> model;
 };
 
+// A model plays this: a clip, or a mix of clips for walking and running.
+struct Animation {
+    struct Pace {
+        std::string clip;
+        float speed = 0.0F;
+
+        bool operator==(const Pace&) const = default;
+    };
+
+    std::string clip; // empty with `paces`
+    float from = 0.0F;
+    bool once = false;
+    std::vector<Pace> paces;
+
+    bool operator==(const Animation&) const = default;
+};
+
 // The result of a `get_` function of a kind, and all values that it depends on.
 template <typename T> struct Answer {
     T result = {};
     Values read_values;
+    // Of the motion, for a function that gets it.
+    Values read_motion;
 };
 
 [[nodiscard]] bool is_current(const Values& read_values, const Values& values);
@@ -192,6 +198,12 @@ public:
 
     // Only for drawing. Returns nothing for a kind that does not say.
     [[nodiscard]] virtual Answer<std::optional<Look>> get_look(const Values& /*values*/) const {
+        return {};
+    }
+
+    // Only for drawing a model. `motion` is in order of name, like `values`.
+    [[nodiscard]] virtual Answer<std::optional<Animation>>
+    get_animation(const Values& /*values*/, const Values& /*motion*/) const {
         return {};
     }
 
