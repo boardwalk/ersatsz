@@ -147,13 +147,14 @@ world::Vec3 get_way_through(const world::Portal& portal, const world::Position& 
     return get_distance_across(portal, place) < 0.0F ? way : way * -1.0F;
 }
 
-// True if part of the character is through the doorway.
+// True if a part of the character may be through the doorway, such as a hand
+// or what it holds.
 bool is_in_doorway(const world::Portal& portal, const world::Position& middle) {
+    constexpr float kReach = 2.0F; // metres
     const world::Vec3 way = world::rotate_quarters({1.0F, 0.0F, 0.0F}, portal.facing);
-    const float reach = sim::kCharacterRadius + 0.1F;
-    return std::abs(get_distance_across(portal, middle)) < reach &&
-           world::is_portal_crossed(portal, world::add_offset(middle, way * -reach),
-                                    world::add_offset(middle, way * reach));
+    return std::abs(get_distance_across(portal, middle)) < kReach &&
+           world::is_portal_crossed(portal, world::add_offset(middle, way * -kReach),
+                                    world::add_offset(middle, way * kReach));
 }
 
 sim::CharacterView move_through(sim::CharacterView character, const world::Portal& portal) {
@@ -407,6 +408,11 @@ render::Scene Seat::build_scene() const {
                         view, world::get_entry_position(portal, real.feet),
                         world::rotate_quarters(real.facing, get_reverse_turn(portal)), frame);
                 }));
+            const render::Vec3 near = convert_to_render(get_way_through(portal, eye) * -1.0F);
+            const world::Vec3 middle = world::get_offset(view, portal.position);
+            remove_parts_behind(
+                character,
+                {.normal = near, .distance = render::compute_dot(near, convert_to_render(middle))});
         }
     }
     crossing_copy_.update(set_origin(std::move(character), scene.origin));

@@ -20,6 +20,9 @@ type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attack
     -- The place it goes back to when its health runs out: where it started, or
     -- where it last used a bind point.
     bind_place: types.Place?,
+    -- True if a melee attack started during the ranged attack that still goes on. Its
+    -- animation is over then.
+    ranged_attack_covered: boolean?,
     -- The world time when it goes back there, while it is dead.
     returns_at: number?,
     -- The direction on the ground, the player's own turning of the camera and
@@ -315,6 +318,11 @@ local character: types.Kind<Character> = {
         local is_preparing = ranged_attack.is_preparing(self, RANGED)
         melee_attack.step(self, sim, MELEE, sim:is_pressed(self, "slot_1") and not is_preparing)
         ranged_attack.step(self, sim, RANGED, sim:is_pressed(self, "slot_2") and not self.melee_attack)
+        if self.melee_attack and self.ranged_attack then
+            self.ranged_attack_covered = true
+        elseif self.ranged_attack_covered and not self.ranged_attack then
+            self.ranged_attack_covered = nil
+        end
     end,
     get_look = function()
         return looks.make_body(COLOR, WEAPON)
@@ -326,7 +334,7 @@ local character: types.Kind<Character> = {
         local playing: { types.Animation } = { animations.get_moving(motion) }
         if self.melee_attack then
             table.insert(playing, animations.get_melee_attack(motion, self.melee_attack, MELEE))
-        elseif self.ranged_attack then
+        elseif self.ranged_attack and not self.ranged_attack_covered then
             table.insert(playing, animations.get_ranged_attack(self.ranged_attack, RANGED))
         end
         return playing

@@ -19,13 +19,23 @@ render::Quat make_turn(world::Vec3 way) {
     return {0.0F, way.z > 0.0F ? -half_sin : half_sin, 0.0F, half_cos};
 }
 
+// Rounded, so that a script is not asked again for each tiny difference.
+float measure_speed(const std::optional<world::Position>& from, const sim::CharacterView& body) {
+    constexpr float kSteps = 10.0F; // in a metre a second
+    const world::Vec3 way = from ? world::get_offset(*from, body.feet) : world::Vec3();
+    const bool is_new = !from || std::hypot(way.x, way.y, way.z) > kMaxSmoothStep;
+    const float speed = is_new ? std::hypot(body.velocity.x, body.velocity.z)
+                               : std::hypot(way.x, way.z) * sim::kTicksPerSecond;
+    return std::round(speed * kSteps) / kSteps;
+}
+
 // As the type Motion in the scripts, in order of name.
-sim::Values describe_motion(const sim::CharacterView& body, int air_ticks) {
+sim::Values describe_motion(const sim::CharacterView& body, float speed, int air_ticks) {
     return {
         {"air_seconds", static_cast<double>(air_ticks) / sim::kTicksPerSecond},
         {"on_ground", body.on_ground},
         {"rise", static_cast<double>(body.velocity.y)},
-        {"speed", static_cast<double>(std::hypot(body.velocity.x, body.velocity.z))},
+        {"speed", static_cast<double>(speed)},
     };
 }
 
@@ -34,7 +44,7 @@ sim::Values describe_motion(const sim::CharacterView& body, int air_ticks) {
 Looks::Looks() : kinds_(game::load_kinds()) {}
 
 void Looks::update(const sim::Simulation& simulation) {
-    std::map<sim::ObjectId, int> air_ticks;
+    std::map<sim::ObjectId, Movement> movements;
     for (const sim::ObjectInfo& object : simulation.get_objects()) {
         const auto kind = kinds_.find(object.kind);
         const sim::Values* values = simulation.get_values(object.id);
@@ -42,18 +52,28 @@ void Looks::update(const sim::Simulation& simulation) {
             static_cast<void>(looks_.ask(object.id, *kind->second, *values));
             if (simulation.has_character(object.id)) {
                 const sim::CharacterView body = simulation.get_character(object.id);
-                const auto before = air_ticks_.find(object.id);
-                const int ticks = before != air_ticks_.end() ? before->second : 0;
-                int& now = air_ticks[object.id];
-                now = body.on_ground ? 0 : ticks + 1;
-                static_cast<void>(
-                    animations_.ask(object.id, *kind->second, *values, describe_motion(body, now)));
+                const auto before = movements_.find(object.id);
+                const bool is_known = before != movements_.end();
+                const Movement now{
+                    .feet = body.feet,
+                    .speed = measure_speed(
+                        is_known ? std::optional(before->second.feet) : std::nullopt, body),
+                    .air_ticks = body.on_ground ? 0 : (is_known ? before->second.air_ticks : 0) + 1,
+                };
+                movements.emplace(object.id, now);
+                static_cast<void>(animations_.ask(object.id, *kind->second, *values,
+                                                  describe_motion(body, now.speed, now.air_ticks)));
             }
         }
     }
-    air_ticks_ = std::move(air_ticks);
+    movements_ = std::move(movements);
     looks_.forget_unasked();
     animations_.forget_unasked();
+}
+
+float Looks::find_speed(sim::ObjectId object) const {
+    const auto found = movements_.find(object);
+    return found != movements_.end() ? found->second.speed : 0.0F;
 }
 
 const std::vector<sim::Animation>* Looks::find_animations(sim::ObjectId object) const {
@@ -105,6 +125,19 @@ void add_motion(std::vector<render::Instance>& instances,
             now.previous_transform = before.transform;
         }
     }
+}
+
+void remove_parts_behind(std::vector<render::Instance>& instances,
+                         const render::View::Plane& plane) {
+    std::erase_if(instances, [&](const render::Instance& instance) {
+        const auto measure = [&](int column) {
+            const render::Mat4& to = instance.transform;
+            return render::compute_dot(plane.normal,
+                                       {to.get(column, 0), to.get(column, 1), to.get(column, 2)});
+        };
+        const float reach = std::abs(measure(0)) + std::abs(measure(1)) + std::abs(measure(2));
+        return measure(3) + reach < plane.distance;
+    });
 }
 
 void brighten(std::vector<render::Instance>& instances) {

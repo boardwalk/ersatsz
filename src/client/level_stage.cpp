@@ -400,11 +400,10 @@ private:
             other.previously_drawn =
                 std::exchange(other.drawn, interpolate_other_character(other.previous, other.latest,
                                                                        tick_fraction));
-            state_.bodies.update(other.id, state_.looks, other.drawn, seconds);
+            state_.bodies.update(other.id, state_.looks, seconds);
         }
         for (const std::unique_ptr<Seat>& seat : seats_) {
-            const sim::CharacterId id = seat->get_character_id();
-            state_.bodies.update(id, state_.looks, seat->get_drawn_character(), seconds);
+            state_.bodies.update(seat->get_character_id(), state_.looks, seconds);
         }
         state_.bodies.forget_missing();
     }

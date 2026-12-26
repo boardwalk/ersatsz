@@ -24,8 +24,7 @@ class Bodies {
 public:
     // Call for each character in every frame. Does nothing if its look has no
     // model.
-    void update(sim::ObjectId id, const Looks& looks, const sim::CharacterView& character,
-                float seconds);
+    void update(sim::ObjectId id, const Looks& looks, float seconds);
 
     // Forgets the ones that were not updated since the last call.
     void forget_missing();

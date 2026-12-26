@@ -47,7 +47,7 @@ Characters and baddies are drawn as models with bones, with a box for each bone.
 - The script of the kind chooses what the model plays, in `get_animations` ([simulation.md](simulation.md), Looks). The engine has no idea what standing or attacking is.
 - `src/animation/body.cpp` plays it, and fades from one clip to the next in about a tenth of a second.
 - Animations can lie on top of each other. One that is only for a bone, and all that hang from it, leaves the rest to the ones below, so a character can attack while its legs run.
-- Steps keep pace with the speed, so that feet do not slide. The script lists clips from slow to fast, with the speed of the feet in each, and a speed in between mixes two of them. So these clips must all start with the same foot.
+- Steps keep pace with how fast the body really moves, so that feet do not slide, and a character that pushes against a wall stands still (`src/client/looks.cpp`). The script lists clips from slow to fast, with the speed of the feet in each, and a speed in between mixes two of them. So these clips must all start with the same foot.
 - A look can attach boxes to a bone, by its name in the file. The weapons in the hands of characters and baddies are such boxes (`looks.luau`). They are only drawn: the hit shape decides what an attack hits, and each weapon is about as long as that reaches.
 - `src/client/bodies.cpp` keeps a body for each character, and moves them once a frame.
 

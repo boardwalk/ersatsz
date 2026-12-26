@@ -63,8 +63,7 @@ animation::Playable Bodies::find_clips(const Known& known, const sim::Animation&
     return playable;
 }
 
-void Bodies::update(sim::ObjectId id, const Looks& looks, const sim::CharacterView& character,
-                    float seconds) {
+void Bodies::update(sim::ObjectId id, const Looks& looks, float seconds) {
     const sim::Look* const look = looks.find_look(id);
     if (look == nullptr || !look->model) {
         return;
@@ -96,8 +95,7 @@ void Bodies::update(sim::ObjectId id, const Looks& looks, const sim::CharacterVi
             known.playables.push_back(find_clips(known, animation));
         }
     }
-    known.body.update(known.playables, *known.model,
-                      std::hypot(character.velocity.x, character.velocity.z),
+    known.body.update(known.playables, *known.model, looks.find_speed(id),
                       known.look.height / known.model->get_height(), seconds);
 }
 

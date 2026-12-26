@@ -9,6 +9,7 @@ local STAND_SPEED = 0.2
 -- Off the ground for less than this, in seconds, it does not fall: that is only a
 -- step or a bump.
 local FALL_DELAY = 0.12
+local RAMP_DELAY = 0.02
 
 local STAND: types.Clip = { clip = "Idle_Loop" }
 -- The feet leave the ground at this second of the clip.
@@ -41,10 +42,11 @@ local function is_moving(motion: types.Motion): boolean
     return not motion.on_ground or motion.speed > STAND_SPEED
 end
 
--- For a body that `movement` moves, where only a jump goes up off the ground.
+-- For a body that `movement` moves. It also goes up for a tick when it runs off the top of
+-- a ramp, which is no jump.
 function animations.get_moving(motion: types.Motion): types.Animation
     if not motion.on_ground then
-        if motion.rise > 0 then
+        if motion.rise > 0 and motion.air_seconds > RAMP_DELAY then
             return JUMP
         elseif motion.air_seconds > FALL_DELAY then
             return FALL

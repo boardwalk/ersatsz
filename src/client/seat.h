@@ -36,10 +36,6 @@ public:
     [[nodiscard]] session::Seat get_seat() const {
         return seat_;
     }
-    // As drawn in this frame.
-    [[nodiscard]] const sim::CharacterView& get_drawn_character() const {
-        return drawn_;
-    }
     [[nodiscard]] sim::CharacterId get_character_id() const {
         return character_id_;
     }

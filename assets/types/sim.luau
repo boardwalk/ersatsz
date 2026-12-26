@@ -111,7 +111,7 @@ export type Steps = {
 
 -- How the body of an object moves.
 export type Motion = {
-    -- Along the ground, in metres a second.
+    -- Along the ground, in metres a second. Against a wall it is zero.
     read speed: number,
     -- Up, in metres a second.
     read rise: number,

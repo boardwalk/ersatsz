@@ -23,18 +23,24 @@ public:
     // Call after every tick.
     void update(const sim::Simulation& simulation);
 
-    // Returns nothing for an object that is held, unknown or without a look.
+    // Null for an object that is held, unknown or without a look.
     [[nodiscard]] const sim::Look* find_look(sim::ObjectId object) const;
 
-    // Returns null for an object without a body.
+    // In metres a second along the ground. Unlike its velocity, walls slow it down.
+    [[nodiscard]] float find_speed(sim::ObjectId object) const;
+
     [[nodiscard]] const std::vector<sim::Animation>* find_animations(sim::ObjectId object) const;
 
 private:
     sim::Kinds kinds_;
     sim::Answers<std::optional<sim::Look>> looks_{&sim::Kind::get_look};
     sim::Answers<std::vector<sim::Animation>, sim::Values> animations_{&sim::Kind::get_animations};
-    // Since when each body is off the ground, in ticks.
-    std::map<sim::ObjectId, int> air_ticks_;
+    struct Movement {
+        world::Position feet;
+        float speed = 0.0F;
+        int air_ticks = 0; // since it left the ground
+    };
+    std::map<sim::ObjectId, Movement> movements_;
 };
 
 // The body of a model is where it was in one of these.
@@ -53,7 +59,10 @@ create_look_instances(const StageState& state, sim::ObjectId object, const world
 void add_motion(std::vector<render::Instance>& instances,
                 const std::vector<render::Instance>& last_frame);
 
-// Marks the object that the player would use.
+// Removes the boxes that are behind the plane as a whole.
+void remove_parts_behind(std::vector<render::Instance>& instances,
+                         const render::View::Plane& plane);
+
 void brighten(std::vector<render::Instance>& instances);
 
 } // namespace client
