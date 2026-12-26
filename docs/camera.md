@@ -15,7 +15,7 @@ The camera's movement (`camera_rig.h`, `camera_world.h`):
 | Part | Taken? |
 |---|---|
 | Critically damped spring, set by its half-life, and exact for a goal that moves in a straight line during a frame | Yes, as `ease::Spring`. The version that overshoots was left out, because only the drone used it. |
-| Moving in for walls, and looking ahead for them | From 2026-12-21 to 2026-12-26. Now the camera has weight instead, and only the looking ahead is left. See Walls. |
+| Moving in for walls, and looking ahead for them | Yes, looking further ahead and coming in more gently. See Walls. |
 | The drone (dead zones, lookahead, overshoot, pull-back, dip on landing, tow) | No. It is the old part of bzr's camera. |
 | The world rig: one framing for walking and one for running, blended by speed, on one spring | Yes |
 | A camera beside the shoulder | No. bzr's default is straight behind. |
@@ -100,7 +100,7 @@ Three numbers were adapted:
 
 When the character is about to go through a doorway, within the next 1.5 s at its current speed, the camera lines up with it. It moves straight behind the way through, with a half-life of 0.15 s, and its pitch keeps the eye between 0.5 and 2.5 m above the foot of the doorway. It lines up with the direction of the doorway and not with a line through its middle. So if the character enters off the middle, the camera goes through at the same distance from the middle, and stays inside the opening.
 
-The character goes through first. The camera is still on its own side then, and goes through the doorway by itself, whatever the character does next: it is pulled to a place 1 m past the middle of the doorway, with a half-life of 0.35 s, and crosses when its eye is within 0.2 m of the doorway. From 4 to 5 m away that takes about half a second. After that it moves behind the character as usual.
+The character goes through first. The camera is still on its own side then, and goes through the doorway by itself, whatever the character does next: its eye is pulled to a place 1 m past the middle of the doorway, with a half-life of 0.35 s, and crosses when it is within 0.2 m of the doorway. From 4 to 5 m away that takes about half a second. After that it returns to its usual place behind the character, with a half-life of 0.4 s. The view keeps its direction meanwhile. While the eye is on its way, walls do not hold it.
 
 Before 2026-12-26, the camera waited until the character had pulled it through, or until it lost sight of the character. If the character stopped right after the doorway and then walked back at the exit, neither happened, and the camera stayed behind for good.
 
@@ -112,37 +112,26 @@ One test by hand, walking straight in at 0, 0.6 and 0.9 m off the middle: the ey
 
 ## Walls
 
-The camera is a ball of 0.3 m with weight (`CameraBall`), since 2026-12-26. It has its own position and speed, it is pulled towards where it should be, and it slides along walls. It is only put somewhere at once at a cut, or if it has not seen the character for 0.6 s, for example because a door closed between them. `Seat::move_camera_ball` moves it, with `sim::Simulation::move_ball` and `measure_clear_distance`, which sweep a ball against the still bodies. The settings start with `wall_`.
+**A wall changes only the camera's distance, never the direction of the view.** The camera is always on the straight line from the character to where it wants to be. So the character keeps its place in the picture, and the view turns exactly as the player turns it. This is bzr's rule, and that of most games of this kind. `Seat::move_camera` measures the walls, and `FollowCamera::keep_out_of_walls` sets the distance with `ease::ReachLimiter`. The settings start with `wall_`.
 
-- **Where it should be.** A ball slides from the followed point on the character, 1.3 m up, towards the wanted position of the camera. Next to a wall it ends further along the wall. If the character cannot be seen from there, the place is in front of the wall on the straight line instead. Everything starts where the player is drawn, not where they are simulated, or the camera would shake at the tick rate next to a wall.
-- **The pull.** The ball is on a critically damped spring, with a half-life of 0.15 s when walls bring it closer (`wall_ease`) and 0.4 s on the way back (`wall_release`). The character carries the ball along, and the ball follows the camera's turns by its share of the wanted distance. So nothing lags when no wall is near, and a turn does not fling the ball past a character that is close to it.
-- **Looking ahead.** The same search is done from where the character will be in 0.35 s (`wall_ahead`), unless it is running into a wall. The closer of the two places counts.
-- **Corners.** If the ball loses sight of the character, it is pulled to where the character last was in sight, like on a string around the corner.
-- **The view.** The camera keeps its direction. It only turns, at most 150 degrees a second, if the character would otherwise be more than 15 degrees off the middle (`wall_turn`), or 9 degrees up or down.
-- **The aim.** The camera's aim decides which space it looks into. It is the point on the camera's line nearest to the wanted aim, at least 0.5 m ahead.
-- **Rising.** If a wall close behind the character leaves less than 1.5 m (`wall_rise_room`), the camera rises, in steps of 5 degrees up to 45 (`wall_rise_most`), by the least that gives enough room. If no step does, it uses the one with the most room. It rises with a half-life of 0.4 s and returns with 0.8 s. This is added to the player's pitch, so the pitch is unchanged after the wall.
-- **Fading.** The character fades out when the camera is within 0.5 m of it, and is invisible within 0.1 m, so that the camera never shows it from inside. Its shadow stays.
-- **At portals,** the ball goes through walls while the camera is on the other side from the character.
+- **The line.** A ball of 0.3 m (`wall_room`) is swept from the followed point on the character, 1.3 m up, to the wanted position. It starts where the player is drawn, not where they are simulated, or the camera would shake at the tick rate next to a wall.
+- **In and out.** If a wall is suddenly in the way, the camera is in front of it at once. It goes back out with a half-life of 0.4 s (`wall_release`).
+- **Looking ahead.** The same line is measured from where the character will be in 0.5 s (`wall_ahead`), and the camera comes in for what it finds with a half-life of 0.3 s (`wall_ease`). A character that runs into a wall is about to turn, so then it does not look ahead.
+- **Fading.** The character fades out when the camera is within 0.5 m of it, and is invisible within 0.1 m, so that the camera never shows it from inside. Its shadow stays. With the character right at a wall, the camera is at its head for a large part of a turn around it.
 
-Before, the camera was always on the straight line from the character, and a wall that touched the line put it in front of the wall at once. Measured on 23 minutes of the user's play on 2026-12-26, before and after:
+The looking ahead is gentle because most of its warnings are false: the character turns, or just misses the wall. In bzr it is 0.25 s ahead, with a half-life of 0.1 s, which made more quick moves than it prevented. Measured on 12 minutes of the user's running on 2026-12-26:
 
-| | Before | After |
+| | Faster than 12 m/s, times a minute | Over 0.3 m closer than walls need |
 |---|---|---|
-| Fastest | 337 m/s | 28 m/s |
-| Faster than 20 m/s | 10.4 times a minute | 0.7 |
-| Faster than 12 m/s | 17.3 times a minute | 9.2, mostly from the camera's own turning |
-| Within a metre of the character | 1.5% of the time | 0.1% |
-| Character hidden | almost never | 0.3% of the time, 0.4 s at the longest |
+| No looking ahead | 13.7 | 26% of the time |
+| bzr's: 0.25 s and 0.1 s | 17.7 | 41% |
+| 0.5 s and 0.1 s | 23.7 | 53% |
+| Now: 0.5 s and 0.3 s | 12.6 | 43% |
+| Now, with bzr's shorter distances | 9.9 | 33% |
 
-The price is that a corner can hide the character for a moment.
+Coming in only as fast as needed, from several moments ahead, was also tried. It was no better than this and needed more code.
 
-Things that were tried and were worse:
-
-1. Taking only the distance on the straight line as the place to go to. Beside a wall, the line touches the wall at a flat angle close to the character, so running along a wall brought the camera in onto the character.
-2. Letting the ball follow all of the camera's turning when it was close to the character. That threw it past the character.
-3. Always looking straight at the character. The view turned too fast when the ball was close.
-4. Waiting 0.2 to 0.4 s before coming in. The character was hidden twice as long.
-5. Sweeping through the point that the camera aims at, as bzr does through its shoulder point. The aim is on a spring, a metre or more behind the character, so the sweep hit corners that the character had just passed.
+**The ball with weight** was tried on 2026-12-26 and removed the same day. The camera was a ball on a spring that slid along walls, rose over the character, and turned the view to keep the character in the picture. It moved more slowly, but made the user feel seasick. When they stood at a wall and turned the camera, the view was up to 49 degrees from where they had steered, turned by itself at up to 180 degrees a second and tilted at up to 130, and the character slid out of the picture. The speed of the camera had been measured, but not if the view did what the player asked.
 
 Measurements in bzr:
 

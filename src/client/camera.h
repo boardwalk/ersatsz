@@ -1,7 +1,6 @@
 #pragma once
 
 #include "bindings/bindings.h"
-#include "client/camera_ball.h"
 #include "ease/ease.h"
 #include "render/scene.h"
 #include "world/level.h"
@@ -82,11 +81,12 @@ public:
 
     void update(const Subject& subject, float seconds);
 
-    // The final shot, from where the camera's ball is.
+    // The final shot, after walls have pulled the camera in.
     [[nodiscard]] Shot get_shot() const;
-    // Ignores walls. The second overrides the current raise, in radians.
-    [[nodiscard]] Shot get_unobstructed_shot() const;
-    [[nodiscard]] Shot get_raised_shot(float raised) const;
+    // Without walls and doorways.
+    [[nodiscard]] Shot get_usual_shot() const;
+    // Without walls.
+    [[nodiscard]] world::Position get_unobstructed_eye() const;
 
     // Wall checks start here, at the point on the character that it follows.
     [[nodiscard]] static world::Position get_pivot(const Subject& subject);
@@ -94,25 +94,14 @@ public:
     [[nodiscard]] static float get_wall_clearance();
     [[nodiscard]] static float get_wall_lookahead();
 
-    // The ball's move this frame, if there were no walls. `goal` is where it
-    // may go: the unobstructed eye, or in front of a wall.
-    [[nodiscard]] world::Vec3 calculate_move(const world::Position& goal, float seconds) const;
-    // The same on the way through a doorway.
-    [[nodiscard]] world::Vec3 calculate_pass(const world::Position& goal, float seconds) const;
-    // `at` is where walls let it go.
-    void finish_move(const world::Position& at, float seconds);
-    void put_ball_at(const world::Position& at);
-    [[nodiscard]] const world::Position& get_ball_position() const {
-        return ball_.get_position();
-    }
-
-    // Eases the pitch up by `raised` radians to see over a wall behind the
-    // character. Jumps there if `seconds` is 0.
-    void raise(float raised, float seconds);
-    [[nodiscard]] static float get_raise_clearance();
-    [[nodiscard]] static float get_max_raise();
-    // Puts the ball where the camera would be without walls.
+    // Changes only the distance. `free` and `ahead` are the clear distances
+    // from `from` to the unobstructed eye, now and after the lookahead.
+    void keep_out_of_walls(const world::Position& from, float free, float ahead, float seconds);
     void forget_walls();
+
+    // Pulls the eye away from its usual place, through a doorway, and back.
+    void move_through_doorway(const world::Position& goal, float seconds);
+    void move_back_from_doorway(float seconds);
 
     [[nodiscard]] float get_yaw() const {
         return yaw_;
@@ -144,8 +133,7 @@ public:
 private:
     void rotate(Rotation by);
     void rotate_to(float yaw);
-    [[nodiscard]] CameraBall::Anchor get_anchor() const;
-    void rotate_to_character(float seconds);
+    void finish_move(float seconds);
     void update_swing(float seconds);
     void update_tilt(const Subject& subject, float seconds);
     bool align_with_doorway(const Subject& subject, float seconds);
@@ -154,11 +142,17 @@ private:
 
     // The springs are relative to this nearby point, to keep the floats small.
     world::Position origin_;
-    CameraBall ball_;
-    ease::Spring raised_;
-    // Turns the view, in radians, when walls keep the ball aside.
-    ease::Spring aside_;
-    ease::Spring above_;
+    ease::ReachLimiter walls_;
+    std::optional<world::Position> wall_origin_;
+    float wall_scale_ = 1.0F;
+    // The eye's offset from its usual place, while and after it goes through a
+    // doorway.
+    ease::Spring strayed_east_;
+    ease::Spring strayed_up_;
+    ease::Spring strayed_south_;
+    // Of the last frame, in metres a second.
+    world::Position last_eye_;
+    world::Vec3 eye_speed_;
     world::Vec3 last_pivot_;
     float last_speed_ = 0.0F;
     // The smoothed pivot.

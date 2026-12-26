@@ -30,7 +30,7 @@
 - [No unused support](no-unused-support.md) — 2026-12-16: when a variant loses out, remove it everywhere, not just its switch
 - [Content is offered](content-is-offered.md) — 2026-12-16: placed content gives things to do, not an order; not strict about sequence; built with the planner 2026-12-22
 - [bzr camera source](bzr-camera-source.md) — the camera and settings to port live in /home/boardwalk/Code/bzr: files, branches, which defaults count
-- [Camera rework](camera-rework.md) — 2026-12-16: camera rebuilt from bzr's world rig with live Luau settings; decisions and order in docs/camera.md; all 7 steps built; 2026-12-26 the camera got weight (a ball that slides along walls) and is towed
+- [Camera rework](camera-rework.md) — 2026-12-16: camera rebuilt from bzr's world rig with live Luau settings; decisions and order in docs/camera.md; all 7 steps built; 2026-12-26 walls change only the distance, never the view (a ball with weight made the user seasick, removed); towed by the character
 - [Camera benchmark](camera-benchmark.md) — 2026-12-26: the camera must be good enough by itself for someone who only uses the left stick
 - [No development gates as checks](no-development-gates-as-checks.md) — 2026-12-16: measures used while building stay in the scratchpad; a permanent check must catch a real regression
 - [Draw between ticks](draw-between-ticks.md) — 2026-12-16: fixed tick stays, no 60 fps cap; seen-only things run per frame, simulated ones blended; `src/host` (was `src/game`) holds what ticks

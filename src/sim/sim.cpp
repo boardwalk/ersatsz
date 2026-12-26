@@ -245,11 +245,6 @@ public:
                length;
     }
 
-    [[nodiscard]] world::Position move_ball(const world::Position& from, world::Vec3 offset,
-                                            float radius) const {
-        return queries_.move_ball(from, offset, radius);
-    }
-
     // Portals stop it, because only bodies go through them.
     [[nodiscard]] std::optional<PathHit> find_path_hit(const world::Position& from,
                                                        world::Vec3 offset, float radius,
@@ -1381,11 +1376,6 @@ std::optional<float> Simulation::measure_ground_below(CharacterId id, const worl
 float Simulation::measure_clear_distance(CharacterId id, const world::Position& from,
                                          world::Vec3 offset, float radius) const {
     return state_->get_partition_of(id).measure_clear_distance(from, offset, radius);
-}
-
-world::Position Simulation::move_ball(CharacterId id, const world::Position& from,
-                                      world::Vec3 offset, float radius) const {
-    return state_->get_partition_of(id).move_ball(from, offset, radius);
 }
 
 Snapshot Simulation::save() const {

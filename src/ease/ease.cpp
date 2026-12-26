@@ -12,6 +12,27 @@ float ease_toward(float value, float target, float half_life, float seconds) {
     return target + ((value - target) * std::exp2(-seconds / half_life));
 }
 
+void ReachLimiter::reset() {
+    shortening_.reset(0.0F);
+    shortfall_ = 0.0F;
+    shortfall_ahead_ = 0.0F;
+}
+
+float ReachLimiter::update(float wanted, float free, float ahead, float seconds, float coming_in,
+                           float going_out) {
+    const float goal = std::max(shortfall_, shortfall_ahead_);
+    shortening_.step(goal, goal, goal > shortening_.value ? coming_in : going_out, seconds);
+    if (shortening_.value < shortfall_) {
+        shortening_.reset(shortfall_);
+    }
+    shortfall_ = std::max(0.0F, wanted - free);
+    shortfall_ahead_ = std::max(0.0F, wanted - ahead);
+    if (shortfall_ > shortening_.value) {
+        shortening_.reset(shortfall_);
+    }
+    return wanted - std::max(0.0F, shortening_.value);
+}
+
 void Spring::reset(float to) {
     value = to;
     speed = 0.0F;

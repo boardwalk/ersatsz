@@ -46,11 +46,6 @@ public:
                                                       const world::Position& from,
                                                       world::Vec3 offset, Targets targets) const;
 
-    // Moves a ball along `offset`, sliding along still bodies, and out of any
-    // that it starts in.
-    [[nodiscard]] world::Position move_ball(const world::Position& from, world::Vec3 offset,
-                                            float radius) const;
-
     struct BodyHit {
         float fraction = 1.0F;
         ObjectId body = 0;
