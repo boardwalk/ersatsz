@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <bit>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -17,6 +19,45 @@ namespace {
 // More seconds than a dungeon takes, so that the wish comes before the time.
 constexpr double kAlways = 1e5;
 constexpr double kSometimes = 1e3;
+
+// A room that looks like one of this many before it is a repeat that anyone notices.
+constexpr std::size_t kLast = 3;
+
+std::vector<SeenRoom> compare_rooms(const Map& map, const Route& route) {
+    const std::vector<Look> looks = gather_looks(map);
+    std::vector<SeenRoom> rooms;
+    Memory memory;
+    for (const std::int32_t space : find_spaces(map, route)) {
+        if (!std::cmp_less(space, map.room_count)) {
+            continue;
+        }
+        const auto room = static_cast<std::size_t>(space);
+        const Look& look = looks.at(room);
+        float from_last = std::numeric_limits<float>::infinity();
+        for (std::size_t back = 1; back <= std::min(kLast, rooms.size()); ++back) {
+            from_last =
+                std::min(from_last, measure_difference(look, rooms.at(rooms.size() - back).look));
+        }
+        const float difference = memory.add(look);
+        rooms.push_back({
+            .room = room,
+            .look = look,
+            .difference = difference,
+            .difference_from_last = from_last,
+        });
+    }
+    return rooms;
+}
+
+double measure_time_in_passages(const Map& map, const Route& route) {
+    double seconds = 0.0;
+    for (std::size_t step = 0; step < route.moves.size(); ++step) {
+        const std::int32_t space = map.spots.at(route.spots.at(step)).space;
+        seconds +=
+            std::cmp_less(space, map.room_count) ? 0.0 : double{route.moves.at(step).seconds};
+    }
+    return seconds;
+}
 
 } // namespace
 
@@ -51,6 +92,7 @@ Played play(const Map& map) {
     add_player("fighter", find_fighting_route(map));
     played.other_ways = choices.find_other_ways(*fastest);
     played.explored = choices.find_reachable();
+    played.rooms = compare_rooms(map, played.players.back().route);
     return played;
 }
 
@@ -93,6 +135,19 @@ std::vector<Measure> make_measures(const Map& map, const Played& played) {
         (greedy.traits.seconds - hurried.traits.seconds) /
             static_cast<double>(std::max(map.chest_count, std::size_t{1})));
     add("fighter: time to meet every baddie", "s", fighter.traits.seconds);
+    const auto count_rooms = [&](auto&& is_counted) {
+        return static_cast<double>(std::ranges::count_if(played.rooms, is_counted));
+    };
+    const auto rooms = static_cast<double>(played.rooms.size());
+    add("fighter: time spent in passages", "%",
+        get_share(measure_time_in_passages(map, fighter.route), fighter.traits.seconds));
+    add("rooms that look new", "%",
+        get_share(count_rooms([](const SeenRoom& each) { return each.difference >= kAlike; }),
+                  rooms));
+    add("rooms like one of the last three", "%",
+        get_share(
+            count_rooms([](const SeenRoom& each) { return each.difference_from_last < kAlike; }),
+            rooms));
     add("spots with no way out", "", static_cast<double>(played.explored.stuck_spots));
     return measures;
 }

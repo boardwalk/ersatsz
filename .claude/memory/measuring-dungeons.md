@@ -1,6 +1,6 @@
 ---
 name: measuring-dungeons
-description: "2026-12-25: instead of a story per dungeon, the user wants a tool that measures dungeons, then a new kind built from what it shows; choices count over a whole run, 5 seconds or more; variety interests them most; first part built as ersatsz-measure"
+description: "2026-12-25: instead of a story per dungeon, the user wants a tool that measures dungeons, then a new kind built from what it shows; choices count over a whole run, 5 seconds or more; variety interests them most; built as ersatsz-measure; pictures of the results wanted next"
 metadata:
   type: project
 ---
@@ -17,4 +17,8 @@ metadata:
 
 **Built the same day:** `tools/measure`, `ersatsz-measure` (docs/measuring-dungeons.md). First results, 100 seeds each: no crypt has a second way out (its plan is a tree apart from the barred tunnel); 24% of small dungeons do, and 7% one worth taking; falling into the pit costs at most 0.3 s; perfect play through a crypt is 78 s of running, not 7 minutes, because the fastest way enters 60% of the rooms and fights are not counted.
 
-**Next:** visual variety, inside a dungeon and over ten in a row; then the new kind. See [[reasons-for-dungeons]], [[dungeon-generation]], [[keep-it-forgiving]], [[no-development-gates-as-checks]].
+**Visual variety, built the same day** (`tools/measure/looks.*`): compares what is seen from all over each room; found the shared designs by itself. Rooms that look new, first to tenth dungeon in a row: small 66%, 21%, 5%, then about 0 to 6%; crypts 40%, 2%, 2%, 0%. About half the walking is in passages.
+
+**The user on the numbers:** likes them, but wants a way to see how dungeons perform, "much like taking before and after screenshots when doing rendering work": a heat map of paths, or visual variety from different points, and others not thought of yet.
+
+**Next:** pictures of the measures, to be agreed; then the new kind. See [[reasons-for-dungeons]], [[dungeon-generation]], [[keep-it-forgiving]], [[no-development-gates-as-checks]].

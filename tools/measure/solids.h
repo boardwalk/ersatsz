@@ -23,6 +23,7 @@ struct Solid {
 
 class Solids {
 public:
+    Solids() = default;
     explicit Solids(const world::Box& envelope);
 
     void add_pieces(const world::Level& level);
@@ -35,6 +36,8 @@ public:
     [[nodiscard]] bool is_free(std::int32_t x, std::int32_t z, float height) const;
     // Returns the highest top below a height, or -1.
     [[nodiscard]] float find_top_below(std::int32_t x, std::int32_t z, float height) const;
+    // Returns how far one can see along a direction of length 1, in cells.
+    [[nodiscard]] float measure_clear(world::Vec3 from, world::Vec3 way, float reach) const;
     // Checks the line between two points, in cells.
     [[nodiscard]] bool can_see(world::Vec3 from, world::Vec3 to) const;
 

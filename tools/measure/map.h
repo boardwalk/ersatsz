@@ -2,6 +2,7 @@
 
 #include "abilities.h"
 #include "dungeon/generator.h"
+#include "solids.h"
 #include "world/position.h"
 
 #include <cstddef>
@@ -52,6 +53,7 @@ struct Gift {
 struct Map {
     world::Cell base; // the envelope's lowest corner
     world::Cell size;
+    Solids solids;
     std::vector<Spot> spots;
     // The moves from spot i are those from first_move[i] to first_move[i + 1].
     std::vector<Move> moves;

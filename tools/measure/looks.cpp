@@ -1,0 +1,104 @@
+#include "looks.h"
+
+#include "solids.h"
+#include "world/position.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <numbers>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace measure {
+
+namespace {
+
+constexpr float kEyes = 3.0F; // cells
+constexpr float kFarthest = 64.0F;
+constexpr float kNearest = 1.0F;
+// Rooms can be turned by quarters, and keep the same spots with this.
+constexpr std::int32_t kEvery = 4; // cells
+constexpr std::array<float, kViewPitches> kPitches = {-50.0F, -20.0F, 0.0F, 20.0F, 50.0F};
+
+View gather_view(const Map& map, const Spot& spot) {
+    constexpr float kDegree = std::numbers::pi_v<float> / 180.0F;
+    const world::Vec3 eyes(static_cast<float>(spot.x), spot.height + kEyes,
+                           static_cast<float>(spot.z));
+    View view{};
+    for (std::size_t row = 0; row < kViewPitches; ++row) {
+        const float pitch = kPitches.at(row) * kDegree;
+        for (std::size_t yaw = 0; yaw < kViewYaws; ++yaw) {
+            // Halfway between the directions of the grid, so that none runs along a wall.
+            const float angle =
+                (static_cast<float>(yaw) + 0.5F) * 360.0F / static_cast<float>(kViewYaws) * kDegree;
+            const world::Vec3 way(std::cos(angle) * std::cos(pitch), std::sin(pitch),
+                                  std::sin(angle) * std::cos(pitch));
+            view.at((row * kViewYaws) + yaw) =
+                std::log2(std::max(map.solids.measure_clear(eyes, way, kFarthest), kNearest));
+        }
+    }
+    return view;
+}
+
+// Stops early once the difference is above `most`.
+float compare_turned(const View& a, const View& b, std::size_t turn, bool is_mirrored, float most) {
+    float total = 0.0F;
+    for (std::size_t row = 0; row < kViewPitches; ++row) {
+        for (std::size_t yaw = 0; yaw < kViewYaws; ++yaw) {
+            const std::size_t other =
+                is_mirrored ? (turn + kViewYaws - yaw) % kViewYaws : (turn + yaw) % kViewYaws;
+            total += std::abs(a[(row * kViewYaws) + yaw] - b[(row * kViewYaws) + other]);
+        }
+        if (total > most) {
+            break;
+        }
+    }
+    return total;
+}
+
+} // namespace
+
+std::vector<Look> gather_looks(const Map& map) {
+    std::vector<Look> looks(map.room_count);
+    for (const Spot& spot : map.spots) {
+        if (spot.space >= 0 && std::cmp_less(spot.space, map.room_count) && spot.x % kEvery == 0 &&
+            spot.z % kEvery == 0) {
+            looks.at(static_cast<std::size_t>(spot.space)).push_back(gather_view(map, spot));
+        }
+    }
+    return looks;
+}
+
+float measure_difference(const Look& room, const Look& other) {
+    float total = 0.0F;
+    for (const View& view : room) {
+        float nearest = std::numeric_limits<float>::max();
+        for (const View& each : other) {
+            for (std::size_t turn = 0; turn < kViewYaws; ++turn) {
+                nearest = std::min(nearest, compare_turned(view, each, turn, false, nearest));
+                nearest = std::min(nearest, compare_turned(view, each, turn, true, nearest));
+            }
+        }
+        total += nearest;
+    }
+    return room.empty() || other.empty()
+               ? 0.0F
+               : total / static_cast<float>(room.size() * std::tuple_size_v<View>);
+}
+
+float Memory::add(const Look& look) {
+    float nearest = std::numeric_limits<float>::infinity();
+    for (const Look& each : seen_) {
+        nearest = std::min(nearest, measure_difference(look, each));
+    }
+    if (nearest >= kAlike) {
+        seen_.push_back(look);
+    }
+    return nearest;
+}
+
+} // namespace measure

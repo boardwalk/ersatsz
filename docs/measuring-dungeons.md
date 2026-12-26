@@ -40,9 +40,21 @@ They all know the dungeon and make no mistakes, and fights take no time. So the 
 - **Worst missed jump** is the time that is lost by falling.
 - **Spots with no way out** can be reached, but the exit can no longer be reached from them. There should be none.
 
+## How rooms look
+
+A look is made of views from all over a room, 2 m apart. Each view is how far one can see in 80 directions. To compare two rooms, the tool takes each view of the one, finds the most similar view of the other, however that is turned or mirrored, and takes the average difference. A difference of 1 means that distances differ by a factor of 2.
+
+Rooms look alike below 0.15. On the present rooms, two of the same design differ by up to 0.15, mostly less than 0.06, and two of different designs almost always by more. The exception is right: the last room `dais` is a plain room with a small step. So only near copies count as alike, and a small change is enough for a room to look new.
+
+- **Rooms that look new** are unlike every room before them, in the order that the fighter enters them.
+- **Rooms like one of the last three** are the repeats that anyone notices.
+- **Over ten dungeons in a row** is the share of rooms that still look new to someone who has played the ones before. It is an average over the seeds, ten at a time.
+- **Time spent in passages** is separate, because passages all look much the same.
+
+This is a floor, not something to have as much of as possible. It says nothing about what there is to do in a room, and it does not see colours, baddies or objects that are not solid.
+
 ## Not measured yet
 
-- **Variety:** how much rooms look alike, inside one dungeon and over ten in a row. It should be a floor, not something to have as much of as possible.
 - Loops, going back over the same ground, and what can be seen from where.
 - **Difficulty.** The tool shows where the baddies and hard jumps are, not how hard they are.
 - If a reward is worth its risk, because coins cannot buy anything yet.

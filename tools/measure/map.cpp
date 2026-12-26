@@ -1,6 +1,5 @@
 #include "map.h"
 
-#include "solids.h"
 #include "world/level.h"
 #include "world/spaces.h"
 
@@ -73,15 +72,16 @@ class MapMaker {
 public:
     MapMaker(const dungeon::GeneratedDungeon& made, const world::Box& envelope,
              const Abilities& abilities)
-        : level_(made.level), envelope_(envelope), abilities_(abilities), solids_(envelope) {
+        : level_(made.level), envelope_(envelope), abilities_(abilities) {
         map_.base = envelope.low;
         map_.size = envelope.size;
+        map_.solids = Solids(envelope);
         map_.room_count = made.room_names.size();
         map_.space_count = level_.spaces.size() - level_.open_space_count;
     }
 
     Map make() {
-        solids_.add_pieces(level_);
+        map_.solids.add_pieces(level_);
         read_objects();
         add_spots();
         describe_spots();
@@ -143,7 +143,7 @@ private:
             }
             const auto* box = find_value<world::Vec3>(object, "box");
             if (box != nullptr) {
-                solids_.add_box(place, *box * 2.0F);
+                map_.solids.add_box(place, *box * 2.0F);
             }
             if (box != nullptr && object.kind == "chest") {
                 chests_.push_back(place + world::Vec3(box->x, 0.0F, box->z));
@@ -170,7 +170,7 @@ private:
         map_.first_spot.push_back(0);
         for (std::int32_t z = 0; z <= envelope_.size.z; ++z) {
             for (std::int32_t x = 0; x <= envelope_.size.x; ++x) {
-                for (const float height : solids_.find_floors(x, z)) {
+                for (const float height : map_.solids.find_floors(x, z)) {
                     map_.spots.push_back({.x = x, .z = z, .height = height});
                 }
                 map_.first_spot.push_back(static_cast<SpotIndex>(map_.spots.size()));
@@ -291,10 +291,10 @@ private:
         for (const Offset by : kBeside) {
             const std::int32_t x = spot.x + by.x;
             const std::int32_t z = spot.z + by.z;
-            if (find_step(spot, by) || !solids_.is_free(x, z, spot.height)) {
+            if (find_step(spot, by) || !map_.solids.is_free(x, z, spot.height)) {
                 continue;
             }
-            const float top = solids_.find_top_below(x, z, spot.height);
+            const float top = map_.solids.find_top_below(x, z, spot.height);
             const std::optional<SpotIndex> to = find_spot(x, z, top, 0.1F);
             if (to) {
                 const float walk = get_length(by) * world::kCellSize / abilities_.run_speed;
@@ -337,16 +337,17 @@ private:
             const float height =
                 from.height + (abilities_.get_arc_height(along) / world::kCellSize);
             if (find_door(static_cast<float>(x), static_cast<float>(z), from.height) >= 0 ||
-                (!solids_.is_free(x, z, height) && !solids_.is_free(x, z, least))) {
+                (!map_.solids.is_free(x, z, height) && !map_.solids.is_free(x, z, least))) {
                 return false;
             }
         }
         // Nothing may be in the way of the fall at the end.
         const float arc =
             from.height + (abilities_.get_arc_height(length * world::kCellSize) / world::kCellSize);
-        const float falls_from = solids_.is_free(to.x, to.z, arc) ? std::max(arc, least) : least;
-        return solids_.is_free(to.x, to.z, falls_from) &&
-               solids_.find_top_below(to.x, to.z, falls_from) <= to.height + 0.1F;
+        const float falls_from =
+            map_.solids.is_free(to.x, to.z, arc) ? std::max(arc, least) : least;
+        return map_.solids.is_free(to.x, to.z, falls_from) &&
+               map_.solids.find_top_below(to.x, to.z, falls_from) <= to.height + 0.1F;
     }
 
     // Only jumps from edge to edge count, because the others are as good as walking.
@@ -357,11 +358,12 @@ private:
         const Offset ahead = find_direction(by);
         const Offset back(-ahead.x, -ahead.z);
         if (find_step(from, ahead) || find_step(to, back) ||
-            (rise < 0.0F && !solids_.is_free(to.x + back.x, to.z + back.z, to.height))) {
+            (rise < 0.0F && !map_.solids.is_free(to.x + back.x, to.z + back.z, to.height))) {
             return std::nullopt;
         }
         // Next to a wall, the ground goes on for as far as the wall.
-        const bool is_at_wall = !solids_.is_free(from.x + ahead.x, from.z + ahead.z, from.height);
+        const bool is_at_wall =
+            !map_.solids.is_free(from.x + ahead.x, from.z + ahead.z, from.height);
         const float distance = get_length(by) * world::kCellSize;
         const float gap = is_at_wall
                               ? std::max(distance - (get_length(ahead) * world::kCellSize), 0.0F)
@@ -487,7 +489,7 @@ private:
             const world::Vec3 way = body - eyes;
             const bool is_near =
                 (way.x * way.x) + (way.y * way.y) + (way.z * way.z) <= kSight * kSight;
-            if (is_near && solids_.can_see(eyes, body) && !is_door_between(eyes, body)) {
+            if (is_near && map_.solids.can_see(eyes, body) && !is_door_between(eyes, body)) {
                 (struck.at(index) != 0 ? spot.danger : spot.above) |= Baddies{1} << baddie;
             }
         }
@@ -496,7 +498,6 @@ private:
     const world::Level& level_;
     world::Box envelope_;
     const Abilities& abilities_;
-    Solids solids_;
     Map map_;
     std::vector<std::vector<Move>> moves_;
     std::vector<Door> doors_;

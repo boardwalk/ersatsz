@@ -1,6 +1,7 @@
 #pragma once
 
 #include "choices.h"
+#include "looks.h"
 #include "map.h"
 #include "routes.h"
 
@@ -20,11 +21,21 @@ struct Player {
     double apart = 0.0;
 };
 
+// A room, in the order that the fighter first enters them.
+struct SeenRoom {
+    std::size_t room = 0;
+    Look look;
+    // From the most similar room before it, and from the most similar of the last few.
+    float difference = 0.0F;
+    float difference_from_last = 0.0F;
+};
+
 struct Played {
     // The hurried one is first. Empty if the dungeon cannot be finished.
     std::vector<Player> players;
     std::vector<OtherWay> other_ways;
     Explored explored;
+    std::vector<SeenRoom> rooms;
 };
 
 [[nodiscard]] Played play(const Map& map);

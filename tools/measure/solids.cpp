@@ -157,21 +157,23 @@ bool Solids::is_solid(world::Vec3 at) const {
     return std::ranges::any_of(
         get_column(static_cast<std::int32_t>(x), static_cast<std::int32_t>(z)),
         [&](const Solid& solid) {
-            return solid.bottom < at.y &&
+            return solid.bottom <= at.y &&
                    at.y < world::interpolate_top(solid.tops, at.x - x, at.z - z);
         });
+}
+
+float Solids::measure_clear(world::Vec3 from, world::Vec3 way, float reach) const {
+    float along = kLookStep;
+    while (along < reach && !is_solid(from + (way * along))) {
+        along += kLookStep;
+    }
+    return std::min(along, reach);
 }
 
 bool Solids::can_see(world::Vec3 from, world::Vec3 to) const {
     const world::Vec3 way = to - from;
     const float length = std::sqrt((way.x * way.x) + (way.y * way.y) + (way.z * way.z));
-    const auto steps = static_cast<std::int32_t>(std::ceil(length / kLookStep));
-    for (std::int32_t step = 1; step < steps; ++step) {
-        if (is_solid(from + (way * (static_cast<float>(step) / static_cast<float>(steps))))) {
-            return false;
-        }
-    }
-    return true;
+    return length <= 0.0F || measure_clear(from, way * (1.0F / length), length) >= length;
 }
 
 } // namespace measure

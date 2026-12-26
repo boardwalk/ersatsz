@@ -13,6 +13,7 @@
 #include "work/work.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +21,7 @@
 #include <cstdlib>
 #include <exception>
 #include <format>
+#include <functional>
 #include <optional>
 #include <print>
 #include <string>
@@ -134,6 +136,41 @@ void print_summary(const std::string& kind, const std::vector<Measured>& dungeon
     }
 }
 
+// Plays the dungeons in rows of ten, and prints how many rooms still look new in the
+// first of a row, in the second, and so on.
+void print_new_rooms(const std::vector<Measured>& dungeons) {
+    constexpr std::size_t kInRow = 10;
+    using Counts = std::array<double, kInRow>;
+    std::vector<work::Task<Counts>> tasks;
+    for (std::size_t first = 0; first + kInRow <= dungeons.size(); first += kInRow) {
+        tasks.push_back(work::start_task([&dungeons, first] {
+            Counts shares{};
+            measure::Memory memory;
+            for (std::size_t place = 0; place < kInRow; ++place) {
+                const std::vector<measure::SeenRoom>& rooms =
+                    dungeons.at(first + place).played.rooms;
+                const auto count = std::ranges::count_if(rooms, [&](const measure::SeenRoom& each) {
+                    return memory.add(each.look) >= measure::kAlike;
+                });
+                shares.at(place) = static_cast<double>(count) / static_cast<double>(rooms.size());
+            }
+            return shares;
+        }));
+    }
+    if (tasks.empty()) {
+        return;
+    }
+    Counts total{};
+    for (work::Task<Counts>& task : tasks) {
+        std::ranges::transform(total, task.take(), total.begin(), std::plus<>());
+    }
+    std::print("  rooms that look new, over ten dungeons in a row:");
+    for (const double share : total) {
+        std::print(" {:.0f}%", 100.0 * share / static_cast<double>(tasks.size()));
+    }
+    std::println("");
+}
+
 std::string describe_spaces(const Measured& measured, const measure::Route& route) {
     std::string text;
     for (const std::int32_t space : measure::find_spaces(measured.map, route)) {
@@ -168,6 +205,14 @@ void print_dungeon(const std::string& kind, const Measured& measured) {
         print_route(way.is_real ? "worth it" : "no better", way.traits);
         std::println("{:>10}{}", "", describe_spaces(measured, way.route));
     }
+    std::println(
+        "\nrooms in the order of the fighter, and how much each differs from those before");
+    for (const measure::SeenRoom& each : measured.played.rooms) {
+        std::println("  {:<12}{:>6.2f}{}",
+                     std::format("{} {}", measured.made.room_names.at(each.room), each.room + 1),
+                     each.difference,
+                     each.difference < measure::kAlike ? "  looks like one before" : "");
+    }
     print_summary(kind, {measured});
 }
 
@@ -201,6 +246,7 @@ void measure_kind(const std::string& kind, const Options& options,
     }
     if (!dungeons.empty()) {
         print_summary(kind, dungeons);
+        print_new_rooms(dungeons);
     }
     if (!impossible.empty()) {
         std::println("{}: these seeds cannot be finished:{}", kind, impossible);
