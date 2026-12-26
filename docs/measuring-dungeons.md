@@ -53,6 +53,20 @@ Rooms look alike below 0.15. On the present rooms, two of the same design differ
 
 This is a floor, not something to have as much of as possible. It says nothing about what there is to do in a room, and it does not see colours, baddies or objects that are not solid.
 
+## Pictures
+
+    ersatsz-measure --page now.html
+    ersatsz-measure --page after.html --before now.html
+
+The first writes a web page that holds everything it shows. The second compares the dungeons with those in an older page, so make a page before a change to the generator and one after it.
+
+- **Seen from above** has the first 20 seeds of a kind, with all their floors on top of each other. Enlarge one to see each floor, and its own measures.
+- **Paths** colours each spot by how many of the five players come by. One dark line means that there is nothing to choose, and grey rooms are ones that nobody needs. One player can be shown alone.
+- **Newness** colours each spot by how different its view is from all that was seen before it, inside the dungeon or also in the dungeons with lower seeds. Grey is a copy. This is for single views, so a corner can be new in a room that is not.
+- **Measures** has the spread of each one. A comparison only uses the seeds that can be finished both before and after, because losing the hard ones would look like an improvement. It also counts how many seeds went up and down.
+
+Not drawn yet: where baddies can reach the player, where they can be shot safely, and how open each spot is.
+
 ## Not measured yet
 
 - Loops, going back over the same ground, and what can be seen from where.

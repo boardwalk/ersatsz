@@ -10,7 +10,6 @@
 #include <limits>
 #include <numbers>
 #include <tuple>
-#include <utility>
 #include <vector>
 
 namespace measure {
@@ -60,14 +59,27 @@ float compare_turned(const View& a, const View& b, std::size_t turn, bool is_mir
     return total;
 }
 
+// Returns the difference between a view and the most similar one, times its size.
+float find_nearest(const View& view, const Look& look, float most) {
+    for (const View& each : look.views) {
+        for (std::size_t turn = 0; turn < kViewYaws; ++turn) {
+            most = std::min(most, compare_turned(view, each, turn, false, most));
+            most = std::min(most, compare_turned(view, each, turn, true, most));
+        }
+    }
+    return most;
+}
+
 } // namespace
 
 std::vector<Look> gather_looks(const Map& map) {
-    std::vector<Look> looks(map.room_count);
-    for (const Spot& spot : map.spots) {
-        if (spot.space >= 0 && std::cmp_less(spot.space, map.room_count) && spot.x % kEvery == 0 &&
-            spot.z % kEvery == 0) {
-            looks.at(static_cast<std::size_t>(spot.space)).push_back(gather_view(map, spot));
+    std::vector<Look> looks(map.space_count);
+    for (SpotIndex index = 0; index < map.spots.size(); ++index) {
+        const Spot& spot = map.spots.at(index);
+        if (spot.space >= 0 && spot.x % kEvery == 0 && spot.z % kEvery == 0) {
+            Look& look = looks.at(static_cast<std::size_t>(spot.space));
+            look.views.push_back(gather_view(map, spot));
+            look.spots.push_back(index);
         }
     }
     return looks;
@@ -75,19 +87,12 @@ std::vector<Look> gather_looks(const Map& map) {
 
 float measure_difference(const Look& room, const Look& other) {
     float total = 0.0F;
-    for (const View& view : room) {
-        float nearest = std::numeric_limits<float>::max();
-        for (const View& each : other) {
-            for (std::size_t turn = 0; turn < kViewYaws; ++turn) {
-                nearest = std::min(nearest, compare_turned(view, each, turn, false, nearest));
-                nearest = std::min(nearest, compare_turned(view, each, turn, true, nearest));
-            }
-        }
-        total += nearest;
+    for (const View& view : room.views) {
+        total += find_nearest(view, other, std::numeric_limits<float>::max());
     }
-    return room.empty() || other.empty()
+    return room.views.empty() || other.views.empty()
                ? 0.0F
-               : total / static_cast<float>(room.size() * std::tuple_size_v<View>);
+               : total / static_cast<float>(room.views.size() * std::tuple_size_v<View>);
 }
 
 float Memory::add(const Look& look) {
@@ -99,6 +104,14 @@ float Memory::add(const Look& look) {
         seen_.push_back(look);
     }
     return nearest;
+}
+
+float Memory::compare(const View& view) const {
+    float nearest = std::numeric_limits<float>::infinity();
+    for (const Look& each : seen_) {
+        nearest = find_nearest(view, each, nearest);
+    }
+    return nearest / static_cast<float>(std::tuple_size_v<View>);
 }
 
 } // namespace measure

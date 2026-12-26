@@ -17,13 +17,17 @@ constexpr std::size_t kViewPitches = 5;
 using View = std::array<float, kViewYaws * kViewPitches>;
 
 // The views from all over a room or passage.
-using Look = std::vector<View>;
+struct Look {
+    std::vector<View> views;
+    // The spot of each view.
+    std::vector<SpotIndex> spots;
+};
 
 // Rooms that differ less than this look alike. Two with the same design differ by up
 // to 0.15, because of their doorways, and two with different ones by more.
 constexpr float kAlike = 0.15F;
 
-// One for each room, in the order of the level.
+// One for each room and passage, in the order of the level.
 [[nodiscard]] std::vector<Look> gather_looks(const Map& map);
 
 // Returns how much a room differs from the nearest thing to it in another one,
@@ -36,6 +40,8 @@ public:
     // Returns the difference from the most similar look before it, or infinity for the
     // first one. Only keeps looks that are new, because the others add nothing.
     float add(const Look& look);
+    // Returns the difference from the most similar view, or infinity without any.
+    [[nodiscard]] float compare(const View& view) const;
 
 private:
     std::vector<Look> seen_;

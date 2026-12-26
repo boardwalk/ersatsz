@@ -1,6 +1,6 @@
 ---
 name: measuring-dungeons
-description: "2026-12-25: instead of a story per dungeon, the user wants a tool that measures dungeons, then a new kind built from what it shows; choices count over a whole run, 5 seconds or more; variety interests them most; built as ersatsz-measure; pictures of the results wanted next"
+description: "2026-12-25: instead of a story per dungeon, the user wants a tool that measures dungeons, then a new kind built from what it shows; choices count over a whole run, 5 seconds or more; variety interests them most; built as ersatsz-measure; with a web page of pictures to compare before and after"
 metadata:
   type: project
 ---
@@ -21,4 +21,6 @@ metadata:
 
 **The user on the numbers:** likes them, but wants a way to see how dungeons perform, "much like taking before and after screenshots when doing rendering work": a heat map of paths, or visual variety from different points, and others not thought of yet.
 
-**Next:** pictures of the measures, to be agreed; then the new kind. See [[reasons-for-dungeons]], [[dungeon-generation]], [[keep-it-forgiving]], [[no-development-gates-as-checks]].
+**Pictures, agreed and built the same day** (`tools/measure/page.*`, `--page FILE`, `--before FILE`): one web page with paths, newness, measures, and before and after for the same seeds. Danger and openness were proposed as later layers. To look at a page by hand: `firefox --headless --no-remote --profile <scratch folder> --screenshot`; the part after `#` picks what is shown (`kind=crypt&layer=later&seed=3`).
+
+**Next:** the new kind of dungeon and more room shapes, with a page made before each change. See [[reasons-for-dungeons]], [[dungeon-generation]], [[keep-it-forgiving]], [[no-development-gates-as-checks]].

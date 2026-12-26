@@ -3,17 +3,16 @@
 // explains the measures.
 
 #include "abilities.h"
-#include "dungeon/first.h"
 #include "dungeon/generator.h"
+#include "files/files.h"
 #include "map.h"
+#include "page.h"
 #include "physics/runtime.h"
 #include "players.h"
+#include "results.h"
 #include "sim/sim.h"
-#include "walk.h"
-#include "work/work.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -21,9 +20,9 @@
 #include <cstdlib>
 #include <exception>
 #include <format>
-#include <functional>
 #include <optional>
 #include <print>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -36,13 +35,20 @@ struct Options {
     std::uint64_t seeds = 100;
     std::optional<std::uint64_t> seed;
     bool walks = false;
+    // Files, or empty.
+    std::string page;
+    std::string before;
 };
+
+using measure::Measured;
 
 const char* const kUsage = "usage: ersatsz-measure [options]\n"
                            "  --kind NAME   only this kind of dungeon\n"
                            "  --seeds N     measure seeds 1 to N (100)\n"
                            "  --seed N      describe one dungeon instead\n"
-                           "  --walk        also follow every route in the real simulation\n";
+                           "  --walk        also follow every route in the real simulation\n"
+                           "  --page FILE   write a web page with pictures (FILE.html)\n"
+                           "  --before FILE compare with an older page in the new one\n";
 
 std::optional<Options> parse_options(const std::vector<std::string_view>& arguments) {
     Options options;
@@ -63,38 +69,17 @@ std::optional<Options> parse_options(const std::vector<std::string_view>& argume
             options.seeds = std::max(std::strtoull(value.c_str(), nullptr, 10), 1ULL);
         } else if (name == "--seed") {
             options.seed = std::strtoull(value.c_str(), nullptr, 10);
+        } else if (name == "--page") {
+            options.page = value;
+        } else if (name == "--before") {
+            options.before = value;
         } else {
             return std::nullopt;
         }
     }
-    return options;
-}
-
-struct Measured {
-    std::uint64_t seed = 0;
-    dungeon::GeneratedDungeon made;
-    measure::Map map;
-    measure::Played played;
-    // For each player, if asked for.
-    std::vector<measure::Walked> walks;
-};
-
-Measured measure_dungeon(const std::string& kind, std::uint64_t seed,
-                         const measure::Abilities& abilities, bool walks) {
-    const world::Box envelope = dungeon::make_envelope(kind, dungeon::kFirstDungeonBase);
-    Measured measured;
-    measured.seed = seed;
-    measured.made = dungeon::generate_dungeon(kind, seed, envelope);
-    measured.map = measure::make_map(measured.made, envelope, abilities);
-    measured.played = measure::play(measured.map);
-    if (walks) {
-        measured.walks.reserve(measured.played.players.size());
-        for (const measure::Player& player : measured.played.players) {
-            measured.walks.push_back(
-                measure::walk_route(measured.made.level, measured.map, player.route));
-        }
-    }
-    return measured;
+    const bool is_page_wrong =
+        options.page.empty() ? !options.before.empty() : options.seed.has_value();
+    return is_page_wrong ? std::nullopt : std::optional(options);
 }
 
 void print_walks(const Measured& measured) {
@@ -134,41 +119,6 @@ void print_summary(const std::string& kind, const std::vector<Measured>& dungeon
                      show(values.front()), values.at(values.size() / 2).first, show(values.back()),
                      100.0 * not_zero / static_cast<double>(values.size()));
     }
-}
-
-// Plays the dungeons in rows of ten, and prints how many rooms still look new in the
-// first of a row, in the second, and so on.
-void print_new_rooms(const std::vector<Measured>& dungeons) {
-    constexpr std::size_t kInRow = 10;
-    using Counts = std::array<double, kInRow>;
-    std::vector<work::Task<Counts>> tasks;
-    for (std::size_t first = 0; first + kInRow <= dungeons.size(); first += kInRow) {
-        tasks.push_back(work::start_task([&dungeons, first] {
-            Counts shares{};
-            measure::Memory memory;
-            for (std::size_t place = 0; place < kInRow; ++place) {
-                const std::vector<measure::SeenRoom>& rooms =
-                    dungeons.at(first + place).played.rooms;
-                const auto count = std::ranges::count_if(rooms, [&](const measure::SeenRoom& each) {
-                    return memory.add(each.look) >= measure::kAlike;
-                });
-                shares.at(place) = static_cast<double>(count) / static_cast<double>(rooms.size());
-            }
-            return shares;
-        }));
-    }
-    if (tasks.empty()) {
-        return;
-    }
-    Counts total{};
-    for (work::Task<Counts>& task : tasks) {
-        std::ranges::transform(total, task.take(), total.begin(), std::plus<>());
-    }
-    std::print("  rooms that look new, over ten dungeons in a row:");
-    for (const double share : total) {
-        std::print(" {:.0f}%", 100.0 * share / static_cast<double>(tasks.size()));
-    }
-    std::println("");
 }
 
 std::string describe_spaces(const Measured& measured, const measure::Route& route) {
@@ -216,44 +166,76 @@ void print_dungeon(const std::string& kind, const Measured& measured) {
     print_summary(kind, {measured});
 }
 
-void measure_kind(const std::string& kind, const Options& options,
-                  const measure::Abilities& abilities) {
-    if (options.seed) {
-        const Measured measured = measure_dungeon(kind, *options.seed, abilities, options.walks);
-        if (measured.played.players.empty()) {
-            std::println("{} {} cannot be finished", kind, measured.seed);
-            return;
+void print_results(const measure::Results& results) {
+    if (!results.dungeons.empty()) {
+        print_summary(results.kind, results.dungeons);
+    }
+    if (!results.new_in_row.empty()) {
+        std::print("  rooms that look new, over ten dungeons in a row:");
+        for (const double share : results.new_in_row) {
+            std::print(" {:.0f}%", 100.0 * share);
         }
-        print_dungeon(kind, measured);
-        print_walks(measured);
-        return;
+        std::println("");
     }
-    std::vector<work::Task<Measured>> tasks;
-    for (std::uint64_t seed = 1; seed <= options.seeds; ++seed) {
-        tasks.push_back(work::start_task([&kind, &abilities, seed, walks = options.walks] {
-            return measure_dungeon(kind, seed, abilities, walks);
-        }));
-    }
-    std::vector<Measured> dungeons;
-    std::string impossible;
-    for (work::Task<Measured>& task : tasks) {
-        Measured measured = task.take();
-        if (!measured.played.players.empty()) {
-            dungeons.push_back(std::move(measured));
-        } else {
-            impossible += std::format(" {}", measured.seed);
+    if (!results.impossible.empty()) {
+        std::print("{}: these seeds cannot be finished:", results.kind);
+        for (const std::uint64_t seed : results.impossible) {
+            std::print(" {}", seed);
         }
+        std::println("");
     }
-    if (!dungeons.empty()) {
-        print_summary(kind, dungeons);
-        print_new_rooms(dungeons);
-    }
-    if (!impossible.empty()) {
-        std::println("{}: these seeds cannot be finished:{}", kind, impossible);
-    }
-    for (const Measured& each : dungeons) {
+    for (const Measured& each : results.dungeons) {
         print_walks(each);
     }
+}
+
+void describe_one(const std::string& kind, std::uint64_t seed, const measure::Abilities& abilities,
+                  bool walks) {
+    const Measured measured = measure::measure_dungeon(kind, seed, abilities, walks);
+    if (measured.played.players.empty()) {
+        std::println("{} {} cannot be finished", kind, measured.seed);
+        return;
+    }
+    print_dungeon(kind, measured);
+    print_walks(measured);
+}
+
+// Returns nothing without a file.
+std::string read_before(const std::string& file) {
+    if (file.empty()) {
+        return {};
+    }
+    const std::optional<std::string> page = files::read(file);
+    std::optional<std::string> data = page ? measure::find_page_data(*page) : std::nullopt;
+    if (!data) {
+        throw std::runtime_error(file + " is not a page that this tool made");
+    }
+    return *std::move(data);
+}
+
+int run(const Options& options) {
+    // First, because the rest takes a while.
+    const std::string before = read_before(options.before);
+    const physics::Runtime physics;
+    const measure::Abilities abilities = measure::measure_abilities();
+    const std::vector<std::string> kinds =
+        options.kind.empty() ? dungeon::get_kind_names() : std::vector<std::string>{options.kind};
+    std::vector<measure::Results> all;
+    for (const std::string& kind : kinds) {
+        if (options.seed) {
+            describe_one(kind, *options.seed, abilities, options.walks);
+            continue;
+        }
+        all.push_back(measure::measure_kind(kind, options.seeds, abilities, options.walks));
+        print_results(all.back());
+    }
+    if (!options.page.empty()) {
+        if (!files::write(options.page, measure::make_page(all, before))) {
+            throw std::runtime_error("could not write " + options.page);
+        }
+        std::println("\nwrote {}", options.page);
+    }
+    return 0;
 }
 
 } // namespace
@@ -265,14 +247,7 @@ int main(int argc, char** argv) {
             std::print(stderr, "{}", kUsage);
             return 2;
         }
-        const physics::Runtime physics;
-        const measure::Abilities abilities = measure::measure_abilities();
-        const std::vector<std::string> kinds = options->kind.empty()
-                                                   ? dungeon::get_kind_names()
-                                                   : std::vector<std::string>{options->kind};
-        for (const std::string& kind : kinds) {
-            measure_kind(kind, *options, abilities);
-        }
+        return run(*options);
     } catch (const std::exception& error) {
         // std::println could throw.
         std::fputs("ersatsz-measure: ", stderr);
@@ -280,5 +255,4 @@ int main(int argc, char** argv) {
         std::fputc('\n', stderr);
         return 1;
     }
-    return 0;
 }

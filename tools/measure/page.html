@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dungeons</title>
+<style>
+:root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --text: #191919; --quiet: #666666;
+    --line: #e7e7e7; --axis: #c2c2c2; --ground: #dcdcdc; --wall: #8a8a8a;
+    --step-1: #84b9f3; --step-2: #519ced; --step-3: #257de0; --step-4: #1b64be; --step-5: #0e3d7e;
+    --now: #257de0; --before: #8a8a8a;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        color-scheme: dark;
+        --page: #0b0b0b; --surface: #191919; --text: #efefef; --quiet: #9c9c9c;
+        --line: #303030; --axis: #474747; --ground: #383838; --wall: #7a7a7a;
+        --step-1: #1757ac; --step-2: #2370cd; --step-3: #338ced; --step-4: #84b9f3; --step-5: #cce3fd;
+        --now: #338ced; --before: #8a8a8a;
+    }
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 20px 24px 60px; background: var(--page); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+h1 { font-size: 20px; margin: 0 0 12px; }
+h2 { font-size: 16px; margin: 28px 0 4px; }
+p { margin: 0 0 10px; color: var(--quiet); max-width: 75ch; }
+#controls { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 10px 0; background: var(--page); border-bottom: 1px solid var(--line); }
+label { color: var(--quiet); }
+select, button { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--axis); border-radius: 4px; padding: 3px 8px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 12px; color: var(--quiet); }
+.legend i { display: inline-block; width: 12px; height: 12px; margin-right: 5px; vertical-align: -1px; border-radius: 2px; }
+.legend b { color: var(--text); }
+#sheet { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; max-width: 100%; }
+.card header { display: flex; gap: 12px; align-items: baseline; margin-bottom: 6px; }
+.card header span { color: var(--quiet); }
+.card header button { margin-left: auto; padding: 0 8px; }
+.sides { display: flex; flex-wrap: wrap; gap: 20px; }
+.side > div { color: var(--quiet); }
+.floors { display: flex; flex-wrap: wrap; gap: 8px; }
+figure { margin: 0; }
+figcaption { color: var(--quiet); font-size: 12px; }
+canvas { display: block; }
+table { border-collapse: collapse; background: var(--surface); }
+th, td { padding: 4px 12px 4px 0; text-align: right; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; white-space: nowrap; }
+th { color: var(--quiet); font-weight: normal; }
+th:first-child, td:first-child { text-align: left; padding-left: 10px; }
+.scroll { overflow-x: auto; }
+svg { display: block; overflow: visible; }
+svg text { fill: var(--quiet); font-size: 12px; }
+#tip { position: fixed; z-index: 3; pointer-events: none; padding: 6px 9px; background: var(--surface); border: 1px solid var(--axis); border-radius: 4px; white-space: pre-line; }
+dialog { width: min(96vw, 1500px); max-height: 94vh; color: var(--text); background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; }
+dialog header { display: flex; justify-content: space-between; margin-bottom: 8px; }
+dialog header h2 { margin: 0; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Dungeons</h1>
+<div id="controls">
+    <label>Kind <select id="kind"></select></label>
+    <label>Picture <select id="layer">
+        <option value="paths">Paths</option>
+        <option value="fresh">Newness, inside each dungeon</option>
+        <option value="later">Newness, after the dungeons before it</option>
+    </select></label>
+    <label id="player-label">Player <select id="player"></select></label>
+</div>
+<p id="missing" hidden></p>
+<h2>Seen from above</h2>
+<p id="about"></p>
+<p>Here the floors lie on top of each other, and the higher ones hide the lower. Enlarge a dungeon to see each floor.</p>
+<div class="legend" id="legend"></div>
+<div id="sheet"></div>
+<h2>Measures</h2>
+<p id="measures-about"></p>
+<div class="legend" id="sides-legend" hidden>
+    <span><i style="background:var(--before)"></i>before</span><span><i style="background:var(--now)"></i>now</span>
+</div>
+<div class="scroll"><table id="measures"></table></div>
+<div id="row-part">
+    <h2>Rooms that look new, over ten dungeons in a row</h2>
+    <p>For someone who has played the ones before. Dungeons that cannot be finished are left out.</p>
+    <div class="scroll"><table id="row"></table></div>
+</div>
+<dialog id="large"><header><h2></h2><button>Close</button></header><div class="legend"></div><div class="content"></div></dialog>
+<div id="tip" hidden></div>
+
+<script type="application/json" id="now">
+
+</script>
+<script type="application/json" id="before">
+
+</script>
+<script>
+"use strict";
+
+const STOREY = 8; // cells
+const ALIKE = 15; // hundredths, as kAlike in looks.h
+const STEPS = ["--step-1", "--step-2", "--step-3", "--step-4", "--step-5"];
+const FRESH = [ALIKE, 25, 40, 60];
+const LETTERS = { in: "S", out: "E", key: "K", chest: "C" };
+
+const get = (id) => document.getElementById(id);
+const now = JSON.parse(get("now").textContent);
+const before = JSON.parse(get("before").textContent);
+const isCompared = before.length > 0;
+const state = { kind: now[0].kind, layer: "paths", player: "all", seed: "" };
+
+function make(name, text, parent) {
+    const element = document.createElement(name);
+    if (text !== undefined) element.textContent = text;
+    if (parent) parent.append(element);
+    return element;
+}
+
+function getColour(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function countBits(bits) {
+    let count = 0;
+    for (; bits; bits &= bits - 1) count += 1;
+    return count;
+}
+
+// Returns the number of a colour in STEPS, or -1 for plain ground.
+function chooseStep(dungeon, index) {
+    if (state.layer === "paths") {
+        const who = dungeon.who[index];
+        return state.player === "all" ? countBits(who) - 1 : (who >> Number(state.player)) & 1 ? 2 : -1;
+    }
+    const value = dungeon[state.layer][index];
+    const step = FRESH.filter((least) => value >= least).length - 1;
+    return step < 0 ? -1 : step + (step === 3 ? 1 : 0);
+}
+
+function nameSpace(dungeon, space) {
+    return space < dungeon.rooms.length ? `${dungeon.rooms[space]} ${space + 1}` : "passage";
+}
+
+// Puts every square on a floor. A whole room goes on the floor that most of it is on.
+function findFloors(dungeon) {
+    if (dungeon.floors) return dungeon.floors;
+    const votes = new Map();
+    dungeon.y.forEach((y, index) => {
+        const space = dungeon.space[index];
+        if (space >= dungeon.rooms.length) return;
+        if (!votes.has(space)) votes.set(space, new Map());
+        const floor = Math.round(y / STOREY);
+        votes.get(space).set(floor, (votes.get(space).get(floor) ?? 0) + 1);
+    });
+    const homes = new Map([...votes].map(([space, counts]) => [space, [...counts].sort((a, b) => b[1] - a[1])[0][0]]));
+    const floors = new Map();
+    const order = dungeon.y.map((_, index) => index).sort((a, b) => dungeon.y[a] - dungeon.y[b]);
+    for (const index of order) {
+        const floor = homes.get(dungeon.space[index]) ?? Math.round(dungeon.y[index] / STOREY);
+        if (!floors.has(floor)) floors.set(floor, new Map());
+        // Later ones are higher, and hide what is below them.
+        floors.get(floor).set(`${dungeon.x[index]},${dungeon.z[index]}`, index);
+    }
+    dungeon.floors = [...floors].sort((a, b) => a[0] - b[0]);
+    return dungeon.floors;
+}
+
+// Returns all the floors as one, with the higher ones on top.
+function stackFloors(dungeon) {
+    dungeon.stacked ??= new Map(findFloors(dungeon).flatMap(([, squares]) => [...squares]));
+    return dungeon.stacked;
+}
+
+function findBounds(dungeons) {
+    const all = (name) => dungeons.flatMap((each) => each[name]);
+    const [x, z] = [all("x"), all("z")];
+    // With room for the marks. An odd number puts the edges of squares on whole pixels.
+    return { x: Math.min(...x) - 9, z: Math.min(...z) - 9, right: Math.max(...x) + 9, end: Math.max(...z) + 9 };
+}
+
+function drawSquares(canvas, dungeon, squares, marks, bounds, scale) {
+    const ratio = window.devicePixelRatio || 1;
+    const [width, height] = [(bounds.right - bounds.x) * scale, (bounds.end - bounds.z) * scale];
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    const paint = canvas.getContext("2d");
+    paint.scale(ratio, ratio);
+    const colours = STEPS.map(getColour);
+    const ground = getColour("--ground");
+    const place = (x, z) => [(x - bounds.x) * scale, (z - bounds.z) * scale];
+    for (const index of squares.values()) {
+        const [x, z] = place(dungeon.x[index] - 1, dungeon.z[index] - 1);
+        paint.fillStyle = colours[chooseStep(dungeon, index)] ?? ground;
+        paint.fillRect(x, z, 2 * scale, 2 * scale);
+    }
+    // Lines round the rooms.
+    paint.strokeStyle = getColour("--wall");
+    paint.lineWidth = 1;
+    paint.beginPath();
+    for (const index of squares.values()) {
+        const space = dungeon.space[index];
+        if (space >= dungeon.rooms.length) continue;
+        for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+            const beside = squares.get(`${dungeon.x[index] + dx},${dungeon.z[index] + dz}`);
+            if (beside !== undefined && dungeon.space[beside] === space) continue;
+            const [x, z] = place(dungeon.x[index] + dx / 2, dungeon.z[index] + dz / 2);
+            const [along, across] = [dz ? scale : 0, dx ? scale : 0];
+            paint.moveTo(x - along, z - across);
+            paint.lineTo(x + along, z + across);
+        }
+    }
+    paint.stroke();
+    const size = scale >= 2 ? 8 : 6;
+    paint.textAlign = "center";
+    paint.textBaseline = "middle";
+    // The start and the exit come first in the list, and must not be hidden.
+    for (const mark of [...marks].reverse()) {
+        const [x, z] = place(mark.x, mark.z);
+        paint.beginPath();
+        paint.arc(x, z, size, 0, 2 * Math.PI);
+        paint.fillStyle = getColour("--surface");
+        paint.fill();
+        paint.strokeStyle = getColour("--text");
+        paint.stroke();
+        paint.fillStyle = getColour("--text");
+        paint.font = `${size * 1.4}px system-ui, sans-serif`;
+        paint.fillText(LETTERS[mark.name], x, z + 0.5);
+    }
+}
+
+// Objects lie a little above the ground, so they take the floor of the nearest square.
+function findMarkFloor(dungeon, mark) {
+    let [nearest, found] = [Infinity, -1];
+    for (const [floor, squares] of findFloors(dungeon)) {
+        for (const index of squares.values()) {
+            const away = Math.abs(dungeon.x[index] - mark.x) + Math.abs(dungeon.z[index] - mark.z) + Math.abs(dungeon.y[index] - mark.y);
+            if (away < nearest) [nearest, found] = [away, floor];
+        }
+    }
+    return found;
+}
+
+function describeSquare(dungeon, index, players) {
+    const who = players.filter((_, player) => (dungeon.who[index] >> player) & 1);
+    return [
+        nameSpace(dungeon, dungeon.space[index]),
+        `players: ${who.length === players.length ? "all" : who.join(", ") || "none"}`,
+        `newness in this dungeon: ${(dungeon.fresh[index] / 100).toFixed(2)}`,
+        `newness after those before: ${(dungeon.later[index] / 100).toFixed(2)}`,
+    ].join("\n");
+}
+
+function showTip(event, text) {
+    const tip = get("tip");
+    tip.hidden = !text;
+    if (!text) return;
+    // An open dialog hides everything outside it.
+    (get("large").open ? get("large") : document.body).append(tip);
+    tip.textContent = text;
+    tip.style.left = `${Math.min(event.clientX + 14, window.innerWidth - tip.offsetWidth - 8)}px`;
+    tip.style.top = `${Math.min(event.clientY + 14, window.innerHeight - tip.offsetHeight - 8)}px`;
+}
+
+function drawDungeon(parent, dungeon, players, bounds, scale, isLarge) {
+    const floors = make("div", undefined, parent);
+    floors.className = "floors";
+    const lowest = findFloors(dungeon)[0][0];
+    const pictures = isLarge
+        ? findFloors(dungeon).map(([floor, squares]) => ({
+            name: `floor ${floor - lowest + 1}`,
+            squares,
+            marks: dungeon.marks.filter((mark) => findMarkFloor(dungeon, mark) === floor),
+        }))
+        : [{ name: "", squares: stackFloors(dungeon), marks: dungeon.marks }];
+    for (const { name, squares, marks } of pictures) {
+        const figure = make("figure", undefined, floors);
+        const canvas = make("canvas", undefined, figure);
+        make("figcaption", name, figure);
+        drawSquares(canvas, dungeon, squares, marks, bounds, scale);
+        canvas.onpointermove = (event) => {
+            const box = canvas.getBoundingClientRect();
+            const snap = (from, start) => 2 * Math.round((from / scale + start) / 2);
+            const index = squares.get(`${snap(event.clientX - box.left, bounds.x)},${snap(event.clientY - box.top, bounds.z)}`);
+            showTip(event, index === undefined ? "" : describeSquare(dungeon, index, players));
+        };
+        canvas.onpointerleave = (event) => showTip(event, "");
+    }
+}
+
+function getKind(all) {
+    return all.find((each) => each.kind === state.kind);
+}
+
+function findPairs() {
+    const [present, past] = [getKind(now), getKind(before)];
+    const seeds = new Set([...(past?.dungeons ?? []), ...present.dungeons].map((each) => each.seed));
+    const find = (kind, seed) => kind?.dungeons.find((each) => each.seed === seed);
+    return [...seeds].sort((a, b) => a - b).map((seed) => ({ seed, past: find(past, seed), present: find(present, seed) }));
+}
+
+function drawPair(parent, pair, scale, isLarge) {
+    const sides = make("div", undefined, parent);
+    sides.className = "sides";
+    const bounds = findBounds([pair.past, pair.present].filter(Boolean));
+    const add = (name, dungeon, kind) => {
+        const side = make("div", undefined, sides);
+        side.className = "side";
+        if (isCompared) make("div", name, side);
+        if (dungeon) drawDungeon(side, dungeon, kind.players, bounds, scale, isLarge);
+        else make("div", "not there, or cannot be finished", side);
+    };
+    if (isCompared) add("before", pair.past, getKind(before));
+    add("now", pair.present, getKind(now));
+}
+
+function drawSheet() {
+    const sheet = get("sheet");
+    sheet.replaceChildren();
+    for (const pair of findPairs()) {
+        const card = make("div", undefined, sheet);
+        card.className = "card";
+        const header = make("header", undefined, card);
+        make("b", `seed ${pair.seed}`, header);
+        const rooms = (pair.present ?? pair.past).rooms.length;
+        make("span", `${rooms} rooms`, header);
+        const open = make("button", "Enlarge", header);
+        open.onclick = () => change({ seed: String(pair.seed) });
+        // A whole number of pixels for each square, so that no seams show.
+        drawPair(card, pair, (pair.present ?? pair.past).size[0] > 200 ? 1 : 1.5, false);
+    }
+}
+
+function drawLegend(legend) {
+    legend.replaceChildren();
+    const add = (colour, text) => {
+        const item = make("span", undefined, legend);
+        make("i", undefined, item).style.background = `var(${colour})`;
+        item.append(text);
+    };
+    const players = getKind(now).players;
+    if (state.layer !== "paths") {
+        add("--ground", `below ${ALIKE / 100}, a copy`);
+        FRESH.forEach((least, step) => {
+            const next = FRESH[step + 1];
+            add(STEPS[step === 3 ? 4 : step], next ? `${least / 100} to ${next / 100}` : `${least / 100} or more`);
+        });
+    } else if (state.player === "all") {
+        add("--ground", "nobody");
+        players.forEach((_, index) => add(STEPS[index], index === 0 ? "1 player" : `${index + 1}`));
+    } else {
+        add("--ground", "not on the way");
+        add(STEPS[2], players[Number(state.player)]);
+    }
+    for (const [letter, text] of [["S", "start"], ["E", "exit"], ["K", "key"], ["C", "chest"]]) {
+        const item = make("span", undefined, legend);
+        make("b", letter, item);
+        item.append(` ${text}`);
+    }
+}
+
+function findSpread(values) {
+    const sorted = [...values].sort((a, b) => a - b);
+    const at = (share) => sorted[Math.round(share * (sorted.length - 1))];
+    return { low: at(0), first: at(0.25), middle: at(0.5), last: at(0.75), high: at(1) };
+}
+
+const WIDTH = 260;
+
+// Draws a line from the lowest to the highest, a bar for the middle half, and a tick.
+function drawSpread(cell, spreads) {
+    const most = Math.max(...spreads.map(({ spread }) => spread.high), 1e-6);
+    const place = (value) => (value / most) * WIDTH;
+    const space = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(space, "svg");
+    svg.setAttribute("width", WIDTH);
+    svg.setAttribute("height", spreads.length * 14);
+    const add = (x, y, width, height, colour) => {
+        const box = document.createElementNS(space, "rect");
+        Object.entries({ x, y, width, height, rx: Math.min(height / 2, 2), fill: `var(${colour})` })
+            .forEach(([name, value]) => box.setAttribute(name, value));
+        svg.append(box);
+    };
+    spreads.forEach(({ spread, colour }, row) => {
+        const y = row * 14 + 7;
+        add(place(spread.low), y - 0.5, Math.max(place(spread.high) - place(spread.low), 1), 1, colour);
+        add(place(spread.first), y - 4, Math.max(place(spread.last) - place(spread.first), 2), 8, colour);
+        add(place(spread.middle) - 1.5, y - 6, 3, 12, "--text");
+    });
+    cell.append(svg);
+}
+
+function formatNumber(value) {
+    return value.toFixed(1);
+}
+
+function drawMeasures() {
+    const table = get("measures");
+    table.replaceChildren();
+    const [present, past] = [getKind(now), getKind(before)];
+    const head = make("tr", undefined, table);
+    const titles = isCompared
+        ? ["", "", "spread", "typical before", "typical now", "seeds up", "seeds down"]
+        : ["", "", "spread", "lowest", "typical", "highest"];
+    titles.forEach((title) => make("th", title, head));
+    // Only the seeds that both have, or losing the hard ones would look like a change.
+    const seeds = present.seeds.filter((seed) => !past || past.seeds.includes(seed));
+    const pick = (kind, values) => seeds.map((seed) => values[kind.seeds.indexOf(seed)]);
+    for (const measure of seeds.length > 0 ? present.measures : []) {
+        const row = make("tr", undefined, table);
+        make("td", measure.name, row);
+        make("td", measure.unit, row);
+        const cell = make("td", undefined, row);
+        const old = past?.measures.find((each) => each.name === measure.name);
+        const values = pick(present, measure.values);
+        const oldValues = old ? pick(past, old.values) : [];
+        const spread = findSpread(values);
+        const spreads = [{ spread, colour: "--now" }];
+        if (old) spreads.unshift({ spread: findSpread(oldValues), colour: "--before" });
+        drawSpread(cell, spreads);
+        const all = [...spreads].map(({ spread: each }, index) =>
+            `${old ? ["before", "now"][index] : "now"}: ${formatNumber(each.low)} to ${formatNumber(each.high)}, half between ${formatNumber(each.first)} and ${formatNumber(each.last)}`);
+        cell.onpointermove = (event) => showTip(event, all.join("\n"));
+        cell.onpointerleave = (event) => showTip(event, "");
+        if (!isCompared) {
+            [spread.low, spread.middle, spread.high].forEach((value) => make("td", formatNumber(value), row));
+            continue;
+        }
+        const up = oldValues.filter((value, index) => values[index] > value).length;
+        const down = oldValues.filter((value, index) => values[index] < value).length;
+        make("td", old ? formatNumber(spreads[0].spread.middle) : "", row);
+        make("td", formatNumber(spread.middle), row);
+        make("td", old ? up : "", row);
+        make("td", old ? down : "", row);
+    }
+    get("measures-about").textContent =
+        `${seeds.length} dungeons${past ? ", only those that can be finished both before and now" : ""}. The line goes from the lowest to the highest, the bar has the middle half, and the tick is the typical one. Every line starts at 0.`;
+}
+
+function drawRow() {
+    const table = get("row");
+    table.replaceChildren();
+    const kinds = [...(isCompared ? [["before", getKind(before)]] : []), ["now", getKind(now)]]
+        .filter(([, kind]) => kind?.row.length > 0);
+    get("row-part").hidden = kinds.length === 0;
+    if (kinds.length === 0) return;
+    const head = make("tr", undefined, table);
+    ["dungeon", ...kinds[0][1].row.map((_, index) => index + 1)].forEach((title) => make("th", title, head));
+    for (const [name, kind] of kinds) {
+        const row = make("tr", undefined, table);
+        make("td", name, row);
+        for (const share of kind.row) {
+            const cell = make("td", undefined, row);
+            const bar = make("div", undefined, cell);
+            bar.style.cssText = `height:60px;width:36px;margin-left:auto;background:linear-gradient(to top, var(--${name}) ${share * 100}%, transparent 0);border-bottom:1px solid var(--axis)`;
+            make("div", `${Math.round(share * 100)}%`, cell);
+        }
+    }
+}
+
+function drawLarge() {
+    const dialog = get("large");
+    const pair = findPairs().find((each) => String(each.seed) === state.seed);
+    if (!pair) {
+        if (dialog.open) dialog.close();
+        return;
+    }
+    dialog.querySelector("h2").textContent = `${state.kind}, seed ${pair.seed}`;
+    drawLegend(dialog.querySelector(".legend"));
+    const content = dialog.querySelector(".content");
+    content.replaceChildren();
+    drawPair(content, pair, 2, true);
+    const table = make("table", undefined, content);
+    table.style.marginTop = "16px";
+    const kinds = [...(isCompared ? [["before", getKind(before)]] : []), ["now", getKind(now)]].filter(([, kind]) => kind);
+    const head = make("tr", undefined, table);
+    ["", "", ...kinds.map(([name]) => (isCompared ? name : ""))].forEach((title) => make("th", title, head));
+    for (const measure of getKind(now).measures) {
+        const row = make("tr", undefined, table);
+        make("td", measure.name, row);
+        make("td", measure.unit, row);
+        for (const [, kind] of kinds) {
+            const value = kind.measures.find((each) => each.name === measure.name)?.values[kind.seeds.indexOf(pair.seed)];
+            make("td", value === undefined ? "" : formatNumber(value), row);
+        }
+    }
+    if (!dialog.open) dialog.showModal();
+}
+
+function describeLayer() {
+    if (state.layer === "paths") return "How many of the players come by. Grey squares are ones that nobody needs.";
+    const from = state.layer === "fresh" ? "in the same dungeon" : "in the same dungeon, or in one with a lower number";
+    return `How different the view from each spot is from everything seen before it ${from}, in the order that the fighter enters the rooms.`;
+}
+
+function draw() {
+    get("kind").value = state.kind;
+    get("layer").value = state.layer;
+    get("player").value = state.player;
+    get("player-label").hidden = state.layer !== "paths";
+    get("about").textContent = describeLayer();
+    const lost = [["before", getKind(before)], ["now", getKind(now)]].filter(([, kind]) => kind?.impossible.length > 0);
+    get("missing").hidden = lost.length === 0;
+    get("missing").textContent = lost.map(([name, kind]) => `Cannot be finished ${name}: seeds ${kind.impossible.join(", ")}.`).join(" ");
+    get("sides-legend").hidden = !isCompared;
+    drawLegend(get("legend"));
+    drawSheet();
+    drawMeasures();
+    drawRow();
+    drawLarge();
+}
+
+// The address keeps what is shown, so that loading a newer page shows the same.
+function change(changes) {
+    Object.assign(state, changes);
+    history.replaceState(null, "", `#${new URLSearchParams(state)}`);
+    if (Object.keys(changes).join() === "seed") drawLarge();
+    else draw();
+}
+
+for (const [name, value] of new URLSearchParams(location.hash.slice(1))) {
+    if (name in state) state[name] = value;
+}
+if (!getKind(now)) state.kind = now[0].kind;
+for (const { kind } of now) make("option", kind, get("kind"));
+make("option", "all", get("player")).value = "all";
+now[0].players.forEach((player, index) => (make("option", player, get("player")).value = index));
+for (const name of ["kind", "layer", "player"]) get(name).onchange = (event) => change({ [name]: event.target.value });
+get("large").querySelector("button").onclick = () => get("large").close();
+get("large").onclose = () => change({ seed: "" });
+matchMedia("(prefers-color-scheme: dark)").onchange = draw;
+draw();
+</script>
+</body>
+</html>
