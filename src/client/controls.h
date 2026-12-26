@@ -37,6 +37,9 @@ inline const bindings::Action kZoomOut(kWorldLayer, "zoom_out", bindings::Kind::
                                        {"mouse:wheel_down"}, "move the camera further away");
 inline const bindings::Action kJump(kWorldLayer, "jump", bindings::Kind::Button,
                                     {"pad:south", "key:space"}, "jump, or fly up");
+inline const bindings::Action kSprint(kWorldLayer, "sprint", bindings::Kind::Button,
+                                      {"pad:l3", "key:left_shift"},
+                                      "sprint until you stop, or press it again");
 inline const bindings::Action kUse(kWorldLayer, "use", bindings::Kind::Button,
                                    {"pad:west", "key:e"}, "use the object in front of you");
 // The character's script decides what each slot does.
@@ -74,8 +77,9 @@ inline const bindings::Action kOpenMap(kWorldLayer, "open_map", bindings::Kind::
 
 // The buttons whose state goes to the simulation under the action's name,
 // besides the push of kMove. The character's script reads them.
-inline const std::array<const bindings::Action*, 11> kCharacterButtons = {
-    &kJump, &kDown, &kUse, &kSlot1, &kSlot2, &kSlot3, &kSlot4, &kSlot5, &kSlot6, &kSlot7, &kSlot8,
+inline const std::array<const bindings::Action*, 12> kCharacterButtons = {
+    &kJump,  &kSprint, &kDown,  &kUse,   &kSlot1, &kSlot2,
+    &kSlot3, &kSlot4,  &kSlot5, &kSlot6, &kSlot7, &kSlot8,
 };
 
 // Actions not bound here fall through to the world's bindings.

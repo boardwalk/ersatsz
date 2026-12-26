@@ -30,6 +30,8 @@ type Character = movement.Moving & melee_attack.Attacking & ranged_attack.Attack
     steer_way: number?,
     steer_turned: number?,
     steer_angle: number?,
+    -- Ticks left at rest before the sprint ends, while it sprints.
+    sprint_left: number?,
 }
 type Self = types.Self<Character>
 
@@ -39,6 +41,10 @@ local NO_PUSH = vector.create(0, 0, 0)
 -- The stick keeps its direction on the ground while the camera turns by
 -- itself, until the stick changes direction by more than this.
 local STEER_AGAIN = math.rad(25)
+
+-- A stick that is flicked round is at rest for a moment, which does not end a
+-- sprint.
+local SPRINT_REST = 9 -- ticks: 0.15 seconds
 
 -- Distances to objects are from this far above the feet, in metres.
 local USE_FROM = 0.8
@@ -128,6 +134,23 @@ local function get_push(self: Self, sim: types.Sim): vector
     end
     local heading = way + (turned - start_turned) + wrap_angle(angle - start_angle)
     return vector.create(-math.sin(heading), 0, -math.cos(heading)) * math.min(length, 1)
+end
+
+-- Returns whether it sprints. The button starts and ends it, or is held when a push
+-- begins. Letting go of the stick ends it too.
+local function update_sprint(self: Self, sim: types.Sim, pushing: boolean, was_resting: boolean): boolean
+    local left = self.sprint_left
+    if sim:is_pressed(self, "sprint") then
+        left = if pushing and not left then SPRINT_REST else nil
+    elseif pushing and (left or was_resting and sim:is_held(self, "sprint")) then
+        left = SPRINT_REST
+    elseif left then
+        left = if left > 1 then left - 1 else nil
+    end
+    if self.sprint_left ~= left then
+        self.sprint_left = left
+    end
+    return left ~= nil
 end
 
 -- Returns the offset from the point that the character reaches from to the
@@ -239,6 +262,7 @@ local function step_dead(self: Self, sim: types.Sim)
         self.returns_at = now + DEAD_FOR
         self.heal_in = nil
         self.usable = nil
+        self.sprint_left = nil
         forget_steering(self)
         melee_attack.stop(self)
         ranged_attack.stop(self)
@@ -307,8 +331,11 @@ local character: types.Kind<Character> = {
         if faced and sim:is_pressed(self, "use") then
             sim:use(faced)
         end
+        local was_resting = self.steer_way == nil
+        local push = get_push(self, sim)
         movement.step(self, sim, {
-            push = get_push(self, sim),
+            push = push,
+            sprint = update_sprint(self, sim, push ~= NO_PUSH, was_resting),
             jump = sim:is_held(self, "jump"),
             jump_pressed = sim:is_pressed(self, "jump"),
             down = sim:is_held(self, "down"),

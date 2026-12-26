@@ -39,11 +39,14 @@ export type Wish = {
     jump_pressed: boolean,
     -- Held, to fly down.
     down: boolean,
+    -- Runs at SPRINT_SPEED, also through a jump.
+    sprint: boolean?,
 }
 
 local movement = {}
 
 movement.RUN_SPEED = 6 -- metres a second
+local SPRINT_SPEED = 9 -- metres a second
 local FLY_SPEED = 20 -- metres a second, each way
 local GROUND_PICK_UP = 50 -- metres a second squared, while speeding up
 local GROUND_BRAKE = 60 -- while stopping
@@ -143,8 +146,8 @@ function movement.step(self: types.Self<Moving>, sim: types.Sim, wish: Wish)
         change = if grounded then GROUND_PICK_UP else AIR_PICK_UP
     end
     local before = self.velocity
-    local along =
-        approach(vector.create(before.x, 0, before.z), push * movement.RUN_SPEED, change * seconds)
+    local speed = if wish.sprint then SPRINT_SPEED else movement.RUN_SPEED
+    local along = approach(vector.create(before.x, 0, before.z), push * speed, change * seconds)
 
     if grounded then
         ticks_on_ground = math.min(ticks_on_ground + 1, SAFE_TICKS)

@@ -8,3 +8,4 @@ Things that might be worth building. Known problems are in `issues.md`. Add idea
 - **More for developers to see while playing** (the user, 2026-12-24): the markers (`screen.markers`) are the first of it. Whole interfaces could show more when it is on, as the inventory does now for everybody.
 - **Messages on the screen for debugging** (the user, 2026-12-24), like the "spew box" in bzr: lines of text that stack up over the world and disappear after a few seconds.
 - **Prototypes for items** (the user, 2026-12-24): describe an item once, so that items are not made from scratch each time, and a change to the description changes every one that exists. For now, kinds and values are enough.
+- **Standing still to attack** (the user, 2026-12-26): an attack could hold the character in place while its animation plays, so that nobody can run and swing at once. For now, attacks work at any speed, also in a sprint. Later, if at all.

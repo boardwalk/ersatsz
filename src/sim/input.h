@@ -105,9 +105,9 @@ inline constexpr std::string_view kUseControl = "use";
 [[nodiscard]] inline Input make_sample_input() {
     Input input = make_push_input(0.5F, 0.5F);
     set_control(input, "camera", {0.5F, 0.5F, 0.5F});
-    constexpr std::array<std::string_view, 11> kButtons = {
-        "down",   "jump",   "use",    "slot_1", "slot_2", "slot_3",
-        "slot_4", "slot_5", "slot_6", "slot_7", "slot_8",
+    constexpr std::array<std::string_view, 12> kButtons = {
+        "sprint", "down",   "jump",   "use",    "slot_1", "slot_2",
+        "slot_3", "slot_4", "slot_5", "slot_6", "slot_7", "slot_8",
     };
     for (const std::string_view name : kButtons) {
         push_control(input, name);

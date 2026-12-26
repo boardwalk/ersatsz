@@ -80,6 +80,7 @@ All of these can be changed under Controls in the menu, or in `bindings.luau`.
 |---|---|---|
 | Move | WASD or arrow keys | left stick |
 | Jump, or fly up | Space | bottom face button |
+| Sprint, until you stop or press it again | left Shift | click the left stick |
 | Fly down | C | right face button |
 | Turn the camera | drag with the right button | right stick |
 | Zoom | wheel | |
