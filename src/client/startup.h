@@ -27,8 +27,8 @@ struct Options {
     bool map_land = false;
     bool open_map = false;
     std::string scene = "world";
-    // For the "made" scene. The kind is one in assets/dungeon/kinds.luau.
-    std::string dungeon = "dungeon";
+    // The kind of dungeon for the "made" scene, or nothing for the game's first kind.
+    std::optional<std::string> dungeon;
     std::uint64_t seed = 1;
     // The folder with the scripts of another game than the one in assets/.
     std::optional<std::string> game;

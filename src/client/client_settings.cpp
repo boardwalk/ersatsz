@@ -44,7 +44,7 @@ const settings::Choice<DebugView>
 const settings::Boolean
     kMarkers(kScreen, "markers", true,
              "mark places that nothing else shows with a cross: purple where a\n"
-             "portal leads, and red where baddies appear");
+             "portal leads, and red at an object that cannot be seen");
 const settings::Number
     kInterfaceScale(kInterfaceSection, "scale", 1.0F, 0.5F, 3.0F,
                     "the size of the interface; 1 is the size the screen asks for");

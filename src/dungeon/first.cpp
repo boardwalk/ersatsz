@@ -204,7 +204,6 @@ void add_circuit(Builder& builder) {
     builder.add_to_circuit({56.0F, -3.0F, 10.0F});
     builder.add_to_circuit({59.0F, -2.0F, 7.0F});
     builder.add_to_circuit({62.0F, -1.0F, 10.0F});
-    builder.get_level().positions_to_gold = builder.get_level().circuit.size();
 
     // Back through the tunnel and the pit.
     builder.add_to_circuit({62.0F, -4.0F, 14.0F});

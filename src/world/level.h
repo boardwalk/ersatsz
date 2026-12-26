@@ -77,7 +77,7 @@ constexpr float kPortalHeight = 3.0F;
                                      const Position& to);
 
 // An object that is in the level at the start. The script of its kind
-// (assets/kinds) gives its values their meaning.
+// gives its values their meaning.
 struct LevelObject {
     std::string kind;
     Position position;
@@ -96,10 +96,9 @@ struct Level {
     std::optional<Land> land;
     std::vector<LevelObject> objects;
     Position start;
-    // A walk from the start to the gold, and back by another way. Tests use it
-    // to check that the way is open.
+    // A walk from the start through the level and back. Tests use it to check that the
+    // way is open.
     std::vector<Position> circuit;
-    std::size_t positions_to_gold = 0;
 };
 
 [[nodiscard]] constexpr bool is_open_to_sky(const Level& level, std::size_t space) {

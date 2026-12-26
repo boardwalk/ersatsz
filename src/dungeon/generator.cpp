@@ -122,7 +122,6 @@ public:
         for (const world::Cell cell : interior.circuit) {
             level_.circuit.push_back(get_position(cell));
         }
-        level_.positions_to_gold = level_.circuit.size();
     }
 
     void add_exit_portal(const Exit& exit, world::Cell destination) {
@@ -136,7 +135,6 @@ public:
 
     // Adds the walk outside: how to get to the entrance, and where the exit leads.
     void add_walk_outside(std::vector<world::Position> before, const world::Position& after) {
-        level_.positions_to_gold += before.size();
         before.insert(before.end(), level_.circuit.begin(), level_.circuit.end());
         before.push_back(after);
         level_.circuit = std::move(before);

@@ -579,9 +579,6 @@ std::vector<std::string> Seat::get_status() const {
     if (in && (simulation.get_character(character_id_).modes & sim::kFlying) != 0) {
         status.emplace_back("flying");
     }
-    if (in && !level_.land && simulation.count_travels(character_id_) > 0) {
-        status.emplace_back("you left by the way out: done");
-    }
     return status;
 }
 

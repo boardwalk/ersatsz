@@ -16,16 +16,15 @@
 #include <variant>
 #include <vector>
 
-// The messages that create and remove the objects of a level or site. The
-// scripts in assets/kinds handle them. Everything is in this header so that
-// programs without a host can use it.
+// The messages that tell the partitions which objects a level has, and that a site
+// was placed or removed. The partition's script decides what to make of them. Everything is in this
+// header so that programs without a host can use it.
 namespace game {
 
 [[nodiscard]] inline sim::Kinds load_kinds() {
     return sim::load_kinds(assets::find("kinds"));
 }
 
-// Handled by assets/kinds/partition.luau.
 [[nodiscard]] inline PartitionMessage
 make_object_message(std::string kind, const world::Position& at, sim::Values values) {
     sim::set_value(values, "at", at);
@@ -60,22 +59,26 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
     return messages;
 }
 
-// Starts with the site's own object (assets/kinds/site.luau). Objects that are not
-// the dungeon's have an index below zero.
+// The first one has the envelope's lowest corner and size, and the way from that corner
+// to the exit. The others are for the dungeon's objects.
 [[nodiscard]] inline std::vector<PartitionMessage>
-make_object_messages(const places::PlacedSite& site) {
+make_site_messages(const places::PlacedSite& site) {
     const world::Box& envelope = site.placement.site.envelope;
     const world::Position low = world::make_position(envelope.low);
     const auto number = static_cast<double>(site.number);
     const world::Position exit = world::make_position(site.placement.site.cutting.exit);
     std::vector<PartitionMessage> messages;
-    messages.push_back(make_object_message("site", low,
-                                           {
-                                               {"exit", world::get_offset(low, exit)},
-                                               {"index", -1.0},
-                                               {"site", number},
-                                               {"size", world::convert_to_metres(envelope.size)},
-                                           }));
+    messages.push_back({
+        .at = low,
+        .name = "site_placed",
+        .values =
+            {
+                {"at", low},
+                {"exit", world::get_offset(low, exit)},
+                {"site", number},
+                {"size", world::convert_to_metres(envelope.size)},
+            },
+    });
     for (PartitionMessage& each : make_object_messages(site.dungeon)) {
         sim::set_value(each.values, "site", number);
         messages.push_back(std::move(each));
@@ -83,23 +86,19 @@ make_object_messages(const places::PlacedSite& site) {
     return messages;
 }
 
-// It belongs to the site, and goes when the site does.
-[[nodiscard]] inline PartitionMessage make_bind_point_message(const world::Land& land,
-                                                              const places::PlacedSite& site) {
-    constexpr float kWidth = 0.5F;
-    constexpr float kHeight = 1.25F;
-    constexpr float kDepth = 0.5F; // below the ground, which may slope
+// Names a free place on the ground beside the site's entrance.
+[[nodiscard]] inline PartitionMessage make_entrance_message(const world::Land& land,
+                                                            const places::PlacedSite& site) {
     const world::Position corner =
-        world::make_position(places::get_bind_point_corner(site.placement.site));
+        world::make_position(places::get_free_corner(site.placement.site));
     const float ground = static_cast<float>(land::get_ground_height(land, corner)) /
                          static_cast<float>(world::kStepsPerMetre);
-    sim::Values values;
-    sim::set_value(values, sim::kBox, world::Vec3(kWidth, kHeight + kDepth, kWidth));
-    sim::set_value(values, "site", static_cast<double>(site.number));
-    sim::set_value(values, "index", -2.0);
-    const world::Vec3 up(0.0F, ground - kDepth, 0.0F);
-    return make_object_message("bind_point", world::normalize(world::add_offset(corner, up)),
-                               std::move(values));
+    const world::Position at = world::normalize(world::add_offset(corner, {0.0F, ground, 0.0F}));
+    return {
+        .at = at,
+        .name = "site_entrance_placed",
+        .values = {{"at", at}, {"site", static_cast<double>(site.number)}},
+    };
 }
 
 // Objects that somebody holds stay with them.

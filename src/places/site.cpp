@@ -247,7 +247,7 @@ std::vector<world::Box> get_site_obstacles(const Site& site) {
 
 // North of the cutting, because the way out is to the south. The tower is
 // further along.
-world::Cell get_bind_point_corner(const Site& site) {
+world::Cell get_free_corner(const Site& site) {
     constexpr std::int32_t kBeside = 4;
     const world::Cell entrance = get_entrance(site);
     return {entrance.x - site.cutting.length, 0,

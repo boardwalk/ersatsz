@@ -39,7 +39,7 @@ inline const bindings::Action kJump(kWorldLayer, "jump", bindings::Kind::Button,
                                     {"pad:south", "key:space"}, "jump, or fly up");
 inline const bindings::Action kUse(kWorldLayer, "use", bindings::Kind::Button,
                                    {"pad:west", "key:e"}, "use the object in front of you");
-// The character's script decides what each slot does (assets/kinds).
+// The character's script decides what each slot does.
 inline const bindings::Action kSlot1(kWorldLayer, "slot_1", bindings::Kind::Button,
                                      {"pad:r1", "key:1"}, "use the skill in slot 1");
 inline const bindings::Action kSlot2(kWorldLayer, "slot_2", bindings::Kind::Button,

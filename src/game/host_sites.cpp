@@ -250,12 +250,11 @@ void Host::finish_coming_sites() {
 
 namespace {
 
-std::vector<PartitionMessage> collect_objects(const world::Level& level,
-                                              const places::PlacedSite& site) {
-    std::vector<PartitionMessage> messages = make_object_messages(site);
-    // Only the first site has one, because one at every site would be too many.
-    if (site.number == 1 && level.land) {
-        messages.push_back(make_bind_point_message(*level.land, site));
+std::vector<PartitionMessage> collect_messages(const world::Level& level,
+                                               const places::PlacedSite& site) {
+    std::vector<PartitionMessage> messages = make_site_messages(site);
+    if (level.land) {
+        messages.push_back(make_entrance_message(*level.land, site));
     }
     return messages;
 }
@@ -279,7 +278,7 @@ bool Host::fill_column(world::Sector column) {
         if (!site->made) {
             return false;
         }
-        for (PartitionMessage& each : collect_objects(level_, *site->made)) {
+        for (PartitionMessage& each : collect_messages(level_, *site->made)) {
             if (get_column(each.at) == column) {
                 messages.push_back(std::move(each));
             }
@@ -327,7 +326,7 @@ void Host::finish_site(std::uint32_t number) {
     const places::PlacedSite& site = *world.places->find(number)->made;
     world.unsaved_sites.try_emplace(number);
     world.changed_sites.try_emplace(number);
-    send_all_to_partitions(collect_objects(level_, site));
+    send_all_to_partitions(collect_messages(level_, site));
     update_ground();
     site_stamps_.insert_or_assign(number, last_stamp_);
 }

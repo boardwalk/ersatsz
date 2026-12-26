@@ -128,6 +128,36 @@ def check_clock_reads(sources: list[str]) -> None:
     print(f"clock reads: {len(sources)} files, no problems")
 
 
+# The engine must not know the game's objects. It may only name the kinds that it has a
+# part in. The ordinary words also have other meanings in the engine, such as a key of
+# the keyboard, so they are only wrong as the kind of an object.
+ENGINE_KINDS = {"character", "partition", "portal"}
+ORDINARY_WORDS = {"door", "key", "lock", "pit", "site"}
+
+
+def check_game_names(sources: list[str]) -> None:
+    """Fail if the engine names a kind of object of the game."""
+    kinds = {path.stem for path in (ROOT / "assets" / "kinds").glob("*.luau")} - ENGINE_KINDS
+    words = sorted(kinds - ORDINARY_WORDS)
+    plain = "|".join(words).replace("_", "[ _]")
+    # As in kBindPoint.
+    joined = "|".join(word.title().replace("_", "") for word in words)
+    quoted = "|".join(sorted(kinds))
+    patterns = {
+        rf"(?<![a-z])({plain})s?(?![a-z])|({joined})s?(?![a-z])": (),
+        rf'\bkind\b\W{{1,6}}"({quoted})"|\bmake_object_message\(\s*"\w+"': (),
+    }
+    engine = [name for name in sources if name.startswith("src/")]
+    wrong = find_misplaced(engine, patterns)
+    if wrong:
+        print("\n".join(wrong))
+        fail(
+            f"the engine names objects of the game in {len(wrong)} places; let a script in "
+            "assets/kinds decide, see docs/checks.md"
+        )
+    print(f"game names: {len(engine)} files, no problems")
+
+
 # The most lines a file may have, and the ceilings of files that were longer when this
 # was added. Split a file that reaches its limit, or decide to raise its ceiling.
 MAX_LINES = 1000
@@ -179,6 +209,7 @@ def check_text(sources: list[str]) -> None:
     check_seam()
     check_clock_reads(sources)
     check_physics_queries(sources)
+    check_game_names(sources)
     check_lengths(sources)
     others = [*list_scripts(), *list_shaders()]
     run_check("check_comments.py", [*sources, *others])

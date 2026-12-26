@@ -139,8 +139,8 @@ bool is_good(const MadeChecks& found) {
            found.circuit && found.way_out;
 }
 
-// The portal must stand in open air where the gold was, a metre before the last
-// place, and lead to clear ground outside.
+// The portal must stand in open air at the end of the walk inside, a metre before its
+// last place, and lead to clear ground outside.
 bool has_valid_way_out(const world::Level& dungeon) {
     const auto spaces_at = [&dungeon](const Position& place) {
         return std::ranges::count_if(dungeon.spaces, [&place](const world::Space& space) {
@@ -160,9 +160,9 @@ bool has_valid_way_out(const world::Level& dungeon) {
             }
         }
         const Vec3 onto =
-            world::get_offset(portal.position, dungeon.circuit.at(dungeon.positions_to_gold - 2));
+            world::get_offset(portal.position, dungeon.circuit.at(dungeon.circuit.size() - 3));
         const Vec3 beyond =
-            world::get_offset(portal.position, dungeon.circuit.at(dungeon.positions_to_gold - 1));
+            world::get_offset(portal.position, dungeon.circuit.at(dungeon.circuit.size() - 2));
         const Position stood = world::add_offset(portal.to, {0.0F, 0.8F, 0.0F});
         right = right && std::abs(onto.x) < 0.01F && std::abs(onto.y) < 0.01F &&
                 std::abs(onto.z) < 0.01F && std::abs(beyond.y) < 0.01F &&
@@ -219,7 +219,6 @@ void check_made(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
     }
 
     found.circuit = found.circuit && dungeon.circuit.size() >= 4 &&
-                    dungeon.positions_to_gold + 1 == dungeon.circuit.size() &&
                     is_same(dungeon.circuit.back(), dungeon.start);
 
     found.way_out = found.way_out && has_valid_way_out(dungeon);

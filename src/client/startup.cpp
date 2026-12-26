@@ -3,6 +3,7 @@
 #include "assets/assets.h"
 #include "client/client_settings.h"
 #include "client/hosts.h"
+#include "dungeon/interior.h"
 #include "logging/logging.h"
 #include "session/transport.h"
 #include "sim/sim.h"
@@ -61,7 +62,7 @@ bool parse_size(const std::string& text, render::Extent& size) {
     return true;
 }
 
-// A kind of dungeon and a seed may follow the name, as in made:crypt:7, made:crypt
+// A kind of dungeon and a seed may follow the name, as in made:KIND:7, made:KIND
 // and made:7. Returns false if the seed is invalid.
 bool parse_scene(std::string_view value, Options& options) {
     const std::size_t colon = value.find(':');
@@ -199,6 +200,10 @@ PlayerSetup make_player_setup(const Options& options) {
     return players;
 }
 
+std::string get_dungeon_kind(const Options& options) {
+    return options.dungeon.value_or(dungeon::get_kinds().front().name);
+}
+
 std::unique_ptr<Stage> create_stage(const Options& options, render::Renderer& renderer,
                                     const std::optional<std::filesystem::path>& save_folder) {
     if (options.join) {
@@ -209,8 +214,8 @@ std::unique_ptr<Stage> create_stage(const Options& options, render::Renderer& re
     }
     const int levels = static_cast<int>(std::lround(kLandLevels.get()));
     if (options.scene == "made") {
-        return make_generated_stage(renderer, options.dungeon, options.seed, has_bot(options),
-                                    make_host_options(options));
+        return make_generated_stage(renderer, get_dungeon_kind(options), options.seed,
+                                    has_bot(options), make_host_options(options));
     }
     if (options.scene == "land") {
         return make_land_stage(renderer, levels, options.headless, make_host_options(options));
@@ -341,8 +346,9 @@ create_host(const Options& options, const std::optional<std::filesystem::path>& 
         return create_level_host(game::make_first_dungeon_recipe(), options.bot);
     }
     if (options.scene == "made") {
-        return create_level_host(game::make_generated_dungeon_recipe(options.dungeon, options.seed),
-                                 options.bot);
+        return create_level_host(
+            game::make_generated_dungeon_recipe(get_dungeon_kind(options), options.seed),
+            options.bot);
     }
     if (options.scene == "land") {
         return create_level_host(
@@ -361,7 +367,7 @@ create_configured_stage(const Options& options, render::Renderer& renderer,
     } else if (stage == nullptr && options.scene == "world") {
         logging::log_error(kLog, "could not start the world");
     } else if (stage == nullptr && options.scene == "made") {
-        logging::log_error(kLog, "there is no kind of dungeon named {}", options.dungeon);
+        logging::log_error(kLog, "there is no kind of dungeon named {}", get_dungeon_kind(options));
     } else if (stage == nullptr) {
         logging::log_error(kLog, "unknown scene {}", options.scene);
     } else {

@@ -9,6 +9,8 @@ The engine is what is in `src`. The game is the engine with the scripts in `asse
 
 The engine still needs some scripts to be checked with. These are a small game of its own in `checks/small_game`, with a character that can run, jump and fly, a ball to pick up, a gate that takes one, and dungeons of one room. The programs choose it with `assets::use_game`, and the client with `--game checks/small_game`, for the reference pictures. So a change to the game's scripts changes no checksum and no picture. Keep it small: add to it only what a check of the engine cannot do without.
 
+`uv run build.py lint` fails if a name from `assets/kinds` is in `src` (`ENGINE_KINDS` and `ORDINARY_WORDS` in `tools/lint.py`).
+
 ## When to add one
 
 Add a check for a mistake that nobody would notice by playing for a minute: machines that disagree, an object that is lost, a world that cannot be opened, a dungeon that cannot be finished, or something that goes wrong once in 20 dungeons. How much a hit hurts is not one of these. Break the script on purpose once, to see that the check fails.

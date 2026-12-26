@@ -32,8 +32,9 @@ struct Site {
 // from above.
 [[nodiscard]] std::vector<world::Box> get_site_obstacles(const Site& site);
 
-// A free corner at the west end of the cutting, as seen from above.
-[[nodiscard]] world::Cell get_bind_point_corner(const Site& site);
+// The lowest corner of a free square, 2 m wide, beside the west end of the cutting, as
+// seen from above.
+[[nodiscard]] world::Cell get_free_corner(const Site& site);
 
 // Everything that the site covers, as seen from above.
 [[nodiscard]] world::Box get_site_area(const Site& site);
