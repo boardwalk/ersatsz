@@ -45,11 +45,17 @@ make_object_message(std::string kind, const world::Position& at, sim::Values val
     return make_object_message(content.kind, content.position, std::move(values));
 }
 
-[[nodiscard]] inline std::vector<PartitionMessage> make_object_messages(const world::Level& level) {
+// Every object of a level for a bot, which only walks, gets the value `for_bot`. The
+// scripts decide what they do without.
+[[nodiscard]] inline std::vector<PartitionMessage> make_object_messages(const world::Level& level,
+                                                                        bool for_bot = false) {
     std::vector<PartitionMessage> messages;
     messages.reserve(level.objects.size());
     for (std::size_t index = 0; index < level.objects.size(); ++index) {
         messages.push_back(make_object_message(level.objects.at(index), index));
+        if (for_bot) {
+            sim::set_value(messages.back().values, "for_bot", true);
+        }
     }
     return messages;
 }

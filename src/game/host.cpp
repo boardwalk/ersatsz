@@ -36,7 +36,7 @@ const logging::Tag kLog("game");
 
 // The format of saved worlds (docs/saved-world.md). Raise it with
 // any change to what is saved. Worlds with another format are moved aside.
-constexpr std::uint64_t kFormat = 26;
+constexpr std::uint64_t kFormat = 27;
 constexpr const char* kWorldFolder = "world";
 // Held while the world is open.
 constexpr const char* kClaimFile = "open.lock";
@@ -400,11 +400,6 @@ Host::Host(world::Level level, std::optional<WorldState> world,
     simulation_->set_grant_callback([this](world::Sector column, sim::IdRange range) {
         report_change(IdsGranted{.column = column, .range = range}, std::vector{column});
     });
-    if (bot_) {
-        // The bot cannot fight.
-        std::erase_if(level_.objects,
-                      [](const world::LevelObject& each) { return each.kind == "spawner"; });
-    }
     // The messages below create nothing that a saved world already has.
     if (world_) {
         simulation_->set_tick(world_->tick);
@@ -412,7 +407,7 @@ Host::Host(world::Level level, std::optional<WorldState> world,
             simulation_->restore_objects(*kept);
         }
     }
-    send_all_to_partitions(make_object_messages(level_));
+    send_all_to_partitions(make_object_messages(level_, bot_));
     if (world_ && level_.land) {
         if (world_->store) {
             absent_trails_ = load_trails(*world_->store);

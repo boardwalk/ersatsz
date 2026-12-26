@@ -35,7 +35,7 @@ class Search {
 public:
     Search(const Map& map, const Wish& wish)
         : map_(map), wish_(wish),
-          used_(wish.wants_chests ? map.get_all_marks() : map.get_door_marks()),
+          used_(wish.wanted != 0 ? map.get_all_marks() : map.get_door_marks()),
           states_(map.spots.size() * (std::size_t{used_} + 1)) {}
 
     // `is_goal` gets a spot and the marks there.
@@ -102,7 +102,7 @@ private:
         if ((move.needs & ~held) != 0 || (wish_.avoids_pits && move.is_deadly) || is_blocked(to)) {
             return;
         }
-        const Marks marks = held | ((move.gives | to.gives) & used_);
+        const Marks marks = held | ((move.gives | to.gives) & used_ & ~wish_.closed);
         State& next = states_.at(get_state(move.to, marks));
         const double cost = states_.at(at).cost + get_cost(map_.spots.at(spot), move);
         if (cost < next.cost) {
@@ -150,15 +150,23 @@ void count_events(const Map& map, Route& route) {
 } // namespace
 
 std::optional<Route> find_route(const Map& map, const Wish& wish) {
-    const Marks wanted = wish.wants_chests ? map.get_all_marks() & ~map.get_door_marks() : 0;
     std::optional<Route> route =
         Search(map, wish).find(map.start, 0, [&](SpotIndex spot, Marks marks) {
-            return map.spots.at(spot).is_exit && (marks & wanted) == wanted;
+            return map.spots.at(spot).is_exit && (marks & wish.wanted) == wish.wanted;
         });
     if (route) {
         count_events(map, *route);
     }
     return route;
+}
+
+bool is_reachable(const Map& map, Marks closed, Marks wanted) {
+    return Search(map, {.closed = closed})
+        .find(map.start, 0,
+              [&](SpotIndex spot, Marks marks) {
+                  return wanted == 0 ? map.spots.at(spot).is_exit : (marks & wanted) == wanted;
+              })
+        .has_value();
 }
 
 std::optional<Route> find_fighting_route(const Map& map) {

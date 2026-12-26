@@ -110,10 +110,7 @@ sim::Input choose_input(const sim::Simulation& simulation, const Stop& stop, std
 
 Walked walk_route(const world::Level& level, const Map& map, const Route& route) {
     sim::Simulation simulation(level.pieces, {}, {}, game::load_kinds());
-    world::Level peaceful = level;
-    std::erase_if(peaceful.objects,
-                  [](const world::LevelObject& each) { return each.kind == "spawner"; });
-    for (game::PartitionMessage& message : game::make_object_messages(peaceful)) {
+    for (game::PartitionMessage& message : game::make_object_messages(level, true)) {
         simulation.send_to_partition(message.at, std::move(message.name),
                                      std::move(message.values));
     }

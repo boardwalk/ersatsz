@@ -3,6 +3,7 @@
 -- both ways, so nobody gets stuck. Shortcuts come last.
 
 local grid = require("./chasm_grid")
+local goals = require("./goals")
 local lattice = require("./lattice")
 local rects = require("./rects")
 local types = require("@dungeon")
@@ -49,6 +50,9 @@ export type Slope = { top: vector, side: Side }
 -- `via` has points to walk through on the way, in cells.
 export type Edge = { to: vector, via: { vector } }
 
+-- A key for the goal's door. It lies at its place, or a baddie there carries it.
+export type Key = { place: vector, is_carried: boolean }
+
 export type Plan = {
     chasm: { Rect },
     rooms: { Room },
@@ -68,7 +72,7 @@ export type Plan = {
     holes: { { place: vector, corner: vector } },
     pillar: { place: vector, side: Side }?,
     goal_door: Door,
-    key: vector,
+    keys: { Key },
 }
 
 -- A way through the chasm. headings[i] leads from nodes[i] to nodes[i + 1].
@@ -693,20 +697,58 @@ local function try_repeatedly(tries: number, wanted: number, add: () -> boolean)
     return done
 end
 
--- Puts the key as far from the goal's door as it can.
-local function choose_key(plan: Plan)
-    local steps = measure_steps(plan, grid.get_neighbor(plan.goal_door.place, plan.goal_door.side))
-    local furthest = -1
-    for number, room in plan.rooms do
-        for _, place in room.floors do
-            local distance = steps[grid.get_index(place)] or -1
-            local is_allowed = number ~= plans.START and number ~= plans.GOAL
-            if is_allowed and distance > furthest then
-                furthest = distance
-                plan.key = place
+-- Puts the first key far from the goal's door, and the others far from that, from each
+-- other and from the entrance. Returns false if there are not enough rooms.
+local function choose_keys(plan: Plan, chance: Chance): boolean
+    local door = plan.goal_door
+    local near = { measure_steps(plan, grid.get_neighbor(door.place, door.side)) }
+    local used = { [plans.START] = true, [plans.GOAL] = true }
+    for _, is_carried in goals.choose_keys(chance) do
+        local furthest = 0
+        local chosen: vector?
+        for number, room in plan.rooms do
+            for _, place in if used[number] then {} else room.floors do
+                local distance = math.huge
+                for _, steps in near do
+                    distance = math.min(distance, steps[grid.get_index(place)] or 0)
+                end
+                if distance > furthest then
+                    furthest = distance
+                    chosen = place
+                end
             end
         end
+        if chosen == nil then
+            return false
+        end
+        table.insert(plan.keys, { place = chosen, is_carried = is_carried })
+        used[plan.owners[grid.get_index(chosen)]] = true
+        if #near == 1 then
+            table.insert(near, measure_steps(plan, grid.ENTRANCE))
+        end
+        table.insert(near, measure_steps(plan, chosen))
     end
+    return true
+end
+
+-- Returns true if a key belongs in this room.
+function plans.has_key(plan: Plan, room: number): boolean
+    for _, key in plan.keys do
+        if plan.owners[grid.get_index(key.place)] == room then
+            return true
+        end
+    end
+    return false
+end
+
+-- Returns the places on the main way: the entrance, each key and the goal.
+local function get_stops(plan: Plan): { vector }
+    local stops = { grid.ENTRANCE }
+    for _, key in plan.keys do
+        table.insert(stops, key.place)
+    end
+    table.insert(stops, plan.goal_door.place)
+    return stops
 end
 
 -- Returns the places in reach of a drop, or of a jump through a window.
@@ -755,9 +797,9 @@ end
 local function count_storeys(plan: Plan): number
     local storeys: { [number]: boolean } = {}
     local count = 0
-    local legs = { { grid.ENTRANCE, plan.key }, { plan.key, plan.goal_door.place } }
-    for _, leg in legs do
-        for _, edge in plans.find_way(plan, leg[1], leg[2]) do
+    local stops = get_stops(plan)
+    for index = 2, #stops do
+        for _, edge in plans.find_way(plan, stops[index - 1], stops[index]) do
             if is_chasm(plan, edge.to) and not storeys[edge.to.y] then
                 storeys[edge.to.y] = true
                 count += 1
@@ -800,7 +842,7 @@ function plans.make(chance: Chance): Plan?
         edges = {},
         holes = {},
         goal_door = { place = vector.zero, side = "east" },
-        key = vector.zero,
+        keys = {},
     }
     if not add_start(plan, chance) or not add_rooms(plan, chance) or not add_goal(plan, chance) then
         return nil
@@ -812,8 +854,14 @@ function plans.make(chance: Chance): Plan?
     for _ = 1, 40 do
         add_side_door(plan, chance)
     end
-    choose_key(plan)
-    local steps = count_steps(plan, grid.ENTRANCE, plan.key) + count_steps(plan, plan.key, plan.goal_door.place)
+    if not choose_keys(plan, chance) then
+        return nil
+    end
+    local steps = 0
+    local stops = get_stops(plan)
+    for index = 2, #stops do
+        steps += count_steps(plan, stops[index - 1], stops[index])
+    end
     if shortcuts == 0 or steps < LEAST_STEPS or count_storeys(plan) < 3 then
         return nil
     end

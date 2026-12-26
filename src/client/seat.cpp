@@ -579,22 +579,8 @@ std::vector<std::string> Seat::get_status() const {
     if (in && (simulation.get_character(character_id_).modes & sim::kFlying) != 0) {
         status.emplace_back("flying");
     }
-    const std::size_t held =
-        in ? static_cast<std::size_t>(std::ranges::count(simulation.get_held_objects(character_id_),
-                                                         "key", &sim::ObjectInfo::kind))
-           : 0;
-    const bool out = in && simulation.count_travels(character_id_) > 0;
-    const std::string keys = "keys held: " + std::to_string(held);
-    if (level_.land) {
-        status.push_back(keys);
-    } else {
-        if (out) {
-            status.emplace_back("you left by the way out: done");
-        }
-        const auto there = std::ranges::count(level_.objects, "lock", &world::LevelObject::kind);
-        if (there > 0) {
-            status.push_back(keys + " of " + std::to_string(there));
-        }
+    if (in && !level_.land && simulation.count_travels(character_id_) > 0) {
+        status.emplace_back("you left by the way out: done");
     }
     return status;
 }

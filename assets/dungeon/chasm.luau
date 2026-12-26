@@ -3,6 +3,7 @@
 
 local grid = require("./chasm_grid")
 local lattice = require("./lattice")
+local locks = require("./locks")
 local plans = require("./chasm_plan")
 local rects = require("./rects")
 local rooms = require("./chasm_rooms")
@@ -57,16 +58,11 @@ local function add_lock(level: types.Level, plan: Plan)
     -- The door fills the half of the doorway that is nearer to the chasm.
     local low = doorway.low + vector.max(out, vector.zero)
     local size = doorway.size - vector.abs(out)
-    table.insert(level.objects, {
-        kind = "lock",
-        at = low,
-        values = {
-            door_size = size * lattice.CELL_METRES,
-            into = -out,
-            lock = 0,
-            key_offset = (grid.get_middle(plan.key) - low) * lattice.CELL_METRES,
-        },
-    })
+    local keys = {}
+    for index, key in plan.keys do
+        keys[index] = { at = grid.get_middle(key.place), is_carried = key.is_carried }
+    end
+    locks.add(level, { low = low, size = size }, -out, 0, keys)
     local inside = grid.get_middle(door.place)
     table.insert(level.doors, { from = inside + out * (2 * grid.HALF), to = inside })
 end
@@ -85,6 +81,15 @@ local function is_overlooked(plan: Plan, place: vector): boolean
     return false
 end
 
+local function has_key_at(plan: Plan, place: vector): boolean
+    for _, key in plan.keys do
+        if key.place == place then
+            return true
+        end
+    end
+    return false
+end
+
 local function add_spawners(level: types.Level, plan: Plan, chance: Chance)
     for number, room in plan.rooms do
         if number == plans.START then
@@ -93,12 +98,12 @@ local function add_spawners(level: types.Level, plan: Plan, chance: Chance)
         local free = {}
         for _, place in room.floors do
             local is_exit = number == plans.GOAL and place == room.floors[#room.floors]
-            if place ~= plan.key and not is_exit then
+            if not has_key_at(plan, place) and not is_exit then
                 table.insert(free, grid.get_middle(place))
             end
         end
         if #free == 0 then
-            table.insert(free, grid.get_middle(plan.key) + vector.create(2, 0, 0))
+            table.insert(free, grid.get_middle(room.floors[1]) + vector.create(2, 0, 0))
         end
         for _ = 1, math.min(1 + chance:choose_below(2) + #free // 4, #free) do
             local index = 1 + chance:choose_below(#free)
@@ -139,7 +144,7 @@ local function add_chests(level: types.Level, plan: Plan, chance: Chance, corner
     local wanted = 1 + chance:choose_below(2)
     for most_doors = 1, 4 do
         for number = plans.GOAL + 1, #plan.rooms do
-            local is_key_room = plan.owners[grid.get_index(plan.key)] == number
+            local is_key_room = plans.has_key(plan, number)
             local has_count = doors[number] == most_doors
             if wanted > 0 and has_count and not is_key_room and corners[number] then
                 wanted -= 1
@@ -168,7 +173,9 @@ local function add_circuit(level: types.Level, plan: Plan)
             go_to(room.floors[#room.floors])
         end
     end
-    go_to(plan.key)
+    for _, key in plan.keys do
+        go_to(key.place)
+    end
     local goal = plan.rooms[plans.GOAL]
     local last = goal.floors[#goal.floors]
     go_to(last)
@@ -194,7 +201,7 @@ local function describe_room(plan: Plan, number: number): string
         return "lookout"
     elseif number == plans.GOAL then
         return "exit room"
-    elseif plan.owners[grid.get_index(plan.key)] == number then
+    elseif plans.has_key(plan, number) then
         return "key room"
     end
     return if room.stairs then "tall hall" elseif #room.floors == 1 then "closet" else "room"

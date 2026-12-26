@@ -15,7 +15,6 @@
 #include "expect.h"
 #include "game/object_messages.h"
 #include "land/land.h"
-#include "lock_checks.h"
 #include "look_checks.h"
 #include "physics/runtime.h"
 #include "portal_checks.h"
@@ -76,8 +75,8 @@ void tell(sim::Simulation& simulation, game::PartitionMessage heard) {
     simulation.send_to_partition(heard.at, std::move(heard.name), std::move(heard.values));
 }
 
-void send_objects(sim::Simulation& simulation, const world::Level& level) {
-    for (game::PartitionMessage& heard : game::make_object_messages(level)) {
+void send_objects(sim::Simulation& simulation, const world::Level& level, bool for_bot = false) {
+    for (game::PartitionMessage& heard : game::make_object_messages(level, for_bot)) {
         tell(simulation, std::move(heard));
     }
 }
@@ -271,7 +270,16 @@ world::Level make_course(world::Cell base) {
             {
                 {"door_size", world::convert_to_metres({2, 6, kCourseWide})},
                 {"into", world::Vec3(1.0F, 0.0F, 0.0F)},
-                {"key_offset", world::convert_to_metres({-20, 0, middle})},
+                {"lock", 1.0},
+                {"lock_count", 1.0},
+            },
+    });
+    made.objects.push_back({
+        .kind = "key_place",
+        .position = world::make_position(base + world::Cell(70, 0, middle)),
+        .values =
+            {
+                {"door_offset", world::convert_to_metres({20, 0, -middle})},
                 {"lock", 1.0},
             },
     });
@@ -547,11 +555,7 @@ struct Walked {
 Walked walk(const world::Level& dungeon, const world::Position& start,
             const std::vector<world::Position>& places, std::size_t ticks) {
     sim::Simulation simulation(dungeon.pieces, {}, {}, game::load_kinds());
-    // The bot cannot fight.
-    world::Level peaceful = dungeon;
-    std::erase_if(peaceful.objects,
-                  [](const world::LevelObject& each) { return each.kind == "spawner"; });
-    send_objects(simulation, peaceful);
+    send_objects(simulation, dungeon, true);
     simulation.add_character(kWho, start);
     bot::Walker walker(places);
     for (std::size_t tick = 0; tick < ticks && walker.count_places_reached() < places.size();
@@ -1148,12 +1152,17 @@ bool check_using() {
     sim::Simulation simulation(floor, {}, {}, game::load_kinds());
     const auto lay_lock = [&](double lock, float door, float key) {
         const world::Position place = world::add_offset(at, {door, 0.0F, 0.0F});
+        tell(simulation, game::make_object_message("lock", place,
+                                                   {
+                                                       {"door_size", world::Vec3(1.0F, 3.0F, 1.0F)},
+                                                       {"into", world::Vec3(1.0F, 0.0F, 0.0F)},
+                                                       {"lock", lock},
+                                                       {"lock_count", 1.0},
+                                                   }));
         tell(simulation,
-             game::make_object_message("lock", place,
+             game::make_object_message("key_place", world::add_offset(at, {key, 0.0F, 0.0F}),
                                        {
-                                           {"door_size", world::Vec3(1.0F, 3.0F, 1.0F)},
-                                           {"into", world::Vec3(1.0F, 0.0F, 0.0F)},
-                                           {"key_offset", world::Vec3(key - door, 0.0F, 0.0F)},
+                                           {"door_offset", world::Vec3(door - key, 0.0F, 0.0F)},
                                            {"lock", lock},
                                        }));
     };
@@ -1187,13 +1196,14 @@ bool check_using() {
         simulation.step({{kWho, sim::make_push_input(east, 0.0F)}});
         simulation.step({});
     };
-    // A lock makes its door and key a tick after it is made itself.
+    // The door comes a tick after its lock, and the key a tick after that.
+    simulation.step({});
     simulation.step({});
     face(1.0F);
     std::map<double, sim::ObjectId> keys;
     std::map<double, sim::ObjectId> shut;
     for (const sim::ObjectInfo& object : get_other_objects(simulation)) {
-        if (object.kind != "lock") {
+        if (object.kind == "key" || object.kind == "door") {
             (object.kind == "key" ? keys : shut)[lock_of(object.id)] = object.id;
         }
     }
@@ -1310,7 +1320,7 @@ int run(std::size_t ticks) {
            simcheck::check_looks() && simcheck::check_portals() && good;
     good = check_ownership() && good;
     good = check_using() && good;
-    good = simcheck::check_locks() && simcheck::check_decay() && good;
+    good = simcheck::check_decay() && good;
     good = check_standing_on_turned() && good;
     good = check_made_dungeons() && check::count_failures() == 0 && good;
     return good ? 0 : 1;

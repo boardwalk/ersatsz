@@ -18,6 +18,8 @@ type Baddie = movement.Moving & melee_attack.Attacking & health.Living & made.Ma
     decays_at: number?,
     -- True while it carries its loot, and false once that is taken.
     has_loot: boolean?,
+    -- The number of the key that it carries, if any, which it shows.
+    key_lock: number?,
 }
 type Self = types.Self<Baddie>
 
@@ -31,6 +33,8 @@ local AT_HOME = 1 -- metres
 -- this far ahead, from the height of a step.
 local MAX_DROP = 5
 local AHEAD = 0.6
+-- A clear way can measure this much too short, in metres.
+local ROUNDING = 0.01
 local STEP = 0.6
 -- It looks from this height, in metres, along a line this thick.
 local EYES = 1.2
@@ -103,23 +107,30 @@ local function is_edge(self: Self, sim: types.Sim, place: types.Place, push: vec
     local from = sim:add_offset(place, vector.create(0, STEP, 0))
     local ahead = vector.normalize(push) * AHEAD
     -- A wall is no edge, and the ground cannot be found from inside it.
-    if sim:measure_clear(self, from, ahead, SIGHT_RADIUS) < AHEAD then
+    if sim:measure_clear(self, from, ahead, SIGHT_RADIUS) < AHEAD - ROUNDING then
         return false
     end
     return sim:find_ground(self, sim:add_offset(from, ahead), STEP + MAX_DROP) == nil
 end
 
--- Returns the push, or the part of it that goes along the edge in front of it.
+-- Returns the push without the part that goes over an edge. Checks each part by itself,
+-- because the whole push can meet a wall and slide along it to an edge.
 local function keep_off_edges(self: Self, sim: types.Sim, place: types.Place, push: vector): vector
-    if push == NO_PUSH or not sim:is_on_ground(self) or not is_edge(self, sim, place, push) then
+    if not sim:is_on_ground(self) then
         return push
     end
-    for _, part in { vector.create(push.x, 0, 0), vector.create(0, 0, push.z) } do
-        if vector.magnitude(part) > 0.1 and not is_edge(self, sim, place, part) then
-            return part
-        end
+    local x, z = vector.create(push.x, 0, 0), vector.create(0, 0, push.z)
+    if x ~= NO_PUSH and is_edge(self, sim, place, x) then
+        x = NO_PUSH
     end
-    return NO_PUSH
+    if z ~= NO_PUSH and is_edge(self, sim, place, z) then
+        z = NO_PUSH
+    end
+    -- At an outer corner, only both together go over the edge.
+    if x ~= NO_PUSH and z ~= NO_PUSH and is_edge(self, sim, place, push) then
+        return if math.abs(push.x) > math.abs(push.z) then x else z
+    end
+    return x + z
 end
 
 -- The body still falls to the ground, and is as solid as before.
@@ -136,11 +147,18 @@ local function can_loot(self: Baddie): boolean
 end
 
 local COLOR = vector.create(0.78, 0.16, 0.14)
+-- Its key floats over its head.
+local KEY_SIZE = vector.create(0.4, 0.4, 0.4)
+local KEY_MIDDLE = vector.create(0, 2.1, 0)
 local DEAD_COLOR = vector.create(0.35, 0.35, 0.36)
 
 local baddie: types.Kind<Baddie> = {
     step = function(self, sim)
         health.take_damage(self, sim, MAX_HEALTH)
+        if health.should_vanish(self, sim) then
+            sim:destroy(self)
+            return
+        end
         if self.health == 0 then
             step_dead(self, sim)
             return
@@ -203,9 +221,14 @@ local baddie: types.Kind<Baddie> = {
             coins.add(sim, who, amount)
         end
         self.has_loot = false
+        self.key_lock = nil
     end,
     get_look = function(self)
-        return looks.make_body(if self.health == 0 then DEAD_COLOR else COLOR)
+        local look = looks.make_body(if self.health == 0 then DEAD_COLOR else COLOR)
+        if self.key_lock then
+            looks.add_box(look, KEY_SIZE, KEY_MIDDLE, looks.get_lock_color(self.key_lock))
+        end
+        return look
     end,
 }
 

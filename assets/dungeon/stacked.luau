@@ -3,6 +3,7 @@
 -- every seed. docs/stacked-dungeons.md has the idea.
 
 local lattice = require("./lattice")
+local locks = require("./locks")
 local types = require("@dungeon")
 
 type Box = types.Box
@@ -209,16 +210,8 @@ end
 local function add_lock(level: types.Level)
     local low = get_cell(108, BOTTOM, -17)
     local key = get_cell(28, TOP, 11)
-    table.insert(level.objects, {
-        kind = "lock",
-        at = low,
-        values = {
-            door_size = cell(1, DOORWAY_HEIGHT, 6) * lattice.CELL_METRES,
-            into = cell(1, 0, 0),
-            lock = 0,
-            key_offset = (key - low) * lattice.CELL_METRES,
-        },
-    })
+    local door = { low = low, size = cell(1, DOORWAY_HEIGHT, 6) }
+    locks.add(level, door, cell(1, 0, 0), 0, { { at = key, is_carried = false } })
     table.insert(level.doors, { from = get_cell(104, BOTTOM, -14), to = get_cell(114, BOTTOM, -14) })
 end
 

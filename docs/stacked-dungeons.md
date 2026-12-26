@@ -33,7 +33,7 @@ A stacked dungeon is built around a **chasm**: one large space, several floors h
 - Ledges below a walkway, to drop down to.
 - Pillars and broken walkways, which can be jumped.
 
-**The pit.** It goes down into black. Whoever falls in dies: a character goes back to its bind place, and a baddie is dead. There is a bind point in the first room.
+**The pit.** It goes down into black. Whoever falls in dies: a character goes back to its bind place, and a baddie is gone. There is a bind point in the first room.
 
 ## Rules
 
@@ -45,7 +45,7 @@ A stacked dungeon is built around a **chasm**: one large space, several floors h
 
 ## Falling and edges
 
-- **The pit is an object** (`assets/kinds/pit.luau`). It hurts everything that falls into it by all the health that it has left, and draws itself black. The engine knows nothing about it.
+- **The pit is an object** (`assets/kinds/pit.luau`). It takes all the health of a character that falls into it, removes everything else, and draws itself black. The engine knows nothing about it.
 - **Baddies stop at an edge** with a drop of more than 5 m, or walk along it if that brings them closer. They can still be pushed in, once something pushes.
 - **`ersatsz-measure`** knows that nobody can stand in a pit, so no way leads through one. It also counts jumps over a pit, and measures how much can be seen of other storeys and how soon the last room comes into view.
 
@@ -55,7 +55,7 @@ The scripts are `assets/dungeon/chasm*.luau`. They work the other way round from
 
 1. **The chasm** (`chasm_plan.luau`) gets one of six shapes: square, long either way, with a bend, two with a narrow gap between them, or with a tower in it.
 2. **Rooms** are added one by one. Each starts from a side of an existing room that faces the chasm. A walkway goes from there to another side, perhaps with a turn or a slope to the next storey, and the new room is put at its end. Some are tall halls with a ramp inside, and some are right behind a wall of the room before.
-3. **The goal** is on one of the two lowest storeys. It has one locked door, which opens onto the chasm. The key is as far from it as possible.
+3. **The goal** is on one of the two lowest storeys. It has one locked door, which opens onto the chasm. It needs one to three keys, and a baddie may carry one of them (`goals.luau`). The first is as far from the door as possible, and the others as far as possible from that, from each other and from the entrance. Each is in a room of its own.
 4. **Shortcuts** join rooms that are far apart: more walkways, some with a gap to jump, side doors, a hole in a floor, and a pillar with a chest that only a jump leads to.
 5. **Windows, pillars, crates and low walls** are added (`chasm_rooms.luau`). They stay clear of the lanes between the doors.
 

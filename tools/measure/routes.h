@@ -21,7 +21,7 @@ struct Taste {
 struct Route {
     std::vector<SpotIndex> spots;
     std::vector<Move> moves;
-    // The doors that are open to the player at each spot, and the chests it took.
+    // At each spot.
     std::vector<Marks> marks;
     double seconds = 0.0;
     Baddies met = 0;
@@ -32,14 +32,17 @@ struct Route {
 
 struct Wish {
     Taste taste = {};
-    bool wants_chests = false;
-    // Nobody can go near this one.
-    std::optional<SpotIndex> blocked = std::nullopt;
+    Marks wanted = 0;
+    std::optional<SpotIndex> blocked = std::nullopt; // with all that is near it
     bool avoids_pits = false;
+    Marks closed = 0; // that the player cannot get
 };
 
 // Goes from the entrance to the exit. Returns nothing if there is no way.
 [[nodiscard]] std::optional<Route> find_route(const Map& map, const Wish& wish);
+
+// Returns true if a player can get the marks in `wanted`, or without any, to the exit.
+[[nodiscard]] bool is_reachable(const Map& map, Marks closed, Marks wanted);
 
 // Goes up to the nearest baddie that it has not met, until it has met all that it
 // can, and then to the exit.

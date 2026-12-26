@@ -421,37 +421,6 @@ void check_sight(Expect& expect) {
     expect(!arena.find_baddie(), "a baddie stays when the site of its spawner goes");
 }
 
-// The floor ends 90 m to the east, and the pit lies 10 m below its edge.
-void check_pit(Expect& expect) {
-    constexpr float kEdge = 90.0F;
-    Arena arena;
-    arena.step(5);
-    arena.add_object("pit", {kEdge + 10.0F, -10.0F, 0.0F},
-                     {{"size", world::Vec3(20.0F, 4.0F, 20.0F)}});
-    arena.add_object("baddie", {kEdge - 4.0F, 0.0F, 0.0F}, {{"walks", true}});
-    arena.move_character({kEdge + 3.0F, 0.0F, 0.0F});
-    bool stays = true;
-    float nearest = 100.0F;
-    for (int tick = 0; tick < 5 * kSecond; ++tick) {
-        arena.step(1);
-        nearest = std::min(nearest, arena.measure_baddie({kEdge, 0.0F, 0.0F}));
-        const std::optional<sim::ObjectInfo> baddie = arena.find_baddie();
-        stays = stays && baddie && world::get_offset(arena.get_start(), baddie->position).y > -0.5F;
-        // In the air again, so that the baddie keeps coming.
-        if (arena.get_feet().x < 1.0F && tick < 4 * kSecond) {
-            arena.move_character({kEdge + 3.0F, 0.0F, 0.0F});
-        }
-    }
-    expect(stays && nearest < 1.0F,
-           "a baddie does not come up to the edge of a pit and stop there");
-    expect(std::hypot(arena.get_feet().x, arena.get_feet().z) < 0.1F &&
-               arena.get_health() == kFullHealth && arena.get_simulation().count_travels(kWho) > 0,
-           "a character that falls into a pit does not go back to where it started");
-    arena.add_object("baddie", {kEdge + 5.0F, -2.0F, 0.0F}, {{"walks", true}});
-    arena.step(3 * kSecond);
-    expect(arena.find_baddie(true).has_value(), "a baddie that falls into a pit does not die");
-}
-
 } // namespace
 
 bool check_combat() {
@@ -466,7 +435,6 @@ bool check_combat() {
     check_choice(expect);
     check_spawner_away(expect);
     check_sight(expect);
-    check_pit(expect);
     return expect.is_good();
 }
 

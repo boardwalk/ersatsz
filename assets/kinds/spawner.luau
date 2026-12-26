@@ -9,6 +9,8 @@ type Spawner = {
     makes: string,
     -- The site that it belongs to. Its baddies go when the site does.
     site: number?,
+    -- True in a level for a bot, which cannot fight. Then it makes none.
+    for_bot: boolean?,
     -- The last one that it made.
     made: types.Object?,
     -- The world time of the next one, once the last is dead or gone.
@@ -31,6 +33,9 @@ end
 
 local spawner: types.Kind<Spawner> = {
     step = function(self, sim)
+        if self.for_bot then
+            return
+        end
         local made = self.made
         if made and made.kind ~= nil and not health.is_dead(made) then
             if self.due then

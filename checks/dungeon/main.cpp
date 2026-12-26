@@ -245,8 +245,8 @@ bool is_key_in_place(const world::Level& dungeon, const Position& at) {
            count_solid_at(dungeon, world::add_offset(at, {0.1F, -0.25F, 0.1F})) == 1;
 }
 
-// Each lock must have its door in one space, facing away from the side that needs
-// the key, and its key on a floor. Barred doors have neither a number nor a key.
+// Each lock must have its door in one space, facing away from the side that needs the
+// keys. Each key has its own number, and belongs to a lock.
 void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
     const world::Level& dungeon = made.level;
     const auto spaces_at = [&dungeon](const Position& point) {
@@ -254,18 +254,24 @@ void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) 
             return world::is_inside(space, point);
         });
     };
-    std::vector<double> numbers;
+    std::map<double, Position> doors;
+    std::vector<double> keys;
     for (const world::LevelObject& content : dungeon.objects) {
         if (content.kind != "lock") {
             continue;
         }
-        const auto* number = find_object_value<double>(content, "lock");
+        const auto* first = find_object_value<double>(content, "lock");
+        const auto* count = find_object_value<double>(content, "lock_count");
         const auto* size = find_object_value<Vec3>(content, "door_size");
         const auto* into = find_object_value<Vec3>(content, "into");
-        const auto* key_offset = find_object_value<Vec3>(content, "key_offset");
-        if (size == nullptr || into == nullptr || (number == nullptr) != (key_offset == nullptr)) {
+        if (size == nullptr || into == nullptr || (first == nullptr) != (count == nullptr)) {
             found.locks = false;
             continue;
+        }
+        const std::size_t locks = count != nullptr ? static_cast<std::size_t>(*count) : 0;
+        for (std::size_t index = 0; index < locks; ++index) {
+            const double lock = *first + static_cast<double>(index);
+            found.locks = doors.emplace(lock, content.position).second && found.locks;
         }
         const Position door = world::add_offset(content.position, *size * 0.5F);
         found.locks = found.locks && size->x > 0.0F && size->y > 0.0F && size->z > 0.0F &&
@@ -279,17 +285,26 @@ void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) 
                 const float before = measure_along(sides.at(0));
                 return before < 0.0F && before > -10.0F && measure_along(sides.at(1)) > 0.0F;
             });
-        if (number != nullptr) {
-            numbers.push_back(*number);
-            found.locks =
-                found.locks &&
-                is_key_in_place(dungeon, world::add_offset(content.position, *key_offset));
-        }
     }
-    std::ranges::sort(numbers);
-    std::vector<double> locks(made.doors.size() - count_barred_doors(dungeon));
+    for (const world::LevelObject& content : dungeon.objects) {
+        if (content.kind != "key_place") {
+            continue;
+        }
+        const auto* number = find_object_value<double>(content, "lock");
+        const auto* offset = find_object_value<Vec3>(content, "door_offset");
+        const auto door = number != nullptr ? doors.find(*number) : doors.end();
+        if (door == doors.end() || offset == nullptr) {
+            found.locks = false;
+            continue;
+        }
+        keys.push_back(*number);
+        found.locks = found.locks && is_key_in_place(dungeon, content.position) &&
+                      is_same(world::add_offset(content.position, *offset), door->second);
+    }
+    std::ranges::sort(keys);
+    std::vector<double> locks(doors.size());
     std::ranges::generate(locks, [next = 0.0] mutable { return next++; });
-    found.locks = found.locks && numbers == locks;
+    found.locks = found.locks && keys == locks;
 }
 
 // Returns the number of chests, or nothing if one is in the wrong place. The goal
@@ -305,9 +320,9 @@ std::optional<std::size_t> count_chests(const dungeon::GeneratedDungeon& made,
         return static_cast<std::size_t>(found - dungeon.spaces.begin());
     };
     for (const world::LevelObject& content : dungeon.objects) {
-        if (const auto* offset = find_object_value<Vec3>(content, "key_offset")) {
+        if (content.kind == "key_place") {
             rooms_with_key.push_back(
-                find_room(world::add_offset(content.position, *offset + Vec3(0.0F, 0.8F, 0.0F))));
+                find_room(world::add_offset(content.position, {0.0F, 0.8F, 0.0F})));
         }
         const auto* size = find_object_value<Vec3>(content, "box");
         if (content.kind != "chest" || size == nullptr) {

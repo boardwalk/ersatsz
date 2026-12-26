@@ -15,7 +15,7 @@ A map has every place where a character can stand, half a metre apart, and every
 
 - **The movement rules are not copied.** The tool first runs the game's scripts on small test courses, and records how fast a character runs, how high a ledge it walks up, how far it jumps and for how long the button works. So it follows a change to `movement.luau`. A new move, such as a dash, has to be added to the tool.
 - **Jumps** go from edge to edge. Each has a time in which a press of the button works. Jumps with less than 0.1 s are left out, because nobody relies on them.
-- **Doors** need their key, or open from behind. They count as closed for baddies and for looking.
+- **Doors** need their keys, or open from behind. They count as closed for baddies and for looking.
 - **Pits** have no place to stand, so no way leads through one. A jump over one only counts if a press works for 0.2 s, because a mistake is deadly.
 - **Baddies** only walk, and fall up to 5 m. They see 12 m. These numbers are copied from `baddie.luau`. A baddie *meets* a player who comes where it can see them and walk up to them. Its spawner is where it stands.
 
@@ -42,6 +42,8 @@ They all know the dungeon and make no mistakes, and fights take no time. So the 
 - **Way before the last room is seen** is the share of the hurried player's time that passes before the room with the exit, or its door, comes into view.
 - **Shot safely** counts baddies that can be shot from within their sight, somewhere where they cannot come. Any baddie can be shot from further away than it sees. That is left out.
 - **Worst missed jump** is the time that is lost by falling.
+- **Rooms that it skips** are those that the hurried player never enters, and **with nothing to take** the share of them without a key or a chest. **Time** and **baddies for one of them** are what it costs to fetch a chest that they leave behind. Together they say how strongly the goal pulls, and what there is beside it.
+- **Tasks to get out** lists what nobody gets out without, in order, and how many dungeons have the same list. "2 keys, door" means that the keys can be fetched in any order. A "baddie's key" is carried by one.
 - **Spots with no way out** can be reached, but the exit can no longer be reached from them. There should be none.
 
 ## How rooms look

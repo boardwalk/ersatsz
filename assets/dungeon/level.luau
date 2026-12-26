@@ -1,8 +1,10 @@
 -- Turns a plan and its layout into the parts of a level, all in cells from the
 -- lowest corner of the envelope.
 
+local goals = require("./goals")
 local lattice = require("./lattice")
 local layouts = require("./layout")
+local locks = require("./locks")
 local plans = require("./plan")
 local rooms = require("./rooms")
 local types = require("@dungeon")
@@ -168,7 +170,13 @@ end
 
 -- Adds the lock of each door. The door is just outside the room of its
 -- doorway, where the passage is always level.
-local function add_locks(level: types.Level, plan: Plan, passages: { PlacedPassage }, key_cells: { vector })
+local function add_locks(
+    level: types.Level,
+    plan: Plan,
+    passages: { PlacedPassage },
+    key_cells: { vector },
+    chance: types.Chance
+)
     local function add_lock(doorway: PlacedDoorway, key: number?)
         local direction = lattice.DIRECTIONS[doorway.side]
         local across = vector.create(direction.z, 0, direction.x) * HALF_WIDTH
@@ -176,16 +184,14 @@ local function add_locks(level: types.Level, plan: Plan, passages: { PlacedPassa
         local b = doorway.sill - across + direction * DOOR_THICKNESS
         local low = vector.min(a, b)
         local size = vector.max(a, b) - low + vector.create(0, HEIGHT, 0)
-        local values: { [string]: boolean | number | string | vector } = {
-            door_size = size * lattice.CELL_METRES,
-            into = direction,
-        }
+        local keys = {}
         if key then
-            -- Locks are numbered from 0 in the world.
-            values.lock = key - 1
-            values.key_offset = (key_cells[key] - low) * lattice.CELL_METRES
+            -- No baddie waits in the first room.
+            local is_carried = plan.keys[key] ~= plans.START and goals.is_carried(chance)
+            keys[1] = { at = key_cells[key], is_carried = is_carried }
         end
-        table.insert(level.objects, { kind = "lock", at = low, values = values })
+        -- Locks are numbered from 0 in the world.
+        locks.add(level, { low = low, size = size }, direction, (key or 1) - 1, keys)
     end
     for index, passage in plan.passages do
         if passage.lock then
@@ -361,7 +367,7 @@ function levels.make(
     table.insert(level.spaces, way_in)
 
     local key_cells = get_key_cells(plan, layout)
-    add_locks(level, plan, passages, key_cells)
+    add_locks(level, plan, passages, key_cells, chance)
     add_spawners(level, layout, chance)
     add_chests_and_bind_points(level, plan, layout)
     add_circuit(level, plan, layout, passages, key_cells)

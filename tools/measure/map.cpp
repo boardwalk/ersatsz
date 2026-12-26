@@ -63,6 +63,7 @@ struct Door {
     world::Vec3 low; // in cells from the envelope, as all below
     world::Vec3 high;
     world::Vec3 into;
+    Marks marks = 0; // that open it from the front
 };
 
 struct Pit {
@@ -130,10 +131,42 @@ private:
             throw std::invalid_argument("a lock has no door");
         }
         const world::Vec3 low = get_place(object.position);
-        const auto mark = static_cast<Marks>(1U << doors_.size());
-        doors_.push_back({.low = low, .high = low + (*size * 2.0F), .into = *into});
-        if (const auto* key = find_value<world::Vec3>(object, "key_offset")) {
-            map_.gifts.push_back({.place = low + (*key * 2.0F), .mark = mark});
+        Door door = {.low = low, .high = low + (*size * 2.0F), .into = *into};
+        // Barred doors get theirs later.
+        const auto* first = find_value<double>(object, "lock");
+        const auto* count = find_value<double>(object, "lock_count");
+        if (first != nullptr && count != nullptr) {
+            const Marks keys = (1U << static_cast<unsigned>(*count)) - 1U;
+            door.marks = keys << static_cast<unsigned>(*first);
+        }
+        doors_.push_back(door);
+    }
+
+    void read_key_place(const world::LevelObject& object) {
+        const auto* lock = find_value<double>(object, "lock");
+        const auto* is_carried = find_value<bool>(object, "is_carried");
+        if (lock == nullptr) {
+            throw std::invalid_argument("a key place has no number");
+        }
+        const world::Vec3 place = get_place(object.position);
+        map_.gifts.push_back({
+            .place = place,
+            .mark = Marks{1} << static_cast<unsigned>(*lock),
+            .is_carried = is_carried != nullptr && *is_carried,
+        });
+        if (map_.gifts.back().is_carried) {
+            baddies_.push_back(place);
+        }
+    }
+
+    // Gives a mark to each barred door, after those of the keys.
+    void count_door_marks() {
+        map_.door_mark_count = map_.gifts.size();
+        for (Door& door : doors_) {
+            if (door.marks == 0) {
+                door.marks = Marks{1} << map_.door_mark_count;
+                map_.door_mark_count += 1;
+            }
         }
     }
 
@@ -142,6 +175,8 @@ private:
             const world::Vec3 place = get_place(object.position);
             if (object.kind == "lock") {
                 read_lock(object);
+            } else if (object.kind == "key_place") {
+                read_key_place(object);
             } else if (object.kind == "spawner") {
                 baddies_.push_back(place);
             } else if (object.kind == "pit") {
@@ -166,7 +201,8 @@ private:
                 chests_.push_back(place + world::Vec3(box->x, 0.0F, box->z));
             }
         }
-        if (doors_.size() + chests_.size() > std::numeric_limits<Marks>::digits ||
+        count_door_marks();
+        if (map_.door_mark_count + chests_.size() >= std::numeric_limits<Marks>::digits ||
             baddies_.size() > std::numeric_limits<Baddies>::digits) {
             throw std::runtime_error(
                 "the dungeon has more doors, chests or baddies than can be counted");
@@ -174,11 +210,13 @@ private:
         for (const auto [number, chest] : std::views::enumerate(chests_)) {
             map_.gifts.push_back({
                 .place = chest,
-                .mark =
-                    static_cast<Marks>(1U << (doors_.size() + static_cast<std::size_t>(number))),
+                .mark = Marks{1} << (map_.door_mark_count + static_cast<std::size_t>(number)),
             });
         }
         map_.door_count = doors_.size();
+        for (const Door& door : doors_) {
+            map_.door_marks.push_back(door.marks);
+        }
         map_.chest_count = chests_.size();
         map_.baddie_count = baddies_.size();
     }
@@ -244,10 +282,10 @@ private:
             spot.space =
                 find_space(world::add_offset(map_.get_position(index), {0.0F, 0.25F, 0.0F}));
             spot.door = find_door(x, z, spot.height);
-            for (const auto& [place, mark] : map_.gifts) {
-                if (get_length(place.x - x, place.z - z) <= kReach &&
-                    std::abs(place.y - spot.height) < 2.0F) {
-                    spot.gives |= mark;
+            for (const Gift& gift : map_.gifts) {
+                if (get_length(gift.place.x - x, gift.place.z - z) <= kReach &&
+                    std::abs(gift.place.y - spot.height) < 2.0F) {
+                    spot.gives |= gift.mark;
                 }
             }
             spot.is_exit = get_length(exit_.x - x, exit_.z - z) < 0.6F &&
@@ -270,8 +308,7 @@ private:
             const world::Vec3 middle = (door.low + door.high) * 0.5F;
             const float behind = ((static_cast<float>(a.x) - middle.x) * door.into.x) +
                                  ((static_cast<float>(a.z) - middle.z) * door.into.z);
-            (behind > 0.0F ? move.gives : move.needs) =
-                static_cast<Marks>(1U << static_cast<unsigned>(b.door));
+            (behind > 0.0F ? move.gives : move.needs) = door.marks;
         }
         moves_.at(from).push_back(move);
     }

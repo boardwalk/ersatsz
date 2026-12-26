@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <exception>
 #include <format>
+#include <map>
 #include <optional>
 #include <print>
 #include <stdexcept>
@@ -151,7 +152,7 @@ void print_dungeon(const std::string& kind, const Measured& measured) {
         std::println("{:>7.0f}%  {}", 100.0 * player.apart,
                      describe_spaces(measured, player.route));
     }
-    std::println("\nother ways out");
+    std::println("\ntasks to get out: {}\n\nother ways out", measured.played.tasks);
     for (const measure::OtherWay& way : measured.played.other_ways) {
         print_route(way.is_real ? "worth it" : "no better", way.traits);
         std::println("{:>10}{}", "", describe_spaces(measured, way.route));
@@ -167,9 +168,22 @@ void print_dungeon(const std::string& kind, const Measured& measured) {
     print_summary(kind, {measured});
 }
 
+// Prints the different tasks, with the number of dungeons that have each.
+void print_tasks(const std::vector<Measured>& dungeons) {
+    std::map<std::string, std::size_t> counts;
+    for (const Measured& each : dungeons) {
+        counts[each.played.tasks] += 1;
+    }
+    std::println("  tasks to get out:");
+    for (const auto& [tasks, count] : counts) {
+        std::println("{:>8} {}", count, tasks);
+    }
+}
+
 void print_results(const measure::Results& results) {
     if (!results.dungeons.empty()) {
         print_summary(results.kind, results.dungeons);
+        print_tasks(results.dungeons);
     }
     if (!results.new_in_row.empty()) {
         std::print("  rooms that look new, over ten dungeons in a row:");

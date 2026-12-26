@@ -95,13 +95,15 @@ Played play(const Map& map) {
     }
     add_player("careful", careful);
     add_player("shooter", find_route(map, {.taste = {.baddie = kAlways}}));
-    add_player("greedy", find_route(map, {.wants_chests = true}));
+    add_player("greedy", find_route(map, {.wanted = map.get_all_marks() & ~map.get_door_marks()}));
     add_player("fighter", find_fighting_route(map));
     played.other_ways = choices.find_other_ways(*fastest);
     played.explored = choices.find_reachable();
     played.rooms = compare_rooms(map, played.players.back().route);
     played.needs_deadly_jump = !find_route(map, {.avoids_pits = true}).has_value();
     played.sights = measure_sights(map, *fastest);
+    played.tasks = describe_tasks(map);
+    played.offers = find_offers(map, *fastest);
     return played;
 }
 
@@ -145,6 +147,22 @@ std::vector<Measure> make_measures(const Map& map, const Played& played) {
     add("greedy: extra time for each chest", "s",
         (greedy.traits.seconds - hurried.traits.seconds) /
             static_cast<double>(std::max(map.chest_count, std::size_t{1})));
+    const Offers& offers = played.offers;
+    const auto detours = static_cast<double>(std::max(offers.detours.size(), std::size_t{1}));
+    double seconds = 0.0;
+    double met = 0.0;
+    for (const Detour& detour : offers.detours) {
+        seconds += detour.seconds;
+        met += static_cast<double>(detour.baddies);
+    }
+    add("rooms that it skips", "%",
+        get_share(static_cast<double>(offers.skipped_rooms), static_cast<double>(map.room_count)));
+    add("skipped rooms with nothing to take", "%",
+        get_share(static_cast<double>(offers.empty_rooms),
+                  static_cast<double>(offers.skipped_rooms)));
+    add("chests that it leaves behind", "", static_cast<double>(offers.detours.size()));
+    add("time for one of them", "s", seconds / detours);
+    add("baddies for one of them", "", met / detours);
     add("fighter: time to meet every baddie", "s", fighter.traits.seconds);
     const auto count_rooms = [&](auto&& is_counted) {
         return static_cast<double>(std::ranges::count_if(played.rooms, is_counted));

@@ -437,8 +437,9 @@ bool check_any_input(const std::vector<world::Piece>& floor, const world::Positi
                             {"lock", 1.0},
                             {"door_size", world::Vec3(1.0F, 3.0F, 1.0F)},
                             {"into", world::Vec3(1.0F, 0.0F, 0.0F)},
-                            {"key_offset", world::Vec3(-2.0F, 0.0F, 0.0F)},
+                            {"lock_count", 2.0},
                         });
+            lay("key_place", {{"lock", 1.0}, {"door_offset", world::Vec3(2.0F, 0.0F, 0.0F)}});
         }
         sim::Inputs inputs;
         for (const sim::CharacterId player : players) {

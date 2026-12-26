@@ -27,4 +27,6 @@ metadata:
 
 **Why it matters (the user, 2026-12-25):** "one limit here is my stamina in testing these things. This is probably part of the reason why I wanted a way to objectively measure these things. And so we'll probably need to keep pushing on with the measuring tool and make it as useful as we can."
 
+**Tasks and pull, built the same day:** the list of tasks to get out, and what the hurried player skips. It agreed with them: all 100 chasms had the same list, and 45% of the rooms were skipped, most with nothing to take. With the new goals: six lists, 33%. Next: a bot that fights in the real simulation, and sameness between dungeons.
+
 **How to apply:** find what can be found without them first, and ask them to play only what the tool cannot judge, a few seeds at a time. Their verdicts are the test of the tool: it missed that every dungeon has the same goal and that they go straight for it (see [[stacked-dungeons]]).

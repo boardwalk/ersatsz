@@ -37,6 +37,10 @@ function looks.make_box(box: vector, color: vector): types.Look
     return { { shape = "box", size = box, middle = box / 2, color = color } }
 end
 
+function looks.add_box(look: types.Look, size: vector, middle: vector, color: vector)
+    table.insert(look, { shape = "box" :: "box", size = size, middle = middle, color = color })
+end
+
 function looks.get_lock_color(lock: number): vector
     return LOCK_COLORS[lock % #LOCK_COLORS + 1]
 end

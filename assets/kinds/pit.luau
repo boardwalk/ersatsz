@@ -1,4 +1,5 @@
--- The bottom of an endless pit: black, and deadly to everything that falls in.
+-- The bottom of an endless pit: black, and deadly to everything that falls in. It
+-- leaves no bodies, except for characters, which go back to their bind place.
 -- Its place is the middle of its floor.
 
 local types = require("@sim")
@@ -19,13 +20,13 @@ local pit: types.Kind<Pit> = {
             if
                 other.health
                 and not other.flying
-                and not health.is_dead(other)
+                and (other.kind ~= "character" or not health.is_dead(other))
                 and math.abs(to.x) <= half.x
                 and math.abs(to.z) <= half.z
                 and to.y >= 0
                 and to.y <= self.size.y
             then
-                sim:send(other, "hurt", { damage = other.health })
+                sim:send(other, "hurt", { damage = other.health, leaves_no_body = true })
             end
         end
     end,

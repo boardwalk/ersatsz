@@ -44,6 +44,8 @@ constexpr const char* kGame = "assets";
 // These must do the same on every machine.
 constexpr std::array kSameEverywhere = {"assets/kinds/", "assets/dungeon/"};
 constexpr const char* kInterface = "assets/interface";
+// The checks of the game's scripts, with types written by hand.
+constexpr const char* kGameChecks = "checks/game";
 constexpr const char* kTests = "tools/luaucheck/checks";
 
 // Each .luaurc has aliases for these files, such as "@host".
@@ -481,7 +483,7 @@ int run(bool write) {
     }
 
     std::size_t scripts = 0;
-    for (const char* part : {kGame, kInterface}) {
+    for (const char* part : {kGame, kInterface, kGameChecks}) {
         const PartResult checked = check_part(part);
         scripts += checked.scripts;
         failures += checked.failures;

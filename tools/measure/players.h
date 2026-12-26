@@ -5,8 +5,10 @@
 #include "map.h"
 #include "routes.h"
 #include "sights.h"
+#include "tasks.h"
 
 #include <cstddef>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -40,6 +42,8 @@ struct Played {
     // Every way to the exit has a jump over a pit.
     bool needs_deadly_jump = false;
     Sights sights;
+    std::string tasks;
+    Offers offers;
 };
 
 [[nodiscard]] Played play(const Map& map);

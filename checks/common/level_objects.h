@@ -24,8 +24,7 @@ template <typename T>
 [[nodiscard]] inline std::size_t count_barred_doors(const world::Level& level) {
     return static_cast<std::size_t>(
         std::ranges::count_if(level.objects, [](const world::LevelObject& each) {
-            return each.kind == "lock" &&
-                   find_object_value<world::Vec3>(each, "key_offset") == nullptr;
+            return each.kind == "lock" && find_object_value<double>(each, "lock") == nullptr;
         }));
 }
 

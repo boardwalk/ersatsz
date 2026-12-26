@@ -99,7 +99,7 @@ from tools.toolchain import (
 # the same value. After an intended change to the simulation, the course, the dungeon,
 # the land or the inputs, run the check and copy the new value here.
 CHECK_TICKS = 3600
-CHECK_CHECKSUM = "f8b794361484ff9d"
+CHECK_CHECKSUM = "109233c9451e6d3d"
 
 # The checksum that checks/script must print, for the results of number arithmetic in a
 # Luau script. It must also be the same on every machine.
@@ -288,6 +288,12 @@ MODULES = [
     # --- The checks. `build.py check` runs all of them except land.
     Module("checks", folder="checks/common"),
     define_check("sim", uses=("logging", "assets", "record", "script", "world", "land", "dungeon", "places", "physics", "sim", "bot")),
+    # Runs the checks of the game's scripts, which are scripts too.
+    define_check(
+        "game",
+        uses=("assets", "record", "store", "script", "world", "land", "dungeon", "places", "physics", "sim"),
+        libraries=("Luau",),
+    ),
     define_check("script", uses=("record", "script", "world", "land", "physics", "sim"), libraries=("Luau",)),
     define_check(
         "dungeon",
@@ -705,6 +711,7 @@ def run_checks(plan: Plan, config: str, output: Path) -> None:
             for name in (
                 "dungeoncheck", "worldcheck", "settingscheck", "bindingscheck", "storecheck", "netcheck", "textcheck",
                 "interfacecheck",
+                "gamecheck",
                 "luaucheck",
                 "loggingcheck",
                 "filescheck",

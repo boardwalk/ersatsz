@@ -16,7 +16,8 @@
 namespace measure {
 
 using SpotIndex = std::uint32_t;
-// A bit for each door that is open to the player, and then for each chest taken.
+// A bit for each key that the player had, then for each barred door that is open, and
+// then for each chest taken. Opening a door from behind counts as having its keys.
 using Marks = std::uint32_t;
 // A bit for each baddie.
 using Baddies = std::uint64_t;
@@ -50,6 +51,7 @@ struct Move {
 struct Gift {
     world::Vec3 place; // in cells from the envelope's lowest corner
     Marks mark = 0;
+    bool is_carried = false; // by a baddie
 };
 
 struct Map {
@@ -69,6 +71,8 @@ struct Map {
     std::size_t room_count = 0;
     std::size_t space_count = 0;
     std::size_t door_count = 0;
+    std::size_t door_mark_count = 0; // keys and barred doors
+    std::vector<Marks> door_marks;   // those that open each door
     std::size_t chest_count = 0;
     std::size_t baddie_count = 0;
 
@@ -77,10 +81,10 @@ struct Map {
                                         first_move.at(from + 1) - first_move.at(from));
     }
     [[nodiscard]] Marks get_door_marks() const {
-        return static_cast<Marks>((1U << door_count) - 1U);
+        return static_cast<Marks>((1U << door_mark_count) - 1U);
     }
     [[nodiscard]] Marks get_all_marks() const {
-        return static_cast<Marks>((1U << (door_count + chest_count)) - 1U);
+        return static_cast<Marks>((1U << (door_mark_count + chest_count)) - 1U);
     }
     [[nodiscard]] world::Position get_position(SpotIndex spot) const;
     // Returns the spots above and below each other at a corner.

@@ -41,7 +41,7 @@ Most dungeons take about a millisecond, but a few take fifty or more, which is t
 - A passage is open, and can be walked both ways, or it is a drop, which only goes down.
 - A passage can also be barred. Its door has no key and only opens from inside the passage, so it counts as going one way, from the other end. Only the crypt has one.
 - The goal has the way out in it. It has one passage, which leads into it, and nothing is beyond it.
-- Each lock has one door and one key, and a key opens no other door. Keys are kept once picked up. The door is at the passage's first room. From the other side it opens without the key.
+- Each lock has one door and one key, and a key opens no other door. A baddie carries the key 3 times in 10 (`goals.luau`), but never in the first room. Keys are kept once picked up. The door is at the passage's first room. From the other side it opens without the key.
 - A lock goes on a passage that the player must take to reach the goal, if there is one. Its key lies somewhere that can be reached without it: half the time in a new side room, and otherwise in a dead end, if there is one. It avoids the rooms next to its own door, if possible.
 - A plan is solvable if the goal can be reached from everywhere that the player can get to, with whatever keys they may have picked up or left behind. So there is no way to get stuck, not even when the doors lock again behind them ([simulation.md](simulation.md)). This is checked by going through every room with every set of keys.
 - A plan made by hand can also name the designs that suit a room, give rooms a chest or a bind point, and ask for a layout with no room lower than the goal.
