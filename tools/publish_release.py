@@ -2,18 +2,21 @@
 
     uv run tools/publish_release.py TAG FILE...
     uv run tools/publish_release.py --add TAG FILE...
+    uv run tools/publish_release.py --get TAG FILE...
 
 This replaces the release and the tag called TAG with new ones at the commit being
 built, so TAG always has the newest build. With --add, the files are added to the
-existing release instead, for builds from another job. That fails if TAG is not at the
-commit being built. The server, repository and commit come from the variables that
-Forgejo Actions sets for every job, and the access token from RELEASE_TOKEN.
+existing release instead, for builds from another job. With --get, they are downloaded
+from it, into the current folder. Both fail if TAG is not at the commit being built. The
+server, repository and commit come from the variables that Forgejo Actions sets for
+every job, and the access token from RELEASE_TOKEN.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import urllib.error
 import urllib.request
@@ -59,13 +62,29 @@ def upload(release_id: int, file: Path) -> None:
          content_type=f"multipart/form-data; boundary={boundary}")
 
 
-def add_to_release(tag: str, files: list[Path]) -> None:
-    """Add files to the release called tag, if it is for the commit being built."""
+def get_release(tag: str) -> dict:
+    """Return the release called tag. Stop if it is not for the commit being built."""
     at = send_request("GET", f"/tags/{tag}", missing_ok=True).get("commit", {}).get("sha")
     if at != COMMIT:
         sys.exit(f"publish_release: {tag} is at {at or 'no commit'}, not {COMMIT}, so nothing was "
-                 "added. Run this again after the Linux build of this commit is published.")
-    release = send_request("GET", f"/releases/tags/{tag}")
+                 "done. Run this again after the Linux build of this commit is published.")
+    return send_request("GET", f"/releases/tags/{tag}")
+
+
+def download_from_release(tag: str, names: list[str]) -> None:
+    urls = {asset["name"]: asset["browser_download_url"] for asset in get_release(tag)["assets"]}
+    for name in names:
+        if name not in urls:
+            sys.exit(f"publish_release: {tag} has no file {name}")
+        request = urllib.request.Request(urls[name], headers={"Authorization": f"token {TOKEN}"})
+        with urllib.request.urlopen(request) as response, open(name, "wb") as file:
+            shutil.copyfileobj(response, file)
+        print(f"downloaded {name}")
+
+
+def add_to_release(tag: str, files: list[Path]) -> None:
+    """Add files to the release called tag, if it is for the commit being built."""
+    release = get_release(tag)
     for file in files:
         # The file already exists if the job is run again.
         for asset in release["assets"]:
@@ -77,17 +96,18 @@ def add_to_release(tag: str, files: list[Path]) -> None:
 
 def main() -> None:
     arguments = sys.argv[1:]
-    adding = arguments[:1] == ["--add"]
-    if adding:
-        arguments = arguments[1:]
+    option = arguments.pop(0) if arguments[:1] in (["--add"], ["--get"]) else ""
     if len(arguments) < 2:
         sys.exit(__doc__)
     tag = arguments[0]
+    if option == "--get":
+        download_from_release(tag, arguments[1:])
+        return
     files = [Path(name) for name in arguments[1:]]
     for file in files:
         if not file.is_file():
             sys.exit(f"publish_release: {file} is not a file")
-    if adding:
+    if option == "--add":
         add_to_release(tag, files)
         return
 
