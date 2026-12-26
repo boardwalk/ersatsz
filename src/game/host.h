@@ -51,10 +51,9 @@ struct WorldState {
     std::optional<files::FileLock> claim;
     std::unique_ptr<store::Store> store;
     std::unique_ptr<places::SiteStorage> stored_sites;
-    // Maps each site to the columns it was last stored under. `unsaved` is
-    // since the last save, and `changed` since the world was opened.
-    std::map<std::uint32_t, std::vector<world::Sector>> unsaved_sites;
-    std::map<std::uint32_t, std::vector<world::Sector>> changed_sites;
+    // The sites that were placed since the last save, and since the world was opened.
+    std::set<std::uint32_t> unsaved_sites;
+    std::set<std::uint32_t> new_sites;
     std::optional<world::Cell> start;
     // Mixed into the passwords of accounts (account/account.h).
     account::Realm realm{};
@@ -183,10 +182,9 @@ private:
     // Does not wait for the disk.
     void save();
     [[nodiscard]] const std::map<std::uint32_t, places::KnownSite>& get_sites() const;
-    [[nodiscard]] std::uint64_t get_stamp(std::uint32_t number) const;
     struct ClientSites;
     [[nodiscard]] bool make_site(std::uint32_t number, const places::Placement& placement);
-    void add_coming_site(std::uint32_t number, const places::Placement& placement, bool is_new);
+    void add_coming_site(std::uint32_t number, const places::Placement& placement);
     [[nodiscard]] bool is_placed(const places::KnownSite& site) const;
     void finish_coming_sites();
     void finish_site(std::uint32_t number);
@@ -200,9 +198,6 @@ private:
     void send_sites();
     void send_sites_to(session::ClientId client, ClientSites& sites);
     void update_ground();
-    void replace_site(std::uint32_t number, std::uint64_t seed);
-    void remove_site(std::uint32_t number);
-    void clear_site(const places::KnownSite& site);
     void handle_rule_messages();
     [[nodiscard]] ActivePlayer* find_named_player(const sim::Message& message,
                                                   std::string_view name);
@@ -217,41 +212,25 @@ private:
     session::Server* server_ = nullptr;
     std::map<session::ClientId, ClientInfo> clients_;
     bool bot_;
-    // Sites that are placed or replaced at a later tick, with their new
-    // dungeon.
-    struct ComingSite {
-        places::Placement placement;
-        std::uint64_t due_tick = 0;
-        bool is_new = true;
-    };
-    std::map<std::uint32_t, ComingSite> coming_sites_;
+    // Sites that are placed at a later tick, with that tick.
+    std::map<std::uint32_t, std::uint64_t> coming_sites_;
     SiteMaker site_maker_;
-    // A site gets a new stamp when it is placed or replaced, and has none if it
-    // was only loaded.
-    std::map<std::uint32_t, std::uint64_t> site_stamps_;
-    // Raised whenever any site changes.
-    std::uint64_t last_stamp_ = 0;
+    // Raised whenever there are more sites, or one is made.
+    std::uint64_t sites_version_ = 0;
     struct FollowerSites {
-        std::map<std::uint32_t, std::uint64_t> wanted; // with their stamps
+        std::set<std::uint32_t> wanted;
         std::map<std::uint32_t, places::Placement> coming;
     };
     [[nodiscard]] FollowerSites find_follower_sites(const std::vector<PartId>& parts) const;
-    // The sites that a client simulates and draws, by stamp, and the seeds of
-    // those it was told may come.
-    struct ShownSite {
-        std::uint64_t stamp = 0;
-        bool whole = false;
-
-        bool operator==(const ShownSite&) const = default;
-    };
+    // The sites that a client simulates and draws, and those it was told may come.
     struct ClientSites {
-        std::map<std::uint32_t, std::uint64_t> followed;
-        std::map<std::uint32_t, std::uint64_t> announced;
+        std::set<std::uint32_t> followed;
+        std::set<std::uint32_t> announced;
         std::vector<PartId> followed_parts;
-        std::uint64_t followed_stamp = 0;
-        std::map<std::uint32_t, ShownSite> shown;
+        std::uint64_t followed_version = 0;
+        std::map<std::uint32_t, bool> shown; // true if whole
         std::vector<world::Cell> positions;
-        std::uint64_t shown_stamp = 0;
+        std::uint64_t shown_version = 0;
     };
     std::map<session::ClientId, ClientSites> client_sites_;
     std::uint64_t ticks_since_save_ = 0;

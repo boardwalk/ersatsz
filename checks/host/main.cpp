@@ -1644,147 +1644,6 @@ void check_held_parts(const std::shared_ptr<const land::MapLand>& map) {
            "a distant client predicts correctly while it gains and loses parts");
 }
 
-// Only a rule of the simulation can change what is placed, so these checks add
-// objects that do.
-void check_placement_changes(const std::shared_ptr<const land::MapLand>& map,
-                             const std::filesystem::path& keep) {
-    const game::WorldSetup setup = {
-        .start = std::nullopt,
-        .save_folder = keep,
-        .block = 4,
-        .levels = 11,
-    };
-    constexpr double kSeed = 987654.0;
-    std::size_t sites_left = 0;
-    {
-        std::optional<game::OpenedWorld> opened = game::open_world(*map, setup);
-        if (!opened) {
-            expect(false, "a world is created, to change its sites");
-            return;
-        }
-        const world::Position by = world::add_offset(opened->level.start, {3.0F, 0.0F, 3.0F});
-        // One replaces the first site, which takes a second from when it asks,
-        // and the other removes the second site after that.
-        sim::ObjectsState objects;
-        objects.next_id = sim::IdAllocator::kFirstId + sim::IdAllocator::kBlockSize;
-        objects.objects.push_back({
-            .id = sim::IdAllocator::kFirstId,
-            .kind = "asker",
-            .owner = 0,
-            .position = by,
-            .values =
-                {
-                    {"ask", std::string("replace_site")},
-                    {"asked_site", 1.0},
-                    {"seed", kSeed},
-                    {"wait", 60.0},
-                },
-            .velocity = {},
-        });
-        objects.objects.push_back({
-            .id = sim::IdAllocator::kFirstId + 1,
-            .kind = "asker",
-            .owner = 0,
-            .position = by,
-            .values = {{"ask", std::string("remove_site")}, {"asked_site", 2.0}, {"wait", 180.0}},
-            .velocity = {},
-        });
-        opened->state.objects = std::move(objects);
-        session::Server host(
-            game::create_host(std::move(opened->level), std::move(opened->state), map, false));
-        Follower follower(host);
-        static_cast<void>(receive_all(host));
-        // The planner may place more sites meanwhile, so this follows what the
-        // host says.
-        std::map<std::uint32_t, places::Site> there;
-        const auto told = [&](const Heard& heard_now) {
-            for (const auto& [number, site] : heard_now.told_sites) {
-                there[number] = site;
-            }
-            for (const std::uint32_t number : heard_now.gone) {
-                there.erase(number);
-            }
-            return heard_now;
-        };
-        const Heard first =
-            told(log_in(host, 1, "ann")
-                     ? send_request(host, game::Join{.seat = 1, .character = {}, .name = "Ann"})
-                     : Heard());
-        expect(first.welcomes.size() == 1 && there.contains(1) && there.contains(2),
-               "a player joins a world, and two sites are placed ahead");
-        const auto ticks = [&](int count) {
-            for (int tick = 0; tick < count; ++tick) {
-                host.run_tick();
-            }
-            return told(receive_all(host));
-        };
-        const Heard before = ticks(30);
-        expect(follower.is_in_step(host) && follower.has_sites(there) &&
-                   std::ranges::count(before.sites, 1U) == 0 && before.gone.empty(),
-               "the follower has the sites over its parts, and is told nothing else about them");
-        const Heard coming = ticks(60);
-        expect(std::ranges::count(coming.sites, 1U) == 0 && follower.is_in_step(host) &&
-                   follower.has_sites(there),
-               "a new dungeon does not replace the old one until everyone has had time to make it");
-        const Heard changed = ticks(60);
-        expect(std::ranges::count(changed.sites, 1U) == 1 && changed.gone.empty() &&
-                   follower.is_in_step(host) && follower.has_sites(there),
-               "a rule changes a site, and a client that sees it gets the new version");
-        expect(follower.ticks_ahead.contains(1) && follower.ticks_ahead.at(1) >= 55,
-               "a client is told of a new dungeon a second before it is there");
-        const Heard taken = ticks(60);
-        expect(taken.gone == std::vector<std::uint32_t>{2} && !there.contains(2) &&
-                   follower.is_in_step(host) && follower.has_sites(there),
-               "a rule removes a site, and a client that sees it and the follower both lose it");
-        sites_left = there.size();
-    }
-    std::optional<game::OpenedWorld> again = game::open_world(*map, setup);
-    if (!again) {
-        expect(false, "the world is opened again after its sites changed");
-        return;
-    }
-    places::PlacedSites& places = *again->state.places;
-    const world::Cell from = world::get_cell(again->level.start);
-    const world::Cell round(4000 * world::kCellsPerMetre, 0, 4000 * world::kCellsPerMetre);
-    const bool none_read = places.get_sites().empty();
-    const bool came = places.load_area(from - round, from + round);
-    const places::KnownSite* one = places.find(1);
-    expect(none_read && came && one != nullptr &&
-               one->placement.seed == static_cast<std::uint64_t>(kSeed) &&
-               places.find(2) == nullptr && places.find_or_load(2) == nullptr &&
-               places.get_sites().size() == sites_left &&
-               !places.load_area(from - round, from + round),
-           "the changed site is saved with its changes, and the removed one is not saved");
-    // No column may still list the site that was removed.
-    std::size_t over_taken = 0;
-    std::size_t over_any = 0;
-    again->state.store->scan("column_site/", [&](std::string_view key, std::string_view) {
-        over_any += 1;
-        over_taken += key.ends_with("/0000000002") ? 1 : 0;
-        return true;
-    });
-    expect(over_any >= sites_left && over_taken == 0,
-           "each saved site is listed under the columns it covers, and a removed one under none");
-    expect(places.get_next_number() >= 3, "the number of a removed site is not used again");
-    const std::vector<std::string> objects = describe_saved_objects(*again->state.store);
-    const auto count_of = [&](std::string_view kind) {
-        return static_cast<std::size_t>(
-            std::ranges::count_if(objects, [&](const std::string& object) {
-                return object.contains(std::format(" {} ", kind));
-            }));
-    };
-    // A new dungeon has its gate in the same place, but every object is new.
-    std::size_t gates = 0;
-    for (const auto& [number, site] : places.get_sites()) {
-        const places::PlacedSite made = places::make_placed_site(number, site.placement);
-        gates += static_cast<std::size_t>(
-            std::ranges::count(made.dungeon.objects, "gate", &world::LevelObject::kind));
-    }
-    expect(one != nullptr && gates > 0 && count_of("gate") == gates && count_of("ball") == gates &&
-               count_of("site") == places.get_sites().size() && count_of("asker") == 0,
-           "the changed site has its new objects, and none of the old ones");
-}
-
 // A world for a planner, with one player who stands still.
 class Stood final : public game::Planner::WorldAccess {
 public:
@@ -1878,20 +1737,33 @@ void check_planner(const std::shared_ptr<const land::MapLand>& map,
            "a planner's turn does nothing when its player leaves");
 }
 
+// Every site is saved, and listed under the columns that it covers.
+void check_saved_sites(game::OpenedWorld again,
+                       const std::map<std::uint32_t, places::Site>& sites) {
+    places::PlacedSites& places = *again.state.places;
+    std::set<std::string> listed;
+    again.state.store->scan("column_site/", [&](std::string_view key, std::string_view) {
+        listed.insert(std::string(key.substr(key.rfind('/') + 1)));
+        return true;
+    });
+    const bool are_same = std::ranges::all_of(sites, [&](const auto& each) {
+        const places::KnownSite* site = places.find_or_load(each.first);
+        return site != nullptr && site->placement.site == each.second &&
+               listed.contains(std::format("{:010}", each.first));
+    });
+    expect(are_same && listed.size() == sites.size() && places.get_next_number() > sites.size(),
+           "the sites of a world are saved, and their numbers are not used again");
+}
+
 // Progress comes from the object that stands for a site, which sees a player go
-// in and come out.
-void check_player_progress(const std::shared_ptr<const land::MapLand>& map,
-                           const std::filesystem::path& keep) {
-    const game::WorldSetup setup = {
-        .start = std::nullopt,
-        .save_folder = keep,
-        .block = 4,
-        .levels = 11,
-    };
+// in and come out. Returns the sites.
+std::map<std::uint32_t, places::Site>
+check_player_progress(const std::shared_ptr<const land::MapLand>& map,
+                      const game::WorldSetup& setup) {
     std::optional<game::OpenedWorld> opened = game::open_world(*map, setup);
     if (!opened) {
         expect(false, "a world is created, for a player to finish sites in");
-        return;
+        return {};
     }
     session::Server host(
         game::create_host(std::move(opened->level), std::move(opened->state), map, false));
@@ -1922,7 +1794,7 @@ void check_player_progress(const std::shared_ptr<const land::MapLand>& map,
     ticks(10);
     if (!sites.contains(1) || !sites.contains(2)) {
         expect(false, "a player joins a world with two sites near");
-        return;
+        return sites;
     }
     const places::Site first = sites.at(1);
     const places::Site second = sites.at(2);
@@ -1948,6 +1820,26 @@ void check_player_progress(const std::shared_ptr<const land::MapLand>& map,
     put(way_out(second));
     expect(done() == 1 && follower.is_in_step(host),
            "leaving through the way out finishes the site, in any order");
+    const auto ahead = follower.ticks_ahead.find(3);
+    expect(ahead != follower.ticks_ahead.end() && ahead->second >= 55,
+           "a client is told of a new site a second before it is there");
+    return sites;
+}
+
+void check_sites(const std::shared_ptr<const land::MapLand>& map,
+                 const std::filesystem::path& keep) {
+    const game::WorldSetup setup = {
+        .start = std::nullopt,
+        .save_folder = keep,
+        .block = 4,
+        .levels = 11,
+    };
+    const std::map<std::uint32_t, places::Site> sites = check_player_progress(map, setup);
+    if (std::optional<game::OpenedWorld> again = game::open_world(*map, setup)) {
+        check_saved_sites(std::move(*again), sites);
+    } else {
+        expect(false, "the world is opened again after a player finished a site");
+    }
 }
 
 // A client is shown a site whole when a player is near enough to go in, its
@@ -2066,8 +1958,6 @@ int run(const char* map_path) {
     keep.clear();
     check_unsaved_world(map, keep.get_path());
     keep.clear();
-    check_placement_changes(map, keep.get_path());
-    keep.clear();
     check_planner(map, keep.get_path());
     keep.clear();
     hostcheck::check_saving(map, keep.get_path());
@@ -2075,7 +1965,7 @@ int run(const char* map_path) {
     hostcheck::check_forgetting(map, keep.get_path());
     keep.clear();
     hostcheck::check_characters(map);
-    check_player_progress(map, keep.get_path());
+    check_sites(map, keep.get_path());
     keep.clear();
     check_site_range(map);
     check_accounts(map, keep.get_path());

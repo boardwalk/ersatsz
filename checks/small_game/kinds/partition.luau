@@ -1,6 +1,5 @@
--- Makes the objects that the host asks for and one for each site, and removes those of a
--- site. An object of
--- a site is not made again while it is there.
+-- Makes the objects that the host asks for, and one for each site. An object of a site
+-- is not made again while it is there.
 
 local types = require("@sim")
 
@@ -16,12 +15,7 @@ local partition: types.Kind = {
         end
         for _, message in sim:get_messages(self) do
             local site: number? = message.site
-            if message.what == "remove_site_objects" and site then
-                for _, object in sites[site] or {} do
-                    sim:destroy(object)
-                end
-                sites[site] = nil
-            elseif message.what == "site_placed" and site then
+            if message.what == "site_placed" and site then
                 if not (sites[site] and sites[site][-1]) then
                     local values = { site = site, index = -1, size = message.size, exit = message.exit }
                     sim:make("site", message.at, values)

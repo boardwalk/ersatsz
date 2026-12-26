@@ -363,7 +363,7 @@ public:
     }
     std::uint32_t add_site(const places::Placement& placement) override {
         const std::uint32_t number = placed_sites_.add(placement);
-        host_.add_coming_site(number, placement, true);
+        host_.add_coming_site(number, placement);
         return number;
     }
 
@@ -1067,23 +1067,16 @@ void Host::save() {
     // there at all.
     const bool lost = world_->store->take_write_error();
     if (lost) {
-        for (const auto& [number, was_over] : world_->changed_sites) {
-            world_->unsaved_sites.try_emplace(number, was_over);
-        }
+        world_->unsaved_sites.insert_range(world_->new_sites);
     }
     store::Batch batch;
     batch.put(std::string(kFormatKey), encode_record(kFormat));
-    for (const auto& [number, was_over] : std::exchange(world_->unsaved_sites, {})) {
-        for (const world::Sector column : was_over) {
-            batch.erase(make_site_column_key(column, number));
-        }
+    for (const std::uint32_t number : std::exchange(world_->unsaved_sites, {})) {
         if (const places::KnownSite* site = world_->places->find(number)) {
             batch.put(make_key(kSitePrefix, number), encode_record(site->placement));
             for (const world::Sector column : places::get_site_columns(site->placement.site)) {
                 batch.put(make_site_column_key(column, number), std::string());
             }
-        } else {
-            batch.erase(make_key(kSitePrefix, number));
         }
     }
     batch.put(std::string(kNextSiteKey), encode_record(world_->places->get_next_number()));
@@ -1103,31 +1096,24 @@ void Host::save() {
     world_->store->write(std::move(batch));
 }
 
-// The messages come from the scripts: characters going in and out of a dungeon,
-// and requests to replace or remove a site.
+// The messages come from the scripts, when characters go in and out of a dungeon.
 void Host::handle_rule_messages() {
-    // Handling a message may produce more, so copy the list.
-    const std::vector<sim::Message> messages = simulation_->get_world_messages();
-    for (const sim::Message& message : messages) {
+    for (const sim::Message& message : simulation_->get_world_messages()) {
+        if (message.name != "site_entered" && message.name != "site_finished") {
+            continue;
+        }
+        ActivePlayer* active = find_named_player(message, "character");
         const std::optional<double> site = get_number(message, "site");
-        const std::optional<double> seed = get_number(message, "seed");
-        if (message.name == "site_entered" || message.name == "site_finished") {
-            ActivePlayer* active = find_named_player(message, "character");
-            if (active == nullptr || !site || !world_) {
-                continue;
-            }
-            const auto number = static_cast<std::uint32_t>(*site);
-            const bool leaving = message.name == "site_finished";
-            if (leaving ? places::add_finished_site(active->player, number)
-                        : places::add_entered_site(active->player, number)) {
-                logging::log_debug(kLog, "player {} has {} site {}", active->player.number,
-                                   leaving ? "left" : "entered", number);
-                save();
-            }
-        } else if (message.name == "remove_site" && site) {
-            remove_site(static_cast<std::uint32_t>(*site));
-        } else if (message.name == "replace_site" && site && seed) {
-            replace_site(static_cast<std::uint32_t>(*site), static_cast<std::uint64_t>(*seed));
+        if (active == nullptr || !site || !world_) {
+            continue;
+        }
+        const auto number = static_cast<std::uint32_t>(*site);
+        const bool leaving = message.name == "site_finished";
+        if (leaving ? places::add_finished_site(active->player, number)
+                    : places::add_entered_site(active->player, number)) {
+            logging::log_debug(kLog, "player {} has {} site {}", active->player.number,
+                               leaving ? "left" : "entered", number);
+            save();
         }
     }
 }

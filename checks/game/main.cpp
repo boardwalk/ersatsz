@@ -236,15 +236,6 @@ int add_object(lua_State* L) {
     return 0;
 }
 
-int remove_site(lua_State* L) {
-    get_world(L).send({
-        .at = get_place({}),
-        .name = "remove_site_objects",
-        .values = {{"site", luaL_checknumber(L, 2)}},
-    });
-    return 0;
-}
-
 void push_object(lua_State* L, const sim::Simulation& simulation, const sim::ObjectInfo& object) {
     lua_newtable(L);
     lua_pushnumber(L, static_cast<double>(object.id));
@@ -315,7 +306,6 @@ constexpr std::array kWorldMethods = {
     Method{.name = "ask", .function = ask},
     Method{.name = "walk", .function = walk},
     Method{.name = "add_object", .function = add_object},
-    Method{.name = "remove_site", .function = remove_site},
     Method{.name = "find_objects", .function = find_objects},
     Method{.name = "step", .function = step},
     Method{.name = "skip_seconds", .function = skip_seconds},

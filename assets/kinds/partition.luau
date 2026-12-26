@@ -4,7 +4,6 @@
 -- * make_object: the object's kind, its place `at`, and its values.
 -- * site_placed: the lowest corner `at` of a dungeon, its size, and the way to its exit.
 -- * site_entrance_placed: a free place `at` beside the entrance, on the ground.
--- * remove_site_objects: the objects of a site are to go.
 
 local types = require("@sim")
 
@@ -43,12 +42,11 @@ end
 local partition: types.Kind = {
     step = function(self, sim)
         -- Changes take effect after the turn, so this turn's are remembered: a
-        -- message may come twice, or a site be removed and made again.
-        local removed, made = {}, {}
+        -- message may come twice.
+        local made = {}
         local function make(kind: string, at: types.Place, site: number?, index: number?, values: types.Values)
             local key = `{site} {index}`
-            local was_removed = site ~= nil and removed[site]
-            if index == nil or not made[key] and (was_removed or not is_here(self, sim, site, index)) then
+            if index == nil or not made[key] and not is_here(self, sim, site, index) then
                 made[key] = true
                 values.site, values.index = site, index
                 sim:make(kind, at, values)
@@ -56,14 +54,7 @@ local partition: types.Kind = {
         end
         for _, message in sim:get_messages(self) do
             local site = message.site
-            if message.what == "remove_site_objects" then
-                for _, object in sim:find_near(self, 0) do
-                    if object.site == site then
-                        sim:destroy(object)
-                    end
-                end
-                removed[site] = true
-            elseif message.what == "make_object" then
+            if message.what == "make_object" then
                 make(message.kind, message.at, site, message.index, get_values(message))
             elseif message.what == "site_placed" then
                 make("site", message.at, site, SITE_INDEX, { size = message.size, exit = message.exit })

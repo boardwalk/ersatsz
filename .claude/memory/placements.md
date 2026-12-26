@@ -53,6 +53,8 @@ metadata:
 - With no store there is no keeper and everything is in memory, as with things.
 - Not measured after this: placing a site in a world of hundreds (was 16 ms at 200 sites, 33 ms at 400, from scanning every site). The scans are gone; nobody has filled a world to see.
 
+**Changing and removing taken out 2026-12-25,** with the user's agreement ("add it back when something needs it"): `replace_site`, `remove_site`, the `remove_site_objects` message to partitions and the stamps of sites. Nothing in the game asked for them. A site is placed once and stays; a client still drops those that are far away. `33ab073` is the last commit with them.
+
 **Facts found:** a site is made from its number and placement alone (`world::made(number, placement)`); `Places::add` and `FollowerWorld::put_site` take sites only in the order placed; nothing removes one; the stage and renderer cannot drop a site's meshes; sites are placed up to 1,100 m off (`kSitesWithin`) with a tower 36 m high.
 
 Related: [[telling-clients-what-they-need]], [[world-as-pipeline]], [[world-storage-direction]].

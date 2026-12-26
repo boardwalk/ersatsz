@@ -36,7 +36,6 @@ export type World = {
     -- The object is there after a step. For a value that is an object or a place, use
     -- { object = id } or { place = place }.
     read add_object: (self: World, kind: string, place: vector, values: { [string]: any }?) -> (),
-    read remove_site: (self: World, site: number) -> (),
     -- Returns those of one kind, lowest id first.
     read find_objects: (self: World, kind: string) -> { Object },
 
