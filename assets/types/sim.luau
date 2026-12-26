@@ -46,8 +46,9 @@ export type RequestValues = {
 
 -- What to draw for an object, as a list of parts.
 export type Look = { Part }
-export type Part = {
-    shape: "box" | "capsule",
+export type Part = Box | Model
+export type Box = {
+    shape: "box",
     -- In metres.
     size: vector,
     -- From the object's place, or zero. If the object has a body, x is the way
@@ -55,6 +56,26 @@ export type Part = {
     middle: vector?,
     -- Red, green and blue, from 0 to 1.
     color: vector,
+}
+
+-- A model with bones, which moves as the object's body does. A look can have
+-- one, and only that of an object with a body.
+export type Model = {
+    shape: "model",
+    -- A binary glTF file under assets/.
+    file: string,
+    -- In metres, from its feet to its top.
+    height: number,
+    color: vector,
+    -- The names of the clips in the file. The feet leave the ground at the
+    -- second `jump_start` of `jump`.
+    stand: string,
+    jump: string,
+    jump_start: number,
+    fall: string,
+    -- Slowest first. The speed is that of the feet in the clip, in metres a
+    -- second at the file's own size. Speeds in between mix two clips.
+    paces: { { clip: string, speed: number } },
 }
 
 -- The simulation. A turn sees its own object's values and motion as they are

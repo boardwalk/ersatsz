@@ -96,7 +96,7 @@ The numbers are at the top of each script in `assets/kinds`.
 
 ## Looks
 
-The `get_look` function of a kind says what its objects look like, as a list of parts: boxes and capsules with a size, a place and a colour. Kinds that look alike share `assets/kinds/shared/looks.luau`.
+The `get_look` function of a kind says what its objects look like, as a list of parts: boxes with a size, a place and a colour, and at most one model with bones, which needs an object with a body (see [render.md](render.md), Bodies). Kinds that look alike share `assets/kinds/shared/looks.luau`.
 
 - It is one of the `get_` functions of a kind, like `get_use_reach` and `get_decay_time`. They get the object's values and nothing else, and cannot change them. Whoever asks notes which values the function read, and only calls it again when one of those has changed (`src/sim/answers.h`). So the result may depend on nothing else, such as a variable that the script keeps.
 - The client has its own copy of the scripts for looks (`src/client/looks.cpp`), so drawing cannot affect the simulation. The simulation and servers never call `get_look`.

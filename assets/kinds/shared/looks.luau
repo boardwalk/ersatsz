@@ -4,8 +4,6 @@ local types = require("@sim")
 
 local looks = {}
 
-local NOSE_COLOR = vector.create(0.80, 0.95, 0.80)
-
 -- Each lock of a dungeon has its own colour, which its key has too.
 local LOCK_COLORS = {
     vector.create(0.80, 0.16, 0.14),
@@ -13,21 +11,23 @@ local LOCK_COLORS = {
     vector.create(0.70, 0.25, 0.75),
 }
 
--- A capsule as large as a character's body, with a nose that shows which way
--- it faces.
+-- A person as tall as a character's body.
 function looks.make_body(color: vector): types.Look
     return {
         {
-            shape = "capsule",
-            size = vector.create(0.7, 1.6, 0.7),
-            middle = vector.create(0, 0.8, 0),
+            shape = "model",
+            file = "models/mannequin.glb",
+            height = 1.6,
             color = color,
-        },
-        {
-            shape = "box",
-            size = vector.create(0.22, 0.22, 0.22),
-            middle = vector.create(0.36, 1.2, 0),
-            color = NOSE_COLOR,
+            stand = "Idle_Loop",
+            jump = "Jump_Start",
+            jump_start = 0.17,
+            fall = "Jump_Loop",
+            paces = {
+                { clip = "Walk_Loop", speed = 0.92 },
+                { clip = "Jog_Fwd_Loop", speed = 5.9 },
+                { clip = "Sprint_Loop", speed = 8.9 },
+            },
         },
     }
 end

@@ -16,12 +16,13 @@ namespace render {
 namespace {
 
 constexpr int kSegments = 32; // around
-constexpr int kRings = 16;    // must be even, to have one at the equator
+constexpr int kRings = 16;
 
-// A sphere, cut at the equator and pulled apart by 2 * half_height.
-MeshData make_rounded(float radius, float half_height) {
+} // namespace
+
+MeshData make_sphere() {
     MeshData mesh;
-    const auto add_row = [&mesh, radius](int ring, float lift) {
+    for (int ring = 0; ring <= kRings; ++ring) {
         const float polar = std::numbers::pi_v<float> * static_cast<float>(ring) / kRings;
         for (int segment = 0; segment <= kSegments; ++segment) {
             const float around =
@@ -29,7 +30,7 @@ MeshData make_rounded(float radius, float half_height) {
             const Vec3 out(std::sin(polar) * std::cos(around), std::cos(polar),
                            std::sin(polar) * std::sin(around));
             mesh.vertices.push_back({
-                .position = (out * radius) + Vec3(0.0F, lift, 0.0F),
+                .position = out,
                 .normal = out,
                 .color = {},
                 .far_height = 0.0F,
@@ -37,19 +38,12 @@ MeshData make_rounded(float radius, float half_height) {
                 .far_color = {},
             });
         }
-    };
-    int rows = 0;
-    for (int ring = 0; ring <= kRings / 2; ++ring, ++rows) {
-        add_row(ring, half_height);
-    }
-    for (int ring = kRings / 2; ring <= kRings; ++ring, ++rows) {
-        add_row(ring, -half_height);
     }
 
     const auto index = [](int row, int segment) {
         return static_cast<std::uint32_t>((row * (kSegments + 1)) + segment);
     };
-    for (int row = 0; row + 1 < rows; ++row) {
+    for (int row = 0; row < kRings; ++row) {
         for (int segment = 0; segment < kSegments; ++segment) {
             const std::uint32_t a = index(row, segment);
             const std::uint32_t b = index(row + 1, segment);
@@ -60,8 +54,6 @@ MeshData make_rounded(float radius, float half_height) {
     }
     return mesh;
 }
-
-} // namespace
 
 MeshData make_cube() {
     struct Face {
@@ -116,14 +108,6 @@ MeshData make_cube() {
                             {first, first + 1, first + 2, first, first + 2, first + 3});
     }
     return mesh;
-}
-
-MeshData make_sphere() {
-    return make_rounded(1.0F, 0.0F);
-}
-
-MeshData make_capsule(float radius, float half_height) {
-    return make_rounded(radius, half_height);
 }
 
 MeshData make_edges(std::span<const Vec3> triangles) {

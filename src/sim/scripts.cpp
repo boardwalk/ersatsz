@@ -98,39 +98,109 @@ std::optional<world::Vec3> read_vector(lua_State* L, const char* name) {
     return read;
 }
 
+// Returns the text NAME of the table on top of the stack.
+std::optional<std::string> read_text(lua_State* L, const char* name) {
+    lua_getfield(L, -1, name);
+    std::optional<std::string> read;
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        read = lua_tostring(L, -1);
+    }
+    lua_pop(L, 1);
+    return read;
+}
+
+// Returns the number NAME of the table on top of the stack.
+std::optional<float> read_number(lua_State* L, const char* name) {
+    lua_getfield(L, -1, name);
+    std::optional<float> read;
+    if (lua_type(L, -1) == LUA_TNUMBER) {
+        read = static_cast<float>(lua_tonumber(L, -1));
+    }
+    lua_pop(L, 1);
+    return read;
+}
+
+// Reads the list `paces` of the table on top of the stack.
+std::vector<LookModel::Pace> read_paces(const script::Machine& machine) {
+    lua_State* L = machine.get_state();
+    std::vector<LookModel::Pace> paces;
+    lua_getfield(L, -1, "paces");
+    const int count = lua_istable(L, -1) ? lua_objlen(L, -1) : 0;
+    for (int i = 1; i <= count; ++i) {
+        lua_rawgeti(L, -1, i);
+        const bool is_table = lua_istable(L, -1);
+        const std::optional<std::string> clip = is_table ? read_text(L, "clip") : std::nullopt;
+        const std::optional<float> speed = is_table ? read_number(L, "speed") : std::nullopt;
+        if (!clip || !speed || *speed <= (paces.empty() ? 0.0F : paces.back().speed)) {
+            machine.stop("each pace of a model needs a clip, and a higher speed than the last");
+        }
+        paces.push_back({.clip = *clip, .speed = *speed});
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return paces;
+}
+
+// Reads the part of a look on top of the stack.
+LookModel read_look_model(const script::Machine& machine) {
+    lua_State* L = machine.get_state();
+    std::optional<std::string> file = read_text(L, "file");
+    const std::optional<float> height = read_number(L, "height");
+    const std::optional<world::Vec3> color = read_vector(L, "color");
+    std::optional<std::string> stand = read_text(L, "stand");
+    std::optional<std::string> jump = read_text(L, "jump");
+    const std::optional<float> jump_start = read_number(L, "jump_start");
+    std::optional<std::string> fall = read_text(L, "fall");
+    if (!file || !height || !color || !stand || !jump || !jump_start || !fall) {
+        machine.stop("a model in a look needs a file, a height, a color and its clips");
+    }
+    return {
+        .file = std::move(*file),
+        .height = *height,
+        .color = *color,
+        .stand = std::move(*stand),
+        .jump = std::move(*jump),
+        .jump_start = *jump_start,
+        .fall = std::move(*fall),
+        .paces = read_paces(machine),
+    };
+}
+
 // Reads and removes what a `get_look` function returned.
-std::vector<LookPart> read_look_parts(const script::Machine& machine) {
+Look read_look(const script::Machine& machine) {
     lua_State* L = machine.get_state();
     if (!lua_istable(L, -1)) {
         machine.stop("a get_look function does not return a list of parts");
     }
-    std::vector<LookPart> parts;
+    Look look;
     const int count = lua_objlen(L, -1);
     for (int i = 1; i <= count; ++i) {
         lua_rawgeti(L, -1, i);
         if (!lua_istable(L, -1)) {
             machine.stop("a part of a look is not a table");
         }
-        lua_getfield(L, -1, "shape");
-        const std::string_view shape = luaL_tolstring(L, -1, nullptr);
-        const bool is_capsule = shape == "capsule";
-        const bool is_known = is_capsule || shape == "box";
-        lua_pop(L, 2);
-        const std::optional<world::Vec3> size = read_vector(L, "size");
-        const std::optional<world::Vec3> color = read_vector(L, "color");
-        if (!is_known || !size || !color) {
-            machine.stop("a part of a look needs a known shape, a size and a color");
+        const std::optional<std::string> shape = read_text(L, "shape");
+        if (shape == "model") {
+            if (look.model) {
+                machine.stop("a look has two models");
+            }
+            look.model = read_look_model(machine);
+        } else {
+            const std::optional<world::Vec3> size = read_vector(L, "size");
+            const std::optional<world::Vec3> color = read_vector(L, "color");
+            if (shape != "box" || !size || !color) {
+                machine.stop("a part of a look is not a model, or a box with a size and a color");
+            }
+            look.parts.push_back({
+                .size = *size,
+                .middle = read_vector(L, "middle").value_or(world::Vec3()),
+                .color = *color,
+            });
         }
-        parts.push_back({
-            .shape = is_capsule ? LookShape::Capsule : LookShape::Box,
-            .size = *size,
-            .middle = read_vector(L, "middle").value_or(world::Vec3()),
-            .color = *color,
-        });
         lua_pop(L, 1);
     }
     lua_pop(L, 1);
-    return parts;
+    return look;
 }
 
 // Reads and removes what a `get_use_reach` function returned.
@@ -198,7 +268,7 @@ public:
         }
         return ask<std::optional<Look>>(
             *functions_.get_look, values,
-            [](const script::Machine& machine) { return Look{.parts = read_look_parts(machine)}; });
+            [](const script::Machine& machine) { return read_look(machine); });
     }
 
     [[nodiscard]] const RequestTypes& get_request_types() const override {
@@ -381,8 +451,9 @@ export type RequestValues = {
 
 -- What to draw for an object, as a list of parts.
 export type Look = { Part }
-export type Part = {
-    shape: "box" | "capsule",
+export type Part = Box | Model
+export type Box = {
+    shape: "box",
     -- In metres.
     size: vector,
     -- From the object's place, or zero. If the object has a body, x is the way
@@ -390,6 +461,26 @@ export type Part = {
     middle: vector?,
     -- Red, green and blue, from 0 to 1.
     color: vector,
+}
+
+-- A model with bones, which moves as the object's body does. A look can have
+-- one, and only that of an object with a body.
+export type Model = {
+    shape: "model",
+    -- A binary glTF file under assets/.
+    file: string,
+    -- In metres, from its feet to its top.
+    height: number,
+    color: vector,
+    -- The names of the clips in the file. The feet leave the ground at the
+    -- second `jump_start` of `jump`.
+    stand: string,
+    jump: string,
+    jump_start: number,
+    fall: string,
+    -- Slowest first. The speed is that of the feet in the clip, in metres a
+    -- second at the file's own size. Speeds in between mix two clips.
+    paces: { { clip: string, speed: number } },
 }
 
 -- The simulation. A turn sees its own object's values and motion as they are

@@ -36,6 +36,10 @@ public:
     [[nodiscard]] session::Seat get_seat() const {
         return seat_;
     }
+    // As drawn in this frame.
+    [[nodiscard]] const sim::CharacterView& get_drawn_character() const {
+        return drawn_;
+    }
     [[nodiscard]] sim::CharacterId get_character_id() const {
         return character_id_;
     }
@@ -149,14 +153,16 @@ private:
     create_portal_instances(const world::Position& view) const;
     [[nodiscard]] std::vector<render::Instance> create_body_instances(const world::Position& view,
                                                                       const world::Position& feet,
-                                                                      world::Vec3 facing) const;
+                                                                      world::Vec3 facing,
+                                                                      Frame frame) const;
     template <typename Parts>
     [[nodiscard]] std::vector<render::Instance> create_moving_instances(const Parts& parts) const;
     [[nodiscard]] float get_opacity_from(const world::Position& eye) const;
     [[nodiscard]] std::vector<render::Instance>
     create_character_instances(const world::Position& view) const;
     [[nodiscard]] std::vector<render::Instance>
-    create_character_parts(const world::Position& view, const sim::CharacterView& character) const;
+    create_character_parts(const world::Position& view, const sim::CharacterView& character,
+                           Frame frame) const;
     bool handle_zoom(const bindings::Press& press);
     void handle_press(const bindings::Press& press);
     [[nodiscard]] std::optional<sim::ObjectId> find_usable_object() const;

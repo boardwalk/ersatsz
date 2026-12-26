@@ -5,6 +5,7 @@
 #include "sim/object.h"
 #include "sim/sim.h"
 
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -29,11 +30,19 @@ private:
     sim::Answers<std::optional<sim::Look>> looks_{&sim::Kind::get_look};
 };
 
+// The body of a model is where it was in one of these.
+enum class Frame : std::uint8_t { Current, Last };
+
 // `facing` is a direction along the ground, and east for an object without a
 // body. Returns nothing without a look.
 [[nodiscard]] std::vector<render::Instance>
-create_look_instances(const StageState& state, const sim::Look* look, const world::Position& view,
-                      const world::Position& at, world::Vec3 facing = {1.0F, 0.0F, 0.0F});
+create_look_instances(const StageState& state, sim::ObjectId object, const world::Position& view,
+                      const world::Position& at, world::Vec3 facing = {1.0F, 0.0F, 0.0F},
+                      Frame frame = Frame::Current);
+
+// Lets the upscaler know how the same instances have moved since the last frame.
+void add_motion(std::vector<render::Instance>& instances,
+                const std::vector<render::Instance>& last_frame);
 
 // Marks the object that the player would use.
 void brighten(std::vector<render::Instance>& instances);

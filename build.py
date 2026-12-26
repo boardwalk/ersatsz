@@ -149,7 +149,7 @@ SHIPPED_ASSETS = ("interface/*.luau", "kinds/**/*.luau", "dungeon/*.luau", "plan
 # The files under assets/ that the game downloads, the folder where publish puts them in
 # sealed form, the address where the game gets them, and the number of days that an
 # unused file stays there for older releases.
-FETCHED_ASSETS = ("world.map",)
+FETCHED_ASSETS = ("world.map", "models/mannequin.glb")
 FETCHED_MANIFEST = ROOT / "assets" / "fetched.txt"
 PUBLISHED_TO = Path.home() / "public_html" / "ersatsz"
 PUBLISHED_AT = "http://ersatsz.com/~boardwalk/ersatsz/"
@@ -249,6 +249,8 @@ MODULES = [
     Module("net", libraries=("monocypher", "zstd")),
     Module("render", libraries=("volk", "vk-bootstrap", "VulkanMemoryAllocator", "tracy")),
     Module("text", libraries=("stb",)),
+    # Loads models with bones, and moves them. Only for drawing.
+    Module("animation", libraries=("ozz-animation", "cgltf")),
     Module("interface", libraries=("Luau",)),
     # The visible world: its meshes, and the parts that are shown.
     Module("view"),
@@ -281,6 +283,7 @@ MODULES = [
             "net",
             "text",
             "interface",
+            "animation",
             "view",
         ),
         libraries=("tracy",),
@@ -1028,7 +1031,7 @@ def run_publish_command(args: argparse.Namespace) -> None:
         )  # fmt: skip
         if result.returncode != 0:
             fail(result.stderr.strip() or f"ersatsz-seal failed on {name}")
-        file_hash, size, how = result.stdout.split()
+        file_hash, size, how = result.stdout.strip().split(maxsplit=2)
         print(f"  {name}: {file_hash[:16]}, {how}")
         lines.append(f"{name} {size} {file_hash}")
 

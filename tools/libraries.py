@@ -291,6 +291,34 @@ LIBRARIES = [
         public_include_dirs=("include",),
         uses=("Vulkan-Headers",),
     ),
+    # Samples and blends animations. The offline part builds them as a model loads
+    # (src/animation). Its tools, its own glTF and FBX readers and its skinning are left
+    # out. The archive is big because it has the sample models.
+    Library(
+        name="ozz-animation",
+        version="0.17.0",
+        sha256="22b4401c77a2be68acb0a8aa2e857f94dbaccfed3ab25e304a1ddea4c546e86b",
+        url="https://github.com/guillaumeblanc/ozz-animation/archive/refs/tags/{version}.tar.gz",
+        archive_dir="ozz-animation-{version}",
+        marker="include/ozz/animation/runtime/animation.h",
+        licence="LICENSE.md",
+        sources=("src/base/**/*.cc", "src/animation/runtime/*.cc", "src/animation/offline/*.cc"),
+        include_dirs=("include", "src"),
+        public_include_dirs=("include",),
+    ),
+    # Reads glTF files. This is one header, and src/animation compiles it.
+    Library(
+        name="cgltf",
+        version="1.15",
+        sha256="84e352092e5cd6aab7f66de62ddb66beb5e6f18d412ca9d12950d7a55bfef25a",
+        url="https://github.com/jkuhlmann/cgltf/archive/refs/tags/v{version}.tar.gz",
+        archive_dir="cgltf-{version}",
+        marker="cgltf.h",
+        licence="LICENSE",
+        sources=(),
+        include_dirs=(),
+        public_include_dirs=(".",),
+    ),
     # Tracy, the profiler. Its version must match the viewer in the AUR, because the two
     # have to use the same protocol. It is only active in the profile configuration, and
     # compiles to nothing in the others. It loads Vulkan's functions through

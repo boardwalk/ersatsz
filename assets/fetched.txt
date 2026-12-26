@@ -2,3 +2,4 @@
 # `build.py publish` writes this file.
 from http://ersatsz.com/~boardwalk/ersatsz/
 world.map 172222104 5c2f6e45694cdb0cb026eb64754413770f30dc7eaaf55f406cee2f0282037b55
+models/mannequin.glb 7618436 3cbef848aad373bf8c6963102c60216d7c7edd5d33b1c272156d7720d8303561

@@ -1,0 +1,5 @@
+mannequin.glb is UAL1_Standard.glb from the Universal Animation Library (Standard, version 3.0)
+by Quaternius, https://quaternius.com/packs/universalanimationlibrary.html
+
+Its licence is CC0 1.0 Universal (public domain):
+https://creativecommons.org/publicdomain/zero/1.0/

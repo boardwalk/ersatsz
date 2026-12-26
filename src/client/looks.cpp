@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 #include <utility>
 
 namespace client {
@@ -38,33 +39,53 @@ const sim::Look* Looks::find_look(sim::ObjectId object) const {
     return look != nullptr && *look ? &**look : nullptr;
 }
 
-std::vector<render::Instance> create_look_instances(const StageState& state, const sim::Look* look,
+std::vector<render::Instance> create_look_instances(const StageState& state, sim::ObjectId object,
                                                     const world::Position& view,
-                                                    const world::Position& at, world::Vec3 facing) {
+                                                    const world::Position& at, world::Vec3 facing,
+                                                    Frame frame) {
     std::vector<render::Instance> instances;
+    const sim::Look* const look = state.looks.find_look(object);
     if (look == nullptr) {
         return instances;
     }
     const world::Vec3 origin = world::get_offset(view, at);
-    const render::Quat turn = make_turn(facing);
+    const render::Mat4 place = render::make_transform({origin.x, origin.y, origin.z},
+                                                      make_turn(facing), {1.0F, 1.0F, 1.0F});
     for (const sim::LookPart& part : look->parts) {
-        const world::Vec3 middle = part.middle;
-        const render::Vec3 place(origin.x + (middle.x * facing.x) - (middle.z * facing.z),
-                                 origin.y + middle.y,
-                                 origin.z + (middle.x * facing.z) + (middle.z * facing.x));
-        // The cube is 2 m wide, and the capsule as large as a character.
-        const bool is_box = part.shape == sim::LookShape::Box;
-        const float wide = is_box ? 2.0F : 2.0F * sim::kCharacterRadius;
-        const float high =
-            is_box ? 2.0F : 2.0F * (sim::kCharacterRadius + sim::kCharacterHalfHeight);
         instances.push_back({
-            .mesh = is_box ? state.cube : state.capsule,
-            .transform = render::make_transform(
-                place, turn, {part.size.x / wide, part.size.y / high, part.size.z / wide}),
+            .mesh = state.cube,
+            .transform = place * render::make_transform(
+                                     {part.middle.x, part.middle.y, part.middle.z}, {},
+                                     {part.size.x * 0.5F, part.size.y * 0.5F, part.size.z * 0.5F}),
             .color = {part.color.x, part.color.y, part.color.z},
         });
     }
+    const animation::Body* const body = state.bodies.find(object);
+    if (!look->model || body == nullptr) {
+        return instances;
+    }
+    const world::Vec3 color = look->model->color;
+    for (const render::Mat4& box :
+         frame == Frame::Current ? body->get_boxes() : body->get_previous_boxes()) {
+        instances.push_back({
+            .mesh = state.cube,
+            .transform = place * box,
+            .color = {color.x, color.y, color.z},
+        });
+    }
     return instances;
+}
+
+void add_motion(std::vector<render::Instance>& instances,
+                const std::vector<render::Instance>& last_frame) {
+    if (instances.size() != last_frame.size()) {
+        return;
+    }
+    for (auto&& [now, before] : std::views::zip(instances, last_frame)) {
+        if (before.mesh.value == now.mesh.value) {
+            now.previous_transform = before.transform;
+        }
+    }
 }
 
 void brighten(std::vector<render::Instance>& instances) {

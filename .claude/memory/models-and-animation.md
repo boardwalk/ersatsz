@@ -1,0 +1,27 @@
+---
+name: models-and-animation
+description: 2026-12-25/26: characters and baddies are drawn as box bodies on bones, animated with ozz (src/animation); the steps agreed with the user, what is left out on purpose, where the mannequin comes from
+metadata:
+  type: project
+---
+
+It began with the user's remark that the collision view is needed to see projectiles and swings. They skipped placeholder art ("It's not urgent to be able to play without the collision view") and chose a library that can do what we may need later, "like Ozz animation", with the parts we do not need left out, such as skinning.
+
+**Steps, agreed 2026-12-25:**
+1. ozz, a glTF reader (cgltf), and a box body that stands, runs, jumps and falls, for characters and baddies. Built the same day; how it works is in docs/render.md, Bodies.
+2. The melee attack, the ranged attack and death, with the upper body apart so that one can attack while running. ozz has weights per joint for this.
+3. A weapon in the hand, and drawn projectiles. Drawing a weapon and equipping one are separate; what equipping means belongs with progression, which is designed in one go later.
+
+Skinning comes later, when a real character replaces the boxes, since nearly all ready-made characters are skinned.
+
+**Left out on purpose:** state graphs, foot placement, root motion, a conversion step for models. What plays and how long it fades is our own code. Clip names are in Luau; the engine only knows standing, paces, jump and fall.
+
+**The mannequin** (`assets/models/mannequin.glb`, 7.6 MB, 43 clips, CC0) is the current free Standard pack of Quaternius' Universal Animation Library, as the glTF for Unreal and Godot without root motion. itch.io refused my script, so it came from the copy in the GitHub repository NafisRayan/Animate-Rigged-Humanoid-No-Blender, commit 5821923, which has the pack's own licence file. The user, 2026-12-26: models go in Git LFS and are published (`FETCHED_ASSETS` in build.py), like `world.map`, and not in packages: "if I git clone, and then I fetch the LFS files, and then publish, everything is in place." CI has only the pointers, which is enough: its checks use the small game, and a pointer counts as a file that is there, so nothing is downloaded.
+
+The user played it on 2026-12-26: "looks like it's as intended in motion".
+
+**Measured:** loading takes 80 ms, once; a body costs about 0.015 ms a frame. The speed of the feet in the clips, at the file's own size: walk 0.92, jog 5.9, sprint 8.9 m/s. In `Jump_Start` the feet leave the ground at 0.17 s. `Jump_Land` is a deep crouch of over a second, so it is not used.
+
+**How to look at it without a window:** `--headless --scene made --frames N --screenshot`. A bot's levels have no baddies; for those, copy the scripts and models to the scratchpad, take `for_bot` out of `spawner.luau`, and use `--game`.
+
+See [[combat-and-characters]], [[draw-between-ticks]], [[assets-and-downloads]].

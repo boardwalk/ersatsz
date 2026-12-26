@@ -136,7 +136,7 @@ local character: types.Kind<Character> = {
     get_look = function()
         return {
             {
-                shape = "capsule",
+                shape = "box",
                 size = vector.create(0.7, 1.6, 0.7),
                 middle = vector.create(0, 0.8, 0),
                 color = vector.create(0.25, 0.65, 0.35),

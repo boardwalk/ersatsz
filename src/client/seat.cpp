@@ -81,7 +81,6 @@ constexpr float kDoorwayLookahead = 1.5F;
 // Movement between ticks is drawn as a jump if over kMaxSmoothStep metres, a
 // line if it misses the speeds by over kMaxCurveError, and else a curve.
 constexpr float kMaxCurveError = 0.03F;
-constexpr float kMaxSmoothStep = 2.0F;
 
 // Signed: which side of the portal the point is on.
 float get_distance_across(const world::Portal& portal, const world::Position& point) {
@@ -393,11 +392,12 @@ render::Scene Seat::build_scene() const {
         if (is_in_doorway(portal, world::add_offset(world::get_entry_position(
                                                         portal, interpolate_character().feet),
                                                     kMiddle))) {
-            character.append_range(create_moving_instances([&](const sim::CharacterView& real) {
-                return create_body_instances(
-                    view, world::get_entry_position(portal, real.feet),
-                    world::rotate_quarters(real.facing, get_reverse_turn(portal)));
-            }));
+            character.append_range(
+                create_moving_instances([&](const sim::CharacterView& real, Frame frame) {
+                    return create_body_instances(
+                        view, world::get_entry_position(portal, real.feet),
+                        world::rotate_quarters(real.facing, get_reverse_turn(portal)), frame);
+                }));
         }
     }
     crossing_copy_.update(set_origin(std::move(character), scene.origin));
@@ -510,9 +510,11 @@ render::DoorwayView Seat::build_doorway_view(const world::Portal& portal,
     std::vector<render::Instance> things;
     if (!crossed_portal_ &&
         is_in_doorway(portal, world::add_offset(interpolate_character().feet, kMiddle))) {
-        things.append_range(create_moving_instances([&](const sim::CharacterView& real) {
+        things.append_range(create_moving_instances([&](const sim::CharacterView& real,
+                                                        Frame frame) {
             return create_body_instances(view, world::get_exit_position(portal, real.feet),
-                                         world::rotate_quarters(real.facing, portal.quarter_turns));
+                                         world::rotate_quarters(real.facing, portal.quarter_turns),
+                                         frame);
         }));
     }
     emerging_copy_.update(set_origin(std::move(things), through.origin));
@@ -628,15 +630,11 @@ std::vector<render::Instance> Seat::create_other_characters(const world::Positio
         }
     }
     const sim::ObjectId usable = find_usable_object().value_or(0);
-    // Characters without a seat move in straight lines between ticks.
     for (const StageState::OtherCharacter& other : state_.other_characters) {
-        const world::Vec3 step = world::get_offset(other.previous.feet, other.latest.feet);
-        const bool jumped = std::hypot(step.x, step.y, step.z) > kMaxSmoothStep;
-        const world::Position feet =
-            jumped ? other.latest.feet
-                   : world::add_offset(other.previous.feet, step * std::min(tick_fraction_, 1.0F));
-        std::vector<render::Instance> parts = create_look_instances(
-            state_, state_.looks.find_look(other.id), view, feet, other.latest.facing);
+        std::vector<render::Instance> parts =
+            create_look_instances(state_, other.id, view, other.drawn.feet, other.drawn.facing);
+        add_motion(parts, create_look_instances(state_, other.id, view, other.previously_drawn.feet,
+                                                other.previously_drawn.facing, Frame::Last));
         if (other.id == usable) {
             brighten(parts);
         }
@@ -952,7 +950,7 @@ std::vector<render::Instance> Seat::create_object_instances(const world::Positio
             continue;
         }
         std::vector<render::Instance> parts =
-            create_look_instances(state_, state_.looks.find_look(object.id), view, object.position);
+            create_look_instances(state_, object.id, view, object.position);
         if (object.id == usable) {
             brighten(parts);
         }
@@ -982,23 +980,16 @@ std::vector<render::Instance> Seat::create_portal_instances(const world::Positio
 
 std::vector<render::Instance> Seat::create_body_instances(const world::Position& view,
                                                           const world::Position& feet,
-                                                          world::Vec3 facing) const {
-    return create_look_instances(state_, state_.looks.find_look(character_id_), view, feet, facing);
+                                                          world::Vec3 facing, Frame frame) const {
+    return create_look_instances(state_, character_id_, view, feet, facing, frame);
 }
 
 // Builds instances with `parts` for this frame and the last, so that they
 // carry motion for the upscaler.
 template <typename Parts>
 std::vector<render::Instance> Seat::create_moving_instances(const Parts& parts) const {
-    std::vector<render::Instance> current = parts(drawn_);
-    const std::vector<render::Instance> previous = parts(previously_drawn_);
-    if (previous.size() == current.size()) {
-        for (auto&& [now, before] : std::views::zip(current, previous)) {
-            if (before.mesh.value == now.mesh.value) {
-                now.previous_transform = before.transform;
-            }
-        }
-    }
+    std::vector<render::Instance> current = parts(drawn_, Frame::Current);
+    add_motion(current, parts(previously_drawn_, Frame::Last));
     return current;
 }
 
@@ -1020,17 +1011,17 @@ float Seat::get_opacity_from(const world::Position& eye) const {
 
 // The body, and a shadow straight below that shows where a jump will land.
 std::vector<render::Instance> Seat::create_character_instances(const world::Position& view) const {
-    return create_moving_instances([&](const sim::CharacterView& character) {
-        return create_character_parts(view, character);
+    return create_moving_instances([&](const sim::CharacterView& character, Frame frame) {
+        return create_character_parts(view, character, frame);
     });
 }
 
-std::vector<render::Instance>
-Seat::create_character_parts(const world::Position& view,
-                             const sim::CharacterView& character) const {
+std::vector<render::Instance> Seat::create_character_parts(const world::Position& view,
+                                                           const sim::CharacterView& character,
+                                                           Frame frame) const {
     const render::Vec3 feet = convert_to_render(world::get_offset(view, character.feet));
     std::vector<render::Instance> instances =
-        create_body_instances(view, character.feet, character.facing);
+        create_body_instances(view, character.feet, character.facing, frame);
     constexpr float kFrom = 0.3F;
     const world::Position knee = world::add_offset(character.feet, {0.0F, kFrom, 0.0F});
     if (const std::optional<float> drop =

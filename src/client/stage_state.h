@@ -1,5 +1,6 @@
 #pragma once
 
+#include "client/bodies.h"
 #include "client/client_settings.h"
 #include "client/host_connection.h"
 #include "client/looks.h"
@@ -16,6 +17,9 @@ namespace client {
 
 class Seat;
 
+// A character that moves further than this in one tick has jumped there.
+constexpr float kMaxSmoothStep = 2.0F; // metres
+
 // State shared by a stage in the world and its seats.
 struct StageState {
     render::Renderer& renderer;
@@ -29,15 +33,13 @@ struct StageState {
     // building land from the host's map.
     std::unique_ptr<HostConnection> connection;
     world::Level level;
-    // As the simulation had them after the last tick.
     std::vector<world::Portal> portals;
-    // Drawn by every seat.
     view::LevelMeshes level_meshes;
     std::shared_ptr<view::LandPool> land_pool;
-    render::MeshId capsule;
     render::MeshId cube;
     render::MeshId sphere;
     Looks looks;
+    Bodies bodies;
     // Sorted by number, which is the order of the panes.
     std::vector<Seat*> seats;
     // The view bits in use, three per seat (render::Instance::views).
@@ -47,6 +49,9 @@ struct StageState {
         sim::CharacterId id = 0;
         sim::CharacterView previous;
         sim::CharacterView latest;
+        // As drawn this frame and the last.
+        sim::CharacterView drawn;
+        sim::CharacterView previously_drawn;
     };
     std::vector<OtherCharacter> other_characters;
 };

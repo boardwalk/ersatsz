@@ -39,6 +39,17 @@ Ground is drawn in several block sizes, and changes from one to the next with di
 
 The interface is blended in linear light. Fonts are made to look right when blended in sRGB, and in linear light the same glyph is heavier if it is light on dark, and thinner if it is dark on light. `adjust_coverage()` in `overlay.slang` corrects this from the brightness of the text. It assumes a background of the opposite brightness, where the difference is easiest to see. Shadows and glows are not corrected.
 
+## Bodies
+
+Characters and baddies are drawn as models with bones, with a box for each bone. This is part of the client, and the simulation knows nothing about it: its capsules still decide what collides, and an animation never moves a character or decides a hit.
+
+- A look names a model file, a colour, a height and the clips to play (`assets/kinds/shared/looks.luau`). `src/animation/model.cpp` reads the file, which is a binary glTF, and passes its clips to ozz-animation, which samples and blends them. The boxes come from the file's mesh: each is as large as the part of the mesh that its bone moves. Small bones, such as fingers, are part of the box of the bone they hang from.
+- `src/animation/body.cpp` chooses the clips from the way the character moves: standing, stepping, jumping or falling. It fades from one to the next in about a tenth of a second.
+- Steps keep pace with the speed, so that feet do not slide. A look lists clips from slow to fast, with the speed of the feet in each, and a speed in between mixes two of them. So the clips of a model must all start with the same foot.
+- `src/client/bodies.cpp` keeps a body for each character, and moves them once a frame.
+
+The mannequin and its clips are from Quaternius' Universal Animation Library (`assets/models/mannequin.txt`). The file is in Git LFS, and packages do not have it: the game downloads it (`assets/fetched.txt`). Run `uv run build.py publish` after changing it. It has clips for attacks, death and much more, which nothing plays yet.
+
 ## Movement between frames
 
 FSR 3 needs to know how far each pixel moved. The renderer keeps the camera of the last frame for each view, and an instance that moves has its transform from the last frame. When a camera jumps, such as through a portal, FSR 3 starts again.

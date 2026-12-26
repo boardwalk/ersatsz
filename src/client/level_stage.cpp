@@ -18,6 +18,7 @@
 #include "world/position.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -61,6 +62,18 @@ std::vector<render::Pane> create_panes(std::size_t seats) {
     return panes;
 }
 
+// Characters without a seat move in straight lines between ticks.
+sim::CharacterView interpolate_other_character(const sim::CharacterView& previous,
+                                               const sim::CharacterView& latest,
+                                               float tick_fraction) {
+    const world::Vec3 step = world::get_offset(previous.feet, latest.feet);
+    sim::CharacterView drawn = latest;
+    if (std::hypot(step.x, step.y, step.z) <= kMaxSmoothStep) {
+        drawn.feet = world::add_offset(previous.feet, step * std::min(tick_fraction, 1.0F));
+    }
+    return drawn;
+}
+
 class LevelStage final : public Stage {
 public:
     // `players` may log the first player in. With `replayed`, input is ignored
@@ -78,11 +91,10 @@ public:
               .portals = {},
               .level_meshes = {},
               .land_pool = std::make_shared<view::LandPool>(),
-              .capsule = renderer.add_mesh(
-                  render::make_capsule(sim::kCharacterRadius, sim::kCharacterHalfHeight)),
               .cube = renderer.add_mesh(render::make_cube()),
               .sphere = renderer.add_mesh(render::make_sphere()),
               .looks = {},
+              .bodies = {},
               .seats = {},
               .other_characters = {},
           },
@@ -264,11 +276,13 @@ public:
     }
 
     void update_frame(float seconds, float tick_fraction, timing::Time now) override {
+        // The outlines are not blended between ticks, so nothing else is.
+        const float drawn_fraction =
+            state_.debug_view == DebugView::Collisions ? 1.0F : tick_fraction;
         for (const std::unique_ptr<Seat>& seat : seats_) {
-            // The outlines are not blended between ticks, so nothing else is.
-            seat->update_frame(
-                seconds, state_.debug_view == DebugView::Collisions ? 1.0F : tick_fraction, now);
+            seat->update_frame(seconds, drawn_fraction, now);
         }
+        update_bodies(seconds, drawn_fraction);
         open_requested_inventory();
         // The last player cannot leave this way.
         const auto leaver = std::ranges::find_if(
@@ -358,10 +372,13 @@ private:
             const sim::CharacterView latest = simulation.get_character(id);
             const auto known =
                 std::ranges::find(state_.other_characters, id, &StageState::OtherCharacter::id);
+            const bool is_new = known == state_.other_characters.end();
             others.push_back({
                 .id = id,
-                .previous = known == state_.other_characters.end() ? latest : known->latest,
+                .previous = is_new ? latest : known->latest,
                 .latest = latest,
+                .drawn = is_new ? latest : known->drawn,
+                .previously_drawn = is_new ? latest : known->previously_drawn,
             });
         };
         for (const sim::CharacterId id : simulation.get_characters()) {
@@ -376,6 +393,22 @@ private:
             }
         }
         state_.other_characters = std::move(others);
+    }
+
+    // Moves every character to where it is drawn in this frame.
+    void update_bodies(float seconds, float tick_fraction) {
+        for (StageState::OtherCharacter& other : state_.other_characters) {
+            other.previously_drawn =
+                std::exchange(other.drawn, interpolate_other_character(other.previous, other.latest,
+                                                                       tick_fraction));
+            state_.bodies.update(other.id, state_.looks.find_look(other.id), other.drawn, seconds);
+        }
+        for (const std::unique_ptr<Seat>& seat : seats_) {
+            const sim::CharacterId id = seat->get_character_id();
+            state_.bodies.update(id, state_.looks.find_look(id), seat->get_drawn_character(),
+                                 seconds);
+        }
+        state_.bodies.forget_missing();
     }
 
     void update_collisions() {

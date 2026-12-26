@@ -119,11 +119,9 @@ public:
     virtual void send_to_world(std::string name, Values values) = 0;
 };
 
-enum class LookShape : std::uint8_t { Box, Capsule };
-
-// `middle` is from the object's position. With a body, x is the way it faces.
+// A box. `middle` is from the object's position. With a body, x is the way it
+// faces.
 struct LookPart {
-    LookShape shape = LookShape::Box;
     world::Vec3 size;
     world::Vec3 middle;
     world::Vec3 color; // red, green and blue
@@ -131,9 +129,32 @@ struct LookPart {
     bool operator==(const LookPart&) const = default;
 };
 
+// A model with bones, and the names of the clips that it plays. Only for an
+// object with a body.
+struct LookModel {
+    struct Pace {
+        std::string clip;
+        float speed = 0.0F;
+
+        bool operator==(const Pace&) const = default;
+    };
+
+    std::string file; // under assets/
+    float height = 0.0F;
+    world::Vec3 color;
+    std::string stand;
+    std::string jump;
+    float jump_start = 0.0F;
+    std::string fall;
+    std::vector<Pace> paces;
+
+    bool operator==(const LookModel&) const = default;
+};
+
 // Says how to draw an object. The simulation never uses it.
 struct Look {
     std::vector<LookPart> parts;
+    std::optional<LookModel> model;
 };
 
 // The result of a `get_` function of a kind, and all values that it depends on.
