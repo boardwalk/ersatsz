@@ -1,7 +1,8 @@
--- A baddie. It walks up to the nearest character in sight and strikes at it
--- about once a second, after a moment in which one can step aside. It does not
--- go far from its home. Once dead, its body lies there for some time, and the
--- first character to use it gets what the baddie carried.
+-- A baddie. It walks up to the nearest character in sight, or to whoever hurt it,
+-- and strikes about once a second, after a moment in which one can step aside. It
+-- goes on for a while after losing sight, but not too far from its home. Once dead,
+-- its body lies there for some time, and the first character to use it gets what the
+-- baddie carried.
 
 local types = require("@sim")
 local coins = require("./shared/coins")
@@ -14,6 +15,11 @@ local movement = require("./shared/movement")
 type Baddie = movement.Moving & melee_attack.Attacking & health.Living & made.Made & {
     -- The place that it goes back to.
     home: types.Place?,
+    -- The character that it is after, and where that was when last seen.
+    chased: types.Object?,
+    chased_at: types.Place?,
+    -- The world time when it gives up, unless it sees the character again.
+    chase_ends: number?,
     -- The world time when its body goes, once it is dead.
     decays_at: number?,
     -- True while it carries its loot, and false once that is taken.
@@ -23,11 +29,16 @@ type Baddie = movement.Moving & melee_attack.Attacking & health.Living & made.Ma
 }
 type Self = types.Self<Baddie>
 
-local SIGHT = 12 -- metres
+-- It notices characters this near, in metres.
+local SIGHT = 12
+-- It sees the one that it is after from further away. Walls more than 32 m away may be
+-- missing from the ground around it.
+local CHASE_SIGHT = 30
+local MEMORY = 8 -- seconds
 local SPEED = 3 -- metres a second
 local CLOSE = 1.2 -- metres
 -- It leaves characters alone that are further than this from its home.
-local MAX_FROM_HOME = 30 -- metres
+local MAX_FROM_HOME = 60 -- metres
 local AT_HOME = 1 -- metres
 -- It does not walk off an edge with a deeper drop than this, in metres. It looks
 -- this far ahead, from the height of a step.
@@ -75,9 +86,15 @@ local function can_see(self: Self, sim: types.Sim, place: types.Place, to: vecto
     return sim:measure_clear(self, eyes, to, SIGHT_RADIUS) >= vector.magnitude(to) - SIGHT_RADIUS
 end
 
--- Returns the offset to the nearest character that it sees and goes after.
-local function find_target(self: Self, sim: types.Sim, place: types.Place, from_home: vector): vector?
+-- Returns the nearest character that it notices, and the offset to it.
+local function find_target(
+    self: Self,
+    sim: types.Sim,
+    place: types.Place,
+    from_home: vector
+): (types.Object?, vector?)
     local nearest: vector?
+    local target: types.Object?
     for _, other in sim:find_near(self, SIGHT) do
         if is_target(other) then
             local to = sim:get_offset(self, other)
@@ -86,11 +103,53 @@ local function find_target(self: Self, sim: types.Sim, place: types.Place, from_
                 and (not nearest or get_ground_distance(to) < get_ground_distance(nearest))
                 and can_see(self, sim, place, to)
             then
-                nearest = to
+                nearest, target = to, other
             end
         end
     end
-    return nearest
+    return target, nearest
+end
+
+local function start_chase(self: Self, sim: types.Sim, who: types.Object)
+    self.chased = who
+    self.chased_at = sim:get_place(who)
+    self.chase_ends = sim:get_world_time() + MEMORY
+end
+
+local function stop_chase(self: Self)
+    if self.chased then
+        self.chased = nil
+        self.chased_at = nil
+        self.chase_ends = nil
+    end
+end
+
+-- Goes on with a chase, or starts one after a hit. Returns the offset to where it last
+-- saw the character, or nil if it is after nobody.
+local function find_chased(self: Self, sim: types.Sim, place: types.Place, from_home: vector): vector?
+    local attacker = health.find_attacker(self, sim)
+    if attacker and attacker.kind ~= nil then
+        start_chase(self, sim, attacker)
+    end
+    local chased = self.chased
+    if not chased then
+        return nil
+    end
+    if chased.kind == nil or not is_target(chased) then
+        stop_chase(self)
+        return nil
+    end
+    local to = sim:get_offset(self, chased)
+    if get_ground_distance(from_home + to) > MAX_FROM_HOME then
+        stop_chase(self)
+        return nil
+    end
+    if vector.magnitude(to) <= CHASE_SIGHT and can_see(self, sim, place, to) then
+        start_chase(self, sim, chased)
+    elseif sim:get_world_time() >= (self.chase_ends or 0) then
+        stop_chase(self)
+    end
+    return if self.chased_at then sim:get_place_offset(place, self.chased_at) else nil
 end
 
 -- Returns the push to walk along an offset, until it is within `close` metres.
@@ -177,11 +236,17 @@ local baddie: types.Kind<Baddie> = {
             self.has_loot = true
         end
         local from_home = sim:get_place_offset(home, place)
-        local target = find_target(self, sim, place, from_home)
+        local who, target = find_target(self, sim, place, from_home)
+        local way = target
+        if who then
+            start_chase(self, sim, who)
+        else
+            way = find_chased(self, sim, place, from_home)
+        end
         local push = NO_PUSH
         -- It stands still until the strike is over, and keeps facing the same way.
         if (self.melee_attack or STRIKE.last) >= STRIKE.last then
-            push = if target then get_push(target, CLOSE) else get_push(-from_home, AT_HOME)
+            push = if way then get_push(way, CLOSE) else get_push(-from_home, AT_HOME)
             push = keep_off_edges(self, sim, place, push)
         end
         local near = target ~= nil

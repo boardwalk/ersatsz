@@ -37,7 +37,7 @@ local projectile: types.Kind<Projectile> = {
         local range = self.range - vector.magnitude(offset)
         local distance, other = sim:find_path_hit(self, place, offset, CLEAR, self.radius, self.attacker)
         if other and health.is_enemy(other) then
-            sim:send(other, "hurt", { damage = self.damage })
+            sim:send(other, "hurt", { damage = self.damage, attacker = self.attacker })
         end
         if distance or range <= 0 then
             sim:destroy(self)

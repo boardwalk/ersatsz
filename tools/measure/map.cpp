@@ -27,7 +27,7 @@ constexpr float kReach = 2.5F;
 // These follow assets/kinds/baddie.luau. In cells.
 constexpr float kSight = 24.0F;
 constexpr float kEyes = 2.4F;
-constexpr float kFromHome = 60.0F;
+constexpr float kFromHome = 120.0F;
 constexpr float kStrikeReach = 3.2F;
 constexpr float kStrikeHeight = 2.4F;
 constexpr float kMaxDrop = 10.0F;

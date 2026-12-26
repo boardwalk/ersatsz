@@ -77,7 +77,7 @@ local function send_hurt_to_touched(self: types.Self<Attacking>, sim: types.Sim,
         local name = `{other} `
         local hurt = self.melee_attack_hurt or " "
         if style.is_target(other) and not string.find(hurt, " " .. name, 1, true) then
-            sim:send(other, "hurt", { damage = style.damage })
+            sim:send(other, "hurt", { damage = style.damage, attacker = self })
             self.melee_attack_hurt = hurt .. name
         end
     end

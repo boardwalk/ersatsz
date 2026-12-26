@@ -1,5 +1,6 @@
 -- Harm to whatever can be hurt. It arrives as `hurt` messages with an amount of
--- `damage`, and each kind decides what happens when its health runs out.
+-- `damage` and the `attacker`, and each kind decides what happens when its health
+-- runs out.
 
 local types = require("@sim")
 
@@ -40,6 +41,17 @@ function health.take_damage(self: types.Self<Living>, sim: types.Sim, max: numbe
         self.health = math.max((self.health or max) - damage, 0)
     end
     return damage
+end
+
+-- Returns whoever hurt the object in this tick, or one of them.
+function health.find_attacker(self: types.Handle, sim: types.Sim): types.Object?
+    for _, message in sim:get_messages(self) do
+        local attacker: types.Object? = message.attacker
+        if message.what == "hurt" and attacker then
+            return attacker
+        end
+    end
+    return nil
 end
 
 return health

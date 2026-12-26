@@ -16,7 +16,7 @@ A map has every place where a character can stand, half a metre apart, and every
 - **The movement rules are not copied.** The tool first runs the game's scripts on small test courses, and records how fast a character runs, how high a ledge it walks up, how far it jumps and for how long the button works. So it follows a change to `movement.luau`. A new move, such as a dash, has to be added to the tool.
 - **Jumps** go from edge to edge. Each has a time in which a press of the button works. Jumps with less than 0.1 s are left out, because nobody relies on them.
 - **Doors** need their keys, or open from behind. They count as closed for baddies and for looking.
-- **Baddies** only walk, and fall up to 5 m. They see 12 m. These numbers are copied from `baddie.luau`. A baddie *meets* a player who comes where it can see them and walk up to them. Its spawner is where it stands.
+- **Baddies** only walk, and fall up to 5 m. They see 12 m. The tool does not know that they stay after someone they have seen or were hit by. These numbers are copied from `baddie.luau`. A baddie *meets* a player who comes where it can see them and walk up to them. Its spawner is where it stands.
 
 With `--walk`, a character follows the ways in the simulation, without baddies. A walk that ends early means that the map is wrong, or that the walker slipped: it sometimes does on the rim of a ramp, and it takes long jumps without a run-up. The last time, 993 of 1,000 walks arrived.
 
