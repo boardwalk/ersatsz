@@ -1,6 +1,6 @@
 """Upload a Linux package to Steam, and set it live on a beta branch.
 
-    python3 tools/publish_steam.py [--preview] ersatsz-linux-x86_64.tar.gz
+    python3 tools/publish_steam.py [--preview] PACKAGE.tar.gz
 
 With --preview, Steam checks everything but gets no files. This runs in the image
 steamcmd/steamcmd and only needs Python. The build account's login has to be saved in

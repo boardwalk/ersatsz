@@ -72,17 +72,28 @@ jobs:
           RELEASE_TOKEN: ${{ github.token }}
         run: uv run tools/publish_release.py latest build/dist/*.tar.gz
 
-  # Uploads the release to Steam and sets it live on a beta branch.
+      # In the cache, because Forgejo does not let a job download a release from a
+      # private repository. Packages are kept for a week, so that a failed upload
+      # can be run again.
+      - name: Leave the package for the Steam job
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p /cache/packages
+          find /cache/packages -name '*.tar.gz' -mtime +7 -delete
+          cp build/dist/ersatsz-linux-x86_64.tar.gz "/cache/packages/$GITHUB_SHA.tar.gz"
+
+  # Uploads the package to Steam and sets it live on a beta branch.
   steam:
     needs: linux
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: docker
     container:
       image: docker.io/steamcmd/steamcmd:ubuntu-24
-      # The build account's saved login, which Steam may change at every use. The
-      # runner's configuration must list it under valid_volumes. See docs/admin.md
-      # for logging in.
+      # The package from the job above, and the build account's saved login, which
+      # Steam may change at every use. The runner's configuration must list both
+      # under valid_volumes. See docs/admin.md for logging in.
       volumes:
+        - ersatsz-ci-cache:/cache
         - ersatsz-steam-login:/root/.local/share/Steam
     steps:
       - name: Install git and Python
@@ -100,10 +111,5 @@ jobs:
           git checkout --quiet FETCH_HEAD
           git config --unset http.extraheader
 
-      - name: Download the package
-        env:
-          RELEASE_TOKEN: ${{ github.token }}
-        run: python3 tools/publish_release.py --get latest ersatsz-linux-x86_64.tar.gz
-
       - name: Upload to Steam
-        run: python3 tools/publish_steam.py ersatsz-linux-x86_64.tar.gz
+        run: python3 tools/publish_steam.py "/cache/packages/$GITHUB_SHA.tar.gz"
