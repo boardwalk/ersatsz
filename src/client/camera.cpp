@@ -75,12 +75,12 @@ const settings::Section
     kFollowSection("camera_follow",
                    "How the camera frames and follows the character. Walking and running\n"
                    "have their own framing, blended by speed.");
-const settings::Number kWalkDistance(kFollowSection, "walk_distance", 4.0F, 0.5F, 50.0F,
+const settings::Number kWalkDistance(kFollowSection, "walk_distance", 3.0F, 0.5F, 50.0F,
                                      "the camera's distance when standing or walking, in metres");
 const settings::Number kWalkHeight(kFollowSection, "walk_height", 0.25F, -2.0F, 3.0F,
                                    "how far the camera aims above the followed point, which is\n"
                                    "1.3 m up the character, when standing or walking, in metres");
-const settings::Number kRunDistance(kFollowSection, "run_distance", 5.0F, 0.5F, 50.0F,
+const settings::Number kRunDistance(kFollowSection, "run_distance", 3.8F, 0.5F, 50.0F,
                                     "the camera's distance when running, in metres");
 const settings::Number kRunHeight(kFollowSection, "run_height", 0.3F, -2.0F, 3.0F,
                                   "how far the camera aims above the followed point when running,\n"

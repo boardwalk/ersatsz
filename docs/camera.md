@@ -51,7 +51,7 @@ Nothing that affects the simulation may be a setting, because every machine must
 
 ## Defaults
 
-These come from bzr's `main`, and from `outdoor-camera` for outdoors. The user moved some distances further out.
+These come from bzr's `main`, and from `outdoor-camera` for outdoors. The user moved the outdoor distances further out. The indoor ones were 4 and 5 m until 2026-12-26.
 
 | | |
 |---|---|
@@ -60,8 +60,8 @@ These come from bzr's `main`, and from `outdoor-camera` for outdoors. The user m
 | Mouse | 0.1 degrees a pixel |
 | Right stick | 150 degrees a second, curve 1.8, not inverted |
 | Wheel | 0.15 of the distance for each notch |
-| Walking | 4.0 m away (bzr: 3.0), aimed 0.25 m above the followed point |
-| Running | 5.0 m away (bzr: 3.8), aimed 0.3 m above. Starts at 3.3 m/s, complete at 6.0 m/s. |
+| Walking | 3.0 m away, as in bzr, aimed 0.25 m above the followed point |
+| Running | 3.8 m away, as in bzr, aimed 0.3 m above. Starts at 3.3 m/s, complete at 6.0 m/s. |
 | Blend | Half-life 0.4 s |
 | Follow | Half-life 0.15 s across the ground, 0.2 s up and down |
 | Turning by itself | Towed by the character, on a string as long as the camera's distance. Besides that, it turns behind the character with a half-life of 0.8 s, at most 90 degrees a second (bzr: 0.25 s and 150, without towing). Both start 0.5 s after the player last turned the camera. If the character runs within 10 degrees of straight at the camera, the second starts after 0.6 s of that. The pitch returns with a half-life of 0.5 s. |
@@ -100,7 +100,7 @@ Three numbers were adapted:
 
 When the character is about to go through a doorway, within the next 1.5 s at its current speed, the camera lines up with it. It moves straight behind the way through, with a half-life of 0.15 s, and its pitch keeps the eye between 0.5 and 2.5 m above the foot of the doorway. It lines up with the direction of the doorway and not with a line through its middle. So if the character enters off the middle, the camera goes through at the same distance from the middle, and stays inside the opening.
 
-The character goes through first. The camera is still on its own side then, and goes through the doorway by itself, whatever the character does next: its eye is pulled to a place 1 m past the middle of the doorway, with a half-life of 0.35 s, and crosses when it is within 0.2 m of the doorway. From 4 to 5 m away that takes about half a second. After that it returns to its usual place behind the character, with a half-life of 0.4 s. The view keeps its direction meanwhile. While the eye is on its way, walls do not hold it.
+The character goes through first. The camera is still on its own side then, and goes through the doorway by itself, whatever the character does next: its eye is pulled to a place 1 m past the middle of the doorway, with a half-life of 0.35 s, and crosses when it is within 0.2 m of the doorway. From 4 to 5 m away, it takes about half a second. After that it returns to its usual place behind the character, with a half-life of 0.4 s. The view keeps its direction meanwhile. While the eye is on its way, walls do not hold it.
 
 Before 2026-12-26, the camera waited until the character had pulled it through, or until it lost sight of the character. If the character stopped right after the doorway and then walked back at the exit, neither happened, and the camera stayed behind for good.
 
@@ -119,15 +119,15 @@ One test by hand, walking straight in at 0, 0.6 and 0.9 m off the middle: the ey
 - **Looking ahead.** The same line is measured from where the character will be in 0.5 s (`wall_ahead`), and the camera comes in for what it finds with a half-life of 0.3 s (`wall_ease`). A character that runs into a wall is about to turn, so then it does not look ahead.
 - **Fading.** The character fades out when the camera is within 0.5 m of it, and is invisible within 0.1 m, so that the camera never shows it from inside. Its shadow stays. With the character right at a wall, the camera is at its head for a large part of a turn around it.
 
-The looking ahead is gentle because most of its warnings are false: the character turns, or just misses the wall. In bzr it is 0.25 s ahead, with a half-life of 0.1 s, which made more quick moves than it prevented. Measured on 12 minutes of the user's running on 2026-12-26:
+The looking ahead is gentle because most of its warnings are false: the character turns, or just misses the wall. In bzr it is 0.25 s ahead, with a half-life of 0.1 s, which made more quick moves than it prevented. Measured on 12 minutes of the user's running on 2026-12-26, at 4 and 5 m indoors except in the last row:
 
 | | Faster than 12 m/s, times a minute | Over 0.3 m closer than walls need |
 |---|---|---|
 | No looking ahead | 13.7 | 26% of the time |
 | bzr's: 0.25 s and 0.1 s | 17.7 | 41% |
 | 0.5 s and 0.1 s | 23.7 | 53% |
-| Now: 0.5 s and 0.3 s | 12.6 | 43% |
-| Now, with bzr's shorter distances | 9.9 | 33% |
+| 0.5 s and 0.3 s | 12.6 | 43% |
+| Now: the same, at 3 and 3.8 m indoors | 10.0 | 33% |
 
 Coming in only as fast as needed, from several moments ahead, was also tried. It was no better than this and needed more code.
 
