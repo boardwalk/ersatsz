@@ -27,6 +27,11 @@ local CLOSE = 1.2 -- metres
 -- It leaves characters alone that are further than this from its home.
 local MAX_FROM_HOME = 30 -- metres
 local AT_HOME = 1 -- metres
+-- It does not walk off an edge with a deeper drop than this, in metres. It looks
+-- this far ahead, from the height of a step.
+local MAX_DROP = 5
+local AHEAD = 0.6
+local STEP = 0.6
 -- It looks from this height, in metres, along a line this thick.
 local EYES = 1.2
 local SIGHT_RADIUS = 0.1
@@ -94,6 +99,29 @@ local function get_push(to: vector, close: number): vector
     return vector.create(to.x * pace, 0, to.z * pace)
 end
 
+local function is_edge(self: Self, sim: types.Sim, place: types.Place, push: vector): boolean
+    local from = sim:add_offset(place, vector.create(0, STEP, 0))
+    local ahead = vector.normalize(push) * AHEAD
+    -- A wall is no edge, and the ground cannot be found from inside it.
+    if sim:measure_clear(self, from, ahead, SIGHT_RADIUS) < AHEAD then
+        return false
+    end
+    return sim:find_ground(self, sim:add_offset(from, ahead), STEP + MAX_DROP) == nil
+end
+
+-- Returns the push, or the part of it that goes along the edge in front of it.
+local function keep_off_edges(self: Self, sim: types.Sim, place: types.Place, push: vector): vector
+    if push == NO_PUSH or not sim:is_on_ground(self) or not is_edge(self, sim, place, push) then
+        return push
+    end
+    for _, part in { vector.create(push.x, 0, 0), vector.create(0, 0, push.z) } do
+        if vector.magnitude(part) > 0.1 and not is_edge(self, sim, place, part) then
+            return part
+        end
+    end
+    return NO_PUSH
+end
+
 -- The body still falls to the ground, and is as solid as before.
 local function step_dead(self: Self, sim: types.Sim)
     if not self.decays_at then
@@ -140,6 +168,7 @@ local baddie: types.Kind<Baddie> = {
         -- It stands still until the strike is over, and keeps facing the same way.
         if (self.melee_attack or STRIKE.last) >= STRIKE.last then
             push = if target then get_push(target, CLOSE) else get_push(-from_home, AT_HOME)
+            push = keep_off_edges(self, sim, place, push)
         end
         local near = target ~= nil
             and get_ground_distance(target) <= STRIKE_REACH

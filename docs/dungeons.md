@@ -8,7 +8,7 @@ A dungeon is made from a seed, inside a box of the world called its envelope. Th
 
 `src/dungeon` runs the scripts, cuts what they return out of the rock, and adds what is outside the envelope. `src/dungeon/first.h` is separate: a small dungeon placed by hand, which tests use a lot.
 
-There are several kinds of dungeon, listed in `kinds.luau` with the size of the envelope and how to make the plan. A new kind needs an entry there and a rule in `assets/planner.luau` for where it goes, but no C++. For now there are two. A small one, named `dungeon`, has a plan grown from its seed, as described below. A crypt has a plan made by hand (`crypt.luau`), with 25 rooms and a larger envelope, and only its layout depends on the seed. [dungeon-reasons.md](dungeon-reasons.md) says what a crypt is and what is still to come.
+There are several kinds of dungeon, listed in `kinds.luau` with the size of the envelope and the function that makes it. A new kind needs an entry there and a rule in `assets/planner.luau` for where it goes, but no C++. Two are made from a plan (`planned.luau`), in the three steps above. A small one, named `dungeon`, has a plan grown from its seed, as described below. A crypt has a plan made by hand (`crypt.luau`), with 25 rooms and a larger envelope, and only its layout depends on the seed. [dungeon-reasons.md](dungeon-reasons.md) says what a crypt is and what is still to come. The third, `stacked`, is a single dungeon made by hand, without a plan, to try out rooms around a chasm ([stacked-dungeons.md](stacked-dungeons.md)). The world does not have it yet.
 
 ## The scripts
 

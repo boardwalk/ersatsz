@@ -179,7 +179,9 @@ bool has_valid_way_out(const world::Level& dungeon) {
     return right;
 }
 
-void check_made(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
+// Rooms that touch need no passages between them.
+void check_made(const dungeon::GeneratedDungeon& made, MadeChecks& found,
+                bool do_rooms_touch = false) {
     const world::Level& dungeon = made.level;
     for (std::size_t i = 0; i < dungeon.pieces.size(); ++i) {
         const Vec3 size = dungeon.pieces.at(i).size;
@@ -192,7 +194,8 @@ void check_made(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
 
     found.spaces = found.spaces &&
                    // The rooms, at least one passage less than that, and two ways in.
-                   dungeon.spaces.size() >= (2 * made.room_names.size()) + 1 &&
+                   dungeon.spaces.size() >= made.room_names.size() + 2 +
+                                                (do_rooms_touch ? 0 : made.room_names.size() - 1) &&
                    dungeon.open_space_count == 1;
     std::vector<world::Box> boxes;
     for (const world::Space& space : dungeon.spaces) {
@@ -291,7 +294,8 @@ void check_made_locks(const dungeon::GeneratedDungeon& made, MadeChecks& found) 
 
 // Returns the number of chests, or nothing if one is in the wrong place. The goal
 // is the second space and has one, and no other room has a chest and a key.
-std::optional<std::size_t> count_chests(const dungeon::GeneratedDungeon& made) {
+std::optional<std::size_t> count_chests(const dungeon::GeneratedDungeon& made,
+                                        std::ptrdiff_t most_in_room = 1) {
     const world::Level& dungeon = made.level;
     std::vector<std::size_t> rooms_with_chest;
     std::vector<std::size_t> rooms_with_key;
@@ -319,7 +323,7 @@ std::optional<std::size_t> count_chests(const dungeon::GeneratedDungeon& made) {
     const bool right = std::ranges::count(rooms_with_chest, 1U) == 1 &&
                        std::ranges::none_of(rooms_with_chest, [&](std::size_t room) {
                            return room == 0 || room >= made.room_names.size() ||
-                                  std::ranges::count(rooms_with_chest, room) != 1 ||
+                                  std::ranges::count(rooms_with_chest, room) > most_in_room ||
                                   std::ranges::contains(rooms_with_key, room);
                        });
     return right ? std::optional(rooms_with_chest.size()) : std::nullopt;
@@ -342,10 +346,11 @@ bool has_spawners(const dungeon::GeneratedDungeon& made) {
     return true;
 }
 
-void check_made_objects(const dungeon::GeneratedDungeon& made, MadeChecks& found) {
+void check_made_objects(const dungeon::GeneratedDungeon& made, MadeChecks& found,
+                        std::ptrdiff_t most_chests_in_room = 1) {
     check_made_locks(made, found);
     found.spawners = found.spawners && has_spawners(made);
-    found.chests = found.chests && count_chests(made).has_value();
+    found.chests = found.chests && count_chests(made, most_chests_in_room).has_value();
 }
 
 // Prints what a script in checks/dungeon found, which it returns as a list.
@@ -529,6 +534,16 @@ void check_crypts() {
     expect(most_attempts < 200, "a layout for a crypt is found soon");
 }
 
+// Made by hand, so one seed is enough.
+void check_stacked_dungeon() {
+    MadeChecks found;
+    const world::Box envelope = dungeon::make_envelope("stacked", dungeon::kFirstDungeonBase);
+    const dungeon::GeneratedDungeon made = dungeon::generate_dungeon("stacked", 1, envelope);
+    check_made(made, found, true);
+    check_made_objects(made, found, 2);
+    expect(is_good(found), "the stacked dungeon is a valid dungeon");
+}
+
 // Ignores the spaces that are open to the sky.
 bool has_one_over_another(const world::Level& dungeon) {
     std::vector<world::Box> boxes;
@@ -649,6 +664,7 @@ int main() {
         check_room_samples();
         check_made_dungeons();
         check_crypts();
+        check_stacked_dungeon();
         check_many_dungeons();
         return check::print_summary("ersatsz-dungeoncheck");
     });

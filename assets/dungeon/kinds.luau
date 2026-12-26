@@ -2,15 +2,17 @@
 
 local crypt = require("./crypt")
 local lattice = require("./lattice")
+local planned = require("./planned")
 local plans = require("./plan")
+local stacked = require("./stacked")
 local types = require("@dungeon")
 
 export type Kind = {
     name: string,
     -- The usual size of its envelope: columns east, floors, and columns south.
     shape: vector,
-    -- Returns the plan to try after `failed` others had no layout.
-    make_plan: (request: types.Request, failed: number) -> plans.Plan,
+    -- Returns nil if no attempt works out.
+    generate: (request: types.Request) -> types.Level?,
 }
 
 -- Plans have fewer rooms each time, down to three. The ones after these are all
@@ -35,8 +37,22 @@ end
 
 local kinds: { Kind } = {
     -- Small, and without a reason to be there.
-    { name = "dungeon", shape = vector.create(4, 8, 4), make_plan = make_random_plan },
-    { name = "crypt", shape = vector.create(6, 12, 6), make_plan = crypt.make_plan },
+    {
+        name = "dungeon",
+        shape = vector.create(4, 8, 4),
+        generate = function(request)
+            return planned.generate(request, make_random_plan)
+        end,
+    },
+    {
+        name = "crypt",
+        shape = vector.create(6, 12, 6),
+        generate = function(request)
+            return planned.generate(request, crypt.make_plan)
+        end,
+    },
+    -- Rooms around a chasm, made by hand. Not placed in the world yet.
+    { name = "stacked", shape = stacked.SHAPE, generate = stacked.generate },
 }
 
 return kinds

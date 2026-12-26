@@ -30,6 +30,7 @@ constexpr float kEyes = 2.4F;
 constexpr float kFromHome = 60.0F;
 constexpr float kStrikeReach = 3.2F;
 constexpr float kStrikeHeight = 2.4F;
+constexpr float kMaxDrop = 10.0F;
 
 // Nobody relies on a jump that has to be timed more exactly than this. In ticks.
 constexpr float kLeastWindow = 6.0F;
@@ -60,6 +61,11 @@ struct Door {
     world::Vec3 low; // in cells from the envelope, as all below
     world::Vec3 high;
     world::Vec3 into;
+};
+
+struct Pit {
+    world::Vec3 low;
+    world::Vec3 high;
 };
 
 template <typename T> const T* find_value(const world::LevelObject& object, std::string_view name) {
@@ -136,6 +142,15 @@ private:
                 read_lock(object);
             } else if (object.kind == "spawner") {
                 baddies_.push_back(place);
+            } else if (object.kind == "pit") {
+                const auto* size = find_value<world::Vec3>(object, "size");
+                if (size == nullptr) {
+                    throw std::invalid_argument("a pit has no size");
+                }
+                pits_.push_back({
+                    .low = place - world::Vec3(size->x, 0.0F, size->z),
+                    .high = place + world::Vec3(size->x, size->y * 2.0F, size->z),
+                });
             } else if (object.kind == "portal") {
                 exit_ = place;
                 const auto* facing = find_value<world::Vec3>(object, "facing");
@@ -166,12 +181,23 @@ private:
         map_.baddie_count = baddies_.size();
     }
 
+    // Nobody can stand there, so no way leads through it.
+    [[nodiscard]] bool is_in_pit(std::int32_t x, std::int32_t z, float height) const {
+        const world::Vec3 at(static_cast<float>(x), height, static_cast<float>(z));
+        return std::ranges::any_of(pits_, [&](const Pit& pit) {
+            return at.x >= pit.low.x && at.x <= pit.high.x && at.y >= pit.low.y &&
+                   at.y <= pit.high.y && at.z >= pit.low.z && at.z <= pit.high.z;
+        });
+    }
+
     void add_spots() {
         map_.first_spot.push_back(0);
         for (std::int32_t z = 0; z <= envelope_.size.z; ++z) {
             for (std::int32_t x = 0; x <= envelope_.size.x; ++x) {
                 for (const float height : map_.solids.find_floors(x, z)) {
-                    map_.spots.push_back({.x = x, .z = z, .height = height});
+                    if (!is_in_pit(x, z, height)) {
+                        map_.spots.push_back({.x = x, .z = z, .height = height});
+                    }
                 }
                 map_.first_spot.push_back(static_cast<SpotIndex>(map_.spots.size()));
             }
@@ -416,7 +442,8 @@ private:
         }
     }
 
-    // Finds every spot that a baddie can walk to, or fall to. They do not jump.
+    // Finds every spot that a baddie can walk to, or fall to. They do not jump, or walk
+    // off a deep drop.
     [[nodiscard]] std::vector<SpotIndex> find_walked_by(const world::Vec3& home) const {
         const std::optional<SpotIndex> first =
             find_spot(static_cast<std::int32_t>(home.x), static_cast<std::int32_t>(home.z), home.y,
@@ -432,7 +459,8 @@ private:
                 const Spot& to = map_.spots.at(move.to);
                 const float away = get_length(static_cast<float>(to.x) - home.x,
                                               static_cast<float>(to.z) - home.z);
-                if (seen.at(move.to) == 0 && to.door < 0 && away <= kFromHome) {
+                const float drop = map_.spots.at(found.at(next)).height - to.height;
+                if (seen.at(move.to) == 0 && to.door < 0 && away <= kFromHome && drop <= kMaxDrop) {
                     seen.at(move.to) = 1;
                     found.push_back(move.to);
                 }
@@ -501,6 +529,7 @@ private:
     Map map_;
     std::vector<std::vector<Move>> moves_;
     std::vector<Door> doors_;
+    std::vector<Pit> pits_;
     std::vector<world::Vec3> chests_;
     std::vector<world::Vec3> baddies_;
     world::Vec3 exit_;
