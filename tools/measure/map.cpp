@@ -34,6 +34,8 @@ constexpr float kMaxDrop = 10.0F;
 
 // Nobody relies on a jump that has to be timed more exactly than this. In ticks.
 constexpr float kLeastWindow = 6.0F;
+// The same for a jump over a pit, where a mistake costs more.
+constexpr float kLeastDeadlyWindow = 12.0F;
 
 // A jump over an obstacle clears it by this much. In cells.
 constexpr float kClearance = 0.5F;
@@ -398,8 +400,27 @@ private:
         if (window < kLeastWindow || !is_way_clear(from, to, by)) {
             return std::nullopt;
         }
+        const bool is_deadly = is_over_pit(from, by);
+        if (is_deadly && window < kLeastDeadlyWindow) {
+            return std::nullopt;
+        }
         const float seconds = abilities_.get_jump_seconds(distance, rise);
-        return Move{.to = target, .seconds = seconds, .window = window};
+        return Move{
+            .to = target,
+            .seconds = seconds,
+            .window = window,
+            .is_deadly = is_deadly,
+        };
+    }
+
+    [[nodiscard]] bool is_over_pit(const Spot& from, Offset by) const {
+        const std::int32_t length = std::max(std::abs(by.x), std::abs(by.z));
+        return !pits_.empty() &&
+               std::ranges::any_of(std::views::iota(1, length), [&](std::int32_t part) {
+                   const std::int32_t x = from.x + (by.x * part / length);
+                   const std::int32_t z = from.z + (by.z * part / length);
+                   return is_in_pit(x, z, map_.solids.find_top_below(x, z, from.height));
+               });
     }
 
     void add_jumps() {

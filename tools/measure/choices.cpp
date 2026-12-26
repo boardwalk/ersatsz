@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <set>
 #include <utility>
 #include <vector>
 
@@ -16,14 +15,18 @@ namespace measure {
 
 namespace {
 
-// Two routes are apart once it takes this long to get to the other. In seconds.
-constexpr float kApart = 0.5F;
-// A stretch apart only counts if it takes this long somewhere along it.
-constexpr float kCommitted = 5.0F;
+// Two routes are apart while it takes longer than this to get to the other.
+constexpr float kApart = 0.5F; // seconds
+// Such a stretch only counts if it lasts this long, and is this far away somewhere.
+constexpr double kLongStretch = 5.0; // seconds
+constexpr float kFarAway = 2.0F;     // seconds
+// The distance between the places that are blocked, one at a time.
+constexpr double kBlockEvery = 2.0; // seconds
 
 bool is_better(const Traits& a, const Traits& b) {
     return a.seconds < b.seconds || a.baddies < b.baddies || a.chests > b.chests ||
-           a.hardest_jump > b.hardest_jump || a.worst_miss < b.worst_miss;
+           a.hardest_jump > b.hardest_jump || a.worst_miss < b.worst_miss ||
+           a.deadly_jumps < b.deadly_jumps;
 }
 
 } // namespace
@@ -77,6 +80,7 @@ Traits Choices::get_traits(const Route& route) const {
         .chests = std::popcount(route.chests),
         .hardest_jump = static_cast<float>(kEasyTicks),
         .worst_miss = 0.0F,
+        .deadly_jumps = static_cast<int>(std::ranges::count_if(route.moves, &Move::is_deadly)),
     };
     for (std::size_t step = 0; step < route.moves.size(); ++step) {
         const float window = route.moves.at(step).window;
@@ -94,7 +98,7 @@ double Choices::measure_apart(const Route& route, const Route& other) const {
     double stretch = 0.0;
     float furthest = 0.0F;
     const auto finish_stretch = [&] {
-        apart += furthest > kCommitted ? stretch : 0.0;
+        apart += furthest > kFarAway && stretch > kLongStretch ? stretch : 0.0;
         stretch = 0.0;
         furthest = 0.0F;
     };
@@ -113,21 +117,18 @@ double Choices::measure_apart(const Route& route, const Route& other) const {
 
 std::vector<OtherWay> Choices::find_other_ways(const Route& route) const {
     std::vector<OtherWay> ways;
-    const std::vector<std::int32_t> spaces = find_spaces(map_, route);
-    std::set<std::set<std::int32_t>> known = {{spaces.begin(), spaces.end()}};
-    for (const std::int32_t space : spaces) {
-        if (std::cmp_less(space, map_.room_count)) {
+    double since_block = 0.0;
+    for (std::size_t step = 0; step < route.moves.size(); ++step) {
+        since_block += double{route.moves.at(step).seconds};
+        if (since_block < kBlockEvery) {
             continue;
         }
-        std::optional<Route> other = find_route(map_, {.avoided_space = space});
-        if (!other) {
-            continue;
-        }
-        const std::vector<std::int32_t> entered = find_spaces(map_, *other);
-        if (known.insert({entered.begin(), entered.end()}).second &&
-            measure_apart(*other, route) > 0.0) {
+        since_block = 0.0;
+        std::optional<Route> other = find_route(map_, {.blocked = route.spots.at(step + 1)});
+        const auto is_new = [&](const Route& known) { return measure_apart(*other, known) > 0.0; };
+        if (other && is_new(route) && std::ranges::all_of(ways, is_new, &OtherWay::route)) {
             const Traits traits = get_traits(*other);
-            ways.push_back({.around = space, .route = std::move(*other), .traits = traits});
+            ways.push_back({.route = std::move(*other), .traits = traits});
         }
     }
     const Traits usual = get_traits(route);

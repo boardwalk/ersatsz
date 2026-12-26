@@ -4,6 +4,7 @@
 #include "looks.h"
 #include "map.h"
 #include "routes.h"
+#include "sights.h"
 
 #include <cstddef>
 #include <string_view>
@@ -36,6 +37,9 @@ struct Played {
     std::vector<OtherWay> other_ways;
     Explored explored;
     std::vector<SeenRoom> rooms;
+    // Every way to the exit has a jump over a pit.
+    bool needs_deadly_jump = false;
+    Sights sights;
 };
 
 [[nodiscard]] Played play(const Map& map);

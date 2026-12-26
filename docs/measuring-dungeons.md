@@ -16,10 +16,10 @@ A map has every place where a character can stand, half a metre apart, and every
 - **The movement rules are not copied.** The tool first runs the game's scripts on small test courses, and records how fast a character runs, how high a ledge it walks up, how far it jumps and for how long the button works. So it follows a change to `movement.luau`. A new move, such as a dash, has to be added to the tool.
 - **Jumps** go from edge to edge. Each has a time in which a press of the button works. Jumps with less than 0.1 s are left out, because nobody relies on them.
 - **Doors** need their key, or open from behind. They count as closed for baddies and for looking.
-- **Pits** have no place to stand, so no way leads through one.
+- **Pits** have no place to stand, so no way leads through one. A jump over one only counts if a press works for 0.2 s, because a mistake is deadly.
 - **Baddies** only walk, and fall up to 5 m. They see 12 m. These numbers are copied from `baddie.luau`. A baddie *meets* a player who comes where it can see them and walk up to them. Its spawner is where it stands.
 
-With `--walk`, a character follows the ways in the simulation, without baddies. A walk that ends early means that the map is wrong, or that the walker slipped: it sometimes does on the rim of a ramp. The last time, 993 of 1,000 walks arrived.
+With `--walk`, a character follows the ways in the simulation, without baddies. A walk that ends early means that the map is wrong, or that the walker slipped: it sometimes does on the rim of a ramp, and it takes long jumps without a run-up. The last time, 993 of 1,000 walks arrived in the older kinds, and 77 of 100 in `chasm`.
 
 ## The players
 
@@ -35,8 +35,11 @@ They all know the dungeon and make no mistakes, and fights take no time. So the 
 
 ## The measures
 
-- **Apart from the fastest** is the share of a player's time that they spend on another way than the hurried player. A stretch only counts if it takes more than 5 seconds to get back to the other way somewhere along it. If this is zero for everybody, the dungeon offers no choice.
-- **Other ways out** go around one of the passages of the fastest way, and are apart from it. One is **worth taking** if nothing else is at least as good at everything: time, baddies met, chests beside it, the hardest jump, and the time that a missed jump costs.
+- **Apart from the fastest** is the share of a player's time that they spend on another way than the hurried player. A stretch only counts if it lasts more than 5 seconds, and is more than 2 seconds away from the other way somewhere. If this is zero for everybody, the dungeon offers no choice.
+- **Other ways out** are found by blocking the fastest way at one place after another. They have to be apart from it and from each other. One is **worth taking** if nothing else is at least as good at everything: time, baddies met, chests beside it, the hardest jump, jumps over a pit, and the time that a missed jump costs.
+- **Jumps over a pit** counts those of the hurried player, and **cannot be done without one** the dungeons where every way has one.
+- **Of other storeys, seen from a spot** is how much of what lies on other storeys can be seen, on average.
+- **Way before the last room is seen** is the share of the hurried player's time that passes before the room with the exit, or its door, comes into view.
 - **Shot safely** counts baddies that can be shot from within their sight, somewhere where they cannot come. Any baddie can be shot from further away than it sees. That is left out.
 - **Worst missed jump** is the time that is lost by falling.
 - **Spots with no way out** can be reached, but the exit can no longer be reached from them. There should be none.

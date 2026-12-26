@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <limits>
 #include <numbers>
+#include <span>
 #include <tuple>
 #include <vector>
 
@@ -59,9 +60,23 @@ float compare_turned(const View& a, const View& b, std::size_t turn, bool is_mir
     return total;
 }
 
+View sort_rows(View view) {
+    for (std::size_t row = 0; row < kViewPitches; ++row) {
+        std::ranges::sort(std::span(view).subspan(row * kViewYaws, kViewYaws));
+    }
+    return view;
+}
+
 // Returns the difference between a view and the most similar one, times its size.
 float find_nearest(const View& view, const Look& look, float most) {
-    for (const View& each : look.views) {
+    constexpr float kRounding = 0.001F;
+    const View sorted = sort_rows(view);
+    for (std::size_t index = 0; index < look.views.size(); ++index) {
+        const View& each = look.views.at(index);
+        // However one of them is turned, they differ by at least as much as this.
+        if (compare_turned(sorted, look.sorted.at(index), 0, false, most) > most + kRounding) {
+            continue;
+        }
         for (std::size_t turn = 0; turn < kViewYaws; ++turn) {
             most = std::min(most, compare_turned(view, each, turn, false, most));
             most = std::min(most, compare_turned(view, each, turn, true, most));
@@ -79,6 +94,7 @@ std::vector<Look> gather_looks(const Map& map) {
         if (spot.space >= 0 && spot.x % kEvery == 0 && spot.z % kEvery == 0) {
             Look& look = looks.at(static_cast<std::size_t>(spot.space));
             look.views.push_back(gather_view(map, spot));
+            look.sorted.push_back(sort_rows(look.views.back()));
             look.spots.push_back(index);
         }
     }

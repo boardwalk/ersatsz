@@ -141,7 +141,7 @@ function nameSpace(dungeon, space) {
     return space < dungeon.rooms.length ? `${dungeon.rooms[space]} ${space + 1}` : "passage";
 }
 
-// Puts every square on a floor. A whole room goes on the floor that most of it is on.
+// Puts every square on a floor. A room goes on the floor that most of it is on.
 function findFloors(dungeon) {
     if (dungeon.floors) return dungeon.floors;
     const votes = new Map();
@@ -153,10 +153,16 @@ function findFloors(dungeon) {
         votes.get(space).set(floor, (votes.get(space).get(floor) ?? 0) + 1);
     });
     const homes = new Map([...votes].map(([space, counts]) => [space, [...counts].sort((a, b) => b[1] - a[1])[0][0]]));
+    // Except for what is more than a storey away from there, as in a chasm.
+    const findFloor = (index) => {
+        const floor = Math.round(dungeon.y[index] / STOREY);
+        const home = homes.get(dungeon.space[index]) ?? floor;
+        return Math.abs(home - floor) <= 1 ? home : floor;
+    };
     const floors = new Map();
     const order = dungeon.y.map((_, index) => index).sort((a, b) => dungeon.y[a] - dungeon.y[b]);
     for (const index of order) {
-        const floor = homes.get(dungeon.space[index]) ?? Math.round(dungeon.y[index] / STOREY);
+        const floor = findFloor(index);
         if (!floors.has(floor)) floors.set(floor, new Map());
         // Later ones are higher, and hide what is below them.
         floors.get(floor).set(`${dungeon.x[index]},${dungeon.z[index]}`, index);

@@ -42,6 +42,8 @@ struct Move {
     Marks needs = 0;
     Marks gives = 0;
     bool is_fall = false;
+    // For jumps, true if missing it can end in a pit.
+    bool is_deadly = false;
 };
 
 // A key or a chest.

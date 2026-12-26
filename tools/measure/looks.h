@@ -19,6 +19,8 @@ using View = std::array<float, kViewYaws * kViewPitches>;
 // The views from all over a room or passage.
 struct Look {
     std::vector<View> views;
+    // Each view with its rows sorted, for a quick first comparison.
+    std::vector<View> sorted;
     // The spot of each view.
     std::vector<SpotIndex> spots;
 };

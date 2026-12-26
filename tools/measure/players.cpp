@@ -81,8 +81,15 @@ Played play(const Map& map) {
     add_player("hurried", fastest);
     // Its search counts a baddie again each time it comes near. So the hurried way can
     // turn out to have fewer.
-    std::optional<Route> careful = find_route(
-        map, {.taste = {.baddie = kAlways, .baddie_shot_first = kAlways, .jump = kSometimes}});
+    std::optional<Route> careful = find_route(map, {
+                                                       .taste =
+                                                           {
+                                                               .baddie = kAlways,
+                                                               .baddie_shot_first = kAlways,
+                                                               .jump = kSometimes,
+                                                               .deadly_jump = kAlways,
+                                                           },
+                                                   });
     if (careful && std::popcount(careful->met) > std::popcount(fastest->met)) {
         careful.reset();
     }
@@ -93,6 +100,8 @@ Played play(const Map& map) {
     played.other_ways = choices.find_other_ways(*fastest);
     played.explored = choices.find_reachable();
     played.rooms = compare_rooms(map, played.players.back().route);
+    played.needs_deadly_jump = !find_route(map, {.avoids_pits = true}).has_value();
+    played.sights = measure_sights(map, *fastest);
     return played;
 }
 
@@ -121,6 +130,8 @@ std::vector<Measure> make_measures(const Map& map, const Played& played) {
     add("its shortest time to press jump", "s",
         double{hurried.traits.hardest_jump} / sim::kTicksPerSecond);
     add("its worst missed jump", "s", double{hurried.traits.worst_miss});
+    add("its jumps over a pit", "", static_cast<double>(hurried.traits.deadly_jumps));
+    add("cannot be done without one", "", played.needs_deadly_jump ? 1.0 : 0.0);
     add("other ways out", "", static_cast<double>(played.other_ways.size()));
     add("other ways worth taking", "",
         static_cast<double>(std::ranges::count_if(played.other_ways, &OtherWay::is_real)));
@@ -141,6 +152,8 @@ std::vector<Measure> make_measures(const Map& map, const Played& played) {
     const auto rooms = static_cast<double>(played.rooms.size());
     add("fighter: time spent in passages", "%",
         get_share(measure_time_in_passages(map, fighter.route), fighter.traits.seconds));
+    add("of other storeys, seen from a spot", "%", 100.0 * played.sights.other_storeys);
+    add("way before the last room is seen", "%", 100.0 * played.sights.before_goal);
     add("rooms that look new", "%",
         get_share(count_rooms([](const SeenRoom& each) { return each.difference >= kAlike; }),
                   rooms));

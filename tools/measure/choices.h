@@ -17,13 +17,12 @@ struct Traits {
     int chests = 0;
     // The ticks in which a press works, for the hardest jump. kEasyTicks without one.
     float hardest_jump = 0.0F;
-    // The most seconds that missing one jump costs.
+    // The most seconds that missing one jump costs, if it is not over a pit.
     float worst_miss = 0.0F;
+    int deadly_jumps = 0; // over a pit
 };
 
 struct OtherWay {
-    // The passage that it goes around.
-    std::int32_t around = 0;
     Route route;
     Traits traits;
     // False if another way is at least as good at everything.
@@ -36,11 +35,11 @@ public:
 
     [[nodiscard]] Traits get_traits(const Route& route) const;
 
-    // Returns the share of a route's time that it spends apart from another. Only
-    // stretches count from which it takes a while to change to the other.
+    // Returns the share of a route's time that it spends apart from another. Only long
+    // stretches count.
     [[nodiscard]] double measure_apart(const Route& route, const Route& other) const;
 
-    // Finds ways to the exit that go around one of the passages of a route.
+    // Finds other ways to the exit, by blocking one place after another on a route.
     [[nodiscard]] std::vector<OtherWay> find_other_ways(const Route& route) const;
 
     [[nodiscard]] Explored find_reachable() const;

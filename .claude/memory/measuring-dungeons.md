@@ -24,3 +24,7 @@ metadata:
 **Pictures, agreed and built the same day** (`tools/measure/page.*`, `--page FILE`, `--before FILE`): one web page with paths, newness, measures, and before and after for the same seeds. Danger and openness were proposed as later layers. To look at a page by hand: `firefox --headless --no-remote --profile <scratch folder> --screenshot`; the part after `#` picks what is shown (`kind=crypt&layer=later&seed=3`).
 
 **Next:** the new kind of dungeon and more room shapes, with a page made before each change. See [[reasons-for-dungeons]], [[dungeon-generation]], [[keep-it-forgiving]], [[no-development-gates-as-checks]].
+
+**Why it matters (the user, 2026-12-25):** "one limit here is my stamina in testing these things. This is probably part of the reason why I wanted a way to objectively measure these things. And so we'll probably need to keep pushing on with the measuring tool and make it as useful as we can."
+
+**How to apply:** find what can be found without them first, and ask them to play only what the tool cannot judge, a few seeds at a time. Their verdicts are the test of the tool: it missed that every dungeon has the same goal and that they go straight for it (see [[stacked-dungeons]]).

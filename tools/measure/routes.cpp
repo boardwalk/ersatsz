@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -20,6 +21,10 @@ namespace {
 constexpr double kJumpCare = 0.25; // seconds
 // The window of a jump that counts as one ordinary jump.
 constexpr double kOrdinaryWindow = 30.0; // ticks
+
+// A blocked spot takes up the whole width of a passage or a walkway. In cells.
+constexpr std::int32_t kBlockedAround = 6;
+constexpr float kBlockedHeight = 4.0F;
 
 template <typename Cost>
 using Queue = std::priority_queue<std::pair<Cost, std::size_t>,
@@ -77,14 +82,24 @@ private:
         if (move.window > 0.0F) {
             cost += kJumpCare + (wish_.taste.jump * kOrdinaryWindow / double{move.window});
         }
+        cost += move.is_deadly ? wish_.taste.deadly_jump : 0.0;
         return cost;
+    }
+
+    [[nodiscard]] bool is_blocked(const Spot& spot) const {
+        if (!wish_.blocked) {
+            return false;
+        }
+        const Spot& middle = map_.spots.at(*wish_.blocked);
+        return std::abs(spot.x - middle.x) <= kBlockedAround &&
+               std::abs(spot.z - middle.z) <= kBlockedAround &&
+               std::abs(spot.height - middle.height) <= kBlockedHeight;
     }
 
     void take_move(Queue<double>& open, std::size_t at, SpotIndex spot, Marks held,
                    const Move& move) {
         const Spot& to = map_.spots.at(move.to);
-        const bool is_avoided = wish_.avoided_space >= 0 && to.space == wish_.avoided_space;
-        if ((move.needs & ~held) != 0 || is_avoided) {
+        if ((move.needs & ~held) != 0 || (wish_.avoids_pits && move.is_deadly) || is_blocked(to)) {
             return;
         }
         const Marks marks = held | ((move.gives | to.gives) & used_);

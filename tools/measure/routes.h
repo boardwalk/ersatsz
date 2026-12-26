@@ -15,6 +15,7 @@ struct Taste {
     double baddie = 0.0;
     double baddie_shot_first = 0.0; // from where it cannot come
     double jump = 0.0;              // more for harder ones
+    double deadly_jump = 0.0;       // over a pit
 };
 
 struct Route {
@@ -32,7 +33,9 @@ struct Route {
 struct Wish {
     Taste taste = {};
     bool wants_chests = false;
-    std::int32_t avoided_space = -1; // a room or passage
+    // Nobody can go near this one.
+    std::optional<SpotIndex> blocked = std::nullopt;
+    bool avoids_pits = false;
 };
 
 // Goes from the entrance to the exit. Returns nothing if there is no way.
