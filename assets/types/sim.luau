@@ -67,6 +67,18 @@ export type Model = {
     -- In metres, from its feet to its top.
     height: number,
     color: vector,
+    attached: { Attached }?,
+}
+
+-- A box that goes along with a bone of a model, such as something in its hand.
+export type Attached = {
+    -- The bone's name in the model's file.
+    bone: string,
+    -- In metres, along the bone's own directions.
+    size: vector,
+    -- From the start of the bone, or zero.
+    middle: vector?,
+    color: vector,
 }
 
 -- A part of what a model plays. It fades from one to the next.

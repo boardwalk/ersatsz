@@ -62,15 +62,11 @@ std::vector<render::Pane> create_panes(std::size_t seats) {
     return panes;
 }
 
-// Characters without a seat move in straight lines between ticks.
 sim::CharacterView interpolate_other_character(const sim::CharacterView& previous,
                                                const sim::CharacterView& latest,
                                                float tick_fraction) {
-    const world::Vec3 step = world::get_offset(previous.feet, latest.feet);
     sim::CharacterView drawn = latest;
-    if (std::hypot(step.x, step.y, step.z) <= kMaxSmoothStep) {
-        drawn.feet = world::add_offset(previous.feet, step * std::min(tick_fraction, 1.0F));
-    }
+    drawn.feet = interpolate_position(previous.feet, latest.feet, tick_fraction);
     return drawn;
 }
 
@@ -95,6 +91,7 @@ public:
               .sphere = renderer.add_mesh(render::make_sphere()),
               .looks = {},
               .bodies = {},
+              .lying_objects = {},
               .seats = {},
               .other_characters = {},
           },
@@ -271,6 +268,7 @@ public:
         state_.portals = state_.connection->get_simulation().get_portals();
         update_other_characters();
         state_.looks.update(state_.connection->get_simulation());
+        state_.lying_objects.update_tick(state_.connection->get_simulation(), state_.looks);
         process_messages(true);
         update_collisions();
     }
@@ -283,6 +281,7 @@ public:
             seat->update_frame(seconds, drawn_fraction, now);
         }
         update_bodies(seconds, drawn_fraction);
+        state_.lying_objects.update_frame(drawn_fraction);
         open_requested_inventory();
         // The last player cannot leave this way.
         const auto leaver = std::ranges::find_if(

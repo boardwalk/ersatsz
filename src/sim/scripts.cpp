@@ -148,6 +148,40 @@ std::vector<Animation::Pace> read_paces(const script::Machine& machine) {
     return paces;
 }
 
+// Reads the box on top of the stack.
+LookPart read_look_box(const script::Machine& machine) {
+    lua_State* L = machine.get_state();
+    const std::optional<world::Vec3> size = read_vector(L, "size");
+    const std::optional<world::Vec3> color = read_vector(L, "color");
+    if (!size || !color) {
+        machine.stop("a box in a look needs a size and a color");
+    }
+    return {
+        .size = *size,
+        .middle = read_vector(L, "middle").value_or(world::Vec3()),
+        .color = *color,
+    };
+}
+
+// Reads the list `attached` of the model on top of the stack.
+std::vector<LookModel::Attached> read_attached(const script::Machine& machine) {
+    lua_State* L = machine.get_state();
+    std::vector<LookModel::Attached> attached;
+    lua_getfield(L, -1, "attached");
+    const int count = lua_istable(L, -1) ? lua_objlen(L, -1) : 0;
+    for (int i = 1; i <= count; ++i) {
+        lua_rawgeti(L, -1, i);
+        std::optional<std::string> bone = lua_istable(L, -1) ? read_text(L, "bone") : std::nullopt;
+        if (!bone) {
+            machine.stop("each box attached to a model needs a bone");
+        }
+        attached.push_back({.bone = std::move(*bone), .box = read_look_box(machine)});
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return attached;
+}
+
 // Reads the part of a look on top of the stack.
 LookModel read_look_model(const script::Machine& machine) {
     lua_State* L = machine.get_state();
@@ -157,7 +191,12 @@ LookModel read_look_model(const script::Machine& machine) {
     if (!file || !height || !color) {
         machine.stop("a model in a look needs a file, a height and a color");
     }
-    return {.file = std::move(*file), .height = *height, .color = *color};
+    return {
+        .file = std::move(*file),
+        .height = *height,
+        .color = *color,
+        .attached = read_attached(machine),
+    };
 }
 
 // Reads the animation on top of the stack.
@@ -221,17 +260,10 @@ Look read_look(const script::Machine& machine) {
                 machine.stop("a look has two models");
             }
             look.model = read_look_model(machine);
+        } else if (shape == "box") {
+            look.parts.push_back(read_look_box(machine));
         } else {
-            const std::optional<world::Vec3> size = read_vector(L, "size");
-            const std::optional<world::Vec3> color = read_vector(L, "color");
-            if (shape != "box" || !size || !color) {
-                machine.stop("a part of a look is not a model, or a box with a size and a color");
-            }
-            look.parts.push_back({
-                .size = *size,
-                .middle = read_vector(L, "middle").value_or(world::Vec3()),
-                .color = *color,
-            });
+            machine.stop("a part of a look is not a box or a model");
         }
         lua_pop(L, 1);
     }
@@ -525,6 +557,18 @@ export type Model = {
     file: string,
     -- In metres, from its feet to its top.
     height: number,
+    color: vector,
+    attached: { Attached }?,
+}
+
+-- A box that goes along with a bone of a model, such as something in its hand.
+export type Attached = {
+    -- The bone's name in the model's file.
+    bone: string,
+    -- In metres, along the bone's own directions.
+    size: vector,
+    -- From the start of the bone, or zero.
+    middle: vector?,
     color: vector,
 }
 

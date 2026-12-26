@@ -131,9 +131,18 @@ struct LookPart {
 
 // A model with bones. Only for an object with a body.
 struct LookModel {
+    // A box that goes along with a bone, in the bone's own directions.
+    struct Attached {
+        std::string bone;
+        LookPart box;
+
+        bool operator==(const Attached&) const = default;
+    };
+
     std::string file; // under assets/
     float height = 0.0F;
     world::Vec3 color;
+    std::vector<Attached> attached;
 
     bool operator==(const LookModel&) const = default;
 };

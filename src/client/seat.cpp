@@ -943,15 +943,13 @@ void Seat::update_fades(float seconds) {
 // apart.
 std::vector<render::Instance> Seat::create_object_instances(const world::Position& view) const {
     std::vector<render::Instance> instances;
-    const sim::Simulation& simulation = connection_->get_simulation();
     const sim::ObjectId usable = find_usable_object().value_or(0);
-    for (const sim::ObjectInfo& object : simulation.get_objects()) {
-        if (object.owner != 0 || simulation.has_character(object.id)) {
-            continue;
+    for (const auto& [id, object] : state_.lying_objects.get_all()) {
+        std::vector<render::Instance> parts = create_look_instances(state_, id, view, object.drawn);
+        if (object.drawn != object.previously_drawn) {
+            add_motion(parts, create_look_instances(state_, id, view, object.previously_drawn));
         }
-        std::vector<render::Instance> parts =
-            create_look_instances(state_, object.id, view, object.position);
-        if (object.id == usable) {
+        if (id == usable) {
             brighten(parts);
         }
         instances.append_range(std::move(parts));

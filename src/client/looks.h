@@ -40,6 +40,8 @@ private:
 // The body of a model is where it was in one of these.
 enum class Frame : std::uint8_t { Current, Last };
 
+[[nodiscard]] render::Mat4 make_box_transform(const sim::LookPart& box);
+
 // `facing` is a direction along the ground, and east for an object without a
 // body. Returns nothing without a look.
 [[nodiscard]] std::vector<render::Instance>

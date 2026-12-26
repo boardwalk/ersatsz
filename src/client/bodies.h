@@ -4,11 +4,14 @@
 #include "animation/model.h"
 #include "client/looks.h"
 #include "render/math.h"
+#include "render/renderer.h"
 #include "sim/object.h"
 #include "sim/sim.h"
 
+#include <cstddef>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -27,13 +30,17 @@ public:
     // Forgets the ones that were not updated since the last call.
     void forget_missing();
 
-    // Returns null for an object without a model.
-    [[nodiscard]] const animation::Body* find(sim::ObjectId id) const;
+    // Adds the boxes of an object's model, which stands at `place`. Adds nothing
+    // for an object without a model.
+    void add_instances(sim::ObjectId id, const render::Mat4& place, Frame frame,
+                       render::MeshId cube, std::vector<render::Instance>& instances) const;
 
 private:
     struct Known {
         sim::LookModel look;
         const animation::Model* model = nullptr; // null if it cannot be loaded
+        // For each attached box of the look.
+        std::vector<std::optional<std::size_t>> bones;
         std::vector<sim::Animation> animations;
         std::vector<animation::Playable> playables;
         animation::Body body;
@@ -41,6 +48,8 @@ private:
     };
 
     const animation::Model* load_model(const std::string& file);
+    std::optional<std::size_t> find_bone(const Known& known, const std::string& name);
+    void report_missing(const Known& known, const std::string& name);
     animation::Playable find_clips(const Known& known, const sim::Animation& animation);
 
     std::map<std::string, std::unique_ptr<animation::Model>> models_;

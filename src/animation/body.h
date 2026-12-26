@@ -42,12 +42,12 @@ public:
     void update(std::span<const Playable> wanted, const Model& model, float speed, float scale,
                 float seconds);
 
-    // As from Model::compute_boxes, for this frame and the last.
-    [[nodiscard]] const std::vector<render::Mat4>& get_boxes() const {
-        return boxes_;
+    // As from Model::compute_pose, for this frame and the last.
+    [[nodiscard]] const Pose& get_pose() const {
+        return pose_;
     }
-    [[nodiscard]] const std::vector<render::Mat4>& get_previous_boxes() const {
-        return previous_boxes_;
+    [[nodiscard]] const Pose& get_previous_pose() const {
+        return previous_pose_;
     }
 
 private:
@@ -70,15 +70,15 @@ private:
 
     static void advance_parts(Track& track, float seconds);
     static void move_weights(Track& track, float seconds);
-    void start(Track& track, const Playable& wanted, const Model& model);
+    void start(Track& track, const Playable& wanted, const Model& model) const;
     void advance_steps(Part& part, const Model& model, float speed, float seconds);
     [[nodiscard]] std::vector<Layer> choose_layers(const Model& model) const;
 
     std::vector<Track> tracks_;
     // From 0 to 1, over one step with each foot.
     float step_phase_ = 0.0F;
-    std::vector<render::Mat4> boxes_;
-    std::vector<render::Mat4> previous_boxes_;
+    Pose pose_;
+    Pose previous_pose_;
 };
 
 } // namespace animation

@@ -33,7 +33,7 @@ const logging::Tag kLog("animation");
 // Bones that are smaller than this in every direction get no box of their own.
 constexpr float kSmallestBox = 0.12F; // metres
 
-using Pose = std::vector<ozz::math::SoaTransform>;
+using LocalPose = std::vector<ozz::math::SoaTransform>;
 using JointWeights = std::vector<ozz::math::SimdFloat4>;
 using JointsByNode = std::map<const cgltf_node*, std::size_t>;
 
@@ -395,10 +395,10 @@ float Model::get_height() const {
     return data_->height;
 }
 
-std::vector<render::Mat4> Model::compute_boxes(std::span<const Layer> layers, float scale) const {
+Pose Model::compute_pose(std::span<const Layer> layers, float scale) const {
     const ozz::animation::Skeleton& skeleton = *data_->skeleton;
     const auto groups = static_cast<std::size_t>(skeleton.num_soa_joints());
-    std::vector<Pose> poses(layers.size(), Pose(groups));
+    std::vector<LocalPose> poses(layers.size(), LocalPose(groups));
     const std::vector<JointWeights> weights = compute_joint_weights(layers, skeleton);
     std::vector<ozz::animation::BlendingJob::Layer> blended(layers.size());
     ozz::animation::SamplingJob::Context context(skeleton.num_joints());
@@ -414,7 +414,7 @@ std::vector<render::Mat4> Model::compute_boxes(std::span<const Layer> layers, fl
         blended[i].weight = 1.0F;
         blended[i].joint_weights = ozz::make_span(weights[i]);
     }
-    Pose pose(groups);
+    LocalPose pose(groups);
     ozz::animation::BlendingJob blending;
     blending.layers = ozz::make_span(blended);
     blending.rest_pose = skeleton.joint_rest_poses();
@@ -438,12 +438,18 @@ std::vector<render::Mat4> Model::compute_boxes(std::span<const Layer> layers, fl
     placing.output = ozz::make_span(matrices);
     placing.Run();
 
-    std::vector<render::Mat4> boxes;
-    boxes.reserve(data_->boxes.size());
+    Pose placed;
+    placed.boxes.reserve(data_->boxes.size());
     for (const Box& box : data_->boxes) {
-        boxes.push_back(convert_to_render(matrices[box.joint]) * make_scaled_box(box));
+        placed.boxes.push_back(convert_to_render(matrices[box.joint]) * make_scaled_box(box));
     }
-    return boxes;
+    const render::Mat4 in_metres =
+        render::make_transform({}, {}, {1.0F / scale, 1.0F / scale, 1.0F / scale});
+    placed.bones.reserve(matrices.size());
+    for (const ozz::math::Float4x4& matrix : matrices) {
+        placed.bones.push_back(convert_to_render(matrix) * in_metres);
+    }
+    return placed;
 }
 
 } // namespace animation

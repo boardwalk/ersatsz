@@ -66,6 +66,9 @@ local MELEE: melee_attack.Style = {
     is_target = health.is_enemy,
 }
 
+-- Together with the arm, this reaches about as far as the melee attack.
+local WEAPON = 1.1 -- metres
+
 local RANGED: ranged_attack.Style = {
     ticks = 48, -- 0.8 seconds
     leaves = 9, -- 0.15 seconds
@@ -288,7 +291,7 @@ local character: types.Kind<Character> = {
         ranged_attack.step(self, sim, RANGED, sim:is_pressed(self, "slot_2") and not self.melee_attack)
     end,
     get_look = function()
-        return looks.make_body(COLOR)
+        return looks.make_body(COLOR, WEAPON)
     end,
     get_animations = function(self, motion)
         local playing: { types.Animation } = { animations.get_moving(motion) }

@@ -36,9 +36,9 @@ void Body::update(std::span<const Playable> wanted, const Model& model, float sp
             advance_steps(track.parts.back(), model, speed / scale, seconds);
         }
     }
-    previous_boxes_ = std::exchange(boxes_, model.compute_boxes(choose_layers(model), scale));
-    if (previous_boxes_.empty()) {
-        previous_boxes_ = boxes_;
+    previous_pose_ = std::exchange(pose_, model.compute_pose(choose_layers(model), scale));
+    if (previous_pose_.boxes.empty()) {
+        previous_pose_ = pose_;
     }
 }
 
@@ -50,7 +50,7 @@ void Body::advance_parts(Track& track, float seconds) {
     }
 }
 
-void Body::start(Track& track, const Playable& wanted, const Model& model) {
+void Body::start(Track& track, const Playable& wanted, const Model& model) const {
     std::vector<Part>& parts = track.parts;
     if (!parts.empty() && is_going_on(parts.back().playable, wanted)) {
         Part& part = parts.back();
@@ -68,7 +68,7 @@ void Body::start(Track& track, const Playable& wanted, const Model& model) {
         return;
     }
     // A new body does not fade in, and is at the end of a clip that plays once.
-    const bool is_new = boxes_.empty();
+    const bool is_new = pose_.boxes.empty();
     const bool is_over = is_new && wanted.once && wanted.clip;
     parts.push_back({
         .playable = wanted,

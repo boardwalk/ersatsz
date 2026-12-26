@@ -10,7 +10,7 @@ It began with the user's remark that the collision view is needed to see project
 **Steps, agreed 2026-12-25:**
 1. ozz, a glTF reader (cgltf), and a box body that stands, runs, jumps and falls, for characters and baddies. Built the same day; how it works is in docs/render.md, Bodies.
 2. The melee attack, the ranged attack and death, with the upper body apart so that one can attack while running. Built 2026-12-26.
-3. A weapon in the hand, and drawn projectiles. Drawing a weapon and equipping one are separate; what equipping means belongs with progression, which is designed in one go later.
+3. A weapon in the hand, and drawn projectiles, as boxes by the user's choice ("Boxes sound fine to me"). Built 2026-12-26: a model in a look has `attached` boxes, each on a bone by name, and objects without a body are blended between ticks (`LyingObjects`). A projectile is a cube because a look cannot tilt; a long one would need that. Drawing a weapon and equipping one are separate; what equipping means belongs with progression, which is designed in one go later.
 
 Skinning comes later, when a real character replaces the boxes, since nearly all ready-made characters are skinned.
 

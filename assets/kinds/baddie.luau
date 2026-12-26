@@ -71,6 +71,8 @@ local STRIKE: melee_attack.Style = {
     damage = 5,
     is_target = is_target,
 }
+-- Together with the arm, this reaches about as far as the strike.
+local WEAPON = 0.7 -- metres
 -- It strikes at characters this near, in metres.
 local STRIKE_REACH = 1.6
 local STRIKE_HEIGHT = 1.2
@@ -286,7 +288,7 @@ local baddie: types.Kind<Baddie> = {
         self.key_lock = nil
     end,
     get_look = function(self)
-        local look = looks.make_body(if self.health == 0 then DEAD_COLOR else COLOR)
+        local look = looks.make_body(if self.health == 0 then DEAD_COLOR else COLOR, WEAPON)
         if self.key_lock then
             looks.add_box(look, KEY_SIZE, KEY_MIDDLE, looks.get_lock_color(self.key_lock))
         end

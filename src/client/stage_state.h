@@ -4,6 +4,7 @@
 #include "client/client_settings.h"
 #include "client/host_connection.h"
 #include "client/looks.h"
+#include "client/lying_objects.h"
 #include "render/renderer.h"
 #include "sim/sim.h"
 #include "view/level_view.h"
@@ -17,7 +18,7 @@ namespace client {
 
 class Seat;
 
-// A character that moves further than this in one tick has jumped there.
+// Whatever moves further than this in one tick has jumped there.
 constexpr float kMaxSmoothStep = 2.0F; // metres
 
 // State shared by a stage in the world and its seats.
@@ -40,6 +41,7 @@ struct StageState {
     render::MeshId sphere;
     Looks looks;
     Bodies bodies;
+    LyingObjects lying_objects;
     // Sorted by number, which is the order of the panes.
     std::vector<Seat*> seats;
     // The view bits in use, three per seat (render::Instance::views).

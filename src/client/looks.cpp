@@ -65,6 +65,11 @@ const sim::Look* Looks::find_look(sim::ObjectId object) const {
     return look != nullptr && *look ? &**look : nullptr;
 }
 
+render::Mat4 make_box_transform(const sim::LookPart& box) {
+    return render::make_transform({box.middle.x, box.middle.y, box.middle.z}, {},
+                                  {box.size.x * 0.5F, box.size.y * 0.5F, box.size.z * 0.5F});
+}
+
 std::vector<render::Instance> create_look_instances(const StageState& state, sim::ObjectId object,
                                                     const world::Position& view,
                                                     const world::Position& at, world::Vec3 facing,
@@ -80,24 +85,12 @@ std::vector<render::Instance> create_look_instances(const StageState& state, sim
     for (const sim::LookPart& part : look->parts) {
         instances.push_back({
             .mesh = state.cube,
-            .transform = place * render::make_transform(
-                                     {part.middle.x, part.middle.y, part.middle.z}, {},
-                                     {part.size.x * 0.5F, part.size.y * 0.5F, part.size.z * 0.5F}),
+            .transform = place * make_box_transform(part),
             .color = {part.color.x, part.color.y, part.color.z},
         });
     }
-    const animation::Body* const body = state.bodies.find(object);
-    if (!look->model || body == nullptr) {
-        return instances;
-    }
-    const world::Vec3 color = look->model->color;
-    for (const render::Mat4& box :
-         frame == Frame::Current ? body->get_boxes() : body->get_previous_boxes()) {
-        instances.push_back({
-            .mesh = state.cube,
-            .transform = place * box,
-            .color = {color.x, color.y, color.z},
-        });
+    if (look->model) {
+        state.bodies.add_instances(object, place, frame, state.cube, instances);
     }
     return instances;
 }

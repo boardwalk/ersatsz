@@ -48,11 +48,14 @@ Characters and baddies are drawn as models with bones, with a box for each bone.
 - `src/animation/body.cpp` plays it, and fades from one clip to the next in about a tenth of a second.
 - Animations can lie on top of each other. One that is only for a bone, and all that hang from it, leaves the rest to the ones below, so a character can attack while its legs run.
 - Steps keep pace with the speed, so that feet do not slide. The script lists clips from slow to fast, with the speed of the feet in each, and a speed in between mixes two of them. So these clips must all start with the same foot.
+- A look can attach boxes to a bone, by its name in the file. The weapons in the hands of characters and baddies are such boxes (`looks.luau`). They are only drawn: the hit shape decides what an attack hits, and each weapon is about as long as that reaches.
 - `src/client/bodies.cpp` keeps a body for each character, and moves them once a frame.
 
 The mannequin and its clips are from Quaternius' Universal Animation Library (`assets/models/mannequin.txt`). The file is in Git LFS, and packages do not have it: the game downloads it (`assets/fetched.txt`). Run `uv run build.py publish` after changing it. It has many more clips than the game plays.
 
 ## Movement between frames
+
+The simulation runs at 60 ticks a second, and everything that moves is drawn between its last two ticks: characters, and objects without a body, such as projectiles (`src/client/lying_objects.cpp`). A move of more than 2 m in a tick is a jump, and is not blended.
 
 FSR 3 needs to know how far each pixel moved. The renderer keeps the camera of the last frame for each view, and an instance that moves has its transform from the last frame. When a camera jumps, such as through a portal, FSR 3 starts again.
 

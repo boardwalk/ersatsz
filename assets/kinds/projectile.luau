@@ -1,6 +1,5 @@
 -- A projectile of a ranged attack. It falls as it goes, hits the first thing in
--- its way and is gone, or goes on until its range ends. It cannot be seen yet,
--- except in the debug view `collisions`.
+-- its way and is gone, or goes on until its range ends.
 
 local types = require("@sim")
 local health = require("./shared/health")
@@ -25,6 +24,10 @@ type Projectile = {
 -- attacker, who can stand against a wall.
 local CLEAR = 0.2
 
+-- A cube, because looks cannot tilt along the way it goes.
+local SIZE = vector.create(0.3, 0.3, 0.3)
+local LOOK: types.Look = { { shape = "box", size = SIZE, color = vector.create(1, 0.75, 0.2) } }
+
 local projectile: types.Kind<Projectile> = {
     step = function(self, sim)
         local place = sim:get_place(self)
@@ -48,7 +51,7 @@ local projectile: types.Kind<Projectile> = {
         sim:give(self, sim:add_offset(place, offset))
     end,
     get_look = function()
-        return {}
+        return LOOK
     end,
 }
 

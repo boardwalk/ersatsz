@@ -11,14 +11,38 @@ local LOCK_COLORS = {
     vector.create(0.70, 0.25, 0.75),
 }
 
--- A person as tall as a character's body.
-function looks.make_body(color: vector): types.Look
+local WEAPON_COLOR = vector.create(0.78, 0.80, 0.84)
+local GUARD_COLOR = vector.create(0.32, 0.24, 0.16)
+
+-- Returns the boxes of a weapon in the right hand, which holds it near one end. In
+-- the hand, y is along the fingers and z towards the thumb.
+local function make_weapon(length: number): { types.Attached }
+    local palm = vector.create(-0.03, 0.08, 0)
+    local function make_part(size: vector, from_palm: number, color: vector): types.Attached
+        return {
+            bone = "hand_r",
+            size = size,
+            middle = palm + vector.create(0, 0, from_palm),
+            color = color,
+        }
+    end
+    return {
+        make_part(vector.create(0.03, 0.07, length), 0.08 + length / 2, WEAPON_COLOR),
+        make_part(vector.create(0.05, 0.22, 0.04), 0.08, GUARD_COLOR),
+        make_part(vector.create(0.04, 0.04, 0.24), -0.02, GUARD_COLOR),
+    }
+end
+
+-- A person as tall as a character's body, with a weapon as long as `weapon`, in
+-- metres.
+function looks.make_body(color: vector, weapon: number): types.Look
     return {
         {
             shape = "model",
             file = "models/mannequin.glb",
             height = 1.6,
             color = color,
+            attached = make_weapon(weapon),
         },
     }
 end
