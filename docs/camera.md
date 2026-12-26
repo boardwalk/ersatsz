@@ -64,7 +64,7 @@ These come from bzr's `main`, and from `outdoor-camera` for outdoors. The user m
 | Running | 5.0 m away (bzr: 3.8), aimed 0.3 m above. Starts at 3.3 m/s, complete at 6.0 m/s. |
 | Blend | Half-life 0.4 s |
 | Follow | Half-life 0.15 s across the ground, 0.2 s up and down |
-| Turning by itself | Half-life 0.25 s, at most 150 degrees a second, starting 0.5 s after the player last turned the camera. If the character runs within 10 degrees of straight at the camera, it starts after 0.6 s of that. The pitch returns with a half-life of 0.5 s. |
+| Turning by itself | Towed by the character, on a string as long as the camera's distance. Besides that, it turns behind the character with a half-life of 0.8 s, at most 90 degrees a second (bzr: 0.25 s and 150, without towing). Both start 0.5 s after the player last turned the camera. If the character runs within 10 degrees of straight at the camera, the second starts after 0.6 s of that. The pitch returns with a half-life of 0.5 s. |
 | Slope | 0.6 degrees for each degree of slope, at most 25, half-life 0.3 s |
 | Walking outdoors | 5.0 m away (bzr: 3.8), aimed 0.45 m above, 3 degrees lower, 3 degrees wider |
 | Running outdoors | 6.5 m away (bzr: 5.0), aimed 0.55 m above, 5 degrees lower, 6 degrees wider |
@@ -79,6 +79,16 @@ Three numbers were adapted:
 ## How it works
 
 **Mouse and buttons.** Holding the right mouse button turns the camera. The mouse is hidden and held in place meanwhile, so the edge of the screen does not stop it. The left button is free for the game. A short right click, or a click of the right stick, swings the camera behind the character.
+
+**The measure.** Someone who only uses the left stick must be able to play without ever turning the camera. So the camera is judged by its own turning: the player sees where they are going, and the picture stays calm.
+
+**Towing.** Since 2026-12-26 the character pulls the camera round like a trailer. When the character turns to the side, the camera stays almost in its place and turns, instead of swinging around the character with the room sweeping past. This alone is too slow, above all when the character runs towards the camera, so a gentle version of the turning below helps. Measured on 23 minutes of the user's play, with only the camera's own turning:
+
+| | Timed turning only (before) | Towing only | Both (now) |
+|---|---|---|---|
+| Faster than 8 m/s | 15.6 times a minute | 6.9 | 7.9 |
+| Running over 60 degrees off the view | 9% of the time | 28% | 12% |
+| Left of a right-angle turn after 0.8 s | 7 degrees | 48 | 25 |
 
 **Turning by itself.** Once the camera starts to turn behind the character, it always finishes, including the pitch, even if the character stops. In bzr, only turns on the spot finish. If the character stops before the turn starts, the camera stays where the player put it (changed on 2026-12-17). The camera uses the direction that the character faces, which the simulation changes immediately with the input. A camera placed by `--camera` does not turn by itself until the player turns it, so that a picture shows what was asked for.
 

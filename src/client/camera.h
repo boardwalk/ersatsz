@@ -148,6 +148,7 @@ private:
     void update_tilt(const Subject& subject, float seconds);
     bool align_with_doorway(const Subject& subject, float seconds);
     void update_settle(const Subject& subject, float seconds);
+    void rotate_by_tow(world::Vec3 moved, float seconds);
 
     // The springs are relative to this nearby point, to keep the floats small.
     world::Position origin_;
@@ -190,6 +191,8 @@ private:
     bool finishing_ = false;
     float last_heading_ = 0.0F;
     ease::Spring settle_yaw_;
+    // From 0 to 1.
+    ease::Spring towed_;
     float settle_yaw_goal_ = 0.0F;
     ease::Spring settle_pitch_;
     float settle_pitch_goal_ = 0.0F;

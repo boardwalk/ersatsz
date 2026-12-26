@@ -156,9 +156,13 @@ const settings::Number kFollowUp(kFollowSection, "follow_up", 0.2F, 0.0F, 5.0F,
                                  "how fast the camera follows the character up and down:\n"
                                  "half-life in seconds");
 
-const settings::Number kSettle(kFollowSection, "settle", 0.25F, 0.0F, 10.0F,
-                               "how fast the camera turns behind a moving character by itself:\n"
-                               "half-life in seconds; 0 turns this off");
+const settings::Number kTow(kFollowSection, "tow", 1.0F, 0.0F, 5.0F,
+                            "how much the character tows the camera round, like a trailer: 1 is\n"
+                            "as if on a string as long as the camera's distance, 2 as if on one\n"
+                            "half as long, which turns it twice as fast, and 0 turns this off");
+const settings::Number kSettle(kFollowSection, "settle", 0.8F, 0.0F, 10.0F,
+                               "how fast the camera turns behind a moving character by itself,\n"
+                               "besides the towing: half-life in seconds; 0 turns this off");
 const settings::Number
     kSettleDelay(kFollowSection, "settle_delay", 0.5F, 0.0F, 60.0F,
                  "how many seconds after the player turned the camera it may turn\n"
@@ -176,9 +180,9 @@ const settings::Number
     kSettleTurnAround(kFollowSection, "settle_turn_around", 0.6F, 0.0F, 10.0F,
                       "the camera turns round after the character has walked straight\n"
                       "at it for this many seconds; 0 turns this off");
-const settings::Number kSettleMost(kFollowSection, "settle_most", 150.0F, 0.0F, 2000.0F,
-                                   "the fastest the camera turns by itself, in degrees a second;\n"
-                                   "0 for no limit");
+const settings::Number kSettleMost(kFollowSection, "settle_most", 90.0F, 0.0F, 2000.0F,
+                                   "the fastest the camera turns besides the towing, in degrees a\n"
+                                   "second; 0 for no limit");
 const settings::Number
     kSettlePitch(kFollowSection, "settle_pitch", 0.5F, 0.0F, 10.0F,
                  "how fast the camera's angle returns to camera.start_pitch while\n"
@@ -239,6 +243,8 @@ constexpr float kMinTurnRate = 10.0F * kDegree;
 constexpr float kSettledAngle = 0.5F * kDegree;
 // Metres above the foot of a 3 m doorway that the eye must pass between.
 constexpr float kAlignHalfLife = 0.15F;
+// The towing starts again this gently after the player turned the camera.
+constexpr float kTowHalfLife = 0.3F;
 constexpr float kMinEyeHeight = 0.5F;
 constexpr float kMaxEyeHeight = 2.5F;
 constexpr float kSwingDoneAngle = 2.0e-4F;
@@ -399,6 +405,7 @@ void FollowCamera::update(const Subject& subject, float seconds) {
     if (!align_with_doorway(subject, seconds)) {
         update_settle(subject, seconds);
     }
+    world::Vec3 aim_before(east_.value, 0.0F, south_.value);
 
     const world::Position pivot = world::add_offset(subject.feet, {0.0F, kPivotHeight, 0.0F});
     world::Vec3 now = world::get_offset(origin_, pivot);
@@ -410,11 +417,13 @@ void FollowCamera::update(const Subject& subject, float seconds) {
         east_.value += shift.x;
         up_.value += shift.y;
         south_.value += shift.z;
+        aim_before = aim_before + world::Vec3(shift.x, 0.0F, shift.z);
     }
     east_.step(last_pivot_.x, now.x, kFollow.get(), seconds);
     up_.step(last_pivot_.y, now.y, kFollowUp.get(), seconds);
     south_.step(last_pivot_.z, now.z, kFollow.get(), seconds);
     last_pivot_ = now;
+    rotate_by_tow(world::Vec3(east_.value, 0.0F, south_.value) - aim_before, seconds);
 
     const float speed = get_ground_speed(subject);
     running_blend_.step(get_running_blend(last_speed_), get_running_blend(speed), kBlend.get(),
@@ -680,6 +689,23 @@ bool FollowCamera::align_with_doorway(const Subject& subject, float seconds) {
     rotated_ = false;
     settle_started_ = false;
     return true;
+}
+
+// Turns the camera as if the aim, which moved by `moved`, pulled it on a string.
+void FollowCamera::rotate_by_tow(world::Vec3 moved, float seconds) {
+    const bool free = settle_started_ && untouched_seconds_ >= kSettleDelay.get();
+    towed_.step(free ? 1.0F : 0.0F, free ? 1.0F : 0.0F, kTowHalfLife, seconds);
+    if (!free) {
+        towed_.reset(0.0F);
+        return;
+    }
+    const float distance = get_framing(running_blend_.value, outdoor_blend_.value).distance;
+    const world::Vec3 string(std::sin(yaw_) * distance, 0.0F, std::cos(yaw_) * distance);
+    const world::Vec3 pulled = string - moved;
+    const float by = wrap_angle(std::atan2(pulled.x, pulled.z) - yaw_) * kTow.get() * towed_.value;
+    yaw_ = wrap_angle(yaw_ + by);
+    settle_yaw_.value += by;
+    settle_yaw_goal_ += by;
 }
 
 void FollowCamera::update_settle(const Subject& subject, float seconds) {
