@@ -14,10 +14,10 @@ local STAND: types.Clip = { clip = "Idle_Loop" }
 -- The feet leave the ground at this second of the clip.
 local JUMP: types.Clip = { clip = "Jump_Start", from = 0.17, once = true }
 local FALL: types.Clip = { clip = "Jump_Loop" }
+-- `Jog_Fwd_Loop` is left out: its strides are so long that running looks slow.
 local STEP: types.Steps = {
     paces = {
         { clip = "Walk_Loop", speed = 0.92 },
-        { clip = "Jog_Fwd_Loop", speed = 5.9 },
         { clip = "Sprint_Loop", speed = 8.9 },
     },
 }

@@ -24,7 +24,7 @@ Skinning comes later, when a real character replaces the boxes, since nearly all
 
 The user played both steps on 2026-12-26: "looks like it's as intended in motion", and of the attacks and death, "they look good".
 
-**Measured:** loading takes 80 ms, once; a body costs about 0.015 ms a frame. The speed of the feet in the clips, at the file's own size: walk 0.92, jog 5.9, sprint 8.9 m/s. In `Jump_Start` the feet leave the ground at 0.17 s. `Jump_Land` is a deep crouch of over a second, so it is not used.
+**Measured:** loading takes 80 ms, once; a body costs about 0.015 ms a frame. The speed of the feet in the clips, at the file's own size: walk 0.92, jog 5.9, sprint 8.9 m/s. The jog was left out 2026-12-26, after the user felt that running "is slower than my movement speed": the feet matched, but there were only 2.4 long steps a second at 6 m/s, and walk mixed with sprint makes 2.9. In `Jump_Start` the feet leave the ground at 0.17 s. `Jump_Land` is a deep crouch of over a second, so it is not used.
 
 **How to look at it without a window:** `--headless --scene made --frames N --screenshot`. A bot's levels have no baddies; for those, copy the scripts and models to the scratchpad, take `for_bot` out of `spawner.luau`, and use `--game`.
 
