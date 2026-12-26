@@ -544,6 +544,20 @@ void check_stacked_dungeon() {
     expect(is_good(found), "the stacked dungeon is a valid dungeon");
 }
 
+void check_chasms() {
+    MadeChecks found;
+    std::set<std::size_t> piece_counts;
+    const world::Box envelope = dungeon::make_envelope("chasm", dungeon::kFirstDungeonBase);
+    for (std::uint64_t seed = 1; seed <= 24; ++seed) {
+        const dungeon::GeneratedDungeon made = dungeon::generate_dungeon("chasm", seed, envelope);
+        check_made(made, found, true);
+        check_made_objects(made, found);
+        piece_counts.insert(made.level.pieces.size());
+    }
+    expect(is_good(found), "dungeons around a chasm are valid");
+    expect(piece_counts.size() > 12, "dungeons around a chasm differ");
+}
+
 // Ignores the spaces that are open to the sky.
 bool has_one_over_another(const world::Level& dungeon) {
     std::vector<world::Box> boxes;
@@ -665,6 +679,7 @@ int main() {
         check_made_dungeons();
         check_crypts();
         check_stacked_dungeon();
+        check_chasms();
         check_many_dungeons();
         return check::print_summary("ersatsz-dungeoncheck");
     });

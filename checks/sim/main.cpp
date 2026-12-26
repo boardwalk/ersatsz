@@ -532,6 +532,7 @@ bool check_standing_on_turned() {
 constexpr std::uint64_t kMadeDungeons = 16;
 constexpr std::uint64_t kOtherShapes = 4;
 constexpr std::uint64_t kCrypts = 2;
+constexpr std::uint64_t kChasms = 2;
 constexpr std::size_t kMadeTicks = std::size_t{60} * 60 * 10;
 constexpr std::size_t kClimbTicks = std::size_t{60} * 10;
 
@@ -654,8 +655,15 @@ bool check_made_dungeons() {
                    "crypt", seed, drops, doors) &&
                good;
     }
+    for (std::uint64_t seed = 1; seed <= kChasms; ++seed) {
+        good = check_playing(
+                   dungeon::generate_dungeon(
+                       "chasm", seed, dungeon::make_envelope("chasm", dungeon::kFirstDungeonBase)),
+                   "chasm", seed, drops, doors) &&
+               good;
+    }
     std::println("ersatsz-simcheck: {} generated dungeons with {} drops and {} locked doors",
-                 kMadeDungeons + (2 * kOtherShapes) + kCrypts, drops, doors);
+                 kMadeDungeons + (2 * kOtherShapes) + kCrypts + kChasms, drops, doors);
     return good;
 }
 
