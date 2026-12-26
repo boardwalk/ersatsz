@@ -55,7 +55,7 @@ struct Functions {
     std::optional<int> get_use_reach;
     std::optional<int> get_decay_time;
     std::optional<int> get_look;
-    std::optional<int> get_animation;
+    std::optional<int> get_animations;
     RequestTypes requests;
 };
 
@@ -160,16 +160,19 @@ LookModel read_look_model(const script::Machine& machine) {
     return {.file = std::move(*file), .height = *height, .color = *color};
 }
 
-// Reads and removes what a `get_animation` function returned.
+// Reads the animation on top of the stack.
 Animation read_animation(const script::Machine& machine) {
     lua_State* L = machine.get_state();
     if (!lua_istable(L, -1)) {
-        machine.stop("a get_animation function does not return a table");
+        machine.stop("an animation is not a table");
     }
     Animation animation{
         .clip = read_text(L, "clip").value_or(std::string()),
         .from = read_number(L, "from").value_or(0.0F),
         .once = false,
+        .at = read_number(L, "at"),
+        .above = read_text(L, "above").value_or(std::string()),
+        .fade = read_number(L, "fade"),
         .paces = read_paces(machine),
     };
     lua_getfield(L, -1, "once");
@@ -178,8 +181,25 @@ Animation read_animation(const script::Machine& machine) {
     if (animation.clip.empty() == animation.paces.empty()) {
         machine.stop("an animation needs either a clip or paces");
     }
-    lua_pop(L, 1);
     return animation;
+}
+
+// Reads and removes what a `get_animations` function returned.
+std::vector<Animation> read_animations(const script::Machine& machine) {
+    lua_State* L = machine.get_state();
+    if (!lua_istable(L, -1)) {
+        machine.stop("a get_animations function does not return a list");
+    }
+    std::vector<Animation> animations;
+    const int count = lua_objlen(L, -1);
+    animations.reserve(static_cast<std::size_t>(count));
+    for (int i = 1; i <= count; ++i) {
+        lua_rawgeti(L, -1, i);
+        animations.push_back(read_animation(machine));
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+    return animations;
 }
 
 // Reads and removes what a `get_look` function returned.
@@ -285,13 +305,13 @@ public:
         return ask<std::optional<Look>>(*functions_.get_look, values, read_look);
     }
 
-    [[nodiscard]] Answer<std::optional<Animation>>
-    get_animation(const Values& values, const Values& motion) const override {
-        if (!functions_.get_animation) {
+    [[nodiscard]] Answer<std::vector<Animation>>
+    get_animations(const Values& values, const Values& motion) const override {
+        if (!functions_.get_animations) {
             return {};
         }
-        return ask<std::optional<Animation>>(*functions_.get_animation, values, read_animation,
-                                             &motion);
+        return ask<std::vector<Animation>>(*functions_.get_animations, values, read_animations,
+                                           &motion);
     }
 
     [[nodiscard]] const RequestTypes& get_request_types() const override {
@@ -417,7 +437,7 @@ Functions load_functions(const script::Machine& machine, const std::string& name
         .get_use_reach = get_function("get_use_reach"),
         .get_decay_time = get_function("get_decay_time"),
         .get_look = get_function("get_look"),
-        .get_animation = get_function("get_animation"),
+        .get_animations = get_function("get_animations"),
         .requests = {},
     };
     lua_getfield(L, -1, "requests");
@@ -497,7 +517,7 @@ export type Box = {
     color: vector,
 }
 
--- A model with bones, which `get_animation` moves. A look can have one, and only
+-- A model with bones, which `get_animations` moves. A look can have one, and only
 -- that of an object with a body.
 export type Model = {
     shape: "model",
@@ -508,15 +528,23 @@ export type Model = {
     color: vector,
 }
 
--- What a model plays. It fades from one to the next.
+-- A part of what a model plays. It fades from one to the next.
 export type Animation = Clip | Steps
 export type Clip = {
     -- Its name in the model's file.
     clip: string,
     -- The second of the clip where it starts, or zero.
     from: number?,
-    -- It stays at its end, instead of starting again.
+    -- It stays at its end, instead of starting again. An object that is first seen
+    -- with it is at the end already.
     once: boolean?,
+    -- The second of the clip where it is in this tick, to keep time with something.
+    -- If this goes back, the clip starts again.
+    at: number?,
+    -- The name of a bone. Only this one and all that hang from it are moved.
+    above: string?,
+    -- How long it takes to fade in, in seconds, instead of the usual 0.12.
+    fade: number?,
 }
 -- For walking and running. The clips must all start with the same foot.
 export type Steps = {
@@ -585,9 +613,10 @@ export type Kind<Carrying = {}> = {
     -- Returns what the object looks like. Only the program that draws calls it.
     -- Without this function, only a marker shows the object.
     get_look: ((self: Carrying) -> Look)?,
-    -- Returns what the model of the object's look plays. This depends on the motion
-    -- too, so reading less of `motion` means fewer calls.
-    get_animation: ((self: Carrying, motion: Motion) -> Animation)?,
+    -- Returns what the model of the object's look plays. Each covers the ones before
+    -- it. This depends on the motion too, so reading less of `motion` means fewer
+    -- calls.
+    get_animations: ((self: Carrying, motion: Motion) -> { Animation })?,
 
     -- What a character's player can ask of it, by name (`sim:get_requests`).
     -- They come from other machines, so anything not declared is ignored.

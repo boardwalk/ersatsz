@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <variant>
+#include <vector>
 
 namespace simcheck {
 
@@ -28,12 +29,12 @@ public:
             .read_motion = {},
         };
     }
-    [[nodiscard]] sim::Answer<std::optional<sim::Animation>>
-    get_animation(const sim::Values& /*values*/, const sim::Values& motion) const override {
+    [[nodiscard]] sim::Answer<std::vector<sim::Animation>>
+    get_animations(const sim::Values& /*values*/, const sim::Values& motion) const override {
         times_ += 1;
         const sim::Value* speed = sim::find_value(motion, "speed");
         return {
-            .result = sim::Animation(),
+            .result = {},
             .read_values = {},
             .read_motion = {{"speed", speed != nullptr ? *speed : sim::Value()}},
         };
@@ -67,7 +68,7 @@ bool check_answers() {
     reaches.forget_unasked();
     expect(reaches.find(7) == nullptr, "an answer is never forgotten");
     const Counter mover;
-    sim::Answers<std::optional<sim::Animation>, sim::Values> animations(&sim::Kind::get_animation);
+    sim::Answers<std::vector<sim::Animation>, sim::Values> animations(&sim::Kind::get_animations);
     static_cast<void>(animations.ask(7, mover, {}, {{"rise", 0.0}, {"speed", 1.0}}));
     static_cast<void>(animations.ask(7, mover, {}, {{"rise", 5.0}, {"speed", 1.0}}));
     expect(mover.get_times() == 1,

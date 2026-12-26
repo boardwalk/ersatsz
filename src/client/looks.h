@@ -26,13 +26,13 @@ public:
     // Returns nothing for an object that is held, unknown or without a look.
     [[nodiscard]] const sim::Look* find_look(sim::ObjectId object) const;
 
-    // Returns null for an object without a body, or whose kind does not say.
-    [[nodiscard]] const sim::Animation* find_animation(sim::ObjectId object) const;
+    // Returns null for an object without a body.
+    [[nodiscard]] const std::vector<sim::Animation>* find_animations(sim::ObjectId object) const;
 
 private:
     sim::Kinds kinds_;
     sim::Answers<std::optional<sim::Look>> looks_{&sim::Kind::get_look};
-    sim::Answers<std::optional<sim::Animation>, sim::Values> animations_{&sim::Kind::get_animation};
+    sim::Answers<std::vector<sim::Animation>, sim::Values> animations_{&sim::Kind::get_animations};
     // Since when each body is off the ground, in ticks.
     std::map<sim::ObjectId, int> air_ticks_;
 };

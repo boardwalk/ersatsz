@@ -34,6 +34,7 @@ const logging::Tag kLog("animation");
 constexpr float kSmallestBox = 0.12F; // metres
 
 using Pose = std::vector<ozz::math::SoaTransform>;
+using JointWeights = std::vector<ozz::math::SimdFloat4>;
 using JointsByNode = std::map<const cgltf_node*, std::size_t>;
 
 struct CgltfDeleter {
@@ -274,12 +275,46 @@ render::Mat4 convert_to_render(const ozz::math::Float4x4& from) {
     return to;
 }
 
+// Shares each joint out among the layers, from the highest track down.
+std::vector<JointWeights> compute_joint_weights(std::span<const Layer> layers,
+                                                const ozz::animation::Skeleton& skeleton) {
+    const auto joints = static_cast<std::size_t>(skeleton.num_joints());
+    const auto groups = static_cast<std::size_t>(skeleton.num_soa_joints());
+    const auto parents = skeleton.joint_parents();
+    std::vector<JointWeights> weights(layers.size(), JointWeights(groups));
+    // Left for this track, and for the ones below it. In groups of four joints.
+    std::vector<float> left(groups * 4, 1.0F);
+    std::vector<float> left_below = left;
+    std::vector<float> shares(groups * 4);
+    for (std::size_t i = layers.size(); i-- > 0;) {
+        const Layer& layer = layers[i];
+        if (i + 1 < layers.size() && layers[i + 1].track != layer.track) {
+            left = left_below;
+        }
+        // Parents come before their children.
+        std::vector<bool> is_moved(joints, !layer.above);
+        for (std::size_t joint = layer.above.value_or(0); joint < joints; ++joint) {
+            const int parent = parents[joint];
+            is_moved[joint] = is_moved[joint] || joint == layer.above ||
+                              (parent >= 0 && is_moved[static_cast<std::size_t>(parent)]);
+            shares[joint] = is_moved[joint] ? left[joint] * layer.weight : 0.0F;
+            left_below[joint] = std::max(left_below[joint] - shares[joint], 0.0F);
+        }
+        std::fill_n(shares.begin(), layer.above.value_or(0), 0.0F);
+        for (std::size_t group = 0; group < groups; ++group) {
+            weights[i][group] = ozz::math::simd_float4::LoadPtrU(&shares[group * 4]);
+        }
+    }
+    return weights;
+}
+
 } // namespace
 
 struct Model::Data {
     ozz::unique_ptr<ozz::animation::Skeleton> skeleton;
     std::map<std::string, std::size_t, std::less<>> clips_by_name;
     std::vector<ozz::unique_ptr<ozz::animation::Animation>> clips;
+    std::map<std::string, std::size_t, std::less<>> bones_by_name;
     std::vector<Box> boxes;
     float height = 0.0F;
 };
@@ -316,6 +351,9 @@ std::unique_ptr<Model> Model::load(const std::filesystem::path& path) {
         return refuse("its bones cannot be used");
     }
     const JointsByNode joints = find_joints(skin, *data->skeleton);
+    for (const auto& [node, joint] : joints) {
+        data->bones_by_name.emplace(node->name != nullptr ? node->name : "", joint);
+    }
     for (const cgltf_animation& clip : std::span(file->animations, file->animations_count)) {
         ozz::unique_ptr<ozz::animation::Animation> built = build_clip(clip, joints);
         const std::string name = clip.name != nullptr ? clip.name : "";
@@ -344,6 +382,11 @@ std::optional<std::size_t> Model::find_clip(std::string_view name) const {
     return found != data_->clips_by_name.end() ? std::optional(found->second) : std::nullopt;
 }
 
+std::optional<std::size_t> Model::find_bone(std::string_view name) const {
+    const auto found = data_->bones_by_name.find(name);
+    return found != data_->bones_by_name.end() ? std::optional(found->second) : std::nullopt;
+}
+
 float Model::get_clip_seconds(std::size_t clip) const {
     return data_->clips.at(clip)->duration();
 }
@@ -356,6 +399,7 @@ std::vector<render::Mat4> Model::compute_boxes(std::span<const Layer> layers, fl
     const ozz::animation::Skeleton& skeleton = *data_->skeleton;
     const auto groups = static_cast<std::size_t>(skeleton.num_soa_joints());
     std::vector<Pose> poses(layers.size(), Pose(groups));
+    const std::vector<JointWeights> weights = compute_joint_weights(layers, skeleton);
     std::vector<ozz::animation::BlendingJob::Layer> blended(layers.size());
     ozz::animation::SamplingJob::Context context(skeleton.num_joints());
     for (std::size_t i = 0; i < layers.size(); ++i) {
@@ -367,7 +411,8 @@ std::vector<render::Mat4> Model::compute_boxes(std::span<const Layer> layers, fl
         sampling.output = ozz::make_span(poses[i]);
         sampling.Run();
         blended[i].transform = ozz::make_span(poses[i]);
-        blended[i].weight = layers[i].weight;
+        blended[i].weight = 1.0F;
+        blended[i].joint_weights = ozz::make_span(weights[i]);
     }
     Pose pose(groups);
     ozz::animation::BlendingJob blending;

@@ -23,19 +23,25 @@ const animation::Model* Bodies::load_model(const std::string& file) {
     return found->second.get();
 }
 
-animation::Playable Bodies::find_clips(const Known& known) {
-    const sim::Animation& animation = known.animation;
-    const auto find = [&](const std::string& name) {
-        const std::optional<std::size_t> clip = known.model->find_clip(name);
-        if (!clip && missing_clips_.insert(name).second) {
-            logging::log_error(kLog, "{} has no clip {}", known.look.file, name);
+animation::Playable Bodies::find_clips(const Known& known, const sim::Animation& animation) {
+    const auto check = [&](std::optional<std::size_t> found, const std::string& name) {
+        if (!found && missing_.insert(name).second) {
+            logging::log_error(kLog, "{} has no {}", known.look.file, name);
         }
-        return clip;
+        return found;
+    };
+    const auto find = [&](const std::string& name) {
+        return check(known.model->find_clip(name), name);
     };
     animation::Playable playable{
         .clip = animation.clip.empty() ? std::nullopt : find(animation.clip),
         .from = animation.from,
         .once = animation.once,
+        .at = animation.at,
+        .above = animation.above.empty()
+                     ? std::nullopt
+                     : check(known.model->find_bone(animation.above), animation.above),
+        .fade = animation.fade.value_or(animation::kFadeSeconds),
         .paces = {},
     };
     playable.paces.reserve(animation.paces.size());
@@ -62,12 +68,16 @@ void Bodies::update(sim::ObjectId id, const Looks& looks, const sim::CharacterVi
         return;
     }
     // Without an animation, the model stays as it is at rest.
-    const sim::Animation* const animation = looks.find_animation(id);
-    if (animation != nullptr && (is_other_model || known.animation != *animation)) {
-        known.animation = *animation;
-        known.playable = find_clips(known);
+    const std::vector<sim::Animation>* const animations = looks.find_animations(id);
+    if (animations != nullptr && (is_other_model || known.animations != *animations)) {
+        known.animations = *animations;
+        known.playables.clear();
+        known.playables.reserve(animations->size());
+        for (const sim::Animation& animation : *animations) {
+            known.playables.push_back(find_clips(known, animation));
+        }
     }
-    known.body.update(known.playable, *known.model,
+    known.body.update(known.playables, *known.model,
                       std::hypot(character.velocity.x, character.velocity.z),
                       known.look.height / known.model->get_height(), seconds);
 }

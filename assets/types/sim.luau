@@ -58,7 +58,7 @@ export type Box = {
     color: vector,
 }
 
--- A model with bones, which `get_animation` moves. A look can have one, and only
+-- A model with bones, which `get_animations` moves. A look can have one, and only
 -- that of an object with a body.
 export type Model = {
     shape: "model",
@@ -69,15 +69,23 @@ export type Model = {
     color: vector,
 }
 
--- What a model plays. It fades from one to the next.
+-- A part of what a model plays. It fades from one to the next.
 export type Animation = Clip | Steps
 export type Clip = {
     -- Its name in the model's file.
     clip: string,
     -- The second of the clip where it starts, or zero.
     from: number?,
-    -- It stays at its end, instead of starting again.
+    -- It stays at its end, instead of starting again. An object that is first seen
+    -- with it is at the end already.
     once: boolean?,
+    -- The second of the clip where it is in this tick, to keep time with something.
+    -- If this goes back, the clip starts again.
+    at: number?,
+    -- The name of a bone. Only this one and all that hang from it are moved.
+    above: string?,
+    -- How long it takes to fade in, in seconds, instead of the usual 0.12.
+    fade: number?,
 }
 -- For walking and running. The clips must all start with the same foot.
 export type Steps = {
@@ -220,9 +228,10 @@ export type Kind<Carrying = {}> = {
     -- Returns what the object looks like. Only the program that draws calls it.
     -- Without this function, only a marker shows the object.
     get_look: ((self: Carrying) -> Look)?,
-    -- Returns what the model of the object's look plays. This depends on the motion
-    -- too, so reading less of `motion` means fewer calls.
-    get_animation: ((self: Carrying, motion: Motion) -> Animation)?,
+    -- Returns what the model of the object's look plays. Each covers the ones before
+    -- it. This depends on the motion too, so reading less of `motion` means fewer
+    -- calls.
+    get_animations: ((self: Carrying, motion: Motion) -> { Animation })?,
 
     -- What a character's player can ask of it, by name (`sim:get_requests`).
     -- They come from other machines, so anything not declared is ignored.

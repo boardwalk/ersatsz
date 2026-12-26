@@ -292,8 +292,15 @@ local baddie: types.Kind<Baddie> = {
         end
         return look
     end,
-    get_animation = function(_, motion)
-        return animations.get_moving(motion)
+    get_animations = function(self, motion)
+        if self.health == 0 then
+            return { animations.DEATH }
+        end
+        local playing: { types.Animation } = { animations.get_moving(motion) }
+        if self.melee_attack then
+            table.insert(playing, animations.get_melee_attack(motion, self.melee_attack, STRIKE))
+        end
+        return playing
     end,
 }
 

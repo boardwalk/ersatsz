@@ -1,6 +1,6 @@
 ---
 name: models-and-animation
-description: 2026-12-25/26: characters and baddies are drawn as box bodies on bones, animated with ozz (src/animation); the steps agreed with the user, what is left out on purpose, where the mannequin comes from
+description: 2026-12-25/26: characters and baddies are drawn as box bodies on bones, animated with ozz (src/animation), including attacks and death; the steps agreed with the user, what is left out on purpose, where the mannequin comes from
 metadata:
   type: project
 ---
@@ -9,18 +9,20 @@ It began with the user's remark that the collision view is needed to see project
 
 **Steps, agreed 2026-12-25:**
 1. ozz, a glTF reader (cgltf), and a box body that stands, runs, jumps and falls, for characters and baddies. Built the same day; how it works is in docs/render.md, Bodies.
-2. The melee attack, the ranged attack and death, with the upper body apart so that one can attack while running. ozz has weights per joint for this.
+2. The melee attack, the ranged attack and death, with the upper body apart so that one can attack while running. Built 2026-12-26.
 3. A weapon in the hand, and drawn projectiles. Drawing a weapon and equipping one are separate; what equipping means belongs with progression, which is designed in one go later.
 
 Skinning comes later, when a real character replaces the boxes, since nearly all ready-made characters are skinned.
 
 **Left out on purpose:** state graphs, foot placement, root motion, a conversion step for models. How long a clip fades is our own code.
 
-**Scripts choose what plays, agreed 2026-12-26.** The user, about step 1, where C++ chose between standing, steps, jump and fall: "Like we're getting dangerously close to encoding too much game into the engine." So a kind has `get_animation(self, motion)`, and the engine only plays, fades and mixes. They were "a little hesitant about calling a function for every tick for every object", since most are at rest: the answer is remembered until a value or a part of the motion that it read changes. Measured: 536 calls in 880 frames with a bot, jumps and a few baddies, and none while running steadily.
+**Scripts choose what plays, agreed 2026-12-26.** The user, about step 1, where C++ chose between standing, steps, jump and fall: "Like we're getting dangerously close to encoding too much game into the engine." So a kind has `get_animations(self, motion)`, and the engine only plays, fades and mixes. They were "a little hesitant about calling a function for every tick for every object", since most are at rest: the answer is remembered until a value or a part of the motion that it read changes. Measured: 536 calls in 880 frames with a bot, jumps and a few baddies, and none while running steadily.
+
+**Attacks keep time with their ticks:** the clip is shown at a second that the script works out (`at`), so the cut goes with the hit shape and the arm is up when the projectile leaves. The timing of the attacks was not changed for the clips. In `Sword_Attack` the hand cuts from right to left between 0.33 and 0.47 s, so the sweep of the hit shape was turned round to go the same way. Dead baddies are still grey. A player's character has no death pose, as it goes straight to its bind point.
 
 **The mannequin** (`assets/models/mannequin.glb`, 7.6 MB, 43 clips, CC0) is the current free Standard pack of Quaternius' Universal Animation Library, as the glTF for Unreal and Godot without root motion. itch.io refused my script, so it came from the copy in the GitHub repository NafisRayan/Animate-Rigged-Humanoid-No-Blender, commit 5821923, which has the pack's own licence file. The user, 2026-12-26: models go in Git LFS and are published (`FETCHED_ASSETS` in build.py), like `world.map`, and not in packages: "if I git clone, and then I fetch the LFS files, and then publish, everything is in place." CI has only the pointers, which is enough: its checks use the small game, and a pointer counts as a file that is there, so nothing is downloaded.
 
-The user played it on 2026-12-26: "looks like it's as intended in motion".
+The user played both steps on 2026-12-26: "looks like it's as intended in motion", and of the attacks and death, "they look good".
 
 **Measured:** loading takes 80 ms, once; a body costs about 0.015 ms a frame. The speed of the feet in the clips, at the file's own size: walk 0.92, jog 5.9, sprint 8.9 m/s. In `Jump_Start` the feet leave the ground at 0.17 s. `Jump_Land` is a deep crouch of over a second, so it is not used.
 

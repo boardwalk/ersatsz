@@ -56,9 +56,8 @@ void Looks::update(const sim::Simulation& simulation) {
     animations_.forget_unasked();
 }
 
-const sim::Animation* Looks::find_animation(sim::ObjectId object) const {
-    const std::optional<sim::Animation>* const animation = animations_.find(object);
-    return animation != nullptr && *animation ? &**animation : nullptr;
+const std::vector<sim::Animation>* Looks::find_animations(sim::ObjectId object) const {
+    return animations_.find(object);
 }
 
 const sim::Look* Looks::find_look(sim::ObjectId object) const {

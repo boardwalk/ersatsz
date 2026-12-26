@@ -21,8 +21,8 @@ export type Style = {
     -- The hit shape is out from this tick of the attack to this one.
     first: number,
     last: number,
-    -- It sweeps from this angle on one side of the front to the other, in
-    -- radians. 0 is straight ahead.
+    -- It sweeps from this angle on the right of the front to the same on the left,
+    -- in radians. 0 is straight ahead.
     side: number,
     -- In metres, from the middle of the attacker, without the rounded end.
     length: number,
@@ -49,7 +49,7 @@ local function move_hit_shape(self: types.Self<Attacking>, sim: types.Sim, style
         return
     end
     local done = (tick - style.first) / (style.last - style.first)
-    local angle = (2 * done - 1) * style.side
+    local angle = (1 - 2 * done) * style.side
     local facing = self.facing or EAST
     local cos, sin = math.cos(angle), math.sin(angle)
     local way = vector.create(facing.x * cos - facing.z * sin, 0, facing.x * sin + facing.z * cos)

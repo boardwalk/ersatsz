@@ -290,8 +290,14 @@ local character: types.Kind<Character> = {
     get_look = function()
         return looks.make_body(COLOR)
     end,
-    get_animation = function(_, motion)
-        return animations.get_moving(motion)
+    get_animations = function(self, motion)
+        local playing: { types.Animation } = { animations.get_moving(motion) }
+        if self.melee_attack then
+            table.insert(playing, animations.get_melee_attack(motion, self.melee_attack, MELEE))
+        elseif self.ranged_attack then
+            table.insert(playing, animations.get_ranged_attack(self.ranged_attack, RANGED))
+        end
+        return playing
     end,
 }
 

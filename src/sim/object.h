@@ -156,6 +156,9 @@ struct Animation {
     std::string clip; // empty with `paces`
     float from = 0.0F;
     bool once = false;
+    std::optional<float> at;
+    std::string above; // a bone, or empty for the whole model
+    std::optional<float> fade;
     std::vector<Pace> paces;
 
     bool operator==(const Animation&) const = default;
@@ -202,8 +205,9 @@ public:
     }
 
     // Only for drawing a model. `motion` is in order of name, like `values`.
-    [[nodiscard]] virtual Answer<std::optional<Animation>>
-    get_animation(const Values& /*values*/, const Values& /*motion*/) const {
+    // Later animations cover the earlier ones.
+    [[nodiscard]] virtual Answer<std::vector<Animation>>
+    get_animations(const Values& /*values*/, const Values& /*motion*/) const {
         return {};
     }
 

@@ -1,6 +1,7 @@
 #include "animation/body.h"
 
 #include "ease/ease.h"
+#include "sim/sim.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,52 +11,101 @@ namespace animation {
 
 namespace {
 
-constexpr float kFadeSeconds = 0.12F;
+// Is it the same thing going on? A clip that went back is not.
+bool is_going_on(const Playable& playing, const Playable& wanted) {
+    return playing.clip == wanted.clip && playing.from == wanted.from &&
+           playing.once == wanted.once && playing.above == wanted.above &&
+           playing.paces == wanted.paces && playing.at.has_value() == wanted.at.has_value() &&
+           playing.at.value_or(0.0F) <= wanted.at.value_or(0.0F);
+}
 
 } // namespace
 
-void Body::update(const Playable& wanted, const Model& model, float speed, float scale,
+void Body::update(std::span<const Playable> wanted, const Model& model, float speed, float scale,
                   float seconds) {
-    for (Part& part : parts_) {
-        part.seconds += seconds;
+    tracks_.resize(std::max(tracks_.size(), wanted.size()));
+    for (std::size_t i = 0; i < tracks_.size(); ++i) {
+        Track& track = tracks_[i];
+        advance_parts(track, seconds);
+        track.is_ending = i >= wanted.size();
+        if (!track.is_ending) {
+            start(track, wanted[i], model);
+        }
+        move_weights(track, seconds);
+        if (!track.is_ending) {
+            advance_steps(track.parts.back(), model, speed / scale, seconds);
+        }
     }
-    start(wanted);
-    move_weights(seconds);
-    advance_steps(parts_.back(), model, speed / scale, seconds);
     previous_boxes_ = std::exchange(boxes_, model.compute_boxes(choose_layers(model), scale));
     if (previous_boxes_.empty()) {
         previous_boxes_ = boxes_;
     }
 }
 
-void Body::start(const Playable& wanted) {
-    if (!parts_.empty() && parts_.back().playable == wanted) {
+void Body::advance_parts(Track& track, float seconds) {
+    for (Part& part : track.parts) {
+        part.seconds = part.playable.at
+                           ? ease::move_toward(part.seconds, *part.playable.at, part.rate * seconds)
+                           : part.seconds + seconds;
+    }
+}
+
+void Body::start(Track& track, const Playable& wanted, const Model& model) {
+    std::vector<Part>& parts = track.parts;
+    if (!parts.empty() && is_going_on(parts.back().playable, wanted)) {
+        Part& part = parts.back();
+        if (part.playable.at != wanted.at) {
+            part.playable.at = wanted.at;
+            part.rate = (wanted.at.value_or(0.0F) - part.seconds) * sim::kTicksPerSecond;
+        }
         return;
     }
     // Go on with a loop that has not faded out yet.
-    const auto fading = std::ranges::find(parts_, wanted, &Part::playable);
-    if (fading != parts_.end() && !wanted.once) {
-        std::rotate(fading, fading + 1, parts_.end());
+    const auto fading = std::ranges::find_if(
+        parts, [&](const Part& part) { return is_going_on(part.playable, wanted); });
+    if (fading != parts.end() && !wanted.once && !wanted.at) {
+        std::rotate(fading, fading + 1, parts.end());
         return;
     }
-    parts_.push_back({
+    // A new body does not fade in, and is at the end of a clip that plays once.
+    const bool is_new = boxes_.empty();
+    const bool is_over = is_new && wanted.once && wanted.clip;
+    parts.push_back({
         .playable = wanted,
-        .seconds = wanted.from,
-        .weight = parts_.empty() ? 1.0F : 0.0F,
+        .seconds = is_over ? model.get_clip_seconds(*wanted.clip) : wanted.at.value_or(wanted.from),
+        .weight = is_new ? 1.0F : 0.0F,
     });
 }
 
-void Body::move_weights(float seconds) {
-    const float before = parts_.back().weight;
-    const float after = ease::move_toward(before, 1.0F, seconds / kFadeSeconds);
+void Body::move_weights(Track& track, float seconds) {
+    std::vector<Part>& parts = track.parts;
+    if (parts.empty()) {
+        return;
+    }
+    if (track.is_ending) {
+        float before = 0.0F;
+        for (const Part& part : parts) {
+            before += part.weight;
+        }
+        const float after = ease::move_toward(before, 0.0F, seconds / kFadeSeconds);
+        for (Part& part : parts) {
+            part.weight *= before > 0.0F ? after / before : 0.0F;
+        }
+        if (after == 0.0F) {
+            parts.clear();
+        }
+        return;
+    }
+    const float before = parts.back().weight;
+    const float after = ease::move_toward(before, 1.0F, seconds / parts.back().playable.fade);
     // The others keep their shares of the rest.
     const float kept = before < 1.0F ? (1.0F - after) / (1.0F - before) : 0.0F;
-    for (Part& part : parts_) {
+    for (Part& part : parts) {
         part.weight *= kept;
     }
-    parts_.back().weight = after;
+    parts.back().weight = after;
     if (after == 1.0F) {
-        parts_.erase(parts_.begin(), parts_.end() - 1);
+        parts.erase(parts.begin(), parts.end() - 1);
     }
 }
 
@@ -86,26 +136,36 @@ void Body::advance_steps(Part& part, const Model& model, float speed, float seco
 
 std::vector<Layer> Body::choose_layers(const Model& model) const {
     std::vector<Layer> layers;
-    const auto add = [&](std::size_t clip, float seconds, float weight) {
-        if (weight > 0.0F) {
-            layers.push_back({.clip = clip, .seconds = seconds, .weight = weight});
+    const auto add = [&](std::size_t track, const Part& part, std::optional<std::size_t> clip,
+                         float seconds, float weight) {
+        if (clip && weight > 0.0F) {
+            layers.push_back({
+                .clip = *clip,
+                .seconds = seconds,
+                .track = track,
+                .weight = weight,
+                .above = part.playable.above,
+            });
         }
     };
-    const auto add_pace = [&](const Playable::Pace& pace, float weight) {
-        if (pace.clip) {
-            add(*pace.clip, step_phase_ * model.get_clip_seconds(*pace.clip), weight);
-        }
+    const auto add_pace = [&](std::size_t track, const Part& part, std::size_t pace, float share) {
+        const std::optional<std::size_t> clip = part.playable.paces[pace].clip;
+        const float length = clip ? model.get_clip_seconds(*clip) : 0.0F;
+        add(track, part, clip, step_phase_ * length, part.weight * share);
     };
-    for (const Part& part : parts_) {
-        const Playable& playable = part.playable;
-        if (!playable.paces.empty()) {
-            add_pace(playable.paces[part.slower], part.weight * (1.0F - part.to_faster));
-            add_pace(playable.paces[part.faster], part.weight * part.to_faster);
-        } else if (playable.clip) {
-            const float length = model.get_clip_seconds(*playable.clip);
-            add(*playable.clip,
-                playable.once ? std::min(part.seconds, length) : std::fmod(part.seconds, length),
-                part.weight);
+    for (std::size_t track = 0; track < tracks_.size(); ++track) {
+        for (const Part& part : tracks_[track].parts) {
+            const Playable& playable = part.playable;
+            if (!playable.paces.empty()) {
+                add_pace(track, part, part.slower, 1.0F - part.to_faster);
+                add_pace(track, part, part.faster, part.to_faster);
+            } else if (playable.clip) {
+                const float length = model.get_clip_seconds(*playable.clip);
+                const bool stays = playable.once || playable.at;
+                add(track, part, playable.clip,
+                    stays ? std::min(part.seconds, length) : std::fmod(part.seconds, length),
+                    part.weight);
+            }
         }
     }
     return layers;

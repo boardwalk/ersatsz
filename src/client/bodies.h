@@ -34,19 +34,19 @@ private:
     struct Known {
         sim::LookModel look;
         const animation::Model* model = nullptr; // null if it cannot be loaded
-        sim::Animation animation;
-        animation::Playable playable;
+        std::vector<sim::Animation> animations;
+        std::vector<animation::Playable> playables;
         animation::Body body;
         bool is_updated = false;
     };
 
     const animation::Model* load_model(const std::string& file);
-    animation::Playable find_clips(const Known& known);
+    animation::Playable find_clips(const Known& known, const sim::Animation& animation);
 
     std::map<std::string, std::unique_ptr<animation::Model>> models_;
     std::map<sim::ObjectId, Known> known_;
-    // The clips that were not found, to write each to the log once.
-    std::set<std::string> missing_clips_;
+    // The clips and bones that were not found, to write each to the log once.
+    std::set<std::string> missing_;
 };
 
 } // namespace client

@@ -17,7 +17,12 @@ namespace animation {
 struct Layer {
     std::size_t clip = 0;
     float seconds = 0.0F;
+    // Layers with a higher track cover those with a lower one. The weights of a
+    // track add up to 1, or less if the ones below show through.
+    std::size_t track = 0;
     float weight = 1.0F;
+    // Only this bone and all that hang from it.
+    std::optional<std::size_t> above = std::nullopt;
 };
 
 // A body made of boxes, one for each bone. Small bones, such as fingers, are
@@ -36,13 +41,15 @@ public:
 
     [[nodiscard]] std::optional<std::size_t> find_clip(std::string_view name) const;
 
+    [[nodiscard]] std::optional<std::size_t> find_bone(std::string_view name) const;
+
     [[nodiscard]] float get_clip_seconds(std::size_t clip) const;
 
     // In metres.
     [[nodiscard]] float get_height() const;
 
-    // Returns the transform that moves a cube from -1 to 1 onto each box. The
-    // model stands at zero and faces along x. `scale` makes it larger.
+    // Returns the transform that moves a cube from -1 to 1 onto each box, of a model
+    // at zero that faces along x. The layers are in order of track.
     [[nodiscard]] std::vector<render::Mat4> compute_boxes(std::span<const Layer> layers,
                                                           float scale) const;
 
