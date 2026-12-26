@@ -1,7 +1,5 @@
 #include "sim/hit_shapes.h"
 
-#include "sim/convert.h"
-
 #include "physics/layers.h"
 
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -9,36 +7,12 @@
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/CollisionDispatch.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
-#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <stdexcept>
-#include <variant>
 
 namespace sim {
-
-namespace {
-
-bool is_finite(world::Vec3 offset) {
-    return std::isfinite(offset.x) && std::isfinite(offset.y) && std::isfinite(offset.z);
-}
-
-} // namespace
-
-std::optional<HitShape> make_hit_shape(ObjectId id, const Value* from, const Value* to,
-                                       const Value* radius) {
-    const auto* start = from != nullptr ? std::get_if<world::Vec3>(from) : nullptr;
-    const auto* end = to != nullptr ? std::get_if<world::Vec3>(to) : nullptr;
-    const auto* metres = radius != nullptr ? std::get_if<double>(radius) : nullptr;
-    if (start == nullptr || end == nullptr || metres == nullptr || !is_finite(*start) ||
-        !is_finite(*end) || !std::isfinite(*metres) || *metres <= 0.0) {
-        return std::nullopt;
-    }
-    return HitShape{.id = id, .from = *start, .to = *end, .radius = static_cast<float>(*metres)};
-}
 
 void HitShapes::clear() {
     for (const auto& [id, body] : bodies_) {
@@ -47,20 +21,10 @@ void HitShapes::clear() {
     bodies_.clear();
 }
 
-void HitShapes::add(const HitShape& shape, JPH::RVec3Arg at) {
-    // Jolt does not allow a capsule without a length.
-    constexpr float kShortest = 0.001F;
-    const JPH::Vec3 along = convert_to_jolt(shape.to - shape.from);
-    const float length = along.Length();
-    const bool is_ball = length < kShortest;
-    const JPH::Ref<JPH::Shape> made =
-        is_ball ? static_cast<JPH::Shape*>(new JPH::SphereShape(shape.radius))
-                : new JPH::CapsuleShape(length * 0.5F, shape.radius);
-    const JPH::Quat turn =
-        is_ball ? JPH::Quat::sIdentity() : JPH::Quat::sFromTo(JPH::Vec3::sAxisY(), along / length);
-    const JPH::Vec3 middle = convert_to_jolt((shape.from + shape.to) * 0.5F);
-    JPH::BodyCreationSettings settings(made, at + middle, turn, JPH::EMotionType::Static,
-                                       physics::kLayerStill);
+void HitShapes::add(ObjectId id, const Capsule& capsule, JPH::RVec3Arg at) {
+    const CapsuleShape made = make_capsule_shape(capsule);
+    JPH::BodyCreationSettings settings(made.shape, at + made.middle, made.turn,
+                                       JPH::EMotionType::Static, physics::kLayerStill);
     settings.mIsSensor = true;
     // Counts down from the last id, because the ground and solid objects count
     // up from the first.
@@ -71,7 +35,7 @@ void HitShapes::add(const HitShape& shape, JPH::RVec3Arg at) {
     if (body == nullptr) {
         throw std::runtime_error("a partition has too many hit shapes");
     }
-    bodies_.emplace(shape.id, body->GetID());
+    bodies_.emplace(id, body->GetID());
 }
 
 ObjectId HitShapes::find_object(JPH::BodyID body) const {

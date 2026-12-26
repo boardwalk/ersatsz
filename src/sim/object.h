@@ -254,4 +254,9 @@ inline constexpr std::string_view kHitFrom = "hit_from";
 inline constexpr std::string_view kHitTo = "hit_to";
 inline constexpr std::string_view kHitRadius = "hit_radius";
 
+// The capsule that others collide with in place of a body's upright one.
+inline constexpr std::string_view kBodyFrom = "body_from";
+inline constexpr std::string_view kBodyTo = "body_to";
+inline constexpr std::string_view kBodyRadius = "body_radius";
+
 } // namespace sim

@@ -239,9 +239,11 @@ local function step_dead(self: Self, sim: types.Sim)
         forget_steering(self)
         melee_attack.stop(self)
         ranged_attack.stop(self)
+        health.set_lying_shape(self)
     elseif now >= returns_at then
         self.returns_at = nil
         self.health = MAX_HEALTH
+        health.remove_lying_shape(self)
         if self.bind_place then
             sim:travel(self, self.bind_place)
         end

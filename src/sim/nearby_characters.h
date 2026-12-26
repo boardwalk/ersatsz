@@ -4,6 +4,7 @@
 
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 
+#include <set>
 #include <vector>
 
 namespace sim {
@@ -20,6 +21,13 @@ public:
                        JPH::RVec3Arg base, JPH::CastShapeCollector& collector) const override;
 
     std::vector<const JPH::CharacterVirtual*> characters;
+    // These only meet others whose feet are lower than their own. Otherwise two of
+    // them could stand on each other, and rise into the air.
+    std::set<JPH::CharacterID> reshaped;
+
+private:
+    [[nodiscard]] bool can_meet(const JPH::CharacterVirtual& character,
+                                const JPH::CharacterVirtual& other) const;
 };
 
 // Lets characters stop each other but not push each other.

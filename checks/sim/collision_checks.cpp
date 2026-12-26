@@ -135,4 +135,73 @@ bool check_collisions(const std::vector<world::Piece>& floor, const world::Posit
     return good;
 }
 
+bool check_low_body(const std::vector<world::Piece>& floor, const world::Position& at) {
+    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
+    simulation.add_character(kWho, at);
+    const world::Position place = world::normalize(world::add_offset(at, {2.0F, 0.0F, 0.0F}));
+    const sim::Object low{
+        .id = sim::IdAllocator::kFirstId + 5,
+        .kind = "parcel",
+        .owner = 0,
+        .position = place,
+        .values =
+            {
+                {"body_from", world::Vec3(0.0F, -0.25F, -0.5F)},
+                {"body_radius", 0.5},
+                {"body_to", world::Vec3(0.0F, -0.25F, 0.5F)},
+                {"walks", true},
+            },
+        .velocity = {},
+    };
+    simulation.load_column({
+        .column = {place.sector.x, 0, place.sector.z},
+        .values = {},
+        .objects = {low},
+    });
+    float highest = 0.0F;
+    for (int tick = 0; tick < 60; ++tick) {
+        simulation.step({{kWho, sim::make_push_input(1.0F, 0.0F)}}, {.characters_collide = true});
+        const world::Position feet = simulation.get_character(kWho).feet;
+        highest = std::max(highest, world::get_offset(at, feet).y);
+    }
+    const float way = world::get_offset(at, simulation.get_character(kWho).feet).x;
+    if (way < 4.0F || highest < 0.2F || highest > 0.4F) {
+        std::println(stderr,
+                     "ersatsz-simcheck: a character gets {} m past a low body and {} m up, instead "
+                     "of walking over it",
+                     way, highest);
+        return false;
+    }
+    return true;
+}
+
+bool check_pile(const std::vector<world::Piece>& floor, const world::Position& at) {
+    constexpr sim::CharacterId kOther = 2;
+    constexpr world::Vec3 kDown(0.0F, -0.25F, 0.0F);
+    sim::Simulation simulation(floor, {}, {}, game::load_kinds());
+    // Each lies across the feet of the other.
+    const auto add = [&](sim::CharacterId who, world::Vec3 offset, world::Vec3 way) {
+        simulation.add_character(who, world::add_offset(at, offset));
+        sim::CharacterObjects body = simulation.remove_character(who);
+        sim::set_value(body.character.values, sim::kBodyFrom, kDown + (way * 0.1F));
+        sim::set_value(body.character.values, sim::kBodyTo, kDown + way);
+        sim::set_value(body.character.values, sim::kBodyRadius, 0.5);
+        simulation.add_character(std::move(body));
+    };
+    add(kWho, {}, {-1.0F, 0.0F, 0.0F});
+    add(kOther, {-0.5F, 1.0F, 0.0F}, {0.0F, 0.0F, -1.0F});
+    for (int tick = 0; tick < 120; ++tick) {
+        simulation.step({}, {.characters_collide = true});
+    }
+    const float low = world::get_offset(at, simulation.get_character(kWho).feet).y;
+    const float high = world::get_offset(at, simulation.get_character(kOther).feet).y;
+    if (std::abs(low) > 0.05F || high < 0.2F || high > 0.4F) {
+        std::println(stderr,
+                     "ersatsz-simcheck: two low bodies in a pile are {} m and {} m above the floor",
+                     low, high);
+        return false;
+    }
+    return true;
+}
+
 } // namespace simcheck

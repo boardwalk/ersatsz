@@ -116,6 +116,17 @@ SharedShapes::make_character_settings(CharacterId id) const {
     return settings;
 }
 
+JPH::Ref<JPH::CharacterVirtualSettings>
+SharedShapes::make_character_settings(CharacterId id, const std::optional<Capsule>& capsule) const {
+    JPH::Ref<JPH::CharacterVirtualSettings> settings = make_character_settings(id);
+    if (capsule) {
+        const CapsuleShape made = make_capsule_shape(*capsule);
+        settings->mShape =
+            JPH::RotatedTranslatedShapeSettings(made.middle, made.turn, made.shape).Create().Get();
+    }
+    return settings;
+}
+
 const GroundShape& SharedShapes::get_ground(world::Cell chunk) {
     const auto found = ground_shapes.find(chunk);
     if (found != ground_shapes.end()) {

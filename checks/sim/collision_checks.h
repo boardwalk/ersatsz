@@ -11,4 +11,11 @@ namespace simcheck {
 // ground around `at`.
 bool check_collisions(const std::vector<world::Piece>& floor, const world::Position& at);
 
+// A character must walk over a body that has a low capsule.
+bool check_low_body(const std::vector<world::Piece>& floor, const world::Position& at);
+
+// Of two bodies with low capsules, one must rest on the other. If each rested on the
+// other, both would rise into the air.
+bool check_pile(const std::vector<world::Piece>& floor, const world::Position& at);
+
 } // namespace simcheck

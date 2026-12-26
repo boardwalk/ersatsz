@@ -89,6 +89,7 @@ struct CharacterMotion {
     CharacterId id = 0;
     world::Position feet;
     world::Vec3 velocity;
+    std::optional<Capsule> capsule; // in place of the upright one
 };
 
 // The characters in one column, and the ground near them and near the objects
@@ -304,11 +305,14 @@ public:
             if (flying.contains(character.id)) {
                 continue;
             }
+            const bool is_reshaped = nearby_characters_.reshaped.contains(character.body->GetID());
+            const JPH::CharacterVirtual& body =
+                is_reshaped ? *nearby_bodies_.at(character.id) : *character.body;
             found.shapes.push_back({
                 .kind = CollisionShape::Kind::Character,
                 .id = character.id,
-                .shape = make_shape_ref(character.body->GetShape()),
-                .place = get_place(character.body->GetCenterOfMassTransform()),
+                .shape = make_shape_ref(body.GetShape()),
+                .place = get_place(body.GetCenterOfMassTransform()),
             });
             for (const JPH::CharacterContact& contact : character.body->GetActiveContacts()) {
                 if (contact.mHadCollision) {
@@ -324,12 +328,13 @@ public:
         found.queries.append_range(queries_.get_made());
     }
 
-    void collect_motions(std::vector<CharacterMotion>& motions) const {
+    void collect_motions(std::vector<CharacterMotion>& motions, const Objects& objects) const {
         for (const Character& character : characters_) {
             motions.push_back({
                 .id = character.id,
                 .feet = get_feet(character),
                 .velocity = convert_from_jolt(character.body->GetLinearVelocity()),
+                .capsule = read_capsule(objects, character.id, kBodyCapsule),
             });
         }
     }
@@ -339,6 +344,7 @@ public:
     void set_nearby_characters(const std::vector<CharacterMotion>* motions) {
         nearby_characters_.characters.clear();
         std::map<CharacterId, JPH::Ref<JPH::CharacterVirtual>> bodies;
+        nearby_characters_.reshaped.clear();
         for (const CharacterMotion& other :
              motions != nullptr ? *motions : std::vector<CharacterMotion>()) {
             const world::Sector sector = other.feet.sector;
@@ -348,11 +354,16 @@ public:
             const JPH::Vec3 position = convert_to_jolt(world::get_offset(origin_, other.feet));
             const auto found = nearby_bodies_.find(other.id);
             JPH::Ref<JPH::CharacterVirtual> body;
-            if (found != nearby_bodies_.end()) {
+            if (found != nearby_bodies_.end() && !other.capsule &&
+                found->second->GetShape() == shared_.character_settings->mShape) {
                 body = found->second;
             } else {
-                body = new JPH::CharacterVirtual(shared_.make_character_settings(other.id),
-                                                 position, JPH::Quat::sIdentity(), &physics_);
+                body = new JPH::CharacterVirtual(
+                    shared_.make_character_settings(other.id, other.capsule), position,
+                    JPH::Quat::sIdentity(), &physics_);
+            }
+            if (other.capsule) {
+                nearby_characters_.reshaped.insert(body->GetID());
             }
             body->SetPosition(position);
             body->SetLinearVelocity(convert_to_jolt(other.velocity));
@@ -394,12 +405,9 @@ public:
     void update_hit_shapes(const Objects& objects) {
         hit_shapes_.clear();
         for (const Character& character : characters_) {
-            const auto get = [&](std::string_view name) {
-                return objects.get_value(character.id, name);
-            };
-            if (const std::optional<HitShape> shape =
-                    make_hit_shape(character.id, get(kHitFrom), get(kHitTo), get(kHitRadius))) {
-                hit_shapes_.add(*shape, character.body->GetPosition());
+            if (const std::optional<Capsule> capsule =
+                    read_capsule(objects, character.id, kHitCapsule)) {
+                hit_shapes_.add(character.id, *capsule, character.body->GetPosition());
             }
         }
     }
@@ -905,7 +913,7 @@ public:
         std::vector<CharacterMotion> motions;
         if (rules.characters_collide) {
             for (const auto& [column, partition] : partitions_) {
-                partition->collect_motions(motions);
+                partition->collect_motions(motions, objects_);
             }
             std::erase_if(motions, [&](const CharacterMotion& each) { return is_flying(each.id); });
             std::ranges::sort(motions, {}, &CharacterMotion::id);

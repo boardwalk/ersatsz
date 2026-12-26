@@ -195,11 +195,12 @@ local function keep_off_edges(self: Self, sim: types.Sim, place: types.Place, pu
     return x + z
 end
 
--- The body still falls to the ground, and is as solid as before.
+-- The body still falls to the ground, and others walk over it.
 local function step_dead(self: Self, sim: types.Sim)
     if not self.decays_at then
         self.decays_at = sim:get_world_time() + BODY_STAYS
         melee_attack.stop(self)
+        health.set_lying_shape(self)
     end
     movement.step(self, sim, { push = NO_PUSH, jump = false, jump_pressed = false, down = false })
 end

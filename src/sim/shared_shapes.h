@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sim/capsule.h"
 #include "sim/sim.h"
 
 #include <Jolt/Jolt.h>
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <optional>
 #include <vector>
 
 namespace sim {
@@ -33,6 +35,10 @@ struct SharedShapes {
 
     [[nodiscard]] JPH::Ref<JPH::CharacterVirtualSettings>
     make_character_settings(CharacterId id) const;
+
+    // For others to collide with. Upright without a capsule.
+    [[nodiscard]] JPH::Ref<JPH::CharacterVirtualSettings>
+    make_character_settings(CharacterId id, const std::optional<Capsule>& capsule) const;
 
     [[nodiscard]] bool has_sources() const {
         return ground_source || placed_source;

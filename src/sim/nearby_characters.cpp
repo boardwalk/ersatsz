@@ -7,6 +7,13 @@
 
 namespace sim {
 
+bool NearbyCharacters::can_meet(const JPH::CharacterVirtual& character,
+                                const JPH::CharacterVirtual& other) const {
+    return other.GetID() != character.GetID() &&
+           (!reshaped.contains(character.GetID()) ||
+            other.GetPosition().GetY() < character.GetPosition().GetY());
+}
+
 void NearbyCharacters::CollideCharacter(const JPH::CharacterVirtual* character,
                                         JPH::RMat44Arg transform,
                                         const JPH::CollideShapeSettings& base_settings,
@@ -17,7 +24,7 @@ void NearbyCharacters::CollideCharacter(const JPH::CharacterVirtual* character,
     JPH::CollideShapeSettings settings = base_settings;
     const JPH::AABox bounds = shape->GetWorldSpaceBounds(own_transform, JPH::Vec3::sOne());
     for (const JPH::CharacterVirtual* other : characters) {
-        if (other->GetID() == character->GetID() || collector.ShouldEarlyOut()) {
+        if (!can_meet(*character, *other) || collector.ShouldEarlyOut()) {
             continue;
         }
         const JPH::Mat44 other_transform =
@@ -50,7 +57,7 @@ void NearbyCharacters::CastCharacter(const JPH::CharacterVirtual* character,
                              JPH::Vec3::sReplicate(base_settings.mExtraConvexRadius);
     JPH::ShapeCastSettings settings = base_settings;
     for (const JPH::CharacterVirtual* other : characters) {
-        if (other->GetID() == character->GetID() || collector.ShouldEarlyOut()) {
+        if (!can_meet(*character, *other) || collector.ShouldEarlyOut()) {
             continue;
         }
         const JPH::Mat44 other_transform =
