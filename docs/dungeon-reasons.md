@@ -1,6 +1,6 @@
 # Reasons for dungeons
 
-This is a plan, and only partly built. The crypt below has its four sections and all its rooms, doors, keys and chests, but the rooms are plain and only have the usual baddies. The three facts are not in the code yet. [dungeons.md](dungeons.md) describes what is built.
+This plan is on hold. Players would know the story after a dungeon or two, so rooms and choices come first, and are measured ([measuring-dungeons.md](measuring-dungeons.md)). The crypt stays as it is, to compare with. The plan is only partly built. The crypt below has its four sections and all its rooms, doors, keys and chests, but the rooms are plain and only have the usual baddies. The three facts are not in the code yet. [dungeons.md](dungeons.md) describes what is built.
 
 Every dungeon has a history of three facts:
 

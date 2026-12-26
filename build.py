@@ -334,6 +334,14 @@ MODULES = [
     define_tool("store", "ersatsz-store", name="storetool", uses=("logging", "record", "store", "account", "net")),
     # Seals a file that the game downloads, for `build.py publish`.
     define_tool("seal", "ersatsz-seal", name="sealtool", uses=("seal",)),
+    # Measures how dungeons play. Run it by hand (docs/measuring-dungeons.md).
+    define_tool(
+        "measure",
+        "ersatsz-measure",
+        uses=(
+            "logging", "fault", "work", "assets", "record", "script", "world", "land", "dungeon", "places", "physics", "sim",
+        ),  # fmt: skip
+    ),
     # Runs Luau's type checker and linter on the scripts, for `build.py lint`.
     define_tool(
         "luaucheck",
