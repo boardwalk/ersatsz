@@ -1,5 +1,6 @@
--- A projectile of a ranged attack. It falls as it goes, hits the first thing in
--- its way and is gone, or goes on until its range ends.
+-- A projectile of a ranged attack. It falls as it goes, until it hits the first thing
+-- in its way or its range ends. In the ground or a wall it stays for a while, so that
+-- its attacker sees where it went.
 
 local types = require("@sim")
 local health = require("./shared/health")
@@ -16,13 +17,19 @@ type Projectile = {
     damage: number,
     -- Whoever sent it, which it never hits.
     attacker: types.Object?,
-    -- True, for the ground that it may hit.
+    -- True while it flies, for the ground that it may hit.
     needs_ground: boolean,
+    -- Ticks until it is gone, once it is stuck in the ground or a wall.
+    stuck_left: number?,
 }
 
 -- Its size for the ground and walls, in metres. It has to be thinner than the
 -- attacker, who can stand against a wall.
 local CLEAR = 0.2
+
+local STUCK_TICKS = 180 -- 3 seconds
+-- It goes this far into the ground or a wall, in metres.
+local DEPTH = 0.1
 
 -- A cube, because looks cannot tilt along the way it goes.
 local SIZE = vector.create(0.3, 0.3, 0.3)
@@ -30,6 +37,13 @@ local LOOK: types.Look = { { shape = "box", size = SIZE, color = vector.create(1
 
 local projectile: types.Kind<Projectile> = {
     step = function(self, sim)
+        if self.stuck_left then
+            self.stuck_left -= 1
+            if self.stuck_left <= 0 then
+                sim:destroy(self)
+            end
+            return
+        end
         local place = sim:get_place(self)
         if not place or not sim:has_ground(self) then
             return
@@ -42,7 +56,14 @@ local projectile: types.Kind<Projectile> = {
         if other and health.is_enemy(other) then
             sim:send(other, "hurt", { damage = self.damage, attacker = self.attacker })
         end
-        if distance or range <= 0 then
+        if distance and not other then
+            local way = vector.normalize(offset)
+            sim:give(self, sim:add_offset(place, way * (distance + DEPTH)))
+            self.stuck_left = STUCK_TICKS
+            self.needs_ground = false
+            return
+        end
+        if other or range <= 0 then
             sim:destroy(self)
             return
         end
